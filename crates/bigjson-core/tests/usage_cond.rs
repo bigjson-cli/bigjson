@@ -100,7 +100,6 @@ fn test_a_member_and_an_inserted_record() {
 }
 
 #[test]
-#[ignore = "package 2a"]
 fn say_what_a_condition_reads() {
     let filter = condition(
         r#"any(items, price > 1) and "late" and user.name icontains "ada" and $line > 5"#,
@@ -127,7 +126,6 @@ fn say_what_a_condition_reads() {
 }
 
 #[test]
-#[ignore = "package 2a"]
 fn say_what_is_wrong() {
     // The first character takes two UTF-16 units, so `b` is unit 10.
     let error = compile(r#""😀" == a b"#)
@@ -149,7 +147,6 @@ fn say_what_is_wrong() {
 }
 
 #[test]
-#[ignore = "package 2a"]
 fn analyse_a_text_while_it_is_typed() {
     let level = Field {
         path: FieldPath(vec![key("level")]),

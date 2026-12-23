@@ -5,11 +5,32 @@
 //! (`docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md`) defines
 //! the language. Its section 14 wins over the others.
 
+mod complete;
+mod eval;
+mod facts;
+mod fan;
+mod lexer;
+mod moment;
+mod number;
+mod outside;
+mod parser;
+mod pattern;
+#[cfg(test)]
+mod plain;
+mod program;
+#[cfg(test)]
+mod property_tests;
+#[cfg(test)]
+mod stand_in;
+mod tree;
+mod value;
+
 use crate::error::ErrorCode;
 use crate::kind::ContainerKind;
 use crate::path::FieldPath;
 use crate::profile::Profile;
 use crate::truth::Truth;
+use outside::{Core, Outside};
 
 /// A part of the text of a condition, in UTF-16 units from its start, as
 /// JavaScript counts. The column that the user sees is `start + 1`.
@@ -67,7 +88,9 @@ impl ConditionError {
 
 /// A compiled condition. Several threads can test records with it at once.
 pub struct Condition {
-    _private: (),
+    program: program::Program<<Core as Outside>::Picker>,
+    reads: Reads,
+    highlights: Vec<Highlight>,
 }
 
 /// A field of the record itself, not of its content (Conditions reference,
@@ -144,8 +167,9 @@ pub enum Content<'a> {
     Text(&'a [u8]),
     /// The record is above
     /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES) and
-    /// was not read. Every test is unknown except those on `$line`, `$bytes` and
-    /// `$key` alone.
+    /// was not read. Every test is unknown, also one on literals only, except
+    /// those on `$line`, `$bytes` and `$key` without a path, `$valid`, `$raw` or
+    /// a text search in them.
     TooLarge {
         /// `$bytes`: the size of its text.
         bytes: u64,
@@ -159,8 +183,18 @@ pub enum Content<'a> {
 /// The first error in the text. A text that is empty or only white space is an
 /// error too: the caller treats it as "no filter" and does not call this.
 pub fn compile(text: &str) -> Result<Condition, ConditionError> {
-    let _ = text;
-    todo!("package 2a")
+    let tree = parse::<Core>(text)?;
+    let (reads, highlights) = facts::facts(&tree);
+    Ok(Condition {
+        program: program::program::<Core>(&tree),
+        reads,
+        highlights,
+    })
+}
+
+fn parse<O: Outside>(text: &str) -> Result<tree::Tree, ConditionError> {
+    parser::parse(text, &lexer::tokens(text), O::DAY_EXISTS)
+        .map_err(|mistake| mistake.into_error(text))
 }
 
 impl Condition {
@@ -173,20 +207,19 @@ impl Condition {
     /// condition reads neither a field nor `$valid`.
     #[must_use]
     pub fn test(&self, subject: &Subject<'_>) -> Truth {
-        let _ = subject;
-        todo!("package 2a")
+        eval::test::<Core>(&self.program, subject)
     }
 
     /// What the condition looks at.
     #[must_use]
     pub fn reads(&self) -> &Reads {
-        todo!("package 2a")
+        &self.reads
     }
 
     /// The texts to mark in the view, in the order of the condition.
     #[must_use]
     pub fn highlights(&self) -> &[Highlight] {
-        todo!("package 2a")
+        &self.highlights
     }
 }
 
@@ -301,6 +334,56 @@ pub fn analyze(
     container: ContainerKind,
     profile: Option<&Profile>,
 ) -> Analysis {
-    let _ = (text, cursor, container, profile);
-    todo!("package 2a")
+    analyze_with::<Core>(text, cursor, container, profile)
+}
+
+fn analyze_with<O: Outside>(
+    text: &str,
+    cursor: usize,
+    container: ContainerKind,
+    profile: Option<&Profile>,
+) -> Analysis {
+    let tokens = lexer::tokens(text);
+    let error = if tokens.is_empty() {
+        None
+    } else {
+        let parsed = parser::parse(text, &tokens, O::DAY_EXISTS);
+        parsed.err().map(|mistake| mistake.into_error(text))
+    };
+    Analysis {
+        tokens: colours(text, &tokens),
+        error,
+        completions: complete::complete(&text[..byte_at(text, cursor)], container, profile),
+    }
+}
+
+/// The place of a cursor in bytes.
+fn byte_at(text: &str, cursor: usize) -> usize {
+    let mut units = 0;
+    let after = text.char_indices().find(|(_, character)| {
+        units += character.len_utf16();
+        units > cursor
+    });
+    after.map_or(text.len(), |(at, _)| at)
+}
+
+/// The tokens for the editor, with their places in UTF-16 units.
+fn colours(text: &str, tokens: &[lexer::Lexeme]) -> Vec<Token> {
+    let mut units = 0;
+    let mut at = 0;
+    let mut units_to = |end: usize| {
+        units += text[at..end].encode_utf16().count();
+        at = end;
+        units
+    };
+    tokens
+        .iter()
+        .map(|token| Token {
+            span: TextSpan {
+                start: units_to(token.start),
+                end: units_to(token.end),
+            },
+            kind: token.kind.colour(),
+        })
+        .collect()
 }
