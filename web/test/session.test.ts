@@ -590,10 +590,12 @@ describe('copying', () => {
 });
 
 it('the page starts on the demo server', async () => {
+  // happy-dom does not lay out the page, and without a height there is no room for rows.
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(440);
   const session = startApp(document.body, new TestBackend(new DemoServer()));
   clients.push(session.client);
-  const viewport = document.getElementById('viewport');
-  await until(() => (viewport?.childElementCount ?? 0) > 10, 'the rows');
-  expect(viewport?.firstElementChild?.textContent).toMatch(/^\{"/);
-  expect(viewport?.querySelectorAll('#viewport > * > *')).toHaveLength(0); // texts only
+  const rows = document.getElementById('viewport')?.getElementsByClassName('row');
+  await until(() => (rows?.length ?? 0) > 10, 'the rows');
+  expect(rows?.[0]?.querySelector('.code')?.textContent).toMatch(/^\{"/);
+  height.mockRestore();
 });

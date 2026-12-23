@@ -1,46 +1,443 @@
-// A stub: it shows the one-line texts of the first window, so that the page can
-// be looked at. Package 1f-2 replaces this file.
-import { h } from './dom.ts';
-import type { Place } from './files.ts';
-import type { ViewRecord } from './protocol/index.ts';
+// The records on screen: joins the window cache, the folds and the scroller, and
+// handles the keys and clicks of the rows.
+
+import type { LineRef, Place } from './files.ts';
+import { formatCount, formatPercent } from './format.ts';
+import { buildLines, errorLine, type Line } from './lines.ts';
+import type { Direction, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
+import { numberText, renderLine } from './render.ts';
+import { Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
-import type { Windows } from './windows.ts';
+import type { Opened, Windows } from './windows.ts';
 
-const ROWS = 50;
+/** Stands for a record in a container that has none, only an error row. */
+const NO_RECORD: RecordId = '';
+/** Lines are kept for this many records. */
+const KEPT_LINES = 1_000;
 
-/** The host is the element `#viewport`. */
-export function mountDataView(host: HTMLElement, _session: Session): DataView {
-  let windows: Windows | null = null;
+/** How far a container is indexed. */
+type Reached = Pick<IndexProgress, 'bytes' | 'records'>;
 
-  function show(record: ViewRecord | null): void {
-    const rows: HTMLElement[] = [];
-    for (let next = record; next && rows.length < ROWS; ) {
-      const row = h('div', {}, next.text);
-      row.style.whiteSpace = 'pre';
-      rows.push(row);
-      const after = windows?.next(next.id, 1);
-      next = typeof after === 'object' ? after : null;
-    }
-    host.replaceChildren(...rows);
+/** The lines of a record, and what they were made from. */
+interface Entry {
+  lines: Line[];
+  record: ViewRecord | null;
+  error: Windows['syntaxError'];
+  children: number | null;
+  opened: { path: LineRef['path']; opened: Opened }[];
+  /** The change after which this was last found to be right. */
+  checked: number;
+}
+
+/** The records of a place, as the scroller reads them. */
+class Rows implements Source {
+  readonly #session: Session;
+  readonly #place: Place;
+  readonly windows: Windows;
+  readonly #entries = new Map<RecordId, Entry>();
+  #changes = 0;
+  #digits = 3;
+
+  constructor(session: Session, place: Place, windows: Windows) {
+    this.#session = session;
+    this.#place = place;
+    this.windows = windows;
   }
 
+  /** Something in the cache is new: every entry is looked at again before it is used. */
+  changed(): void {
+    this.#changes += 1;
+  }
+
+  /** The folds are new: no entry is right any more. */
+  forget(): void {
+    this.#entries.clear();
+  }
+
+  has(id: RecordId): boolean {
+    return id === NO_RECORD ? this.windows.syntaxError !== null : this.windows.record(id) !== null;
+  }
+
+  lines(id: RecordId): readonly Line[] {
+    const known = this.#entries.get(id);
+    if (known?.checked === this.#changes) return known.lines;
+    const facts = {
+      record: this.windows.record(id),
+      error: this.#errorAfter(id),
+      children: this.#children(id),
+    };
+    if (known && isRight(known, facts, (path) => this.windows.opened(id, path))) {
+      known.checked = this.#changes;
+      return known.lines;
+    }
+    if (this.#entries.size >= KEPT_LINES) this.#entries.clear();
+    const entry: Entry = { ...facts, opened: [], lines: [], checked: this.#changes };
+    entry.lines = this.#build(id, entry);
+    this.#entries.set(id, entry);
+    return entry.lines;
+  }
+
+  #build(id: RecordId, { record, error, children, opened }: Entry): Line[] {
+    const { windows } = this;
+    const { folds, file } = this.#place;
+    const last = error ? [errorLine(id, error, file.info.kind === 'json')] : [];
+    if (id === NO_RECORD) return last;
+    const lines = buildLines({
+      ...{ id, record, folds, children },
+      isMember: windows.view.kind === 'object',
+      openWhole: this.#session.client.hello?.limits.openWhole ?? 0,
+      opened: (path) => {
+        const answer = windows.opened(id, path);
+        // A record that was not cut is its own text, and not asked for.
+        if (record?.cut || path.length > 0) opened.push({ path, opened: answer });
+        return answer;
+      },
+    });
+    const [first] = lines;
+    // Closed again: nobody waits for its text any more.
+    if (first && !first.isOpen && (first.kind === 'compact' || first.kind === 'raw')) windows.stopOpening(id);
+    return [...lines, ...last];
+  }
+
+  /** The error row belongs to the last record. */
+  #errorAfter(id: RecordId): Windows['syntaxError'] {
+    const { syntaxError } = this.windows;
+    if (!syntaxError || id === NO_RECORD) return syntaxError;
+    return this.windows.record(id) && this.windows.next(id, 1) === 'end' ? syntaxError : null;
+  }
+
+  #children(id: RecordId): number | null {
+    return this.#place.profile?.members?.find((member) => member.id === id)?.children ?? null;
+  }
+
+  draw(line: Line): HTMLElement {
+    return renderLine(line, this.windows.record(line.id), this.#session.look.wrap);
+  }
+
+  next(id: RecordId, dir: Direction): RecordId | 'pending' | 'end' {
+    if (id === NO_RECORD) return 'end';
+    if (!this.windows.record(id)) return 'pending'; // `changed` finds that out
+    const next = this.windows.next(id, dir);
+    return typeof next === 'string' ? next : next.id;
+  }
+
+  /** The bytes of the container, or of the file from its start on while its end is not known. */
+  get length(): number {
+    const { start, end } = this.windows.view;
+    return (end ?? this.#place.file.info.size) - start;
+  }
+
+  fraction(id: RecordId, share: number): number {
+    const record = this.windows.record(id);
+    if (!record || this.length <= 0) return 0;
+    const offset = record.at - this.windows.view.start + share * (record.bytes ?? 0);
+    return Math.min(1, Math.max(0, offset / this.length));
+  }
+
+  seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
+    this.windows.seek(from, dir, (record) => {
+      this.changed(); // the cache is new, and `found` reads it before `onChange` comes
+      found(record?.id ?? (this.windows.syntaxError ? NO_RECORD : null));
+    });
+  }
+
+  stopSeek(): void {
+    this.windows.stopSeek();
+  }
+
+  get seeking(): boolean {
+    return this.windows.seeking;
+  }
+
+  get isEmpty(): boolean {
+    return !this.windows.view.records;
+  }
+
+  look(top: RecordId, bottom: RecordId, dir: Direction): void {
+    if (top !== NO_RECORD) this.windows.look(top, bottom, dir);
+  }
+
+  /** Records behind the indexed part cannot be read yet: that is so in a document, not in lines. */
+  get isPartly(): boolean {
+    const { file, path } = this.#place;
+    return this.windows.view.records === null && (file.info.kind === 'json' || path.length > 0);
+  }
+
+  get note(): string {
+    if (this.isPartly) return 'reading the file…';
+    const { checked } = this.windows;
+    return checked > 0 ? `searching… ${formatCount(checked)} records checked` : 'searching…';
+  }
+
+  digits(ids: ReadonlySet<RecordId>): number {
+    const { records } = this.windows.view;
+    if (records !== null) return Math.max(3, formatCount(records).length);
+    for (const id of ids) {
+      const record = this.windows.record(id);
+      if (record) this.#digits = Math.max(this.#digits, numberText(record).length);
+    }
+    return this.#digits;
+  }
+}
+
+function isRight(
+  entry: Entry,
+  now: Pick<Entry, 'record' | 'error' | 'children'>,
+  openedNow: (path: LineRef['path']) => Opened,
+): boolean {
+  return (
+    entry.record === now.record &&
+    entry.error === now.error &&
+    entry.children === now.children &&
+    entry.opened.every(({ path, opened }) => openedNow(path) === opened)
+  );
+}
+
+const refOf = ({ id, key, path, kind }: LineRef): LineRef => ({ id, key, path, kind });
+
+/** The host is the element `#viewport`. */
+export function mountDataView(host: HTMLElement, session: Session): DataView {
+  let place: Place | null = null;
+  let rows: Rows | null = null;
+  let stopListening = () => {};
+  /** A "Go to" that came before the view was open. */
+  let wish: { place: Place; target: GoTarget } | null = null;
+  const reached = new WeakMap<Place, Reached>();
+  /** The last indexed record to which the thumb has led, so that it is not asked for with every move. */
+  let draggedTo: number | null = null;
+
+  const scroller = new Scroller(host, {
+    frame() {
+      const { anchor } = scroller;
+      if (place && rows && anchor && anchor.id !== NO_RECORD && rows.has(anchor.id)) {
+        place.anchor = { ...anchor };
+        place.fraction = rows.fraction(anchor.id, 0);
+      }
+      session.emit('frame');
+    },
+    current() {
+      if (place) place.current = scroller.current && refOf(scroller.current);
+      session.emit('current');
+    },
+    drag: (fraction) => session.goTo(fraction >= 1 ? 'last' : { fraction }),
+    tip(fraction) {
+      const record = topRecord();
+      const number = record ? numberText(record) : '';
+      const share = formatPercent(fraction);
+      return number ? `record ${number} · ${share}` : share;
+    },
+  });
+
+  const topRecord = () => (scroller.anchor && rows?.windows.record(scroller.anchor.id)) ?? null;
+
+  // ---------------------------------------------------------------- showing
+
+  function show(next: Place): void {
+    const isSame = next === place;
+    stopListening();
+    place = next;
+    draggedTo = null;
+    const { windows } = next;
+    const shown = windows && new Rows(session, next, windows);
+    rows = shown;
+    stopListening =
+      windows?.onChange(() => {
+        shown?.changed();
+        scroller.changed();
+      }) ?? (() => {});
+    applyLook();
+    scroller.show(rows, next, isSame);
+    if (!windows && next.failed) scroller.fail();
+    if (rows && wish) {
+      const { target } = wish;
+      if (wish.place === next) goTo(target);
+      wish = null;
+    }
+    session.emit('frame');
+  }
+
+  function applyLook(): void {
+    const { wrap, colours } = session.look;
+    host.classList.toggle('wrap', wrap);
+    host.classList.toggle('plain', !colours);
+    scroller.setWrap(wrap);
+  }
+
+  session.on('look', applyLook);
+  session.on('place', () => {
+    if (session.place) return;
+    stopListening(); // the last file was closed
+    place = null;
+    rows = null;
+    scroller.show(null, { anchor: null, fraction: 0, current: null }, false);
+  });
+  session.on('profile', () => {
+    rows?.changed();
+    scroller.changed();
+  });
+
+  function update(change: () => void, pin?: LineRef): void {
+    scroller.update(() => {
+      change();
+      rows?.forget();
+      applyLook();
+    }, pin);
+  }
+
+  // ----------------------------------------------------------------- places
+
+  session.client.on('index.progress', ({ file, container, bytes, records }) => {
+    const tab = session.files.find(({ info }) => info.id === file);
+    for (const known of [tab?.place, place]) {
+      if (known?.file.info.id !== file || JSON.stringify(known.path) !== JSON.stringify(container)) continue;
+      reached.set(known, { bytes, records });
+    }
+  });
+
+  function reachedOf(of: Place): Reached {
+    const { file, path } = of;
+    const known = reached.get(of);
+    if (known) return known;
+    return path.length > 0
+      ? { bytes: 0, records: 0 }
+      : { bytes: file.indexed * file.info.size, records: file.found };
+  }
+
+  function goTo(target: GoTarget): void {
+    if (!place) return;
+    if (!rows) {
+      wish = { place, target };
+      return;
+    }
+    if (typeof target === 'object' && 'number' in target) {
+      draggedTo = null;
+      scroller.jump({ number: target.number }, 1, 'select');
+      return;
+    }
+    const fraction = target === 'first' ? 0 : target === 'last' ? 1 : target.fraction;
+    const { bytes, records } = reachedOf(place);
+    if (rows.isPartly && fraction > 0 && fraction * rows.length >= bytes) {
+      if (draggedTo === records) return;
+      draggedTo = records;
+      if (records > 0) scroller.jump({ number: records }, -1, 'above-note');
+      else scroller.jump({ fraction: 0 }, 1, 'top');
+      return;
+    }
+    draggedTo = null;
+    if (fraction >= 1) scroller.jump({ fraction: 1 }, -1, 'bottom');
+    else scroller.jump({ fraction }, 1, 'top');
+  }
+
+  // ------------------------------------------------------ what a line can do
+
+  function fold(line: Line, fully = false): void {
+    if (line.kind !== 'raw') session.toggleFold(refOf(line), fully);
+    else update(() => place?.folds.setOpen(line.id, [], !line.isOpen), line);
+  }
+
+  function act(line: Line, action: string | undefined, fully: boolean): void {
+    const ref = refOf(line);
+    switch (action) {
+      case 'fold':
+        fold(line, fully);
+        break;
+      case 'zoom':
+        // The last line of an outline stands for the value around it.
+        session.zoomIn(line.kind === 'more' ? { ...ref, kind: 'open' } : ref);
+        break;
+      case 'more':
+        session.showInFull(ref);
+        break;
+      case 'open':
+        update(() => {
+          place?.folds.showInFull(line.id, line.path);
+          place?.folds.setOpen(line.id, line.path, true);
+        }, line);
+        break;
+      case 'copy':
+        void session.copyValue(line.id, line.path, 'value');
+        break;
+      case 'reopen':
+        if (place) void session.reload(place.file, 'jsonl');
+    }
+  }
+
+  host.addEventListener('click', (event) => {
+    const target = event.target as Element;
+    const line = scroller.waiting ? null : scroller.lineAt(target);
+    if (!line) return;
+    const action = target.closest<HTMLElement>('[data-act]')?.dataset.act;
+    if (action) {
+      // The row is drawn anew, and a button in it would take the focus along.
+      if (host.contains(document.activeElement)) host.focus();
+      act(line, action, event.altKey);
+    } else if (getSelection()?.isCollapsed ?? true) {
+      scroller.select(line);
+    }
+  });
+
+  // --------------------------------------------------------------- the keys
+
+  function right(line: Line): void {
+    if (line.kind === 'stub' || line.kind === 'lazy' || line.kind === 'more')
+      act(line, line.action ?? '', false);
+    else if (line.foldable && !line.isOpen) fold(line);
+  }
+
+  /** Folds an open line; from any other it goes to the line that holds it. */
+  function left(line: Line): void {
+    const holder = scroller.holderOf(line);
+    if (line.isOpen) fold(line);
+    else if (holder) scroller.select(holder);
+  }
+
+  /** For the current line, unless the rows are out of date. */
+  const ofCurrent = (run: (line: Line) => void) => () => {
+    if (scroller.current && !scroller.waiting) run(scroller.current);
+  };
+  const toNeighbour = (dir: Direction) => () => {
+    if (!scroller.waiting) scroller.selectNeighbour(dir);
+  };
+  const keys: Record<string, (event: KeyboardEvent) => void> = {
+    ArrowDown: toNeighbour(1),
+    ArrowUp: toNeighbour(-1),
+    ArrowRight: ofCurrent(right),
+    ArrowLeft: ofCurrent(left),
+    PageDown: () => scroller.page(1),
+    PageUp: () => scroller.page(-1),
+    ' ': ({ shiftKey }) => scroller.page(shiftKey ? -1 : 1),
+    Home: () => session.goTo('first'),
+    End: () => session.goTo('last'),
+  };
+
+  host.addEventListener('keydown', (event) => {
+    if (event.target !== host || event.metaKey || event.ctrlKey || event.altKey) return;
+    const run = Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
+    if (!run) return;
+    event.preventDefault();
+    run(event);
+  });
+
   return {
-    show(place: Place) {
-      windows = place.windows;
-      host.replaceChildren();
-      windows?.seek({ fraction: place.fraction }, 1, show);
-    },
-    update: (change) => change(),
-    goTo(target: GoTarget) {
-      if (typeof target === 'object') windows?.seek(target, 1, show);
-      else windows?.seek({ fraction: target === 'first' ? 0 : 1 }, 1, show);
-    },
+    show,
+    update,
+    goTo,
     focus: () => host.focus(),
-    top: null,
-    waiting: false,
-    nothing: null,
-    lineAt: () => null,
-    elementOf: () => null,
+    get top() {
+      const record = topRecord();
+      return record && { record, fraction: scroller.fraction };
+    },
+    get waiting() {
+      return scroller.waiting;
+    },
+    get nothing() {
+      return scroller.nothing;
+    },
+    lineAt(element) {
+      const line = scroller.lineAt(element);
+      return line && refOf(line);
+    },
+    elementOf: (line) => scroller.elementOf(line),
   };
 }

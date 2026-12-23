@@ -1,0 +1,731 @@
+// The virtual scroller.
+//
+// There is no tall scrolling element: a billion records would need a page far
+// higher than any browser allows. Instead one small fact says where we are,
+//
+//     anchor = { id, line, px }
+//
+// the record at the top of the view, the line within that record, and how many
+// pixels of that line are scrolled past. Everything else follows: a frame starts
+// at the anchor and takes lines downwards until the view is full. Scrolling walks
+// the anchor over line heights. Because the anchor names a record, it stays right
+// when anything around it changes: folding, wrapping, resizing, late records.
+//
+// Records come from the server, so a neighbour may be `pending`. The frame then
+// draws what it has, and `changed` tells when to go on.
+import { h } from './dom.ts';
+import type { Anchor, LineRef } from './files.ts';
+import { findLine, type Line } from './lines.ts';
+import type { Direction, RecordId, WindowFrom } from './protocol/index.ts';
+import { Scrollbar } from './scrollbar.ts';
+
+/** The height of a line that is not wrapped, as `--line` in tokens.css. */
+export const LINE = 22;
+const OVERSCAN = 3 * LINE;
+/** Elements kept for reuse. */
+const POOL = 400;
+/** Milliseconds a search may take before the rows on screen count as out of date. */
+const PATIENCE = 150;
+
+/** What the scroller reads: the records of one container. */
+export interface Source {
+  /** The record is in the cache. */
+  has(id: RecordId): boolean;
+  /** Its lines. The same array as before, as long as nothing in it has changed. */
+  lines(id: RecordId): readonly Line[];
+  draw(line: Line): HTMLElement;
+  next(id: RecordId, dir: Direction): RecordId | 'pending' | 'end';
+  /** Where a place in a record is in the bytes of the container; `share` is the part of the record above it. */
+  fraction(id: RecordId, share: number): number;
+  /** `found` gets `null` when there are no records. It is not called when the search fails or is replaced. */
+  seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void;
+  stopSeek(): void;
+  readonly seeking: boolean;
+  /** Whether there are no records at all, as far as is known. */
+  readonly isEmpty: boolean;
+  /** Tells what is on screen. */
+  look(top: RecordId, bottom: RecordId, dir: Direction): void;
+  /** What to say while records are waited for. */
+  readonly note: string;
+  /** Records that are missing are not read from the file yet, so it can take a while. */
+  readonly isPartly: boolean;
+  /** How many characters the numbers of these records need, at least. */
+  digits(ids: ReadonlySet<RecordId>): number;
+}
+
+export interface ScrollerEvents {
+  /** A frame was drawn, or the state of the view has changed. */
+  frame(): void;
+  /** The current line has changed. */
+  current(): void;
+  /** The thumb was dragged. */
+  drag(fraction: number): void;
+  /** The text beside the thumb. */
+  tip(fraction: number): string;
+}
+
+interface Row {
+  id: RecordId;
+  line: Line;
+  index: number;
+  /** All lines of the record, as they were when this was drawn. */
+  lines: readonly Line[];
+  y: number;
+  height: number;
+}
+
+interface Layout {
+  rows: Row[];
+  /** Why there are no more rows. `null`: the view is full. */
+  tail: 'pending' | 'end' | null;
+  /** Where the last row ends. */
+  bottom: number;
+}
+
+const NO_ROWS: Layout = { rows: [], tail: null, bottom: 0 };
+
+const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === undefined;
+
+export class Scroller {
+  readonly #host: HTMLElement;
+  readonly #on: ScrollerEvents;
+  readonly #rowsEl = h('div.rows', { role: 'list' });
+  readonly #tailEl = h('div.edge-note', { hidden: true });
+  readonly #headEl = h('div.edge-note.head', { hidden: true });
+  readonly #flow = h('div.flow', {}, this.#rowsEl, this.#tailEl);
+  readonly #measureEl = h('div.rows.measure', { 'aria-hidden': 'true' });
+  readonly #bar: Scrollbar;
+
+  #source: Source | null = null;
+  #anchor: Anchor | null = null;
+  /** A place inside a record whose text is still being read. */
+  #isPlaceWaiting = false;
+  #current: Line | null = null;
+  /** As told when the place was shown; the line is looked up when its record is there. */
+  #currentRef: LineRef | null = null;
+  #currentLines: readonly Line[] | null = null;
+
+  #layout = NO_ROWS;
+  /** The anchor is the one from which `#layout` was made. */
+  #isDrawn = false;
+  /** Pixels that were asked for and are not walked yet. */
+  #wheel = 0;
+  #dir: Direction = 1;
+  /** The last line goes to the bottom as soon as it is certain which one that is. */
+  #toEnd = false;
+  #search: { since: number } | null = null;
+  #isDim = false;
+  #nothing: 'empty' | 'failed' | null = null;
+  /** Records above or below are waited for since then. */
+  readonly #pendingSince = { head: 0, tail: 0 };
+  #fraction = 0;
+
+  #wrap = false;
+  #width = 0;
+  #digits = 0;
+  readonly #pool = new Map<string, { line: Line; element: HTMLElement }>();
+  #heights = new WeakMap<Line, number>();
+  #isScheduled = false;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(host: HTMLElement, on: ScrollerEvents) {
+    this.#host = host;
+    this.#on = on;
+    const track = h('div.track');
+    host.append(this.#flow, this.#headEl, this.#measureEl, track);
+    this.#bar = new Scrollbar(track, {
+      seek: (fraction) => on.drag(fraction),
+      page: (dir) => this.page(dir),
+      release: () => this.schedule(),
+      tip: (fraction) => on.tip(fraction),
+    });
+    host.addEventListener('wheel', (event) => this.#wheeled(event), { passive: false });
+    // Selecting text can make the browser scroll the clipped content.
+    host.addEventListener('scroll', () => host.scrollTo(0, 0));
+    new ResizeObserver(() => {
+      if (host.clientWidth !== this.#width) this.#forgetHeights();
+      this.schedule();
+    }).observe(host);
+  }
+
+  // -------------------------------------------------------------- the state
+
+  get #height(): number {
+    return this.#host.clientHeight;
+  }
+  get waiting(): boolean {
+    return this.#isDim;
+  }
+  get nothing(): 'empty' | 'failed' | null {
+    return this.#nothing;
+  }
+  get current(): Line | null {
+    return this.#current;
+  }
+  get anchor(): Anchor | null {
+    return this.#anchor;
+  }
+  /** The place of the thumb. */
+  get fraction(): number {
+    return this.#fraction;
+  }
+
+  /** The line that an element in a row shows. */
+  lineAt(element: Element): Line | null {
+    const row = element.closest('.row');
+    const index = row ? [...this.#rowsEl.children].indexOf(row) : -1;
+    return this.#layout.rows[index]?.line ?? null;
+  }
+
+  elementOf(line: LineRef): HTMLElement | null {
+    const row = this.#rowOf(line);
+    const element = row && this.#rowsEl.children[this.#layout.rows.indexOf(row)];
+    return (element as HTMLElement | null | undefined) ?? null;
+  }
+
+  #rowOf({ id, key }: LineRef): Row | null {
+    return this.#layout.rows.find((row) => row.id === id && row.line.key === key) ?? null;
+  }
+
+  // --------------------------------------------------------------- changing
+
+  /**
+   * Shows the records of a source.
+   *
+   * @param source    `null`: they are still to come
+   * @param place     where to begin, and the current line
+   * @param keepRows  the rows on screen are of the same container: they stay until there are new ones
+   */
+  show(
+    source: Source | null,
+    place: { anchor: Anchor | null; fraction: number; current: LineRef | null },
+    keepRows: boolean,
+  ): void {
+    this.#source = source;
+    this.#search = null;
+    this.#anchor = null;
+    this.#isPlaceWaiting = false;
+    this.#isDrawn = false;
+    this.#wheel = 0;
+    this.#toEnd = false;
+    this.#dir = 1;
+    this.#nothing = null;
+    this.#current = null;
+    this.#currentRef = place.current;
+    this.#currentLines = null;
+    this.#fraction = place.fraction;
+    this.#pool.clear();
+    if (!keepRows) {
+      this.#clear();
+      this.#digits = 0;
+    }
+    if (!source) return;
+    const { anchor, fraction } = place;
+    const take = (id: RecordId) => {
+      this.#anchor = anchor?.id === id ? { ...anchor } : { id, line: 0, px: 0 };
+      this.#isPlaceWaiting = this.#anchor.line > 0;
+    };
+    if (anchor && source.has(anchor.id)) take(anchor.id);
+    else this.#seek(anchor ? { id: anchor.id } : { fraction }, 1, take);
+    this.schedule();
+  }
+
+  /** The rows of one container must never be seen under the name of another. */
+  #clear(): void {
+    this.#layout = NO_ROWS;
+    this.#rowsEl.replaceChildren();
+    this.#note(this.#headEl, false);
+    this.#note(this.#tailEl, false);
+    this.#setDim(false);
+    this.#bar.update(0, 1, true);
+    this.#on.frame();
+  }
+
+  /** The container cannot be read. */
+  fail(): void {
+    this.#clear();
+    this.#nothing = 'failed';
+  }
+
+  setWrap(wrap: boolean): void {
+    if (wrap === this.#wrap) return;
+    this.#wrap = wrap;
+    this.#forgetHeights();
+    this.#pool.clear(); // a closed record is longer with Wrap
+    this.schedule();
+  }
+
+  /**
+   * Runs `change`, which alters lines or their look, and keeps the place: the line
+   * at the top stays there, or the nearest one around it if it was folded away.
+   * With `pin` that line keeps its place on screen instead.
+   */
+  update(change: () => void, pin?: LineRef): void {
+    const top = this.#lineAtAnchor();
+    const pinned = pin && this.#rowOf(pin);
+    change();
+    const { anchor } = this;
+    const source = this.#source;
+    if (!source || !anchor || !source.has(anchor.id)) return;
+    this.#toEnd = false;
+    this.#dir = 1; // what is opened grows downwards
+    if (pin && pinned && source.has(pin.id)) {
+      this.#wheel = 0;
+      this.#place(pin.id, findLine(source.lines(pin.id), pin), pinned.y);
+    } else if (top) {
+      const lines = source.lines(anchor.id);
+      const line = findLine(lines, top);
+      if (lines[line]?.key !== top.key) anchor.px = 0;
+      anchor.line = line;
+      this.#isDrawn = false;
+    }
+    this.#settleCurrent();
+    this.schedule();
+  }
+
+  /** Records, texts or the state of a search have changed. */
+  changed(): void {
+    const source = this.#source;
+    if (!source) return;
+    if (this.#search && !source.seeking) {
+      this.#search = null; // it has failed, or it was stopped
+      if (!this.#anchor) this.#nothing = 'failed';
+    }
+    if (this.#anchor && !source.has(this.#anchor.id)) {
+      // The server does not know it any more, and the cache has started anew.
+      if (!source.seeking) this.#lookAgain();
+    } else if (this.#nothing === 'empty' && !source.isEmpty && !this.#search) {
+      this.#seek({ fraction: 0 }, 1, (id) => this.#place(id, 0, 0));
+    } else {
+      this.#keepPlace();
+    }
+    this.schedule();
+  }
+
+  #lookAgain(): void {
+    this.#anchor = null;
+    this.#isDrawn = false;
+    this.#wheel = 0;
+    this.#seek({ fraction: this.#fraction }, 1, (id) => this.#place(id, 0, 0));
+  }
+
+  /**
+   * A record on screen may have got more lines, because its text has come. The rows
+   * that the user sees must not move, so one of them is held where it is.
+   */
+  #keepPlace(): void {
+    const source = this.#source;
+    const { rows } = this.#layout;
+    if (!source || !this.#isDrawn) return;
+    if (!rows.some((row) => source.has(row.id) && source.lines(row.id) !== row.lines)) return;
+    // After scrolling up, a text grows upwards: the rows below it are held.
+    const from = this.#dir === -1 ? rows.findIndex(({ line }) => isWaiting(line)) + 1 : 0;
+    const canHold = ({ id, line }: Row) => !isWaiting(line) && source.has(id);
+    const held = rows.slice(from).find(canHold) ?? rows.find(canHold);
+    if (held) this.#place(held.id, findLine(source.lines(held.id), held.line), held.y);
+  }
+
+  /** The current line follows to the same line, or to the nearest one around it. */
+  #settleCurrent(): void {
+    const source = this.#source;
+    const before = this.#current ?? this.#currentRef;
+    if (!source || !before || !source.has(before.id)) return;
+    const lines = source.lines(before.id);
+    if (lines === this.#currentLines) return;
+    if (lines.some(isWaiting) && !lines.some(({ key }) => key === before.key)) return; // it may come back
+    this.#currentLines = lines;
+    const line = lines[findLine(lines, before)] as Line;
+    this.#current = line.kind === 'gone' ? null : line;
+    this.#currentRef = null;
+    if (line.key !== before.key || line.kind !== before.kind) this.#on.current();
+  }
+
+  #lineAtAnchor(): Line | undefined {
+    const { id, line } = this.#anchor ?? { id: '', line: 0 };
+    return this.#source?.has(id) ? this.#source.lines(id)[line] : undefined;
+  }
+
+  // ----------------------------------------------------------------- moving
+
+  #wheeled(event: WheelEvent): void {
+    if (event.ctrlKey || !event.deltaY) return; // zooming with two fingers, a sideways swipe
+    const target = event.target as Element;
+    if (target.closest('textarea, .popover')) return; // these scroll on their own
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? LINE : event.deltaMode === 2 ? this.#height : 1;
+    this.moveBy(event.deltaY * unit);
+  }
+
+  moveBy(pixels: number): void {
+    if (!this.#source || !pixels) return;
+    if (this.#search && this.#anchor) {
+      this.#search = null;
+      this.#source.stopSeek();
+    }
+    this.#isPlaceWaiting = false;
+    this.#toEnd = false;
+    this.#wheel += pixels;
+    this.#dir = pixels > 0 ? 1 : -1;
+    this.schedule();
+  }
+
+  page(dir: Direction): void {
+    this.moveBy(dir * (this.#height - LINE));
+  }
+
+  /** Starts looking for a record. `then` places the anchor. */
+  #seek(from: WindowFrom, dir: Direction, then: (id: RecordId) => void): void {
+    // Another target does not make the rows any fresher.
+    const search = { since: this.#search?.since ?? performance.now() };
+    this.#search = search;
+    this.#source?.seek(from, dir, (id) => {
+      if (this.#search !== search) return;
+      this.#search = null;
+      this.#nothing = id === null ? 'empty' : null;
+      if (id === null) this.#anchor = null;
+      else then(id);
+      this.schedule();
+    });
+    this.#wakeAfter(search.since);
+  }
+
+  /** Looks at the clock again when something has been waited for long enough. */
+  #wakeAfter(since: number): void {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => this.schedule(), Math.max(0, since + PATIENCE - performance.now()) + 1);
+  }
+
+  /**
+   * Jumps to a record.
+   *
+   * @param to  its first line at the top, and `select` makes it current; or its last
+   *            line at the bottom of the view; or that, with room for a note below it
+   */
+  jump(from: WindowFrom, dir: Direction, to: 'top' | 'select' | 'bottom' | 'above-note'): void {
+    if (!this.#source) return;
+    this.#wheel = 0;
+    this.#toEnd = false;
+    this.#isPlaceWaiting = false;
+    this.#seek(from, dir, (id) => {
+      const lines = this.#source?.lines(id) ?? [];
+      const last = lines.length - 1;
+      this.#wheel = 0;
+      this.#dir = dir;
+      if (to === 'top' || to === 'select') {
+        this.#place(id, 0, 0);
+        if (to === 'select') this.#setCurrent(lines[0] as Line);
+        return;
+      }
+      this.#toEnd = to === 'bottom';
+      const room = to === 'bottom' ? 0 : LINE;
+      this.#place(id, last, this.#height - room - this.#heightOf(lines[last] as Line));
+    });
+    this.schedule();
+  }
+
+  /** Puts a line so many pixels below the top of the view. */
+  #place(id: RecordId, line: number, y: number): void {
+    this.#anchor = { id, line, px: 0 };
+    this.#isDrawn = false;
+    this.#walk(-y);
+  }
+
+  /** The line after or before a line, across records. */
+  #step(
+    { id, line }: { id: RecordId; line: number },
+    dir: Direction,
+  ): Pick<Anchor, 'id' | 'line'> | 'pending' | 'end' {
+    const source = this.#source as Source;
+    const to = line + dir;
+    if (to >= 0 && to < source.lines(id).length) return { id, line: to };
+    const next = source.next(id, dir);
+    if (next === 'pending' || next === 'end') return next;
+    return { id: next, line: dir > 0 ? 0 : source.lines(next).length - 1 };
+  }
+
+  /**
+   * Moves the anchor by pixels. What cannot be walked yet is kept for the next
+   * frame, unless `keepsRest` is false. Says whether records above are waited for.
+   */
+  #walk(pixels: number, keepsRest = true): boolean {
+    const { anchor } = this;
+    const source = this.#source;
+    if (!anchor || !source) return false;
+    const height = () => this.#heightOf(source.lines(anchor.id)[anchor.line] as Line);
+    anchor.px += pixels;
+    while (anchor.px < 0) {
+      const previous = this.#step(anchor, -1);
+      if (typeof previous === 'string') {
+        if (previous === 'pending' && keepsRest) this.#wheel += anchor.px;
+        anchor.px = 0;
+        return previous === 'pending';
+      }
+      Object.assign(anchor, previous);
+      anchor.px += height();
+    }
+    for (;;) {
+      const past = anchor.px - height();
+      if (past < 0) return false;
+      const next = this.#step(anchor, 1);
+      if (typeof next === 'string') {
+        // One pixel of the last line stays, so that there is an anchor.
+        if (next === 'pending' && keepsRest) this.#wheel += past + 1;
+        anchor.px -= past + 1;
+        return false;
+      }
+      anchor.px = past;
+      Object.assign(anchor, next);
+    }
+  }
+
+  // ---------------------------------------------------------------- drawing
+
+  schedule(): void {
+    if (this.#isScheduled) return;
+    this.#isScheduled = true;
+    requestAnimationFrame(() => {
+      this.#isScheduled = false;
+      this.#frame();
+    });
+  }
+
+  #frame(): void {
+    const source = this.#source;
+    if (!this.#height) return; // the page shows something else
+    if (source && !this.#search) this.#setDim(false);
+    const { anchor } = this;
+    if (!source || !anchor || !source.has(anchor.id)) {
+      if (this.#nothing) this.#clear();
+      else this.#wait();
+      return;
+    }
+    if (this.#isPlaceWaiting) {
+      const lines = source.lines(anchor.id);
+      if (anchor.line >= lines.length - 1 && lines.some(isWaiting)) return; // `changed` goes on
+      this.#isPlaceWaiting = false;
+    }
+    let isAboveWaited = this.#layOut();
+    const digits = source.digits(new Set(this.#layout.rows.map(({ id }) => id)));
+    if (digits !== this.#digits) {
+      this.#digits = digits;
+      this.#host.style.setProperty('--digits', String(digits));
+      if (this.#wrap) {
+        this.#forgetHeights();
+        isAboveWaited = this.#layOut();
+      }
+    }
+    this.#settleCurrent();
+    this.#paint(isAboveWaited);
+    this.#wait();
+  }
+
+  /** While a search runs, the rows get dim after a while. */
+  #wait(): void {
+    if (!this.#search) return;
+    if (performance.now() - this.#search.since < PATIENCE) {
+      this.#wakeAfter(this.#search.since);
+      return;
+    }
+    if (this.#layout.rows.length === 0) this.#note(this.#tailEl, true);
+    if (this.#isDim) return;
+    this.#setDim(true);
+    this.#on.frame();
+  }
+
+  #setDim(isDim: boolean): void {
+    this.#isDim = isDim;
+    this.#flow.classList.toggle('waiting', isDim);
+  }
+
+  /** Finds the rows of a frame. Says whether records above are waited for. */
+  #layOut(): boolean {
+    const source = this.#source as Source;
+    const anchor = this.#anchor as Anchor;
+    let isAboveWaited = false;
+    // Lines may have become fewer or lower since the anchor was set.
+    anchor.line = Math.min(anchor.line, source.lines(anchor.id).length - 1);
+    if (anchor.px >= this.#heightOf(source.lines(anchor.id)[anchor.line] as Line)) anchor.px = 0;
+    if (this.#wheel) {
+      const pixels = this.#wheel;
+      this.#wheel = 0;
+      isAboveWaited = this.#walk(pixels);
+    }
+    this.#layout = this.#fill();
+    // The view ends with the last line, never below it.
+    const over = this.#layout.bottom - this.#height;
+    if (this.#layout.tail === 'end' && (over < 0 || (over > 0 && this.#toEnd))) {
+      isAboveWaited = this.#walk(over, false) || isAboveWaited;
+      this.#layout = this.#fill();
+    }
+    if (this.#layout.tail === 'end') this.#toEnd = false;
+    return isAboveWaited;
+  }
+
+  /** Lines from the anchor down until the view, and a little more, is full. */
+  #fill(): Layout {
+    const source = this.#source as Source;
+    const rows: Row[] = [];
+    let at: Pick<Anchor, 'id' | 'line'> = this.#anchor as Anchor;
+    let y = -(this.#anchor as Anchor).px;
+    while (y < this.#height + OVERSCAN) {
+      const lines = source.lines(at.id);
+      const line = lines[at.line] as Line;
+      const height = this.#heightOf(line);
+      rows.push({ id: at.id, line, index: at.line, lines, y, height });
+      y += height;
+      const next = this.#step(at, 1);
+      if (typeof next === 'string') return { rows, tail: next, bottom: y };
+      at = next;
+    }
+    return { rows, tail: null, bottom: y };
+  }
+
+  #elementFor(line: Line): HTMLElement {
+    const key = `${line.id} ${line.key}`;
+    const known = this.#pool.get(key);
+    if (known?.line === line) return known.element;
+    const element = (this.#source as Source).draw(line);
+    this.#pool.set(key, { line, element });
+    return element;
+  }
+
+  /** Wrapped lines are measured once, in a hidden copy of the rows. */
+  #heightOf(line: Line): number {
+    if (!this.#wrap) return LINE;
+    let height = this.#heights.get(line);
+    if (height === undefined) {
+      const element = this.#elementFor(line);
+      if (!element.isConnected) this.#measureEl.append(element);
+      height = element.getBoundingClientRect().height || LINE;
+      this.#heights.set(line, height);
+    }
+    return height;
+  }
+
+  #forgetHeights(): void {
+    this.#width = this.#host.clientWidth;
+    this.#heights = new WeakMap();
+  }
+
+  #paint(isAboveWaited: boolean): void {
+    const { rows, tail } = this.#layout;
+    const shown = rows.map(({ line }) => this.#elementFor(line));
+    const kept = new Set<Element>(shown);
+    // The rows that left go first, so the ones that stay are never moved.
+    for (const element of [...this.#rowsEl.children]) if (!kept.has(element)) element.remove();
+    let cursor = this.#rowsEl.firstChild;
+    shown.forEach((element, index) => {
+      element.classList.toggle('current', rows[index]?.line === this.#current);
+      if (element === cursor) cursor = cursor.nextSibling;
+      else this.#rowsEl.insertBefore(element, cursor);
+    });
+    this.#measureEl.replaceChildren();
+    if (this.#pool.size > POOL) {
+      for (const [key, { element }] of this.#pool) if (!kept.has(element)) this.#pool.delete(key);
+    }
+    const ratio = window.devicePixelRatio || 1;
+    const { px } = this.#anchor as Anchor;
+    this.#flow.style.transform = `translateY(${-Math.round(px * ratio) / ratio}px)`;
+    this.#isDrawn = true;
+    this.#noteAfterAWhile('head', isAboveWaited);
+    this.#noteAfterAWhile('tail', tail === 'pending');
+    this.#updateBar();
+    this.#lookAround();
+    this.#on.frame();
+  }
+
+  #lookAround(): void {
+    const source = this.#source as Source;
+    const { rows } = this.#layout;
+    if (source.seeking) return; // these rows are about to go
+    const bottom = rows.findLast(({ y }) => y < this.#height) ?? rows[0];
+    if (rows[0] && bottom) source.look(rows[0].id, bottom.id, this.#dir);
+  }
+
+  /** An ordinary request is answered so fast that a note would only flash. The end of the indexed part is no such. */
+  #noteAfterAWhile(edge: 'head' | 'tail', isPending: boolean): void {
+    const now = performance.now();
+    if (!isPending) this.#pendingSince[edge] = 0;
+    else if (!this.#pendingSince[edge]) this.#pendingSince[edge] = now;
+    const since = this.#pendingSince[edge];
+    const isLong = isPending && (this.#source?.isPartly === true || now - since >= PATIENCE);
+    this.#note(edge === 'head' ? this.#headEl : this.#tailEl, isLong);
+    if (isPending && !isLong) this.#wakeAfter(since);
+  }
+
+  #note(element: HTMLElement, isShown: boolean): void {
+    element.hidden = !isShown;
+    element.textContent = isShown && this.#source ? this.#source.note : '';
+  }
+
+  /** The thumb shows the place in the bytes of the container. */
+  #updateBar(): void {
+    const source = this.#source as Source;
+    const { rows, tail, bottom } = this.#layout;
+    const first = rows[0] as Row;
+    const last = rows.findLast(({ y }) => y < this.#height) ?? first;
+    const isAtEnd = tail === 'end' && bottom <= this.#height + 0.5;
+    const isAll = isAtEnd && first.index === 0 && first.y === 0 && source.next(first.id, -1) === 'end';
+    const top = source.fraction(first.id, first.index / first.lines.length);
+    const end = isAtEnd ? 1 : source.fraction(last.id, (last.index + 1) / last.lines.length);
+    this.#fraction = isAll ? 0 : isAtEnd ? 1 : top;
+    this.#bar.update(this.#fraction, end - top, isAll);
+  }
+
+  // -------------------------------------------------------- the current line
+
+  #setCurrent(line: Line): void {
+    this.#current = line;
+    this.#currentRef = null;
+    this.#currentLines = this.#source?.lines(line.id) ?? null;
+    this.#on.current();
+  }
+
+  /** Makes a line current, and scrolls just enough to show all of it. */
+  select(line: Line): void {
+    this.#setCurrent(line);
+    const row = this.#rowOf(line);
+    if (row) {
+      this.#reveal(row.y, row.height);
+    } else if (this.#source?.has(line.id)) {
+      this.#wheel = 0;
+      this.#place(line.id, findLine(this.#source.lines(line.id), line), this.#height / 3);
+    }
+    this.schedule();
+  }
+
+  #reveal(y: number, height: number): void {
+    const below = y + height - this.#height;
+    if (y < 0) this.moveBy(y);
+    // Of a line that is higher than the view, the start is shown.
+    else if (below > 0) this.moveBy(Math.min(y, below));
+  }
+
+  /** Makes the next or the previous line current; the first one on screen, if the current one is not there. */
+  selectNeighbour(dir: Direction): void {
+    const { rows } = this.#layout;
+    const row = this.#current && this.#rowOf(this.#current);
+    const isOnScreen = row && row.y < this.#height && row.y + row.height > 0;
+    if (!row || !isOnScreen) {
+      const first = rows.find(({ y }) => y >= 0) ?? rows[0];
+      if (first) this.select(first.line);
+      return;
+    }
+    const next = this.#step({ id: row.id, line: row.index }, dir);
+    if (typeof next === 'string') return;
+    const line = this.#source?.lines(next.id)[next.line] as Line;
+    this.#setCurrent(line);
+    const height = this.#heightOf(line);
+    this.#reveal(dir > 0 ? row.y + row.height : row.y - height, height);
+    this.schedule();
+  }
+
+  /** The line that holds another one. `null` for the first line of a record. */
+  holderOf(line: Line): Line | null {
+    const lines = this.#source?.lines(line.id) ?? [];
+    const depth = line.kind === 'close' ? line.depth : line.depth - 1;
+    return (
+      lines.slice(0, lines.indexOf(line)).findLast((other) => other.isOpen && other.depth === depth) ?? null
+    );
+  }
+}
