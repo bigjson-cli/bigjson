@@ -126,12 +126,12 @@ impl Lines {
     /// [`first_record_offset`](crate::source::first_record_offset) gives.
     ///
     /// With a `cache`, and for a file of
-    /// [`CACHED_INDEX_MIN_FILE_BYTES`](crate::limits::CACHED_INDEX_MIN_FILE_BYTES)
+    /// [`CACHED_INDEX_MIN_FILE_BYTES`]
     /// or more, a saved index with the same path and identity is taken over, and
     /// [`progress`](Container::progress) is then done at once. A complete
     /// [`index`](Container::index) saves it, and removes the oldest files of the
     /// folder's indexes until they take at most
-    /// [`INDEX_CACHE_MAX_BYTES`](crate::limits::INDEX_CACHE_MAX_BYTES). Other
+    /// [`INDEX_CACHE_MAX_BYTES`]. Other
     /// files in the folder are left alone.
     ///
     /// The cache never causes an error. A damaged file in it is deleted and the

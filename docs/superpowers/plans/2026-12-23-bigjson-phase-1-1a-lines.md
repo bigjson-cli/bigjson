@@ -8,8 +8,8 @@ Short names: `core` is `crates/bigjson-core`. "Small chunks" are chunks of 64 by
 
 Files: `core/src/source.rs`, `core/tests/usage_source.rs`.
 
-- [ ] Switch on `open_read_and_compare` and `refuse_what_cannot_be_read`.
-- [ ] Unit tests in `source.rs`:
+- [x] Switch on `open_read_and_compare` and `refuse_what_cannot_be_read`.
+- [x] Unit tests in `source.rs`:
 
 | Test | Input | Result |
 |---|---|---|
@@ -28,14 +28,14 @@ Files: `core/src/source.rs`, `core/tests/usage_source.rs`.
 | `a_folder_at_the_path_has_changed` (added) | the file is replaced by a folder | `Changed` |
 | `a_new_byte_order_mark_has_changed` (added) | empty, then a byte-order mark and `1` | `Changed` |
 
-- [ ] Commit: `feat: read files and compare their identities`
+- [x] Commit: `feat: read files and compare their identities`
 
 ## Task 2: Neighbours of a line without an index
 
 Files: `core/src/jsonl.rs`, `core/src/jsonl/reader.rs`, `core/src/jsonl/test_sources.rs` (sources for tests), `core/tests/usage_jsonl.rs`.
 
-- [ ] Switch on `find_records_before_the_index_exists` and `an_empty_file_has_no_records`. The second one also calls `index`, so it passes at the end of task 3 and is switched on there.
-- [ ] Unit tests in `jsonl.rs`, with the bytes `a\r\n\nbb\nccc`:
+- [x] Switch on `find_records_before_the_index_exists` and `an_empty_file_has_no_records`. The second one also calls `index`, so it passes at the end of task 3 and is switched on there.
+- [x] Unit tests in `jsonl.rs`, with the bytes `a\r\n\nbb\nccc`:
 
 | Test | Question | Result |
 |---|---|---|
@@ -50,14 +50,14 @@ Files: `core/src/jsonl.rs`, `core/src/jsonl/reader.rs`, `core/src/jsonl/test_sou
 | `a_lone_carriage_return_at_the_end_is_text` (added) | `a\r` without `\n` | the text is 0 to 2 |
 | `a_question_for_no_records` (added) | `count` 0 | no records, `End::More` |
 
-- [ ] Commit: `feat: find lines without an index`
+- [x] Commit: `feat: find lines without an index`
 
 ## Task 3: The index
 
 Files: `core/src/jsonl.rs`, `core/src/jsonl/index.rs`, `core/src/jsonl/index_tests.rs`, `core/src/jsonl/property_tests.rs`, `core/src/jsonl/test_sources.rs`, `core/tests/usage_jsonl.rs`.
 
-- [ ] Switch on `index_and_go_to_a_number` and `an_empty_file_has_no_records`.
-- [ ] Tests:
+- [x] Switch on `index_and_go_to_a_number` and `an_empty_file_has_no_records`.
+- [x] Tests:
 
 | Test | Input | Result |
 |---|---|---|
@@ -71,14 +71,14 @@ Files: `core/src/jsonl.rs`, `core/src/jsonl/index.rs`, `core/src/jsonl/index_tes
 | `a_failed_read_is_reported_and_tried_again` (added) | one read fails, `index` again | `Error::Read`, then `Ok` with all lines |
 | `a_line_longer_than_many_chunks_is_not_read_again` (added) | one long line over 100 indexed chunks | its end is found with reads in at most a few chunks |
 
-- [ ] Commit: `feat: index the lines of a file in parallel`
+- [x] Commit: `feat: index the lines of a file in parallel`
 
 ## Task 4: Growing
 
 Files: `core/src/jsonl.rs`, `core/src/jsonl/index.rs`, `core/src/jsonl/index_tests.rs`, `core/src/jsonl/property_tests.rs`, `core/tests/usage_jsonl.rs`.
 
-- [ ] Switch on `go_on_when_the_file_grows`.
-- [ ] Tests:
+- [x] Switch on `go_on_when_the_file_grows`.
+- [x] Tests:
 
 | Test | Input | Result |
 |---|---|---|
@@ -88,13 +88,13 @@ Files: `core/src/jsonl.rs`, `core/src/jsonl/index.rs`, `core/src/jsonl/index_tes
 | `an_old_window_reads_the_old_source` | `bytes()` taken before `grow` | its size is the old one |
 | `growing_equals_a_fresh_index` (added property) | the bytes cut at a random place, indexed, then grown | every lookup equals a plain split |
 
-- [ ] Commit: `feat: go on when a file of lines grows`
+- [x] Commit: `feat: go on when a file of lines grows`
 
 ## Task 5: The cache
 
 Files: `core/src/jsonl.rs`, `core/src/jsonl/cache.rs`, `core/src/jsonl/cache_tests.rs`.
 
-- [ ] Tests, with a smallest cached size of 1 KiB:
+- [x] Tests, with a smallest cached size of 1 KiB:
 
 | Test | Input | Result |
 |---|---|---|
@@ -110,14 +110,14 @@ Files: `core/src/jsonl.rs`, `core/src/jsonl/cache.rs`, `core/src/jsonl/cache_tes
 | `temporary_files_of_a_crash_are_deleted` (added) | two temporary files, one of them 61 minutes old | the old one is gone, the other one stays |
 | `a_grown_file_is_saved_with_its_new_identity` (added) | index, grow, index, open again with the new identity | `done` at once |
 
-- [ ] Commit: `feat: keep the index of a large file between runs`
+- [x] Commit: `feat: keep the index of a large file between runs`
 
 ## Task 6: The benchmark
 
 Files: `core/benches/index.rs`, `core/Cargo.toml`, `Cargo.toml`, `Cargo.lock`.
 
-- [ ] `index_lines` with criterion 0.8.2: 256 MiB of 300-byte lines in the system's folder for temporary files, on a rayon pool of all cores but one, throughput in bytes.
-- [ ] Commit: `test: add a benchmark for the index`
+- [x] `index_lines` with criterion 0.8.2: 256 MiB of 300-byte lines in the system's folder for temporary files, on a rayon pool of all cores but one, throughput in bytes.
+- [x] Commit: `test: add a benchmark for the index`
 
 ## Decisions left to the package
 

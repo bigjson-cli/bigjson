@@ -77,11 +77,11 @@ pub struct Identity {
     /// Modification time, as exact as the system gives it.
     pub modified: SystemTime,
     /// SHA-256 of the first
-    /// [`IDENTITY_PART_BYTES`](crate::limits::IDENTITY_PART_BYTES), or of the
+    /// [`IDENTITY_PART_BYTES`], or of the
     /// whole file when it is shorter.
     pub head: [u8; 32],
     /// SHA-256 of the last
-    /// [`IDENTITY_PART_BYTES`](crate::limits::IDENTITY_PART_BYTES), or of the
+    /// [`IDENTITY_PART_BYTES`], or of the
     /// whole file when it is shorter.
     pub tail: [u8; 32],
 }
@@ -253,7 +253,7 @@ pub enum DiskState {
 /// spec, section 6, "Changes on disk").
 ///
 /// With `S` for the size in `known` and `P` for
-/// [`IDENTITY_PART_BYTES`](crate::limits::IDENTITY_PART_BYTES) or `S`,
+/// [`IDENTITY_PART_BYTES`] or `S`,
 /// whichever is smaller, the first rule that fits decides:
 ///
 /// 1. No file at the path: `Gone`. A folder there: `Changed`.
@@ -268,7 +268,7 @@ pub enum DiskState {
 /// One exception to rule 3: when [`first_record_offset`] of the larger file
 /// fails, or differs from that of its first `S` bytes, the file has changed.
 /// This can only happen when `S` is below
-/// [`ENCODING_PROBE_BYTES`](crate::limits::ENCODING_PROBE_BYTES).
+/// [`ENCODING_PROBE_BYTES`].
 ///
 /// Whether pending changes on the last record turn `Grown` into a change is the
 /// caller's question.
@@ -327,7 +327,7 @@ fn has_grown(now: &SourceFile, known: &Identity) -> Result<bool, Error> {
 /// Returns 3 when the file starts with the UTF-8 byte-order mark `EF BB BF`,
 /// otherwise 0. The mark stays in the file; it belongs to no record.
 ///
-/// Only the first [`ENCODING_PROBE_BYTES`](crate::limits::ENCODING_PROBE_BYTES)
+/// Only the first [`ENCODING_PROBE_BYTES`]
 /// are looked at, or fewer in a shorter file. An empty file is accepted.
 ///
 /// # Errors
