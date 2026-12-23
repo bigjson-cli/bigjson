@@ -2,7 +2,9 @@
 // Each module fills its own elements and calls the session; they do not know
 // one another, except for what is passed here.
 import { mountBanners } from './banner.ts';
+import { mountDrop } from './drop.ts';
 import { resetLayers, toast } from './layers.ts';
+import { mountOpenFiles } from './openfiles.ts';
 import type { Session } from './session.ts';
 import { mountSidebar } from './sidebar.ts';
 import { mountStatusBar } from './statusbar.ts';
@@ -24,5 +26,7 @@ export function mountPanels(session: Session): void {
   mountViewbar(session);
   mountSidebar(session);
   mountStatusBar(session);
+  mountOpenFiles(session);
+  mountDrop(session, signal);
   mountBanners(session);
 }

@@ -1,0 +1,327 @@
+// The Open dialog: a file browser served by bigjson.
+
+import { RequestError } from './client.ts';
+import { $, h, icon } from './dom.ts';
+import { formatBytes } from './format.ts';
+import { arrowKeys, openDialog } from './layers.ts';
+import type { FsEntry, RecentFile } from './protocol/index.ts';
+import type { Session } from './session.ts';
+
+/** How many completions of a path are offered. */
+const COMPLETIONS = 20;
+/** How many recent files the dialog shows. */
+const RECENT = 4;
+
+export interface OpenFiles {
+  /** Shows the Open dialog. */
+  open(): void;
+}
+
+// A path comes from the server, so it can be one of Windows.
+const separatorOf = (path: string): string => (path.includes('\\') && !path.includes('/') ? '\\' : '/');
+
+export const join = (folder: string, name: string): string =>
+  folder.endsWith(separatorOf(folder)) ? folder + name : `${folder}${separatorOf(folder)}${name}`;
+
+const withSeparator = (folder: string): string => join(folder, '');
+
+/** The path without its last part. The root keeps its separator. */
+export function parentOf(path: string): string {
+  const separator = separatorOf(path);
+  const parent = path.slice(0, path.lastIndexOf(separator));
+  return parent === '' || parent.endsWith(':') ? parent + separator : parent;
+}
+
+/** The folders from the root to a folder, each with its name and its path. */
+function stepsTo(folder: string): [string, string][] {
+  const separator = separatorOf(folder);
+  const parts = folder.split(separator).filter(Boolean);
+  const root = separator === '/' ? '/' : `${parts.shift() ?? ''}\\`;
+  const steps: [string, string][] = [[root, root]];
+  for (const part of parts) steps.push([part, join(steps.at(-1)?.[1] ?? root, part)]);
+  return steps;
+}
+
+const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+export function mountOpenFiles(session: Session): OpenFiles {
+  let isShown = false;
+
+  function open(): void {
+    if (isShown) return;
+    isShown = true;
+    showBrowser(session, () => {
+      isShown = false;
+    });
+  }
+
+  for (const id of ['open-files', 'add-file', 'empty-open']) $(id).onclick = open;
+
+  // A folder on the command line opens the dialog there, once.
+  let hasOpenedFolder = false;
+  const openFolder = () => {
+    if (hasOpenedFolder || session.openDialog === null) return;
+    hasOpenedFolder = true;
+    open();
+  };
+  session.client.onState(openFolder);
+  openFolder();
+  return { open };
+}
+
+/** One showing of the dialog. It starts fresh every time. */
+function showBrowser(session: Session, closed: () => void): void {
+  const { client } = session;
+  const chosen = new Set<string>();
+  /** The folder that is listed; empty before the first answer. */
+  let folder = '';
+  let entries: FsEntry[] = [];
+  let all = false;
+  let listed = 0;
+  let completed = 0;
+  let isOpening = false;
+  let isClosed = false;
+
+  const input = h('input.text-input.mono', {
+    'aria-label': 'Path',
+    autocomplete: 'off',
+    spellcheck: false,
+    autofocus: true,
+  });
+  input.setAttribute('list', 'path-options');
+  const options = h('datalist', { id: 'path-options' });
+  const crumbs = h('nav.crumbs', { 'aria-label': 'Folder' });
+  const list = h('div.browser-list', {
+    role: 'listbox',
+    'aria-multiselectable': 'true',
+    'aria-label': 'Files',
+  });
+  const kinds = h(
+    'select.text-input',
+    { 'aria-label': 'Which files' },
+    h('option', { value: 'json' }, 'JSON files'),
+    h('option', { value: 'all' }, 'All files'),
+  );
+  const recent = h('div.browser-recent', {}, h('h3', {}, 'Recent'));
+  const error = h('p.dialog-error', { role: 'alert', hidden: true });
+
+  function tell(messages: string[]): void {
+    error.replaceChildren(...messages.map((message) => h('span', {}, message, h('br'))));
+    error.hidden = messages.length === 0;
+  }
+
+  function showButton(): void {
+    const button = dialog.buttons[1] as HTMLButtonElement;
+    button.disabled = chosen.size === 0 || isOpening;
+    button.textContent = chosen.size > 1 ? `Open ${chosen.size} files` : 'Open file';
+  }
+
+  /** A row is changed in place, so that a double click reaches it. */
+  function mark(row: Element, path: string): void {
+    const isChosen = chosen.has(path);
+    row.setAttribute('aria-selected', String(isChosen));
+    row.querySelector('.i')?.replaceWith(icon(isChosen ? 'check' : 'file'));
+  }
+
+  function markAll(): void {
+    for (const row of list.querySelectorAll<HTMLElement>('[data-file]')) {
+      mark(row, join(folder, row.dataset.file ?? ''));
+    }
+    showButton();
+  }
+
+  function rowOf(entry: FsEntry): HTMLElement {
+    const path = join(folder, entry.name);
+    const attributes = { type: 'button', role: 'option', 'aria-selected': 'false' };
+    if (entry.kind === 'folder') {
+      return h(
+        'button.browser-row',
+        { ...attributes, onclick: () => show(path) },
+        icon('folder'),
+        h('span.text', {}, entry.name),
+        h('span'),
+        h('span'),
+      );
+    }
+    const row = h(
+      'button.browser-row',
+      attributes,
+      icon('file'),
+      h('span.text', {}, entry.name),
+      h('span.hint', {}, entry.size === null ? '' : formatBytes(entry.size)),
+      h('span.hint', {}, entry.mtime === null ? '' : DATE.format(entry.mtime)),
+    );
+    row.dataset.file = entry.name;
+    row.onclick = () => {
+      if (!chosen.delete(path)) chosen.add(path);
+      mark(row, path);
+      showButton();
+    };
+    row.ondblclick = () => {
+      chosen.add(path);
+      openChosen();
+    };
+    mark(row, path);
+    return row;
+  }
+
+  function render(cut: boolean): void {
+    crumbs.replaceChildren(
+      ...stepsTo(folder).flatMap(([label, path], index) => {
+        const button = h('button', { type: 'button', onclick: () => show(path) }, label);
+        return index > 1 ? [h('span', {}, separatorOf(folder)), button] : [button];
+      }),
+    );
+    list.replaceChildren(...entries.map(rowOf));
+    if (cut) list.append(h('p.browser-note', {}, `Only the first ${entries.length} entries are shown.`));
+    showButton();
+  }
+
+  /** Lists a folder. `false`: it cannot be listed, or a newer request has taken over. */
+  async function load(path: string): Promise<boolean | RequestError> {
+    listed += 1;
+    const request = listed;
+    try {
+      const answer = await client.request('fs.list', { path, all });
+      if (request !== listed || isClosed) return false;
+      folder = answer.path;
+      entries = answer.entries;
+      render(answer.cut);
+      return true;
+    } catch (failure) {
+      return request === listed && !isClosed && failure instanceof RequestError ? failure : false;
+    }
+  }
+
+  /** Goes to a folder by a click: the path field follows. */
+  async function show(path: string): Promise<void> {
+    const result = await load(path);
+    if (result === true) {
+      input.value = withSeparator(folder);
+      tell([]);
+    } else if (result && result.code !== 'bad_request') tell([result.message]);
+  }
+
+  /** Shows what the typed path names: a folder, or a file in its folder. */
+  async function follow(typed: string): Promise<void> {
+    const separator = separatorOf(typed);
+    const at = typed.lastIndexOf(separator);
+    if (at < 0) return;
+    const inside = parentOf(typed);
+    const name = typed.slice(at + 1);
+    if (inside !== folder && (await load(inside)) !== true) return;
+    if (input.value !== typed || name === '') return;
+    const entry = entries.find((known) => known.name === name);
+    if (entry?.kind === 'folder') await load(join(folder, name));
+    if (entry?.kind !== 'file') return;
+    chosen.clear();
+    chosen.add(join(folder, name));
+    markAll();
+  }
+
+  async function complete(prefix: string): Promise<void> {
+    completed += 1;
+    const request = completed;
+    const paths = prefix
+      ? await client.request('fs.complete', { prefix }).then(
+          (answer) => answer.paths,
+          () => [],
+        )
+      : [];
+    if (request !== completed) return;
+    options.replaceChildren(...paths.slice(0, COMPLETIONS).map((value) => h('option', { value })));
+  }
+
+  async function openChosen(): Promise<void> {
+    if (isOpening || chosen.size === 0) return;
+    isOpening = true;
+    showButton();
+    tell([]);
+    const errors = (await session.openFiles([...chosen])).filter(
+      // A fault of the page is not told to the user.
+      ({ error: { code } }) => code !== 'bad_request',
+    );
+    isOpening = false;
+    if (errors.length === 0) {
+      dialog.close();
+      return;
+    }
+    if (isClosed) {
+      for (const { error: failure } of errors) session.tell(failure.message);
+      return;
+    }
+    chosen.clear();
+    for (const { path } of errors) chosen.add(path);
+    markAll();
+    tell(errors.map(({ error: failure }) => failure.message));
+  }
+
+  async function listRecent(): Promise<void> {
+    const files: RecentFile[] = await client.request('fs.recent', {}).then(
+      (answer) => answer.files,
+      () => [],
+    );
+    recent.append(
+      ...files.slice(0, RECENT).map((file) => {
+        const select = async () => {
+          chosen.clear();
+          chosen.add(file.path);
+          await show(parentOf(file.path));
+          markAll();
+        };
+        return h(
+          'button.item',
+          { type: 'button', title: file.path, onclick: select },
+          h('span.text', {}, file.name),
+          file.size === null ? null : h('span.hint', {}, formatBytes(file.size)),
+        );
+      }),
+    );
+  }
+
+  input.oninput = () => {
+    complete(input.value);
+    follow(input.value);
+  };
+  kinds.onchange = () => {
+    all = kinds.value === 'all';
+    load(folder);
+  };
+  arrowKeys(list);
+  const dialog = openDialog({
+    title: 'Open files',
+    cls: 'browser',
+    body: h(
+      'div.browser-body',
+      {},
+      input,
+      options,
+      h(
+        'div.browser-main',
+        {},
+        recent,
+        h('div.browser-pane', {}, h('div.browser-bar', {}, crumbs, h('span.grow'), kinds), list),
+      ),
+      error,
+    ),
+    actions: [
+      { label: 'Cancel' },
+      {
+        label: 'Open file',
+        primary: true,
+        run: () => {
+          openChosen();
+          return false;
+        },
+      },
+    ],
+    onClose: () => {
+      isClosed = true;
+      closed();
+    },
+  });
+  showButton();
+  input.focus();
+  show(session.openDialog ?? '');
+  listRecent();
+}
