@@ -1,0 +1,225 @@
+// The demo server: it answers the requests of design spec, section 12, from the
+// sample files. It holds the open files, the tabs and their views, and passes
+// each request to the handler of its `op`.
+//
+// To answer one more request, add a file to `handlers/` whose default export is
+// a `Handlers` object. It is found by itself. See `handler.ts`.
+import type {
+  ErrorReport,
+  FileId,
+  OpenFile,
+  RequestMessage,
+  ServerEvent,
+  ViewId,
+} from '../protocol/index.ts';
+import type { Op, ServerMessage } from '../transport.ts';
+import { type Container, layOut } from './containers.ts';
+import { SAMPLE_FILES, type SampleFile } from './data.ts';
+import { type Call, type Handler, type Handlers, Refusal } from './handler.ts';
+
+const handlers = collect(import.meta.glob<Handlers>('./handlers/*.ts', { eager: true, import: 'default' }));
+
+function collect(files: Record<string, Handlers>): Map<string, Handler<Op>> {
+  const found = new Map<string, Handler<Op>>();
+  for (const [file, group] of Object.entries(files)) {
+    for (const [op, handler] of Object.entries(group)) {
+      if (found.has(op)) throw new Error(`${file}: there is already a handler for ${op}`);
+      // The key ties the handler to its fields; a map cannot say that.
+      found.set(op, handler as Handler<Op>);
+    }
+  }
+  return found;
+}
+
+/** An open file. */
+export interface DemoFile {
+  /** What the page is told about it. */
+  info: OpenFile;
+  root: Container;
+  /** The number of the latest change state. */
+  rev: number;
+}
+
+/** An open view. It belongs to one tab. */
+export interface DemoView {
+  id: ViewId;
+  file: DemoFile;
+  container: Container;
+}
+
+export interface DemoOptions {
+  /** The files that can be opened. The four sample files, if absent. */
+  samples?: readonly SampleFile[];
+  /**
+   * How long a request waits before it is worked on, in milliseconds. With
+   * different times, answers come in another order than their requests.
+   */
+  delay?: (message: RequestMessage) => number;
+}
+
+export class DemoServer {
+  /** A random name for this run. */
+  readonly run = crypto.randomUUID();
+  readonly tabs = new Set<DemoTab>();
+  readonly samples: readonly SampleFile[];
+  readonly delay: (message: RequestMessage) => number;
+  readonly #files = new Map<FileId, DemoFile>();
+  #lastFile = 0;
+  #lastView = 0;
+
+  /** Starts with all its files open, as if they stood on the command line. */
+  constructor(options: DemoOptions = {}) {
+    this.delay = options.delay ?? (() => 0);
+    this.samples = options.samples ?? SAMPLE_FILES;
+    for (const { dir, name } of this.samples) this.openFile(dir + name);
+  }
+
+  /** The open files, in the order they were opened. */
+  get files(): OpenFile[] {
+    return [...this.#files.values()].map((file) => file.info);
+  }
+
+  /** An open file by its id. */
+  file(id: FileId): DemoFile {
+    const file = this.#files.get(id);
+    if (!file) throw new Refusal('not_open', 'This file is not open.');
+    return file;
+  }
+
+  /** Opens a sample file that is not open yet. */
+  openFile(path: string): DemoFile {
+    const sample = this.samples.find(({ dir, name }) => dir + name === path);
+    if (!sample) throw new Refusal('not_found', `No file at \`${path}\``);
+    const { size, root } = layOut(sample);
+    this.#lastFile += 1;
+    const { name, kind } = sample;
+    const info = { id: this.#lastFile, path, name, kind, size, pending: 0, records: root.count };
+    const file = { info, root, rev: 0 };
+    this.#files.set(info.id, file);
+    return file;
+  }
+
+  /** Closes a file and every view on it, in all tabs. */
+  closeFile(id: FileId): void {
+    const file = this.file(id);
+    this.#files.delete(id);
+    for (const tab of this.tabs) {
+      for (const view of tab.views.values()) if (view.file === file) tab.views.delete(view.id);
+    }
+  }
+
+  /** A number for a new view. No number is used twice. */
+  nextViewId(): ViewId {
+    this.#lastView += 1;
+    return this.#lastView;
+  }
+
+  sendToAll(event: ServerEvent): void {
+    for (const tab of this.tabs) tab.send(event);
+  }
+}
+
+/** The server's side of one connection. */
+export class DemoTab {
+  readonly views = new Map<ViewId, DemoView>();
+  readonly #server: DemoServer;
+  readonly #deliver: (text: string) => void;
+  readonly #running = new Map<number, { op: string; stop: AbortController }>();
+
+  /** @param deliver takes each message to the page, as JSON text */
+  constructor(server: DemoServer, deliver: (text: string) => void) {
+    this.#server = server;
+    this.#deliver = deliver;
+    server.tabs.add(this);
+  }
+
+  /** An open view of this tab by its id. */
+  view(id: ViewId): DemoView {
+    const view = this.views.get(id);
+    if (!view) throw new Refusal('not_open', 'This view is not open.');
+    return view;
+  }
+
+  /** Takes a message of the page. Its answer comes in a later turn of the event loop. */
+  receive(text: string): void {
+    const { request: message, error } = readRequest(text);
+    if (!message) {
+      setTimeout(() => this.send({ ev: 'error', ...error }));
+      return;
+    }
+    const stop = new AbortController();
+    this.#running.set(message.id, { op: message.op, stop });
+    void this.#work(message, stop.signal).finally(() => this.#running.delete(message.id));
+  }
+
+  /** Stops a request that is still worked on: it ends with the error `cancelled`. */
+  stop(id: number, ops: readonly Op[]): void {
+    const request = this.#running.get(id);
+    if (request && (ops as readonly string[]).includes(request.op)) request.stop.abort();
+  }
+
+  send(message: ServerMessage): void {
+    if (this.#server.tabs.has(this)) this.#deliver(JSON.stringify(message));
+  }
+
+  close(): void {
+    this.#server.tabs.delete(this);
+    for (const { stop } of this.#running.values()) stop.abort();
+  }
+
+  async #work(message: RequestMessage, signal: AbortSignal): Promise<void> {
+    const { id, op, ...fields } = message;
+    const stopped = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(new Refusal('cancelled', 'The request was stopped.')));
+    });
+    stopped.catch(() => {}); // a stop may come when nobody waits any more
+    const later: (() => void | Promise<void>)[] = [];
+    const call: Call = {
+      id,
+      server: this.#server,
+      tab: this,
+      signal,
+      send: (event) => {
+        if (!signal.aborted) this.send(event);
+      },
+      afterAnswer: (work) => later.push(work),
+    };
+    try {
+      await Promise.race([
+        new Promise((resolve) => setTimeout(resolve, this.#server.delay(message))),
+        stopped,
+      ]);
+      const handler = handlers.get(op);
+      if (!handler) throw new Refusal('internal', `The demo server has no handler for \`${op}\`.`);
+      const answer = await Promise.race([handler(fields as Parameters<typeof handler>[0], call), stopped]);
+      this.send({ ...answer, re: id });
+      for (const work of later) await Promise.race([work(), stopped]);
+    } catch (error) {
+      this.send({ ev: 'error', re: id, ...report(error, op) });
+    }
+  }
+}
+
+function report(error: unknown, op: string): ErrorReport {
+  if (error instanceof Refusal) return { code: error.code, message: error.message };
+  return { code: 'internal', message: `The demo server failed on \`${op}\`: ${error}` };
+}
+
+type Envelope = { request: RequestMessage; error?: never } | { request?: never; error: ErrorReport };
+
+/** Reads the envelope of a request. The handler reads its fields. */
+function readRequest(text: string): Envelope {
+  const refuse = (message: string, re?: number): Envelope => ({
+    error: { ...(re !== undefined && { re }), code: 'bad_request', message },
+  });
+  let message: unknown;
+  try {
+    message = JSON.parse(text);
+  } catch {
+    return refuse('The message is not valid JSON.');
+  }
+  const { id, op } = (message ?? {}) as { id?: unknown; op?: unknown };
+  if (typeof id !== 'number') return refuse('The message has no `id`.');
+  if (typeof op !== 'string') return refuse('The message has no `op`.', id);
+  return { request: message as RequestMessage };
+}
