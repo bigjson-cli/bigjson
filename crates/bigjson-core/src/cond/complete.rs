@@ -269,8 +269,9 @@ fn place(before: &[Lexeme]) -> Place {
             _ => Place::Connector,
         },
         _ => match subject_at_end(before) {
-            Subject::Other => Place::Connector,
             _ if is_compared(before) => Place::Connector,
+            // A `$` name that does not exist is still the left side of a test.
+            Subject::Other if !matches!(last.kind, Lexical::Meta(_)) => Place::Connector,
             subject => Place::Operator(subject),
         },
     }
@@ -1179,6 +1180,9 @@ mod tests {
             ("items[0].price ", &of_a_number),
             ("unknown ", &of_both),
             ("lower(level) ", &of_both),
+            ("$b ", &of_both),
+            ("ok and $lines ", &of_both),
+            ("level == $b ", &[]),
         ] {
             assert_eq!(labels(text), operators, "{text}");
         }
