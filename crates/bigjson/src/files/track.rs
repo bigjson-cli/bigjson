@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Extent, Found, Progress, Query, SyntaxError};
+use bigjson_core::container::{
+    Chunk, Chunks, Container, Extent, Found, Progress, Query, Record, SyntaxError, Walk, Walked,
+};
 use bigjson_core::error::Error;
 use bigjson_core::kind::ContainerKind;
 use bigjson_core::limits::{
@@ -200,6 +202,36 @@ impl Container for Track {
 
     fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
         self.job.container.records(query, cancel)
+    }
+
+    fn chunks(&self) -> Chunks {
+        self.job.container.chunks()
+    }
+
+    fn chunk(&self, index: u64) -> Option<Chunk> {
+        self.job.container.chunk(index)
+    }
+
+    fn chunk_at(&self, offset: u64) -> Option<u64> {
+        self.job.container.chunk_at(offset)
+    }
+
+    fn walk(
+        &self,
+        chunk: &Chunk,
+        how: Walk<'_>,
+        each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        self.job.container.walk(chunk, how, each)
+    }
+
+    fn pick(
+        &self,
+        chunk: &Chunk,
+        positions: &[u32],
+        cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        self.job.container.pick(chunk, positions, cancel)
     }
 }
 
@@ -531,5 +563,144 @@ impl Waiter {
             }
             self.wait(files).await?;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bigjson_core::record::RecordNumber;
+    use bigjson_core::span::Span;
+
+    use super::*;
+
+    /// Its five answers about chunks differ from those of a container that has
+    /// none.
+    struct Chunked;
+
+    fn record(start: u64) -> Record {
+        Record {
+            start,
+            number: RecordNumber::Unknown,
+            key: None,
+            text_start: start,
+            text_end: None,
+        }
+    }
+
+    impl Container for Chunked {
+        fn kind(&self) -> ContainerKind {
+            ContainerKind::List
+        }
+
+        fn bytes(&self) -> Arc<dyn ReadAt> {
+            Arc::new(Vec::new())
+        }
+
+        fn extent(&self) -> Extent {
+            Extent {
+                span: Span::new(0, 0),
+                end_known: true,
+            }
+        }
+
+        fn progress(&self) -> Progress {
+            Progress {
+                bytes: 0,
+                records: 0,
+                done: true,
+                reach: 0,
+            }
+        }
+
+        fn syntax_error(&self) -> Option<SyntaxError> {
+            None
+        }
+
+        fn focus(&self, _offset: u64) {}
+
+        fn index(&self, _cancel: &Cancel) -> Result<(), Error> {
+            Ok(())
+        }
+
+        fn records(&self, _query: &Query, _cancel: &Cancel) -> Result<Found, Error> {
+            Err(Error::Changed)
+        }
+
+        fn chunks(&self) -> Chunks {
+            Chunks {
+                known: 7,
+                complete: false,
+            }
+        }
+
+        fn chunk(&self, index: u64) -> Option<Chunk> {
+            Some(Chunk {
+                index,
+                span: Span::new(10, 20),
+                first: Some(3),
+            })
+        }
+
+        fn chunk_at(&self, offset: u64) -> Option<u64> {
+            Some(offset / 10)
+        }
+
+        fn walk(
+            &self,
+            chunk: &Chunk,
+            how: Walk<'_>,
+            each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+        ) -> Result<u32, Error> {
+            if how.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            each(Walked {
+                record: record(chunk.span.start),
+                position: 0,
+                key: None,
+                text: Some(b"1"),
+            })?;
+            Ok(1)
+        }
+
+        fn pick(
+            &self,
+            chunk: &Chunk,
+            positions: &[u32],
+            _cancel: &Cancel,
+        ) -> Result<Vec<Record>, Error> {
+            let starts = positions.iter().map(|at| chunk.span.start + u64::from(*at));
+            Ok(starts.map(record).collect())
+        }
+    }
+
+    /// The trait has answers of its own for a container that forgets them, so
+    /// the compiler does not notice a missing one.
+    #[test]
+    fn a_track_forwards_the_chunks() {
+        let track = Track::root(Weak::new(), FileId(1), Arc::new(Chunked));
+        assert_eq!(track.chunks(), Chunked.chunks());
+        assert_eq!(track.chunk(5), Chunked.chunk(5));
+        assert_eq!(track.chunk_at(42), Some(4));
+
+        let chunk = track.chunk(5).expect("it is there");
+        let (cancel, alone) = (Cancel::new(), Mutex::new(()));
+        let how = Walk {
+            cancel: &cancel,
+            alone: &alone,
+        };
+        let mut walked = Vec::new();
+        let count = track.walk(&chunk, how, &mut |found| {
+            walked.push((found.record.start, found.text == Some(b"1")));
+            Ok(())
+        });
+        assert_eq!(count.expect("it reads"), 1);
+        assert_eq!(walked, [(10, true)]);
+        cancel.cancel();
+        let stopped = track.walk(&chunk, how, &mut |_| Ok(()));
+        assert!(matches!(stopped, Err(Error::Cancelled)));
+
+        let picked = track.pick(&chunk, &[1, 4], &Cancel::new());
+        assert_eq!(picked.expect("it reads"), [record(11), record(14)]);
     }
 }

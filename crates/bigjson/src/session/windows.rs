@@ -234,7 +234,9 @@ fn find(container: &dyn Container, search: Search, cancel: &Cancel) -> Result<Pa
 
 #[cfg(test)]
 mod tests {
-    use bigjson_core::container::{Extent, Found, Progress, Record, SyntaxError};
+    use bigjson_core::container::{
+        Chunk, Chunks, Extent, Found, Progress, Record, SyntaxError, Walk, Walked,
+    };
     use bigjson_core::kind::ContainerKind;
     use bigjson_core::record::RecordNumber;
     use bigjson_core::source::ReadAt;
@@ -305,6 +307,40 @@ mod tests {
                 records: records.collect(),
                 end: End::Pending,
             })
+        }
+
+        // No window asks for chunks.
+        fn chunks(&self) -> Chunks {
+            Chunks {
+                known: 0,
+                complete: false,
+            }
+        }
+
+        fn chunk(&self, _index: u64) -> Option<Chunk> {
+            None
+        }
+
+        fn chunk_at(&self, _offset: u64) -> Option<u64> {
+            None
+        }
+
+        fn walk(
+            &self,
+            _chunk: &Chunk,
+            _how: Walk<'_>,
+            _each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+        ) -> Result<u32, Error> {
+            Ok(0)
+        }
+
+        fn pick(
+            &self,
+            _chunk: &Chunk,
+            _positions: &[u32],
+            _cancel: &Cancel,
+        ) -> Result<Vec<Record>, Error> {
+            Ok(Vec::new())
         }
     }
 

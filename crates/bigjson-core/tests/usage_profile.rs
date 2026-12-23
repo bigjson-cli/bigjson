@@ -69,6 +69,7 @@ fn profile_a_list() {
         median: "20".to_owned(),
         p95: "30".to_owned(),
         maximum: "30".to_owned(),
+        estimated: false,
     };
     assert_eq!(ms.numbers, Some(expected));
 

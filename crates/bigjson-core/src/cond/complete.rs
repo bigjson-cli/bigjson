@@ -920,6 +920,7 @@ mod tests {
             median: "40".to_owned(),
             p95: "800".to_owned(),
             maximum: "9e3".to_owned(),
+            estimated: false,
         });
         let mut code = field(vec![key("code")], 0.0004, &[Integer]);
         let seen = |number: &str| Scalar::Number(number.to_owned());

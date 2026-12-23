@@ -53,6 +53,7 @@ Files: `crates/bigjson-core/src/{container,save,profile,error}.rs`; one literal 
 | `what_threads_share_can_be_shared` (there already) | also `Chunk` and `Walk` | compiles |
 | `every_error_has_its_code_and_its_sentence` (there already) | also `Error::Fault` | `internal`, "Something went wrong while filtering" |
 | `the_profile_is_passed_on` (there already) | also `partly` and `estimated`, true and false | in the answer; not in the answer |
+| `exact_numbers_are_not_called_estimates` (added, in `src/files/convert.rs`) | `estimated` true and false | the same in the answer |
 | `a_track_forwards_the_chunks` (added, in `src/files/track.rs`) | a container that gives each of the five methods an answer of its own | the same answers through `Track` |
 
 Commit: `feat: add the core types of the pass, the export and the suggestions`

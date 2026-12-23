@@ -3,8 +3,8 @@
 //! suggestions" and "Object containers").
 //!
 //! The result is plain data. `cond` takes it for completions, and the server
-//! sends it to the UI. Suggested conditions are added in phase 2, inferred
-//! schemas in phase 4.
+//! sends it to the UI. Suggested conditions are found in phase 2, package 2c,
+//! inferred schemas in phase 4.
 
 mod fields;
 mod members;
@@ -41,8 +41,8 @@ pub struct Profile {
     /// # Limits
     ///
     /// A file can hold any number of names and nest without end, so not every
-    /// field of every file is listed. Nothing in the profile says that one is
-    /// missing.
+    /// field of every file is listed. [`partly`](Self::partly) says that one is
+    /// missing; until package 2c it is always false.
     ///
     /// - At most 10,000 fields. When there are more, the less deep ones are
     ///   kept: a field takes the place of a deeper one, the deepest and latest
@@ -65,6 +65,11 @@ pub struct Profile {
     /// [`LISTED_MEMBERS_MAX`](crate::limits::LISTED_MEMBERS_MAX) members were
     /// found. While `provisional`, the members found so far.
     pub members: Option<Vec<Member>>,
+    /// Conditions worth trying, by group in the order of [`SuggestionGroup`],
+    /// and inside a group in the order of `fields`. Empty until package 2c.
+    pub suggestions: Vec<Suggestion>,
+    /// Fields were left out: see "Limits" at [`fields`](Self::fields).
+    pub partly: bool,
 }
 
 /// One field of the records.
@@ -168,6 +173,43 @@ pub struct Numbers {
     pub p95: String,
     /// The largest.
     pub maximum: String,
+    /// `median` and `p95` come from a part of the numbers. Until package 2c it
+    /// is always false.
+    pub estimated: bool,
+}
+
+/// A condition worth trying.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Suggestion {
+    /// What it is about.
+    pub group: SuggestionGroup,
+    /// The condition. It always compiles.
+    pub text: String,
+    /// The share of the sampled records that match.
+    pub share: f64,
+    /// The field it is about. `None` when it is about whole records.
+    pub field: Option<FieldPath>,
+}
+
+/// What a suggestion is about, in the order of display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SuggestionGroup {
+    /// A value that occurs often.
+    Values,
+    /// Records without the field.
+    Missing,
+    /// Values of a type that is rare in the field.
+    Types,
+    /// Texts that do not fit the format of the field.
+    Formats,
+    /// Numbers that are unusual in the field.
+    Numbers,
+    /// `null`, and texts, lists and objects with nothing in them.
+    Empties,
+    /// Records that are not valid JSON.
+    Broken,
+    /// Records that are much larger than the others.
+    Large,
 }
 
 /// A member of an object container.
@@ -238,6 +280,8 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
         provisional: taken.provisional,
         fields: tree.into_fields(),
         members,
+        suggestions: Vec::new(),
+        partly: false,
     })
 }
 
