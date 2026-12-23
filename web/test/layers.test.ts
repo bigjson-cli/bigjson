@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 // Popovers, menus, dialogs and toasts.
+import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { h } from '../src/dom.ts';
 import {
@@ -165,4 +166,15 @@ it('tab leaves a menu and closes it', () => {
   expect(document.activeElement).toBe(anchor);
   // The browser goes on from the button of the menu.
   expect(event.defaultPrevented).toBe(false);
+});
+
+it('a long notice wraps within the window', async () => {
+  // vitest runs in `web/`, and it hands no text of a style sheet to an import.
+  const css = await readFile('src/styles/layers.css', 'utf8');
+  const rule = /\.toast \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  expect(rule).not.toContain('nowrap');
+  // Without a width of its own, a box at `left: 50%` wraps at half the window.
+  expect(rule).toMatch(/\bwidth: max-content/);
+  expect(rule).toMatch(/max-width: calc\(100vw - 16px\)/);
+  expect(rule).toMatch(/overflow-wrap: anywhere/);
 });

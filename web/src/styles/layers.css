@@ -408,7 +408,9 @@ code {
   background: var(--bg-float);
   color: var(--text);
   box-shadow: var(--shadow-float);
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  overflow-wrap: anywhere;
   animation: appear 120ms ease-out;
 }
 
