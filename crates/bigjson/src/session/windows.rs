@@ -231,3 +231,123 @@ fn find(container: &dyn Container, search: Search, cancel: &Cancel) -> Result<Pa
         rest,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use bigjson_core::container::{Extent, Found, Progress, Record, SyntaxError};
+    use bigjson_core::kind::ContainerKind;
+    use bigjson_core::record::RecordNumber;
+    use bigjson_core::source::ReadAt;
+    use bigjson_core::span::Span;
+
+    use super::*;
+
+    /// `[1,2,3,…`, of which the index has reached the first items.
+    struct HalfRead {
+        items: u64,
+    }
+
+    const TEXT: &[u8] = b"[1,2,3,4,5,6,7,8,9]";
+
+    impl Container for HalfRead {
+        fn kind(&self) -> ContainerKind {
+            ContainerKind::List
+        }
+
+        fn bytes(&self) -> Arc<dyn ReadAt> {
+            Arc::new(TEXT.to_vec())
+        }
+
+        fn extent(&self) -> Extent {
+            Extent {
+                span: Span::new(0, TEXT.len() as u64),
+                end_known: false,
+            }
+        }
+
+        fn progress(&self) -> Progress {
+            Progress {
+                bytes: 2 * self.items,
+                records: self.items,
+                done: false,
+                reach: 2 * self.items,
+            }
+        }
+
+        fn syntax_error(&self) -> Option<SyntaxError> {
+            None
+        }
+
+        fn focus(&self, _offset: u64) {}
+
+        fn index(&self, _cancel: &Cancel) -> Result<(), Error> {
+            Ok(())
+        }
+
+        fn records(&self, query: &Query, _cancel: &Cancel) -> Result<Found, Error> {
+            let Place::Record(start) = query.from else {
+                panic!("the tests ask for records");
+            };
+            if start >= 2 * self.items {
+                return Err(Error::BadId {
+                    place: start.to_string(),
+                });
+            }
+            let first = start / 2 + u64::from(!query.inclusive);
+            let records = (first..self.items).take(query.count).map(|at| Record {
+                start: 2 * at + 1,
+                number: RecordNumber::Exact(at + 1),
+                key: None,
+                text_start: 2 * at + 1,
+                text_end: Some(2 * at + 2),
+            });
+            Ok(Found {
+                records: records.collect(),
+                end: End::Pending,
+            })
+        }
+    }
+
+    fn search(from: u64, left: usize) -> Search {
+        Search {
+            from: Place::Record(from),
+            direction: Direction::Forward,
+            left,
+            inclusive: true,
+            whole: false,
+        }
+    }
+
+    fn numbers(part: &Part) -> Vec<Option<u64>> {
+        part.records.iter().map(|record| record.number).collect()
+    }
+
+    #[test]
+    fn a_window_goes_on_where_it_stopped() {
+        let part = find(&HalfRead { items: 2 }, search(0, 5), &Cancel::new());
+        let part = part.expect("it reads");
+        assert_eq!(numbers(&part), [Some(1), Some(2)]);
+        assert_eq!((part.end, part.rest.left), (Some(WindowEnd::Pending), 3));
+
+        // The index has moved to exactly the last record that was asked for.
+        // Whether more follow is not known, but nothing more is to be sent.
+        let part = find(&HalfRead { items: 5 }, part.rest, &Cancel::new());
+        let part = part.expect("it reads");
+        assert_eq!(numbers(&part), [Some(3), Some(4), Some(5)]);
+        assert_eq!(part.end, None);
+    }
+
+    #[test]
+    fn a_record_ahead_of_the_index_is_waited_for() {
+        let part = find(&HalfRead { items: 2 }, search(9, 1), &Cancel::new());
+        let part = part.expect("it is no error yet");
+        assert_eq!(
+            (numbers(&part), part.end),
+            (vec![], Some(WindowEnd::Pending))
+        );
+        assert!(matches!(part.rest.from, Place::Record(9)) && part.rest.inclusive);
+        // No index will ever reach a place behind the file.
+        let behind = find(&HalfRead { items: 2 }, search(99, 1), &Cancel::new());
+        assert!(behind.is_err());
+    }
+}
