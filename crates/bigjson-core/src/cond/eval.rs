@@ -422,14 +422,18 @@ fn item_text<'t, O: Outside>(item: &'t Val<'_>) -> Option<Cow<'t, str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cond::outside::Core;
     use crate::cond::parse;
     use crate::cond::program::program;
     use crate::cond::stand_in::StandIn;
 
+    /// The result with the real modules, which is that with the stand-in.
     fn test_subject(condition: &str, subject: &Subject<'_>) -> Truth {
-        let tree =
-            parse::<StandIn>(condition).unwrap_or_else(|error| panic!("{condition}: {error}"));
-        test::<StandIn>(&program::<StandIn>(&tree), subject)
+        let tree = parse::<Core>(condition).unwrap_or_else(|error| panic!("{condition}: {error}"));
+        let found = test::<Core>(&program::<Core>(&tree), subject);
+        let expected = test::<StandIn>(&program::<StandIn>(&tree), subject);
+        assert_eq!(found, expected, "{condition}: the stand-in differs");
+        found
     }
 
     fn subject(text: &[u8]) -> Subject<'_> {

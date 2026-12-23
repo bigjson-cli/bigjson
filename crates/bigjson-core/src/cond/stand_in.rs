@@ -47,8 +47,8 @@ impl Outside for StandIn {
     fn decode(literal: &[u8]) -> Cow<'_, str> {
         // `serde_json` refuses half of a surrogate pair.
         let decoded = serde_json::from_slice(literal).unwrap_or_else(|_| {
-            let text = String::from_utf8_lossy(literal).replace("\\ud800", "\u{fffd}");
-            serde_json::from_str(&text).expect("it is a string")
+            let text = String::from_utf8_lossy(literal);
+            serde_json::from_str(&without_halves(&text)).expect("it is a string")
         });
         Cow::Owned(decoded)
     }
@@ -73,6 +73,34 @@ impl Outside for StandIn {
         ];
         TABLE.contains(&(format, text))
     }
+}
+
+/// A JSON string with U+FFFD for each half of a surrogate pair that stands alone
+/// (Conditions reference, section 14.6).
+fn without_halves(literal: &str) -> String {
+    let unit = |text: &str| {
+        let digits = text.strip_prefix("\\u")?.get(..4)?;
+        u32::from_str_radix(digits, 16).ok()
+    };
+    let mut whole = String::new();
+    let mut rest = literal;
+    while let Some(at) = rest.find('\\') {
+        whole.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let next = rest.get(6..).and_then(unit);
+        let length = match (unit(rest), next) {
+            (Some(0xd800..0xdc00), Some(0xdc00..0xe000)) => 12,
+            (Some(0xd800..0xe000), _) => {
+                whole.push(char::REPLACEMENT_CHARACTER);
+                rest = &rest[6..];
+                continue;
+            }
+            _ => 2,
+        };
+        whole.push_str(&rest[..length]);
+        rest = &rest[length..];
+    }
+    whole + rest
 }
 
 pub(super) fn day_exists(year: u32, month: u32, day: u32) -> bool {
