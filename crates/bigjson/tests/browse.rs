@@ -5,7 +5,7 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use bigjson::browse::{Access, Browser};
 use bigjson::folders::Folders;
-use bigjson::protocol::{ErrorCode, FsComplete, FsEntry, FsKind, FsList, FsListAnswer};
+use bigjson::protocol::{ErrorCode, FsComplete, FsKind, FsList, FsListAnswer};
 use tempfile::TempDir;
 
 /// An empty start folder. The files of bigjson lie outside it.
@@ -171,7 +171,7 @@ fn ten_thousand_entries_at_most() {
 fn a_broken_link_is_listed_without_size() {
     let place = Place::new();
     std::os::unix::fs::symlink("nothing", place.start.join("link")).expect("a link");
-    let link = FsEntry {
+    let link = bigjson::protocol::FsEntry {
         name: "link".to_owned(),
         kind: FsKind::File,
         size: None,
