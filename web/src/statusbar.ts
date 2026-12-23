@@ -1,6 +1,5 @@
 // The status bar, and "Go to".
 import { $, h } from './dom.ts';
-import type { Place } from './files.ts';
 import { formatBytes, formatCount, formatPercent, plural } from './format.ts';
 import { closePopover, openPopover, togglePopover } from './layers.ts';
 import type { GoTarget, Session } from './session.ts';
@@ -49,15 +48,6 @@ export function mountStatusBar(session: Session): StatusBar {
     return place.found > 0 ? place.found : null;
   }
 
-  /** How far the index of a container inside the file is. Its end is not always known before. */
-  function inside(place: Place): string {
-    const view = place.windows?.view;
-    if (view && view.records !== null) return 'indexed';
-    if (view?.end === null || view?.end === undefined || view.end <= view.start) return 'indexing';
-    const share = Math.min(1, place.reached / (view.end - view.start));
-    return `indexing ${Math.floor(share * 100)}%`;
-  }
-
   function showFacts(): void {
     const { active, place } = session;
     const info = active?.info;
@@ -68,7 +58,7 @@ export function mountStatusBar(session: Session): StatusBar {
     if (!active || !place) index.textContent = '';
     else if (place.path.length === 0) {
       index.textContent = active.indexed < 1 ? `indexing ${Math.floor(active.indexed * 100)}%` : 'indexed';
-    } else index.textContent = inside(place);
+    } else index.textContent = place.windows?.view.records == null ? 'indexing' : 'indexed';
   }
 
   function showPosition(): void {

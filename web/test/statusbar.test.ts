@@ -129,17 +129,3 @@ it('a zoomed container that is indexed shows its count', async () => {
   progress(2_000, 9_999, false);
   expect(text('st-records')).toBe('9,999 records');
 });
-
-it('a zoomed container whose end is known shows how far it is', async () => {
-  const { backend, session } = await openPage({
-    samples: [orders],
-    indexing: { steps: 2, every: 1_000_000 },
-  });
-  const list = layOut(orders).root.record(2);
-  session.zoomTo([list.id]);
-  await until(() => Boolean(session.place?.windows), 'the view');
-  // The end of a container can be known while its records are still counted.
-  Object.assign(session.place?.windows?.view ?? {}, { start: 0, end: 1_000 });
-  backend.push({ ev: 'index.progress', file: 1, container: [list.id], bytes: 370, records: 12, done: false });
-  expect([text('st-records'), text('st-index')]).toEqual(['12 records', 'indexing 37%']);
-});

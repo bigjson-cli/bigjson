@@ -57,7 +57,7 @@ Each with a test that fails first, each a commit of its own.
 
 | Fault | Files | Test and result |
 |---|---|---|
-| A zoomed container shows `indexing` without a count that grows: `Place` (1f-1) has no count, the status bar (1g) cannot show one (UI reference, section 9) | `src/{files,session,statusbar}.ts` | `test/statusbar.test.ts`, `a zoomed container that is indexed shows its count`: the count grows; `indexing N%` when the end is known |
+| A zoomed container shows `indexing` without a count that grows: `Place` (1f-1) has no count, the status bar (1g) cannot show one (UI reference, section 9) | `src/{files,session,statusbar}.ts` | `test/statusbar.test.ts`, `a zoomed container that is indexed shows its count`: the count grows, then `indexed` |
 | Two late texts within one frame move the rows (`#keepPlace` returns early before the frame) | `src/scroller.ts` | `test/scroller.test.ts`, `two texts within one frame do not move the rows` |
 
 ## Task 3: the workflow
@@ -83,6 +83,7 @@ Needs the target `x86_64-unknown-linux-musl` and a C compiler for it. When they 
 ## What differs from the plan
 
 - `drags to the end while indexing`: a 2 GiB file in the page cache is indexed in about 0.15 s, faster than a drag. The test drops the file from the page cache and opens it from the loaded page. Only Linux can be asked for that, so the test is skipped on macOS and Windows.
+- Still open: `indexing N%` for a zoomed container (UI reference, section 9). The protocol gives no end of a container before its index is done, so there is nothing to take a share of. The count grows; the text stays `indexing`.
 - Task 4 was not done: the machine has no musl target and no C compiler for it.
 - `biome.json`: the Playwright rules, which the new dependency switches on, are off for `test/` and `contract/`.
 

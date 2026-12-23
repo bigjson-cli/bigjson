@@ -377,7 +377,6 @@ export class Session {
       const place = file.knownPlace(container);
       if (!place) return;
       place.found = records;
-      place.reached = bytes;
       if (place === this.#place) this.emit('index');
       return;
     }
