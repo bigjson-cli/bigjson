@@ -218,3 +218,33 @@ fn wide_records_are_tested_in_linear_time() {
         start.elapsed()
     );
 }
+
+/// A figure of this process in bytes, as Linux counts it.
+#[cfg(target_os = "linux")]
+fn memory(name: &str) -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").expect("Linux has it");
+    let line = status.lines().find_map(|line| line.strip_prefix(name));
+    let number = line.and_then(|line| line.trim_start_matches(':').split_whitespace().next());
+    let kib: u64 = number.and_then(|kib| kib.parse().ok()).expect("a number");
+    kib * 1024
+}
+
+/// Each text with an escape is decoded into a copy. No more than a few of them
+/// may be there at once, however many operands name the field. The tests beside
+/// this one need far less than what is left.
+#[cfg(target_os = "linux")]
+fn holds_few_copies(condition: &str) {
+    const TEXT_BYTES: usize = 4 << 20;
+    const ADDED_MAX: u64 = 300 << 20;
+    let record = format!(r#"{{"a":"\n{}"}}"#, "x".repeat(TEXT_BYTES));
+    let before = memory("VmRSS");
+    assert_eq!(result(condition, record.as_bytes()), Truth::False);
+    let added = memory("VmHWM").saturating_sub(before);
+    assert!(added < ADDED_MAX, "{added} bytes");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_calculation_holds_no_text() {
+    holds_few_copies(&format!("{} == 1", ["a"; 200].join(" + ")));
+}

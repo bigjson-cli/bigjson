@@ -254,16 +254,22 @@ impl<'a> Place<'_, 'a> {
     }
 
     /// The operands are read before anything is calculated, so that less is on
-    /// the stack while they are.
+    /// the stack while they are. Only the number of each is kept: a text can be a
+    /// copy as large as the record.
     fn calculate<O: Outside>(
         self,
         first: &'a Operand<O::Picker>,
         others: &'a [(Arithmetic, Operand<O::Picker>)],
     ) -> Values<'a> {
-        let first = self.read::<O>(first);
+        let number = |operand| match self.read::<O>(operand) {
+            Values::One(value) => Values::One(calculated(as_number(&value))),
+            // A fan makes its values when they are asked for.
+            fan => fan,
+        };
+        let first = number(first);
         let mut values = Vec::with_capacity(others.len());
         for (operator, other) in others {
-            values.push((*operator, self.read::<O>(other)));
+            values.push((*operator, number(other)));
         }
         calculation(first, values.into_iter())
     }
