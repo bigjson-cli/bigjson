@@ -70,6 +70,45 @@ Files: `crates/bigjson/src/session.rs`, `src/session/{requests,tab}.rs`, new `sr
 
 Commit: `feat: prepare the server for filters`
 
+## Follow-up: the history after the review
+
+Branch `claude/p2-2s-history`. Files: `crates/bigjson/src/prefs.rs`, `tests/prefs.rs`.
+
+**Fix 1: the history as a whole has a limit.** Its texts take at most 4 MiB together (`HISTORY_MAX_BYTES`), so the answer to `prefs.get` always fits into a message.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_long_history_fits_into_a_message` | 40 texts of 1 MiB are used | `prefs` as JSON is below `MESSAGE_MAX_BYTES`; the list is the 4 newest |
+| `starred_filters_are_never_dropped_for_room` | the oldest of 3 texts of 1 MiB has a star, then 5 more | the 3 newest and the one with the star |
+| `a_history_full_of_stars_takes_no_more` | 4 starred texts of 1 MiB, then `a`; then one of the 4 again | `filter`, "The filter history is full. Remove a starred filter first.", the list as before; the known one moves to the front |
+| `a_history_above_the_limit_is_cut_at_its_next_change` | a file with 6 texts of 1 MiB, the oldest with a star; then `a` is used | all 6 load; then `a`, the 2 newest and the one with the star |
+
+- [ ] Commit: `fix: limit the size of the whole filter history`
+
+**Fix 2: steps that could not be stored stay steps.** They are done again on what the file holds then, instead of a list that is put over it.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_step_that_was_not_stored_does_not_drop_those_of_others` | A uses `a` and the write fails; B uses `b`; A sets `wrap` | A sees `a`, `b` before the change; the file has `a`, `b` and `wrap` after it |
+| `every_kind_of_step_is_done_again` | a file with `x` and a starred `y`; A clears, uses `a` and stars it, all without a write; B uses `b`; A sets `wrap` | `a` with a star, `y` with a star: the clearing comes after what B did |
+
+- [ ] Commit: `fix: keep filters of other programs after a failed write`
+
+**Fix 3: an empty filter is not kept.**
+
+| Test | Input | Result |
+|---|---|---|
+| `an_empty_filter_is_not_kept` | use an empty text, and one of white space | `Ok`; the list is empty and no file is written |
+
+- [ ] Commit: `fix: keep no empty filter in the history`
+
+**Decisions**
+
+- **An empty text is answered as done, and nothing happens.** An empty filter is allowed and means "no filter" (`view.open` treats it so), so the user did nothing wrong and has nothing to correct: an error would only be noise.
+- **A known filter with a star is never refused**, also when the history is full: using it adds no text.
+- **A step that is refused when it is done again is left out.** Its request was answered long ago.
+- **Steps that wait for a write are limited** to `HISTORY_MAX_BYTES` of text as well; the oldest go first. Otherwise a disk that stays full would let them grow without end.
+
 ## Decisions left to the package
 
 - **Where `TextRange` lies:** in `protocol/events.rs`, beside `ErrorReport`, the only message that uses it.
