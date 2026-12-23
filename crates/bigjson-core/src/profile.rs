@@ -70,8 +70,9 @@ pub struct Field {
     /// object container the path starts at the value of the member.
     pub path: FieldPath,
     /// Share of the valid sampled records that have the field. For a field
-    /// inside the items of an array: share of the objects around it that have
-    /// it. 1 for the items themselves.
+    /// inside the items of an array: share of the objects directly around it
+    /// that have it, so for `items[].meta.x` of the `meta` objects. 1 for the
+    /// items themselves.
     pub presence: f64,
     /// The types seen, most frequent first, with the share of the field's values
     /// that have it. The shares add up to 1. Never empty. Whole numbers and
@@ -121,7 +122,7 @@ pub struct SeenValue {
     /// The value.
     pub value: Scalar,
     /// Share of the records that have this value in the field; inside the items
-    /// of an array, share of the objects around the field. For the items
+    /// of an array, share of the objects directly around the field. For the items
     /// themselves, share of the arrays, which can be above 1.
     pub share: f64,
 }
@@ -485,5 +486,19 @@ mod tests {
         assert!(paths.iter().any(|path| path == "error"));
         let users = paths.iter().filter(|path| path.starts_with("users."));
         assert_eq!(users.count(), 1_000);
+    }
+
+    #[test]
+    fn a_share_inside_an_array_is_of_the_objects_directly_around() {
+        let profile = of_lines(r#"{"items":[{"meta":{"x":1}},{}]}"#);
+        assert_eq!(field(&profile, "items[].meta").presence, 0.5);
+        let x = field(&profile, "items[].meta.x");
+        assert_eq!((x.presence, x.values[0].share), (1.0, 1.0));
+    }
+
+    #[test]
+    fn a_share_outside_arrays_is_of_the_records() {
+        let profile = of_lines("{\"user\":{\"email\":\"a\"}}\n{}\n");
+        assert_eq!(field(&profile, "user.email").presence, 0.5);
     }
 }

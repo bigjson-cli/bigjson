@@ -71,6 +71,6 @@ Each task: switch on or write the tests, see them fail, write the code, see them
 
 **Further limits, so that no file makes the profile allocate without bound.** At most 10,000 fields are listed; paths deeper than 64 steps, or whose names take more than 4 KiB together, are not listed. The numbers kept for the statistics take at most about 32 MiB; beyond that every second one of each field is dropped, and smallest and largest stay exact. A number written with more than 4 KiB counts for the type only. A member name of an object container above 4 KiB is cut as in the row of its record.
 
-**Which objects a share inside an array is of.** The objects that are items of the nearest array around the field. So `items[].meta.name` is a share of the items, as `user.email` is a share of the records.
+**Which objects a share inside an array is of.** The objects directly around the field, as in the approved preview. So `items[].meta.name` is a share of the `meta` objects. Outside arrays a share is of the records.
 
 **When a sample is `whole` beyond the small container.** Also when the index is complete and every record that it found was read.

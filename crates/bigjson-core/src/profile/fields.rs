@@ -460,12 +460,15 @@ impl Tree {
         fields
     }
 
-    /// How many objects are items of the nearest array around a field.
-    fn objects_around(&self, mut node: usize) -> Option<u64> {
-        while node != RECORD {
-            node = self.nodes[node].parent;
-            if self.nodes[node].step == Some(FieldStep::Each) {
-                return Some(self.nodes[node].count(SeenType::Object));
+    /// What the shares of a field are of. Inside an array: the objects
+    /// directly around it. Outside: `None`, which means the records.
+    fn objects_around(&self, node: usize) -> Option<u64> {
+        let parent = self.nodes[node].parent;
+        let mut above = node;
+        while above != RECORD {
+            above = self.nodes[above].parent;
+            if self.nodes[above].step == Some(FieldStep::Each) {
+                return Some(self.nodes[parent].count(SeenType::Object));
             }
         }
         None
