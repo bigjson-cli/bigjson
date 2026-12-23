@@ -139,8 +139,11 @@ impl<'a> Place<'_, 'a> {
     }
 
     fn test<O: Outside>(self, test: &'a Test<O::Picker>) -> Truth {
-        let unknown = (test.uses.path && !self.record.valid)
-            || (test.uses.content && self.record.text.is_none());
+        // Of a record that is too large only its place and its size are known.
+        let is_large = self.record.text.is_none();
+        let unknown = test.uses.is_some_and(|uses| {
+            uses.path && !self.record.valid || is_large && (uses.content || !uses.place)
+        });
         if unknown {
             Truth::Unknown
         } else {
@@ -523,7 +526,17 @@ mod tests {
             ("$line == 7 or $valid", Truth::True),
             ("$line == len($raw)", Truth::Unknown),
             ("a and $line == 8", Truth::False),
-            ("1 == 1", Truth::True),
+            // A test on literals only has none of the three names.
+            ("1 == 1", Truth::Unknown),
+            ("1 == 2 or true", Truth::Unknown),
+            ("not (1 == 2)", Truth::Unknown),
+            ("count(5, 1 == 1) == 0", Truth::Unknown),
+            ("1 == 1 and $line == 8", Truth::False),
+            ("$line in [7]", Truth::True),
+            ("$key is string", Truth::True),
+            // Inside a test on one of the names, literals are values.
+            ("($line == 7) == (1 == 1)", Truth::True),
+            ("($line == 7) == true", Truth::True),
         ] {
             assert_eq!(test_subject(condition, &large), expected, "{condition}");
         }

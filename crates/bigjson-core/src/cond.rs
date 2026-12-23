@@ -167,8 +167,9 @@ pub enum Content<'a> {
     Text(&'a [u8]),
     /// The record is above
     /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES) and
-    /// was not read. Every test is unknown except those on `$line`, `$bytes` and
-    /// `$key` alone.
+    /// was not read. Every test is unknown, also one on literals only, except
+    /// those on `$line`, `$bytes` and `$key` without a path, `$valid`, `$raw` or
+    /// a text search in them.
     TooLarge {
         /// `$bytes`: the size of its text.
         bytes: u64,

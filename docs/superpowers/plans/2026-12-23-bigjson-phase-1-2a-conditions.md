@@ -90,6 +90,6 @@ All in `crates/bigjson-core/`. The modules under `src/cond/` are private.
 
 - A `-` directly before a number literal belongs to the literal when the tree is built, so the sign is there before the number type is chosen.
 - `not in` on a fan that holds a "no number" is false: every value must pass, and that one does not.
-- A record that is too large to test still answers a test on literals only, such as `1 == 1`: it needs no content.
+- On a record that is too large to test, a test on literals only, such as `1 == 1`, is unknown, by the letter of section 11. Inside a test on `$line`, `$bytes` or `$key` literals are values as always: `($line == 7) == (1 == 1)`.
 - Inside `any(items[*].tags, …)` the values of the fan are the items (7.3), so `.` reads `items[].tags`, not `items[].tags[]`.
 - After an operator of arithmetic, completion offers what it offers for an operand. Section 13 describes the preview, which has no arithmetic.

@@ -46,7 +46,9 @@ pub(super) enum Logic<P> {
 /// The smallest part between `and`, `or`, `not` and the parentheses around them.
 pub(super) struct Test<P> {
     pub(super) kind: TestKind<P>,
-    pub(super) uses: Uses,
+    /// `None` for a test inside another one. Whether it can be answered is
+    /// decided once, for the whole outer test.
+    pub(super) uses: Option<Uses>,
 }
 
 /// What stands anywhere in a test, whether it is looked at or not (Conditions
@@ -57,6 +59,8 @@ pub(super) struct Uses {
     pub(super) path: bool,
     /// `$valid`, `$raw` or a text search.
     pub(super) content: bool,
+    /// `$line`, `$bytes` or `$key`, which are known without the content.
+    pub(super) place: bool,
 }
 
 pub(super) enum TestKind<P> {
@@ -130,8 +134,9 @@ fn scope<O: Outside>(paths: Vec<Vec<PathStep>>) -> Scope<O::Picker> {
 struct Builder<O> {
     /// The paths of the scope that is being built.
     paths: Vec<Vec<PathStep>>,
-    /// What the test that is being built holds so far.
-    uses: Uses,
+    /// What the outermost test that is being built holds so far. `None` between
+    /// the tests.
+    uses: Option<Uses>,
     checks: bool,
     outside: PhantomData<O>,
 }
@@ -140,7 +145,7 @@ impl<O> Default for Builder<O> {
     fn default() -> Self {
         Self {
             paths: Vec::new(),
-            uses: Uses::default(),
+            uses: None,
             checks: false,
             outside: PhantomData,
         }
@@ -160,16 +165,24 @@ impl<O: Outside> Builder<O> {
     }
 
     fn test(&mut self, tree: &Tree) -> Test<O::Picker> {
-        // A test can stand inside a value of another test. What it holds, the
-        // other one holds too.
-        let around = take(&mut self.uses);
-        let kind = self.test_kind(tree);
-        let uses = self.uses;
-        self.uses = Uses {
-            path: around.path || uses.path,
-            content: around.content || uses.content,
-        };
-        Test { kind, uses }
+        if self.uses.is_some() {
+            return Test {
+                kind: self.test_kind(tree),
+                uses: None,
+            };
+        }
+        self.uses = Some(Uses::default());
+        Test {
+            kind: self.test_kind(tree),
+            uses: self.uses.take(),
+        }
+    }
+
+    /// Notes something that the outermost test holds.
+    fn note(&mut self, change: impl FnOnce(&mut Uses)) {
+        if let Some(uses) = &mut self.uses {
+            change(uses);
+        }
     }
 
     fn test_kind(&mut self, tree: &Tree) -> TestKind<O::Picker> {
@@ -202,11 +215,11 @@ impl<O: Outside> Builder<O> {
                 kind: *kind,
             },
             Tree::Literal(Literal::String(text)) => {
-                self.uses.content = true;
+                self.note(|uses| uses.content = true);
                 TestKind::Search(Finder::new(text).into_owned())
             }
             Tree::Regex(pattern) => {
-                self.uses.content = true;
+                self.note(|uses| uses.content = true);
                 TestKind::SearchPattern(pattern.regex.clone())
             }
             other => TestKind::Bare(self.operand(other)),
@@ -220,7 +233,10 @@ impl<O: Outside> Builder<O> {
             Tree::Regex(_) => Operand::Missing,
             Tree::Meta(field) => {
                 self.checks |= *field == MetaField::Valid;
-                self.uses.content |= matches!(field, MetaField::Valid | MetaField::Raw);
+                self.note(|uses| match field {
+                    MetaField::Valid | MetaField::Raw => uses.content = true,
+                    MetaField::Line | MetaField::Bytes | MetaField::Key => uses.place = true,
+                });
                 Operand::Meta(*field)
             }
             Tree::Path(steps) => self.path(steps),
@@ -243,7 +259,7 @@ impl<O: Outside> Builder<O> {
     }
 
     fn path(&mut self, steps: &[FieldStep]) -> Operand<O::Picker> {
-        self.uses.path = true;
+        self.note(|uses| uses.path = true);
         self.checks = true;
         let picked = |step: &FieldStep| match step {
             FieldStep::Key(name) => Some(PathStep::Key(name.clone())),
