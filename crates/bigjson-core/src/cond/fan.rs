@@ -19,8 +19,9 @@ use crate::path::FieldStep;
 
 /// How many values are held of the one side while the other side is gone
 /// through, so that the other side need not be read again for each of them. This
-/// is a matter of speed only.
-const HELD: usize = 1024;
+/// is a matter of speed only. In the tests it is small, so that short lists have
+/// more values than are held.
+const HELD: usize = if cfg!(test) { 3 } else { 1024 };
 
 /// The value or the values of an operand.
 pub(super) enum Values<'a> {

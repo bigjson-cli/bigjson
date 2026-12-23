@@ -5,6 +5,8 @@
 //! repeat a mistake of it, and so that a test outside the crate can include this
 //! file.
 
+use std::cell::Cell;
+
 use proptest::prelude::*;
 use proptest::sample::select;
 
@@ -21,9 +23,61 @@ pub struct Sample {
 /// The number that every record has.
 pub const LINE: u64 = 7;
 
+/// The most pairs of values that are gone through for one sample. Calculations on
+/// several fans can have millions.
+const WORK_MAX: usize = 100_000;
+
 pub fn samples() -> impl Strategy<Value = Sample> {
-    (conditions(), records(), prop::bool::weighted(0.2))
-        .prop_map(|(condition, value, broken)| sample(&condition, &value, broken))
+    let any = (conditions(), records());
+    prop_oneof![2 => any, 1 => on_long_fans()]
+        .prop_flat_map(|parts| (Just(parts), prop::bool::weighted(0.2)))
+        .prop_filter_map(
+            "too many pairs of values",
+            |((condition, value), broken)| sample(&condition, &value, broken),
+        )
+}
+
+/// Conditions on fans that are longer than what the engine holds at once in its
+/// tests. Most conditions are decided by the first values. These need all of
+/// them, or a pair that can be anywhere.
+fn on_long_fans() -> impl Strategy<Value = (Condition, Json)> {
+    let list = || prop::collection::vec(scalars(), 0..9).prop_map(Json::Array);
+    let record = NAMES.map(|_| list()).prop_map(|lists| {
+        let members = NAMES.into_iter().zip(lists);
+        Json::Object(members.collect())
+    });
+    let number = select(&NUMBERS[..]).prop_map(Operand::Number);
+    let part = prop_oneof![3 => fans(), 2 => number.clone()];
+    let side = prop_oneof![fans(), chains(part)].boxed();
+
+    let item = Operand::Path(Vec::new());
+    let comparison = || select(&["==", "!=", ">", ">=", "<", "<="][..]);
+    let passes = prop_oneof![
+        Just(Condition::Bare(Operand::Boolean(true))),
+        Just(Condition::Bare(item.clone())),
+        (comparison(), number).prop_map(move |(operator, number)| {
+            Condition::Compare(operator, item.clone(), number)
+        }),
+    ];
+    let count = (side.clone(), passes, record.clone()).prop_map(|(fan, passes, record)| {
+        // Compared with the right number, so that each value matters.
+        let count = Operand::Items("count", Box::new(fan), Box::new(passes));
+        let found = count.values(&place(&record, "", true, &Cell::new(0))).list;
+        let found = match found.first() {
+            Some(Found::Exact(found)) => *found,
+            // A calculation without a fan has no items.
+            _ => 0,
+        };
+        (
+            Condition::Compare("==", count, Operand::Exact(found)),
+            record,
+        )
+    });
+    let compare = (comparison(), side.clone(), side, record);
+    let compare = compare.prop_map(|(operator, left, right, record)| {
+        (Condition::Compare(operator, left, right), record)
+    });
+    prop_oneof![count, compare]
 }
 
 /// Cases that went wrong once.
@@ -38,31 +92,42 @@ pub fn fixed_samples() -> Vec<Sample> {
     )];
     let cases = cases.into_iter();
     cases
-        .map(|(condition, record)| sample(&condition, &record, false))
+        .filter_map(|(condition, record)| sample(&condition, &record, false))
         .collect()
 }
 
-fn sample(condition: &Condition, value: &Json, broken: bool) -> Sample {
+fn place<'a>(value: &Json, record: &'a str, valid: bool, work: &'a Cell<usize>) -> Place<'a> {
+    Place {
+        line: LINE,
+        bytes: record.len(),
+        valid,
+        record,
+        value: Found::Value(value.clone()),
+        nested: false,
+        work,
+    }
+}
+
+/// `None` when the condition is too slow for this evaluator.
+fn sample(condition: &Condition, value: &Json, broken: bool) -> Option<Sample> {
     let mut record = String::new();
     value.write(&mut record, true);
     if broken {
         record.push(']');
     }
-    let place = Place {
-        line: LINE,
-        bytes: record.len(),
-        valid: !broken,
-        record: &record,
-        value: Found::Value(value.clone()),
-        nested: false,
-    };
+    let work = Cell::new(0);
+    let place = place(value, &record, !broken, &work);
+    let expected = condition.test(&place);
+    if place.work.get() > WORK_MAX {
+        return None;
+    }
     let mut text = String::new();
     condition.write(&mut text);
-    Sample {
-        expected: condition.test(&place),
+    Some(Sample {
+        expected,
         condition: text,
         record,
-    }
+    })
 }
 
 // --------------------------------------------------------------------- records
@@ -143,21 +208,27 @@ const DATES: [(&str, i64); 2] = [
 
 const NAMES: [&str; 4] = ["a", "b", "c", "a b"];
 
-fn records() -> impl Strategy<Value = Json> {
-    let scalar = prop_oneof![
+fn scalars() -> impl Strategy<Value = Json> + Clone {
+    prop_oneof![
         1 => Just(Json::Null),
         1 => any::<bool>().prop_map(Json::Boolean),
         3 => select(&NUMBERS[..]).prop_map(Json::Number),
         3 => select(&TEXTS[..]).prop_map(|(text, _)| Json::Text(text)),
-    ];
-    let nested = scalar.prop_recursive(4, 40, 4, |inner| {
+    ]
+}
+
+fn records() -> impl Strategy<Value = Json> {
+    let nested = scalars().prop_recursive(4, 40, 4, |inner| {
         prop_oneof![
             prop::collection::vec(inner.clone(), 0..4).prop_map(Json::Array),
             members(inner).prop_map(Json::Object),
         ]
     });
+    // More items than the engine holds at once in its tests.
+    let list = prop::collection::vec(scalars(), 0..9).prop_map(Json::Array);
+    let value = prop_oneof![3 => nested.clone(), 2 => list];
     prop_oneof![
-        9 => members(nested.clone()).prop_map(Json::Object),
+        9 => members(value).prop_map(Json::Object),
         1 => nested,
     ]
 }
@@ -245,6 +316,8 @@ enum Operand {
     Null,
     Boolean(bool),
     Number(Number),
+    /// A number that was counted.
+    Exact(i128),
     Text(&'static str),
     Date(&'static str, i64),
     Line,
@@ -254,8 +327,15 @@ enum Operand {
     Call(&'static str, Box<Operand>),
     Items(&'static str, Box<Operand>, Box<Condition>),
     Calculate(Box<Operand>, char, Box<Operand>),
+    /// The same value in parentheses.
+    Group(Box<Operand>),
     Negative(Box<Operand>),
     Test(Box<Condition>),
+}
+
+/// How strongly an operator binds.
+fn strength(operator: char) -> u8 {
+    if matches!(operator, '+' | '-') { 1 } else { 2 }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -296,9 +376,33 @@ fn literals() -> impl Strategy<Value = Operand> {
     ]
 }
 
+/// Operators of one strength, and all of them.
+const OPERATORS: [&[char]; 3] = [&['+', '-'], &['*', '/', '%'], &['+', '-', '*', '/', '%']];
+
+/// Calculations from left to right, often with a fan in several places.
+fn chains(operand: impl Strategy<Value = Operand> + Clone) -> impl Strategy<Value = Operand> {
+    let part = prop_oneof![2 => operand, 1 => fans()];
+    let operators = select(&OPERATORS[..]);
+    operators.prop_flat_map(move |operators| {
+        let others = prop::collection::vec((select(operators), part.clone()), 1..4);
+        (part.clone(), others).prop_map(|(first, others)| {
+            let others = others.into_iter();
+            others.fold(first, |left, (operator, right)| {
+                Operand::Calculate(Box::new(left), operator, Box::new(right))
+            })
+        })
+    })
+}
+
+/// Paths that are likely to be there in a record.
+fn fans() -> impl Strategy<Value = Operand> {
+    select(&NAMES[..]).prop_map(|name| Operand::Path(vec![Step::Name(name), Step::Each]))
+}
+
 fn operands(condition: BoxedStrategy<Condition>) -> impl Strategy<Value = Operand> {
     let simple = prop_oneof![
-        6 => paths(),
+        5 => paths(),
+        1 => fans(),
         4 => literals(),
         1 => prop_oneof![Just(Operand::Line), Just(Operand::Bytes), Just(Operand::Valid)],
     ];
@@ -311,8 +415,8 @@ fn operands(condition: BoxedStrategy<Condition>) -> impl Strategy<Value = Operan
                 .prop_map(|(name, path)| Operand::Call(name, Box::new(path))),
             3 => (select(&["any", "all", "count"][..]), boxed.clone(), condition.clone())
                 .prop_map(|(name, array, test)| Operand::Items(name, array, Box::new(test))),
-            3 => (boxed.clone(), select(&['+', '-', '*', '/', '%'][..]), boxed.clone())
-                .prop_map(|(left, operator, right)| Operand::Calculate(left, operator, right)),
+            3 => chains(inner.clone()),
+            1 => chains(inner.clone()).prop_map(|chain| Operand::Group(Box::new(chain))),
             1 => boxed.prop_map(Operand::Negative),
             1 => condition.clone().prop_map(|test| {
                 // A value alone in parentheses stays that value.
@@ -438,14 +542,10 @@ impl Condition {
     fn passes(&self, place: &Place<'_>) -> bool {
         match self {
             Self::Compare(operator, left, right) => {
-                pairs(&left.values(place), &right.values(place), |a, b| {
-                    compare(operator, a, b)
-                })
+                pairs(place, left, right, |a, b| compare(operator, a, b))
             }
             Self::Text(operator, left, right) => {
-                pairs(&left.values(place), &right.values(place), |a, b| {
-                    test_text(operator, a, b)
-                })
+                pairs(place, left, right, |a, b| test_text(operator, a, b))
             }
             Self::In(value, negated, list) => {
                 let is_listed = |value: &Found| {
@@ -507,6 +607,17 @@ struct Place<'a> {
     /// The record, or the item.
     value: Found,
     nested: bool,
+    /// How many pairs of values were gone through.
+    work: &'a Cell<usize>,
+}
+
+impl Place<'_> {
+    /// Whether there is time for all pairs of these values.
+    fn has_time_for(&self, left: &Values, right: &Values) -> bool {
+        let pairs = left.list.len() * right.list.len();
+        self.work.set(self.work.get() + pairs);
+        self.work.get() <= WORK_MAX
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -534,10 +645,15 @@ fn one(value: Found) -> Values {
     }
 }
 
-fn pairs(left: &Values, right: &Values, test: impl Fn(&Found, &Found) -> bool) -> bool {
-    left.list
-        .iter()
-        .any(|a| right.list.iter().any(|b| test(a, b)))
+fn pairs(
+    place: &Place<'_>,
+    left: &Operand,
+    right: &Operand,
+    test: impl Fn(&Found, &Found) -> bool,
+) -> bool {
+    let (left, right) = (left.values(place), right.values(place));
+    let mut left_values = left.list.iter();
+    place.has_time_for(&left, &right) && left_values.any(|a| right.list.iter().any(|b| test(a, b)))
 }
 
 impl Operand {
@@ -546,6 +662,7 @@ impl Operand {
             Self::Null => out.push_str("null"),
             Self::Boolean(value) => out.push_str(if *value { "true" } else { "false" }),
             Self::Number(number) => out.push_str(number.text),
+            Self::Exact(number) => *out += &number.to_string(),
             Self::Text(text) => write_text(text, out),
             Self::Date(text, _) => out.push_str(text),
             Self::Line => out.push_str("$line"),
@@ -583,10 +700,14 @@ impl Operand {
                 out.push(')');
             }
             Self::Calculate(left, operator, right) => {
-                out.push('(');
-                left.write(out);
+                let strength = strength(*operator);
+                left.write_part(out, strength);
                 *out += &format!(" {operator} ");
-                right.write(out);
+                right.write_part(out, strength + 1);
+            }
+            Self::Group(value) => {
+                out.push('(');
+                value.write(out);
                 out.push(')');
             }
             Self::Negative(value) => {
@@ -602,10 +723,24 @@ impl Operand {
         }
     }
 
+    /// Writes a side of a calculation, in parentheses only when its own operator
+    /// is weaker than `limit`.
+    fn write_part(&self, out: &mut String, limit: u8) {
+        let is_weak =
+            matches!(self, Self::Calculate(_, operator, _) if strength(*operator) < limit);
+        if is_weak {
+            out.push('(');
+        }
+        self.write(out);
+        if is_weak {
+            out.push(')');
+        }
+    }
+
     fn has_path(&self) -> bool {
         match self {
             Self::Path(_) => true,
-            Self::Call(_, value) | Self::Negative(value) => value.has_path(),
+            Self::Call(_, value) | Self::Negative(value) | Self::Group(value) => value.has_path(),
             Self::Items(_, array, condition) => array.has_path() || condition.has_path(),
             Self::Calculate(left, _, right) => left.has_path() || right.has_path(),
             Self::Test(test) => test.has_path(),
@@ -618,6 +753,7 @@ impl Operand {
             Self::Null => Found::Value(Json::Null),
             Self::Boolean(value) => Found::Value(Json::Boolean(*value)),
             Self::Number(number) => Found::Value(Json::Number(*number)),
+            Self::Exact(number) => Found::Exact(*number),
             Self::Text(text) => Found::Value(Json::Text(text)),
             Self::Date(_, moment) => Found::Moment(*moment),
             Self::Line => Found::Exact(i128::from(place.line)),
@@ -625,6 +761,7 @@ impl Operand {
             Self::Valid => Found::Value(Json::Boolean(place.valid)),
             Self::Test(test) => Found::Value(Json::Boolean(test.passes(place))),
             Self::Path(steps) => return walk(&place.value, steps),
+            Self::Group(value) => return value.values(place),
             Self::Call("exists", path) => {
                 let is_there = |value: &Found| !matches!(value, Found::Missing | Found::NoNumber);
                 let found = path.values(place).list.iter().any(is_there);
@@ -684,7 +821,12 @@ impl Operand {
             Self::Calculate(left, operator, right) => {
                 let (left, right) = (left.values(place), right.values(place));
                 let mut list = Vec::new();
-                for a in &left.list {
+                let left_values = if place.has_time_for(&left, &right) {
+                    &left.list[..]
+                } else {
+                    &[]
+                };
+                for a in left_values {
                     for b in &right.list {
                         list.push(calculate(a, *operator, b));
                     }

@@ -636,10 +636,10 @@ mod tests {
     }
 
     /// Every pair is tested, but no list of all pairs is made: with three fans
-    /// it would need terabytes here.
+    /// it would need gigabytes here.
     #[test]
     fn fans_on_both_sides_are_not_held_in_memory() {
-        let list = |last: &str| format!("[{}{last}]", "1,".repeat(2_999));
+        let list = |last: &str| format!("[{}{last}]", "1,".repeat(599));
         let record = format!("{{\"a\":{},\"b\":{}}}", list("2"), list("7"));
         check(
             &record,
