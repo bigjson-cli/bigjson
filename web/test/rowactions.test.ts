@@ -8,7 +8,7 @@ import type { LineKind, LineRef } from '../src/files.ts';
 import { keyOf } from '../src/folds.ts';
 import type { ValuePath } from '../src/protocol/index.ts';
 import { until } from './backend.ts';
-import { button, closePages, openPage } from './panels-page.ts';
+import { button, closePages, openPage, press } from './panels-page.ts';
 
 afterEach(closePages);
 
@@ -190,4 +190,16 @@ it('no control of a later phase', async () => {
   check();
   $('open-files').click();
   check();
+});
+
+it('a press on an action does not reach the keys of the records', async () => {
+  const { hover, group } = await withRow();
+  const keys = vi.fn();
+  $('viewport').addEventListener('keydown', keys);
+  hover();
+  const copy = button('Copy value', group() as HTMLElement);
+  for (const key of [' ', 'Enter']) press(key, copy);
+  expect(keys).not.toHaveBeenCalled();
+  press('ArrowDown', copy);
+  expect(keys).toHaveBeenCalledOnce();
 });

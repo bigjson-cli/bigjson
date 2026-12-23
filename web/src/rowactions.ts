@@ -94,6 +94,11 @@ export function mountRowActions(session: Session): void {
     more,
   );
 
+  // `Space` and `Enter` press the button. For the records below they would be a page down.
+  group.addEventListener('keydown', (event) => {
+    if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
+  });
+
   const windows = (): Windows | null => session.place?.windows ?? null;
 
   /** The value the actions are about: the picked one, else that of the line. */
