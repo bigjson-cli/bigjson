@@ -5,11 +5,14 @@
 // it needs rows that have stopped moving, for two equal readings, each taken
 // after the next frames were drawn.
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import { breachesOf, errorsOf } from './faults.ts';
 import { type Program, type StartOptions, startProgram } from './program.ts';
 
 export { expect };
 
 interface Fixtures {
+  /** The programs that `run` has started. */
+  programs: Program[];
   /** Starts a program with the test's own data folder. It is stopped after the test. */
   run: (options?: Omit<StartOptions, 'data'>) => Promise<Program>;
   /** Everything that the console and the security policy have told. */
@@ -18,8 +21,9 @@ interface Fixtures {
 
 export const test = base.extend<Fixtures>({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the names of the fixtures from here.
-  run: async ({}, use, testInfo) => {
-    const programs: Program[] = [];
+  programs: async ({}, use) => use([]),
+
+  run: async ({ programs }, use, testInfo) => {
     await use(async (options = {}) => {
       const program = await startProgram({ ...options, data: testInfo.outputPath('run') });
       programs.push(program);
@@ -29,7 +33,7 @@ export const test = base.extend<Fixtures>({
   },
 
   said: [
-    async ({ page }, use) => {
+    async ({ page, browserName, programs }, use, testInfo) => {
       const said: string[] = [];
       const violations: string[] = [];
       await page.exposeFunction('reportViolation', (what: string) => violations.push(what));
@@ -43,18 +47,14 @@ export const test = base.extend<Fixtures>({
       page.on('pageerror', (error) => said.push(`error: ${error.message}`));
       await use(said);
       // Every page of every test.
-      expect(violations, 'violations of the security policy').toEqual([]);
-      expect(
-        said.filter((line) => line.startsWith('error: ') && !LOST_CONNECTION.test(line)),
-        'errors of the page',
-      ).toEqual([]);
+      const run = { browser: browserName, hasFailed: testInfo.errors.length > 0 };
+      expect(breachesOf(violations, run), 'violations of the security policy').toEqual([]);
+      const hosts = programs.map(({ url }) => new URL(url).host);
+      expect(errorsOf(said, hosts), 'errors of the page').toEqual([]);
     },
     { auto: true },
   ],
 });
-
-/** A browser tells itself that the program that a test has ended is not there. */
-const LOST_CONNECTION = /WebSocket|ERR_CONNECTION|ERR_EMPTY_RESPONSE|establish a connection|connect to/i;
 
 /** The rows that are drawn, not the hidden ones that are only measured. */
 export const rows = (page: Page): Locator => page.locator('#viewport .flow .row');
