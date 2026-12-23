@@ -156,15 +156,21 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 | Names of the copies | 32 random hex digits (128 bits of `getrandom`), then the extension in lower case, if it is 1 to 16 ASCII letters and digits. The extension `.name` is left out, so that a copy never looks like a name file. |
 | Text of `--help` | The meanings of spec, section 13, as the doc comments of the fields of `Options`. |
 | Query for `mdfind` | `/usr/bin/mdfind -0 -name <name>`: by name only. Name, size, time and hashes are checked by bigjson. Untested on a Mac. |
-| Order of the search | One thread for each source, all started at once, so that a folder that hangs does not hide the others: the `near` folders (started first), the start folder, each folder of `user`, Spotlight. The answer names the paths in this order of sources. Within a source, higher levels come first. Links to folders are not followed. |
+| Order of the search | All places at the same time, each with its own thread, so that a folder that hangs does not hide the others: each `near` folder, the start folder, each folder of `user`, Spotlight. The answer names the paths in this order. At most 32 threads for folders in one search (`SEARCH_THREADS_MAX` in `src/browse/locate.rs`), and two for Spotlight; with more folders, the `near` folders wait. A place in which an earlier search still hangs is left out. Within a place, higher levels come first. Links to folders are not followed. |
 
 Further decisions:
 
 - A link in a root that leads outside is not listed, completed or found, whether its target exists or not.
 - Completion ignores case, gives folders first, offers all files (the request has no `all`), and offers names with a leading dot only when a dot was typed.
-- A value of the wrong type in the preferences file counts as its default; the rest of the file is used.
+- A value of the wrong type in the preferences file counts as its default; the rest of the file is used. In the history and the recent files only the entry that cannot be read is left out.
 - `browse::shown_path(&Path) -> String` is public beside the items of "Seams": a path as text for messages, on Windows without the prefix of the canonical form. The server needs it for `path` of an open file and for `roots` of `hello`.
 - A path that is not UTF-8 is listed, but not completed, not found by `fs.locate` and not remembered as recent: no message can name it.
 - A preferences file that is damaged is replaced by the next `set`. One that is there and cannot be read, for example without permission, is left alone, and `set` gives `internal`.
+
+After the review:
+
+- With roots, a path is followed step by step. `outside_root` also when a step leaves the roots, or goes up with `..` outside them, although the path ends inside. A link from outside into a root stays allowed, and so do `..` at the front of a relative path: the folders around the start folder are known to be there.
+- A path of more than 4,096 bytes (Windows: 32,767) is refused with `not_found` and "The path is too long", before a look at the disk. The number is the limit of the systems and not one of the spec, so it is `PATH_MAX_BYTES` in `src/browse/access.rs`.
+- After a failed `write`, every further `write` and `finish` give the same failure, and the copy is deleted.
 
 Smaller tests that were added while building are not listed above: they are in the test files.
