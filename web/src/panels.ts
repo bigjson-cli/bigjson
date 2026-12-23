@@ -1,4 +1,26 @@
+// Everything around the records: the bars, the sidebar and all that floats.
+// Each module fills its own elements and calls the session; they do not know
+// one another, except for what is passed here.
+import { mountBanners } from './banner.ts';
+import { resetLayers, toast } from './layers.ts';
 import type { Session } from './session.ts';
+import { mountSidebar } from './sidebar.ts';
+import { mountTopbar } from './topbar.ts';
+import { mountViewbar } from './viewbar.ts';
 
-/** Fills the bars, the sidebar and all that floats. A stub: package 1g replaces this file. */
-export function mountPanels(_session: Session): void {}
+/** Ends the listeners of an earlier page on the window and the document. */
+let mounted: AbortController | null = null;
+
+export function mountPanels(session: Session): void {
+  mounted?.abort();
+  mounted = new AbortController();
+  const { signal } = mounted;
+  resetLayers();
+  session.on('notice', () => {
+    if (session.notice !== null) toast(session.notice);
+  });
+  mountTopbar(session, signal);
+  mountViewbar(session);
+  mountSidebar(session);
+  mountBanners(session);
+}
