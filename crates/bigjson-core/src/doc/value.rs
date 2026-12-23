@@ -1,0 +1,592 @@
+//! The container for a JSON value inside a file.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use crate::cancel::Cancel;
+use crate::container::{
+    Container, Direction, End, Extent, Found, Place, Progress, Query, Record, SyntaxError,
+};
+use crate::doc::marks::{Finished, Growing, Marks};
+use crate::doc::pass::Pass;
+use crate::doc::stream::{Stream, find};
+use crate::error::Error;
+use crate::kind::ContainerKind;
+use crate::limits::CHUNK_BYTES;
+use crate::record::RecordNumber;
+use crate::scan::machine::{Machine, Step};
+use crate::scan::text::is_space;
+use crate::source::ReadAt;
+use crate::span::Span;
+
+/// How often a call of `index` that waits for another one looks at its cancel
+/// signal.
+const WAIT_STEP: Duration = Duration::from_millis(20);
+
+/// A lock is held only for a few assignments, so a panic of another thread
+/// leaves nothing half done behind it.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the containers of one file share.
+#[derive(Default)]
+pub(super) struct Registry {
+    /// The indexes of large containers that a pass found on its way, by the
+    /// offset of the opening bracket. They stay as long as the file is open.
+    kept: Mutex<HashMap<u64, Arc<Finished>>>,
+}
+
+impl Registry {
+    pub(super) fn keep(&self, index: Finished) {
+        lock(&self.kept).insert(index.span.start, Arc::new(index));
+    }
+}
+
+/// What a container holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shape {
+    /// One value that is neither an array nor an object, or no value.
+    Single,
+    Array,
+    Object,
+}
+
+/// A JSON value as a list of records.
+pub(super) struct List {
+    pub(super) registry: Arc<Registry>,
+    pub(super) bytes: Arc<dyn ReadAt>,
+    pub(super) shape: Shape,
+    /// Whether this is the root of a document, so that text behind it is an
+    /// error.
+    pub(super) is_document: bool,
+    /// Offset of the first byte of the value.
+    start: u64,
+    /// The end of the text that the value lies in: the file, or a record.
+    pub(super) limit: u64,
+    known: Mutex<Known>,
+    turn: Mutex<Turn>,
+    turn_ended: Condvar,
+}
+
+/// What the index knows now.
+struct Known {
+    marks: Arc<Marks>,
+    /// Records that have ended.
+    complete: u64,
+    /// The record that the pass is in.
+    current: Option<Record>,
+    /// The parser has read everything before this.
+    reach: u64,
+    /// The end of the value.
+    end: Option<u64>,
+    error: Option<SyntaxError>,
+    done: bool,
+}
+
+/// Who runs the pass.
+enum Turn {
+    /// Nobody. The next caller of `index` does.
+    Free(Box<Pass>),
+    Taken,
+    Done,
+}
+
+/// Gives the turn back when the pass stops, also by a panic.
+struct Running<'a> {
+    list: &'a List,
+    pass: Option<Box<Pass>>,
+    done: bool,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        *lock(&self.list.turn) = match self.pass.take() {
+            Some(pass) if !self.done => Turn::Free(pass),
+            _ => Turn::Done,
+        };
+        self.list.turn_ended.notify_all();
+    }
+}
+
+impl List {
+    /// The root value of a document.
+    pub(super) fn document(
+        registry: Arc<Registry>,
+        bytes: Arc<dyn ReadAt>,
+        start: u64,
+    ) -> Result<Self, Error> {
+        let limit = bytes.size();
+        let start = find(&*bytes, start, limit, |byte| !is_space(byte))?.unwrap_or(limit);
+        let mut first = [0];
+        bytes.read_at(start, &mut first)?;
+        let shape = match first {
+            [b'['] => Shape::Array,
+            [b'{'] => Shape::Object,
+            _ => Shape::Single,
+        };
+        Ok(Self::new(registry, bytes, shape, true, start, limit))
+    }
+
+    fn new(
+        registry: Arc<Registry>,
+        bytes: Arc<dyn ReadAt>,
+        shape: Shape,
+        is_document: bool,
+        start: u64,
+        limit: u64,
+    ) -> Self {
+        let mut list = Self {
+            registry,
+            bytes,
+            shape,
+            is_document,
+            start,
+            limit,
+            known: Mutex::new(Known {
+                marks: Arc::default(),
+                complete: 0,
+                current: None,
+                reach: start,
+                end: None,
+                error: None,
+                done: false,
+            }),
+            turn: Mutex::new(Turn::Done),
+            turn_ended: Condvar::new(),
+        };
+        let pass = Box::new(Pass::new(start, list.kind()));
+        list.turn = Mutex::new(Turn::Free(pass));
+        list
+    }
+
+    /// Takes over what the pass has found. `root` keeps no marks.
+    pub(super) fn publish(&self, root: &mut Growing, reach: u64, end: Option<u64>) {
+        let mut known = lock(&self.known);
+        if !root.marks.is_empty() {
+            // Nobody else holds these marks as long as they grow.
+            Arc::make_mut(&mut known.marks).append(&mut root.marks);
+        }
+        known.complete = root.complete;
+        known.current = root.current;
+        known.reach = reach;
+        known.end = end;
+    }
+
+    /// The pass is at its end. A record that holds the error is none.
+    pub(super) fn finish(&self, root: &mut Growing, end: Option<u64>, error: Option<SyntaxError>) {
+        root.current = None;
+        let end = end.or_else(|| error.as_ref().map(|error| error.error.offset));
+        self.publish(root, self.limit, end);
+        let mut known = lock(&self.known);
+        known.error = error;
+        known.done = true;
+    }
+
+    /// The machine in front of the first record.
+    fn at_start(&self) -> Machine {
+        Machine::lenient(self.start)
+    }
+
+    fn view(&self) -> View {
+        let known = lock(&self.known);
+        View {
+            complete: known.complete,
+            current: known.current,
+            reach: known.reach,
+            closed: known.end.is_some(),
+            done: known.done,
+        }
+    }
+}
+
+/// How far the index was when a question came.
+#[derive(Clone, Copy)]
+struct View {
+    complete: u64,
+    current: Option<Record>,
+    reach: u64,
+    /// Whether no record can follow.
+    closed: bool,
+    done: bool,
+}
+
+impl View {
+    fn found(&self) -> u64 {
+        self.complete + u64::from(self.current.is_some())
+    }
+
+    fn end_after(&self, records: u64) -> End {
+        if records < self.found() {
+            End::More
+        } else if self.closed {
+            End::End
+        } else {
+            End::Pending
+        }
+    }
+}
+
+fn index_of(record: &Record) -> u64 {
+    record.number.exact().unwrap_or(1) - 1
+}
+
+/// Goes from record to record, by reading the file again. It reads no large
+/// record, and nothing that the index has not read.
+struct Walk<'a> {
+    list: &'a List,
+    view: View,
+    /// The index of the next record.
+    index: u64,
+    /// The next record, when it is known without reading.
+    ready: Option<Record>,
+    stream: Stream<'a>,
+}
+
+impl<'a> Walk<'a> {
+    /// The next record is the kept one, or the first one.
+    fn from_mark(list: &'a List, view: View, mark: Option<(u64, u64)>, cancel: &'a Cancel) -> Self {
+        let (index, machine) = match mark {
+            Some((index, start)) => {
+                let object = list.shape == Shape::Object;
+                (index, Machine::before_child(object, start))
+            }
+            None => (0, list.at_start()),
+        };
+        Self {
+            list,
+            view,
+            index,
+            ready: None,
+            stream: Stream::new(&*list.bytes, machine, view.reach, view.done, cancel),
+        }
+    }
+
+    /// The next record is the one with this index. There is such a record.
+    fn from_index(
+        list: &'a List,
+        view: View,
+        index: u64,
+        cancel: &'a Cancel,
+    ) -> Result<Self, Error> {
+        let (large, mark) = {
+            let known = lock(&list.known);
+            (
+                known.marks.large_with(index),
+                known.marks.up_to_index(index),
+            )
+        };
+        if let Some(record) = large {
+            return Ok(Self::from_record(list, view, record, cancel));
+        }
+        let mut walk = Self::from_mark(list, view, mark, cancel);
+        if index == view.complete {
+            walk.index = index;
+        }
+        while walk.index < index {
+            walk.next()?;
+        }
+        Ok(walk)
+    }
+
+    /// The next record is this large one.
+    fn from_record(list: &'a List, view: View, record: Record, cancel: &'a Cancel) -> Self {
+        let mut walk = Self::from_mark(list, view, None, cancel);
+        if let Some(end) = record.text_end {
+            let object = list.shape == Shape::Object;
+            let machine = Machine::after_child(object, end);
+            walk.stream = Stream::new(&*list.bytes, machine, view.reach, view.done, cancel);
+        }
+        walk.index = index_of(&record);
+        walk.ready = Some(record);
+        walk
+    }
+
+    /// `None` behind the last record that was found.
+    fn next(&mut self) -> Result<Option<Record>, Error> {
+        let record = if self.ready.is_some() {
+            self.ready.take()
+        } else if self.index < self.view.complete {
+            Some(self.read()?)
+        } else if self.index == self.view.complete {
+            self.view.current
+        } else {
+            None
+        };
+        self.index += u64::from(record.is_some());
+        Ok(record)
+    }
+
+    fn read(&mut self) -> Result<Record, Error> {
+        let records = u64::from(self.list.shape != Shape::Single);
+        let mut key = None;
+        let mut text_start = 0;
+        loop {
+            match self.stream.next()? {
+                Step::Key { span, depth } if depth == records => key = Some(span),
+                Step::Start { at, depth, .. } if depth == records => {
+                    let start = key.map_or(at, |key: Span| key.start);
+                    let large = lock(&self.list.known).marks.large_at(start);
+                    if let Some((record, end)) = large.and_then(|r| Some((r, r.text_end?))) {
+                        self.stream.skip_value(end);
+                        return Ok(record);
+                    }
+                    text_start = at;
+                }
+                Step::End { at, depth } if depth == records => {
+                    return Ok(Record {
+                        start: key.map_or(text_start, |key| key.start),
+                        number: RecordNumber::Exact(self.index + 1),
+                        key,
+                        text_start,
+                        text_end: Some(at),
+                    });
+                }
+                // The index has read records here. They are gone.
+                Step::More | Step::Done | Step::Fault(_) => return Err(Error::Changed),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl List {
+    /// A walk whose next record is the one that a question starts from. `None`
+    /// when there is none, or when the index has not come so far.
+    fn target<'a>(
+        &'a self,
+        view: View,
+        place: Place,
+        cancel: &'a Cancel,
+    ) -> Result<Option<Walk<'a>>, Error> {
+        let found = view.found();
+        let index = match place {
+            Place::Record(offset) => {
+                return self.record_at(view, offset, cancel).map(Some);
+            }
+            Place::Number(number) => number.saturating_sub(1),
+            Place::Offset(offset) => {
+                if let Some(walk) = self.first_from(view, offset, cancel)? {
+                    return Ok(Some(walk));
+                }
+                found.saturating_sub(1)
+            }
+        };
+        if found == 0 || (index >= found && !view.closed) {
+            return Ok(None);
+        }
+        Walk::from_index(self, view, index.min(found - 1), cancel).map(Some)
+    }
+
+    /// The first record that starts at or after `offset`.
+    fn first_from<'a>(
+        &'a self,
+        view: View,
+        offset: u64,
+        cancel: &'a Cancel,
+    ) -> Result<Option<Walk<'a>>, Error> {
+        if offset >= view.reach {
+            return Ok(None);
+        }
+        let mark = lock(&self.known).marks.up_to_offset(offset);
+        let mut walk = Walk::from_mark(self, view, mark, cancel);
+        while let Some(record) = walk.next()? {
+            if record.start >= offset {
+                walk.index -= 1;
+                walk.ready = Some(record);
+                return Ok(Some(walk));
+            }
+        }
+        Ok(None)
+    }
+
+    fn record_at<'a>(
+        &'a self,
+        view: View,
+        offset: u64,
+        cancel: &'a Cancel,
+    ) -> Result<Walk<'a>, Error> {
+        let large = lock(&self.known).marks.large_at(offset);
+        if let Some(record) = large.filter(|record| index_of(record) < view.complete) {
+            return Ok(Walk::from_record(self, view, record, cancel));
+        }
+        if view.current.is_some_and(|record| record.start == offset) {
+            return Walk::from_index(self, view, view.complete, cancel);
+        }
+        self.first_from(view, offset, cancel)?
+            .filter(|walk| walk.ready.is_some_and(|record| record.start == offset))
+            .ok_or_else(|| Error::BadId {
+                place: offset.to_string(),
+            })
+    }
+
+    fn forward(
+        view: View,
+        mut walk: Walk<'_>,
+        inclusive: bool,
+        count: usize,
+    ) -> Result<Found, Error> {
+        if !inclusive {
+            walk.next()?;
+        }
+        let mut records: Vec<Record> = Vec::new();
+        while records.len() < count
+            && let Some(record) = walk.next()?
+        {
+            records.push(record);
+            if record.text_end.unwrap_or(view.reach) - records[0].start > CHUNK_BYTES {
+                break;
+            }
+        }
+        Ok(Found {
+            records,
+            end: view.end_after(walk.index),
+        })
+    }
+
+    fn backward(
+        &self,
+        view: View,
+        walk: Walk<'_>,
+        inclusive: bool,
+        count: usize,
+        cancel: &Cancel,
+    ) -> Result<Found, Error> {
+        let mut records: VecDeque<Record> = VecDeque::new();
+        // The records before this index are still to be looked at.
+        let mut before = walk.index;
+        if inclusive && let Some(record) = { walk }.next()? {
+            records.push_front(record);
+        }
+        let end = |record: &Record| record.text_end.unwrap_or(view.reach);
+        let enough = |records: &VecDeque<Record>| {
+            records.len() >= count
+                || matches!((records.front(), records.back()), (Some(first), Some(last))
+                    if end(last) - first.start > CHUNK_BYTES)
+        };
+        while before > 0 && !enough(&records) {
+            // From the last kept record on. They are read forward, but looked at
+            // backward.
+            let mut walk = {
+                let last = before - 1;
+                let (large, mark) = {
+                    let known = lock(&self.known);
+                    (known.marks.large_with(last), known.marks.up_to_index(last))
+                };
+                match large {
+                    Some(record) => Walk::from_record(self, view, record, cancel),
+                    None => Walk::from_mark(self, view, mark, cancel),
+                }
+            };
+            let first = walk.index;
+            let mut run = Vec::new();
+            while walk.index < before
+                && let Some(record) = walk.next()?
+            {
+                run.push(record);
+            }
+            for record in run.into_iter().rev() {
+                if enough(&records) {
+                    break;
+                }
+                records.push_front(record);
+            }
+            before = first;
+        }
+        let left = records.front().map_or(before, index_of);
+        Ok(Found {
+            records: records.into(),
+            end: if left > 0 { End::More } else { End::End },
+        })
+    }
+}
+
+impl Container for List {
+    fn kind(&self) -> ContainerKind {
+        match self.shape {
+            Shape::Object => ContainerKind::Object,
+            Shape::Single | Shape::Array => ContainerKind::List,
+        }
+    }
+
+    fn bytes(&self) -> Arc<dyn ReadAt> {
+        Arc::clone(&self.bytes)
+    }
+
+    fn extent(&self) -> Extent {
+        let end = lock(&self.known).end;
+        Extent {
+            span: Span::new(self.start, end.unwrap_or_else(|| self.bytes.size())),
+            end_known: end.is_some(),
+        }
+    }
+
+    fn progress(&self) -> Progress {
+        let known = lock(&self.known);
+        let reach = known.end.map_or(known.reach, |end| end.min(known.reach));
+        Progress {
+            bytes: reach - self.start,
+            records: known.complete + u64::from(known.current.is_some()),
+            done: known.done,
+            reach,
+        }
+    }
+
+    fn syntax_error(&self) -> Option<SyntaxError> {
+        lock(&self.known).error.clone()
+    }
+
+    fn focus(&self, _offset: u64) {}
+
+    fn index(&self, cancel: &Cancel) -> Result<(), Error> {
+        let mut turn = lock(&self.turn);
+        let pass = loop {
+            match std::mem::replace(&mut *turn, Turn::Taken) {
+                Turn::Free(pass) => break pass,
+                Turn::Done => {
+                    *turn = Turn::Done;
+                    return Ok(());
+                }
+                Turn::Taken => {}
+            }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            turn = self
+                .turn_ended
+                .wait_timeout(turn, WAIT_STEP)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        };
+        drop(turn);
+        let mut running = Running {
+            list: self,
+            pass: Some(pass),
+            done: false,
+        };
+        if let Some(pass) = &mut running.pass {
+            pass.run(self, cancel)?;
+        }
+        running.done = true;
+        Ok(())
+    }
+
+    fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
+        let nothing = |end| Found {
+            records: Vec::new(),
+            end,
+        };
+        if query.count == 0 {
+            return Ok(nothing(End::More));
+        }
+        let view = self.view();
+        let Some(walk) = self.target(view, query.from, cancel)? else {
+            return Ok(nothing(if view.closed { End::End } else { End::Pending }));
+        };
+        match query.direction {
+            Direction::Forward => Self::forward(view, walk, query.inclusive, query.count),
+            Direction::Backward => self.backward(view, walk, query.inclusive, query.count, cancel),
+        }
+    }
+}

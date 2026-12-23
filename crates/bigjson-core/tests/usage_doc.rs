@@ -42,7 +42,6 @@ fn key(name: &str) -> PathStep {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn decide_the_kind_of_a_file() {
     let kind = |text: &str, path: &str| {
         detect_kind(&text.as_bytes().to_vec(), 0, Path::new(path), None).expect("it reads")
@@ -137,7 +136,6 @@ fn draw_rows() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn a_syntax_error_ends_the_document() {
     let root = document("[1, 2, x, 4]");
     let found = all(&*root);

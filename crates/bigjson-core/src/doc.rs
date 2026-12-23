@@ -17,6 +17,13 @@ use crate::path::{ContainerPath, PathStep};
 use crate::scan::{OneLine, Validity};
 use crate::source::ReadAt;
 
+mod marks;
+mod pass;
+mod stream;
+mod value;
+
+use value::{List, Registry};
+
 /// Decides how a file is read (design spec, section 6, "Encoding and kind",
 /// steps 3 to 5). `start` is what
 /// [`first_record_offset`](crate::source::first_record_offset) gives, `path` is
@@ -43,8 +50,19 @@ pub fn detect_kind(
     path: &Path,
     wanted: Option<FileKind>,
 ) -> Result<FileKind, Error> {
-    let _ = (bytes, start, path, wanted);
-    todo!("package 1b")
+    if let Some(kind) = wanted {
+        return Ok(kind);
+    }
+    let named_jsonl = path.extension().is_some_and(|extension| {
+        ["jsonl", "ndjson"]
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    });
+    if start >= bytes.size() || named_jsonl || stream::starts_with_a_line(bytes, start)? {
+        Ok(FileKind::Jsonl)
+    } else {
+        Ok(FileKind::Json)
+    }
 }
 
 /// The containers inside the JSON values of one open file, of either kind. The
@@ -56,7 +74,7 @@ pub fn detect_kind(
 /// alive: a container closes when its last [`Arc`] is dropped. As long as it is
 /// open, opening it again gives the same one.
 pub struct Containers {
-    _private: (),
+    registry: Arc<Registry>,
 }
 
 impl Default for Containers {
@@ -69,7 +87,9 @@ impl Containers {
     /// For a file that was just opened.
     #[must_use]
     pub fn new() -> Self {
-        todo!("package 1b")
+        Self {
+            registry: Arc::default(),
+        }
     }
 
     /// The root value of a document, from offset `start` on, as a container.
@@ -94,8 +114,11 @@ impl Containers {
         bytes: Arc<dyn ReadAt>,
         start: u64,
     ) -> Result<Arc<dyn Container>, Error> {
-        let _ = (bytes, start);
-        todo!("package 1b")
+        Ok(Arc::new(List::document(
+            Arc::clone(&self.registry),
+            bytes,
+            start,
+        )?))
     }
 
     /// Opens the container at `path`: zoom. `file` is the container of the

@@ -10,7 +10,6 @@ use crate::span::Span;
 /// leaves the start of an escape, a word or a character unread when its end is
 /// not in the piece, and the longest of them, with the byte after it, is
 /// shorter than this.
-#[allow(dead_code)] // TEMP
 pub(crate) const PIECE_MIN_BYTES: usize = 16;
 
 /// What the parser found next. All offsets count from the start of the text.
@@ -131,8 +130,33 @@ impl Machine {
         }
     }
 
+    /// The same between two members of an object or two items of an array: the
+    /// next one starts at `at` or after white space.
+    pub(crate) fn before_child(object: bool, at: u64) -> Self {
+        let mut machine = Self::lenient(at);
+        machine.levels.push(object);
+        machine.state = if object { State::Name } else { State::Value };
+        machine
+    }
+
+    /// The same directly behind a member or an item that ends at `at`.
+    pub(crate) fn after_child(object: bool, at: u64) -> Self {
+        let mut machine = Self::before_child(object, at);
+        machine.state = State::After;
+        machine
+    }
+
+    /// Leaves out the rest of the value whose [`Step::Start`] was the last
+    /// answer. It ends at `end`. No [`Step::End`] is given for it.
+    pub(crate) fn skip_value(&mut self, end: u64) {
+        if matches!(self.state, State::FirstItem | State::FirstName) {
+            self.levels.pop();
+        }
+        self.state = State::After;
+        self.at = end;
+    }
+
     /// Where the next piece has to start.
-    #[allow(dead_code)] // TEMP
     pub(crate) fn at(&self) -> u64 {
         self.at
     }
@@ -145,6 +169,7 @@ impl Machine {
 
     /// The next token. `piece` holds the bytes from offset `base` on, and `last`
     /// says that the text ends with it.
+    #[inline]
     pub(crate) fn next(&mut self, piece: &[u8], base: u64, last: bool) -> Step {
         let from = usize::try_from(self.at - base).expect("the piece is in memory");
         let input = Input { piece, base, last };
@@ -157,6 +182,7 @@ impl Machine {
     }
 
     /// Everything outside strings, numbers and words.
+    #[inline]
     fn structure(&mut self, input: Input<'_>, mut at: usize) -> Step {
         loop {
             let Some(&byte) = input.piece.get(at) else {
@@ -198,6 +224,7 @@ impl Machine {
     }
 
     /// Begins the value that starts with `byte`.
+    #[inline]
     fn start(&mut self, byte: u8) -> Step {
         let at = self.at;
         let depth = self.levels.count;
@@ -225,6 +252,7 @@ impl Machine {
     }
 
     /// The closing bracket at [`Self::at`].
+    #[inline]
     fn close(&mut self) -> Step {
         self.levels.pop();
         self.at += 1;
@@ -232,6 +260,7 @@ impl Machine {
     }
 
     /// A value ends at [`Self::at`].
+    #[inline]
     fn ended(&mut self) -> Step {
         self.state = State::After;
         Step::End {
@@ -240,6 +269,7 @@ impl Machine {
         }
     }
 
+    #[inline]
     fn text(&mut self, input: Input<'_>, mut at: usize, name: bool) -> Step {
         let piece = input.piece;
         loop {
@@ -286,6 +316,7 @@ impl Machine {
         }
     }
 
+    #[inline]
     fn number(&mut self, input: Input<'_>, mut at: usize, mut part: Part) -> Step {
         while let Some(next) = input.piece.get(at).and_then(|&byte| part.next(byte)) {
             part = next;
@@ -301,6 +332,7 @@ impl Machine {
         }
     }
 
+    #[inline]
     fn word(&mut self, input: Input<'_>, at: usize, word: &[u8]) -> Step {
         let rest = &input.piece[at..];
         let same = word.iter().zip(rest).take_while(|(a, b)| a == b).count();
@@ -405,6 +437,7 @@ fn escape_length(text: &[u8]) -> Escape {
 
 /// How many bytes from the start on are no quote, no backslash and no control
 /// character, and whether they are all ASCII. Looks at 8 bytes at a time.
+#[inline]
 fn plain_run(bytes: &[u8]) -> (usize, bool) {
     const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
     const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
