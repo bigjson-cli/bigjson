@@ -36,8 +36,6 @@ const VALUES_MAX_BYTES: u64 = 32 * MIB;
 /// About the most bytes that the numbers of all fields take together. Beyond
 /// it, each field keeps a pseudo-random half of its numbers, and so on.
 const NUMBERS_MAX_BYTES: u64 = 32 * MIB;
-/// What one kept number or value takes besides its text.
-const ENTRY_BYTES: u64 = 48;
 /// A field with this many kept numbers or fewer keeps them all.
 const NUMBERS_NOT_THINNED: usize = 64;
 
@@ -69,6 +67,20 @@ struct Values {
     /// In the order in which they were first seen.
     list: Vec<(Scalar, u64)>,
     places: HashMap<ValueKey, usize>,
+    /// What the texts of `list` and `places` take.
+    text_bytes: u64,
+    /// What all of this takes, as it is counted in the budget.
+    bytes: u64,
+}
+
+impl Values {
+    /// The list and the map with the room that they have, and the texts.
+    fn held(&self) -> u64 {
+        let list = self.list.capacity() * size_of::<(Scalar, u64)>();
+        // One byte beside each place of a hash map is its own.
+        let places = self.places.capacity() * (size_of::<(ValueKey, usize)>() + 1);
+        (list + places) as u64 + self.text_bytes
+    }
 }
 
 /// Numbers of one field: a selection of those that were seen, and the
@@ -84,6 +96,25 @@ struct Kept {
     seen: u64,
     minimum: (Number, Box<str>),
     maximum: (Number, Box<str>),
+    /// What the texts of `list` take.
+    text_bytes: u64,
+}
+
+impl Kept {
+    /// Everything that this holds: itself, the list with the room that it has,
+    /// and the texts.
+    fn held(&self) -> u64 {
+        let list = self.list.capacity() * size_of::<(u32, Number, Box<str>)>();
+        (size_of::<Self>() + list) as u64
+            + self.text_bytes
+            + allocated(&self.minimum.1)
+            + allocated(&self.maximum.1)
+    }
+}
+
+/// About what a text takes on the heap, the share of the allocator included.
+fn allocated(text: &str) -> u64 {
+    (text.len() as u64 + 8).next_multiple_of(16).max(32)
 }
 
 struct Node {
@@ -317,7 +348,7 @@ impl Tree {
                     let scalar = Scalar::Number(text.to_owned());
                     (seen, Some((ValueKey::Number(number.equal), scalar)))
                 } else {
-                    self.nodes[node].values = None;
+                    self.drop_values(node);
                     (seen, None)
                 }
             }
@@ -331,7 +362,7 @@ impl Tree {
                     let scalar = Scalar::String(text.clone());
                     (SeenType::String, Some((ValueKey::String(text), scalar)))
                 } else {
-                    self.nodes[node].values = None;
+                    self.drop_values(node);
                     (SeenType::String, None)
                 }
             }
@@ -343,11 +374,18 @@ impl Tree {
         }
         // The record itself is not listed, so its values are not kept.
         if let Some((key, scalar)) = scalar.filter(|_| node != RECORD) {
-            self.keep_value(node, key, scalar, literal.len() as u64);
+            self.keep_value(node, key, scalar);
         }
     }
 
-    fn keep_value(&mut self, node: usize, key: ValueKey, scalar: Scalar, bytes: u64) {
+    /// Lists no values for this field, now or later.
+    fn drop_values(&mut self, node: usize) {
+        if let Some(values) = self.nodes[node].values.take() {
+            self.values_bytes -= values.bytes;
+        }
+    }
+
+    fn keep_value(&mut self, node: usize, key: ValueKey, scalar: Scalar) {
         let Some(values) = &mut self.nodes[node].values else {
             return;
         };
@@ -355,15 +393,24 @@ impl Tree {
             values.list[place].1 += 1;
             return;
         }
-        let bytes = 2 * bytes + ENTRY_BYTES;
-        if values.list.len() == DISTINCT_VALUES_MAX || self.values_bytes + bytes > VALUES_MAX_BYTES
-        {
-            self.nodes[node].values = None;
+        if values.list.len() == DISTINCT_VALUES_MAX {
+            self.drop_values(node);
             return;
         }
-        self.values_bytes += bytes;
+        // A text is held twice, in the list and in the map.
+        values.text_bytes += match &scalar {
+            Scalar::String(text) => 2 * allocated(text),
+            Scalar::Number(text) => allocated(text),
+            Scalar::Null | Scalar::Boolean(_) => 0,
+        };
         values.places.insert(key, values.list.len());
         values.list.push((scalar, 1));
+        let held = values.held();
+        self.values_bytes = self.values_bytes - values.bytes + held;
+        values.bytes = held;
+        if self.values_bytes > VALUES_MAX_BYTES {
+            self.drop_values(node);
+        }
     }
 
     fn keep_number(&mut self, node: usize, number: Number, text: &str) {
@@ -371,13 +418,16 @@ impl Tree {
             return;
         }
         let entry = || (number, Box::<str>::from(text));
-        let kept = self.nodes[node].numbers.get_or_insert_with(|| {
+        let found = &mut self.nodes[node].numbers;
+        let before = found.as_ref().map_or(0, |kept| kept.held());
+        let kept = found.get_or_insert_with(|| {
             Box::new(Kept {
                 list: Vec::new(),
                 level: 0,
                 seen: 0,
                 minimum: entry(),
                 maximum: entry(),
+                text_bytes: 0,
             })
         });
         if number.order(&kept.minimum.0).is_lt() {
@@ -389,36 +439,47 @@ impl Tree {
         let hash = scramble(kept.seen ^ ((node as u64) << 40));
         kept.seen += 1;
         if selected(hash, kept.level) {
+            kept.text_bytes += allocated(text);
             kept.list.push((hash, number, text.into()));
-            self.numbers_bytes += text.len() as u64 + ENTRY_BYTES;
-            if self.numbers_bytes > self.numbers_limit {
-                self.thin_the_numbers();
-            }
+        }
+        self.numbers_bytes = self.numbers_bytes - before + kept.held();
+        if self.numbers_bytes > self.numbers_limit {
+            self.thin_the_numbers();
         }
     }
 
-    /// Drops about half of the kept numbers of each field that has many.
+    /// Drops about half of the kept numbers of each field that has many, until
+    /// a quarter of the budget is free. When that is not enough, also of fields
+    /// that have fewer.
     fn thin_the_numbers(&mut self) {
-        let mut bytes = 0;
-        for kept in self
-            .nodes
-            .iter_mut()
-            .filter_map(|node| node.numbers.as_mut())
-        {
-            if kept.list.len() > NUMBERS_NOT_THINNED {
-                kept.level += 1;
-                let level = kept.level;
-                kept.list.retain(|&(hash, ..)| selected(hash, level));
-                kept.list.shrink_to_fit();
+        let enough = NUMBERS_MAX_BYTES / 4 * 3;
+        let mut spared = NUMBERS_NOT_THINNED;
+        while self.numbers_bytes > enough && spared > 0 {
+            let mut thinned = false;
+            let mut bytes = 0;
+            for kept in self
+                .nodes
+                .iter_mut()
+                .filter_map(|node| node.numbers.as_mut())
+            {
+                if kept.list.len() > spared {
+                    thinned = true;
+                    kept.level += 1;
+                    let level = kept.level;
+                    kept.list.retain(|&(hash, ..)| selected(hash, level));
+                    kept.list.shrink_to_fit();
+                    let texts = kept.list.iter();
+                    kept.text_bytes = texts.map(|(_, _, text)| allocated(text)).sum();
+                }
+                bytes += kept.held();
             }
-            let texts = kept.list.iter();
-            bytes += texts
-                .map(|(_, _, text)| text.len() as u64 + ENTRY_BYTES)
-                .sum::<u64>();
+            self.numbers_bytes = bytes;
+            if !thinned {
+                spared /= 2;
+            }
         }
-        self.numbers_bytes = bytes;
         // With very many fields there is little to drop. Not again at once.
-        self.numbers_limit = NUMBERS_MAX_BYTES.max(bytes + NUMBERS_MAX_BYTES / 4);
+        self.numbers_limit = NUMBERS_MAX_BYTES.max(self.numbers_bytes + NUMBERS_MAX_BYTES / 4);
     }
 
     /// The fields, depth first.
@@ -570,5 +631,66 @@ fn statistics(mut kept: Kept) -> Numbers {
         p95: at(NUMBERS_PERCENTILE),
         minimum: kept.minimum.1.into(),
         maximum: kept.maximum.1.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan;
+
+    fn add(tree: &mut Tree, record: &str) {
+        assert!(scan::validate(record.as_bytes()).is_ok());
+        tree.add(record.as_bytes(), &Cancel::new())
+            .expect("not cancelled");
+    }
+
+    /// What one text takes on the heap, the share of the allocator included.
+    fn heap(text: &str) -> usize {
+        (text.len() + 8).next_multiple_of(16).max(32)
+    }
+
+    /// Everything that the statistics of the numbers hold.
+    fn held_by_numbers(tree: &Tree) -> u64 {
+        let of_field = |kept: &Kept| {
+            let entries = kept.list.capacity() * size_of_val(&kept.list[0]);
+            let texts: usize = kept.list.iter().map(|entry| heap(&entry.2)).sum();
+            size_of::<Kept>() + entries + texts + heap(&kept.minimum.1) + heap(&kept.maximum.1)
+        };
+        let fields = tree.nodes.iter().filter_map(|node| node.numbers.as_deref());
+        fields.map(of_field).sum::<usize>() as u64
+    }
+
+    #[test]
+    fn the_numbers_stay_within_their_budget() {
+        let mut tree = Tree::new();
+        for record in 0..10 {
+            let numbers: Vec<String> = (0..100_000).map(|n| (record + n).to_string()).collect();
+            add(&mut tree, &format!("{{\"n\":[{}]}}", numbers.join(",")));
+            let held = held_by_numbers(&tree);
+            assert!(held <= NUMBERS_MAX_BYTES, "{held} bytes are held");
+        }
+    }
+
+    #[test]
+    fn a_field_that_lists_no_values_gives_its_budget_back() {
+        // Too many different ones.
+        let mut tree = Tree::new();
+        for value in 0..50 {
+            add(&mut tree, &format!("{{\"f\":\"text {value}\"}}"));
+        }
+        assert!(tree.values_bytes > 0);
+        add(&mut tree, r#"{"f":"one more"}"#);
+        assert_eq!(tree.values_bytes, 0);
+
+        // A text and a number that are too long to be listed.
+        let long = usize::try_from(ONE_LINE_MAX_BYTES).expect("small") + 1;
+        for value in [format!("\"{}\"", "x".repeat(long)), "1".repeat(long)] {
+            let mut tree = Tree::new();
+            add(&mut tree, r#"{"f":1}"#);
+            assert!(tree.values_bytes > 0);
+            add(&mut tree, &format!("{{\"f\":{value}}}"));
+            assert_eq!(tree.values_bytes, 0);
+        }
     }
 }
