@@ -60,3 +60,20 @@ it('the breadcrumb has every level', async () => {
   crumbs()[1]?.click();
   expect(zoomTo).toHaveBeenCalledExactlyOnceWith([id]);
 });
+
+it('the focus stays in the breadcrumb after a step', async () => {
+  const { session } = await openPage({ samples: [orders] });
+  let id = '';
+  session.place?.windows?.seek({ fraction: 1 }, 1, (record) => {
+    id = record?.id ?? '';
+  });
+  await until(() => id !== '', 'a record');
+  session.zoomTo([id], 'orders');
+  await until(() => Boolean(session.place?.windows), 'the view');
+  const first = $('crumbs').querySelector('button') as HTMLButtonElement;
+  first.focus();
+  first.click();
+  const here = () => $('crumbs').querySelector('[aria-current]');
+  expect(here()?.textContent).toBe('orders.json');
+  expect(document.activeElement).toBe(here());
+});

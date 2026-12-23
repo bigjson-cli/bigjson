@@ -77,7 +77,7 @@ function showDropped(session: Session, files: File[]): void {
       h('div', {}, h('strong', {}, file.name), ' ', h('span.muted', {}, formatBytes(file.size))),
       state,
     );
-    return { file, state, element, isOpen: false };
+    return { file, state, element, isOpen: false, hasFocus: false };
   });
   type Row = (typeof rows)[number];
   const dialog: Dialog = openDialog({
@@ -90,8 +90,16 @@ function showDropped(session: Session, files: File[]): void {
 
   /** Puts something in the place of what a row says. */
   function say(row: Row, ...parts: (Node | string | null)[]): void {
+    const hadFocus = row.hasFocus || row.state.contains(document.activeElement);
     row.state.className = 'drop-state';
     row.state.replaceChildren(...parts.filter((part) => part !== null));
+    row.hasFocus = false;
+    if (!hadFocus) return;
+    // The focus stays with the row. Until it has something to take it, the
+    // dialog holds it.
+    const next = row.state.querySelector<HTMLElement>('input, button');
+    row.hasFocus = !next;
+    (next ?? dialog.buttons[0])?.focus();
   }
 
   async function openPath(row: Row, path: string): Promise<void> {

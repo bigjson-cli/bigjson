@@ -15,6 +15,7 @@ export function mountViewbar(session: Session): void {
 
   function showPlace(): void {
     const steps = session.place?.crumbs ?? [];
+    const hadFocus = crumbs.contains(document.activeElement);
     crumbs.replaceChildren(
       ...steps.flatMap(({ label, path }, index) => {
         const isHere = index === steps.length - 1;
@@ -23,6 +24,7 @@ export function mountViewbar(session: Session): void {
         return index === 0 ? [button] : [h('span', {}, '›'), button];
       }),
     );
+    if (hadFocus) crumbs.querySelector<HTMLElement>('[aria-current]')?.focus();
     showLook();
   }
 

@@ -129,3 +129,40 @@ it('what is opened right after a dialog stays', async () => {
   expect(popovers()).toHaveLength(1);
   expect(document.activeElement?.tagName).toBe('INPUT');
 });
+
+it('a dialog opened from a popover gives the focus back to where that came from', () => {
+  anchor.focus();
+  const other = h('button', {}, 'position');
+  document.body.append(other);
+  openPopover(other, h('input'));
+  const dialog = openDialog({ title: 'T', body: h('p', {}, 'x'), actions: [] });
+  dialog.close();
+  expect(document.activeElement).toBe(anchor);
+  // With nothing focused before the popover, its button takes the focus.
+  anchor.blur();
+  openPopover(other, h('input'));
+  openDialog({ title: 'T', body: h('p', {}, 'x'), actions: [] }).close();
+  expect(document.activeElement).toBe(other);
+});
+
+it('the focus goes to the records when its place is hidden', () => {
+  const viewport = h('div', { id: 'viewport', tabIndex: 0 });
+  const empty = h('div', {}, anchor);
+  document.body.append(viewport, empty);
+  anchor.focus();
+  const dialog = openDialog({ title: 'T', body: h('p', {}, 'x'), actions: [] });
+  empty.hidden = true; // a file was opened from the empty screen
+  dialog.close();
+  expect(document.activeElement).toBe(viewport);
+});
+
+it('tab leaves a menu and closes it', () => {
+  anchor.focus();
+  openMenu(anchor, [{ label: 'a', run: () => {} }]);
+  const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  document.activeElement?.dispatchEvent(event);
+  expect(popovers()).toEqual([]);
+  expect(document.activeElement).toBe(anchor);
+  // The browser goes on from the button of the menu.
+  expect(event.defaultPrevented).toBe(false);
+});

@@ -100,7 +100,10 @@ function mountFiles(session: Session): void {
       if (list.children[index] !== row.item) list.insertBefore(row.item, list.children[index] ?? null);
     });
     showStates();
-    if (hadFocus && session.active) rows.get(session.active)?.open.focus();
+    if (!hadFocus) return;
+    // The empty screen is shown already: the top bar listens first.
+    if (session.active) rows.get(session.active)?.open.focus();
+    else $('empty-open').focus();
   }
 
   function showStates(): void {

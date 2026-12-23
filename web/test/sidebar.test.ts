@@ -221,3 +221,12 @@ it('a member jumps', async () => {
   expect(goTo).toHaveBeenCalledExactlyOnceWith({ number: 3 });
   expect(card()).toBeNull();
 });
+
+it('closing the last file leaves the focus on the empty screen', async () => {
+  const { session } = await openPage({ samples: [events] });
+  const x = button('Close events-2026-12.jsonl', $('files'));
+  x.focus();
+  x.click();
+  await until(() => session.files.length === 0, 'the file to close');
+  expect(document.activeElement).toBe($('empty-open'));
+});

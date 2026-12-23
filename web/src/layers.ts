@@ -137,6 +137,10 @@ export function openMenu(anchor: Element, items: (MenuItem | '-')[], options: Po
     }),
   );
   arrowKeys(list);
+  // Tab closes the menu and goes on from its button, so the key is not stopped.
+  list.addEventListener('keydown', (event) => {
+    if (event.key === 'Tab') closePopover();
+  });
   return openPopover(anchor, list, { cls: 'has-menu', ...options });
 }
 
@@ -167,8 +171,12 @@ export interface DialogOptions {
 const dialogs = new Set<Dialog>();
 
 export function openDialog({ title, body, actions, cls, onClose }: DialogOptions): Dialog {
-  closePopover(false);
-  const before = document.activeElement as HTMLElement | null;
+  // A popover gives the focus back first. When that leads nowhere, the button
+  // that opened it is the place to come back to.
+  const anchor = open?.anchor as HTMLElement | undefined;
+  closePopover();
+  const active = document.activeElement as HTMLElement | null;
+  const before = active === document.body ? (anchor ?? active) : active;
   const el = h('dialog.dialog', { 'aria-label': title });
   if (cls) el.classList.add(cls);
   // A browser tells of a close only later. What has to happen then happens at
@@ -214,7 +222,9 @@ export function openDialog({ title, body, actions, cls, onClose }: DialogOptions
     closePopover(false);
     keepToast(el);
     el.remove();
-    if (before?.isConnected) before.focus();
+    // What is hidden by now, such as the empty screen, cannot have the focus.
+    const isThere = before?.isConnected && !before.closest('[hidden]');
+    (isThere ? before : document.getElementById('viewport'))?.focus();
     onClose?.();
   }
   // The browser can close a dialog by itself.

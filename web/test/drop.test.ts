@@ -295,3 +295,39 @@ it.each([
   button('Open a copy (needs 10 B free)', dialog() as Element);
   expect(openFiles).not.toHaveBeenCalled();
 });
+
+it('the focus stays in the dialog while a copy is made and when it fails', async () => {
+  const { backend } = await start([]);
+  let fail = () => {};
+  backend.upload = () =>
+    new Promise((_, reject) => {
+      fail = () => reject(new RequestError('upload', 'The disk is full.'));
+    });
+  drag('drop', [file()]);
+  await until(() => pathField() !== null, 'the path field');
+  const copy = button('Open a copy (needs 10 B free)', dialog() as Element);
+  copy.focus();
+  copy.click();
+  expect(document.activeElement).toBe(button('Cancel', dialog() as Element));
+  fail();
+  await until(() => shown().includes('The disk is full.'), 'the reason');
+  expect(document.activeElement).toBe(pathField());
+});
+
+it('the focus stays in the dialog while a match is opened and refused', async () => {
+  await start([{ path: ORDERS }], false);
+  drag('drop', [file()]);
+  await until(() => shown().includes(ORDERS), 'the match');
+  const no = button('Not this file', dialog() as Element);
+  no.focus();
+  no.click();
+  expect(document.activeElement).toBe(pathField());
+  (pathField() as HTMLInputElement).value = '/nowhere.json';
+  const open = button('Open', dialog() as Element);
+  open.focus();
+  open.click();
+  // Nothing in the row can have the focus while it opens: the dialog keeps it.
+  expect(dialog()?.contains(document.activeElement)).toBe(true);
+  await until(() => shown().includes('No file at'), 'the reason');
+  expect(document.activeElement).toBe(pathField());
+});
