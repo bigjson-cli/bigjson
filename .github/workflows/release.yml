@@ -190,7 +190,7 @@ jobs:
           path: target/npm-tgz
 
       - name: Try the packages
-        run: node npm/smoke.mjs --packages target/npm-tgz --level version
+        run: node npm/smoke.mjs --packages target/npm-tgz --level start
 
   publish:
     needs: smoke
