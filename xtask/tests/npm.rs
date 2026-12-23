@@ -82,6 +82,14 @@ fn manifest(folder: &Path, package: &str) -> Value {
     read_json(&folder.join("out").join(package).join("package.json"))
 }
 
+/// The package name and the platform scope of `npm/names.json`, the one place
+/// that has them.
+fn names() -> (String, String) {
+    let names = read_json(&root().join("npm/names.json"));
+    let text = |key: &str| names[key].as_str().expect("a name").to_owned();
+    (text("package"), text("platformScope"))
+}
+
 fn five_names(scope: &str) -> Value {
     let names = PLATFORMS.map(|platform| (format!("{scope}/{}", platform.0), json!(VERSION)));
     Value::Object(names.into_iter().collect())
@@ -117,13 +125,14 @@ fn six_packages_are_written() {
 fn a_platform_package_holds_only_its_binary() {
     let folder = all_binaries();
     assembled(folder.path(), &[]);
+    let (_, scope) = names();
     for (platform, binary, os, cpu) in PLATFORMS {
         let package = folder.path().join("out").join(platform);
         let mut expected = ["LICENSE", binary, "package.json"];
         expected.sort_unstable();
         assert_eq!(entries(&package), expected);
         let manifest = manifest(folder.path(), platform);
-        assert_eq!(manifest["name"], format!("@bigjson/{platform}"));
+        assert_eq!(manifest["name"], format!("{scope}/{platform}"));
         assert_eq!(manifest["os"], json!([os]));
         assert_eq!(manifest["cpu"], json!([cpu]));
         assert_eq!(
@@ -144,8 +153,9 @@ fn the_main_package_names_the_others() {
     let folder = all_binaries();
     assembled(folder.path(), &[]);
     let main = manifest(folder.path(), "bigjson");
-    assert_eq!(main["name"], "bigjson");
-    assert_eq!(main["optionalDependencies"], five_names("@bigjson"));
+    let (package, scope) = names();
+    assert_eq!(main["name"], package);
+    assert_eq!(main["optionalDependencies"], five_names(&scope));
     assert_eq!(main["bin"], json!({"bigjson": "bin/bigjson.js"}));
     assert_eq!(main["engines"]["node"], ">=18");
     assert!(main.get("scripts").is_none());
@@ -199,7 +209,8 @@ fn one_platform_is_enough_to_try() {
         ["bigjson", "linux-x64"]
     );
     let main = manifest(folder.path(), "bigjson");
-    assert_eq!(main["optionalDependencies"], five_names("@bigjson"));
+    let (_, scope) = names();
+    assert_eq!(main["optionalDependencies"], five_names(&scope));
 }
 
 #[test]
