@@ -52,13 +52,23 @@ function lineOfOrder(path: string, number: number): string {
   return (lines[first + number - 1] ?? '').replace(/,$/, '');
 }
 
-test('row actions', async ({ page, run }) => {
+test('row actions', async ({ page, run, browserName }) => {
   const path = generate('orders.json', { dataset: 'orders', records: 2_000 });
   const text = lineOfOrder(path, 2);
   const order = JSON.parse(text) as { customer: { name: string } };
-  const copies = await keepCopies(page);
-  await openPage(page, await run({ files: [path] }));
-  await zoomIntoOrders(page);
+  // WebKit lets no test read the clipboard, and it is the browser that refuses a
+  // write outside a click. So the page writes to the real one there, and what it
+  // shows says whether it was allowed to.
+  const copies = browserName === 'webkit' ? null : await keepCopies(page);
+  const expected: string[] = [];
+  const toast = page.locator('.toast');
+  const copied = async (what: string) => {
+    expected.push(what);
+    if (copies) await expect.poll(copies).toEqual(expected);
+    await expect(toast).toHaveText('Copied');
+    // A toast that is there swallows the next one with the same words.
+    await expect(toast).toHaveCount(0);
+  };
   const second = record(page, '2');
   const actions = page.getByRole('group', { name: 'Actions for this line' });
   const menu = async (item: string) => {
@@ -66,27 +76,45 @@ test('row actions', async ({ page, run }) => {
     await page.getByRole('menuitem', { name: item }).click();
   };
 
-  await second.locator('[data-path=\'["customer","name"]\']').click();
-  await actions.getByRole('button', { name: 'Copy value' }).click();
-  await expect.poll(copies).toEqual([order.customer.name]);
-  await menu('Copy path');
-  await expect.poll(copies).toEqual([order.customer.name, 'customer.name']);
-  await menu('Copy record as JSON');
-  await expect.poll(copies).toEqual([order.customer.name, 'customer.name', text]);
-  await expect(page.locator('.toast')).toHaveText('Copied');
-
-  // By keyboard: from the records to the actions of the current line.
-  await page.locator('#viewport').focus();
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Tab');
-  await expect(actions.getByRole('button', { name: 'Copy value' })).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect.poll(async () => (await copies()).length).toBe(4);
-
-  await second.locator('[data-path=\'["lines"]\']').first().click();
-  await menu('Zoom in');
-  await expect(page.locator('#crumbs button')).toHaveText([/orders\.json/, 'orders', 'record 2', 'lines']);
-  await expect(record(page, '1')).toContainText('"sku"');
+  await test.step('open the list of orders', async () => {
+    await openPage(page, await run({ files: [path] }));
+    await zoomIntoOrders(page);
+  });
+  await test.step('Copy value', async () => {
+    await second.locator('[data-path=\'["customer","name"]\']').click();
+    await actions.getByRole('button', { name: 'Copy value' }).click();
+    await copied(order.customer.name);
+  });
+  await test.step('Copy path', async () => {
+    await menu('Copy path');
+    await copied('customer.name');
+  });
+  await test.step('Copy record as JSON', async () => {
+    await menu('Copy record as JSON');
+    await copied(text);
+  });
+  await test.step('copy by keyboard: from the records to the actions of the current line', async () => {
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('ArrowDown');
+    // Safari on a Mac goes to a button with Option and Tab only.
+    await page.keyboard.press(browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+    await expect(actions.getByRole('button', { name: 'Copy value' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(toast).toHaveText('Copied');
+    if (copies) await expect.poll(async () => (await copies()).length).toBe(4);
+  });
+  await test.step('Zoom in', async () => {
+    // At the right of its one line the list is out of sight, so the record is opened.
+    await second.locator('.gut .fold').click();
+    await rows(page)
+      .filter({ hasText: /^\s*"lines": / })
+      .first()
+      .locator('.code > .k')
+      .click();
+    await menu('Zoom in');
+    await expect(page.locator('#crumbs button')).toHaveText([/orders\.json/, 'orders', 'record 2', 'lines']);
+    await expect(record(page, '1')).toContainText('"sku"');
+  });
 });
 
 test('opens a large record in parts', async ({ page, run }, testInfo) => {
