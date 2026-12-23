@@ -3,7 +3,6 @@
 use bigjson_core::formats::{Format, day_exists};
 
 #[test]
-#[ignore = "package 1c"]
 fn test_a_text() {
     let fits = [
         (Format::Email, "ada@example.com"),
@@ -37,7 +36,6 @@ fn test_a_text() {
 }
 
 #[test]
-#[ignore = "package 1c"]
 fn test_a_day() {
     assert!(day_exists(2000, 2, 29));
     assert!(!day_exists(1900, 2, 29));
