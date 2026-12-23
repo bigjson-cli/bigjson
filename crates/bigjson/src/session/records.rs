@@ -28,12 +28,14 @@ pub(super) async fn answer(context: &Context, request: RecordGet) -> Result<(), 
         {
             let _turn = context.tab.turn(Kind::Record).await;
             waiter.mark();
-            let (track, steps) = (Arc::clone(&track), Arc::clone(&steps));
+            let (container, steps) = (Arc::clone(&track), Arc::clone(&steps));
             let cancel = context.call.cancel.clone();
             let read = work.run(&work.records, move || {
-                read(&*track, offset, &steps, full, &cancel)
+                read(&*container, offset, &steps, full, &cancel)
             });
             let read = read.await?.map_err(Failure::from);
+            // The question can have shown that the index does not fit.
+            track.job().keep_indexing(&context.app.files);
             context.note_change(&file, &read);
             if let Some(value) = read? {
                 context.answer(&opened(value, file.rev()));

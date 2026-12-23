@@ -95,6 +95,11 @@ impl Server {
         Place::new().start(&[])
     }
 
+    /// Ends the server and gives its folder back, for the next run.
+    pub fn stop(mut self) -> Place {
+        std::mem::replace(&mut self.place, Place::new())
+    }
+
     pub fn running(&self) -> &Running {
         self.running.as_ref().expect("it runs until it is dropped")
     }

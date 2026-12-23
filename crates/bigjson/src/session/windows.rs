@@ -79,10 +79,10 @@ pub(super) async fn answer(
             let cancel = context.call.cancel.clone();
             let part = work.run(&work.windows, move || find(&*track, search, &cancel));
             let part = part.await?.map_err(Failure::from);
-            context.note_change(&view.file, &part);
-            let part = part?;
             // The question can have shown that the index does not fit.
             view.track.job().keep_indexing(&context.app.files);
+            context.note_change(&view.file, &part);
+            let part = part?;
             let is_last = part.end != Some(WindowEnd::Pending);
             if is_first {
                 let answer = ViewWindowAnswer {

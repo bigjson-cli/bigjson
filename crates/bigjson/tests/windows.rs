@@ -3,11 +3,12 @@
 
 mod support;
 
+use std::fs::{self, OpenOptions};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bigjson::server::testing::{Gate, Hooks};
-use bigjson_core::limits::{COPY_MAX_BYTES, MIB};
+use bigjson_core::limits::{CACHED_INDEX_MIN_FILE_BYTES, COPY_MAX_BYTES, MIB};
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
 use support::server::{Place, Server, numbered_lines};
@@ -212,6 +213,94 @@ fn a_number_waits_for_the_index() {
     let late = tab.event("view.records");
     assert_eq!((&late["re"], &late["view"]), (&json!(id), &view["id"]));
     assert_eq!((numbers(&late), &late["end"]), (vec![900], &Value::Null));
+}
+
+/// A file of the smallest size whose index is saved. Its first and last 64 KiB,
+/// which the identity covers, are always the same: lines of 64 bytes. Between
+/// them the lines have `length` bytes.
+fn saved_file(length: usize) -> Vec<u8> {
+    let end = [&[b'1'; 63][..], b"\n"].concat().repeat(1024);
+    let size = usize::try_from(CACHED_INDEX_MIN_FILE_BYTES).expect("it fits");
+    let line = [&vec![b'2'; length - 1][..], b"\n"].concat();
+    let mut middle = line.repeat(size / length);
+    middle.truncate(size - 2 * end.len());
+    *middle.last_mut().expect("it is not empty") = b'\n';
+    [&end[..], &middle, &end].concat()
+}
+
+/// Replaces the text of a file so that its identity stays the same.
+fn replace_unnoticed(server: &Place, content: &[u8]) {
+    let path = server.path("a.jsonl");
+    let time = fs::metadata(&path).and_then(|facts| facts.modified());
+    let time = time.expect("the time of the file");
+    fs::write(&path, content).expect("it is written");
+    let file = OpenOptions::new().write(true).open(&path);
+    let file = file.expect("the file is there");
+    file.set_modified(time).expect("the time is set");
+}
+
+#[test]
+fn a_saved_index_that_does_not_fit_is_built_again() {
+    let hooks = || Hooks {
+        profile: Some(Arc::new(|_, _| Ok(Profile::default()))),
+        no_watcher: true,
+        ..Hooks::default()
+    };
+    let lines_of = |content: &[u8]| content.iter().filter(|&&byte| byte == b'\n').count();
+    let (short, long) = (saved_file(64), saved_file(1_000));
+    let (many, few) = (lines_of(&short), lines_of(&long));
+    assert!(few < many);
+
+    let place = Place::new();
+    place.write("a.jsonl", &short);
+    let server = place.start_with(&[], hooks());
+    let mut tab = server.tab();
+    let file = tab.open("a.jsonl");
+    // It is saved before its end is told.
+    assert_eq!(tab.indexed(&file)["records"], many);
+
+    // A question by number: the count goes down.
+    let place = server.stop();
+    replace_unnoticed(&place, &long);
+    let server = place.start_with(&[], hooks());
+    let mut tab = server.tab();
+    let file = tab.open("a.jsonl");
+    assert_eq!(file["records"], many, "the saved index is used");
+    assert_eq!(tab.indexed(&file)["records"], many);
+    let view = tab.view(&file);
+    let id = tab.send(
+        "view.window",
+        window(&view, json!({ "number": 100_000 }), 1, 1),
+    );
+    let first = tab.answer(id);
+    assert_eq!(
+        (&first["records"], &first["end"]),
+        (&json!([]), &json!("pending"))
+    );
+    let late = tab.event("view.records");
+    // 1,024 lines of 64 bytes, and then lines of 1,000.
+    let at = 1024 * 64 + (100_000 - 1024 - 1) * 1_000;
+    assert_eq!(
+        (each(&late, "number"), each(&late, "at")),
+        (vec![json!(100_000)], vec![json!(at)])
+    );
+    assert_eq!(tab.indexed(&file)["records"], few);
+    tab.next_that("a list with the new count", |message| {
+        message["ev"] == "files.updated" && message["files"][0]["records"] == few
+    });
+
+    // A record that is opened shows it, too.
+    let place = server.stop();
+    replace_unnoticed(&place, &short);
+    let server = place.start_with(&[], hooks());
+    let mut tab = server.tab();
+    let file = tab.open("a.jsonl");
+    assert_eq!(file["records"], few, "the saved index is used");
+    assert_eq!(tab.indexed(&file)["records"], few);
+    let id = (64 * 1_000_000_u64).to_string();
+    let fields = json!({ "file": file["id"], "container": [], "record": id });
+    assert_eq!(tab.ask("record.get", fields)["bytes"], 63);
+    assert_eq!(tab.indexed(&file)["records"], many);
 }
 
 #[test]
