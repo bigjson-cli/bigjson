@@ -424,6 +424,16 @@ fn a_history_above_the_limit_is_cut_at_its_next_change() {
 }
 
 #[test]
+fn an_empty_filter_is_not_kept() {
+    let folder = folder();
+    let store = open(folder.path());
+    use_filter(&store, "");
+    use_filter(&store, " \t\n");
+    assert_eq!(store.prefs().history, []);
+    assert!(!file(folder.path()).exists());
+}
+
+#[test]
 fn two_tabs_do_not_overwrite_each_other() {
     let folder = folder();
     let (first, second) = (open(folder.path()), open(folder.path()));

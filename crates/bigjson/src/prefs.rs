@@ -116,6 +116,8 @@ impl Store {
     /// then still has the new value for this run.
     pub fn set(&self, change: PrefsSet) -> Result<(), Failure> {
         match change {
+            // No filter at all: nothing to keep, and no fault of the user.
+            PrefsSet::HistoryUse(text) if text.trim().is_empty() => Ok(()),
             PrefsSet::HistoryUse(text) => {
                 check_length(&text)?;
                 self.change_history(Step::Use(text))

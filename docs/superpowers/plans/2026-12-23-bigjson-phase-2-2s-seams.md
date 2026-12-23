@@ -101,7 +101,7 @@ Branch `claude/p2-2s-history`. Files: `crates/bigjson/src/prefs.rs`, `tests/pref
 |---|---|---|
 | `an_empty_filter_is_not_kept` | use an empty text, and one of white space | `Ok`; the list is empty and no file is written |
 
-- [ ] Commit: `fix: keep no empty filter in the history`
+- [x] Commit: `fix: keep no empty filter in the history`
 
 **Decisions**
 
