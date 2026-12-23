@@ -294,6 +294,10 @@ describe('long texts', () => {
     const all = `"${'x'.repeat(10_000)}"`;
     expect(linesOf(start, { folds, texts: { '[]': whole(all) } })).toMatchObject([{ text: all, rest: 0 }]);
     expect(kinds(linesOf(start, { folds, texts: { '[]': { state: 'pending' } } }))).toBe('value waiting');
+    // After a failure it can be asked for again.
+    const error = new RequestError('read_failed', 'gone');
+    const failed = linesOf(start, { folds, texts: { '[]': { state: 'failed', error } } });
+    expect(failed).toMatchObject([{ action: 'more' }, { reason: 'gone' }]);
   });
 });
 

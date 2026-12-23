@@ -754,6 +754,33 @@ describe('keys', () => {
     expect(shown.texts()[2]).toMatch(/^"xxx/);
   });
 
+  it('a stub that could not be read is tried again', async () => {
+    const list = JSON.stringify(Array(300).fill('x'.repeat(997)));
+    const text = JSON.stringify('x'.repeat(300_000));
+    const last = JSON.stringify(Array(800).fill('x'.repeat(997)));
+    const shown = await show({ samples: [fileOf([`{"a":${text},"b":${list},"c":${last}}`])] });
+    shown.session.toggleFold(shown.line(0));
+    await until(() => shown.rows().length === 5);
+    const click = (row: number) => shown.click(shown.rows()[row]?.querySelector('[data-act]'));
+
+    for (const [row, isRead] of [
+      [2, () => shown.texts()[3]?.startsWith('"xxx') === true],
+      [1, () => shown.line(1).kind === 'value'],
+    ] as const) {
+      shown.backend.reply = ({ op }) => (op === 'record.get' ? failure('read_failed') : undefined);
+      click(row);
+      await until(() => shown.texts()[row + 1] === 'The server says read_failed.');
+      const count = shown.backend.count('record.get');
+      await settle();
+      expect(shown.backend.count('record.get')).toBe(count); // nobody asked for it
+      shown.backend.release();
+      click(row); // a list folds first
+      await settle();
+      if (!isRead()) click(row);
+      await until(isRead, 'the value');
+    }
+  });
+
   it('left', async () => {
     const shown = await show({ samples: [fileOf(['{"a":{"b":1,"c":[2]},"a":{"d":3}}', '4'])] });
     shown.session.toggleFold(shown.line(0), true);

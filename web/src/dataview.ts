@@ -134,6 +134,14 @@ class Rows implements Source {
     return this.#place.profile?.members?.find((member) => member.id === id)?.children ?? null;
   }
 
+  /** What could not be read is asked for again only when that is wanted. */
+  forgetFailure({ id, at }: Line): void {
+    const hasFailed = this.lines(id).some(
+      (line) => line.at === at && line.kind === 'waiting' && line.reason !== undefined,
+    );
+    if (hasFailed) this.windows.stopOpening(id);
+  }
+
   draw(line: Line): HTMLElement {
     return renderLine(line, this.windows.record(line.id), this.#session.look.wrap);
   }
@@ -366,6 +374,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   function act(line: Line, action: string | undefined, fully: boolean): void {
     const ref = refOf(line);
+    rows?.forgetFailure(line);
     switch (action) {
       case 'fold':
         fold(line, fully);
@@ -416,7 +425,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   /** Folds an open line; from any other it goes to the line that holds it. */
   function left(line: Line): void {
     const holder = scroller.holderOf(line);
-    if (line.isOpen) fold(line);
+    if (line.isOpen) act(line, 'fold', false);
     else if (holder) scroller.select(holder);
   }
 

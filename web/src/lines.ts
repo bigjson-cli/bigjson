@@ -416,9 +416,9 @@ class Builder {
       if (bytes !== null || end < text.length - 1) {
         line.text = text.slice(0, end);
         line.rest = bytes === null ? utf8Length(text.slice(end, -1)) : bytes - utf8Length(line.text);
-        if (!opened) line.action = 'more';
+        if (opened?.state !== 'pending') line.action = 'more';
       }
-    } else if (bytes !== null && !opened) {
+    } else if (bytes !== null && opened?.state !== 'pending') {
       line.isCut = true; // a number with thousands of digits
       line.action = 'more';
       line.rest = bytes - utf8Length(text);
