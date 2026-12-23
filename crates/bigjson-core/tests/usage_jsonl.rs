@@ -31,7 +31,6 @@ fn starts(found: &Found) -> Vec<u64> {
 }
 
 #[test]
-#[ignore = "package 1a"]
 fn find_records_before_the_index_exists() {
     let lines = Lines::new(Arc::new(FILE.to_vec()), 0, None);
     assert_eq!(lines.kind(), ContainerKind::List);

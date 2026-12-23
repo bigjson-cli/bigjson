@@ -2,14 +2,26 @@
 //! index between runs (design spec, section 6, "JSONL index" and "Index
 //! cache").
 
+mod reader;
+mod search;
+#[cfg(test)]
+mod test_sources;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use self::search::Search;
 use crate::cancel::Cancel;
 use crate::container::{Container, Extent, Found, Progress, Query, SyntaxError};
 use crate::error::Error;
 use crate::kind::ContainerKind;
+use crate::limits::KIB;
 use crate::source::{Identity, ReadAt};
+use crate::span::Span;
+
+/// How much is read at once: small enough for the cache of a processor core,
+/// large enough that the calls to the system cost little.
+const READ_BYTES: u64 = 256 * KIB;
 
 /// The records of a JSONL file.
 ///
@@ -29,7 +41,8 @@ use crate::source::{Identity, ReadAt};
 /// - A number is exact when all chunks up to the record are indexed. Otherwise
 ///   it is an estimate; it is unknown as long as no chunk is indexed.
 pub struct Lines {
-    _private: (),
+    bytes: Arc<dyn ReadAt>,
+    start: u64,
 }
 
 /// Where the index of a file is kept between runs.
@@ -60,8 +73,9 @@ impl Lines {
     /// index is built again; a folder that cannot be used is as good as none.
     #[must_use]
     pub fn new(bytes: Arc<dyn ReadAt>, start: u64, cache: Option<CacheEntry>) -> Self {
-        let _ = (bytes, start, cache);
-        todo!("package 1a")
+        let _ = cache;
+        let start = start.min(bytes.size());
+        Self { bytes, start }
     }
 
     /// Goes on with a file that has grown
@@ -83,23 +97,31 @@ impl Lines {
 
 impl Container for Lines {
     fn kind(&self) -> ContainerKind {
-        todo!("package 1a")
+        ContainerKind::List
     }
 
     fn bytes(&self) -> Arc<dyn ReadAt> {
-        todo!("package 1a")
+        Arc::clone(&self.bytes)
     }
 
     fn extent(&self) -> Extent {
-        todo!("package 1a")
+        Extent {
+            span: Span::new(self.start, self.bytes.size()),
+            end_known: true,
+        }
     }
 
     fn progress(&self) -> Progress {
-        todo!("package 1a")
+        Progress {
+            bytes: 0,
+            records: 0,
+            done: false,
+            reach: self.bytes.size(),
+        }
     }
 
     fn syntax_error(&self) -> Option<SyntaxError> {
-        todo!("package 1a")
+        None
     }
 
     fn focus(&self, offset: u64) {
@@ -113,7 +135,138 @@ impl Container for Lines {
     }
 
     fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
-        let _ = (query, cancel);
-        todo!("package 1a")
+        Search::new(&*self.bytes, self.start, READ_BYTES, cancel).records(query)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::test_sources::Endless;
+    use super::*;
+    use crate::container::{Direction, End, Place};
+    use crate::error::ErrorCode;
+    use crate::limits::MIB;
+
+    /// Lines at 0, 3, 4 and 7.
+    const FILE: &[u8] = b"a\r\n\nbb\nccc";
+
+    fn ask_in(
+        bytes: &[u8],
+        from: Place,
+        direction: Direction,
+        inclusive: bool,
+        count: usize,
+    ) -> Result<Found, Error> {
+        let query = Query {
+            from,
+            direction,
+            count,
+            inclusive,
+        };
+        Lines::new(Arc::new(bytes.to_vec()), 0, None).records(&query, &Cancel::new())
+    }
+
+    fn ask(from: Place, direction: Direction, inclusive: bool, count: usize) -> Found {
+        ask_in(FILE, from, direction, inclusive, count).expect("it reads")
+    }
+
+    fn starts(found: &Found) -> Vec<u64> {
+        found.records.iter().map(|record| record.start).collect()
+    }
+
+    #[test]
+    fn text_ends_before_the_line_end() {
+        let found = ask(Place::Record(0), Direction::Forward, true, 1);
+        assert_eq!(starts(&found), [0]);
+        assert_eq!(found.records[0].text_end, Some(1));
+    }
+
+    #[test]
+    fn a_blank_line_is_a_record() {
+        let found = ask(Place::Record(3), Direction::Forward, true, 1);
+        assert_eq!(starts(&found), [3]);
+        assert_eq!(found.records[0].text(), Some(Span::new(3, 3)));
+    }
+
+    #[test]
+    fn a_last_line_without_a_line_end_counts() {
+        let found = ask(Place::Offset(5), Direction::Forward, true, 9);
+        assert_eq!(starts(&found), [7]);
+        assert_eq!(found.records[0].text(), Some(Span::new(7, 10)));
+        assert_eq!(found.end, End::End);
+    }
+
+    #[test]
+    fn a_lone_carriage_return_at_the_end_is_text() {
+        let found = ask_in(b"a\r", Place::Record(0), Direction::Forward, true, 1);
+        let found = found.expect("it reads");
+        assert_eq!(found.records[0].text(), Some(Span::new(0, 2)));
+    }
+
+    #[test]
+    fn an_offset_past_the_last_start_gives_the_last_line() {
+        let found = ask(Place::Offset(9), Direction::Forward, true, 1);
+        assert_eq!(starts(&found), [7]);
+        let found = ask(Place::Offset(u64::MAX), Direction::Forward, true, 1);
+        assert_eq!(starts(&found), [7]);
+    }
+
+    #[test]
+    fn an_offset_inside_a_line_is_no_record() {
+        for offset in [5, 10, u64::MAX] {
+            let error = ask_in(FILE, Place::Record(offset), Direction::Forward, true, 1)
+                .expect_err("no line starts there");
+            assert_eq!(error.code(), ErrorCode::BadId);
+        }
+    }
+
+    #[test]
+    fn backward_is_in_file_order() {
+        let found = ask(Place::Record(7), Direction::Backward, false, 2);
+        assert_eq!((starts(&found), found.end), (vec![3, 4], End::More));
+    }
+
+    #[test]
+    fn a_question_for_no_records() {
+        let found = ask(Place::Record(0), Direction::Forward, true, 0);
+        assert_eq!((starts(&found), found.end), (vec![], End::More));
+    }
+
+    #[test]
+    fn a_long_line_ends_the_answer() {
+        let mut line = vec![b'a'; Span::new(0, 3 * MIB).range().len()];
+        line.push(b'\n');
+        let (file, length) = (line.repeat(3), line.len() as u64);
+        let found = ask_in(&file, Place::Record(0), Direction::Forward, true, 10);
+        let found = found.expect("it reads");
+        assert_eq!((starts(&found), found.end), (vec![0, length], End::More));
+        let last = Place::Record(2 * length);
+        let found = ask_in(&file, last, Direction::Backward, true, 10).expect("it reads");
+        assert_eq!(
+            (starts(&found), found.end),
+            (vec![length, 2 * length], End::More)
+        );
+    }
+
+    #[test]
+    fn cancel_stops_the_search_for_a_line_end() {
+        let cancel = Cancel::new();
+        let source = Arc::new(Endless {
+            cancel: cancel.clone(),
+            reads: Mutex::new(0),
+            cancel_after: 8,
+        });
+        let lines = Lines::new(source.clone(), 0, None);
+        let query = Query {
+            from: Place::Record(0),
+            direction: Direction::Forward,
+            count: 1,
+            inclusive: true,
+        };
+        let error = lines.records(&query, &cancel).expect_err("it stops");
+        assert_eq!(error.code(), ErrorCode::Cancelled);
+        assert!(*source.reads.lock().expect("no thread panicked") <= 16);
     }
 }
