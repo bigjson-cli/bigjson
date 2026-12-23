@@ -1,0 +1,769 @@
+//! The fields of the sampled records, in the order in which they were first
+//! seen, and what was counted in each.
+//!
+//! A file can hold any number of names, and nest its values without end. So
+//! everything here has a limit: see the constants.
+
+use std::collections::{BinaryHeap, HashMap};
+
+use super::number::{Equal, Number};
+use super::{Field, Numbers, Scalar, SeenType, SeenValue};
+use crate::cancel::Cancel;
+use crate::error::Error;
+use crate::formats::Format;
+use crate::kind::ValueKind;
+use crate::limits::{
+    DISTINCT_VALUES_MAX, KIB, MIB, NUMBERS_PERCENTILE, ONE_LINE_MAX_BYTES,
+    PROFILE_FORMAT_MIN_SHARE, TOP_VALUES_MAX,
+};
+use crate::path::{FieldPath, FieldStep};
+use crate::scan::decode_string;
+use crate::scan::machine::{Machine, Step};
+use crate::span::Span;
+
+/// Most fields that are listed. When there are more, the less deep ones are
+/// kept: see [`Tree::make`].
+const FIELDS_MAX: usize = 10_000;
+/// Most fields with a name directly inside one field, so that one object that
+/// is keyed by ids does not use up all the fields. The record itself has no
+/// such limit: a table can have any number of columns up to all the fields.
+const NAMES_MAX: usize = 1_000;
+/// Deepest path of a field.
+const DEPTH_MAX: usize = 64;
+/// Most bytes that the names of one path take together.
+const PATH_MAX_BYTES: u64 = 4 * KIB;
+/// Most bytes that the different values of all fields take together. A field
+/// that needs more lists none.
+const VALUES_MAX_BYTES: u64 = 32 * MIB;
+/// About the most bytes that the numbers of all fields take together. Beyond
+/// it, the field that holds the most keeps a pseudo-random half of its numbers,
+/// and so on.
+const NUMBERS_MAX_BYTES: u64 = 32 * MIB;
+
+/// How many tokens of a record are read between two looks at the cancel signal.
+const TOKENS_BETWEEN_CHECKS: u32 = 4096;
+
+/// The formats that are tried, the first of them winning a tie.
+const TRIED: [Format; 5] = [
+    Format::Email,
+    Format::Uuid,
+    Format::DateTime,
+    Format::Url,
+    Format::Int,
+];
+
+/// The node of the record itself.
+const RECORD: usize = 0;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum ValueKey {
+    Null,
+    Boolean(bool),
+    Number(Equal),
+    String(String),
+}
+
+#[derive(Default)]
+struct Values {
+    /// In the order in which they were first seen.
+    list: Vec<(Scalar, u64)>,
+    places: HashMap<ValueKey, usize>,
+    /// What the texts of `list` and `places` take.
+    text_bytes: u64,
+    /// What all of this takes, as it is counted in the budget.
+    bytes: u64,
+}
+
+impl Values {
+    /// The list and the map with the room that they have, and the texts.
+    fn held(&self) -> u64 {
+        let list = self.list.capacity() * size_of::<(Scalar, u64)>();
+        // One byte beside each place of a hash map is its own.
+        let places = self.places.capacity() * (size_of::<(ValueKey, usize)>() + 1);
+        (list + places) as u64 + self.text_bytes
+    }
+}
+
+/// Numbers of one field: a selection of those that were seen, and the
+/// smallest and the largest of all.
+///
+/// A number is selected by a hash of its field and of how many came before it,
+/// so the same file always gives the same selection, and no pattern in the data
+/// decides what is left. At `level` n, one in 2 to the power of n is kept.
+struct Kept {
+    /// Each with its hash.
+    list: Vec<(u32, Number, Box<str>)>,
+    level: u32,
+    seen: u64,
+    minimum: (Number, Box<str>),
+    maximum: (Number, Box<str>),
+    /// What the texts of `list` take.
+    text_bytes: u64,
+}
+
+impl Kept {
+    /// Everything that this holds: itself, the list with the room that it has,
+    /// and the texts.
+    fn held(&self) -> u64 {
+        let list = self.list.capacity() * size_of::<(u32, Number, Box<str>)>();
+        (size_of::<Self>() + list) as u64
+            + self.text_bytes
+            + allocated(&self.minimum.1)
+            + allocated(&self.maximum.1)
+    }
+}
+
+/// About what a text takes on the heap, the share of the allocator included.
+fn allocated(text: &str) -> u64 {
+    (text.len() as u64 + 8).next_multiple_of(16).max(32)
+}
+
+struct Node {
+    parent: usize,
+    /// `None` for the record itself.
+    step: Option<FieldStep>,
+    depth: usize,
+    path_bytes: u64,
+    /// In the order in which they were made.
+    children: Vec<usize>,
+    /// The types of the values, in the order in which they were first seen.
+    types: Vec<(SeenType, u64)>,
+    /// `None` when there are too many different ones.
+    values: Option<Values>,
+    numbers: Option<Box<Kept>>,
+    formats: [u64; TRIED.len()],
+}
+
+impl Node {
+    fn new(parent: usize, step: Option<FieldStep>, depth: usize, path_bytes: u64) -> Self {
+        Self {
+            parent,
+            step,
+            depth,
+            path_bytes,
+            children: Vec::new(),
+            types: Vec::new(),
+            values: Some(Values::default()),
+            numbers: None,
+            formats: [0; TRIED.len()],
+        }
+    }
+
+    fn total(&self) -> u64 {
+        self.types.iter().map(|(_, count)| count).sum()
+    }
+
+    fn count(&self, seen: SeenType) -> u64 {
+        let of_type = self.types.iter().find(|(other, _)| *other == seen);
+        of_type.map_or(0, |(_, count)| *count)
+    }
+}
+
+/// An array, an object or a scalar that the walk is inside of.
+struct Open {
+    node: usize,
+    kind: ValueKind,
+    start: u64,
+    /// In an object, where the last member of each field starts so far.
+    members: HashMap<usize, u64>,
+}
+
+/// The three walks over a record. The first one checks that it is one valid
+/// JSON value, the second one finds the members that do not count because their
+/// name comes again, the third one counts.
+enum Walk<'a> {
+    Check,
+    FindRepeated(&'a mut Vec<u64>),
+    Count(&'a [u64]),
+}
+
+/// The fields of the records that were added.
+pub(super) struct Tree {
+    nodes: Vec<Node>,
+    by_name: HashMap<(usize, String), usize>,
+    /// The node of the items of each node.
+    items: HashMap<usize, usize>,
+    /// The nodes of each depth, in the order in which they were made.
+    by_depth: Vec<Vec<usize>>,
+    /// Places in `nodes` whose field was dropped.
+    free: Vec<usize>,
+    /// No new field is made at this depth or deeper.
+    closed_depth: usize,
+    values_bytes: u64,
+    numbers_bytes: u64,
+    numbers_limit: u64,
+}
+
+impl Tree {
+    pub(super) fn new() -> Self {
+        Self {
+            nodes: vec![Node::new(RECORD, None, 0, 0)],
+            by_name: HashMap::new(),
+            items: HashMap::new(),
+            by_depth: vec![Vec::new(); DEPTH_MAX + 1],
+            free: Vec::new(),
+            closed_depth: DEPTH_MAX + 1,
+            values_bytes: 0,
+            numbers_bytes: 0,
+            numbers_limit: NUMBERS_MAX_BYTES,
+        }
+    }
+
+    /// Counts the record `text`, if it is valid JSON. A name that comes twice
+    /// in one object counts with its last value.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`] soon after `cancel` is set.
+    pub(super) fn add(&mut self, text: &[u8], cancel: &Cancel) -> Result<(), Error> {
+        // As `scan::validate`, but it can be stopped. A broken record must
+        // not make a field.
+        if !self.walk(text, cancel, Walk::Check)? {
+            return Ok(());
+        }
+        let mut repeated = Vec::new();
+        self.walk(text, cancel, Walk::FindRepeated(&mut repeated))?;
+        repeated.sort_unstable();
+        self.walk(text, cancel, Walk::Count(&repeated))?;
+        Ok(())
+    }
+
+    /// Reads the record once, from its start to its end, and keeps only the
+    /// values that are open, at most one for each step of a path. `false` when
+    /// the record is broken.
+    fn walk(&mut self, text: &[u8], cancel: &Cancel, mut walk: Walk<'_>) -> Result<bool, Error> {
+        let mut machine = Machine::strict(0);
+        let mut open: Vec<Open> = Vec::new();
+        // The field of the member whose name was read last.
+        let mut named = None;
+        // The depth of a value that is left out, with all that is inside it.
+        let mut skipping = None;
+        let mut tokens = 0_u32;
+        loop {
+            tokens = tokens.wrapping_add(1);
+            if tokens.is_multiple_of(TOKENS_BETWEEN_CHECKS) && cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let step = machine.next(text, 0, true);
+            if matches!(walk, Walk::Check) && !matches!(step, Step::Done | Step::Fault(_)) {
+                continue;
+            }
+            match step {
+                Step::Key { span, .. } if skipping.is_none() => {
+                    named = open
+                        .last()
+                        .and_then(|object| self.named(object.node, &text[span.range()]));
+                }
+                Step::Start { at, kind, depth } if skipping.is_none() => {
+                    let node = match open.last() {
+                        None => Some(RECORD),
+                        Some(parent) if parent.kind == ValueKind::Object => named.take(),
+                        Some(array) => self.items_of(array.node),
+                    };
+                    let left_out = matches!(walk, Walk::Count(repeated)
+                        if repeated.binary_search(&at).is_ok());
+                    let Some(node) = node.filter(|_| !left_out) else {
+                        skipping = Some(depth);
+                        continue;
+                    };
+                    if let Walk::FindRepeated(repeated) = &mut walk
+                        && let Some(parent) = open.last_mut()
+                        && parent.kind == ValueKind::Object
+                        && let Some(earlier) = parent.members.insert(node, at)
+                    {
+                        repeated.push(earlier);
+                    }
+                    open.push(Open {
+                        node,
+                        kind,
+                        start: at,
+                        members: HashMap::new(),
+                    });
+                }
+                Step::End { at, depth } => {
+                    if skipping.is_some() {
+                        skipping = skipping.filter(|&skipped| skipped != depth);
+                    } else if let Some(value) = open.pop()
+                        && matches!(walk, Walk::Count(_))
+                    {
+                        let span = Span::new(value.start, at);
+                        self.count(value.node, value.kind, &text[span.range()]);
+                    }
+                }
+                // The record is in one piece, so no more of it can come.
+                Step::Fault(_) | Step::More => return Ok(false),
+                Step::Done => return Ok(true),
+                _ => {}
+            }
+        }
+    }
+
+    /// The field of a member with the name `literal`, quotes included.
+    fn named(&mut self, parent: usize, literal: &[u8]) -> Option<usize> {
+        // An escape takes at most six bytes for one.
+        if literal.len() as u64 > 6 * PATH_MAX_BYTES + 2 {
+            return None;
+        }
+        self.member(parent, &decode_string(literal))
+    }
+
+    fn member(&mut self, parent: usize, name: &str) -> Option<usize> {
+        let key = (parent, name.to_owned());
+        if let Some(&node) = self.by_name.get(&key) {
+            return Some(node);
+        }
+        let named =
+            self.nodes[parent].children.len() - usize::from(self.items.contains_key(&parent));
+        if parent != RECORD && named >= NAMES_MAX {
+            return None;
+        }
+        let step = FieldStep::Key(key.1.clone());
+        let node = self.make(parent, step, name.len() as u64 + 1)?;
+        self.by_name.insert(key, node);
+        Some(node)
+    }
+
+    fn items_of(&mut self, parent: usize) -> Option<usize> {
+        if let Some(&node) = self.items.get(&parent) {
+            return Some(node);
+        }
+        let node = self.make(parent, FieldStep::Each, 1)?;
+        self.items.insert(parent, node);
+        Some(node)
+    }
+
+    /// A new node, unless a limit does not allow it.
+    ///
+    /// When all fields are taken, a new one takes the place of the deepest one,
+    /// if that one is deeper than it. So one deep or wide part of the records
+    /// never hides the fields above it, however late they are first seen. A
+    /// dropped field cannot come back, because nothing is made that deep from
+    /// then on: what is listed was counted from the first time it was seen.
+    fn make(&mut self, parent: usize, step: FieldStep, bytes: u64) -> Option<usize> {
+        let depth = self.nodes[parent].depth + 1;
+        let path_bytes = self.nodes[parent].path_bytes + bytes;
+        if depth >= self.closed_depth || path_bytes > PATH_MAX_BYTES {
+            return None;
+        }
+        if self.nodes.len() - 1 - self.free.len() == FIELDS_MAX && !self.drop_deeper_than(depth) {
+            return None;
+        }
+        let new = Node::new(parent, Some(step), depth, path_bytes);
+        let node = if let Some(node) = self.free.pop() {
+            self.nodes[node] = new;
+            node
+        } else {
+            self.nodes.push(new);
+            self.nodes.len() - 1
+        };
+        self.nodes[parent].children.push(node);
+        self.by_depth[depth].push(node);
+        Some(node)
+    }
+
+    /// Drops the field that was made last among the deepest ones, if it is
+    /// deeper than `depth`. A deepest field has no fields inside it, and the
+    /// walk is not inside of it: it is inside of less deep ones only.
+    fn drop_deeper_than(&mut self, depth: usize) -> bool {
+        let Some(deepest) = self.by_depth.iter().rposition(|nodes| !nodes.is_empty()) else {
+            return false;
+        };
+        if deepest <= depth {
+            return false;
+        }
+        let Some(node) = self.by_depth[deepest].pop() else {
+            return false;
+        };
+        self.closed_depth = self.closed_depth.min(deepest);
+        self.drop_values(node);
+        let dropped = std::mem::replace(&mut self.nodes[node], Node::new(RECORD, None, 0, 0));
+        if let Some(kept) = &dropped.numbers {
+            self.numbers_bytes -= kept.held();
+        }
+        let siblings = &mut self.nodes[dropped.parent].children;
+        if let Some(place) = siblings.iter().rposition(|&sibling| sibling == node) {
+            siblings.remove(place);
+        }
+        match dropped.step {
+            Some(FieldStep::Key(name)) => {
+                self.by_name.remove(&(dropped.parent, name));
+            }
+            _ => {
+                self.items.remove(&dropped.parent);
+            }
+        }
+        self.free.push(node);
+        true
+    }
+
+    /// Counts one value of a field.
+    fn count(&mut self, node: usize, kind: ValueKind, literal: &[u8]) {
+        let short = literal.len() as u64 <= ONE_LINE_MAX_BYTES;
+        let (seen, scalar) = match kind {
+            ValueKind::Array => (SeenType::Array, None),
+            ValueKind::Object => (SeenType::Object, None),
+            ValueKind::Null => (SeenType::Null, Some((ValueKey::Null, Scalar::Null))),
+            ValueKind::Boolean => {
+                let value = literal == b"true";
+                let scalar = (ValueKey::Boolean(value), Scalar::Boolean(value));
+                (SeenType::Boolean, Some(scalar))
+            }
+            ValueKind::Number => {
+                // A valid number is ASCII.
+                let text = std::str::from_utf8(literal).unwrap_or_default();
+                let number = Number::written(text);
+                let seen = if number.whole {
+                    SeenType::Integer
+                } else {
+                    SeenType::Number
+                };
+                if short {
+                    self.keep_number(node, number, text);
+                    let scalar = Scalar::Number(text.to_owned());
+                    (seen, Some((ValueKey::Number(number.equal), scalar)))
+                } else {
+                    self.drop_values(node);
+                    (seen, None)
+                }
+            }
+            ValueKind::String => {
+                let text = decode_string(literal);
+                for (matches, format) in self.nodes[node].formats.iter_mut().zip(TRIED) {
+                    *matches += u64::from(format.matches(&text));
+                }
+                if text.len() as u64 <= ONE_LINE_MAX_BYTES {
+                    let text = text.into_owned();
+                    let scalar = Scalar::String(text.clone());
+                    (SeenType::String, Some((ValueKey::String(text), scalar)))
+                } else {
+                    self.drop_values(node);
+                    (SeenType::String, None)
+                }
+            }
+        };
+        let types = &mut self.nodes[node].types;
+        match types.iter_mut().find(|(other, _)| *other == seen) {
+            Some((_, count)) => *count += 1,
+            None => types.push((seen, 1)),
+        }
+        // The record itself is not listed, so its values are not kept.
+        if let Some((key, scalar)) = scalar.filter(|_| node != RECORD) {
+            self.keep_value(node, key, scalar);
+        }
+    }
+
+    /// Lists no values for this field, now or later.
+    fn drop_values(&mut self, node: usize) {
+        if let Some(values) = self.nodes[node].values.take() {
+            self.values_bytes -= values.bytes;
+        }
+    }
+
+    fn keep_value(&mut self, node: usize, key: ValueKey, scalar: Scalar) {
+        let Some(values) = &mut self.nodes[node].values else {
+            return;
+        };
+        if let Some(&place) = values.places.get(&key) {
+            values.list[place].1 += 1;
+            return;
+        }
+        if values.list.len() == DISTINCT_VALUES_MAX {
+            self.drop_values(node);
+            return;
+        }
+        // A text is held twice, in the list and in the map.
+        values.text_bytes += match &scalar {
+            Scalar::String(text) => 2 * allocated(text),
+            Scalar::Number(text) => allocated(text),
+            Scalar::Null | Scalar::Boolean(_) => 0,
+        };
+        values.places.insert(key, values.list.len());
+        values.list.push((scalar, 1));
+        let held = values.held();
+        self.values_bytes = self.values_bytes - values.bytes + held;
+        values.bytes = held;
+        if self.values_bytes > VALUES_MAX_BYTES {
+            self.drop_values(node);
+        }
+    }
+
+    fn keep_number(&mut self, node: usize, number: Number, text: &str) {
+        if node == RECORD {
+            return;
+        }
+        let entry = || (number, Box::<str>::from(text));
+        let found = &mut self.nodes[node].numbers;
+        let before = found.as_ref().map_or(0, |kept| kept.held());
+        let kept = found.get_or_insert_with(|| {
+            Box::new(Kept {
+                list: Vec::new(),
+                level: 0,
+                seen: 0,
+                minimum: entry(),
+                maximum: entry(),
+                text_bytes: 0,
+            })
+        });
+        if number.order(&kept.minimum.0).is_lt() {
+            kept.minimum = entry();
+        }
+        if number.order(&kept.maximum.0).is_gt() {
+            kept.maximum = entry();
+        }
+        let hash = scramble(kept.seen ^ ((node as u64) << 40));
+        kept.seen += 1;
+        if selected(hash, kept.level) {
+            kept.text_bytes += allocated(text);
+            kept.list.push((hash, number, text.into()));
+        }
+        self.numbers_bytes = self.numbers_bytes - before + kept.held();
+        if self.numbers_bytes > self.numbers_limit {
+            self.thin_the_numbers();
+        }
+    }
+
+    /// Drops about half of the kept numbers of the field that holds the most,
+    /// again and again, until a quarter of the budget is free. So a field with
+    /// few numbers stays exact beside one with very many.
+    fn thin_the_numbers(&mut self) {
+        let mut largest: BinaryHeap<(u64, usize)> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(node, found)| Some((found.numbers.as_ref()?, node)))
+            .filter(|(kept, _)| kept.list.len() > 1)
+            .map(|(kept, node)| (kept.held(), node))
+            .collect();
+        while self.numbers_bytes > NUMBERS_MAX_BYTES / 4 * 3
+            && let Some((before, node)) = largest.pop()
+        {
+            let Some(kept) = &mut self.nodes[node].numbers else {
+                continue;
+            };
+            kept.level += 1;
+            let level = kept.level;
+            kept.list.retain(|&(hash, ..)| selected(hash, level));
+            kept.list.shrink_to_fit();
+            let texts = kept.list.iter();
+            kept.text_bytes = texts.map(|(_, _, text)| allocated(text)).sum();
+            let after = kept.held();
+            self.numbers_bytes = self.numbers_bytes - before + after;
+            // At the latest after 33 halvings the list is empty.
+            if kept.list.len() > 1 {
+                largest.push((after, node));
+            }
+        }
+        // With very many fields there is little to drop. Not again at once.
+        self.numbers_limit = NUMBERS_MAX_BYTES.max(self.numbers_bytes + NUMBERS_MAX_BYTES / 4);
+    }
+
+    /// The fields, depth first.
+    pub(super) fn into_fields(mut self) -> Vec<Field> {
+        let records = self.nodes[RECORD].total();
+        let mut fields = Vec::new();
+        let mut path = Vec::new();
+        let mut stack: Vec<usize> = self.nodes[RECORD].children.iter().rev().copied().collect();
+        while let Some(node) = stack.pop() {
+            let found = &self.nodes[node];
+            path.truncate(found.depth - 1);
+            path.extend(found.step.clone());
+            stack.extend(found.children.iter().rev().copied());
+
+            let total = found.total();
+            let is_items = found.step == Some(FieldStep::Each);
+            let inside_seen = found
+                .children
+                .iter()
+                .any(|&child| self.nodes[child].total() > 0);
+            if total == 0 || (is_items && inside_seen) {
+                continue;
+            }
+            let (presence_of, share_of) = if is_items {
+                (total, self.nodes[found.parent].count(SeenType::Array))
+            } else {
+                let unit = self.objects_around(node).unwrap_or(records);
+                (unit, unit)
+            };
+            let values = self.nodes[node].values.take();
+            fields.push(self.field(
+                node,
+                FieldPath(path.clone()),
+                share(total, presence_of),
+                values,
+                share_of,
+            ));
+        }
+        fields
+    }
+
+    /// What the shares of a field are of. Inside an array: the objects
+    /// directly around it. Outside: `None`, which means the records.
+    fn objects_around(&self, node: usize) -> Option<u64> {
+        let parent = self.nodes[node].parent;
+        let mut above = node;
+        while above != RECORD {
+            above = self.nodes[above].parent;
+            if self.nodes[above].step == Some(FieldStep::Each) {
+                return Some(self.nodes[parent].count(SeenType::Object));
+            }
+        }
+        None
+    }
+
+    fn field(
+        &mut self,
+        node: usize,
+        path: FieldPath,
+        presence: f64,
+        values: Option<Values>,
+        share_of: u64,
+    ) -> Field {
+        let node = &mut self.nodes[node];
+        let total = node.total();
+
+        let mut types = node.types.clone();
+        if node.count(SeenType::Number) > 0 {
+            let numbers = node.count(SeenType::Number) + node.count(SeenType::Integer);
+            let number = |seen| matches!(seen, SeenType::Number | SeenType::Integer);
+            let place = types.iter().position(|&(seen, _)| number(seen));
+            types.retain(|&(seen, _)| !number(seen));
+            types.insert(place.unwrap_or(0), (SeenType::Number, numbers));
+        }
+        // Stable, so that the first seen stays first on a tie.
+        types.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+
+        let mut values = values.map_or_else(Vec::new, |values| values.list);
+        values.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+        values.truncate(TOP_VALUES_MAX);
+
+        let texts = node.count(SeenType::String);
+        let mut format: Option<(Format, u64)> = None;
+        for (candidate, &matches) in TRIED.into_iter().zip(&node.formats) {
+            if matches > format.map_or(0, |(_, most)| most) {
+                format = Some((candidate, matches));
+            }
+        }
+        let format = format
+            .map(|(format, matches)| (format, share(matches, texts)))
+            .filter(|&(_, share)| share >= PROFILE_FORMAT_MIN_SHARE);
+
+        Field {
+            path,
+            presence,
+            types: types
+                .into_iter()
+                .map(|(seen, count)| (seen, share(count, total)))
+                .collect(),
+            values: values
+                .into_iter()
+                .map(|(value, count)| SeenValue {
+                    value,
+                    share: share(count, share_of),
+                })
+                .collect(),
+            numbers: node.numbers.take().map(|kept| statistics(*kept)),
+            format,
+        }
+    }
+}
+
+/// Whether a number with this hash is kept at this level.
+fn selected(hash: u32, level: u32) -> bool {
+    hash.trailing_zeros() >= level
+}
+
+/// A number that looks random, the same for the same `seed` (SplitMix64).
+fn scramble(seed: u64) -> u32 {
+    let mut mixed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    #[expect(clippy::cast_possible_truncation, reason = "half of it is enough")]
+    let low = (mixed ^ (mixed >> 31)) as u32;
+    low
+}
+
+#[expect(clippy::cast_precision_loss, reason = "counts of a sample are small")]
+fn share(part: u64, whole: u64) -> f64 {
+    part as f64 / whole.max(1) as f64
+}
+
+fn statistics(mut kept: Kept) -> Numbers {
+    kept.list.sort_by(|a, b| a.1.order(&b.1));
+    let at = |percentile: f64| {
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a position in a short list"
+        )]
+        let place = (percentile * kept.list.len() as f64).floor() as usize;
+        // Only a selection that lost all of many numbers is empty.
+        let found = kept.list.get(place.min(kept.list.len().saturating_sub(1)));
+        found.map_or(&kept.minimum.1, |entry| &entry.2).to_string()
+    };
+    Numbers {
+        median: at(0.5),
+        p95: at(NUMBERS_PERCENTILE),
+        minimum: kept.minimum.1.into(),
+        maximum: kept.maximum.1.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add(tree: &mut Tree, record: &str) {
+        tree.add(record.as_bytes(), &Cancel::new())
+            .expect("not cancelled");
+    }
+
+    /// What one text takes on the heap, the share of the allocator included.
+    fn heap(text: &str) -> usize {
+        (text.len() + 8).next_multiple_of(16).max(32)
+    }
+
+    /// Everything that the statistics of the numbers hold.
+    fn held_by_numbers(tree: &Tree) -> u64 {
+        let of_field = |kept: &Kept| {
+            let entries = kept.list.capacity() * size_of_val(&kept.list[0]);
+            let texts: usize = kept.list.iter().map(|entry| heap(&entry.2)).sum();
+            size_of::<Kept>() + entries + texts + heap(&kept.minimum.1) + heap(&kept.maximum.1)
+        };
+        let fields = tree.nodes.iter().filter_map(|node| node.numbers.as_deref());
+        fields.map(of_field).sum::<usize>() as u64
+    }
+
+    #[test]
+    fn the_numbers_stay_within_their_budget() {
+        let mut tree = Tree::new();
+        for record in 0..10 {
+            let numbers: Vec<String> = (0..100_000).map(|n| (record + n).to_string()).collect();
+            add(&mut tree, &format!("{{\"n\":[{}]}}", numbers.join(",")));
+            let held = held_by_numbers(&tree);
+            assert!(held <= NUMBERS_MAX_BYTES, "{held} bytes are held");
+        }
+    }
+
+    #[test]
+    fn a_field_that_lists_no_values_gives_its_budget_back() {
+        // Too many different ones.
+        let mut tree = Tree::new();
+        for value in 0..50 {
+            add(&mut tree, &format!("{{\"f\":\"text {value}\"}}"));
+        }
+        assert!(tree.values_bytes > 0);
+        add(&mut tree, r#"{"f":"one more"}"#);
+        assert_eq!(tree.values_bytes, 0);
+
+        // A text and a number that are too long to be listed.
+        let long = usize::try_from(ONE_LINE_MAX_BYTES).expect("small") + 1;
+        for value in [format!("\"{}\"", "x".repeat(long)), "1".repeat(long)] {
+            let mut tree = Tree::new();
+            add(&mut tree, r#"{"f":1}"#);
+            assert!(tree.values_bytes > 0);
+            add(&mut tree, &format!("{{\"f\":{value}}}"));
+            assert_eq!(tree.values_bytes, 0);
+        }
+    }
+}
