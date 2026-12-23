@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use axum::extract::ws::Utf8Bytes;
+use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
@@ -25,6 +26,7 @@ use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::convert::record_offset;
 use crate::files::{File, Track};
+use crate::prefs::Store;
 use crate::protocol::{
     ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
     FileReload, FsLocate, HelloAnswer, Limits, ProfileGet, ViewClose, ViewHint, ViewOpen,
@@ -172,9 +174,9 @@ impl Context {
     ) -> Result<(), Failure> {
         match request {
             ClientRequest::Hello(_) => self.hello(),
-            ClientRequest::PrefsGet(_) => self.in_folders(|app| Ok(app.store.prefs())).await,
+            ClientRequest::PrefsGet(_) => self.in_prefs(|store| Ok(store.prefs())).await,
             ClientRequest::PrefsSet(change) => {
-                self.in_folders(|app| app.store.set(change).map(|()| Empty {}))
+                self.in_prefs(|store| store.set(change).map(|()| Empty {}))
                     .await
             }
             ClientRequest::FsList(request) => {
@@ -211,14 +213,35 @@ impl Context {
         self.tab.answer(&self.call, answer)
     }
 
-    /// Answers with the result of a job that looks at folders or preferences.
+    /// Answers with the result of a job that looks at folders.
     async fn in_folders<T: Serialize + Send + 'static>(
         &self,
         job: impl FnOnce(&App) -> Result<T, Failure> + Send + 'static,
     ) -> Result<(), Failure> {
         let _turn = self.tab.turn(Kind::Folder).await;
         let app = Arc::clone(&self.app);
-        let result = self.app.work.in_folders(move || job(&app)).await??;
+        let work = &self.app.work;
+        let result = work.run_in_time(&work.folders, move || {
+            if let Some(gate) = &app.hooks.folder_gate {
+                gate.wait(&Cancel::new());
+            }
+            job(&app)
+        });
+        let result = result.await??;
+        self.answer(&result);
+        Ok(())
+    }
+
+    /// The same for the preferences.
+    async fn in_prefs<T: Serialize + Send + 'static>(
+        &self,
+        job: impl FnOnce(&Store) -> Result<T, Failure> + Send + 'static,
+    ) -> Result<(), Failure> {
+        let _turn = self.tab.turn(Kind::Prefs).await;
+        let app = Arc::clone(&self.app);
+        let work = &self.app.work;
+        let result = work.run_in_time(&work.prefs, move || job(&app.store));
+        let result = result.await??;
         self.answer(&result);
         Ok(())
     }

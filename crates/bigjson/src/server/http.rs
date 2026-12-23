@@ -99,11 +99,10 @@ async fn route(app: &Arc<App>, host: &Host, parts: &mut Parts, body: Body) -> Re
 async fn page(app: &Arc<App>) -> Response {
     let shared = Arc::clone(app);
     // The preferences can be busy with their file.
-    let page = app
-        .work
-        .in_folders(move || assets::page(shared.store.prefs().theme))
-        .await;
-    let mut response = match page {
+    let page = app.work.run_in_time(&app.work.pages, move || {
+        assets::page(shared.store.prefs().theme)
+    });
+    let mut response = match page.await {
         Ok(Some(page)) => Html(page).into_response(),
         Ok(None) => plain(StatusCode::OK, NO_PAGE),
         Err(failure) => plain(StatusCode::INTERNAL_SERVER_ERROR, &failure.message),

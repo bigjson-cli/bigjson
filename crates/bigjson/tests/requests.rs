@@ -13,7 +13,7 @@ use bigjson_core::limits::{
 };
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
-use support::server::{Place, Server, numbered_lines};
+use support::server::{OpenAtEnd, Place, Server, numbered_lines};
 use support::tab::{Tab, each, window};
 
 /// Long enough for a message that should not come.
@@ -534,6 +534,42 @@ fn too_many_requests_are_refused_and_answered() {
         });
         assert_eq!(each(&late, "number"), [10]);
     }
+}
+
+#[test]
+fn a_drive_that_hangs_holds_up_only_folders() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        folder_gate: Some(gate.clone()),
+        no_watcher: true,
+        ..with_profile()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate);
+    let path = server.write("a.jsonl", numbered_lines(3));
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let view = tab.view(&file);
+    // As many as one tab has at work, and in all more than the server has.
+    let list = json!({ "path": "", "all": true });
+    let mut others: Vec<Tab> = (0..9).map(|_| server.tab()).collect();
+    for tab in others.iter_mut().chain([&mut tab]) {
+        for _ in 0..8 {
+            tab.send("fs.list", list.clone());
+        }
+    }
+    others[0].listen(QUIET);
+
+    // Well before the requests about folders are given up.
+    let begun = Instant::now();
+    assert_eq!(server.get("/", &[&server.own_cookie()]).status, 200);
+    tab.ask("prefs.set", json!({ "key": "wrap", "value": true }));
+    assert_eq!(tab.ask("prefs.get", json!({}))["wrap"], true);
+    std::fs::remove_file(server.path("a.jsonl")).expect("it is deleted");
+    let hint = json!({ "view": view["id"], "anchor": null, "focus": true });
+    tab.ask("view.hint", hint);
+    assert_eq!(tab.event("file.changed")["what"], "gone");
+    assert!(begun.elapsed() < Duration::from_secs(5));
 }
 
 #[test]

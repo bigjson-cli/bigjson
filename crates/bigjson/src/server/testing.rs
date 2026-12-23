@@ -21,6 +21,9 @@ pub type MakeProfile = dyn Fn(&dyn Container, &Cancel) -> Result<Profile, Error>
 pub struct Hooks {
     /// No index starts to read before this gate is open.
     pub index_gate: Option<Gate>,
+    /// No request about folders looks at the disk before this gate is open: a
+    /// drive that hangs.
+    pub folder_gate: Option<Gate>,
     /// Changes on disk are noticed only when the page gets the focus.
     pub no_watcher: bool,
     /// A panic in it is a panic in the work of the request.

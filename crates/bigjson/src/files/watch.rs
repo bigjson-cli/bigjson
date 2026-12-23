@@ -269,7 +269,7 @@ impl Files {
                     move || files.look(&file)
                 };
                 // A panic is reported by the thread itself.
-                let _ = work.run(&work.folders, look).await;
+                let _ = work.run(&work.checks, look).await;
                 let mut disk = lock(&file.disk);
                 if disk.look == Look::RunningAndAgain {
                     disk.look = Look::Running;

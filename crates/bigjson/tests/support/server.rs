@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use bigjson::browse::shown_path;
 use bigjson::cli::Options;
 use bigjson::folders::Folders;
-use bigjson::server::testing::{Hooks, start_with};
+use bigjson::server::testing::{Gate, Hooks, start_with};
 use bigjson::server::{Running, StartError};
 use clap::Parser;
 use serde_json::{Value, json};
@@ -201,4 +201,14 @@ pub fn numbered_lines(count: u64) -> String {
 /// Whether a folder holds nothing, or is not there.
 pub fn is_empty(folder: &Path) -> bool {
     fs::read_dir(folder).map_or(true, |mut entries| entries.next().is_none())
+}
+
+/// Opens a gate when the test ends, also by a failure: the end of the server
+/// waits for the threads that it holds.
+pub struct OpenAtEnd(pub Gate);
+
+impl Drop for OpenAtEnd {
+    fn drop(&mut self) {
+        self.0.open();
+    }
 }

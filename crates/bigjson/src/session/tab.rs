@@ -40,8 +40,8 @@ pub(crate) enum Kind {
     Window,
     /// A record, or the way to a container.
     Record,
-    /// Folders and preferences.
     Folder,
+    Prefs,
     Open,
 }
 
@@ -58,7 +58,7 @@ pub(crate) struct Tab {
     waiting_bytes: watch::Sender<usize>,
     calls: Mutex<Calls>,
     /// One for each [`Kind`].
-    turns: [Arc<Semaphore>; 4],
+    turns: [Arc<Semaphore>; 5],
 }
 
 #[derive(Default)]
@@ -561,7 +561,7 @@ mod tests {
         for _ in 0..WORKING_MAX {
             hanging.push(tab.turn(Kind::Folder).await);
         }
-        for kind in [Kind::Window, Kind::Record, Kind::Open] {
+        for kind in [Kind::Window, Kind::Record, Kind::Prefs, Kind::Open] {
             let turn = tab.turn(kind).now_or_never();
             assert!(turn.is_some(), "{kind:?}");
         }

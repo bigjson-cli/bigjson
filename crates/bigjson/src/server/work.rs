@@ -8,8 +8,8 @@ use tokio::sync::{Semaphore, watch};
 use crate::failure::Failure;
 use crate::protocol::ErrorCode;
 
-/// How long a request about folders may take. A network drive that is gone can
-/// hang for minutes.
+/// How long a job that asks for files by their path may take. A network drive
+/// that is gone can hang for minutes.
 const FOLDER_TIME_MAX: Duration = Duration::from_secs(10);
 
 /// How many jobs of each kind run at the same time, for all tabs together. They
@@ -20,8 +20,13 @@ pub(crate) struct Work {
     pub windows: Arc<Semaphore>,
     /// Records, and the way to a container.
     pub records: Arc<Semaphore>,
-    /// Browsing, preferences, and looking whether a file changed.
+    /// Browsing. A thread that hangs keeps its place, so when a drive is gone
+    /// all of these can be taken for long.
     pub folders: Arc<Semaphore>,
+    pub pages: Arc<Semaphore>,
+    pub prefs: Arc<Semaphore>,
+    /// Looking whether an open file changed.
+    pub checks: Arc<Semaphore>,
     pub opens: Arc<Semaphore>,
     pub uploads: Arc<Semaphore>,
     /// Searches for a dropped file. Each has many threads of its own.
@@ -40,6 +45,9 @@ impl Work {
             windows: limit(64),
             records: limit(64),
             folders: limit(64),
+            pages: limit(16),
+            prefs: limit(16),
+            checks: limit(32),
             opens: limit(16),
             uploads: limit(16),
             searches: limit(2),
@@ -80,13 +88,14 @@ impl Work {
         job.await.map_err(|_| internal())
     }
 
-    /// The same for a request about folders. Its thread is left behind when it
-    /// takes too long.
-    pub async fn in_folders<T: Send + 'static>(
+    /// The same for a job that asks for files by their path. Its thread is left
+    /// behind when it takes too long.
+    pub async fn run_in_time<T: Send + 'static>(
         &self,
+        limit: &Arc<Semaphore>,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Failure> {
-        tokio::time::timeout(FOLDER_TIME_MAX, self.run(&self.folders, job))
+        tokio::time::timeout(FOLDER_TIME_MAX, self.run(limit, job))
             .await
             .unwrap_or_else(|_| {
                 Err(Failure::new(
