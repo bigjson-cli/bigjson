@@ -18,6 +18,7 @@ use crate::path::PathStep;
 use crate::span::Span;
 
 pub(crate) mod machine;
+mod names;
 mod pick;
 pub(crate) mod text;
 

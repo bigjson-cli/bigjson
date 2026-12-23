@@ -194,12 +194,10 @@ fn many_fields_are_compiled_quickly() {
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
-/// The real `Picker` compares each member of a record with the names of all
-/// fields, one after the other, and each path with them when it is made. With a
-/// map, all of this takes a moment. The time is checked after each record, so
-/// that the test fails and does not hang.
+/// With a comparison of each member of a record with the names of all fields, and
+/// of each path with them when the `Picker` is made, this needs minutes. The time
+/// is checked after each record, so that the test fails and does not hang.
 #[test]
-#[ignore = "scan::Picker: each record costs names × fields, and so does making the Picker"]
 fn many_fields_are_shared_out_quickly() {
     const NAMES: usize = 10_000;
     let start = std::time::Instant::now();

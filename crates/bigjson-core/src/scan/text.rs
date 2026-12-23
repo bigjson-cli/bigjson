@@ -79,7 +79,7 @@ fn code_unit(text: &[u8]) -> Option<u32> {
 /// `literal` includes the quotes.
 pub(crate) fn is_name(literal: &[u8], name: &str) -> bool {
     let written = inside(literal);
-    if written == name.as_bytes() {
+    if written == name.as_bytes() && !written.contains(&b'\\') {
         return true;
     }
     // The shortest and the longest way to write a name: 6 bytes for one letter

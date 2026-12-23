@@ -102,6 +102,8 @@ pub(crate) struct Machine {
     levels: Levels,
     /// First byte of the string that is being read.
     text_start: u64,
+    /// Whether the name that was read last has an escape.
+    escaped: bool,
     /// Whether bytes in a string that are not UTF-8 are a fault.
     strict: bool,
     bad_text: Option<u64>,
@@ -125,6 +127,7 @@ impl Machine {
             state: State::Value,
             levels: Levels::default(),
             text_start: at,
+            escaped: false,
             strict: false,
             bad_text: None,
         }
@@ -166,6 +169,14 @@ impl Machine {
         self.bad_text
     }
 
+    /// Whether the name of the last [`Step::Key`] is written as it reads: it has
+    /// no escape. For a [`strict`](Self::strict) parser, which only gives names
+    /// that are UTF-8.
+    #[inline]
+    pub(crate) fn name_is_plain(&self) -> bool {
+        !self.escaped
+    }
+
     /// The next token. `piece` holds the bytes from offset `base` on, and `last`
     /// says that the text ends with it.
     #[inline]
@@ -199,6 +210,7 @@ impl Machine {
                 (State::FirstItem, b']') | (State::FirstName, b'}') => return self.close(),
                 (State::FirstName | State::Name, b'"') => {
                     self.text_start = self.at;
+                    self.escaped = false;
                     self.at += 1;
                     self.state = State::Text { name: true };
                     return self.text(input, at + 1, true);
@@ -306,7 +318,10 @@ impl Machine {
                     };
                 }
                 Some(b'\\') => match escape_length(&piece[end..]) {
-                    Escape::Whole(length) => at = end + length,
+                    Escape::Whole(length) => {
+                        self.escaped = true;
+                        at = end + length;
+                    }
                     Escape::Broken => return broken(JsonFault::Escape, self.at),
                     Escape::Cut => return self.piece_ends(input),
                 },
