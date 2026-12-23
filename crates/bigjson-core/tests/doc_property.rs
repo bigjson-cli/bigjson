@@ -1353,3 +1353,49 @@ fn reading_can_be_cancelled() {
     assert_eq!(error.code(), ErrorCode::Cancelled);
     assert!(bytes.read() <= after + CHUNK_BYTES);
 }
+
+proptest! {
+    #[test]
+    fn a_path_takes_the_last_member_with_a_name(value in container(), spaces in spaces()) {
+        let text = value.spaced(&spaces);
+        let record = TestRecord::of(text);
+        let mut found = Vec::new();
+        containers_in(&value, &mut Vec::new(), &mut found);
+        let parsed = value.parsed();
+        for (path, _) in found {
+            let expected = path.iter().try_fold(&parsed, |value, step| match step {
+                PathStep::Key(name) => value.get(name),
+                PathStep::Position(position) => value.get(usize::try_from(*position).ok()?),
+            });
+            match (record.read(&path, false), expected) {
+                (Ok(opened), Some(expected)) => {
+                    let Content::Text(text) = opened.content else { panic!("it is small") };
+                    let read: serde_json::Value = serde_json::from_str(&text).expect("it is valid");
+                    prop_assert_eq!(&read, expected);
+                }
+                (Err(error), None) => prop_assert_eq!(error.code(), ErrorCode::BadId),
+                (read, expected) => prop_assert!(false, "{read:?} is not {expected:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_name_behind_the_limit_leads_to_its_first_member() {
+    let item = format!("\"x\":\"{}\",", "x".repeat(4_089)).into_bytes();
+    let source = || Repeated {
+        before: b"{".to_vec(),
+        count: NESTED_INDEX_ABOVE_BYTES / item.size() + 10,
+        item: item.clone(),
+        after: br#""n":[1],"n":[2]}"#.to_vec(),
+    };
+    let record = TestRecord::new(Arc::new(source()));
+    let opened = record.read(&[key("n")], false).expect("it is there");
+    assert_eq!(opened.content, Content::Text("[1]".to_owned()));
+    let list = Containers::new()
+        .open(&record, &inside(0, vec![key("n")]), &Cancel::new())
+        .expect("it opens");
+    list.index(&Cancel::new()).expect("it reads");
+    let text = record.bytes.read_span(list.extent().span);
+    assert_eq!(text.expect("it reads"), b"[1]");
+}
