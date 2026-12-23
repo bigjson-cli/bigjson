@@ -32,7 +32,6 @@ fn span(start: usize, end: usize) -> TextSpan {
 }
 
 #[test]
-#[ignore = "package 2a"]
 fn test_records() {
     let errors = condition(r#"level == "error" or $valid == false"#);
     assert_eq!(errors.test(&line(r#"{"level":"error"}"#)), Truth::True);
@@ -57,7 +56,6 @@ fn test_records() {
 }
 
 #[test]
-#[ignore = "package 2a"]
 fn test_a_record_that_is_too_large() {
     let subject = Subject {
         content: Content::TooLarge { bytes: 70_000_000 },
@@ -76,7 +74,6 @@ fn test_a_record_that_is_too_large() {
 }
 
 #[test]
-#[ignore = "package 2a"]
 fn test_a_member_and_an_inserted_record() {
     let member = Subject {
         key: Some("user_7"),

@@ -4,9 +4,9 @@
 use std::borrow::Cow;
 
 use super::moment::DayExists;
-use crate::formats::Format;
+use crate::formats::{self, Format};
 use crate::path::PathStep;
-use crate::scan::{Child, Value};
+use crate::scan::{self, Child, Value};
 
 /// The other modules, as `cond` sees them.
 pub(super) trait Outside: 'static {
@@ -38,37 +38,33 @@ pub(super) trait Outside: 'static {
 /// The real modules.
 pub(super) struct Core;
 
-/// Until the packages 1b and 1c are there.
-fn later<T>() -> T {
-    todo!("package 2a, last task")
-}
-
 impl Outside for Core {
-    const DAY_EXISTS: DayExists = |_, _, _| later();
+    const DAY_EXISTS: DayExists = formats::day_exists;
 
-    type Picker = ();
+    type Picker = scan::Picker;
 
-    /// This one has a body already, because it runs when a condition is
-    /// compiled.
-    fn picker(_: &[Vec<PathStep>]) -> Self::Picker {}
-
-    fn pick((): &Self::Picker, _: &[u8], _: &mut Vec<Option<Value>>) -> bool {
-        later()
+    fn picker(paths: &[Vec<PathStep>]) -> Self::Picker {
+        scan::Picker::new(paths)
     }
 
-    fn is_json(_: &[u8]) -> bool {
-        later()
+    fn pick(picker: &Self::Picker, text: &[u8], found: &mut Vec<Option<Value>>) -> bool {
+        picker.pick(text, found).is_ok()
     }
 
-    fn children(_: &[u8]) -> impl Iterator<Item = Child> {
-        later::<std::iter::Empty<Child>>()
+    fn is_json(text: &[u8]) -> bool {
+        scan::validate(text).is_ok()
     }
 
-    fn decode(_: &[u8]) -> Cow<'_, str> {
-        later()
+    fn children(text: &[u8]) -> impl Iterator<Item = Child> {
+        // A valid value has no fault, so nothing is left out.
+        scan::children(text).map_while(Result::ok)
     }
 
-    fn has_format(_: Format, _: &str) -> bool {
-        later()
+    fn decode(literal: &[u8]) -> Cow<'_, str> {
+        scan::decode_string(literal)
+    }
+
+    fn has_format(format: Format, text: &str) -> bool {
+        format.matches(text)
     }
 }

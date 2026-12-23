@@ -262,16 +262,22 @@ impl<O: Outside> Builder<O> {
             Tree::Call(function, arguments) => {
                 Operand::Call(*function, Box::new(self.operand(&arguments[0])))
             }
-            Tree::Calculation(first, others) => {
-                let first = Box::new(self.operand(first));
-                let others = others.iter();
-                let others = others.map(|(operator, other)| (*operator, self.operand(other)));
-                Operand::Calculation(first, others.collect())
-            }
+            Tree::Calculation(first, others) => self.calculation(first, others),
             Tree::Negative(inner) => Operand::Negative(Box::new(self.operand(inner))),
             Tree::Group(inner) if inner.is_value() => self.operand(inner),
             other => Operand::Logic(Box::new(self.logic(other))),
         }
+    }
+
+    /// A loop and no iterator, because calculations can be nested deeply and each
+    /// level of an iterator needs its place on the stack.
+    fn calculation(&mut self, first: &Tree, others: &[(Arithmetic, Tree)]) -> Operand<O::Picker> {
+        let first = Box::new(self.operand(first));
+        let mut ready = Vec::with_capacity(others.len());
+        for (operator, other) in others {
+            ready.push((*operator, self.operand(other)));
+        }
+        Operand::Calculation(first, ready)
     }
 
     fn path(&mut self, steps: &[FieldStep]) -> Operand<O::Picker> {

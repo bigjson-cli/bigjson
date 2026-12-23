@@ -1,12 +1,13 @@
 //! The cases of the filter language (Conditions reference, section 17).
 //!
-//! The file is a copy of the one beside the reference. Package 2a adds the test
-//! that runs every case through `cond`.
+//! The file is a copy of the one beside the reference. Every case runs through
+//! `cond` as a caller uses it.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
+use bigjson_core::cond::{Content, Subject, compile};
 use serde_json::Value;
 
 fn here(path: &str) -> PathBuf {
@@ -71,4 +72,36 @@ fn the_number_of_cases_is_that_of_the_reference() {
     ];
     assert_eq!(counts, BTreeMap::from(expected));
     assert_eq!(counts.values().sum::<i32>(), 319);
+}
+
+#[test]
+fn every_case_gives_its_result() {
+    let mut wrong = Vec::new();
+    let mut counts = BTreeMap::new();
+    for case in cases() {
+        let text = |name: &str| case[name].as_str().expect("a text");
+        let (condition, record) = (text("condition"), text("record"));
+        let found = match compile(condition) {
+            Err(_) => Value::from("error"),
+            Ok(condition) => {
+                let record = Subject {
+                    content: Content::Text(record.as_bytes()),
+                    number: Some(1),
+                    key: None,
+                };
+                Value::from(condition.test(&record).is_true())
+            }
+        };
+        let expected = &case["expect"];
+        if found != *expected {
+            wrong.push(format!(
+                "{condition}\n  on {record}\n  expected {expected}, found {found}"
+            ));
+        }
+        *counts.entry(found.to_string()).or_insert(0) += 1;
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let expected = [("\"error\"", 43), ("false", 112), ("true", 164)];
+    let expected = expected.map(|(result, count)| (result.to_owned(), count));
+    assert_eq!(counts, BTreeMap::from(expected));
 }

@@ -178,6 +178,10 @@ pub enum Content<'a> {
 
 /// Compiles a condition.
 ///
+/// A thread that compiles, analyses or tests conditions needs a stack of at
+/// least 2 MiB, which is what Rust gives to a thread: a condition can be nested
+/// 200 levels deep.
+///
 /// # Errors
 ///
 /// The first error in the text. A text that is empty or only white space is an

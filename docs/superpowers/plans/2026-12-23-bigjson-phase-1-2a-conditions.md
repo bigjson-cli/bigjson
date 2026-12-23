@@ -89,11 +89,14 @@ All in `crates/bigjson-core/`. The modules under `src/cond/` are private.
 
 ## Task 5: Joining (second pull request)
 
-- [ ] The real side of the trait gets its body: `Picker`, `validate`, `children`, `decode_string`, `Format::matches`, `day_exists`.
-- [ ] Switch on `test_records`, `test_a_record_that_is_too_large`, `test_a_member_and_an_inserted_record`.
-- [ ] `tests/cond_property.rs`: `equals_a_plain_evaluation_from_outside`.
-- [ ] `tests/conditions.rs`: `every_case_gives_its_result`, 319 cases: 164 true, 112 false, 43 errors.
-- [ ] Commit.
+- [x] The real side of the trait gets its body: `Picker`, `validate`, `children`, `decode_string`, `Format::matches`, `day_exists`.
+- [x] Switch on `test_records`, `test_a_record_that_is_too_large`, `test_a_member_and_an_inserted_record`.
+- [x] `tests/cond_property.rs`: `equals_a_plain_evaluation_from_outside`, and the fixed samples.
+- [x] `tests/conditions.rs`: `every_case_gives_its_result`, 319 cases: 164 true, 112 false, 43 errors.
+- [x] More: each unit test of the evaluator runs with the real modules and with the stand-in, and `the_real_modules_answer_as_the_stand_in` (property) compares both on records with escaped and repeated names, white space, cut-off texts and wrong bytes.
+- [x] More: `it_never_fails` uses the real modules, and tests what compiles on such records.
+- [x] More, in `tests/cond_property.rs`: fans longer than what is held at once, deep records and the deepest conditions on a stack of 2 MiB, wide records.
+- [x] Commit.
 
 ## Decisions left to the package
 
@@ -108,3 +111,19 @@ All in `crates/bigjson-core/`. The modules under `src/cond/` are private.
 - On a record that is too large to test, a test on literals only, such as `1 == 1`, is unknown, by the letter of section 11. Inside a test on `$line`, `$bytes` or `$key` literals are values as always: `($line == 7) == (1 == 1)`.
 - Inside `any(items[*].tags, …)` the values of the fan are the items (7.3), so `.` reads `items[].tags`, not `items[].tags[]`.
 - After an operator of arithmetic, completion offers what it offers for an operand. Section 13 describes the preview, which has no arithmetic.
+
+**Decisions of task 5**
+
+- `scan::children` gives a fault as its last element. `cond` asks only for the children of values that were checked, so the real side ends there and hides nothing.
+- No case and no generated record gave another result with the real modules. The stand-in read only `\ud800` as half of a surrogate pair; now it reads every half.
+- `scan` and `formats` are not changed. `Picker` looks through the names of an object one after the other, so a condition with very many fields needs quadratic time to compile, and each record costs names × fields. `many_fields_are_shared_out_quickly` in `src/cond/property_tests.rs` shows it and is ignored until `scan` has a map.
+- A condition nested to the limit of 200 levels, such as `1 + 1 * count(., …)`, needed more than the 2 MiB of a thread in a debug build, which ends the program. The recursive functions of the parser, of `program` and of the evaluator now keep less on the stack for each level: 1.5 MiB at most in a debug build (compiling `any(., false or true and …)`), 0.7 MiB in a release build (testing `1 + 1 * count(., …)`), for the ways to nest that were tried. So a thread that compiles, analyses or tests conditions needs at least 2 MiB of stack; the doc comment of `compile` says so. `the_deepest_conditions_need_no_more_stack_than_a_thread_has` checks it.
+- A text with an escape is a copy as large as the record when it is read. A calculation keeps only the number of each operand, and a comparison reads its left side after it has worked out the right one, so the copies do not add up with the operands or the levels.
+
+**Open, for the owner**
+
+- `Condition::test` cannot be cancelled. The time of two fans grows with the number of pairs, and `is unique` compares each item with each when the items hold both doubles between two large integers, such as `9007199254740992.5`, and many large integers that round to the same double.
+- A comparison of objects, and `is unique`, hold up to about 65 times the size of the record.
+- There is no total limit on the regular expressions of one condition.
+- `Reads::fields` holds each field with its whole path, so the memory of `any(a.a.a…, f0 or f1 or …)` grows with the square of the text.
+- `not in` on a fan that holds a "no number": 14.1 says false for it, 5.4 and 7.3 say that `not in` is the opposite of `in`.
