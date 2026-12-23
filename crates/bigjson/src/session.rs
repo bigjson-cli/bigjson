@@ -37,9 +37,11 @@ pub(crate) async fn run(app: Arc<App>, socket: WebSocket) {
     let reader = async {
         let mut requests = Reader::new(Arc::clone(&app), Arc::clone(&tab));
         loop {
-            // A tab that does not read its answers is not asked for more.
+            let message = stream.next().await;
+            // A tab that does not read its answers gets no more work done. At
+            // most this one message waits here; the others stay in the network.
             tab.has_room().await;
-            match stream.next().await {
+            match message {
                 Some(Ok(Message::Text(text))) => requests.receive(text).await,
                 Some(Ok(Message::Binary(_))) => requests.refuse_binary(),
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}

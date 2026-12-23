@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use bigjson::server::testing::{Gate, Hooks};
+use bigjson::server::testing::{Gate, Hooks, unsent_bytes};
 use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
     PROGRESS_EVENTS_PER_SECOND, RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
@@ -18,6 +18,9 @@ use support::tab::{Tab, each, window};
 
 /// Long enough for a message that should not come.
 const QUIET: Duration = Duration::from_millis(300);
+
+/// Bytes that may wait for a tab before its next request is worked on.
+const ROOM_BYTES: usize = 8 * 1024 * 1024;
 
 fn profile(sampled: u64, provisional: bool) -> Profile {
     Profile {
@@ -633,4 +636,75 @@ fn a_tab_that_reads_nothing_holds_up_nobody() {
     for id in ids {
         assert_eq!(slow.answer(id)["end"], "end");
     }
+}
+
+#[test]
+fn what_waits_for_a_slow_tab_is_bounded() {
+    let hellos = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&hellos);
+    let hooks = Hooks {
+        before_request: Some(Arc::new(move |op| {
+            count.fetch_add(usize::from(op == "hello"), Ordering::Relaxed);
+        })),
+        ..with_profile()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let line = format!("\"{}\"\n", "x".repeat(1_000_000));
+    let path = server.write("a.jsonl", line.repeat(4));
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let view = tab.view(&file);
+    let mut whole = window(&view, json!({ "fraction": 0 }), 1, 4);
+    whole["whole"] = true.into();
+    // 160 MB of answers, and nobody reads them.
+    let ids: Vec<u64> = (0..40)
+        .map(|_| tab.send("view.window", whole.clone()))
+        .collect();
+    let until = Instant::now() + support::PATIENCE;
+    let mut before = 0;
+    loop {
+        std::thread::sleep(QUIET);
+        let unsent = unsent_bytes(server.running());
+        if unsent == before && unsent >= ROOM_BYTES {
+            break;
+        }
+        before = unsent;
+        assert!(Instant::now() < until, "{unsent} bytes wait");
+    }
+    // The answers at work when the room was used up are still added: eight.
+    let most = ROOM_BYTES + 8 * (4 * line.len() + 1_000);
+    assert!(before <= most, "{before} bytes wait");
+
+    hellos.store(0, Ordering::Relaxed);
+    let later: Vec<u64> = (0..5).map(|_| tab.send("hello", json!({}))).collect();
+    std::thread::sleep(QUIET);
+    assert_eq!(hellos.load(Ordering::Relaxed), 0);
+    assert_eq!(unsent_bytes(server.running()), before);
+
+    for id in ids {
+        assert_eq!(tab.answer(id)["end"], "end");
+    }
+    for id in later {
+        assert!(tab.answer(id)["run"].is_string());
+    }
+}
+
+#[test]
+fn a_tab_has_a_limit_of_views() {
+    let server = Place::new().start_with(&[], with_profile());
+    let path = server.write("a.jsonl", numbered_lines(3));
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let file = tab.open(&path);
+    let first = tab.view(&file);
+    for _ in 1..4_096 {
+        tab.view(&file);
+    }
+    let one_more = json!({ "file": file["id"], "container": [], "spec": null });
+    assert_eq!(tab.refused("view.open", one_more), "internal");
+    // The views that it has, and other tabs, go on.
+    let answer = tab.window(&first, json!({ "fraction": 0 }), 1, 1);
+    assert_eq!(each(&answer, "at"), [0]);
+    other.view(&file);
+    tab.ask("view.close", json!({ "view": first["id"] }));
+    tab.view(&file);
 }

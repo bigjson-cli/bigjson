@@ -9,6 +9,7 @@ use bigjson_core::container::Container;
 use bigjson_core::error::Error;
 use bigjson_core::profile::Profile;
 
+use super::Running;
 pub use super::start_with;
 
 /// Called with the name of each request, before its work starts.
@@ -34,6 +35,12 @@ pub struct Hooks {
     pub profile: Option<Arc<MakeProfile>>,
     /// How long an upload may send nothing.
     pub upload_pause_max: Option<Duration>,
+}
+
+/// Bytes of messages that wait for slow tabs, all tabs together.
+#[must_use]
+pub fn unsent_bytes(server: &Running) -> usize {
+    server.app.files.hub().unsent_bytes()
 }
 
 /// Holds threads until it is opened.

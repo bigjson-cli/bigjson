@@ -143,6 +143,10 @@ impl Hub {
             .collect()
     }
 
+    pub fn unsent_bytes(&self) -> usize {
+        self.tabs.iter().map(|tab| tab.unsent_bytes()).sum()
+    }
+
     /// The tabs that have been greeted: a page listens after its `hello`.
     fn listening(&self) -> impl Iterator<Item = &Arc<Tab>> {
         self.tabs

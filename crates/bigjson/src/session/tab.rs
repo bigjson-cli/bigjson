@@ -298,6 +298,10 @@ impl Tab {
             .send_modify(|waiting| *waiting = waiting.saturating_sub(bytes));
     }
 
+    pub fn unsent_bytes(&self) -> usize {
+        *self.waiting_bytes.borrow()
+    }
+
     pub async fn has_room(&self) {
         let mut bytes = self.waiting_bytes.subscribe();
         let _ = bytes.wait_for(|bytes| *bytes < ROOM_BYTES).await;
