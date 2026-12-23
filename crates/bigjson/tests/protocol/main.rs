@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+mod changes;
 mod fields;
 mod files;
 mod views;
@@ -40,7 +41,13 @@ fn refusal(text: &str) -> String {
 }
 
 fn examples() -> Vec<&'static str> {
-    [files::REQUESTS, views::REQUESTS, fields::REQUESTS].concat()
+    [
+        files::REQUESTS,
+        views::REQUESTS,
+        fields::REQUESTS,
+        changes::REQUESTS,
+    ]
+    .concat()
 }
 
 #[test]

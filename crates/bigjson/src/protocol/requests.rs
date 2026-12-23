@@ -4,6 +4,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::changes::{
+    BulkPreview, BulkPreviewAnswer, ChangeAdd, ChangeAddAnswer, ChangeDiscard, ChangeList,
+    ChangeListAnswer, ChangeRedo, ChangeRevert, ChangeUndo, ChangesExport, ChangesExportAnswer,
+    Export, ExportAnswer, Save, SaveAnswer, SaveAs,
+};
 use super::common::Empty;
 use super::fields::{
     Analyze, AnalyzeAnswer, ProfileGet, ProfileGetAnswer, SchemaInfer, SchemaInferAnswer,
@@ -93,6 +98,17 @@ requests! {
     RecordGet "record.get" => RecordGetAnswer;
     ProfileGet "profile.get" => ProfileGetAnswer;
     Analyze "analyze" => AnalyzeAnswer;
+    Export "export" => ExportAnswer;
     Cancel "cancel" => Empty;
+    ChangeAdd "change.add" => ChangeAddAnswer;
+    ChangeUndo "change.undo" => Empty;
+    ChangeRedo "change.redo" => Empty;
+    ChangeDiscard "change.discard" => Empty;
+    ChangeRevert "change.revert" => Empty;
+    ChangeList "change.list" => ChangeListAnswer;
+    ChangesExport "changes.export" => ChangesExportAnswer;
+    BulkPreview "bulk.preview" => BulkPreviewAnswer;
+    Save "save" => SaveAnswer;
+    SaveAs "save.as" => FileAnswer;
     SchemaInfer "schema.infer" => SchemaInferAnswer;
 }
