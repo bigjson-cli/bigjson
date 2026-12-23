@@ -1,7 +1,8 @@
-// The demo repeats numbers of the Rust core. They must stay the same.
+// The page and its demo repeat numbers of the Rust core. They must stay the same.
 import { readFile } from 'node:fs/promises';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { DRAW_CHECK_BYTES, LIMITS, ONE_LINE_BYTES, WINDOW_TEXT_BYTES } from '../src/demo/limits.ts';
+import * as ui from '../src/limits.ts';
 import type { Limits } from '../src/protocol/index.ts';
 
 const RUST_FILE = 'crates/bigjson-core/src/limits.rs';
@@ -29,10 +30,12 @@ beforeAll(async () => {
   }
 });
 
-/** Works out a constant: a number, another constant, or a product of these. */
+/** Works out a constant: a number, another constant, a product of these, or a time, in milliseconds. */
 function rust(name: string): number {
   const expression = expressions.get(name);
   if (expression === undefined) throw new Error(`${RUST_FILE} has no constant ${name}.`);
+  const seconds = /^Duration::from_secs\((\d+)\)$/.exec(expression)?.[1];
+  if (seconds !== undefined) return Number(seconds) * 1000;
   return expression.split('*').reduce((product, part) => {
     const factor = part.trim();
     if (/^\d[\d_]*$/.test(factor)) return product * Number(factor.replaceAll('_', ''));
@@ -51,4 +54,14 @@ it.each([
   ['DRAW_CHECK_MAX_BYTES', DRAW_CHECK_BYTES],
 ])('%s is the same in the demo', (name, value) => {
   expect(value).toBe(rust(name));
+});
+
+describe('limits equal the Rust file', () => {
+  it('all seven are there', () => {
+    expect(Object.keys(ui)).toHaveLength(7);
+  });
+
+  it.each(Object.entries(ui))('%s', (name, value) => {
+    expect(value).toBe(rust(name));
+  });
 });

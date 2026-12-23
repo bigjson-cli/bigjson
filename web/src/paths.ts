@@ -1,0 +1,36 @@
+// Paths to containers and values. See the design spec, section 5.
+import type { ContainerPath, ValuePath, ViewKind, ViewRecord } from './protocol/index.ts';
+
+/**
+ * The path of a value inside a record of the container at `path`. Only a record
+ * of the file itself is named by its id; any other by its position or its key.
+ *
+ * `null` when `record.number` or `record.key`, which the rule needs, is not known.
+ */
+export function pathInside(
+  path: ContainerPath,
+  kind: ViewKind,
+  record: ViewRecord,
+  steps: ValuePath,
+): ContainerPath | null {
+  if (path.length === 0) return [record.id, ...steps];
+  if (kind === 'list') return record.number === null ? null : [...path, record.number - 1, ...steps];
+  return record.key === undefined ? null : [...path, record.key, ...steps];
+}
+
+const WORD = /^[\p{L}_][\p{L}\p{N}_]*$/u;
+/** Words of the filter language: as a name they need a dot before them. */
+const RESERVED = new Set(
+  'and or not in is contains icontains startswith endswith matches true false null'.split(' '),
+);
+
+/** Path text as in the Conditions reference, 2.2: `user.email`, `items[0]`, `."user-agent"`. */
+export function pathText(steps: ValuePath): string {
+  let text = '';
+  for (const step of steps) {
+    if (typeof step === 'number') text += `[${step}]`;
+    else if (!WORD.test(step)) text += `.${JSON.stringify(step)}`;
+    else text += text !== '' || RESERVED.has(step.toLowerCase()) ? `.${step}` : step;
+  }
+  return text || '.';
+}
