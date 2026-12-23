@@ -15,8 +15,15 @@ export default defineConfig({
   expect: { timeout: 20_000 },
   forbidOnly: Boolean(process.env.CI),
   workers: 2,
-  reporter: 'list',
-  use: { trace: 'off', screenshot: 'only-on-failure', viewport: { width: 1280, height: 720 } },
+  // In CI each step is printed, so that a test that hangs shows where.
+  reporter: [['list', { printSteps: Boolean(process.env.CI) }]],
+  // An action that hangs says which one it is, long before the test's time is up.
+  use: {
+    actionTimeout: 20_000,
+    trace: 'off',
+    screenshot: 'only-on-failure',
+    viewport: { width: 1280, height: 720 },
+  },
   projects: [
     {
       name: 'chromium',
