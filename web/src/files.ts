@@ -57,6 +57,10 @@ export interface Place {
   readonly path: ContainerPath;
   /** From the file to this container; the last one is this. */
   readonly crumbs: readonly Crumb[];
+  /** The records that the index of the container has found so far. */
+  readonly found: number;
+  /** The bytes of the container that its index has read so far. */
+  readonly reached: number;
   /** `null` while the view is being opened, or when that failed. */
   windows: Windows | null;
   failed: RequestError | null;
@@ -92,8 +96,8 @@ export class TabPlace implements Place {
   fraction = 0;
   current: LineRef | null = null;
   profile: ProfileGetAnswer | null = null;
-  /** The records of the container that the index has found so far. */
   found = 0;
+  reached = 0;
   /** The view that is being opened. An answer to an older request is dropped. */
   opening: symbol | null = null;
   /** The newest request for the profile. */
@@ -195,7 +199,10 @@ export class TabFile implements FileTab {
     this.found = records;
     this.indexed = done || this.info.size === 0 ? 1 : Math.min(1, bytes / this.info.size);
     const root = this.knownPlace([]);
-    if (root) root.found = records;
+    if (root) {
+      root.found = records;
+      root.reached = bytes;
+    }
   }
 
   #takeRecords(records: number | null): void {

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // The status bar and "Go to".
 import { afterEach, expect, it, vi } from 'vitest';
+import { layOut } from '../src/demo/containers.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { ViewRecord } from '../src/protocol/index.ts';
@@ -109,4 +110,36 @@ it('waiting for the index', async () => {
   button('Cancel', waiting() as ParentNode).click();
   expect(stop).toHaveBeenCalled();
   expect(waiting()).toBeNull();
+});
+
+it('a zoomed container that is indexed shows its count', async () => {
+  const { backend, session } = await openPage({
+    samples: [orders],
+    indexing: { steps: 2, every: 1_000_000 },
+  });
+  // The id of the member `orders`, whose list is indexed when it is opened.
+  const id = layOut(orders).root.record(2).id;
+  session.zoomTo([id]);
+  await until(() => Boolean(session.place?.windows), 'the view');
+  const progress = (bytes: number, records: number, done: boolean) =>
+    backend.push({ ev: 'index.progress', file: 1, container: [id], bytes, records, done });
+  expect([text('st-records'), text('st-index')]).toEqual(['', 'indexing']);
+  progress(1_000, 4_321, false);
+  expect([text('st-records'), text('st-index')]).toEqual(['4,321 records', 'indexing']);
+  progress(2_000, 9_999, false);
+  expect(text('st-records')).toBe('9,999 records');
+});
+
+it('a zoomed container whose end is known shows how far it is', async () => {
+  const { backend, session } = await openPage({
+    samples: [orders],
+    indexing: { steps: 2, every: 1_000_000 },
+  });
+  const list = layOut(orders).root.record(2);
+  session.zoomTo([list.id]);
+  await until(() => Boolean(session.place?.windows), 'the view');
+  // The end of a container can be known while its records are still counted.
+  Object.assign(session.place?.windows?.view ?? {}, { start: 0, end: 1_000 });
+  backend.push({ ev: 'index.progress', file: 1, container: [list.id], bytes: 370, records: 12, done: false });
+  expect([text('st-records'), text('st-index')]).toEqual(['12 records', 'indexing 37%']);
 });

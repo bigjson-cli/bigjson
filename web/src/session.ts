@@ -375,7 +375,10 @@ export class Session {
     if (!file) return;
     if (container.length > 0) {
       const place = file.knownPlace(container);
-      if (place) place.found = records;
+      if (!place) return;
+      place.found = records;
+      place.reached = bytes;
+      if (place === this.#place) this.emit('index');
       return;
     }
     file.progress(bytes, records, done);
