@@ -1,0 +1,236 @@
+# Builds bigjson for five platforms, assembles the npm packages, tries them and,
+# only when the owner has allowed it, publishes them.
+#
+# It starts by hand and on a tag v*. One run costs about $2 while the repository
+# is private, most of it for the two macOS systems (an estimate).
+#
+# Publishing needs all of these, which only the owner sets up: the repository
+# variable NPM_PUBLISH with the value yes, a tag v<version>, the environment
+# npm with a required approval, and trusted publishing for each package on npm.
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+      - run: npm run build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    needs: ui
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            os: macos-26
+            target: aarch64-apple-darwin
+            binary: bigjson
+          - platform: darwin-x64
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+            binary: bigjson
+          - platform: linux-x64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            binary: bigjson
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            binary: bigjson
+          - platform: win32-x64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+            binary: bigjson.exe
+            # The C runtime is linked in, so that the program also starts on a
+            # computer without the Visual C++ redistributable.
+            rustflags: -C target-feature=+crt-static
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      # A test that needs the page fails when the program holds none.
+      BIGJSON_REQUIRE_PAGE: '1'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      # After the toolchain: the compiler version is part of the cache key.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Test
+        run: cargo test --workspace --release --target ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release -p bigjson --target ${{ matrix.target }}
+
+      # A static program names no loader and no shared library.
+      - name: Check that the program is static
+        if: runner.os == 'Linux'
+        run: |
+          elf=$(readelf --program-headers --dynamic target/${{ matrix.target }}/release/bigjson)
+          if grep -E 'INTERP|NEEDED' <<<"$elf"; then
+            echo 'The program is not static.'
+            exit 1
+          fi
+
+      - name: Collect the binary
+        run: |
+          mkdir -p target/npm-in/${{ matrix.platform }}
+          cp target/${{ matrix.target }}/release/${{ matrix.binary }} target/npm-in/${{ matrix.platform }}/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-${{ matrix.platform }}
+          path: target/npm-in
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: binary-*
+          path: target/npm-in
+          merge-multiple: true
+
+      - name: Assemble the packages
+        run: cargo xtask npm --binaries target/npm-in --out target/npm
+
+      # The main package lies apart, because it is published last.
+      - name: Pack the packages
+        run: |
+          mkdir -p target/npm-tgz/main target/npm-tgz/platforms
+          for folder in target/npm/*/; do
+            into=platforms
+            if [ "$folder" = target/npm/bigjson/ ]; then into=main; fi
+            npm pack "./$folder" --pack-destination "target/npm-tgz/$into"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: target/npm-tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke:
+    needs: assemble
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: target/npm-tgz
+
+      - name: Try the packages
+        run: node npm/smoke.mjs --packages target/npm-tgz --level version
+
+  publish:
+    needs: smoke
+    if: vars.NPM_PUBLISH == 'yes' && startsWith(github.ref, 'refs/tags/v')
+    environment: npm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # For trusted publishing: npm takes the identity of this run, no secret.
+      id-token: write
+    env:
+      NPM_CONFIG_ACCESS: public
+    steps:
+      - uses: actions/checkout@v7
+
+      # No registry-url: the .npmrc that it writes, with an empty token, would
+      # get in the way of trusted publishing.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: target/npm-tgz
+
+      - name: Check that the tag is the version
+        run: |
+          version=$(node -p 'require("./web/package.json").version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag $GITHUB_REF_NAME is not v$version."
+            exit 1
+          fi
+
+      - name: Publish the platform packages
+        run: |
+          for file in target/npm-tgz/platforms/*.tgz; do
+            npm publish "./$file"
+          done
+
+      - name: Publish the main package
+        run: npm publish ./target/npm-tgz/main/*.tgz
