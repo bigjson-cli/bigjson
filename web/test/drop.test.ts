@@ -281,3 +281,17 @@ it('a file that fails after the dialog was closed is told, a fault of the page i
   }
   expect(notices).toEqual(['The file cannot be read.']);
 });
+
+it.each([
+  ['Not this file', [{ path: ORDERS }], false],
+  ['None of these', [{ path: EVENTS }, { path: ORDERS }], true],
+] as const)('a match can be refused: %s', async (label, matches, sure) => {
+  const { openFiles } = await start([...matches], sure);
+  drag('drop', [file()]);
+  await until(() => shown().includes(ORDERS), 'the match');
+  button(label, dialog() as Element).click();
+  expect(shown()).not.toContain(ORDERS);
+  expect(pathField()).not.toBeNull();
+  button('Open a copy (needs 10 B free)', dialog() as Element);
+  expect(openFiles).not.toHaveBeenCalled();
+});

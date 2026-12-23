@@ -167,6 +167,11 @@ function showDropped(session: Session, files: File[]): void {
     }
   }
 
+  /** A match can be wrong: then the path can be typed, or a copy made. */
+  function refuse(row: Row, label: string): HTMLButtonElement {
+    return h('button.btn', { type: 'button', onclick: () => missing(row, null) }, label);
+  }
+
   function offer(row: Row, { matches, sure }: FsLocateAnswer): Promise<void> | void {
     const [first] = matches;
     if (!first) return missing(row, null);
@@ -177,6 +182,7 @@ function showDropped(session: Session, files: File[]): void {
         ...matches.map(({ path }) =>
           h('button.item.mono', { type: 'button', onclick: () => openPath(row, path) }, path),
         ),
+        h('div.drawer-row', {}, refuse(row, 'None of these')),
       );
       return;
     }
@@ -188,6 +194,7 @@ function showDropped(session: Session, files: File[]): void {
         'div.drawer-row',
         {},
         h('button.btn', { type: 'button', onclick: () => openPath(row, first.path) }, 'Open'),
+        refuse(row, 'Not this file'),
       ),
     );
   }
