@@ -445,6 +445,70 @@ fn a_history_of_the_first_release_stays_readable() {
     assert_eq!(history(folder.path(), &store), listed(&["c", "a", "b*"]));
 }
 
+/// A store whose writes fail as long as a file is in the place of its folder.
+fn open_blocked(config: &Path) -> Store {
+    fs::write(config, "a file in the way").expect("a file");
+    open(config)
+}
+
+fn use_filter_unstored(store: &Store, text: &str) {
+    let failure = store.set(PrefsSet::HistoryUse(text.to_owned()));
+    assert_eq!(
+        failure.map_err(|failure| failure.code),
+        Err(ErrorCode::Internal)
+    );
+}
+
+#[test]
+fn a_step_that_was_not_stored_does_not_drop_those_of_others() {
+    let folder = folder();
+    let config = folder.path().join("config");
+    let first = open_blocked(&config);
+    use_filter_unstored(&first, "a");
+    fs::remove_file(&config).expect("the file is there");
+
+    use_filter(&open(&config), "b");
+    let texts = |store: &Store| -> Vec<String> {
+        let history = store.prefs().history;
+        history.into_iter().map(|entry| entry.text).collect()
+    };
+    assert_eq!(texts(&first), ["a", "b"]);
+    assert_eq!(texts(&open(&config)), ["b"]);
+
+    assert_eq!(first.set(PrefsSet::Wrap(true)), Ok(()));
+    assert_eq!(history(&config, &first), listed(&["a", "b"]));
+    assert!(open(&config).prefs().wrap);
+
+    // It is stored now, and not done once more.
+    let other = open(&config);
+    assert_eq!(other.set(PrefsSet::HistoryClear(Empty {})), Ok(()));
+    assert_eq!(first.set(PrefsSet::Wrap(false)), Ok(()));
+    assert_eq!(history(&config, &first), []);
+}
+
+#[test]
+fn every_kind_of_step_is_done_again() {
+    let folder = folder();
+    let config = folder.path().join("config");
+    let first = open_blocked(&config);
+    assert!(first.set(PrefsSet::HistoryClear(Empty {})).is_err());
+    use_filter_unstored(&first, "a");
+    let star = HistoryEntry {
+        text: "a".to_owned(),
+        starred: true,
+    };
+    assert!(first.set(PrefsSet::HistoryStar(star)).is_err());
+    fs::remove_file(&config).expect("the file is there");
+
+    let second = open(&config);
+    for text in ["x", "y", "b"] {
+        use_filter(&second, text);
+    }
+    star_filter(&second, "y");
+    assert_eq!(first.set(PrefsSet::Wrap(true)), Ok(()));
+    assert_eq!(history(&config, &first), listed(&["a*", "y*"]));
+}
+
 #[test]
 fn twenty_recent_files() {
     let folder = folder();

@@ -48,6 +48,9 @@ struct State {
     content: Content,
     /// Changes that could not be stored. The next change stores them, too.
     unsaved: Content,
+    /// The same for the history, as steps: another program may have changed the
+    /// list in the meantime.
+    unsaved_steps: Vec<Step>,
 }
 
 /// What reading the file gave.
@@ -74,7 +77,7 @@ impl Store {
             folder: folder.to_path_buf(),
             state: Mutex::new(State {
                 content,
-                unsaved: Content::new(),
+                ..State::default()
             }),
         };
         let failure = problem.map(|reason| {
@@ -140,9 +143,15 @@ impl Store {
     fn change_history(&self, step: Step) -> Result<(), Failure> {
         let mut state = self.state();
         let stored = self.read_again(&mut state);
-        let history = step.done_on(&state.content)?;
-        state.content.insert(HISTORY.to_owned(), history.clone());
-        state.unsaved.insert(HISTORY.to_owned(), history);
+        if let Step::Star(star) = &step
+            && !list::<HistoryEntry>(&state.content, HISTORY)
+                .iter()
+                .any(|entry| entry.text == star.text)
+        {
+            return Ok(());
+        }
+        step.do_on(&mut state.content)?;
+        state.keep(step);
         self.store(&mut state, stored)
     }
 
@@ -195,6 +204,7 @@ impl Store {
             .and_then(|()| self.write(&state.content))
             .map_err(|error| not_stored(&error.to_string()))?;
         state.unsaved.clear();
+        state.unsaved_steps.clear();
         Ok(())
     }
 
@@ -209,6 +219,11 @@ impl Store {
             state.content = content;
             let unsaved = state.unsaved.clone();
             state.content.extend(unsaved);
+            for step in &state.unsaved_steps {
+                // One that has no room any more is left out: its request was
+                // answered long ago.
+                let _ = step.do_on(&mut state.content);
+            }
         }
         Ok(())
     }
@@ -256,12 +271,13 @@ enum Step {
 }
 
 impl Step {
-    /// The history of `content` after this step.
+    /// Changes the history in `content`.
     ///
     /// # Errors
     ///
-    /// `filter`: those with a star leave no room for the used one.
-    fn done_on(&self, content: &Content) -> Result<Value, Failure> {
+    /// `filter`: those with a star leave no room for the used one. Nothing is
+    /// changed then.
+    fn do_on(&self, content: &mut Content) -> Result<(), Failure> {
         let mut history: Vec<HistoryEntry> = list(content, HISTORY);
         match self {
             Self::Use(text) => {
@@ -287,7 +303,32 @@ impl Step {
         }
         drop_oldest(&mut history);
         // Texts and flags can always be written.
-        Ok(serde_json::to_value(history).unwrap_or_default())
+        let history = serde_json::to_value(history).unwrap_or_default();
+        content.insert(HISTORY.to_owned(), history);
+        Ok(())
+    }
+
+    /// The length of the text that it carries.
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Use(text) | Self::Star(HistoryEntry { text, .. }) => text.len(),
+            Self::Clear => 0,
+        }
+    }
+}
+
+impl State {
+    /// Keeps a step until it is stored. On a disk that stays full they would
+    /// grow without end, so the oldest ones go when they are too long together.
+    fn keep(&mut self, step: Step) {
+        self.unsaved_steps.push(step);
+        let mut bytes = 0;
+        let kept = self.unsaved_steps.iter().rev().take_while(|step| {
+            bytes += step.bytes();
+            bytes <= HISTORY_MAX_BYTES
+        });
+        let dropped = self.unsaved_steps.len() - kept.count();
+        self.unsaved_steps.drain(..dropped);
     }
 }
 
@@ -356,4 +397,33 @@ fn list<T: DeserializeOwned>(content: &Content, key: &str) -> Vec<T> {
         .flatten()
         .filter_map(|entry| T::deserialize(entry).ok())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_that_wait_for_a_write_have_a_limit() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let config = folder.path().join("config");
+        fs::write(&config, "a file in the way").expect("a file");
+        let (store, _) = Store::open(&config);
+        let text = |number: usize| number.to_string().repeat(FILTER_MAX_BYTES);
+        for number in 0..6 {
+            assert!(store.set(PrefsSet::HistoryUse(text(number))).is_err());
+        }
+        // The star of a filter that is not there needs no room.
+        let star = HistoryEntry {
+            text: "x".repeat(2 * HISTORY_MAX_BYTES),
+            starred: true,
+        };
+        assert_eq!(store.set(PrefsSet::HistoryStar(star)), Ok(()));
+        let state = store.state();
+        let waiting = state.unsaved_steps.iter().map(|step| match step {
+            Step::Use(text) => &text[..1],
+            _ => "another step",
+        });
+        assert_eq!(waiting.collect::<Vec<_>>(), ["2", "3", "4", "5"]);
+    }
 }

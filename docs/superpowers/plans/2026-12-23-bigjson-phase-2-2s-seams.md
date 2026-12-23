@@ -83,16 +83,17 @@ Branch `claude/p2-2s-history`. Files: `crates/bigjson/src/prefs.rs`, `tests/pref
 | `a_history_full_of_stars_takes_no_more` | 4 starred texts of 1 MiB, then `a`; then one of the 4 again | `filter`, "The filter history is full. Remove a starred filter first.", the list as before; the known one moves to the front |
 | `a_history_above_the_limit_is_cut_at_its_next_change` | a file with 6 texts of 1 MiB, the oldest with a star; then `a` is used | all 6 load; then `a`, the 2 newest and the one with the star |
 
-- [ ] Commit: `fix: limit the size of the whole filter history`
+- [x] Commit: `fix: limit the size of the whole filter history`
 
 **Fix 2: steps that could not be stored stay steps.** They are done again on what the file holds then, instead of a list that is put over it.
 
 | Test | Input | Result |
 |---|---|---|
 | `a_step_that_was_not_stored_does_not_drop_those_of_others` | A uses `a` and the write fails; B uses `b`; A sets `wrap` | A sees `a`, `b` before the change; the file has `a`, `b` and `wrap` after it |
-| `every_kind_of_step_is_done_again` | a file with `x` and a starred `y`; A clears, uses `a` and stars it, all without a write; B uses `b`; A sets `wrap` | `a` with a star, `y` with a star: the clearing comes after what B did |
+| `every_kind_of_step_is_done_again` | A clears, uses `a` and stars it, all without a write; B uses `x`, `y`, `b` and stars `y`; A sets `wrap` | `a` with a star, `y` with a star: the clearing comes after what B did |
+| `steps_that_wait_for_a_write_have_a_limit` (in `src/prefs.rs`) | 6 texts of 1 MiB, all without a write | the steps of the 4 newest wait |
 
-- [ ] Commit: `fix: keep filters of other programs after a failed write`
+- [x] Commit: `fix: keep filters of other programs after a failed write`
 
 **Fix 3: an empty filter is not kept.**
 
