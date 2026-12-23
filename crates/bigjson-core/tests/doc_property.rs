@@ -1399,3 +1399,19 @@ fn a_name_behind_the_limit_leads_to_its_first_member() {
     let text = record.bytes.read_span(list.extent().span);
     assert_eq!(text.expect("it reads"), b"[1]");
 }
+
+#[test]
+fn questions_are_answered_while_an_index_completes() {
+    // The last number ends with the file, so only the end of the text tells
+    // that it is complete.
+    for _ in 0..20_000 {
+        let root = open(b"[1, 2".to_vec());
+        std::thread::scope(|scope| {
+            scope.spawn(|| root.index(&Cancel::new()).expect("it reads"));
+            while !root.progress().done {
+                let found = ask(&*root, Place::Number(2), Direction::Forward, 1);
+                assert!(found.records.len() <= 1);
+            }
+        });
+    }
+}

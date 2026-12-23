@@ -137,6 +137,19 @@ struct Known {
     done: bool,
 }
 
+impl Known {
+    fn update(&mut self, root: &mut Growing, reach: u64, end: Option<u64>) {
+        if !root.marks.is_empty() {
+            // Nobody else holds these marks as long as they grow.
+            Arc::make_mut(&mut self.marks).append(&mut root.marks);
+        }
+        self.complete = root.complete;
+        self.current = root.current;
+        self.reach = reach;
+        self.end = end;
+    }
+}
+
 /// Who runs the pass.
 enum Turn {
     /// Nobody. The next caller of `index` does.
@@ -239,23 +252,18 @@ impl List {
 
     /// Takes over what the pass has found. `root` keeps no marks.
     pub(super) fn publish(&self, root: &mut Growing, reach: u64, end: Option<u64>) {
-        let mut known = lock(&self.known);
-        if !root.marks.is_empty() {
-            // Nobody else holds these marks as long as they grow.
-            Arc::make_mut(&mut known.marks).append(&mut root.marks);
-        }
-        known.complete = root.complete;
-        known.current = root.current;
-        known.reach = reach;
-        known.end = end;
+        lock(&self.known).update(root, reach, end);
     }
 
     /// The pass is at its end. A record that holds the error is none.
+    ///
+    /// All of it changes under one lock: a question in between would take the
+    /// end of the text for a place where the text only goes on.
     pub(super) fn finish(&self, root: &mut Growing, end: Option<u64>, error: Option<SyntaxError>) {
         root.current = None;
         let end = end.or_else(|| error.as_ref().map(|error| error.error.offset));
-        self.publish(root, self.limit, end);
         let mut known = lock(&self.known);
+        known.update(root, self.limit, end);
         known.error = error;
         known.done = true;
     }
