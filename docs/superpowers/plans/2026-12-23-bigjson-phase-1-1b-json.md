@@ -35,7 +35,7 @@ Each task: switch on or write the tests, see them fail, write the code, see them
 
 - [ ] Switch on `pick_fields_in_one_pass`, `walk_through_the_children`, `make_the_one_line_text`.
 - [ ] `tests/scan_property.rs`: `picking_equals_reading_the_value`, `the_last_of_two_names_counts`, `names_are_compared_decoded`, `children_cover_the_text`, `one_line_is_cut_between_characters`, `one_line_equals_compact_json`.
-- [ ] Added: `children_end_with_the_fault`: `[1, 2 x]` gives one child, then the fault at offset 6, then nothing. `2` is given only when what follows it fits; see the decisions.
+- [ ] Added: `children_end_with_the_fault`: `[1, 2 x]` gives two children, then the fault at offset 6, then nothing.
 - [ ] Commit: `feat: pick fields, list children and make one-line texts`.
 
 ### Task 3: the kind of a file and documents

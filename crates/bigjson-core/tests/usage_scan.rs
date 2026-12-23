@@ -16,7 +16,6 @@ fn text_of(value: Value) -> &'static str {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn check_a_record() {
     let value = validate(RECORD).expect("it is valid");
     assert_eq!(

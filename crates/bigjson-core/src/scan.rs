@@ -17,6 +17,11 @@ use crate::kind::ValueKind;
 use crate::path::PathStep;
 use crate::span::Span;
 
+pub(crate) mod machine;
+mod text;
+
+use machine::{Machine, Step};
+
 /// Why a text is not one valid JSON value. The text of each is the reason that
 /// the user sees beside a broken record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
@@ -27,7 +32,8 @@ pub enum JsonFault {
     /// Bytes that are not UTF-8, anywhere in the text.
     #[error("not valid UTF-8")]
     NotUtf8,
-    /// The text ends inside the value.
+    /// The text ends inside the value. That includes the inside of a character
+    /// of several bytes: more text could still make the value valid.
     #[error("the value is not complete")]
     Incomplete,
     /// A character that cannot stand here. Also a number or a word that is not
@@ -86,8 +92,23 @@ pub struct Value {
 /// UTF-8 stands at the same place as another fault, it is
 /// [`JsonFault::NotUtf8`].
 pub fn validate(text: &[u8]) -> Result<Value, JsonError> {
-    let _ = text;
-    todo!("package 1b")
+    let mut machine = Machine::strict(0);
+    let mut value = Value {
+        span: Span::default(),
+        kind: ValueKind::Null,
+    };
+    loop {
+        match machine.next(text, 0, true) {
+            Step::Start { at, kind, depth: 0 } => {
+                value.kind = kind;
+                value.span.start = at;
+            }
+            Step::End { at, depth: 0 } => value.span.end = at,
+            Step::Done => return Ok(value),
+            Step::Fault(error) => return Err(error),
+            _ => {}
+        }
+    }
 }
 
 /// Checks records and picks the same values out of each, in one pass over the
@@ -176,8 +197,7 @@ impl Iterator for Children<'_> {
 /// May panic, or give any text, when `literal` is not a valid JSON string.
 #[must_use]
 pub fn decode_string(literal: &[u8]) -> Cow<'_, str> {
-    let _ = literal;
-    todo!("package 1b")
+    text::decode_string(literal)
 }
 
 /// The one-line text of a record (design spec, section 6, "How much of a record
