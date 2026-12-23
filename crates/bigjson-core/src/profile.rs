@@ -221,8 +221,8 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
             return Ok(());
         };
         let text = container.bytes().read_span(text)?;
-        if let Ok(value) = scan::validate(&text) {
-            tree.add(&text, value);
+        if scan::validate(&text).is_ok() {
+            tree.add(&text, cancel)?;
         }
         Ok(())
     })?;

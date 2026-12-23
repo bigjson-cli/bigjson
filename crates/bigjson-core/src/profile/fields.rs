@@ -8,6 +8,8 @@ use std::collections::HashMap;
 
 use super::number::{Equal, Number};
 use super::{Field, Numbers, Scalar, SeenType, SeenValue};
+use crate::cancel::Cancel;
+use crate::error::Error;
 use crate::formats::Format;
 use crate::kind::ValueKind;
 use crate::limits::{
@@ -15,7 +17,9 @@ use crate::limits::{
     PROFILE_FORMAT_MIN_SHARE, TOP_VALUES_MAX,
 };
 use crate::path::{FieldPath, FieldStep};
-use crate::scan::{Children, Value, children, decode_string};
+use crate::scan::decode_string;
+use crate::scan::machine::{Machine, Step};
+use crate::span::Span;
 
 /// Most fields that are listed. Fields that are found later are left out.
 const FIELDS_MAX: usize = 10_000;
@@ -36,6 +40,9 @@ const NUMBERS_MAX_BYTES: u64 = 32 * MIB;
 const ENTRY_BYTES: u64 = 48;
 /// A field with this many kept numbers or fewer keeps them all.
 const NUMBERS_NOT_THINNED: usize = 64;
+
+/// How many tokens of a record are read between two looks at the cancel signal.
+const TOKENS_BETWEEN_CHECKS: u32 = 4096;
 
 /// The formats that are tried, the first of them winning a tie.
 const TRIED: [Format; 5] = [
@@ -120,15 +127,20 @@ impl Node {
     }
 }
 
-/// The values inside one value that are still to be counted.
-enum Frame<'a> {
-    Items {
-        items: Children<'a>,
-        /// Where the text of `items` starts in the record.
-        at: u64,
-        node: usize,
-    },
-    Members(std::vec::IntoIter<(usize, Value)>),
+/// An array, an object or a scalar that the walk is inside of.
+struct Open {
+    node: usize,
+    kind: ValueKind,
+    start: u64,
+    /// In an object, where the last member of each field starts so far.
+    members: HashMap<usize, u64>,
+}
+
+/// The two walks over a record. The first one finds the members that do not
+/// count because their name comes again, the second one counts.
+enum Walk<'a> {
+    FindRepeated(&'a mut Vec<u64>),
+    Count(&'a [u64]),
 }
 
 /// The fields of the records that were added.
@@ -154,79 +166,90 @@ impl Tree {
         }
     }
 
-    /// Counts the valid record `text`, whose value is `value`.
-    pub(super) fn add(&mut self, text: &[u8], value: Value) {
-        let mut stack: Vec<Frame<'_>> = Vec::new();
-        let mut next = Some((RECORD, value));
+    /// Counts the valid record `text`. A name that comes twice in one object
+    /// counts with its last value.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`] soon after `cancel` is set.
+    pub(super) fn add(&mut self, text: &[u8], cancel: &Cancel) -> Result<(), Error> {
+        let mut repeated = Vec::new();
+        self.walk(text, cancel, Walk::FindRepeated(&mut repeated))?;
+        repeated.sort_unstable();
+        self.walk(text, cancel, Walk::Count(&repeated))
+    }
+
+    /// Reads the record once, from its start to its end, and keeps only the
+    /// values that are open, at most one for each step of a path.
+    fn walk(&mut self, text: &[u8], cancel: &Cancel, mut walk: Walk<'_>) -> Result<(), Error> {
+        let mut machine = Machine::strict(0);
+        let mut open: Vec<Open> = Vec::new();
+        // The field of the member whose name was read last.
+        let mut named = None;
+        // The depth of a value that is left out, with all that is inside it.
+        let mut skipping = None;
+        let mut tokens = 0_u32;
         loop {
-            if let Some((node, value)) = next.take() {
-                self.count(node, value.kind, &text[value.span.range()]);
-                stack.extend(self.inside(node, value, text));
+            tokens = tokens.wrapping_add(1);
+            if tokens.is_multiple_of(TOKENS_BETWEEN_CHECKS) && cancel.is_cancelled() {
+                return Err(Error::Cancelled);
             }
-            let Some(frame) = stack.last_mut() else {
-                return;
-            };
-            next = match frame {
-                // The record is valid, so there is no fault.
-                Frame::Items { items, at, node } => items.next().and_then(Result::ok).map(|item| {
-                    let span = item.value.span.moved(*at);
-                    (*node, Value { span, ..item.value })
-                }),
-                Frame::Members(members) => members.next(),
-            };
-            if next.is_none() {
-                stack.pop();
+            match machine.next(text, 0, true) {
+                Step::Key { span, .. } if skipping.is_none() => {
+                    named = open
+                        .last()
+                        .and_then(|object| self.named(object.node, &text[span.range()]));
+                }
+                Step::Start { at, kind, depth } if skipping.is_none() => {
+                    let node = match open.last() {
+                        None => Some(RECORD),
+                        Some(parent) if parent.kind == ValueKind::Object => named.take(),
+                        Some(array) => self.items_of(array.node),
+                    };
+                    let left_out = matches!(walk, Walk::Count(repeated)
+                        if repeated.binary_search(&at).is_ok());
+                    let Some(node) = node.filter(|_| !left_out) else {
+                        skipping = Some(depth);
+                        continue;
+                    };
+                    if let Walk::FindRepeated(repeated) = &mut walk
+                        && let Some(parent) = open.last_mut()
+                        && parent.kind == ValueKind::Object
+                        && let Some(earlier) = parent.members.insert(node, at)
+                    {
+                        repeated.push(earlier);
+                    }
+                    open.push(Open {
+                        node,
+                        kind,
+                        start: at,
+                        members: HashMap::new(),
+                    });
+                }
+                Step::End { at, depth } => {
+                    if skipping.is_some() {
+                        skipping = skipping.filter(|&skipped| skipped != depth);
+                    } else if let Some(value) = open.pop()
+                        && matches!(walk, Walk::Count(_))
+                    {
+                        let span = Span::new(value.start, at);
+                        self.count(value.node, value.kind, &text[span.range()]);
+                    }
+                }
+                // The record is valid and in one piece.
+                Step::Done | Step::Fault(_) | Step::More => return Ok(()),
+                _ => {}
             }
         }
     }
 
-    /// What has to be counted inside this value.
-    fn inside<'a>(&mut self, node: usize, value: Value, text: &'a [u8]) -> Option<Frame<'a>> {
-        let part = &text[value.span.range()];
-        let at = value.span.start;
-        match value.kind {
-            ValueKind::Array => {
-                // An empty array has no items to make a field for.
-                let _first = children(part).next()?;
-                let node = self.items_of(node)?;
-                Some(Frame::Items {
-                    items: children(part),
-                    at,
-                    node,
-                })
-            }
-            ValueKind::Object => Some(Frame::Members(self.members_of(node, part, at).into_iter())),
-            _ => None,
+    /// The field of a member with the name `literal`, quotes included.
+    fn named(&mut self, parent: usize, literal: &[u8]) -> Option<usize> {
+        // An escape takes at most six bytes for one.
+        if literal.len() as u64 > 6 * PATH_MAX_BYTES + 2 {
+            return None;
         }
-    }
-
-    /// The members of the object in `part`, one for each field: the last one
-    /// of a name counts.
-    fn members_of(&mut self, node: usize, part: &[u8], at: u64) -> Vec<(usize, Value)> {
-        let mut members: Vec<(usize, Value)> = Vec::new();
-        let mut places = HashMap::new();
-        for child in children(part).filter_map(Result::ok) {
-            let Some(key) = child.key else { continue };
-            // An escape takes at most six bytes for one.
-            if key.len() > 6 * PATH_MAX_BYTES + 2 {
-                continue;
-            }
-            let name = decode_string(&part[key.range()]);
-            let Some(field) = self.member(node, &name) else {
-                continue;
-            };
-            let value = Value {
-                span: child.value.span.moved(at),
-                ..child.value
-            };
-            if let Some(&place) = places.get(&field) {
-                members[place] = (field, value);
-            } else {
-                places.insert(field, members.len());
-                members.push((field, value));
-            }
-        }
-        members
+        self.member(parent, &decode_string(literal))
     }
 
     fn member(&mut self, parent: usize, name: &str) -> Option<usize> {

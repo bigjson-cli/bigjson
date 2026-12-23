@@ -285,3 +285,61 @@ fn a_member_too_large_to_test_has_its_children() {
     let members = profile.members.expect("an object");
     assert_eq!(members[0].children, Some(34_000_001));
 }
+
+/// One line whose only field nests arrays 4 million deep: 8 MiB.
+fn deep_line() -> Vec<u8> {
+    let levels = usize::try_from(4 * MIB).expect("small");
+    let mut line = br#"{"d":"#.to_vec();
+    line.resize(line.len() + levels, b'[');
+    line.resize(line.len() + levels, b']');
+    line.extend_from_slice(b"}\n");
+    line
+}
+
+#[test]
+fn a_deep_record_is_walked_once() {
+    let file = Lines::new(Arc::new(deep_line()), 0, None);
+    let start = Instant::now();
+    let profile = take(&file);
+    let taken = start.elapsed();
+    assert_eq!(profile.fields.len(), 2);
+    // A walk that reads the record again at each of 64 levels takes far longer.
+    assert!(taken < Duration::from_secs(12), "{taken:?}");
+}
+
+/// Cancels when a read of exactly `length` bytes is made: the reading of the
+/// one record of the file.
+struct CancelAt {
+    bytes: Vec<u8>,
+    length: usize,
+    cancel: Cancel,
+}
+
+impl ReadAt for CancelAt {
+    fn size(&self) -> u64 {
+        self.bytes.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        if buffer.len() == self.length {
+            self.cancel.cancel();
+        }
+        self.bytes.read_at(offset, buffer)
+    }
+}
+
+#[test]
+fn a_cancel_inside_a_large_record_stops() {
+    let mut line = br#"{"a":["#.to_vec();
+    line.extend(b"1,".repeat(1_000_000));
+    line.extend_from_slice(b"1]}\n");
+    let cancel = Cancel::new();
+    let source = CancelAt {
+        length: line.len() - 1,
+        bytes: line,
+        cancel: cancel.clone(),
+    };
+    let file = Lines::new(Arc::new(source), 0, None);
+    let error = profile(&file, &cancel).expect_err("it stops");
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+}
