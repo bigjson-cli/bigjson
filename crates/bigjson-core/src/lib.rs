@@ -15,10 +15,12 @@
 //! | [`doc`] | Containers inside JSON values; the text of records |
 //! | [`formats`] | Tests a text for a format, such as email |
 //! | [`profile`] | Samples a container and describes its fields |
+//! | [`cond`] | The filter language |
 
 #![warn(missing_docs)]
 
 pub mod cancel;
+pub mod cond;
 pub mod container;
 pub mod doc;
 pub mod error;

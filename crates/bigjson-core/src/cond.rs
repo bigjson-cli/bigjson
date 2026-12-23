@@ -1,0 +1,306 @@
+//! Conditions, the filter language: compiling a condition, testing records with
+//! it, and analysing its text for the editor.
+//!
+//! The Conditions reference
+//! (`docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md`) defines
+//! the language. Its section 14 wins over the others.
+
+use crate::error::ErrorCode;
+use crate::kind::ContainerKind;
+use crate::path::FieldPath;
+use crate::profile::Profile;
+use crate::truth::Truth;
+
+/// A part of the text of a condition, in UTF-16 units from its start, as
+/// JavaScript counts. The column that the user sees is `start + 1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextSpan {
+    /// The first unit.
+    pub start: usize,
+    /// The one after the last. Equal to `start` when there is nothing to mark,
+    /// at the end of the text.
+    pub end: usize,
+}
+
+/// Why a condition does not compile: the first error by the rules of the
+/// Conditions reference, section 12. The text of the error is its message,
+/// worded as there.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ConditionError {
+    /// The text is not a condition.
+    #[error("{message}")]
+    Syntax {
+        /// The sentence for the user.
+        message: String,
+        /// What to underline.
+        span: TextSpan,
+    },
+    /// A regular expression in it is refused: every message of the Conditions
+    /// reference, section 14.5. `Missing closing "/"` is a `Syntax` error.
+    #[error("{message}")]
+    Pattern {
+        /// The sentence for the user.
+        message: String,
+        /// The whole literal, with its flags.
+        span: TextSpan,
+    },
+}
+
+impl ConditionError {
+    /// The code for the protocol: `filter` or `regex`.
+    #[must_use]
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            Self::Syntax { .. } => ErrorCode::Filter,
+            Self::Pattern { .. } => ErrorCode::Regex,
+        }
+    }
+
+    /// What to underline.
+    #[must_use]
+    pub fn span(&self) -> TextSpan {
+        match self {
+            Self::Syntax { span, .. } | Self::Pattern { span, .. } => *span,
+        }
+    }
+}
+
+/// A compiled condition. Several threads can test records with it at once.
+pub struct Condition {
+    _private: (),
+}
+
+/// A field of the record itself, not of its content (Conditions reference,
+/// section 8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MetaField {
+    /// `$line`.
+    Line,
+    /// `$bytes`.
+    Bytes,
+    /// `$valid`.
+    Valid,
+    /// `$raw`, and also every text search outside `any`, `all` and `count`.
+    Raw,
+    /// `$key`.
+    Key,
+}
+
+/// What a condition looks at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reads {
+    /// The fields, each once, in the order in which the text names them first.
+    /// Inside `any`, `all` and `count` the path of the array and
+    /// [`FieldStep::Each`](crate::path::FieldStep::Each) are put in front:
+    /// `any(items, price > 1)` reads `items` and `items[].price`. `.` is the
+    /// path without steps, or `items[]` inside such a call.
+    ///
+    /// When this is empty, no result depends on the fields of a record.
+    pub fields: Vec<FieldPath>,
+    /// The meta fields, each once, in the order of [`MetaField`].
+    pub meta: Vec<MetaField>,
+}
+
+/// A text that the view marks in the records it shows (Conditions reference,
+/// section 9, "Highlighting").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Highlight {
+    /// A plain text.
+    Text {
+        /// The text, with its escapes decoded.
+        text: String,
+        /// Whether case is ignored: true for `icontains`.
+        ignore_case: bool,
+    },
+    /// A regular expression.
+    Pattern {
+        /// What stands between the slashes, as it was typed.
+        pattern: String,
+        /// The flags, as they were typed.
+        flags: String,
+    },
+}
+
+/// A record to test.
+#[derive(Clone, Copy, Debug)]
+pub struct Subject<'a> {
+    /// What the record says.
+    pub content: Content<'a>,
+    /// `$line`: its number, from 1. `None` when it has none, as an inserted
+    /// record; `$line` is then missing. A caller that knows only an estimate
+    /// must not test a condition that reads [`MetaField::Line`].
+    pub number: Option<u64>,
+    /// `$key`: the name of the member as text, in an object container. `None`
+    /// in a list; `$key` is then missing.
+    pub key: Option<&'a str>,
+}
+
+/// The content of a record to test.
+#[derive(Clone, Copy, Debug)]
+pub enum Content<'a> {
+    /// The text of the record as it looks now: without its line end, and for a
+    /// member only its value. It need not be valid JSON or UTF-8. `$bytes` is
+    /// its length.
+    Text(&'a [u8]),
+    /// The record is above
+    /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES) and
+    /// was not read. Every test is unknown except those on `$line`, `$bytes` and
+    /// `$key` alone.
+    TooLarge {
+        /// `$bytes`: the size of its text.
+        bytes: u64,
+    },
+}
+
+/// Compiles a condition.
+///
+/// # Errors
+///
+/// The first error in the text. A text that is empty or only white space is an
+/// error too: the caller treats it as "no filter" and does not call this.
+pub fn compile(text: &str) -> Result<Condition, ConditionError> {
+    let _ = text;
+    todo!("package 2a")
+}
+
+impl Condition {
+    /// Tests one record. It never fails: a test that cannot be answered is
+    /// [`Truth::Unknown`], by the rules of the Conditions reference, section 11.
+    ///
+    /// The text is checked to be one valid JSON value, and the fields are picked
+    /// out, in the same pass. A text that is not valid makes every test that
+    /// reads a field unknown, and `$valid` false. The check is left out when the
+    /// condition reads neither a field nor `$valid`.
+    #[must_use]
+    pub fn test(&self, subject: &Subject<'_>) -> Truth {
+        let _ = subject;
+        todo!("package 2a")
+    }
+
+    /// What the condition looks at.
+    #[must_use]
+    pub fn reads(&self) -> &Reads {
+        todo!("package 2a")
+    }
+
+    /// The texts to mark in the view, in the order of the condition.
+    #[must_use]
+    pub fn highlights(&self) -> &[Highlight] {
+        todo!("package 2a")
+    }
+}
+
+/// What the editor needs to know about a text that is being typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Analysis {
+    /// The tokens in the order of the text. They do not overlap. White space
+    /// between them belongs to none.
+    pub tokens: Vec<Token>,
+    /// What [`compile`] would answer. `None` when the text compiles, and when it
+    /// is empty or only white space.
+    pub error: Option<ConditionError>,
+    /// What can be put in at the cursor, best first.
+    pub completions: Vec<Completion>,
+}
+
+/// A piece of the text with one colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Token {
+    /// Where it is.
+    pub span: TextSpan,
+    /// What it is.
+    pub kind: TokenKind,
+}
+
+/// Kinds of tokens, as the preview tells them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TokenKind {
+    /// A word that is a field name.
+    Field,
+    /// A `.` of a path.
+    Dot,
+    /// A name with `$`.
+    Meta,
+    /// The name of a function.
+    Function,
+    /// `and`, `or`, `not`, `in`, `is`, `contains` and the like, also written
+    /// `&&`, `||` and `!`.
+    Keyword,
+    /// A word after `is` or `is not`, whether it is a known kind or not.
+    Kind,
+    /// `true` or `false`.
+    Boolean,
+    /// `null`.
+    Null,
+    /// A text in quotes, also as a part of a path.
+    String,
+    /// A number.
+    Number,
+    /// A date literal.
+    Date,
+    /// A regular expression with its flags.
+    Regex,
+    /// A comparison (`==`, `=`, `!=`, `>`, `>=`, `<`, `<=`) or an operator of
+    /// arithmetic (`+`, `-`, `*`, `/`, `%`).
+    Operator,
+    /// `(`, `)`, `[`, `]`, `,`, and the `*` of `[*]`.
+    Punctuation,
+    /// A piece that cannot be read. Its span is that of the error.
+    Error,
+}
+
+/// One offer of the completion (Conditions reference, section 13).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Completion {
+    /// What the list shows.
+    pub label: String,
+    /// What kind of thing it is.
+    pub kind: CompletionKind,
+    /// The note at the right. It may be empty.
+    pub detail: String,
+    /// The text to put in.
+    pub insert: String,
+    /// The part of the text that `insert` replaces. Empty at the cursor when
+    /// nothing is replaced.
+    pub replace: TextSpan,
+}
+
+/// Kinds of completions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CompletionKind {
+    /// `field`.
+    Field,
+    /// `function`.
+    Function,
+    /// `record`: a meta field.
+    Record,
+    /// `operator`, also `and` and `or`.
+    Operator,
+    /// `value`.
+    Value,
+    /// `type`: a word after `is`.
+    Type,
+}
+
+/// Analyses a text for the editor. It never fails.
+///
+/// `cursor` is in UTF-16 units. Past the end it counts as the end, and between
+/// the two halves of a character as the place before that character. Only the
+/// text before it decides the completions; tokens and the error are those of the
+/// whole text.
+///
+/// `container` decides whether `$key` is offered. Without a `profile`, no fields
+/// and no values from the file are offered; everything else is.
+///
+/// Shares in `detail` are written with `≈`, except 100%, and except all shares of
+/// a profile that is [`whole`](Profile::whole).
+#[must_use]
+pub fn analyze(
+    text: &str,
+    cursor: usize,
+    container: ContainerKind,
+    profile: Option<&Profile>,
+) -> Analysis {
+    let _ = (text, cursor, container, profile);
+    todo!("package 2a")
+}

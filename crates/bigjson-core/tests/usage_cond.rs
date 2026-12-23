@@ -1,0 +1,231 @@
+//! How a caller uses `cond`: compile a condition, test records with it, and
+//! analyse a text while it is typed.
+
+use bigjson_core::cond::{
+    Completion, CompletionKind, Condition, Content, Highlight, MetaField, Reads, Subject, TextSpan,
+    TokenKind, analyze, compile,
+};
+use bigjson_core::error::ErrorCode;
+use bigjson_core::kind::ContainerKind;
+use bigjson_core::path::{FieldPath, FieldStep};
+use bigjson_core::profile::{Field, Profile, Scalar, SeenType, SeenValue};
+use bigjson_core::truth::Truth;
+
+fn condition(text: &str) -> Condition {
+    compile(text).unwrap_or_else(|error| panic!("{text}: {error}"))
+}
+
+fn line(text: &str) -> Subject<'_> {
+    Subject {
+        content: Content::Text(text.as_bytes()),
+        number: Some(1),
+        key: None,
+    }
+}
+
+fn key(name: &str) -> FieldStep {
+    FieldStep::Key(name.to_owned())
+}
+
+fn span(start: usize, end: usize) -> TextSpan {
+    TextSpan { start, end }
+}
+
+#[test]
+#[ignore = "package 2a"]
+fn test_records() {
+    let errors = condition(r#"level == "error" or $valid == false"#);
+    assert_eq!(errors.test(&line(r#"{"level":"error"}"#)), Truth::True);
+    assert_eq!(errors.test(&line(r#"{"level":"info"}"#)), Truth::False);
+    assert_eq!(
+        errors.test(&line(r#"{"level":"#)),
+        Truth::True,
+        "a broken record"
+    );
+
+    let other = condition(r#"level != "error""#);
+    assert_eq!(
+        other.test(&line("{}")),
+        Truth::True,
+        "a missing field differs"
+    );
+    assert_eq!(
+        other.test(&line("oops")),
+        Truth::Unknown,
+        "a broken record has no fields"
+    );
+}
+
+#[test]
+#[ignore = "package 2a"]
+fn test_a_record_that_is_too_large() {
+    let subject = Subject {
+        content: Content::TooLarge { bytes: 70_000_000 },
+        number: Some(7),
+        key: None,
+    };
+    assert_eq!(
+        condition("$bytes > 1000 and $line == 7").test(&subject),
+        Truth::True
+    );
+    assert_eq!(condition("$valid == true").test(&subject), Truth::Unknown);
+    assert_eq!(
+        condition("level == 1 and $line == 8").test(&subject),
+        Truth::False
+    );
+}
+
+#[test]
+#[ignore = "package 2a"]
+fn test_a_member_and_an_inserted_record() {
+    let member = Subject {
+        key: Some("user_7"),
+        ..line("{\"age\":3}")
+    };
+    assert_eq!(
+        condition(r#"$key startswith "user_" and age == 3"#).test(&member),
+        Truth::True
+    );
+    assert_eq!(
+        condition(r#"$key != "a""#).test(&line("{}")),
+        Truth::True,
+        "missing in a list"
+    );
+    let inserted = Subject {
+        number: None,
+        ..line("{}")
+    };
+    assert_eq!(condition("$line > 0").test(&inserted), Truth::False);
+    assert_eq!(condition("$line != 5").test(&inserted), Truth::True);
+}
+
+#[test]
+#[ignore = "package 2a"]
+fn say_what_a_condition_reads() {
+    let filter = condition(
+        r#"any(items, price > 1) and "late" and user.name icontains "ada" and $line > 5"#,
+    );
+    assert_eq!(
+        filter.reads(),
+        &Reads {
+            fields: vec![
+                FieldPath(vec![key("items")]),
+                FieldPath(vec![key("items"), FieldStep::Each, key("price")]),
+                FieldPath(vec![key("user"), key("name")]),
+            ],
+            meta: vec![MetaField::Line, MetaField::Raw],
+        }
+    );
+    let text = |text: &str, ignore_case| Highlight::Text {
+        text: text.to_owned(),
+        ignore_case,
+    };
+    assert_eq!(
+        filter.highlights(),
+        [text("late", false), text("ada", true)]
+    );
+}
+
+#[test]
+#[ignore = "package 2a"]
+fn say_what_is_wrong() {
+    // The first character takes two UTF-16 units, so `b` is unit 10.
+    let error = compile(r#""😀" == a b"#)
+        .err()
+        .expect("it does not compile");
+    assert_eq!(error.code(), ErrorCode::Filter);
+    assert_eq!(error.span(), span(10, 11));
+    assert_eq!(error.to_string(), r#"Expected "and" or "or" before "b""#);
+
+    let error = compile("a matches /(?=x)/")
+        .err()
+        .expect("it does not compile");
+    assert_eq!(error.code(), ErrorCode::Regex);
+    assert_eq!(error.span(), span(10, 17));
+    assert_eq!(
+        error.to_string(),
+        "Look-around such as (?=…) is not supported"
+    );
+}
+
+#[test]
+#[ignore = "package 2a"]
+fn analyse_a_text_while_it_is_typed() {
+    let level = Field {
+        path: FieldPath(vec![key("level")]),
+        presence: 0.991,
+        types: vec![(SeenType::String, 1.0)],
+        values: vec![
+            SeenValue {
+                value: Scalar::String("info".to_owned()),
+                share: 0.75,
+            },
+            SeenValue {
+                value: Scalar::String("error".to_owned()),
+                share: 0.031,
+            },
+        ],
+        numbers: None,
+        format: None,
+    };
+    let profile = Profile {
+        sampled: 1000,
+        fields: vec![level],
+        ..Profile::default()
+    };
+    let ask = |text: &str| {
+        analyze(
+            text,
+            text.encode_utf16().count(),
+            ContainerKind::List,
+            Some(&profile),
+        )
+    };
+
+    let start = ask("lev");
+    assert_eq!(start.error, None);
+    assert_eq!(
+        start.completions,
+        [Completion {
+            label: "level".to_owned(),
+            kind: CompletionKind::Field,
+            detail: "str · ≈99.1%".to_owned(),
+            insert: "level ".to_owned(),
+            replace: span(0, 3),
+        }]
+    );
+
+    let value = ask("level == ");
+    let kinds: Vec<_> = value
+        .tokens
+        .iter()
+        .map(|token| (token.kind, token.span))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (TokenKind::Field, span(0, 5)),
+            (TokenKind::Operator, span(6, 8))
+        ]
+    );
+    let error = value.error.expect("a value is needed");
+    assert_eq!(
+        (error.span(), error.to_string()),
+        (span(8, 8), "Expected a value after \"==\"".to_owned())
+    );
+    let offers: Vec<_> = value
+        .completions
+        .iter()
+        .map(|offer| (offer.insert.as_str(), offer.detail.as_str(), offer.replace))
+        .collect();
+    assert_eq!(
+        offers,
+        [
+            ("\"info\"", "≈75%", span(9, 9)),
+            ("\"error\"", "≈3.1%", span(9, 9))
+        ]
+    );
+
+    let blank = ask("  ");
+    assert_eq!((blank.tokens, blank.error), (vec![], None));
+}
