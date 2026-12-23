@@ -1,0 +1,599 @@
+// @vitest-environment happy-dom
+// Files, places and actions of the page, on the demo server.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startApp } from '../src/app.ts';
+import type { Client } from '../src/client.ts';
+import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
+import type { LineKind, LineRef, Place } from '../src/files.ts';
+import { keyOf } from '../src/folds.ts';
+import type { OpenFile, Prefs, ProfileGetAnswer, RecordId, ValuePath } from '../src/protocol/index.ts';
+import { type GoTarget, Session } from '../src/session.ts';
+import { failure, TestBackend, testClient, until } from './backend.ts';
+import { settle } from './connect.ts';
+
+const [events, orders, users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
+const PART_GONE = 'This part of the file is gone.';
+
+const clients: Client[] = [];
+beforeEach(() => {
+  delete document.documentElement.dataset.theme;
+  document.body.replaceChildren();
+});
+afterEach(() => {
+  for (const client of clients.splice(0)) client.close();
+  vi.unstubAllGlobals();
+});
+
+/** A page whose data view only notes what it is told, and looks for the first record. */
+async function start(options: DemoOptions = {}, prepare: (backend: TestBackend) => void = () => {}) {
+  const backend = new TestBackend(new DemoServer(options));
+  prepare(backend);
+  const client = testClient(backend);
+  clients.push(client);
+  const session = new Session(client);
+  const shown: { place: Place; isOpen: boolean }[] = [];
+  const goTo = vi.fn((target: GoTarget) => {
+    if (typeof target === 'object') session.place?.windows?.seek(target, 1, () => {});
+  });
+  session.attach({
+    show: (place) => shown.push({ place, isOpen: place.windows !== null }),
+    update: (change) => change(),
+    goTo,
+    focus: () => {},
+    top: null,
+    waiting: false,
+    nothing: null,
+    lineAt: () => null,
+    elementOf: () => null,
+  });
+  const notices: (string | null)[] = [];
+  session.on('notice', () => notices.push(session.notice));
+  await session.start();
+  if (session.place) await isOpen(session);
+  return { backend, client, session, shown, goTo, notices };
+}
+
+const isOpen = (session: Session) => until(() => Boolean(session.place?.windows), 'the view');
+const names = (session: Session) => session.files.map(({ info }) => info.name);
+const labels = (session: Session) => session.place?.crumbs.map(({ label }) => label);
+const line = (id: RecordId, path: ValuePath = [], kind: LineKind = 'compact'): LineRef => ({
+  id,
+  key: keyOf(path),
+  path,
+  kind,
+});
+
+/** The record at a fraction of the place on screen. It is in the cache afterwards. */
+async function recordAt(session: Session, fraction: number): Promise<RecordId> {
+  let id: RecordId | undefined;
+  session.place?.windows?.seek({ fraction }, 1, (record) => {
+    id = record?.id;
+  });
+  await until(() => id !== undefined, 'a record');
+  return id ?? '';
+}
+
+/** Zooms into the long list of `orders.json`, and gives its path. */
+async function zoomIntoOrders(session: Session): Promise<string[]> {
+  const id = await recordAt(session, 1);
+  session.zoomIn(line(id));
+  await isOpen(session);
+  return [id];
+}
+
+it('the open files are there at the start', async () => {
+  const { session, backend } = await start({ samples: [events, orders] });
+  expect(names(session)).toEqual(['events-2026-12.jsonl', 'orders.json']);
+  expect(session.active).toBe(session.files[0]);
+  expect(session.active).toMatchObject({ indexed: 1, found: 1_000_000, disk: null });
+  expect(session.place?.windows?.view.records).toBe(1_000_000);
+  expect(backend.count('view.open')).toBe(1);
+});
+
+it('one action tells once', async () => {
+  const { session } = await start();
+  const told = vi.fn();
+  const stop = session.on('files place', told);
+  session.activate(session.files[1] as never);
+  expect(told).toHaveBeenCalledOnce();
+  await isOpen(session);
+  expect(told).toHaveBeenCalledTimes(2);
+  stop();
+  session.activate(session.files[0] as never);
+  expect(told).toHaveBeenCalledTimes(2);
+});
+
+it('each container keeps its place', async () => {
+  const { session, shown } = await start({ samples: [orders] });
+  const root = session.place as Place;
+  root.anchor = { id: '2', line: 0, px: 5 };
+  root.current = line('2');
+  root.folds.setOpen('2', [], true);
+
+  await zoomIntoOrders(session);
+  const inside = session.place as Place;
+  expect(inside).not.toBe(root);
+  expect(inside.anchor).toBeNull();
+  const id = await recordAt(session, 0.5);
+  inside.anchor = { id, line: 3, px: -4 };
+  inside.current = line(id, ['id'], 'value');
+  inside.folds.openFully(id);
+
+  session.up();
+  expect(session.place).toBe(root);
+  expect(shown.at(-1)).toEqual({ place: root, isOpen: true }); // no second opening
+  expect(session.place).toMatchObject({ anchor: { id: '2', line: 0, px: 5 }, current: line('2') });
+  expect(root.folds.isOpen('2', [])).toBe(true);
+
+  session.zoomTo(inside.path);
+  expect(session.place).toBe(inside);
+  expect(inside).toMatchObject({ anchor: { id, line: 3, px: -4 }, current: line(id, ['id'], 'value') });
+  expect(inside.folds.isOpen(id, ['a', 'b', 'c', 'd'])).toBe(true);
+});
+
+it('a place whose view was closed keeps its state', async () => {
+  const { session, backend } = await start({ samples: [orders] });
+  const root = session.place as Place;
+  root.anchor = { id: '2', line: 0, px: 5 };
+  const path = await zoomIntoOrders(session);
+  for (const index of [1, 2, 3]) {
+    session.zoomTo([...path, index]);
+    await isOpen(session);
+  }
+  expect(backend.count('view.close')).toBe(1);
+  expect(root.windows).toBeNull();
+  session.zoomTo([]);
+  await isOpen(session);
+  expect(session.place).toBe(root);
+  expect(root.anchor).toEqual({ id: '2', line: 0, px: 5 });
+});
+
+it('zoom goes through every level', async () => {
+  const { session, notices } = await start({ samples: [orders] });
+  await zoomIntoOrders(session);
+  expect(labels(session)).toEqual(['orders.json', 'orders']);
+  const id = await recordAt(session, 0);
+  session.zoomIn(line(id, ['lines'], 'folded'));
+  await isOpen(session);
+  expect(labels(session)).toEqual(['orders.json', 'orders', 'record 1', 'lines']);
+  expect(session.place?.path.slice(1)).toEqual([0, 'lines']);
+  for (const expected of [
+    ['orders.json', 'orders', 'record 1'],
+    ['orders.json', 'orders'],
+    ['orders.json'],
+  ]) {
+    session.up();
+    await isOpen(session);
+    expect(labels(session)).toEqual(expected);
+  }
+  session.up();
+  expect(labels(session)).toEqual(['orders.json']);
+  expect(notices).toEqual([]);
+
+  const first = await recordAt(session, 0);
+  session.zoomIn(line(first));
+  expect(session.notice).toBe('Only an array or an object can be opened on its own.');
+  expect(session.place?.path).toEqual([]);
+});
+
+describe('a container that is gone', () => {
+  it('when it is opened', async () => {
+    const { session, notices } = await start({ samples: [orders] });
+    const path = await zoomIntoOrders(session);
+    session.zoomTo([...path, 0, 'nothing', 5]);
+    await until(() => notices.length > 0);
+    expect(session.place?.path).toEqual([...path, 0]);
+    expect(session.place?.windows).not.toBeNull();
+    expect(notices).toEqual([PART_GONE]);
+  });
+
+  it('when a window is asked for', async () => {
+    const { session, backend, notices } = await start({ samples: [orders] });
+    await zoomIntoOrders(session);
+    backend.reply = ({ op }) => (op === 'view.window' ? failure('container_gone') : undefined);
+    session.place?.windows?.seek({ fraction: 0.5 }, 1, () => {});
+    await until(() => notices.length > 0);
+    expect(session.place?.path).toEqual([]);
+    expect(notices).toEqual([PART_GONE]);
+  });
+});
+
+describe('opening and closing files', () => {
+  const pathOf = ({ dir, name }: SampleFile) => dir + name;
+
+  it('opening an open file shows it', async () => {
+    const { session } = await start();
+    const [, second] = session.files;
+    expect(await session.openFiles([pathOf(orders)])).toEqual([]);
+    expect(session.active).toBe(second);
+    expect(session.files).toHaveLength(4);
+  });
+
+  it('one bad path of three', async () => {
+    const { session } = await start();
+    for (const file of [...session.files]) await session.close(file);
+    expect([session.files.length, session.active, session.place]).toEqual([0, null, null]);
+    const errors = await session.openFiles([pathOf(events), '/nowhere.json', pathOf(users)]);
+    expect(errors).toEqual([
+      { path: '/nowhere.json', error: expect.objectContaining({ code: 'not_found' }) },
+    ]);
+    expect(names(session)).toEqual(['events-2026-12.jsonl', 'users.jsonl']);
+    expect(session.active?.info.name).toBe('users.jsonl');
+    await settle();
+    expect(session.files).toHaveLength(2);
+  });
+
+  it('closing shows the next file', async () => {
+    const { session } = await start({ samples: [events, orders, users] });
+    const [first, second, third] = session.files as [never, never, never];
+    session.activate(second);
+    await session.close(second);
+    expect(session.active).toBe(third);
+    await session.close(third);
+    expect(session.active).toBe(first);
+    await settle();
+    expect(names(session)).toEqual(['events-2026-12.jsonl']);
+  });
+
+  it('a file that another tab opened is there too', async () => {
+    const { session, backend } = await start({ samples: [events, orders] });
+    const other = testClient(new TestBackend(backend.server));
+    clients.push(other);
+    await other.request('file.close', { file: 1 });
+    await until(() => session.files.length === 1);
+    expect(session.active?.info.name).toBe('orders.json');
+  });
+});
+
+describe('a reload keeps the fraction', () => {
+  it('by another tab', async () => {
+    const { session, backend, notices } = await start();
+    const place = session.place as Place;
+    place.anchor = { id: '100', line: 0, px: 0 };
+    place.fraction = 0.25;
+    const old = place.windows;
+    const changed = { ev: 'file.changed', file: 1, what: 'changed', canSaveAs: true };
+    backend.push(changed);
+    expect(session.active?.disk).toMatchObject({ what: 'changed' });
+    backend.reply = ({ op }) => (op === 'view.hint' ? failure('not_open') : undefined);
+    backend.push({ ev: 'files.updated', files: backend.server.files });
+    await until(() => place.windows !== null && place.windows !== old);
+    expect(session.place).toBe(place);
+    expect([place.fraction, session.active?.disk]).toEqual([0.25, null]);
+    // The new view knows the fraction: an id that is unknown now leads there.
+    backend.reply = (message) =>
+      message.op === 'view.window' && 'id' in message.from ? failure('bad_id') : undefined;
+    backend.sent.length = 0;
+    place.windows?.seek({ id: '100' }, 1, () => {});
+    await until(() => backend.count('view.window') === 2);
+    expect(backend.requests('view.window')[1]?.from).toEqual({ fraction: 0.25 });
+    expect(notices).toEqual([]);
+  });
+
+  it('by this tab, also as the other kind', async () => {
+    const { session, backend } = await start({ samples: [orders] });
+    await zoomIntoOrders(session);
+    const place = session.place as Place;
+    const file = session.active as NonNullable<typeof session.active>;
+    const reloaded = (info: Partial<OpenFile>) => {
+      backend.reply = ({ op }) => (op === 'file.reload' ? { file: { ...file.info, ...info } } : undefined);
+    };
+    reloaded({ size: 5 });
+    await session.reload(file);
+    expect(session.place).toBe(place);
+    await isOpen(session);
+    reloaded({ kind: 'jsonl' });
+    await session.reload(file, 'jsonl');
+    expect(backend.requests('file.reload')[1]).toMatchObject({ as: 'jsonl' });
+    expect(session.place).not.toBe(place);
+    expect([session.active, session.place?.path]).toEqual([file, []]);
+    backend.reply = ({ op }) => (op === 'file.reload' ? failure('not_found', 'No file.') : undefined);
+    await session.reload(file);
+    expect(session.notice).toBe('No file.');
+  });
+});
+
+it('a view that is opened too late is closed again', async () => {
+  const { session, backend } = await start({ samples: [events, orders] });
+  backend.sent.length = 0;
+  backend.reply = ({ op }) => {
+    if (op === 'view.open') return 'hold';
+    return op === 'file.reload' ? { file: session.files[1]?.info } : undefined;
+  };
+  session.activate(session.files[1] as never);
+  await session.reload(session.files[1] as never);
+  expect(backend.count('view.open')).toBe(2);
+  backend.release();
+  await isOpen(session);
+  await settle();
+  // The first file has view 1. Of the two new ones, only the later is used.
+  expect(backend.requests('view.close').map(({ view }) => view)).toEqual([2]);
+  expect(session.place?.windows?.view.id).toBe(3);
+});
+
+it('an error event becomes a notice', async () => {
+  const { backend, notices } = await start();
+  backend.push(failure('internal', 'The settings cannot be read.'));
+  expect(notices).toEqual(['The settings cannot be read.']);
+});
+
+it('a fault of the page is logged, and not told to the user', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { session, backend, notices } = await start();
+  const file = session.files[0] as never;
+  const id = await recordAt(session, 0);
+  const refuse = (code: 'bad_request' | 'internal') => {
+    backend.reply = ({ op }) =>
+      ['file.close', 'file.reload', 'record.get'].includes(op) ? failure(code, `It is ${code}.`) : undefined;
+  };
+  const act = async () => {
+    await session.close(file);
+    await session.reload(file);
+    await session.copyValue(id, [], 'json');
+  };
+  refuse('bad_request');
+  await act();
+  backend.push(failure('bad_request'));
+  expect(notices).toEqual([]);
+  expect(log).toHaveBeenCalledTimes(4);
+  log.mockRestore();
+  refuse('internal');
+  await act();
+  expect(notices).toEqual(Array(3).fill('It is internal.'));
+  expect(session.files).toHaveLength(4);
+});
+
+it('a failed window becomes a notice', async () => {
+  const { session, backend, notices } = await start();
+  const id = await recordAt(session, 0.5);
+  const windows = session.place?.windows;
+  for (const code of ['read_failed', 'internal', 'bad_request'] as const) {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    backend.reply = ({ op }) => (op === 'view.window' ? failure(code, `It is ${code}.`) : undefined);
+    windows?.seek({ fraction: 0.1 }, 1, () => {});
+    await until(() => !windows?.seeking);
+    log.mockRestore();
+  }
+  backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+  windows?.seek({ fraction: 0.1 }, 1, () => {});
+  backend.lose();
+  expect(notices).toEqual(['It is read_failed.', 'It is internal.']);
+  expect(session.place?.windows?.record(id)).not.toBeNull();
+});
+
+it('a better profile is fetched again', async () => {
+  const profile: ProfileGetAnswer = { fields: [], suggestions: [], sampled: 5, whole: false };
+  const { session, backend } = await start({}, (made) => {
+    made.reply = ({ op }) => (op === 'profile.get' ? profile : undefined);
+  });
+  await until(() => session.place?.profile !== null);
+  expect(session.place?.profile).toMatchObject({ sampled: 5 });
+  const count = backend.count('profile.get');
+  backend.push({ ev: 'profile.ready', file: 1, container: [] });
+  expect(backend.count('profile.get')).toBe(count + 1);
+  backend.push({ ev: 'profile.ready', file: 2, container: [] });
+  backend.push({ ev: 'profile.ready', file: 1, container: ['5'] });
+  expect(backend.count('profile.get')).toBe(count + 1);
+});
+
+it('the focus is told to the server', async () => {
+  const { session, backend } = await start();
+  const focus = () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  };
+  const view = session.place?.windows?.view.id;
+  focus();
+  expect(backend.requests('view.hint')).toMatchObject([{ view, focus: true }]);
+
+  const none = await start({ samples: [] });
+  focus();
+  expect(none.backend.count('view.hint')).toBe(0);
+});
+
+it('a lost connection keeps the places', async () => {
+  const { session, client, backend } = await start({ samples: [orders] });
+  await zoomIntoOrders(session);
+  const place = session.place as Place;
+  const old = place.windows;
+  place.anchor = { id: '77', line: 1, px: 2 };
+  place.folds.setOpen('77', [], true);
+  const connection = vi.fn();
+  session.on('connection', connection);
+  backend.sent.length = 0;
+  backend.lose();
+  expect(client.state).toBe('reconnecting');
+  await until(() => client.state === 'open');
+  await isOpen(session);
+  expect(connection).toHaveBeenCalledTimes(2);
+  expect(place.windows).not.toBe(old);
+  expect(backend.requests('view.open')).toMatchObject([{ container: place.path }]);
+  expect(session.place).toBe(place);
+  expect(place.anchor).toEqual({ id: '77', line: 1, px: 2 });
+  expect(place.folds.isOpen('77', [])).toBe(true);
+  session.up();
+  await isOpen(session);
+  expect(backend.count('view.open')).toBe(2);
+  expect(session.notice).toBeNull();
+});
+
+describe('settings are stored', () => {
+  it('and told to the server', async () => {
+    const { session, backend, notices } = await start(); // it has no handler for them
+    const look = vi.fn();
+    session.on('look', look);
+    session.toggleLook('wrap');
+    session.setTheme('light');
+    session.foldAll(true, Number.POSITIVE_INFINITY);
+    session.foldAll(false);
+    expect(backend.requests('prefs.set')).toMatchObject([
+      { key: 'wrap', value: true },
+      { key: 'theme', value: 'light' },
+      { key: 'depth', value: null },
+    ]);
+    expect(look).toHaveBeenCalledTimes(4);
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(session.place?.folds).toMatchObject({ expanded: false, depth: Number.POSITIVE_INFINITY });
+    await settle();
+    expect(notices).toEqual([]);
+  });
+
+  it('and read at the start', async () => {
+    const prefs: Prefs = {
+      theme: 'light',
+      wrap: true,
+      colours: false,
+      depth: null,
+      stripFolded: false,
+      history: [],
+    };
+    const { session } = await start({}, (backend) => {
+      backend.reply = ({ op }) => (op === 'prefs.get' ? prefs : undefined);
+    });
+    expect([session.look, session.theme]).toEqual([{ wrap: true, colours: false }, 'light']);
+    expect(session.place?.folds.depth).toBe(Number.POSITIVE_INFINITY);
+  });
+});
+
+it('a jump that waits for the index can be stopped', async () => {
+  const { session, backend } = await start({ indexing: { steps: 2, every: 150 } });
+  session.goTo({ number: 900_000 });
+  expect(session.going).toEqual({ number: 900_000 });
+  await settle();
+  session.stopGoing();
+  expect(session.going).toBeNull();
+  expect(backend.sent.at(-1)?.op).toBe('cancel');
+  session.goTo({ fraction: 0.5 });
+  expect(session.going).toBeNull();
+
+  session.goTo({ number: 900_000 });
+  await until(() => session.active?.indexed === 1);
+  await until(() => session.going === null);
+  expect(session.place?.windows?.view.records).toBe(1_000_000);
+});
+
+describe('copying', () => {
+  /** What the clipboard holds, and how it was written. */
+  function clipboard(options: { takesPromise?: boolean; refuses?: boolean } = {}) {
+    const { takesPromise = true, refuses = false } = options;
+    const state = { text: null as string | null, calls: [] as string[] };
+    vi.stubGlobal(
+      'ClipboardItem',
+      class {
+        readonly data: Record<string, Promise<Blob>>;
+        constructor(data: Record<string, Promise<Blob>>) {
+          if (!takesPromise) throw new TypeError('not a Blob');
+          this.data = data;
+        }
+      },
+    );
+    const refuse = () => {
+      if (refuses) throw new DOMException('no', 'NotAllowedError');
+    };
+    vi.stubGlobal('navigator', {
+      clipboard: {
+        write: async ([item]: { data: Record<string, Promise<Blob>> }[]) => {
+          state.calls.push('write');
+          refuse();
+          state.text = (await (await item?.data['text/plain'])?.text()) ?? null;
+        },
+        writeText: async (text: string) => {
+          state.calls.push('writeText');
+          refuse();
+          state.text = text;
+        },
+      },
+    });
+    return state;
+  }
+
+  const RECORDS = ['{"s": "a\\"b",  "o": {"x":  1.50}, "n": 1}', '{"s": "cut'];
+  const sample: SampleFile = {
+    dir: '/',
+    name: 'copy.jsonl',
+    kind: 'jsonl',
+    sizeLabel: '',
+    content: {
+      count: 2,
+      recordBytes: (RECORDS.join('').length + 3) / 2,
+      make: (index) =>
+        index === 0
+          ? { text: RECORDS[0] ?? '', valid: true }
+          : { text: RECORDS[1] ?? '', valid: false, reason: 'the value is not complete' },
+    },
+  };
+  async function copying() {
+    const started = await start({ samples: [sample] });
+    const root = started.backend.server.file(1).root;
+    return { ...started, first: root.record(0).id, broken: root.record(1).id, inFile: root.record(0).text };
+  }
+
+  it('the copied text is that of the file', async () => {
+    const { session, backend, first, inFile } = await copying();
+    const state = clipboard();
+    await session.copyValue(first, [], 'json');
+    expect(state.text).toBe(inFile);
+    expect(session.notice).toBe('Copied');
+    await session.copyValue(first, ['s'], 'json');
+    expect(state.text).toBe('"a\\"b"');
+    expect(backend.requests('record.get')).toMatchObject([{ full: true }, { full: true, path: ['s'] }]);
+  });
+
+  it('a value is copied without its quotes', async () => {
+    const { session, first, broken } = await copying();
+    const state = clipboard();
+    await session.copyValue(first, ['s'], 'value');
+    expect(state.text).toBe('a"b');
+    await session.copyValue(first, ['o'], 'value');
+    expect(state.text).toBe('{"x":  1.50}');
+    await session.copyValue(broken, [], 'value');
+    expect(state.text).toBe(RECORDS[1]);
+  });
+
+  it('a fetched text is written inside the click', async () => {
+    const { session, backend, first } = await copying();
+    backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    const state = clipboard();
+    const copied = session.copyValue(first, ['s'], 'value');
+    expect(state).toEqual({ text: null, calls: ['write'] });
+    backend.release();
+    await copied;
+    expect(state.text).toBe('a"b');
+
+    backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    const older = clipboard({ takesPromise: false });
+    const again = session.copyValue(first, ['s'], 'value');
+    await settle();
+    expect(older.calls).toEqual([]);
+    backend.release();
+    await again;
+    expect(older).toEqual({ text: 'a"b', calls: ['writeText'] });
+    expect(session.notice).toBe('Copied');
+  });
+
+  it('copying can fail', async () => {
+    const { session, backend, first, notices } = await copying();
+    const refused = 'This has 17 MiB. At most 16 MiB can be copied.';
+    backend.reply = ({ op }) => (op === 'record.get' ? failure('too_large', refused) : undefined);
+    clipboard();
+    await session.copyValue(first, [], 'json');
+    backend.reply = () => undefined;
+    clipboard({ refuses: true });
+    await session.copyValue(first, [], 'json');
+    await session.copyText('x');
+    vi.stubGlobal('navigator', {}); // a page that is not on localhost has no clipboard
+    await session.copyText('x');
+    const byBrowser = 'The browser did not allow copying';
+    expect(notices).toEqual([refused, byBrowser, byBrowser, byBrowser]);
+  });
+});
+
+it('the page starts on the demo server', async () => {
+  const session = startApp(document.body, new TestBackend(new DemoServer()));
+  clients.push(session.client);
+  const viewport = document.getElementById('viewport');
+  await until(() => (viewport?.childElementCount ?? 0) > 10, 'the rows');
+  expect(viewport?.firstElementChild?.textContent).toMatch(/^\{"/);
+  expect(viewport?.querySelectorAll('#viewport > * > *')).toHaveLength(0); // texts only
+});
