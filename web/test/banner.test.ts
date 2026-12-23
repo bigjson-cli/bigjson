@@ -1,0 +1,118 @@
+// @vitest-environment happy-dom
+// The banners, and the message where there are no records.
+import { afterEach, expect, it, vi } from 'vitest';
+import { quoted, START_COMMAND } from '../src/banner.ts';
+import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import { $ } from '../src/dom.ts';
+import { until } from './backend.ts';
+import { button, closePages, openPage } from './panels-page.ts';
+
+const [events] = SAMPLE_FILES as [SampleFile];
+
+afterEach(closePages);
+
+const banner = (of: 'disk' | 'connection') =>
+  document.querySelector(`.banner.${of}:not([hidden])`) as HTMLElement | null;
+
+it('the banner of a changed file', async () => {
+  const { backend, session } = await openPage({ samples: [events] });
+  const reload = vi.spyOn(session, 'reload').mockResolvedValue();
+  const changed = (what: string, more: object = {}) =>
+    backend.push({ ev: 'file.changed', file: 1, what, canSaveAs: true, ...more });
+  expect(banner('disk')).toBeNull();
+  changed('changed');
+  expect(banner('disk')?.textContent).toBe('This file changed on disk.Reload');
+  button('Reload', banner('disk') as HTMLElement).click();
+  expect(reload).toHaveBeenCalledExactlyOnceWith(session.files[0]);
+  changed('gone');
+  expect(banner('disk')?.textContent).toBe('This file was deleted. bigjson still shows what it had open.');
+  changed('grown', { added: 5 });
+  expect(banner('disk')).toBeNull();
+  expect(session.notice).toBe('5 records were added.');
+  expect(document.querySelector('.toast')?.textContent).toBe('5 records were added.');
+  changed('grown', { added: 1 });
+  expect(session.notice).toBe('1 record was added.');
+  changed('grown');
+  expect(session.notice).toBe('Records were added.');
+});
+
+it('the server stopped', async () => {
+  const { backend, session } = await openPage({ samples: [events] });
+  expect(banner('connection')).toBeNull();
+  backend.reply = () => 'hold';
+  backend.lose();
+  expect(banner('connection')?.textContent).toBe('Connecting again…');
+  session.client.close();
+  const text = banner('connection')?.textContent;
+  expect(text).toBe(`bigjson stopped.Start it again: ${START_COMMAND} ${events.dir}${events.name}`);
+});
+
+it('the start command quotes what a shell would read', async () => {
+  const spaced: SampleFile = { ...events, dir: '/data/', name: 'a $(x).jsonl' };
+  const nasty: SampleFile = { ...events, dir: '/data/', name: "it's.jsonl" };
+  const { session } = await openPage({ samples: [events, spaced, nasty] });
+  session.activate(session.files[1] as never);
+  session.client.close();
+  expect(banner('connection')?.querySelector('code')?.textContent).toBe(
+    `${START_COMMAND} '/data/a $(x).jsonl' ${events.dir}${events.name}`,
+  );
+});
+
+// PowerShell reads these as quotes: U+2018 to U+201B as ', U+201C to U+201F as ".
+const QUOTES = ['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e', '\u201f'];
+
+it('a POSIX path that no shell can take out of its quotes is left out', () => {
+  expect(quoted('/var/log/a-b_c.json')).toBe('/var/log/a-b_c.json');
+  expect(quoted('/var/log/two words.json')).toBe("'/var/log/two words.json'");
+  // Bare, a shell would drop the backslash and name another file.
+  expect(quoted('/var/log/a\\b.json')).toBe("'/var/log/a\\b.json'");
+  for (const quote of ["'", ...QUOTES]) expect(quoted(`/tmp/a${quote}; id; .json`)).toBeNull();
+  for (const control of ['\n', '\r', '\t', '\u0007']) expect(quoted(`/tmp/a${control}b.json`)).toBeNull();
+});
+
+it('a Windows path goes between double quotes, or is left out', () => {
+  expect(quoted('C:\\data\\a.json')).toBe('C:\\data\\a.json');
+  expect(quoted('\\\\server\\share\\a.json')).toBe('\\\\server\\share\\a.json');
+  expect(quoted('C:\\my data\\a.json')).toBe('"C:\\my data\\a.json"');
+  expect(quoted("C:\\it's.json")).toBe('"C:\\it\'s.json"');
+  for (const bad of ['$', '`', '%', '!', '"', ...QUOTES, '\n']) {
+    expect(quoted(`C:\\d\\a${bad};calc;.json`)).toBeNull();
+    expect(quoted(`\\\\server\\share\\a${bad}b.json`)).toBeNull();
+  }
+});
+
+it('why there are no records', async () => {
+  let nothing: 'empty' | 'failed' | null = null;
+  const { session } = await openPage({ samples: [events] });
+  Object.defineProperty(session.view, 'nothing', { get: () => nothing });
+  const message = () => document.querySelector('.nothing:not([hidden])')?.textContent ?? null;
+  nothing = 'empty';
+  session.emit('frame');
+  expect(message()).toBe('This file has no records.');
+  nothing = null;
+  session.emit('frame');
+  expect(message()).toBeNull();
+  session.zoomTo(['nowhere'], 'x');
+  await until(() => Boolean(session.place?.failed || session.place?.path.length === 0));
+  nothing = 'failed';
+  const place = session.place;
+  if (place) place.failed = { code: 'read_failed', message: 'The file cannot be read.' } as never;
+  session.emit('frame');
+  expect(message()).toBe('The file cannot be read.');
+  if (place) place.failed = { code: 'bad_request', message: 'A fault.' } as never;
+  session.emit('frame');
+  expect(message()).toBeNull();
+  expect($('viewport').textContent).not.toContain('A fault.');
+});
+
+// Spec, section 6: a notice says how many records were added, whichever tab or
+// file is on screen.
+it('a file that is not on screen grew', async () => {
+  const [, , users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
+  const { backend, session } = await openPage({ samples: [events, users] });
+  backend.push({ ev: 'file.changed', file: 2, what: 'grown', added: 5, canSaveAs: true });
+  expect(session.notice).toBe('users.jsonl: 5 records were added.');
+  expect(banner('disk')).toBeNull();
+  backend.push({ ev: 'file.changed', file: 9, what: 'grown', added: 1, canSaveAs: true });
+  expect(session.notice).toBe('users.jsonl: 5 records were added.');
+});

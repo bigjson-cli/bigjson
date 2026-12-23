@@ -1,0 +1,299 @@
+// The sidebar: the open files, the fields of the container on screen, and the
+// card with the details of a field.
+import { $, h, icon } from './dom.ts';
+import type { FileTab } from './files.ts';
+import { formatBytes, formatCount, formatNumber, formatPercent, formatShare } from './format.ts';
+import { openMenu } from './layers.ts';
+import type { Field, Member, ValueType } from './protocol/index.ts';
+import type { Session } from './session.ts';
+
+const CARD_DELAY = 350; // ms of rest on a field before its card opens
+const CARD_DELAY_AGAIN = 80; // the same, when a card is open already
+const CARD_LEAVE = 200; // ms to get from the field to its card
+const CARD_VALUES = 6;
+
+const BADGES: Record<ValueType, string> = {
+  string: 'str',
+  number: 'num',
+  integer: 'int',
+  boolean: 'bool',
+  array: 'arr',
+  object: 'obj',
+  null: 'null',
+};
+
+/** Billions are written short: the full number does not fit the sidebar. */
+const shortCount = (count: number): string =>
+  count >= 1e9 ? `${+(count / 1e9).toFixed(1)} billion` : formatCount(count);
+
+export function mountSidebar(session: Session): void {
+  mountFiles(session);
+  mountFields(session);
+}
+
+// ------------------------------------------------------------------- files
+
+interface FileRow {
+  item: HTMLLIElement;
+  open: HTMLButtonElement;
+  name: HTMLElement;
+  info: HTMLElement;
+  bar: HTMLElement;
+  close: HTMLButtonElement;
+}
+
+function mountFiles(session: Session): void {
+  const list = $('files');
+  const count = $('file-count');
+  const rows = new Map<FileTab, FileRow>();
+
+  function makeRow(file: FileTab): FileRow {
+    const name = h('span');
+    const info = h('span.info');
+    const open = h(
+      'button.open',
+      { type: 'button', onclick: () => session.activate(file) },
+      h('span.name', {}, name),
+      info,
+    );
+    const bar = h('i.progress');
+    const more = h(
+      'button.icon-btn.row-button.more',
+      { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' },
+      icon('more'),
+    );
+    more.onclick = () => {
+      const isLines = file.info.kind === 'jsonl';
+      openMenu(
+        more,
+        [
+          {
+            label: isLines ? 'Reopen as JSON' : 'Reopen as JSONL',
+            run: () => session.reload(file, isLines ? 'json' : 'jsonl'),
+          },
+        ],
+        { align: 'right', label: 'More' },
+      );
+    };
+    const close = h(
+      'button.icon-btn.row-button.close',
+      { type: 'button', title: 'Close', onclick: () => session.close(file) },
+      icon('close'),
+    );
+    return { item: h('li.file', {}, open, bar, more, close), open, name, info, bar, close };
+  }
+
+  function showFiles(): void {
+    const { files } = session;
+    count.textContent = String(files.length);
+    let hadFocus = false;
+    for (const [file, row] of rows) {
+      if (files.includes(file)) continue;
+      hadFocus ||= row.item.contains(document.activeElement);
+      row.item.remove();
+      rows.delete(file);
+    }
+    // A row is changed, never made again, so that the focus and a double click survive.
+    files.forEach((file, index) => {
+      const row = rows.get(file) ?? makeRow(file);
+      rows.set(file, row);
+      if (list.children[index] !== row.item) list.insertBefore(row.item, list.children[index] ?? null);
+    });
+    showStates();
+    if (!hadFocus) return;
+    // The empty screen is shown already: the top bar listens first.
+    if (session.active) rows.get(session.active)?.open.focus();
+    else $('empty-open').focus();
+  }
+
+  function showStates(): void {
+    for (const file of session.files) {
+      const row = rows.get(file);
+      if (!row) continue;
+      const { info, indexed, found } = file;
+      const isActive = file === session.active;
+      row.item.classList.toggle('active', isActive);
+      row.open.setAttribute('aria-current', String(isActive));
+      row.open.title = info.path;
+      row.name.textContent = info.name;
+      row.close.setAttribute('aria-label', `Close ${info.name}`);
+      row.bar.style.width = indexed < 1 ? `${Math.floor(indexed * 100)}%` : '0';
+      const state =
+        indexed < 1
+          ? `indexing ${Math.floor(indexed * 100)}%`
+          : `${shortCount(found)} records · ${formatBytes(info.size)}`;
+      row.info.textContent = `${info.kind.toUpperCase()} · ${state}`;
+    }
+  }
+
+  session.on('files', showFiles);
+  session.on('index', showStates);
+}
+
+// ------------------------------------------------------------------ fields
+
+function mountFields(session: Session): void {
+  const list = $('fields');
+  const count = $('field-count');
+  const search = $('field-search') as HTMLInputElement;
+  const card = fieldCard(session);
+
+  function showFields(): void {
+    card.close();
+    const { place } = session;
+    const profile = place?.profile ?? null;
+    // Only an object with few members reports them. A larger one is profiled like a list.
+    const isObject = Boolean(profile?.members);
+    const wanted = search.value.trim().toLowerCase();
+    const matches = (path: string) => path.toLowerCase().includes(wanted);
+
+    const entries = isObject ? (profile?.members ?? []) : (profile?.fields ?? []);
+    const items = isObject
+      ? (profile?.members ?? []).flatMap((member, index) =>
+          matches(member.key) ? [memberRow(member, index)] : [],
+        )
+      : (profile?.fields ?? []).filter((field) => matches(field.path)).map((field) => fieldRow(field));
+    count.textContent = profile ? String(entries.length) : '';
+    list.replaceChildren(...items);
+    if (items.length > 0 || !place) return;
+    list.append(h('li.side-note', {}, profile ? 'No matching field' : 'Reading a sample…'));
+  }
+
+  function row(name: string, badge: string, share: string, onclick: () => void): HTMLButtonElement {
+    return h(
+      'button.field',
+      { type: 'button', onclick },
+      h('span.path', {}, name),
+      h(`span.type${badge === 'mix' ? '.mix' : ''}`, {}, badge),
+      h('span.share', {}, share),
+    );
+  }
+
+  function memberRow(member: Member, index: number): HTMLLIElement {
+    const jump = () => session.goTo({ number: index + 1 });
+    return h('li', {}, row(member.key, BADGES[member.type], '', jump));
+  }
+
+  function fieldRow(field: Field): HTMLLIElement {
+    const types = field.types.filter(({ type }) => type !== 'null');
+    const badge = types.length > 1 ? 'mix' : BADGES[types[0]?.type ?? 'null'];
+    const exact = session.place?.profile?.whole ?? false;
+    let share = '';
+    if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
+    const button: HTMLButtonElement = row(field.path, badge, share, () => card.openNow(button, field));
+    card.follow(button, field);
+    return h('li', {}, button);
+  }
+
+  search.oninput = showFields;
+  list.addEventListener('scroll', () => card.close());
+  session.on('place profile files', showFields);
+}
+
+/** The card beside a field. It opens after a rest, and closes after a moment away. */
+function fieldCard(session: Session) {
+  let shown: HTMLElement | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const close = () => {
+    clearTimeout(timer);
+    shown?.remove();
+    shown = null;
+  };
+  const leave = () => {
+    clearTimeout(timer);
+    timer = setTimeout(close, CARD_LEAVE);
+  };
+
+  function openNow(button: HTMLElement, field: Field): void {
+    close();
+    if (!button.isConnected) return;
+    const el = h(
+      'div.popover.field-card',
+      { role: 'dialog', 'aria-label': `About ${field.path}`, tabIndex: -1 },
+      ...content(field, session.place?.profile?.whole ?? false),
+    );
+    el.addEventListener('pointerenter', () => clearTimeout(timer));
+    el.addEventListener('pointerleave', leave);
+    el.addEventListener('focusout', (event) => {
+      const next = event.relatedTarget as Node | null;
+      if (next !== button && !el.contains(next)) leave();
+    });
+    el.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      event.stopPropagation();
+      button.focus();
+      close();
+    });
+    shown = el;
+    document.body.append(el);
+    const at = button.getBoundingClientRect();
+    // In a narrow window there is no room beside the sidebar: the card lies over the field.
+    el.style.left = `${Math.max(8, Math.min(at.right + 6, window.innerWidth - el.offsetWidth - 8))}px`;
+    el.style.top = `${Math.max(8, Math.min(at.top - 6, window.innerHeight - el.offsetHeight - 8))}px`;
+  }
+
+  function follow(button: HTMLButtonElement, field: Field): void {
+    const enter = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => openNow(button, field), shown ? CARD_DELAY_AGAIN : CARD_DELAY);
+    };
+    button.addEventListener('pointerenter', enter);
+    button.addEventListener('pointerleave', leave);
+    button.addEventListener('focus', enter);
+    button.addEventListener('blur', (event) => {
+      if (!shown?.contains(event.relatedTarget as Node | null)) leave();
+    });
+    button.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') close();
+      if (event.key !== 'ArrowRight' || !shown) return;
+      event.preventDefault();
+      clearTimeout(timer);
+      shown.focus();
+    });
+  }
+
+  return { close, follow, openNow };
+}
+
+/** What the card says. `exact`: the sample holds every record. */
+function content(field: Field, exact: boolean): HTMLElement[] {
+  const share = (value: number) => (exact ? formatPercent(value) : formatShare(value));
+  const fact = (label: string, value: string) =>
+    h('div.fact', {}, h('span', {}, label), h('span.mono', {}, value));
+  const section = (title: string, parts: HTMLElement[]) =>
+    parts.length > 0 ? [h('section', {}, h('h3', {}, title), ...parts)] : [];
+
+  const { numbers, format } = field;
+  const facts: HTMLElement[] = numbers
+    ? (
+        [
+          ['minimum', numbers.min],
+          ['median', numbers.median],
+          ['p95', numbers.p95],
+          ['maximum', numbers.max],
+        ] as const
+      ).map(([label, value]) => fact(label, formatNumber(value)))
+    : [];
+  if (format) {
+    const strings = field.types.find(({ type }) => type === 'string')?.share ?? 0;
+    const of = strings < 1 ? 'of the strings ' : '';
+    const sign = exact ? '' : '≈';
+    facts.push(h('p.form-note', {}, `${sign}${formatPercent(format.share)} ${of}look like ${format.name}`));
+  }
+  const values = field.top
+    .slice(0, CARD_VALUES)
+    .map(({ value, share: of }) =>
+      h('div.example', {}, h('code', {}, `${field.path} == ${value}`), h('span', {}, share(of))),
+    );
+  return [
+    h('h2.mono', {}, field.path),
+    ...section(
+      'Types seen',
+      field.types.map(({ type, share: of }) => fact(type, share(of))),
+    ),
+    ...section('In numbers', facts),
+    ...section('Top values', values),
+  ];
+}
