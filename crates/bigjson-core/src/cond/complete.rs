@@ -406,18 +406,22 @@ fn in_call(before: &[Lexeme]) -> bool {
 /// Where paths start at the end of the tokens: inside the condition of `any`,
 /// `all` and `count` at the items of their array. `None` when these are no
 /// fields that the profile could know.
+///
+/// The text can be nested deeper than a condition may be, so only the path of the
+/// innermost place is held: each call adds its steps, and its end takes them off.
 fn scope(tokens: &[Lexeme]) -> Option<Vec<FieldStep>> {
     /// A `(` that is not closed yet.
     struct Open {
         /// Whether it belongs to `any`, `all` or `count`.
         tests_items: bool,
-        /// The scope around it.
-        around: Option<Vec<FieldStep>>,
+        /// How many steps the scope around it has, and whether it is known.
+        around: (usize, bool),
         /// Its place, until the first comma.
         start: Option<usize>,
     }
     let mut open: Vec<Open> = Vec::new();
-    let mut scope = Some(Vec::new());
+    let mut scope = Vec::new();
+    let mut is_known = true;
     let mut brackets = 0_usize;
     for (at, token) in tokens.iter().enumerate() {
         match token.kind {
@@ -425,13 +429,14 @@ fn scope(tokens: &[Lexeme]) -> Option<Vec<FieldStep>> {
                 let name = at.checked_sub(1).and_then(|name| function_at(tokens, name));
                 open.push(Open {
                     tests_items: matches!(name, Some("any" | "all" | "count")),
-                    around: scope.clone(),
+                    around: (scope.len(), is_known),
                     start: Some(at + 1),
                 });
             }
             Lexical::Punctuation(')') => {
                 if let Some(closed) = open.pop() {
-                    scope = closed.around;
+                    scope.truncate(closed.around.0);
+                    is_known = closed.around.1;
                 }
             }
             Lexical::Punctuation('[') => brackets += 1,
@@ -441,23 +446,24 @@ fn scope(tokens: &[Lexeme]) -> Option<Vec<FieldStep>> {
                     continue;
                 };
                 if let Some(start) = call.start.take() {
-                    let array = &tokens[start..at];
-                    scope = items_of(scope, array);
+                    match steps_to_items(&tokens[start..at]) {
+                        Some(steps) => scope.extend(steps),
+                        None => is_known = false,
+                    }
                 }
             }
             _ => {}
         }
     }
-    scope
+    is_known.then_some(scope)
 }
 
-/// The path of the items of an array, when the array is a path alone.
-fn items_of(scope: Option<Vec<FieldStep>>, array: &[Lexeme]) -> Option<Vec<FieldStep>> {
-    let mut scope = scope?;
+/// The steps to the items of an array, when the array is a path alone.
+fn steps_to_items(array: &[Lexeme]) -> Option<Vec<FieldStep>> {
     if array.is_empty() || path_start(array) > 0 {
         return None;
     }
-    let steps = steps(array)?;
+    let mut steps = steps(array)?;
     // The values of a path with `[*]` are the items themselves.
     let is_fan = array.iter().enumerate().any(|(at, token)| {
         let each = matches!(token.kind, Lexical::Punctuation('*'));
@@ -466,11 +472,10 @@ fn items_of(scope: Option<Vec<FieldStep>>, array: &[Lexeme]) -> Option<Vec<Field
             && matches!(array[at - 1].kind, Lexical::Punctuation('['));
         each || empty
     });
-    scope.extend(steps);
     if !is_fan {
-        scope.push(FieldStep::Each);
+        steps.push(FieldStep::Each);
     }
-    Some(scope)
+    Some(steps)
 }
 
 // ------------------------------------------------------------------- the offers
@@ -1121,6 +1126,24 @@ mod tests {
         assert!(labels("any(items, price ").contains(&">".to_owned()));
         assert!(labels("any(items, lev").is_empty());
         assert!(labels("any(lower(tags), pr").is_empty());
+    }
+
+    #[test]
+    fn a_scope_can_be_as_deep_as_the_text() {
+        // The path of each level is added to the one around it. Held once for
+        // each level, the paths of this text would need 100 GB.
+        let levels = 50_000;
+        let text = "any(items,".repeat(levels);
+        assert!(scope(&tokens(&text)).is_some_and(|scope| scope.len() == 2 * levels));
+        assert_eq!(labels(&format!("{text} pri")), Vec::<String>::new());
+        let closed = format!("{text}{} lev", " a) and".repeat(levels));
+        assert_eq!(labels(&closed), ["level"]);
+        let unknown = format!(
+            "any(items, any(lower(parts), {}pr",
+            "any(items,".repeat(levels)
+        );
+        assert_eq!(labels(&unknown), Vec::<String>::new());
+        assert_eq!(labels("any(items, any(lower(parts), a) and pr"), ["price"]);
     }
 
     #[test]

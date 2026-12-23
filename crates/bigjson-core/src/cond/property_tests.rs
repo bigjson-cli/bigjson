@@ -96,6 +96,21 @@ fn pieces() -> impl Strategy<Value = String> {
             "\\ud800",
         ][..],
     );
+    // Some pieces stand there so often that they nest deeper than a condition may.
+    let opening = prop::sample::select(
+        &[
+            "any(items,",
+            "any(a[*],",
+            "count(",
+            "(",
+            "not ",
+            "-",
+            "a[",
+            "a in [",
+        ][..],
+    );
+    let nested = (opening, 100_usize..400).prop_map(|(piece, times)| piece.repeat(times));
+    let piece = prop_oneof![40 => piece.prop_map(str::to_owned), 1 => nested];
     prop::collection::vec(piece, 0..14).prop_map(|pieces| pieces.concat())
 }
 
@@ -129,7 +144,7 @@ proptest! {
     #[test]
     fn it_never_fails(
         text in prop_oneof![4 => pieces(), 1 => any::<String>()],
-        cursor in 0_usize..40,
+        cursor in prop_oneof![0_usize..40, 0_usize..6_000],
         in_object: bool,
     ) {
         let container = if in_object { ContainerKind::Object } else { ContainerKind::List };
