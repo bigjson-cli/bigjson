@@ -1,6 +1,7 @@
 //! Every lookup against a plain split of the bytes (design spec, section 18).
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use proptest::prelude::*;
 
@@ -9,6 +10,7 @@ use crate::cancel::Cancel;
 use crate::container::{Container, Direction, End, Found, Place, Query, Record};
 use crate::error::{Error, ErrorCode};
 use crate::record::RecordNumber;
+use crate::source::Identity;
 
 const MARK: &[u8] = b"\xef\xbb\xbf";
 
@@ -109,7 +111,7 @@ fn answer(lines: &Lines, query: &Query) -> Result<Found, ErrorCode> {
 }
 
 /// Asks for every line by its offset, by the offset after it, and by its number.
-pub(super) fn check(lines: &Lines, bytes: &[u8], first: u64) -> Result<(), TestCaseError> {
+fn check(lines: &Lines, bytes: &[u8], first: u64) -> Result<(), TestCaseError> {
     let records = split(bytes, first);
     prop_assert_eq!(lines.progress().records, records.len() as u64);
     prop_assert!(lines.progress().done);
@@ -179,6 +181,29 @@ proptest! {
     ) {
         let lines = Lines::with_sizes(Arc::new(bytes.clone()), first, None, sizes);
         lines.focus(focus.index(bytes.len() + 1) as u64);
+        lines.index(&Cancel::new()).expect("it reads");
+        check(&lines, &bytes, first)?;
+    }
+    #[test]
+    fn growing_equals_a_fresh_index(
+        (bytes, first) in files(),
+        sizes in sizes(),
+        cut in any::<prop::sample::Index>(),
+        indexed in any::<bool>(),
+    ) {
+        let first_byte = usize::try_from(first).expect("it is short");
+        let cut = first_byte + cut.index(bytes.len() - first_byte + 1);
+        let lines = Lines::with_sizes(Arc::new(bytes[..cut].to_vec()), first, None, sizes);
+        if indexed {
+            lines.index(&Cancel::new()).expect("it reads");
+        }
+        let identity = Identity {
+            size: bytes.len() as u64,
+            modified: SystemTime::UNIX_EPOCH,
+            head: [0; 32],
+            tail: [0; 32],
+        };
+        lines.grow(Arc::new(bytes.clone()), identity);
         lines.index(&Cancel::new()).expect("it reads");
         check(&lines, &bytes, first)?;
     }

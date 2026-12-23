@@ -104,6 +104,24 @@ impl Index {
         }
     }
 
+    /// Goes on with a file that has grown to `size`. What is indexed stays.
+    pub fn grow(&mut self, size: u64) {
+        let old_count = self.chunks.len();
+        self.size = size;
+        let count = in_memory((size - self.start).div_ceil(self.chunk_bytes));
+        self.chunks.resize(count, Chunk::default());
+        // The last chunk was cut by the end of the file and can be longer now.
+        let changed = old_count.saturating_sub(1)..count;
+        // Its total is added again below if it is still complete.
+        self.totals.truncate(old_count.max(1));
+        for chunk in changed {
+            if !self.is_complete(chunk) && !self.claimed.contains(&chunk) {
+                self.open.insert(chunk);
+            }
+        }
+        self.add_totals();
+    }
+
     pub fn progress(&self) -> Progress {
         Progress {
             bytes: self.bytes,
@@ -159,6 +177,11 @@ impl Index {
         self.bytes += job.starts.len();
         self.lines += counted.lines;
         self.release(job);
+        self.add_totals();
+    }
+
+    /// Adds up the chunks that are complete from the start of the file on.
+    fn add_totals(&mut self) {
         while let Some(chunk) = self.chunks.get(self.totals.len() - 1)
             && self.is_complete(self.totals.len() - 1)
         {

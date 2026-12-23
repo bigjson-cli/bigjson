@@ -160,8 +160,16 @@ impl Lines {
     /// caller calls it again. When the index was complete before, the difference
     /// in `progress().records` is the number of records that were added.
     pub fn grow(&self, bytes: Arc<dyn ReadAt>, identity: Identity) {
-        let _ = (bytes, identity);
-        todo!("package 1a")
+        let _ = identity;
+        let mut state = self.state();
+        // Two calls can arrive in the wrong order. The later state wins.
+        if bytes.size() < state.bytes.size() {
+            return;
+        }
+        state.index.grow(bytes.size());
+        state.bytes = bytes;
+        drop(state);
+        self.changed.notify_all();
     }
 
     /// The state is sound after a panic of another thread: no code that can

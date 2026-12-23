@@ -118,7 +118,6 @@ fn index_and_go_to_a_number() {
 }
 
 #[test]
-#[ignore = "package 1a"]
 fn go_on_when_the_file_grows() {
     let lines = Lines::new(Arc::new(FILE.to_vec()), 0, None);
     lines.index(&Cancel::new()).expect("it reads");

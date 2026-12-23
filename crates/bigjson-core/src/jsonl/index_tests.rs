@@ -1,10 +1,10 @@
 //! The index while it is being built: the order of its chunks, stopping it, and
-//! questions that come meanwhile.
+//! questions that come meanwhile. And what happens to it when the file grows.
 
 use std::io;
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use rayon::ThreadPool;
 
@@ -14,7 +14,7 @@ use crate::cancel::Cancel;
 use crate::container::{Container, Direction, End, Found, Place, Query};
 use crate::error::{Error, ErrorCode};
 use crate::record::RecordNumber;
-use crate::source::ReadAt;
+use crate::source::{Identity, ReadAt};
 use crate::span::Span;
 
 const CHUNK: u64 = 64;
@@ -251,4 +251,86 @@ fn a_line_longer_than_many_chunks_is_not_read_again() {
     assert_eq!(found.records.len(), 3);
     let reads = *reads.lock().expect("no thread panicked");
     assert!(reads < 20, "{reads} reads");
+}
+
+/// Grows a file. Only the size of the identity matters without a cache.
+fn grow(lines: &Lines, bytes: Vec<u8>) {
+    let identity = Identity {
+        size: bytes.size(),
+        modified: SystemTime::UNIX_EPOCH,
+        head: [0; 32],
+        tail: [0; 32],
+    };
+    lines.grow(Arc::new(bytes), identity);
+}
+
+#[test]
+fn the_last_line_goes_on() {
+    let lines = small(Arc::new(b"1\n2".to_vec()));
+    lines.index(&Cancel::new()).expect("it reads");
+    grow(&lines, b"1\n23\n4\n".to_vec());
+    // Known already, although the index is not complete.
+    let second = ask(&lines, Place::Number(2), Direction::Forward, 1);
+    assert_eq!(second.records[0].text(), Some(Span::new(2, 4)));
+    assert_eq!(second.records[0].number, RecordNumber::Exact(2));
+    lines.index(&Cancel::new()).expect("it reads");
+    assert_eq!(lines.progress().records, 3);
+    let second = ask(&lines, Place::Number(2), Direction::Forward, 1);
+    assert_eq!(second.records[0].text(), Some(Span::new(2, 4)));
+}
+
+#[test]
+fn new_lines_are_counted() {
+    let lines = small(Arc::new(b"{}\n".repeat(100)));
+    lines.index(&Cancel::new()).expect("it reads");
+    assert_eq!(lines.progress().records, 100);
+    grow(&lines, b"{}\n".repeat(150));
+    let progress = lines.progress();
+    assert_eq!((progress.records, progress.done), (100, false));
+    lines.index(&Cancel::new()).expect("it reads");
+    let progress = lines.progress();
+    assert_eq!((progress.records, progress.done), (150, true));
+}
+
+#[test]
+fn a_running_index_goes_into_the_new_part() {
+    let (blocked, is_blocked) = mpsc::channel();
+    let (go_on, may_go_on) = mpsc::channel::<()>();
+    let gate = Mutex::new(may_go_on);
+    // The last chunk is not full, and it is the one that is being read.
+    let old = [&ten_chunks()[..], b"12"].concat();
+    let source = Watched::new(old, move |offset, _| {
+        if chunk_at(offset) == 10 {
+            blocked.send(()).expect("the test waits");
+            // An error means that the test is over.
+            let _ = gate.lock().expect("no thread panicked").recv();
+        }
+        Ok(())
+    });
+    let lines = small(source);
+    lines.focus(10 * CHUNK);
+    let pool = pool(1);
+    thread::scope(|scope| {
+        let index = scope.spawn(|| pool.install(|| lines.index(&Cancel::new())));
+        is_blocked.recv_timeout(PATIENCE).expect("the index reads");
+        grow(&lines, b"1234567\n".repeat(200));
+        drop(go_on);
+        index
+            .join()
+            .expect("the thread ends")
+            .expect("the index is built");
+    });
+    let progress = lines.progress();
+    assert_eq!((progress.records, progress.done), (200, true));
+    assert_eq!(progress.bytes, 1_600);
+}
+
+#[test]
+fn an_old_window_reads_the_old_source() {
+    let lines = small(Arc::new(b"1\n".to_vec()));
+    let old = lines.bytes();
+    grow(&lines, b"1\n2\n".to_vec());
+    assert_eq!(old.size(), 2);
+    assert_eq!(lines.bytes().size(), 4);
+    assert_eq!(lines.extent().span, Span::new(0, 4));
 }
