@@ -60,6 +60,7 @@ export interface ScrollerEvents {
   current(): void;
   /** The thumb was dragged. */
   drag(fraction: number): void;
+  release(): void;
   /** The text beside the thumb. */
   tip(fraction: number): string;
 }
@@ -136,7 +137,10 @@ export class Scroller {
     this.#bar = new Scrollbar(track, {
       seek: (fraction) => on.drag(fraction),
       page: (dir) => this.page(dir),
-      release: () => this.schedule(),
+      release: () => {
+        on.release();
+        this.schedule();
+      },
       tip: (fraction) => on.tip(fraction),
     });
     host.addEventListener('wheel', (event) => this.#wheeled(event), { passive: false });

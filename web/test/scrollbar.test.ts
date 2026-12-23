@@ -172,6 +172,49 @@ it('a document stops at its indexed part', async () => {
   expect(shown.numbers().at(-1)).toBe('250,000');
 });
 
+it('the end of the indexed part can be asked for again', async () => {
+  const shown = await showView({ samples: [orders], indexing: { steps: 2, every: 2_500 } });
+  open.push(shown);
+  await until(() => shown.rows().length === 3);
+  shown.session.zoomIn(shown.line(2));
+  await until(() => shown.texts()[0]?.startsWith('{"id"') === true);
+  const last = () => shown.numbers().at(-1);
+  shown.key('End');
+  await until(() => shown.numbers()[0] !== '1', 'the last indexed record');
+  await settle();
+  const number = last();
+  expect(shown.place().windows?.view.records).toBeNull();
+  const wheelUp = async () => {
+    shown.wheel(-50 * LINE);
+    await settle();
+    expect(last()).not.toBe(number);
+  };
+  await wheelUp();
+  shown.key('End');
+  await settle();
+  expect(last()).toBe(number);
+
+  // A new drag does it too, but not each move of one drag.
+  const { press, move, release } = pointerOn(shown.host);
+  for (let i = 0; i < 2; i++) {
+    await wheelUp();
+    const before = shown.backend.count('view.window');
+    press(shown.thumb().top + 5);
+    for (const y of [300, 310, 320]) {
+      move(y);
+      await settle();
+    }
+    release();
+    expect(last()).toBe(number);
+    expect(
+      shown.backend
+        .requests('view.window')
+        .slice(before)
+        .filter(({ from }) => 'number' in from),
+    ).toHaveLength(1);
+  }
+}, 10_000);
+
 it('the track pages', async () => {
   const shown = await show({ samples: [events] });
   shown.session.goTo({ number: 500_000 });

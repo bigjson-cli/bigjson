@@ -204,8 +204,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   /** A "Go to" that came before the view was open. */
   let wish: { place: Place; target: GoTarget } | null = null;
   const reached = new WeakMap<Place, Reached>();
-  /** The last indexed record to which the thumb has led, so that it is not asked for with every move. */
-  let draggedTo: number | null = null;
+  /** The thumb is being dragged, and this is the last indexed record to which it has led. It is not asked for with every move. */
+  let drag: { to: number | null } | null = null;
 
   const scroller = new Scroller(host, {
     frame() {
@@ -220,7 +220,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       if (place) place.current = scroller.current && refOf(scroller.current);
       session.emit('current');
     },
-    drag: (fraction) => session.goTo(fraction >= 1 ? 'last' : { fraction }),
+    drag(fraction) {
+      drag ??= { to: null };
+      session.goTo(fraction >= 1 ? 'last' : { fraction });
+    },
+    release() {
+      drag = null;
+    },
     tip(fraction) {
       const record = topRecord();
       const number = record ? numberText(record) : '';
@@ -237,7 +243,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     const isSame = next === place;
     stopListening();
     place = next;
-    draggedTo = null;
+    drag = null;
     const { windows } = next;
     const shown = windows && new Rows(session, next, windows);
     rows = shown;
@@ -311,20 +317,19 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return;
     }
     if (typeof target === 'object' && 'number' in target) {
-      draggedTo = null;
       scroller.jump({ number: target.number }, 1, 'select');
       return;
     }
     const fraction = target === 'first' ? 0 : target === 'last' ? 1 : target.fraction;
     const { bytes, records } = reachedOf(place);
     if (rows.isPartly && fraction > 0 && fraction * rows.length >= bytes) {
-      if (draggedTo === records) return;
-      draggedTo = records;
+      if (drag?.to === records) return;
+      if (drag) drag.to = records;
       if (records > 0) scroller.jump({ number: records }, -1, 'above-note');
       else scroller.jump({ fraction: 0 }, 1, 'top');
       return;
     }
-    draggedTo = null;
+    if (drag) drag.to = null;
     if (fraction >= 1) scroller.jump({ fraction: 1 }, -1, 'bottom');
     else scroller.jump({ fraction }, 1, 'top');
   }
