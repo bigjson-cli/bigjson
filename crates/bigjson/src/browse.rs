@@ -17,6 +17,7 @@ pub use paths::shown_path;
 pub use upload::Upload;
 
 use crate::folders::{Folders, name_file};
+use locate::Running;
 
 /// The name to show for a file: the last part of `path`, or, for a file in
 /// `folders.copies`, the text of its name file. When that is missing or empty,
@@ -40,12 +41,17 @@ pub fn shown_name(folders: &Folders, path: &Path) -> String {
 pub struct Browser {
     folders: Folders,
     access: Access,
+    running: Running,
 }
 
 impl Browser {
     #[must_use]
     pub fn new(folders: Folders, access: Access) -> Self {
-        Self { folders, access }
+        Self {
+            folders,
+            access,
+            running: Running::default(),
+        }
     }
 
     #[must_use]

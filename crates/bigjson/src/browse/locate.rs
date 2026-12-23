@@ -6,8 +6,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,6 +18,11 @@ use sha2::{Digest, Sha256};
 use super::paths::{modified_ms, shown_path};
 use super::{Access, Browser};
 use crate::protocol::{FsLocate, FsLocateAnswer, LocatedFile};
+
+/// Most threads that one search starts for folders. When there are more
+/// folders, a thread takes the next one after it is done. This is far above the
+/// number of recent files, so normally each folder has its own.
+const SEARCH_THREADS_MAX: usize = 32;
 
 /// Something in a folder.
 struct Item {
@@ -33,9 +37,44 @@ type ReadFolder = dyn Fn(&Path) -> io::Result<Vec<Item>> + Send + Sync;
 /// A folder to search, and how many levels. A file directly in it is at level 1.
 type Place = (PathBuf, usize);
 
+/// The searches of a [`Browser`] that run now: what each one searches, and when
+/// its time is over. One that runs longer hangs in a folder that does not
+/// answer.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Running(Arc<Mutex<Vec<(Place, Instant)>>>);
+
+impl Running {
+    /// Runs a search, unless an earlier one still hangs in the same place.
+    /// Otherwise each dropped file would leave one more thread there.
+    fn run(&self, place: &Place, deadline: Instant, search: impl FnOnce()) {
+        {
+            let mut running = self.lock();
+            let now = Instant::now();
+            if running
+                .iter()
+                .any(|(other, deadline)| other == place && *deadline <= now)
+            {
+                return;
+            }
+            running.push((place.clone(), deadline));
+        }
+        search();
+        let mut running = self.lock();
+        let own = (place.clone(), deadline);
+        if let Some(at) = running.iter().position(|other| *other == own) {
+            running.swap_remove(at);
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<(Place, Instant)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 impl Browser {
     /// `fs.locate`. `near` are the paths of recent and open files; their
-    /// folders are searched first. Returns after [`LOCATE_TIME_MAX`] at the
+    /// folders come first in the answer. All places are searched at the same
+    /// time, except one in which an earlier search still hangs. Returns after [`LOCATE_TIME_MAX`] at the
     /// latest, with what was found, also when a folder does not answer.
     #[must_use]
     pub fn locate(&self, request: &FsLocate, near: &[PathBuf]) -> FsLocateAnswer {
@@ -56,31 +95,54 @@ impl Browser {
             deadline: Instant::now() + LOCATE_TIME_MAX,
         });
 
-        // Each source has its own thread: a folder that does not answer, such
-        // as one on a lost network drive, then does not hide the others.
-        let mut sources: Vec<Vec<Place>> = vec![
-            near.iter()
-                .filter_map(|path| Some((path.parent()?.to_path_buf(), 1)))
-                .collect(),
-            vec![(self.folders.start.clone(), LOCATE_DEPTH_START_FOLDER)],
-        ];
-        sources.extend(
-            self.folders
-                .user
-                .iter()
-                .map(|folder| vec![(folder.clone(), LOCATE_DEPTH_USER_FOLDERS)]),
-        );
+        // What is searched, in the order of the answer.
+        let mut near_places: Vec<Place> = Vec::new();
+        for folder in near.iter().filter_map(|path| path.parent()) {
+            let place = (folder.to_path_buf(), 1);
+            if !near_places.contains(&place) {
+                near_places.push(place);
+            }
+        }
+        let start = (self.folders.start.clone(), LOCATE_DEPTH_START_FOLDER);
+        let user = self.folders.user.iter();
+        let user = user.map(|folder| (folder.clone(), LOCATE_DEPTH_USER_FOLDERS));
+        let near_count = near_places.len();
+        let mut places: VecDeque<(usize, Place)> = near_places
+            .into_iter()
+            .chain([start])
+            .chain(user)
+            .enumerate()
+            .collect();
+        let spotlight_at = places.len();
+        // Each has its own thread: a folder that does not answer, such as one on
+        // a lost network drive, then does not hide the others. If there are too
+        // many, the `near` folders wait for each other, and not the rest for them.
+        places.rotate_left(near_count);
+        let threads = places.len().min(SEARCH_THREADS_MAX);
+        let places = Arc::new(Mutex::new(places));
 
         let (sender, receiver) = mpsc::channel();
-        let spotlight_at = sources.len();
-        for (source, places) in sources.into_iter().enumerate() {
+        for _ in 0..threads {
             let search = Arc::clone(&search);
+            let places = Arc::clone(&places);
+            let running = self.running.clone();
             let sender = sender.clone();
             thread::spawn(move || {
-                search.walk(places, &mut |path| {
-                    // Nobody listens any more when the time is over.
-                    let _ = sender.send((source, path));
-                });
+                let next = || {
+                    let mut places = places.lock().unwrap_or_else(PoisonError::into_inner);
+                    places.pop_front()
+                };
+                while let Some((source, place)) = next() {
+                    if search.time_left().is_zero() {
+                        return;
+                    }
+                    running.run(&place, search.deadline, || {
+                        search.walk(&place, &mut |path| {
+                            // Nobody listens any more when the time is over.
+                            let _ = sender.send((source, path));
+                        });
+                    });
+                }
             });
         }
         if self.folders.spotlight {
@@ -132,35 +194,27 @@ impl Search {
         self.deadline.saturating_duration_since(Instant::now())
     }
 
-    /// Searches folders one after the other, higher levels first. Links to
-    /// folders are not followed: they can lead in a circle.
-    fn walk(&self, places: Vec<Place>, found: &mut dyn FnMut(PathBuf)) {
-        let mut seen = Vec::new();
-        for (folder, depth) in places {
-            let Ok(folder) = fs::canonicalize(self.start.join(folder)) else {
-                continue;
-            };
-            if seen.contains(&folder) {
+    /// Searches a folder, higher levels first. Links to folders are not
+    /// followed: they can lead in a circle.
+    fn walk(&self, (folder, depth): &Place, found: &mut dyn FnMut(PathBuf)) {
+        let Ok(folder) = fs::canonicalize(self.start.join(folder)) else {
+            return;
+        };
+        let mut waiting = VecDeque::from([(folder, *depth)]);
+        while let Some((folder, depth)) = waiting.pop_front() {
+            if self.time_left().is_zero() {
+                return;
+            }
+            if !self.access.reaches_into(&folder) {
                 continue;
             }
-            seen.push(folder.clone());
-
-            let mut waiting = VecDeque::from([(folder, depth)]);
-            while let Some((folder, depth)) = waiting.pop_front() {
-                if self.time_left().is_zero() {
-                    return;
-                }
-                if !self.access.reaches_into(&folder) {
-                    continue;
-                }
-                for item in (self.read)(&folder).unwrap_or_default() {
-                    if !item.is_folder {
-                        if let Some(path) = self.check(&item.path) {
-                            found(path);
-                        }
-                    } else if depth > 1 {
-                        waiting.push_back((item.path, depth - 1));
+            for item in (self.read)(&folder).unwrap_or_default() {
+                if !item.is_folder {
+                    if let Some(path) = self.check(&item.path) {
+                        found(path);
                     }
+                } else if depth > 1 {
+                    waiting.push_back((item.path, depth - 1));
                 }
             }
         }
@@ -268,6 +322,8 @@ fn answer_of(mut command: Command, deadline: Instant) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
     use crate::folders::Folders;
 
@@ -328,6 +384,69 @@ mod tests {
         );
         assert!(began.elapsed() <= AT_THE_LATEST);
         assert_eq!(answer.matches.len(), 1);
+    }
+
+    #[test]
+    fn a_near_folder_that_hangs_does_not_hide_the_other_near_folders() {
+        let (folder, browser, request) = made();
+        let far = folder.path().join("far");
+        fs::create_dir(&far).expect("a folder");
+        fs::rename(folder.path().join("start/a.json"), far.join("a.json")).expect("it moves");
+        let near = [
+            folder.path().join("near").join("b.json"),
+            far.join("b.json"),
+        ];
+        let hung = Arc::new(AtomicUsize::new(0));
+        let read: Arc<ReadFolder> = Arc::new({
+            let hung = Arc::clone(&hung);
+            move |folder| {
+                if folder.ends_with("near") {
+                    hung.fetch_add(1, Ordering::SeqCst);
+                    thread::sleep(HANGS);
+                }
+                read_folder(folder)
+            }
+        });
+        let began = Instant::now();
+        let answer = browser.locate_with(&request, &near, Arc::clone(&read));
+        assert!(began.elapsed() <= AT_THE_LATEST);
+        assert_eq!(answer.matches.len(), 1);
+
+        // The next search leaves out the folder that still hangs, so threads
+        // do not pile up in it.
+        let began = Instant::now();
+        let answer = browser.locate_with(&request, &near, read);
+        assert!(began.elapsed() < Duration::from_secs(1));
+        assert_eq!(answer.matches.len(), 1);
+        assert_eq!(hung.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_number_of_threads_has_a_limit() {
+        let (folder, browser, request) = made();
+        let near: Vec<_> = (0..100)
+            .map(|number| {
+                let near = folder.path().join(format!("near{number}"));
+                fs::create_dir(&near).expect("a folder");
+                near.join("b.json")
+            })
+            .collect();
+        let hung = Arc::new(AtomicUsize::new(0));
+        let read = Arc::new({
+            let hung = Arc::clone(&hung);
+            move |folder: &Path| {
+                if folder.ends_with("start") {
+                    return read_folder(folder);
+                }
+                hung.fetch_add(1, Ordering::SeqCst);
+                thread::sleep(HANGS);
+                Ok(Vec::new())
+            }
+        });
+        // The start folder comes first, and its thread then takes one more.
+        let answer = browser.locate_with(&request, &near, read);
+        assert_eq!(answer.matches.len(), 1);
+        assert_eq!(hung.load(Ordering::SeqCst), SEARCH_THREADS_MAX);
     }
 
     #[cfg(unix)]
