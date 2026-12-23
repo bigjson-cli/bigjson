@@ -234,6 +234,20 @@ async fn look_at_marked(files: Weak<Shared>, marked: Arc<Notify>) {
     }
 }
 
+impl File {
+    /// `file.changed` for a file that is no longer the one that was opened. The
+    /// caller holds the hub.
+    pub(super) fn disk_event(&self) -> Option<Event> {
+        let (what, can_save_as) = lock(&self.disk).told?;
+        Some(Event::new(ServerEvent::FileChanged(FileChanged {
+            file: self.id,
+            what,
+            added: None,
+            can_save_as,
+        })))
+    }
+}
+
 impl Files {
     /// Compares an open file with the disk, on another thread, and tells the
     /// pages what happened to it.
@@ -304,12 +318,9 @@ impl Files {
             return;
         }
         tracing::info!("{:?} is {what:?} on disk", file.path);
-        hub.tell_all(&Event::new(ServerEvent::FileChanged(FileChanged {
-            file: file.id,
-            what,
-            added: None,
-            can_save_as,
-        })));
+        if let Some(event) = file.disk_event() {
+            hub.tell_all(&event);
+        }
     }
 
     /// Goes on with a file to which lines were added. The pages are told when

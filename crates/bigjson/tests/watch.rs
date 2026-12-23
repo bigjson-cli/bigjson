@@ -201,6 +201,33 @@ fn a_state_is_told_once() {
 }
 
 #[test]
+fn a_later_tab_learns_of_a_changed_file() {
+    let (server, mut tab, file, _view) = ten_lines(Hooks::default());
+    // A file that is as it was opened is not mentioned.
+    server.write("b.jsonl", "1\n");
+    tab.open("b.jsonl");
+    let shorter = OpenOptions::new().write(true).open(server.path("a.jsonl"));
+    let shorter = shorter.expect("the file is there");
+    shorter.set_len(20).expect("it is cut off");
+    drop(shorter);
+    let changed = tab.event("file.changed");
+    assert_eq!(
+        (&changed["what"], &changed["canSaveAs"]),
+        (&json!("changed"), &json!(false))
+    );
+    let mut later = server.tab();
+    assert_eq!(later.event("file.changed"), changed);
+    later.listen(Duration::from_millis(300));
+    assert!(!later.names().contains(&"\"file.changed\"".to_owned()));
+
+    // After a reload it is the file on the disk again.
+    tab.ask("file.reload", json!({ "file": file["id"] }));
+    let mut later = server.tab();
+    later.listen(Duration::from_millis(300));
+    assert!(!later.names().contains(&"\"file.changed\"".to_owned()));
+}
+
+#[test]
 fn many_changes_are_reported_once() {
     let (server, mut tab, _file, _view) = ten_lines(Hooks::default());
     for n in 0..100 {

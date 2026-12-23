@@ -240,6 +240,7 @@ impl Context {
         for failure in hub.startup.drain(..) {
             self.tab.push_failure(None, &failure);
         }
+        hub.tell_missed(&self.tab);
         Ok(())
     }
 

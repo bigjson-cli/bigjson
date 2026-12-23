@@ -178,6 +178,14 @@ impl Hub {
         })));
     }
 
+    /// What a tab has missed that has just learned which files are open: those
+    /// that are no longer the ones on the disk.
+    pub fn tell_missed(&self, tab: &Tab) {
+        for event in self.files.iter().filter_map(|file| file.disk_event()) {
+            tab.tell(&event);
+        }
+    }
+
     // ---------------------------------------------------------------- views
 
     /// A view for `view.open`. It is not there yet: see
