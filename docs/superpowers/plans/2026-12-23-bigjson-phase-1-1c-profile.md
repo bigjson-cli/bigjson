@@ -73,13 +73,19 @@ Each with a test that failed first, and its own commit.
 - [x] A share inside an array is of the objects directly around the field: `a_share_inside_an_array_is_of_the_objects_directly_around`, `a_share_outside_arrays_is_of_the_records`.
 - [x] Memory counted as it is held, and given back: `the_numbers_stay_within_their_budget`, `a_field_that_lists_no_values_gives_its_budget_back`.
 
+## Fixes after the second review
+
+- [x] The record has no limit of its own for names, and a new field takes the place of a deeper one when all are taken: `a_large_map_does_not_hide_the_field_behind_it`, `a_map_of_objects_keyed_by_id_does_not_hide_a_later_field`, `a_wide_table_keeps_all_its_columns`.
+- [x] The numbers of the largest fields are thinned first: `a_small_field_stays_exact_beside_a_huge_one`.
+- [x] The check of a record can be cancelled: `a_cancel_while_a_large_record_is_checked_stops`.
+
 ## Decisions left to the package
 
 **The data structure that keeps the first-seen order.** A tree of field nodes in one vector. Each node holds the list of its children in the order in which they were made, and one hash map finds a child by its parent and name. The fields are written out by walking the tree without recursion.
 
 **How much memory a field with many different values may use before it lists none.** A field keeps at most 50 different values, each of at most 4 KiB of text, so one field takes at most about 200 KiB. All fields together share about 32 MiB, counted as what the lists, the maps and the texts hold, and a field that lists none gives its share back; when that is used up, a field that needs more lists no values. Only a hostile file reaches this.
 
-**Further limits, so that no file makes the profile allocate without bound.** At most 10,000 fields are listed, and at most 1,000 fields with a name directly inside one field, so that an object keyed by ids cannot use up all of them; paths deeper than 64 steps, or whose names take more than 4 KiB together, are not listed. The numbers kept for the statistics take about 32 MiB; beyond that each field keeps a pseudo-random selection, the same for the same file, and smallest and largest stay exact. All of these limits are in the doc comments of the public types. A number written with more than 4 KiB counts for the type only. A member name of an object container above 4 KiB is cut as in the row of its record.
+**Further limits, so that no file makes the profile allocate without bound.** At most 10,000 fields are listed. When there are more, a field takes the place of a deeper one, and no field as deep as a dropped one is added after that. At most 1,000 fields with a name directly inside one field are listed, so that an object keyed by ids does not use up all of them; the record itself has no such limit. Paths deeper than 64 steps, or whose names take more than 4 KiB together, are not listed. The numbers kept for the statistics take about 32 MiB; beyond that the fields that hold the most keep a pseudo-random selection, the same for the same file, and smallest and largest stay exact. All of these limits are in the doc comments of the public types. A number written with more than 4 KiB counts for the type only. A member name of an object container above 4 KiB is cut as in the row of its record.
 
 **Which objects a share inside an array is of.** The objects directly around the field, as in the approved preview. So `items[].meta.name` is a share of the `meta` objects. Outside arrays a share is of the records.
 
