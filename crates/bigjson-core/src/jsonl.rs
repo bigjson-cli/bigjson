@@ -2,14 +2,40 @@
 //! index between runs (design spec, section 6, "JSONL index" and "Index
 //! cache").
 
-use std::path::PathBuf;
-use std::sync::Arc;
+mod cache;
+#[cfg(test)]
+mod cache_tests;
+mod index;
+#[cfg(test)]
+mod index_tests;
+#[cfg(test)]
+mod property_tests;
+mod reader;
+mod search;
+#[cfg(test)]
+mod test_sources;
 
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use self::index::{Index, Job, scan};
+use self::search::Search;
 use crate::cancel::Cancel;
-use crate::container::{Container, Extent, Found, Progress, Query, SyntaxError};
+use crate::container::{Container, Extent, Found, Place, Progress, Query, SyntaxError};
 use crate::error::Error;
 use crate::kind::ContainerKind;
+use crate::limits::{CACHED_INDEX_MIN_FILE_BYTES, CHUNK_BYTES, INDEX_CACHE_MAX_BYTES, KIB};
 use crate::source::{Identity, ReadAt};
+use crate::span::Span;
+
+/// How much is read at once: small enough for the cache of a processor core,
+/// large enough that the calls to the system cost little.
+const READ_BYTES: u64 = 256 * KIB;
+
+/// A thread that waits for the chunks of another one looks this often whether
+/// it was cancelled.
+const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(20);
 
 /// The records of a JSONL file.
 ///
@@ -29,7 +55,65 @@ use crate::source::{Identity, ReadAt};
 /// - A number is exact when all chunks up to the record are indexed. Otherwise
 ///   it is an estimate; it is unknown as long as no chunk is indexed.
 pub struct Lines {
-    _private: (),
+    /// Where the first line starts.
+    start: u64,
+    sizes: Sizes,
+    state: Mutex<State>,
+    /// Told when a chunk was read or given back, and when the file has grown.
+    changed: Condvar,
+    /// Held while the index is saved, so that the newest one is written last.
+    saving: Mutex<()>,
+}
+
+/// The sizes that a test makes smaller, so that few bytes cross many borders.
+#[derive(Clone, Copy, Debug)]
+struct Sizes {
+    /// One chunk of the index.
+    chunk_bytes: u64,
+    /// One read.
+    read_bytes: u64,
+    /// The smallest file whose index is saved.
+    cached_min_bytes: u64,
+    /// All saved indexes together.
+    cache_max_bytes: u64,
+}
+
+impl Default for Sizes {
+    fn default() -> Self {
+        Self {
+            chunk_bytes: CHUNK_BYTES,
+            read_bytes: READ_BYTES,
+            cached_min_bytes: CACHED_INDEX_MIN_FILE_BYTES,
+            cache_max_bytes: INDEX_CACHE_MAX_BYTES,
+        }
+    }
+}
+
+/// What changes while the container is used. It is locked for each question,
+/// and never while the file is read.
+struct State {
+    bytes: Arc<dyn ReadAt>,
+    index: Index,
+    cache: Option<CacheEntry>,
+    /// Whether the index was handed to the cache as it is now, or came from it.
+    saved: bool,
+    /// Whether the index, or its older part, came from the cache.
+    from_cache: bool,
+    /// Counts how often the index was thrown away. What was found out about an
+    /// earlier index is not used for this one.
+    generation: u64,
+    /// The offset that the user looks at.
+    focus: u64,
+}
+
+/// A job of the index. Dropped before [`commit`](Claim::commit), also by a
+/// panic, it gives its chunk back, so that no other thread waits for it.
+struct Claim<'a> {
+    lines: &'a Lines,
+    job: Job,
+    generation: u64,
+    bytes: Arc<dyn ReadAt>,
+    counted: Option<index::Counted>,
 }
 
 /// Where the index of a file is kept between runs.
@@ -48,20 +132,54 @@ impl Lines {
     /// [`first_record_offset`](crate::source::first_record_offset) gives.
     ///
     /// With a `cache`, and for a file of
-    /// [`CACHED_INDEX_MIN_FILE_BYTES`](crate::limits::CACHED_INDEX_MIN_FILE_BYTES)
+    /// [`CACHED_INDEX_MIN_FILE_BYTES`]
     /// or more, a saved index with the same path and identity is taken over, and
     /// [`progress`](Container::progress) is then done at once. A complete
     /// [`index`](Container::index) saves it, and removes the oldest files of the
     /// folder's indexes until they take at most
-    /// [`INDEX_CACHE_MAX_BYTES`](crate::limits::INDEX_CACHE_MAX_BYTES). Other
+    /// [`INDEX_CACHE_MAX_BYTES`]. Other
     /// files in the folder are left alone.
     ///
     /// The cache never causes an error. A damaged file in it is deleted and the
     /// index is built again; a folder that cannot be used is as good as none.
+    ///
+    /// The file is not read here, so that a saved index with a wrong offset can
+    /// be noticed only when [`records`](Container::records) uses it. It is then
+    /// thrown away: [`progress`](Container::progress) is no longer done, a
+    /// question for a number ends with [`End::Pending`](crate::container::End::Pending),
+    /// and the caller calls [`index`](Container::index) again.
     #[must_use]
     pub fn new(bytes: Arc<dyn ReadAt>, start: u64, cache: Option<CacheEntry>) -> Self {
-        let _ = (bytes, start, cache);
-        todo!("package 1a")
+        Self::with_sizes(bytes, start, cache, Sizes::default())
+    }
+
+    fn with_sizes(
+        bytes: Arc<dyn ReadAt>,
+        start: u64,
+        cache: Option<CacheEntry>,
+        sizes: Sizes,
+    ) -> Self {
+        let start = start.min(bytes.size());
+        let empty = Index::new(start, bytes.size(), sizes.chunk_bytes);
+        let saved = cache
+            .as_ref()
+            .filter(|entry| is_cached(entry, &*bytes, sizes))
+            .and_then(|entry| cache::load(entry, &empty, sizes.cache_max_bytes));
+        Self {
+            start,
+            sizes,
+            state: Mutex::new(State {
+                bytes,
+                cache,
+                saved: saved.is_some(),
+                from_cache: saved.is_some(),
+                generation: 0,
+                index: saved.unwrap_or(empty),
+                focus: start,
+            }),
+            changed: Condvar::new(),
+            saving: Mutex::new(()),
+        }
     }
 
     /// Goes on with a file that has grown
@@ -76,44 +194,347 @@ impl Lines {
     /// caller calls it again. When the index was complete before, the difference
     /// in `progress().records` is the number of records that were added.
     pub fn grow(&self, bytes: Arc<dyn ReadAt>, identity: Identity) {
-        let _ = (bytes, identity);
-        todo!("package 1a")
+        let mut state = self.state();
+        // Two calls can arrive in the wrong order. The later state wins.
+        if bytes.size() < state.bytes.size() {
+            return;
+        }
+        state.index.grow(bytes.size());
+        state.bytes = bytes;
+        state.saved = false;
+        if let Some(entry) = &mut state.cache {
+            entry.identity = identity;
+        }
+        drop(state);
+        self.changed.notify_all();
+    }
+
+    /// The state is sound after a panic of another thread: no code that can
+    /// panic runs between two changes that belong together.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until a chunk is free or all are read. `true` means that all are.
+    fn wait_for_work(&self, cancel: &Cancel) -> Result<bool, Error> {
+        let mut state = self.state();
+        loop {
+            if state.index.is_done() {
+                return Ok(true);
+            }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if state.index.has_open_chunks() {
+                return Ok(false);
+            }
+            // Other calls of `index` read the last chunks. They always end:
+            // nothing waits while it holds a chunk.
+            let waited = self.changed.wait_timeout(state, CANCEL_CHECK_INTERVAL);
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// Reads the chunks that are free, on all threads of the pool that the
+    /// calling thread belongs to. Outside a pool that is the global one.
+    fn read_open_chunks(&self, cancel: &Cancel) -> Result<(), Error> {
+        let failed = Mutex::new(None);
+        rayon::scope(|scope| {
+            for _ in 0..rayon::current_num_threads() {
+                scope.spawn(|_| self.read_chunks(cancel, &failed));
+            }
+        });
+        let failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// Reads chunks until none is free, `cancel` is set, or a read fails here
+    /// or in another thread that shares `failed`.
+    fn read_chunks(&self, cancel: &Cancel, failed: &Mutex<Option<Error>>) {
+        let failed = || failed.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut buffer = Vec::new();
+        while !cancel.is_cancelled()
+            && failed().is_none()
+            && let Some(claim) = self.claim()
+        {
+            let read_bytes = self.sizes.read_bytes;
+            match scan(&claim.job, &*claim.bytes, read_bytes, &mut buffer, cancel) {
+                Ok(counted) => claim.commit(counted),
+                Err(error) => {
+                    failed().get_or_insert(error);
+                }
+            }
+        }
+    }
+
+    /// Hands a complete index to the cache, once. Another thread that does this
+    /// already is waited for.
+    fn save(&self) {
+        let _one_at_a_time = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let (entry, index) = {
+            let mut state = self.state();
+            let Some(entry) = &state.cache else { return };
+            let wanted = is_cached(entry, &*state.bytes, self.sizes);
+            if state.saved || !wanted || !state.index.is_done() {
+                return;
+            }
+            let copy = (entry.clone(), state.index.clone());
+            state.saved = true;
+            copy
+        };
+        cache::save(&entry, &index, self.sizes.cache_max_bytes);
+    }
+
+    /// Told that the index of a generation does not fit the file. If it came from
+    /// the cache, it is thrown away there and here, so that it is built anew, and
+    /// the answer is `true`. `false`: the index was made from this file.
+    fn distrust(&self, generation: u64) -> bool {
+        // So that this deletes no index that was built meanwhile.
+        let _nobody_saves = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = {
+            let mut state = self.state();
+            if state.generation != generation {
+                return true;
+            }
+            if !state.from_cache {
+                return false;
+            }
+            state.index = Index::new(self.start, state.bytes.size(), self.sizes.chunk_bytes);
+            state.generation += 1;
+            state.from_cache = false;
+            state.saved = false;
+            state.cache.clone()
+        };
+        if let Some(entry) = entry {
+            cache::remove(&entry);
+        }
+        self.changed.notify_all();
+        true
+    }
+
+    fn claim(&self) -> Option<Claim<'_>> {
+        let mut state = self.state();
+        let focus = state.focus;
+        let job = state.index.claim(focus)?;
+        Some(Claim {
+            lines: self,
+            job,
+            generation: state.generation,
+            bytes: Arc::clone(&state.bytes),
+            counted: None,
+        })
+    }
+}
+
+/// Whether the index of these bytes is kept between runs.
+fn is_cached(entry: &CacheEntry, bytes: &dyn ReadAt, sizes: Sizes) -> bool {
+    // An identity of another size is that of another file.
+    bytes.size() >= sizes.cached_min_bytes && bytes.size() == entry.identity.size
+}
+
+impl Claim<'_> {
+    fn commit(mut self, counted: index::Counted) {
+        self.counted = Some(counted);
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let mut state = self.lines.state();
+        match self.counted.take() {
+            _ if state.generation != self.generation => {}
+            Some(counted) => state.index.commit(&self.job, counted),
+            None => state.index.release(&self.job),
+        }
+        drop(state);
+        self.lines.changed.notify_all();
     }
 }
 
 impl Container for Lines {
     fn kind(&self) -> ContainerKind {
-        todo!("package 1a")
+        ContainerKind::List
     }
 
     fn bytes(&self) -> Arc<dyn ReadAt> {
-        todo!("package 1a")
+        Arc::clone(&self.state().bytes)
     }
 
     fn extent(&self) -> Extent {
-        todo!("package 1a")
+        Extent {
+            span: Span::new(self.start, self.state().bytes.size()),
+            end_known: true,
+        }
     }
 
     fn progress(&self) -> Progress {
-        todo!("package 1a")
+        self.state().index.progress()
     }
 
     fn syntax_error(&self) -> Option<SyntaxError> {
-        todo!("package 1a")
+        None
     }
 
     fn focus(&self, offset: u64) {
-        let _ = offset;
-        todo!("package 1a")
+        self.state().focus = offset;
     }
 
     fn index(&self, cancel: &Cancel) -> Result<(), Error> {
-        let _ = cancel;
-        todo!("package 1a")
+        loop {
+            while !self.wait_for_work(cancel)? {
+                self.read_open_chunks(cancel)?;
+            }
+            self.save();
+            // The file can grow while its index is saved.
+            if self.progress().done {
+                return Ok(());
+            }
+        }
     }
 
     fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
-        let _ = (query, cancel);
-        todo!("package 1a")
+        // Both under one lock, so that they belong to the same size. It is not
+        // held while the file is read.
+        let (bytes, generation, lookup) = {
+            let state = self.state();
+            let lookup = match query.from {
+                Place::Number(number) => Some(state.index.find(number)),
+                Place::Record(_) | Place::Offset(_) => None,
+            };
+            (Arc::clone(&state.bytes), state.generation, lookup)
+        };
+        Search::new(self, &*bytes, generation, lookup, cancel).records(query)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::test_sources::Endless;
+    use super::*;
+    use crate::container::{Direction, End};
+    use crate::error::ErrorCode;
+    use crate::limits::MIB;
+
+    /// Lines at 0, 3, 4 and 7.
+    const FILE: &[u8] = b"a\r\n\nbb\nccc";
+
+    fn ask_in(
+        bytes: &[u8],
+        from: Place,
+        direction: Direction,
+        inclusive: bool,
+        count: usize,
+    ) -> Result<Found, Error> {
+        let query = Query {
+            from,
+            direction,
+            count,
+            inclusive,
+        };
+        Lines::new(Arc::new(bytes.to_vec()), 0, None).records(&query, &Cancel::new())
+    }
+
+    fn ask(from: Place, direction: Direction, inclusive: bool, count: usize) -> Found {
+        ask_in(FILE, from, direction, inclusive, count).expect("it reads")
+    }
+
+    fn starts(found: &Found) -> Vec<u64> {
+        found.records.iter().map(|record| record.start).collect()
+    }
+
+    #[test]
+    fn text_ends_before_the_line_end() {
+        let found = ask(Place::Record(0), Direction::Forward, true, 1);
+        assert_eq!(starts(&found), [0]);
+        assert_eq!(found.records[0].text_end, Some(1));
+    }
+
+    #[test]
+    fn a_blank_line_is_a_record() {
+        let found = ask(Place::Record(3), Direction::Forward, true, 1);
+        assert_eq!(starts(&found), [3]);
+        assert_eq!(found.records[0].text(), Some(Span::new(3, 3)));
+    }
+
+    #[test]
+    fn a_last_line_without_a_line_end_counts() {
+        let found = ask(Place::Offset(5), Direction::Forward, true, 9);
+        assert_eq!(starts(&found), [7]);
+        assert_eq!(found.records[0].text(), Some(Span::new(7, 10)));
+        assert_eq!(found.end, End::End);
+    }
+
+    #[test]
+    fn a_lone_carriage_return_at_the_end_is_text() {
+        let found = ask_in(b"a\r", Place::Record(0), Direction::Forward, true, 1);
+        let found = found.expect("it reads");
+        assert_eq!(found.records[0].text(), Some(Span::new(0, 2)));
+    }
+
+    #[test]
+    fn an_offset_past_the_last_start_gives_the_last_line() {
+        let found = ask(Place::Offset(9), Direction::Forward, true, 1);
+        assert_eq!(starts(&found), [7]);
+        let found = ask(Place::Offset(u64::MAX), Direction::Forward, true, 1);
+        assert_eq!(starts(&found), [7]);
+    }
+
+    #[test]
+    fn an_offset_inside_a_line_is_no_record() {
+        for offset in [5, 10, u64::MAX] {
+            let error = ask_in(FILE, Place::Record(offset), Direction::Forward, true, 1)
+                .expect_err("no line starts there");
+            assert_eq!(error.code(), ErrorCode::BadId);
+        }
+    }
+
+    #[test]
+    fn backward_is_in_file_order() {
+        let found = ask(Place::Record(7), Direction::Backward, false, 2);
+        assert_eq!((starts(&found), found.end), (vec![3, 4], End::More));
+    }
+
+    #[test]
+    fn a_question_for_no_records() {
+        let found = ask(Place::Record(0), Direction::Forward, true, 0);
+        assert_eq!((starts(&found), found.end), (vec![], End::More));
+    }
+
+    #[test]
+    fn a_long_line_ends_the_answer() {
+        let mut line = vec![b'a'; Span::new(0, 3 * MIB).range().len()];
+        line.push(b'\n');
+        let (file, length) = (line.repeat(3), line.len() as u64);
+        let found = ask_in(&file, Place::Record(0), Direction::Forward, true, 10);
+        let found = found.expect("it reads");
+        assert_eq!((starts(&found), found.end), (vec![0, length], End::More));
+        let last = Place::Record(2 * length);
+        let found = ask_in(&file, last, Direction::Backward, true, 10).expect("it reads");
+        assert_eq!(
+            (starts(&found), found.end),
+            (vec![length, 2 * length], End::More)
+        );
+    }
+
+    #[test]
+    fn cancel_stops_the_search_for_a_line_end() {
+        let cancel = Cancel::new();
+        let source = Arc::new(Endless {
+            cancel: cancel.clone(),
+            reads: Mutex::new(0),
+            cancel_after: 8,
+        });
+        let lines = Lines::new(source.clone(), 0, None);
+        let query = Query {
+            from: Place::Record(0),
+            direction: Direction::Forward,
+            count: 1,
+            inclusive: true,
+        };
+        let error = lines.records(&query, &cancel).expect_err("it stops");
+        assert_eq!(error.code(), ErrorCode::Cancelled);
+        assert!(*source.reads.lock().expect("no thread panicked") <= 16);
     }
 }

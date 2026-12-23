@@ -31,7 +31,6 @@ fn starts(found: &Found) -> Vec<u64> {
 }
 
 #[test]
-#[ignore = "package 1a"]
 fn find_records_before_the_index_exists() {
     let lines = Lines::new(Arc::new(FILE.to_vec()), 0, None);
     assert_eq!(lines.kind(), ContainerKind::List);
@@ -93,7 +92,6 @@ fn find_records_before_the_index_exists() {
 }
 
 #[test]
-#[ignore = "package 1a"]
 fn index_and_go_to_a_number() {
     let lines = Lines::new(Arc::new(FILE.to_vec()), 0, None);
     lines.focus(20);
@@ -120,7 +118,6 @@ fn index_and_go_to_a_number() {
 }
 
 #[test]
-#[ignore = "package 1a"]
 fn go_on_when_the_file_grows() {
     let lines = Lines::new(Arc::new(FILE.to_vec()), 0, None);
     lines.index(&Cancel::new()).expect("it reads");
@@ -152,7 +149,6 @@ fn go_on_when_the_file_grows() {
 }
 
 #[test]
-#[ignore = "package 1a"]
 fn an_empty_file_has_no_records() {
     let lines = Lines::new(Arc::new(b"\xef\xbb\xbf".to_vec()), 3, None);
     let nothing = ask(&lines, Place::Offset(0), Direction::Forward, 9, true);
