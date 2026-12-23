@@ -24,8 +24,10 @@ use crate::session::tab::Event;
 
 /// How long changes are collected before a file is looked at. A program that
 /// writes a file causes many notices, and one that replaces it deletes it
-/// first.
-const COLLECT_TIME: Duration = Duration::from_millis(200);
+/// first. It counts from the first change, so a program that never stops
+/// writing is followed all the same: a file is looked at at most once in this
+/// time.
+pub const COLLECT_TIME: Duration = Duration::from_millis(200);
 
 /// What is known about a file on the disk.
 pub(super) struct Disk {

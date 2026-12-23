@@ -27,6 +27,7 @@ mod watch;
 
 pub(crate) use hub::Hub;
 pub(crate) use track::{Track, Waiter};
+pub(crate) use watch::COLLECT_TIME;
 
 use crate::browse::{Access, shown_name, shown_path};
 use crate::failure::Failure;

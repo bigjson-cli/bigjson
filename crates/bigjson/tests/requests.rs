@@ -2,11 +2,11 @@
 
 mod support;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bigjson::server::testing::{Gate, Hooks, unsent_bytes};
+use bigjson::server::testing::{Gate, Hooks, Load, load, waiting_for_profiles};
 use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
     PROGRESS_EVENTS_PER_SECOND, RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
@@ -186,8 +186,11 @@ fn a_first_profile_is_announced_to_the_other_tabs() {
     let file = one.open(&path);
     let fields = json!({ "file": file["id"], "container": [] });
     let id = one.send("profile.get", fields.clone());
-    // Until it waits.
-    one.listen(QUIET);
+    let until = Instant::now() + support::PATIENCE;
+    while waiting_for_profiles(server.running()) == 0 {
+        assert!(Instant::now() < until, "the request does not wait");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     gate.open();
     assert_eq!(one.answer(id)["sampled"], 7);
     let ready = two.event("profile.ready");
@@ -628,23 +631,39 @@ fn a_tab_that_reads_nothing_holds_up_nobody() {
     let ids: Vec<u64> = (0..40)
         .map(|_| slow.send("view.window", whole(&slow_view)))
         .collect();
-    let start = Instant::now();
+    settled(&server);
     for _ in 0..3 {
         assert_eq!(quick.ask("view.window", whole(&quick_view))["end"], "end");
     }
-    assert!(start.elapsed() < support::PATIENCE / 2);
+    // Not because the slow one was done: its answers still wait.
+    assert!(load(server.running()).unsent_bytes > 0);
     for id in ids {
         assert_eq!(slow.answer(id)["end"], "end");
     }
 }
 
+/// Waits until the room of a slow tab is used up and none of its requests is at
+/// work. From then on its bytes can only become fewer, when the network takes a
+/// message. How long that takes depends on the machine, so it is not guessed.
+fn settled(server: &Server) -> Load {
+    let until = Instant::now() + support::PATIENCE;
+    loop {
+        let now = load(server.running());
+        if now.working == 0 && now.unsent_bytes >= ROOM_BYTES {
+            return now;
+        }
+        assert!(Instant::now() < until, "not settled: {now:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn what_waits_for_a_slow_tab_is_bounded() {
-    let hellos = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&hellos);
+    let begun = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&begun);
     let hooks = Hooks {
         before_request: Some(Arc::new(move |op| {
-            count.fetch_add(usize::from(op == "hello"), Ordering::Relaxed);
+            seen.lock().expect("no test failed").push(op.to_owned());
         })),
         ..with_profile()
     };
@@ -660,32 +679,36 @@ fn what_waits_for_a_slow_tab_is_bounded() {
     let ids: Vec<u64> = (0..40)
         .map(|_| tab.send("view.window", whole.clone()))
         .collect();
-    let until = Instant::now() + support::PATIENCE;
-    let mut before = 0;
-    loop {
-        std::thread::sleep(QUIET);
-        let unsent = unsent_bytes(server.running());
-        if unsent == before && unsent >= ROOM_BYTES {
-            break;
-        }
-        before = unsent;
-        assert!(Instant::now() < until, "{unsent} bytes wait");
-    }
     // The answers at work when the room was used up are still added: eight.
     let most = ROOM_BYTES + 8 * (4 * line.len() + 1_000);
-    assert!(before <= most, "{before} bytes wait");
 
-    hellos.store(0, Ordering::Relaxed);
-    let later: Vec<u64> = (0..5).map(|_| tab.send("hello", json!({}))).collect();
-    std::thread::sleep(QUIET);
-    assert_eq!(hellos.load(Ordering::Relaxed), 0);
-    assert_eq!(unsent_bytes(server.running()), before);
+    // A request that comes now is not begun. When the network has taken a
+    // message meanwhile, there may have been room for it: then the next one
+    // tells. Each round has a request that did not occur before.
+    let mut later = Vec::new();
+    let is_held = ["prefs.get", "fs.recent", "fs.complete", "fs.list"]
+        .into_iter()
+        .any(|op| {
+            let before = settled(&server);
+            assert!(before.unsent_bytes <= most, "{before:?}");
+            later.push(tab.send(op, json!({ "path": "", "all": true, "prefix": "" })));
+            std::thread::sleep(QUIET);
+            let after = load(server.running());
+            if after.unsent_bytes < before.unsent_bytes {
+                return false;
+            }
+            assert_eq!(after, before);
+            let begun = begun.lock().expect("no test failed");
+            assert!(!begun.iter().any(|other| other == op), "{op} has begun");
+            true
+        });
+    assert!(is_held, "the network took a message in each round");
 
     for id in ids {
         assert_eq!(tab.answer(id)["end"], "end");
     }
     for id in later {
-        assert!(tab.answer(id)["run"].is_string());
+        assert_eq!(tab.answer(id).get("ev"), None);
     }
 }
 

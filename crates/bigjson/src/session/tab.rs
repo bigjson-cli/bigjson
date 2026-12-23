@@ -54,11 +54,32 @@ pub(crate) struct Tab {
     outbox: Mutex<Outbox>,
     /// Something is in the outbox, or it was closed.
     news: Notify,
-    /// Bytes that were put in and not sent.
-    waiting_bytes: watch::Sender<usize>,
+    load: watch::Sender<Load>,
     calls: Mutex<Calls>,
     /// One for each [`Kind`].
     turns: [Arc<Semaphore>; 5],
+}
+
+/// What a tab costs at a moment. Both numbers change under one lock: a request
+/// that is no longer at work has its answer in the bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Load {
+    /// Bytes of messages that were put in line and not sent.
+    pub unsent_bytes: usize,
+    /// Requests that have their [`Turn`].
+    pub working: usize,
+}
+
+/// A request at work. It is dropped after the answer was put in line.
+pub(crate) struct Turn<'a> {
+    tab: &'a Tab,
+    _permit: Option<OwnedSemaphorePermit>,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.tab.load.send_modify(|load| load.working -= 1);
+    }
 }
 
 #[derive(Default)]
@@ -120,7 +141,7 @@ impl Tab {
             is_greeted: AtomicBool::new(false),
             outbox: Mutex::default(),
             news: Notify::new(),
-            waiting_bytes: watch::Sender::new(0),
+            load: watch::Sender::new(Load::default()),
             calls: Mutex::default(),
             turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
         }
@@ -157,14 +178,26 @@ impl Tab {
 
     /// Waits until one more request of this kind may work, and until the tab has
     /// read enough of its answers.
-    pub async fn turn(&self, kind: Kind) -> Option<OwnedSemaphorePermit> {
+    pub async fn turn(&self, kind: Kind) -> Turn<'_> {
         // Nobody closes the semaphore.
-        let turn = Arc::clone(&self.turns[kind as usize])
-            .acquire_owned()
-            .await
-            .ok();
-        self.has_room().await;
-        turn
+        let turns = Arc::clone(&self.turns[kind as usize]);
+        let permit = turns.acquire_owned().await.ok();
+        loop {
+            self.has_room().await;
+            // Asked again and counted in one step: another answer can have
+            // taken the room meanwhile.
+            let has_begun = self.load.send_if_modified(|load| {
+                let has_room = load.unsent_bytes < ROOM_BYTES;
+                load.working += usize::from(has_room);
+                has_room
+            });
+            if has_begun {
+                return Turn {
+                    tab: self,
+                    _permit: permit,
+                };
+            }
+        }
     }
 
     /// The last message of a request that went well. `false` when it has ended
@@ -267,10 +300,11 @@ impl Tab {
             return;
         }
         let line = match line {
-            Line::Event(event) => Line::Event(outbox.replace_with(event, &self.waiting_bytes)),
+            Line::Event(event) => Line::Event(outbox.replace_with(event, &self.load)),
             line @ Line::Fixed(_) => line,
         };
-        self.waiting_bytes.send_modify(|bytes| *bytes += line.len());
+        self.load
+            .send_modify(|load| load.unsent_bytes += line.len());
         outbox.messages.push_back(line);
         drop(outbox);
         self.news.notify_one();
@@ -294,17 +328,17 @@ impl Tab {
 
     /// Until this is called, the bytes of the message still count.
     pub fn sent(&self, bytes: usize) {
-        self.waiting_bytes
-            .send_modify(|waiting| *waiting = waiting.saturating_sub(bytes));
+        self.load
+            .send_modify(|load| load.unsent_bytes = load.unsent_bytes.saturating_sub(bytes));
     }
 
-    pub fn unsent_bytes(&self) -> usize {
-        *self.waiting_bytes.borrow()
+    pub fn load(&self) -> Load {
+        *self.load.borrow()
     }
 
     pub async fn has_room(&self) {
-        let mut bytes = self.waiting_bytes.subscribe();
-        let _ = bytes.wait_for(|bytes| *bytes < ROOM_BYTES).await;
+        let mut load = self.load.subscribe();
+        let _ = load.wait_for(|load| load.unsent_bytes < ROOM_BYTES).await;
     }
 
     /// Ends all requests. Nothing more is sent.
@@ -317,7 +351,7 @@ impl Tab {
         self.news.notify_one();
         self.stop_all(&not_open("tab"), |_| true);
         // Whoever waits for room finds out that its request has ended.
-        self.waiting_bytes.send_replace(0);
+        self.load.send_modify(|load| load.unsent_bytes = 0);
     }
 }
 
@@ -340,7 +374,7 @@ impl Line {
 impl Outbox {
     /// Takes back the events in line that `event` replaces. So a tab that reads
     /// nothing for hours has only the newest state in line.
-    fn replace_with(&mut self, mut event: Event, waiting_bytes: &watch::Sender<usize>) -> Event {
+    fn replace_with(&mut self, mut event: Event, load: &watch::Sender<Load>) -> Event {
         let mut freed = 0;
         self.messages.retain(|line| {
             let Line::Event(old) = line else { return true };
@@ -351,7 +385,7 @@ impl Outbox {
             event = event.after(old);
             false
         });
-        waiting_bytes.send_modify(|bytes| *bytes = bytes.saturating_sub(freed));
+        load.send_modify(|load| load.unsent_bytes = load.unsent_bytes.saturating_sub(freed));
         event
     }
 }
@@ -555,7 +589,7 @@ mod tests {
         );
         assert_eq!(lines[2]["added"], 5);
         let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
-        assert_eq!(*tab.waiting_bytes.borrow(), bytes);
+        assert_eq!(tab.load().unsent_bytes, bytes);
 
         tab.tell(&grown(None));
         assert_eq!(in_line(&tab)[3].get("added"), None);

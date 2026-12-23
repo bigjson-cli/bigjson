@@ -10,7 +10,7 @@ use crate::failure::Failure;
 use crate::protocol::{
     ErrorCode, FileId, FilesUpdated, OpenFile, ServerEvent, View as ShownView, ViewId,
 };
-use crate::session::tab::{Event, Tab};
+use crate::session::tab::{Event, Load, Tab};
 
 /// The most views that one tab may have. The page has one for each container
 /// that it has shown, and people do not zoom that often.
@@ -143,8 +143,21 @@ impl Hub {
             .collect()
     }
 
-    pub fn unsent_bytes(&self) -> usize {
-        self.tabs.iter().map(|tab| tab.unsent_bytes()).sum()
+    /// The load of all tabs together.
+    pub fn load(&self) -> Load {
+        let loads = self.tabs.iter().map(|tab| tab.load());
+        loads.fold(Load::default(), |sum, load| Load {
+            unsent_bytes: sum.unsent_bytes + load.unsent_bytes,
+            working: sum.working + load.working,
+        })
+    }
+
+    /// The `profile.get` that wait for the first profile of a file.
+    pub fn waiting_for_profiles(&self) -> usize {
+        let files = self.files.iter();
+        files
+            .map(|file| lock(&file.root.job().profile).waiting())
+            .sum()
     }
 
     /// The tabs that have been greeted: a page listens after its `hello`.

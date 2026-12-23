@@ -28,6 +28,12 @@ pub(crate) struct ProfileState {
     waiting: Vec<(Arc<Tab>, Arc<Call>)>,
 }
 
+impl ProfileState {
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+}
+
 impl Files {
     /// Takes the profile of a container, unless there is one or it is being
     /// taken.

@@ -11,6 +11,7 @@ use bigjson_core::profile::Profile;
 
 use super::Running;
 pub use super::start_with;
+pub use crate::session::tab::Load;
 
 /// Called with the name of each request, before its work starts.
 pub type BeforeRequest = dyn Fn(&str) + Send + Sync;
@@ -37,10 +38,19 @@ pub struct Hooks {
     pub upload_pause_max: Option<Duration>,
 }
 
-/// Bytes of messages that wait for slow tabs, all tabs together.
+/// How long changes on disk are collected before a file is looked at.
+pub const COLLECT_TIME: Duration = crate::files::COLLECT_TIME;
+
+/// What all tabs together cost at this moment.
 #[must_use]
-pub fn unsent_bytes(server: &Running) -> usize {
-    server.app.files.hub().unsent_bytes()
+pub fn load(server: &Running) -> Load {
+    server.app.files.hub().load()
+}
+
+/// How many `profile.get` wait for the first profile of an open file.
+#[must_use]
+pub fn waiting_for_profiles(server: &Running) -> usize {
+    server.app.files.hub().waiting_for_profiles()
 }
 
 /// Holds threads until it is opened.
