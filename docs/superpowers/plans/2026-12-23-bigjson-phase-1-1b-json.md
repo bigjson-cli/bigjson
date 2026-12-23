@@ -28,7 +28,7 @@ Each task: switch on or write the tests, see them fail, write the code, see them
 
 - [x] Switch on `check_a_record`.
 - [x] `tests/scan_property.rs`: `agrees_with_serde_json`, `agrees_with_serde_json_on_damaged_text`, `each_fault_has_its_place`, `half_a_surrogate_is_valid`, `deep_nesting_needs_no_stack`, `numbers_follow_the_standard`, with input and result as in the plan.
-- [x] Added, in `machine.rs`: `pieces_change_nothing` (property): a text, damaged or not, given in pieces of 8 to 40 bytes, gives the same tokens and the same fault as in one piece.
+- [x] Added, in `machine.rs`: `pieces_change_nothing` (property): a text, damaged or not, given in pieces of 16 to 39 bytes, gives the same tokens and the same fault as in one piece.
 - [x] `scan/machine.rs`, `validate`, `decode_string`. Commit: `feat: check JSON texts`.
 
 ### Task 2: fields, children, one line
@@ -43,7 +43,7 @@ Each task: switch on or write the tests, see them fail, write the code, see them
 - [x] Switch on `decide_the_kind_of_a_file`, `a_syntax_error_ends_the_document`.
 - [x] `tests/doc_property.rs`: `a_document_equals_its_parsed_value`, `every_error_ends_after_the_records_before_it`, `records_are_there_before_the_end`, `the_member_that_is_being_read_is_listed`, `text_after_the_root_is_an_error`, `a_scalar_root_is_one_record`, `a_bad_byte_in_a_string_breaks_one_record`, `a_bad_byte_in_a_member_name_breaks_nothing`. The parts of them that need `draw` or `open` follow in tasks 4 and 5.
 - [x] Added: `an_index_goes_on_after_a_cancel`: cancelled in the middle, called again, the result is that of one run. `an_answer_stops_after_a_chunk`: records of 1 MiB; an answer covers just over `CHUNK_BYTES`, in both directions.
-- [x] Added: `records_of_all_sizes_are_found`, `two_threads_can_wait_for_one_index`, `a_document_of_brackets_is_indexed`, `a_document_without_a_value_has_no_records`.
+- [x] Added: `records_of_all_sizes_are_found`, `two_threads_can_wait_for_one_index`, `questions_are_answered_while_an_index_completes`, `a_record_that_ends_where_the_index_has_come_is_found`, `a_document_of_brackets_is_indexed`, `a_document_without_a_value_has_no_records`.
 - [x] Commit: `feat: open a document as a list of records`.
 
 ### Task 4: zoom
@@ -64,7 +64,7 @@ Each task: switch on or write the tests, see them fail, write the code, see them
 
 ## Decisions left to the package
 
-**The form of the parser state.** The parser is asked for the next token. Its state is one small enum, the offset of the next byte, and one bit for each open bracket (array or object). It may leave the last bytes of a piece unread, when they are the start of an escape, a word or a character; the next piece then starts there. So a piece has at least 8 bytes, unless it is the last one.
+**The form of the parser state.** The parser is asked for the next token. Its state is one small enum, the offset of the next byte, and one bit for each open bracket (array or object). It may leave the last bytes of a piece unread, when they are the start of an escape, a word or a character; the next piece then starts there. So a piece has at least 16 bytes (`PIECE_MIN_BYTES`), unless it is the last one.
 
 **How a container that is being read is told apart from a finished one.** The state behind the container holds the finished records, and the one record that the pass is inside of. That record has a start and no end. The end of the container is unknown until its closing bracket was read. `index` keeps the paused pass, so a later call goes on from there.
 
