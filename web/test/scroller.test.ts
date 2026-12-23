@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 // The data view on the demo server: scrolling, folding, keys and clicks. The view
 // has 20 lines, unless a test says otherwise.
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import type { LineRef } from '../src/files.ts';
@@ -453,6 +455,79 @@ describe('searches', () => {
     shown.backend.release();
     await drawn(shown);
     expect(shown.numbers()[0]).toBe('7,000');
+  });
+});
+
+describe('what is kept', () => {
+  /** Frees all memory that nothing refers to. */
+  const collect = () => {
+    setFlagsFromString('--expose-gc');
+    (runInNewContext('gc') as () => void)();
+  };
+
+  it('the lines of records that are gone are freed', async () => {
+    const shown = await show({ samples: [events] });
+    shown.session.foldAll(true, 3);
+    await settle();
+    const { id } = shown.line(0);
+    const record = new WeakRef(shown.place().windows?.record(id) as object);
+    await goTo(shown, { number: 500_000 });
+    expect(shown.place().windows?.record(id)).toBeNull();
+    collect();
+    expect(record.deref()).toBeUndefined();
+  });
+
+  /** How often the lines of a record are built while something is done. */
+  async function builds(shown: Shown, id: string, run: () => Promise<void>): Promise<number> {
+    const isOpen = vi.spyOn(shown.place().folds, 'isOpen');
+    await run();
+    const count = isOpen.mock.calls.filter(([of, path]) => of === id && path.length === 0).length;
+    isOpen.mockRestore();
+    return count;
+  }
+  const scroll = async (shown: Shown, lines: number) => {
+    const pages = Math.abs(lines) / 1_000;
+    for (let i = 0; i < pages; i++) {
+      shown.wheel(Math.sign(lines) * 1_000 * LINE);
+      await settle();
+    }
+  };
+
+  it('lines are kept for a number of records', async () => {
+    const shown = await show({ samples: [records(5_000)] });
+    const { id } = shown.line(0);
+    const thereAndBack = (lines: number) => async () => {
+      await scroll(shown, lines);
+      expect(shown.place().windows?.record(id)).not.toBeNull();
+      await scroll(shown, -lines);
+      expect(shown.line(0).id).toBe(id);
+    };
+    shown.wheel(500 * LINE);
+    await settle();
+    expect(
+      await builds(shown, id, async () => {
+        shown.wheel(-500 * LINE);
+        await settle();
+      }),
+    ).toBe(0);
+    expect(await builds(shown, id, thereAndBack(2_000))).toBe(1);
+  });
+
+  it('lines are kept up to a total', async () => {
+    const list = JSON.stringify(Array(2_000).fill(1)); // not cut, and 2,002 lines
+    const shown = await show({ samples: [fileOf(Array(200).fill(list))] });
+    shown.session.foldAll(true, 1);
+    await settle();
+    const { id } = shown.line(0);
+    const thereAndBack = (count: number) => async () => {
+      for (const dir of [1, -1]) {
+        shown.wheel(dir * count * 2_002 * LINE);
+        await settle();
+        expect(shown.numbers()[0]).toBe(String(dir === 1 ? count + 1 : 1));
+      }
+    };
+    expect(await builds(shown, id, thereAndBack(40))).toBe(0);
+    expect(await builds(shown, id, thereAndBack(190))).toBeGreaterThan(0);
   });
 });
 

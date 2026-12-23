@@ -13,8 +13,12 @@ import type { Opened, Windows } from './windows.ts';
 
 /** Stands for a record in a container that has none, only an error row. */
 const NO_RECORD: RecordId = '';
-/** Lines are kept for this many records. */
-const KEPT_LINES = 1_000;
+/** Lines are kept for this many records … */
+const KEPT_RECORDS = 1_000;
+/** … or, when the records are long, for so many that together they have this many lines. */
+const KEPT_LINES = 200_000;
+/** So many records are kept in any case. It is more than fit on a screen. */
+const KEPT_ALWAYS = 100;
 
 /** How far a container is indexed. */
 type Reached = Pick<IndexProgress, 'bytes' | 'records'>;
@@ -35,7 +39,9 @@ class Rows implements Source {
   readonly #session: Session;
   readonly #place: Place;
   readonly windows: Windows;
+  /** The oldest first. */
   readonly #entries = new Map<RecordId, Entry>();
+  #lineCount = 0;
   #changes = 0;
   #digits = 3;
 
@@ -48,11 +54,29 @@ class Rows implements Source {
   /** Something in the cache is new: every entry is looked at again before it is used. */
   changed(): void {
     this.#changes += 1;
+    for (const id of this.#entries.keys()) if (!this.has(id)) this.#drop(id);
   }
 
   /** The folds are new: no entry is right any more. */
   forget(): void {
     this.#entries.clear();
+    this.#lineCount = 0;
+  }
+
+  #drop(id: RecordId): void {
+    this.#lineCount -= this.#entries.get(id)?.lines.length ?? 0;
+    this.#entries.delete(id);
+  }
+
+  #keep(id: RecordId, entry: Entry): void {
+    this.#drop(id);
+    this.#entries.set(id, entry);
+    this.#lineCount += entry.lines.length;
+    for (const oldest of this.#entries.keys()) {
+      const { size } = this.#entries;
+      if (size <= KEPT_ALWAYS || (size <= KEPT_RECORDS && this.#lineCount <= KEPT_LINES)) break;
+      this.#drop(oldest);
+    }
   }
 
   has(id: RecordId): boolean {
@@ -71,10 +95,9 @@ class Rows implements Source {
       known.checked = this.#changes;
       return known.lines;
     }
-    if (this.#entries.size >= KEPT_LINES) this.#entries.clear();
     const entry: Entry = { ...facts, opened: [], lines: [], checked: this.#changes };
     entry.lines = this.#build(id, entry);
-    this.#entries.set(id, entry);
+    this.#keep(id, entry);
     return entry.lines;
   }
 
