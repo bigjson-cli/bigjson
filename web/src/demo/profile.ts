@@ -12,8 +12,8 @@ const MAX_DISTINCT = 50;
 const TOP_VALUES = 12;
 /** A format counts when so many of the field's texts fit it. */
 const FORMAT_SHARE = 0.9;
-/** An object with more members than this is answered without them. */
-const MAX_MEMBERS = 10_000;
+/** An object with more members than this is profiled like a list: LISTED_MEMBERS_MAX. */
+export const LISTED_MEMBERS_MAX = 1_000;
 
 const FORMATS: Record<string, RegExp> = {
   email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
@@ -96,7 +96,8 @@ export function profileList(container: Container, count: number): ProfileGetAnsw
   const sample = positions(count);
   for (const position of sample) {
     const record = container.record(position);
-    if (record.valid !== false) root.add(JSON.parse(record.text));
+    // A broken record has no value, and of a very large one only the start is here.
+    if (record.valid === true) root.add(JSON.parse(record.text));
   }
   return {
     fields: fieldsOf(root, [], Math.max(1, root.seen)),
@@ -106,14 +107,11 @@ export function profileList(container: Container, count: number): ProfileGetAnsw
   };
 }
 
+/** An object with few members: they are reported one by one. */
 export function profileObject(container: Container): ProfileGetAnswer {
-  const members =
-    container.count > MAX_MEMBERS
-      ? undefined
-      : Array.from({ length: container.count }, (_, i) => memberOf(container.record(i)));
   return {
     fields: [],
-    ...(members && { members }),
+    members: Array.from({ length: container.count }, (_, i) => memberOf(container.record(i))),
     suggestions: [],
     sampled: container.count,
     whole: true,

@@ -230,3 +230,13 @@ it('closing the last file leaves the focus on the empty screen', async () => {
   await until(() => session.files.length === 0, 'the file to close');
   expect(document.activeElement).toBe($('empty-open'));
 });
+
+it('an object that reports no members shows its fields', async () => {
+  await openPage({ samples: [orders] }, (backend) => {
+    backend.reply = ({ op }) => (op === 'profile.get' ? profile([field('n')]) : undefined);
+  });
+  await until(() => rows().length === 1, 'the fields');
+  expect(texts()).toEqual([['n', 'str', '']]);
+  rows()[0]?.click();
+  expect(card()?.querySelector('h2')?.textContent).toBe('n');
+});

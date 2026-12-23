@@ -1,5 +1,5 @@
 import type { Handlers } from '../handler.ts';
-import { profileList, profileObject } from '../profile.ts';
+import { LISTED_MEMBERS_MAX, profileList, profileObject } from '../profile.ts';
 import { follow } from './view.ts';
 
 export default {
@@ -8,8 +8,10 @@ export default {
     const container = follow(file.root, path);
     const index = server.index(file, path, container);
     if (container.kind === 'object') {
-      if (!index.done) await index.next(signal);
-      return profileObject(container);
+      while (!index.done) await index.next(signal);
+      return container.count > LISTED_MEMBERS_MAX
+        ? profileList(container, container.count)
+        : profileObject(container);
     }
     // With no record known yet, the answer waits for the first ones.
     while (!index.done && index.records === 0) await index.next(signal);

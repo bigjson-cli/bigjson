@@ -6,7 +6,7 @@ import type { SampleFile } from '../data.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import type { DemoServer } from '../server.ts';
 
-/** `limits.rs`: FS_LIST_MAX_ENTRIES and FS_COMPLETE_MAX_PATHS. */
+/** `limits.rs`: FOLDER_ENTRIES_MAX and PATH_COMPLETIONS_MAX. */
 const LIST_MAX = 10_000;
 const COMPLETE_MAX = 20;
 /** The folder in which the demo was "started". */

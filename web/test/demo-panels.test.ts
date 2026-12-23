@@ -108,3 +108,19 @@ it('a better profile follows when the index is done', async () => {
   const second = await ask('profile.get', { file: 1, container: [] });
   expect(second.sampled).toBeGreaterThan(first.sampled);
 });
+
+it('an object with more than 1,000 members is profiled like a list', async () => {
+  const wide = (count: number): SampleFile => ({
+    ...orders,
+    name: `${count}.json`,
+    content: Array.from({ length: count }, (_, i) => ({ key: `k${i}`, value: `{"n":${i}}` })),
+  });
+  const server = new DemoServer({ samples: [wide(1_000), wide(1_001)] });
+  const { ask } = connect(server);
+  const few = await ask('profile.get', { file: 1, container: [] });
+  expect(few.members).toHaveLength(1_000);
+  const many = await ask('profile.get', { file: 2, container: [] });
+  expect(many.members).toBeUndefined();
+  expect(many.fields).toMatchObject([{ path: 'n', presence: 1, types: [{ type: 'integer' }] }]);
+  expect(many).toMatchObject({ sampled: 1_001, whole: true });
+});

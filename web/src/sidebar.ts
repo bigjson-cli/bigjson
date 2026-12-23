@@ -142,8 +142,8 @@ function mountFields(session: Session): void {
     card.close();
     const { place } = session;
     const profile = place?.profile ?? null;
-    // The kind is not known while the view is opened; members are only there for an object.
-    const isObject = place?.windows?.view.kind === 'object' || Boolean(profile?.members);
+    // Only an object with few members reports them. A larger one is profiled like a list.
+    const isObject = Boolean(profile?.members);
     const wanted = search.value.trim().toLowerCase();
     const matches = (path: string) => path.toLowerCase().includes(wanted);
 
@@ -156,9 +156,7 @@ function mountFields(session: Session): void {
     count.textContent = profile ? String(entries.length) : '';
     list.replaceChildren(...items);
     if (items.length > 0 || !place) return;
-    let note = 'Reading a sample…';
-    if (profile) note = isObject && !profile.members ? 'Too many members to list' : 'No matching field';
-    list.append(h('li.side-note', {}, note));
+    list.append(h('li.side-note', {}, profile ? 'No matching field' : 'Reading a sample…'));
   }
 
   function row(name: string, badge: string, share: string, onclick: () => void): HTMLButtonElement {
