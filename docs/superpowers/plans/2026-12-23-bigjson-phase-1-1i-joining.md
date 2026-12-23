@@ -27,7 +27,7 @@ Compared are `text`, `valid`, `reason`, `number`, `key` and the codes.
 
 ## Task 2: end to end
 
-Files: `e2e/{program.ts,scroll.spec.ts,zoom.spec.ts,open.spec.ts,safety.spec.ts,keys.spec.ts}`, `playwright.config.ts`, `package.json` (script `e2e`, `@playwright/test` 1.66.1), `package-lock.json`.
+Files: `e2e/{page.ts,program.ts,scroll.spec.ts,zoom.spec.ts,open.spec.ts,safety.spec.ts,keys.spec.ts}`, `playwright.config.ts`, `package.json` (script `e2e`, `@playwright/test` 1.66.1), `package-lock.json`.
 
 | Test | File | Input | Result |
 |---|---|---|---|
@@ -48,6 +48,8 @@ Files: `e2e/{program.ts,scroll.spec.ts,zoom.spec.ts,open.spec.ts,safety.spec.ts,
 | `shows HTML as text` | safety | `<script>`, `<img onerror>` in keys, values, a broken line, the file name | text only; no mark on `window` |
 | `the policy holds` | safety | the pages of a session | no violation of the security policy |
 | `every shortcut` | keys | each key of the shortcuts dialog | its action |
+| `opens a large record in parts` (added) | zoom | a record above 1 MiB | stubs; the large list opens on its own |
+| `shows where a document breaks, and reopens it as lines` (added) | zoom | a document with a syntax error | the error row; after `Reopen as JSONL` the lines |
 
 ## Task 7: two mends between packages
 
@@ -55,7 +57,7 @@ Each with a test that fails first, each a commit of its own.
 
 | Fault | Files | Test and result |
 |---|---|---|
-| A zoomed container shows `indexing` without a count that grows: `Place` (1f-1) has no count, the status bar (1g) cannot show one (UI reference, section 9) | `src/{files,session,statusbar}.ts` | `test/statusbar.test.ts`, `a zoomed container that is indexed shows its count`: the count grows, then `indexed` |
+| A zoomed container shows `indexing` without a count that grows: `Place` (1f-1) has no count, the status bar (1g) cannot show one (UI reference, section 9) | `src/{files,session,statusbar}.ts` | `test/statusbar.test.ts`, `a zoomed container that is indexed shows its count`: the count grows; `indexing N%` when the end is known |
 | Two late texts within one frame move the rows (`#keepPlace` returns early before the frame) | `src/scroller.ts` | `test/scroller.test.ts`, `two texts within one frame do not move the rows` |
 
 ## Task 3: the workflow
@@ -77,6 +79,12 @@ The first four rows of the spec's table "Targets" on a 2 GiB file, measured with
 ## Task 4: the allocator
 
 Needs the target `x86_64-unknown-linux-musl` and a C compiler for it. When they are not on the machine, nothing is added and the report says how to measure it.
+
+## What differs from the plan
+
+- `drags to the end while indexing`: a 2 GiB file in the page cache is indexed in about 0.15 s, faster than a drag. The test drops the file from the page cache and opens it from the loaded page. Only Linux can be asked for that, so the test is skipped on macOS and Windows.
+- Task 4 was not done: the machine has no musl target and no C compiler for it.
+- `biome.json`: the Playwright rules, which the new dependency switches on, are off for `test/` and `contract/`.
 
 ## Decisions left to the package
 
