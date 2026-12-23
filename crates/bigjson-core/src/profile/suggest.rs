@@ -709,16 +709,30 @@ mod tests {
         #[test]
         fn the_share_is_what_the_condition_finds(
             records in vec(record(), 1..150),
-            document in any::<bool>(),
+            shape in 0..3,
         ) {
             let records: Vec<&str> = records.iter().map(String::as_str).collect();
-            if document {
-                // A document has no broken records.
-                let records: Vec<&str> =
-                    records.into_iter().filter(|record| *record != "{\"a\":").collect();
-                check(&of_document(&format!("[{}]", records.join(","))), &records)?;
+            let lines = || check(&of_lines(&(records.join("\n") + "\n")), &records);
+            if shape == 0 {
+                lines()?;
             } else {
-                check(&of_lines(&(records.join("\n") + "\n")), &records)?;
+                // A document has no broken records.
+                let records: Vec<&str> = records
+                    .iter()
+                    .copied()
+                    .filter(|record| *record != "{\"a\":")
+                    .collect();
+                if shape == 1 {
+                    check(&of_document(&format!("[{}]", records.join(","))), &records)?;
+                } else {
+                    // The records of an object are the values of its members.
+                    let members: Vec<String> = records
+                        .iter()
+                        .enumerate()
+                        .map(|(at, record)| format!("\"k{at}\":{record}"))
+                        .collect();
+                    check(&of_document(&format!("{{{}}}", members.join(","))), &records)?;
+                }
             }
         }
 
