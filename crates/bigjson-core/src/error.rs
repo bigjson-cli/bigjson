@@ -35,6 +35,12 @@ pub enum ErrorCode {
     /// `read_failed`: the system reports an error while reading, for example
     /// because the disk was unplugged.
     ReadFailed,
+    /// `exists`: there is something at the path that is to be written.
+    Exists,
+    /// `no_space`: the disk is full, or the user may not use more of it.
+    NoSpace,
+    /// `write_failed`: the system reports another error while writing.
+    WriteFailed,
     /// `internal`: a fault in the program. It stays the last code: the test of
     /// [`ErrorCode::ALL`] then notices a new code that is missing there.
     Internal,
@@ -42,7 +48,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// All codes, in the order of the enum.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::NotFound,
         Self::NoPermission,
         Self::IsFolder,
@@ -55,6 +61,9 @@ impl ErrorCode {
         Self::Changed,
         Self::Cancelled,
         Self::ReadFailed,
+        Self::Exists,
+        Self::NoSpace,
+        Self::WriteFailed,
         Self::Internal,
     ];
 
@@ -74,12 +83,15 @@ impl ErrorCode {
             Self::Changed => "changed",
             Self::Cancelled => "cancelled",
             Self::ReadFailed => "read_failed",
+            Self::Exists => "exists",
+            Self::NoSpace => "no_space",
+            Self::WriteFailed => "write_failed",
             Self::Internal => "internal",
         }
     }
 }
 
-/// An error while opening or reading a file. Its text is a full sentence for
+/// An error while opening, reading or writing a file. Its text is a full sentence for
 /// the user. The errors of a condition are in `cond`, because they carry a
 /// place in the text.
 #[derive(Debug, thiserror::Error)]
@@ -136,6 +148,26 @@ pub enum Error {
     /// The system reports an error while reading.
     #[error("The file cannot be read: {0}")]
     Read(#[from] io::Error),
+    /// There is something at the path, and it is not to be replaced.
+    #[error("{path} exists")]
+    Exists {
+        /// Only the last part of the path: the user is asked about this name.
+        path: PathBuf,
+    },
+    /// The disk is full, or the user may not use more of it.
+    #[error("There is not enough space for {path}")]
+    NoSpace {
+        /// The path of the file that was to be written.
+        path: PathBuf,
+    },
+    /// The system reports another error while writing.
+    #[error("{path} cannot be written: {reason}")]
+    Write {
+        /// The path of the file that was to be written.
+        path: PathBuf,
+        /// What the system says.
+        reason: io::Error,
+    },
     /// A fault in the program ended a pass, or an export.
     #[error("Something went wrong while filtering")]
     Fault,
@@ -156,6 +188,9 @@ impl Error {
             Self::Changed => ErrorCode::Changed,
             Self::Cancelled => ErrorCode::Cancelled,
             Self::Read(_) => ErrorCode::ReadFailed,
+            Self::Exists { .. } => ErrorCode::Exists,
+            Self::NoSpace { .. } => ErrorCode::NoSpace,
+            Self::Write { .. } => ErrorCode::WriteFailed,
             Self::Fault => ErrorCode::Internal,
         }
     }

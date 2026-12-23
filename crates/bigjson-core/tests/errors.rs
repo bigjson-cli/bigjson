@@ -62,6 +62,26 @@ fn every_error_has_its_code_and_its_sentence() {
             "The file cannot be read: the disk is gone",
         ),
         (
+            Error::Exists {
+                path: PathBuf::from("big.jsonl"),
+            },
+            "exists",
+            "big.jsonl exists",
+        ),
+        (
+            Error::NoSpace { path: path() },
+            "no_space",
+            "There is not enough space for data/big.jsonl",
+        ),
+        (
+            Error::Write {
+                path: path(),
+                reason: io::Error::other("the disk is gone"),
+            },
+            "write_failed",
+            "data/big.jsonl cannot be written: the disk is gone",
+        ),
+        (
             Error::Fault,
             "internal",
             "Something went wrong while filtering",
