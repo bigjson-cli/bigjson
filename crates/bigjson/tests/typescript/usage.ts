@@ -38,6 +38,9 @@ export const everyRequestHasAnAnswer: Same<Op, keyof Answers> = true;
 send({ id: 7, op: 'view.window', view: 3, from: { id: '8421376' }, dir: 1, count: 200, inclusive: true });
 send({ id: 8, op: 'hello' });
 send({ id: 9, op: 'prefs.set', key: 'theme', value: 'dark' });
+send({ id: 10, op: 'prefs.set', key: 'historyUse', value: 'a = 1' });
+send({ id: 11, op: 'prefs.set', key: 'historyStar', value: { text: 'a = 1', starred: true } });
+send({ id: 12, op: 'prefs.set', key: 'historyClear', value: {} });
 
 // @ts-expect-error `view` is missing
 send({ id: 1, op: 'view.close' });
@@ -53,6 +56,8 @@ send({ id: 1, op: 'view.window', view: 3, from: { id: '0' }, dir: 1, count: 9 })
 send({ id: 1, op: 'record.get', file: 1, container: [], record: 0 });
 // @ts-expect-error `spec` may be null, but not absent
 send({ id: 1, op: 'view.open', file: 1, container: [] });
+// @ts-expect-error the history changes in steps, not as a whole
+send({ id: 1, op: 'prefs.set', key: 'history', value: [] });
 // @ts-expect-error the theme is not a flag
 send({ id: 1, op: 'prefs.set', key: 'theme', value: true });
 

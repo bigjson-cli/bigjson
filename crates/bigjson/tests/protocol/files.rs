@@ -1,12 +1,12 @@
 //! `hello`, `prefs.*`, `fs.*`, `file.*` and `cancel`.
 
 use bigjson::protocol::{
-    Cancel, FileClose, FileOpen, FileReload, FsComplete, FsList, FsLocate, FsRecent, Hello,
-    PrefsGet, PrefsSet,
+    Cancel, ClientRequest, Empty, FileClose, FileOpen, FileReload, FsComplete, FsList, FsLocate,
+    FsRecent, Hello, HistoryEntry, PrefsGet, PrefsSet,
 };
 use serde_json::{Value, json};
 
-use crate::{answer, request};
+use crate::{answer, refusal, request};
 
 pub const REQUESTS: &[&str] = &[
     r#"{"id": 1, "op": "hello"}"#,
@@ -17,8 +17,6 @@ pub const REQUESTS: &[&str] = &[
     r#"{"id": 6, "op": "prefs.set", "key": "depth", "value": 2}"#,
     r#"{"id": 7, "op": "prefs.set", "key": "depth", "value": null}"#,
     r#"{"id": 8, "op": "prefs.set", "key": "stripFolded", "value": true}"#,
-    r#"{"id": 9, "op": "prefs.set", "key": "history",
-        "value": [{"text": "level == \"error\"", "starred": true}]}"#,
     r#"{"id": 10, "op": "fs.list", "path": "/data", "all": false}"#,
     r#"{"id": 11, "op": "fs.complete", "prefix": "/data/ex"}"#,
     r#"{"id": 12, "op": "fs.recent"}"#,
@@ -31,6 +29,10 @@ pub const REQUESTS: &[&str] = &[
     r#"{"id": 18, "op": "file.reload", "file": 1}"#,
     r#"{"id": 19, "op": "file.reload", "file": 1, "as": "jsonl"}"#,
     r#"{"id": 20, "op": "cancel", "target": 7}"#,
+    r#"{"id": 21, "op": "prefs.set", "key": "historyUse", "value": "level == \"error\""}"#,
+    r#"{"id": 22, "op": "prefs.set", "key": "historyStar",
+        "value": {"text": "level == \"error\"", "starred": true}}"#,
+    r#"{"id": 23, "op": "prefs.set", "key": "historyClear", "value": {}}"#,
 ];
 
 #[test]
@@ -66,7 +68,8 @@ fn prefs() {
 }
 
 /// The names of preferences are written twice in the Rust types: as the fields
-/// of `Prefs` and as the keys of `prefs.set`. They must agree.
+/// of `Prefs` and as the keys of `prefs.set`. They must agree. Only the history
+/// is no preference: it changes in steps.
 #[test]
 fn every_preference_can_be_set() {
     let prefs = json!({
@@ -76,9 +79,45 @@ fn every_preference_can_be_set() {
     let read = answer::<PrefsGet>(&with(&prefs, "re", 1).to_string());
     let written = serde_json::to_value(read).expect("preferences can be written");
     assert_eq!(written, prefs);
-    for (key, value) in prefs.as_object().expect("an object") {
+    let preferences = prefs.as_object().expect("an object").iter();
+    for (key, value) in preferences.filter(|(key, _)| *key != "history") {
         request(&json!({"id": 1, "op": "prefs.set", "key": key, "value": value}).to_string());
     }
+}
+
+#[test]
+fn the_history_changes_in_steps() {
+    let step = |text| {
+        let ClientRequest::PrefsSet(step) = request(text) else {
+            panic!("not a prefs.set: {text}");
+        };
+        step
+    };
+    assert_eq!(
+        step(r#"{"id": 1, "op": "prefs.set", "key": "historyUse", "value": "level == \"error\""}"#),
+        PrefsSet::HistoryUse("level == \"error\"".to_owned())
+    );
+    assert_eq!(
+        step(
+            r#"{"id": 1, "op": "prefs.set", "key": "historyStar",
+                "value": {"text": "a == 1", "starred": true}}"#
+        ),
+        PrefsSet::HistoryStar(HistoryEntry {
+            text: "a == 1".to_owned(),
+            starred: true,
+        })
+    );
+    assert_eq!(
+        step(r#"{"id": 1, "op": "prefs.set", "key": "historyClear", "value": {}}"#),
+        PrefsSet::HistoryClear(Empty {})
+    );
+}
+
+/// Two tabs would overwrite each other's filters with it.
+#[test]
+fn the_whole_history_is_not_taken() {
+    let error = refusal(r#"{"id": 1, "op": "prefs.set", "key": "history", "value": []}"#);
+    assert!(error.contains("`history`"), "{error}");
 }
 
 fn with(object: &Value, key: &str, value: u64) -> Value {

@@ -870,10 +870,18 @@ export type PrefsGet = Record<symbol, never>;
 
 /**
  * `prefs.set`: stores one preference. `key` is the name of a field of the
- * answer to `prefs.get`, and `value` its new value. `history` always carries
- * the whole list. Phase 1.
+ * answer to `prefs.get`, and `value` its new value. The history changes in
+ * steps instead, so that two tabs do not overwrite each other's filters.
+ * Phase 1; the history from phase 2.
+ *
+ * - `historyUse`: a filter was used. It comes first, and keeps its star if it
+ *   was there already. The oldest ones without a star are dropped when there are
+ *   too many.
+ * - `historyStar`: sets or takes away the star of a filter, which stays in its
+ *   place. For a text that is not in the list it does nothing.
+ * - `historyClear`: drops every filter without a star.
  */
-export type PrefsSet = { "key": "theme", "value": Theme } | { "key": "wrap", "value": boolean } | { "key": "colours", "value": boolean } | { "key": "depth", "value": number | null } | { "key": "stripFolded", "value": boolean } | { "key": "history", "value": Array<HistoryEntry> };
+export type PrefsSet = { "key": "theme", "value": Theme } | { "key": "wrap", "value": boolean } | { "key": "colours", "value": boolean } | { "key": "depth", "value": number | null } | { "key": "stripFolded", "value": boolean } | { "key": "historyUse", "value": string } | { "key": "historyStar", "value": HistoryEntry } | { "key": "historyClear", "value": Empty };
 
 /**
  * `profile.get`: the fields of a container, taken from a sample. The answer

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::common::FileId;
+use super::common::{Empty, FileId};
 
 /// `hello`: the first request of a page. Phase 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -76,8 +76,16 @@ pub struct Prefs {
 }
 
 /// `prefs.set`: stores one preference. `key` is the name of a field of the
-/// answer to `prefs.get`, and `value` its new value. `history` always carries
-/// the whole list. Phase 1.
+/// answer to `prefs.get`, and `value` its new value. The history changes in
+/// steps instead, so that two tabs do not overwrite each other's filters.
+/// Phase 1; the history from phase 2.
+///
+/// - `historyUse`: a filter was used. It comes first, and keeps its star if it
+///   was there already. The oldest ones without a star are dropped when there are
+///   too many.
+/// - `historyStar`: sets or takes away the star of a filter, which stays in its
+///   place. For a text that is not in the list it does nothing.
+/// - `historyClear`: drops every filter without a star.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "key", content = "value", rename_all = "camelCase")]
 pub enum PrefsSet {
@@ -86,7 +94,9 @@ pub enum PrefsSet {
     Colours(bool),
     Depth(Option<u32>),
     StripFolded(bool),
-    History(Vec<HistoryEntry>),
+    HistoryUse(String),
+    HistoryStar(HistoryEntry),
+    HistoryClear(Empty),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
