@@ -191,7 +191,10 @@ impl<'a> Place<'_, 'a> {
         right: &'a Operand<O::Picker>,
         test: impl Fn(&Val<'a>, &Val<'a>) -> bool,
     ) -> bool {
-        let (left, right) = (self.read::<O>(left), self.read::<O>(right));
+        // The right side can hold further tests. The left one is only read after
+        // it, because reading can copy a text as large as the record.
+        let (left, right) = (self.operand::<O>(left), self.operand::<O>(right));
+        let (left, right) = (left.map(Val::read::<O>), right.map(Val::read::<O>));
         left.some_pair::<O>(&right, test)
     }
 

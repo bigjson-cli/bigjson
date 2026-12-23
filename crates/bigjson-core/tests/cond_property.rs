@@ -248,3 +248,10 @@ fn holds_few_copies(condition: &str) {
 fn a_calculation_holds_no_text() {
     holds_few_copies(&format!("{} == 1", ["a"; 200].join(" + ")));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn nested_comparisons_hold_few_texts() {
+    let (open, close) = ("a == (".repeat(190), ")".repeat(190));
+    holds_few_copies(&format!("{open}a{close}"));
+}
