@@ -1,0 +1,4 @@
+85	{"ts":"2026-01-01T00:00:02.219Z","session":"d29c8c1bcdc6","user_id":null,"event":"purchase","url":"/checkout/done","x":573,"y":706,"ms":1705}
+119	{"ts":"2026-01-01T00:00:03.119Z","session":"cd2cc0c0aa2d","user_id":27398,"event":"purchase","url":"/checkout/done","x":1365,"y":1018,"ms":1171}
+145	{"ts":"2026-01-01T00:00:03.782Z","session":"af7c9c0bcaab","user_id":45692,"event":"purchase","url":"/checkout/done","x":942,"y":778,"ms":794}
+99999	{"ts":"2026-01-01T00:43:19.992Z","session":"72a6d382be13","user_id":796,"event":"view","url":"/p/wool-cap","x":1444,"y":63,"ms":852}

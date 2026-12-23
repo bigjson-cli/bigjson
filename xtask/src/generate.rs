@@ -1,21 +1,139 @@
 //! `cargo xtask gen`: writes synthetic test files. Written in phase 0, package 0d.
+//!
+//! The records are those of the preview's sample data, the recipe in
+//! `design/mockup/js/data.js`. A record depends only on the seed and on its
+//! index, so the same options give the same bytes on every system.
 
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-// The command uses these from Task 3 on.
-#[allow(dead_code)]
+mod clickstream;
+mod events;
 mod json;
-#[allow(dead_code)]
+mod orders;
+mod output;
 mod random;
-#[allow(dead_code)]
+mod report;
 mod time;
+mod users;
+mod vocabulary;
+
+use report::{Marks, Tally};
+
+/// The data sets of the recipe.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Dataset {
+    /// Requests of a web shop, as JSONL
+    Events,
+    /// Orders, as one JSON document
+    Orders,
+    /// User accounts, as JSONL
+    Users,
+    /// Events of a browser, as JSONL
+    Clickstream,
+}
+
+impl Dataset {
+    /// True for one JSON document, false for JSONL.
+    fn is_document(self) -> bool {
+        matches!(self, Self::Orders)
+    }
+
+    /// Where the file goes without `--out`.
+    fn default_path(self) -> PathBuf {
+        PathBuf::from(match self {
+            Self::Events => "target/gen/events.jsonl",
+            Self::Orders => "target/gen/orders.json",
+            Self::Users => "target/gen/users.jsonl",
+            Self::Clickstream => "target/gen/clickstream.jsonl",
+        })
+    }
+
+    /// Appends record `index` to `out`.
+    fn record(self, seed: u64, index: u64, out: &mut String) -> Marks {
+        let make = match self {
+            Self::Events => events::record,
+            Self::Orders => orders::record,
+            Self::Users => users::record,
+            Self::Clickstream => clickstream::record,
+        };
+        make(seed, index, out)
+    }
+
+    /// The names and counts of the oddities that this data set can have.
+    fn oddities(self, tally: &Tally) -> Vec<(&'static str, u64)> {
+        match self {
+            Self::Events => vec![
+                ("missing-user-id", tally.missing_user_id),
+                ("bad-email", tally.bad_email),
+                ("latency-as-text", tally.latency_as_text),
+            ],
+            Self::Orders => vec![("long-notes", tally.long_notes)],
+            Self::Users | Self::Clickstream => Vec::new(),
+        }
+    }
+}
 
 /// Options of `cargo xtask gen`.
 #[derive(clap::Args)]
-pub struct Args {}
+pub struct Args {
+    /// The data set to write
+    #[arg(long, value_enum, default_value_t = Dataset::Events)]
+    dataset: Dataset,
+    /// The number of records
+    #[arg(long, value_name = "N")]
+    records: u64,
+    /// Another seed gives other records; 0 gives those of the preview
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    seed: u64,
+    /// The file to write [default: target/gen/DATASET.jsonl, or .json for
+    /// orders, under the current folder]
+    #[arg(long, value_name = "PATH")]
+    out: Option<PathBuf>,
+}
 
 /// Runs the command and returns its exit code.
-pub fn run(_args: Args) -> ExitCode {
-    eprintln!("cargo xtask gen is not written yet (phase 0, package 0d)");
-    ExitCode::from(2)
+pub fn run(args: Args) -> ExitCode {
+    let path = args
+        .out
+        .clone()
+        .unwrap_or_else(|| args.dataset.default_path());
+    match write_file(&args, &path) {
+        Ok(tally) => {
+            print(args.dataset, &path, &tally);
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("cannot write {}: {error}", path.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Creates the file and its folders, and writes the records.
+fn write_file(args: &Args, path: &Path) -> io::Result<Tally> {
+    if let Some(folder) = path.parent() {
+        // The parent of a bare file name is the empty path.
+        if !folder.as_os_str().is_empty() {
+            fs::create_dir_all(folder)?;
+        }
+    }
+    let mut out = BufWriter::with_capacity(1 << 20, File::create(path)?);
+    let tally = output::write(args.dataset, args.seed, args.records, &mut out)?;
+    // Dropping the writer would hide an error of the last write.
+    out.flush()?;
+    Ok(tally)
+}
+
+/// Prints the path, the size and the counts.
+fn print(dataset: Dataset, path: &Path, tally: &Tally) {
+    println!("path: {}", path.display());
+    println!("bytes: {}", tally.bytes);
+    println!("records: {}", tally.records);
+    println!("broken: {}", tally.broken);
+    for (name, count) in dataset.oddities(tally) {
+        println!("{name}: {count}");
+    }
 }
