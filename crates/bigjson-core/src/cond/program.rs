@@ -7,6 +7,7 @@
 //!
 //! `P` is [`Outside::Picker`] everywhere.
 
+use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::mem::take;
 
@@ -120,20 +121,35 @@ pub(super) fn program<O: Outside>(tree: &Tree) -> Program<O::Picker> {
     Program {
         logic,
         checks: builder.checks,
-        scope: scope::<O>(builder.paths),
+        scope: builder.paths.scope::<O>(),
     }
 }
 
-fn scope<O: Outside>(paths: Vec<Vec<PathStep>>) -> Scope<O::Picker> {
-    Scope {
-        picker: O::picker(&paths),
-        paths,
+/// The paths of a scope, with the place of each.
+#[derive(Default)]
+struct Paths(HashMap<Vec<PathStep>, usize>);
+
+impl Paths {
+    /// The place of a path, which is added when it is new.
+    fn place(&mut self, path: Vec<PathStep>) -> usize {
+        let next = self.0.len();
+        *self.0.entry(path).or_insert(next)
+    }
+
+    fn scope<O: Outside>(self) -> Scope<O::Picker> {
+        let mut paths: Vec<_> = self.0.into_iter().collect();
+        paths.sort_unstable_by_key(|(_, place)| *place);
+        let paths: Vec<_> = paths.into_iter().map(|(path, _)| path).collect();
+        Scope {
+            picker: O::picker(&paths),
+            paths,
+        }
     }
 }
 
 struct Builder<O> {
     /// The paths of the scope that is being built.
-    paths: Vec<Vec<PathStep>>,
+    paths: Paths,
     /// What the outermost test that is being built holds so far. `None` between
     /// the tests.
     uses: Option<Uses>,
@@ -144,7 +160,7 @@ struct Builder<O> {
 impl<O> Default for Builder<O> {
     fn default() -> Self {
         Self {
-            paths: Vec::new(),
+            paths: Paths::default(),
             uses: None,
             checks: false,
             outside: PhantomData,
@@ -268,12 +284,10 @@ impl<O: Outside> Builder<O> {
         };
         let start: Vec<_> = steps.iter().map_while(picked).collect();
         let rest = steps[start.len()..].to_vec();
-        let known = self.paths.iter().position(|path| *path == start);
-        let start = known.unwrap_or_else(|| {
-            self.paths.push(start);
-            self.paths.len() - 1
-        });
-        Operand::Path { start, rest }
+        Operand::Path {
+            start: self.paths.place(start),
+            rest,
+        }
     }
 
     fn items(&mut self, function: Function, arguments: &[Tree]) -> Operand<O::Picker> {
@@ -285,7 +299,7 @@ impl<O: Outside> Builder<O> {
             function,
             array,
             condition,
-            scope: scope::<O>(paths),
+            scope: paths.scope::<O>(),
         }))
     }
 }

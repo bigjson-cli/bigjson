@@ -6,7 +6,7 @@ use super::eval;
 use super::pattern::COMPILED;
 use super::plain::{LINE, samples};
 use super::stand_in::StandIn;
-use super::{Content, Subject, analyze_with, parse, program};
+use super::{Content, Subject, analyze_with, facts, parse, program};
 use crate::kind::ContainerKind;
 use crate::path::{FieldPath, FieldStep};
 use crate::profile::{Field, Profile, Scalar, SeenType, SeenValue};
@@ -38,6 +38,19 @@ fn a_pattern_is_compiled_once() {
     let analysis = analyze_with::<StandIn>(text, text.len(), ContainerKind::List, None);
     assert!(!analysis.completions.is_empty());
     assert_eq!(COMPILED.get() - before, 3);
+}
+
+/// With a search through all fields for each field, this needs minutes.
+#[test]
+fn many_fields_are_compiled_quickly() {
+    let start = std::time::Instant::now();
+    let fields: Vec<_> = (0..100_000).map(|at| format!("f{at}")).collect();
+    let text = format!("{0} or {0}", fields.join(" or "));
+    let tree = parse::<StandIn>(&text).expect("it compiles");
+    assert_eq!(facts::facts(&tree).0.fields.len(), fields.len());
+    let program = program::program::<StandIn>(&tree);
+    assert_eq!(program.scope.paths.len(), fields.len());
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
 /// Pieces of conditions, joined without any order.

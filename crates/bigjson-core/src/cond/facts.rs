@@ -1,5 +1,7 @@
 //! What a condition reads, and the texts to mark in the view.
 
+use std::collections::HashSet;
+
 use super::tree::{Function, Literal, TextTest, Tree};
 use super::{Highlight, MetaField, Reads};
 use crate::path::{FieldPath, FieldStep};
@@ -20,6 +22,8 @@ pub(super) fn facts(tree: &Tree) -> (Reads, Vec<Highlight>) {
 #[derive(Default)]
 struct Facts {
     reads: Reads,
+    /// The fields in `reads`, to find them quickly.
+    known: HashSet<FieldPath>,
     highlights: Vec<Highlight>,
     has_path: bool,
 }
@@ -112,7 +116,7 @@ impl Facts {
 
     fn field(&mut self, steps: Vec<FieldStep>) {
         let path = FieldPath(steps);
-        if !self.reads.fields.contains(&path) {
+        if self.known.insert(path.clone()) {
             self.reads.fields.push(path);
         }
     }
