@@ -347,7 +347,12 @@ re?: number, code: ErrorCode,
 /**
  * A sentence for the user.
  */
-message: string, view?: ViewId, file?: FileId, };
+message: string, view?: ViewId, file?: FileId, 
+/**
+ * What to underline in the filter text. Only with the codes `filter` and
+ * `regex`.
+ */
+span?: TextRange, };
 
 /**
  * `export`: writes the records that match the view's spec. Phase 2.
@@ -652,6 +657,11 @@ files: Array<OpenFile>,
 openDialog?: string, };
 
 /**
+ * A text to mark in the records of a view (Conditions reference, section 9).
+ */
+export type Highlight = { "kind": "text", text: string, ignoreCase: boolean, } | { "kind": "pattern", pattern: string, flags: string, };
+
+/**
  * A filter in the history.
  */
 export type HistoryEntry = { text: string, starred: boolean, };
@@ -689,7 +699,12 @@ bytes: number,
 /**
  * The records found so far.
  */
-records: number, done: boolean, };
+records: number, done: boolean, 
+/**
+ * The bytes of the container, as soon as its end is known, also before
+ * `done`. Absent until then.
+ */
+size?: number, };
 
 /**
  * A kind of violation and the number of records that have it.
@@ -769,7 +784,11 @@ export type NumberStats = { min: string, median: string,
 /**
  * 95% of the numbers are not above it.
  */
-p95: string, max: string, };
+p95: string, max: string, 
+/**
+ * `median` and `p95` are estimates. Absent means no.
+ */
+estimated?: boolean, };
 
 /**
  * An open file.
@@ -851,10 +870,18 @@ export type PrefsGet = Record<symbol, never>;
 
 /**
  * `prefs.set`: stores one preference. `key` is the name of a field of the
- * answer to `prefs.get`, and `value` its new value. `history` always carries
- * the whole list. Phase 1.
+ * answer to `prefs.get`, and `value` its new value. The history changes in
+ * steps instead, so that two tabs do not overwrite each other's filters.
+ * Phase 1; the history from phase 2.
+ *
+ * - `historyUse`: a filter was used. It comes first, and keeps its star if it
+ *   was there already. The oldest ones without a star are dropped when there are
+ *   too many.
+ * - `historyStar`: sets or takes away the star of a filter, which stays in its
+ *   place. For a text that is not in the list it does nothing.
+ * - `historyClear`: drops every filter without a star.
  */
-export type PrefsSet = { "key": "theme", "value": Theme } | { "key": "wrap", "value": boolean } | { "key": "colours", "value": boolean } | { "key": "depth", "value": number | null } | { "key": "stripFolded", "value": boolean } | { "key": "history", "value": Array<HistoryEntry> };
+export type PrefsSet = { "key": "theme", "value": Theme } | { "key": "wrap", "value": boolean } | { "key": "colours", "value": boolean } | { "key": "depth", "value": number | null } | { "key": "stripFolded", "value": boolean } | { "key": "historyUse", "value": string } | { "key": "historyStar", "value": HistoryEntry } | { "key": "historyClear", "value": Empty };
 
 /**
  * `profile.get`: the fields of a container, taken from a sample. The answer
@@ -887,7 +914,11 @@ sampled: number,
  * The sample holds every record of the container, so its shares are exact:
  * the UI does not mark them with `≈`.
  */
-whole: boolean, };
+whole: boolean, 
+/**
+ * Fields were left out because there are too many. Absent means no.
+ */
+partly?: boolean, };
 
 /**
  * `profile.ready`: `profile.get` has a first or a better answer. Phase 1.
@@ -1079,6 +1110,16 @@ field: string | null, };
  */
 export type SuggestionGroup = "values" | "missing" | "types" | "formats" | "numbers" | "empties" | "broken" | "large";
 
+/**
+ * A part of filter text, in UTF-16 units from 0, as JavaScript counts.
+ */
+export type TextRange = { start: number, 
+/**
+ * After the last unit. Equal to `start` when something is missing at the
+ * end.
+ */
+end: number, };
+
 export type Theme = "dark" | "light";
 
 /**
@@ -1145,7 +1186,12 @@ start: number,
  * The offset after the container's last byte. `null` until the index has found
  * it; until then the scrollbar uses the size of the file.
  */
-end: number | null, };
+end: number | null, 
+/**
+ * The texts to mark in the records, in the order of the condition. Absent
+ * when there are none.
+ */
+highlights?: Array<Highlight>, };
 
 /**
  * `view.close`: closes a view and stops its work. Phase 1.

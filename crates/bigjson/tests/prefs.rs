@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bigjson::prefs::Store;
-use bigjson::protocol::{ErrorCode, HistoryEntry, Prefs, PrefsSet, Theme};
+use bigjson::protocol::{Empty, ErrorCode, HistoryEntry, Prefs, PrefsSet, Theme};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -51,6 +51,38 @@ fn filters(
         .collect()
 }
 
+fn use_filter(store: &Store, text: &str) {
+    assert_eq!(store.set(PrefsSet::HistoryUse(text.to_owned())), Ok(()));
+}
+
+fn star_filter(store: &Store, text: &str) {
+    let entry = HistoryEntry {
+        text: text.to_owned(),
+        starred: true,
+    };
+    assert_eq!(store.set(PrefsSet::HistoryStar(entry)), Ok(()));
+}
+
+/// The texts and stars of the history in the file, which are also those that the
+/// store has.
+fn history(folder: &Path, store: &Store) -> Vec<(String, bool)> {
+    let history = store.prefs().history;
+    assert_eq!(open(folder).prefs().history, history);
+    history
+        .into_iter()
+        .map(|entry| (entry.text, entry.starred))
+        .collect()
+}
+
+/// The history that is expected: a `*` at the end of a text is its star.
+fn listed(texts: &[&str]) -> Vec<(String, bool)> {
+    let entry = |text: &&str| match text.strip_suffix('*') {
+        Some(text) => (text.to_owned(), true),
+        None => ((*text).to_owned(), false),
+    };
+    texts.iter().map(entry).collect()
+}
+
 #[test]
 fn defaults_without_a_file() {
     let folder = folder();
@@ -70,14 +102,13 @@ fn a_value_is_there_in_the_next_run() {
     // The folder is made when it is needed.
     let config = folder.path().join("a").join("b");
     let store = open(&config);
-    let history = filters(0..3, |number| number == 1);
     for change in [
         PrefsSet::Theme(Theme::Light),
         PrefsSet::Wrap(true),
         PrefsSet::Colours(false),
         PrefsSet::Depth(None),
         PrefsSet::StripFolded(true),
-        PrefsSet::History(history.clone()),
+        PrefsSet::HistoryUse("a = 0".to_owned()),
     ] {
         assert_eq!(store.set(change), Ok(()));
     }
@@ -87,7 +118,7 @@ fn a_value_is_there_in_the_next_run() {
         colours: false,
         depth: None,
         strip_folded: true,
-        history,
+        history: filters(0..1, |_| false),
     };
     assert_eq!(store.prefs(), expected);
     assert_eq!(open(&config).prefs(), expected);
@@ -198,22 +229,120 @@ fn an_entry_that_cannot_be_read_does_not_drop_the_others() {
 }
 
 #[test]
+fn a_used_filter_comes_first() {
+    let folder = folder();
+    let store = open(folder.path());
+    for text in ["a", "b", "a"] {
+        use_filter(&store, text);
+    }
+    assert_eq!(history(folder.path(), &store), listed(&["a", "b"]));
+}
+
+#[test]
+fn a_used_filter_keeps_its_star() {
+    let folder = folder();
+    let store = open(folder.path());
+    use_filter(&store, "a");
+    star_filter(&store, "a");
+    use_filter(&store, "b");
+    use_filter(&store, "a");
+    assert_eq!(history(folder.path(), &store), listed(&["a*", "b"]));
+}
+
+#[test]
+fn a_star_does_not_move_a_filter() {
+    let folder = folder();
+    let store = open(folder.path());
+    use_filter(&store, "a");
+    use_filter(&store, "b");
+    star_filter(&store, "a");
+    assert_eq!(history(folder.path(), &store), listed(&["b", "a*"]));
+
+    let without = HistoryEntry {
+        text: "a".to_owned(),
+        starred: false,
+    };
+    assert_eq!(store.set(PrefsSet::HistoryStar(without)), Ok(()));
+    assert_eq!(history(folder.path(), &store), listed(&["b", "a"]));
+}
+
+#[test]
+fn a_star_for_an_unknown_filter_does_nothing() {
+    let folder = folder();
+    let store = open(folder.path());
+    star_filter(&store, "x");
+    assert_eq!(history(folder.path(), &store), []);
+}
+
+#[test]
+fn clear_keeps_the_stars() {
+    let folder = folder();
+    let store = open(folder.path());
+    for text in ["a", "b", "c"] {
+        use_filter(&store, text);
+    }
+    star_filter(&store, "b");
+    assert_eq!(store.set(PrefsSet::HistoryClear(Empty {})), Ok(()));
+    assert_eq!(history(folder.path(), &store), listed(&["b*"]));
+}
+
+#[test]
 fn the_history_has_a_limit() {
     let folder = folder();
     let store = open(folder.path());
-
-    let all = filters(0..210, |number| number % 10 == 5 && number < 200);
-    assert_eq!(all.iter().filter(|filter| filter.starred).count(), 20);
-    assert_eq!(store.set(PrefsSet::History(all.clone())), Ok(()));
-    assert_eq!(store.prefs().history, all);
-
-    // The first is the newest. The 20 oldest are starred.
-    let all = filters(0..230, |number| number >= 210);
-    assert_eq!(store.set(PrefsSet::History(all.clone())), Ok(()));
-    let mut expected = all[..200].to_vec();
-    expected.extend_from_slice(&all[210..]);
+    // The oldest one has a star, and two in the middle.
+    let starred = [0, 100, 150];
+    for entry in filters(0..204, |_| false) {
+        use_filter(&store, &entry.text);
+        if starred
+            .iter()
+            .any(|number| entry.text == format!("a = {number}"))
+        {
+            star_filter(&store, &entry.text);
+        }
+    }
+    // Of the 201 without a star, the oldest one is gone.
+    let numbers = (0..204).rev().filter(|number| *number != 1);
+    let expected = filters(numbers, |number| starred.contains(&number));
+    assert_eq!(expected.len(), 203);
     assert_eq!(store.prefs().history, expected);
     assert_eq!(open(folder.path()).prefs().history, expected);
+}
+
+#[test]
+fn a_filter_that_is_too_long_is_not_kept() {
+    let folder = folder();
+    let store = open(folder.path());
+    let longest = "x".repeat(1024 * 1024);
+    use_filter(&store, &longest);
+    let too_long = PrefsSet::HistoryUse(format!("{longest}x"));
+    let failure = store.set(too_long).expect_err("it is too long");
+    assert_eq!(failure.code, ErrorCode::Filter);
+    assert_eq!(failure.message, "This filter is too long");
+    // Not compared with `assert_eq`: its message would have both texts.
+    assert!(history(folder.path(), &store) == [(longest, false)]);
+}
+
+#[test]
+fn two_tabs_do_not_overwrite_each_other() {
+    let folder = folder();
+    let (first, second) = (open(folder.path()), open(folder.path()));
+    use_filter(&first, "a");
+    use_filter(&second, "b");
+    assert_eq!(history(folder.path(), &first), listed(&["b", "a"]));
+    assert_eq!(history(folder.path(), &second), listed(&["b", "a"]));
+}
+
+#[test]
+fn a_history_of_the_first_release_stays_readable() {
+    let folder = folder();
+    let stored =
+        r#"{"history": [{"text": "a", "starred": false}, {"text": "b", "starred": true}]}"#;
+    fs::write(file(folder.path()), stored).expect("a file");
+    let store = open(folder.path());
+    assert_eq!(history(folder.path(), &store), listed(&["a", "b*"]));
+    use_filter(&store, "c");
+    assert_eq!(history(folder.path(), &store), listed(&["c", "a", "b*"]));
 }
 
 #[test]

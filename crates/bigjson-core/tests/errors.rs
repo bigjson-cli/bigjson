@@ -61,6 +61,11 @@ fn every_error_has_its_code_and_its_sentence() {
             "read_failed",
             "The file cannot be read: the disk is gone",
         ),
+        (
+            Error::Fault,
+            "internal",
+            "Something went wrong while filtering",
+        ),
     ];
     for (error, code, sentence) in cases {
         assert_eq!(error.code().as_str(), code);

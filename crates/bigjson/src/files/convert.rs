@@ -153,6 +153,7 @@ pub(crate) fn profile(profile: &Profile) -> ProfileGetAnswer {
         suggestions: Vec::new(),
         sampled: profile.sampled,
         whole: profile.whole,
+        partly: profile.partly,
     }
 }
 
@@ -176,6 +177,7 @@ fn field(field: &bigjson_core::profile::Field) -> Field {
             median: numbers.median.clone(),
             p95: numbers.p95.clone(),
             max: numbers.maximum.clone(),
+            estimated: numbers.estimated,
         }),
         format: field.format.map(|(format, share)| FormatShare {
             name: format.name().to_owned(),
@@ -238,6 +240,7 @@ mod tests {
                         median: "1.50".to_owned(),
                         p95: "9e2".to_owned(),
                         maximum: "1000".to_owned(),
+                        estimated: true,
                     }),
                     format: None,
                 },
@@ -264,6 +267,8 @@ mod tests {
                     children: None,
                 },
             ]),
+            suggestions: Vec::new(),
+            partly: true,
         };
         let answer = serde_json::to_value(super::profile(&given)).expect("JSON");
         assert_eq!(
@@ -271,6 +276,7 @@ mod tests {
             json!({
                 "sampled": 20,
                 "whole": true,
+                "partly": true,
                 "suggestions": [],
                 "fields": [
                     {
@@ -289,6 +295,7 @@ mod tests {
                         ],
                         "numbers": {
                             "min": "0", "median": "1.50", "p95": "9e2", "max": "1000",
+                            "estimated": true,
                         },
                     },
                     {
@@ -309,5 +316,30 @@ mod tests {
         let list = Profile::default();
         let answer = serde_json::to_value(super::profile(&list)).expect("JSON");
         assert_eq!(answer.get("members"), None);
+        assert_eq!(answer.get("partly"), None);
+    }
+
+    #[test]
+    fn exact_numbers_are_not_called_estimates() {
+        let field = |estimated| {
+            super::field(&profile::Field {
+                path: FieldPath(Vec::new()),
+                presence: 1.0,
+                types: Vec::new(),
+                values: Vec::new(),
+                numbers: Some(Numbers {
+                    minimum: "1".to_owned(),
+                    median: "2".to_owned(),
+                    p95: "3".to_owned(),
+                    maximum: "4".to_owned(),
+                    estimated,
+                }),
+                format: None,
+            })
+        };
+        for estimated in [true, false] {
+            let numbers = field(estimated).numbers.expect("numbers");
+            assert_eq!(numbers.estimated, estimated);
+        }
     }
 }

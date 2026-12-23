@@ -7,8 +7,10 @@ import type {
   ClientRequest,
   FileId,
   HelloAnswer,
+  Highlight,
   RequestMessage,
   ServerEvent,
+  TextRange,
   ViewCount,
   ViewWindowAnswer,
 } from '../../../../web/src/protocol/index.ts';
@@ -36,6 +38,9 @@ export const everyRequestHasAnAnswer: Same<Op, keyof Answers> = true;
 send({ id: 7, op: 'view.window', view: 3, from: { id: '8421376' }, dir: 1, count: 200, inclusive: true });
 send({ id: 8, op: 'hello' });
 send({ id: 9, op: 'prefs.set', key: 'theme', value: 'dark' });
+send({ id: 10, op: 'prefs.set', key: 'historyUse', value: 'a = 1' });
+send({ id: 11, op: 'prefs.set', key: 'historyStar', value: { text: 'a = 1', starred: true } });
+send({ id: 12, op: 'prefs.set', key: 'historyClear', value: {} });
 
 // @ts-expect-error `view` is missing
 send({ id: 1, op: 'view.close' });
@@ -51,6 +56,8 @@ send({ id: 1, op: 'view.window', view: 3, from: { id: '0' }, dir: 1, count: 9 })
 send({ id: 1, op: 'record.get', file: 1, container: [], record: 0 });
 // @ts-expect-error `spec` may be null, but not absent
 send({ id: 1, op: 'view.open', file: 1, container: [] });
+// @ts-expect-error the history changes in steps, not as a whole
+send({ id: 1, op: 'prefs.set', key: 'history', value: [] });
 // @ts-expect-error the theme is not a flag
 send({ id: 1, op: 'prefs.set', key: 'theme', value: true });
 
@@ -83,6 +90,18 @@ export async function answers(): Promise<void> {
   if ('text' in record) record.text.slice(0, 1);
   else record.outline.parts.map((part) => (typeof part === 'string' ? part : part.path));
 
+  // Absent when there is nothing to mark.
+  const { view } = await call('view.open', { file: 1, container: [], spec: { mode: 'filter', text: 'a = 1' } });
+  const marks: Highlight[] = view.highlights ?? [];
+  const texts = marks.map((mark) => (mark.kind === 'text' ? [mark.text, mark.ignoreCase] : [mark.pattern, mark.flags]));
+  // @ts-expect-error a pattern has flags, and no `ignoreCase`
+  marks.push({ kind: 'pattern', pattern: 'a+', ignoreCase: true });
+
+  const profile = await call('profile.get', { file: 1, container: [] });
+  const partly: boolean = profile.partly ?? false;
+  const estimated: boolean | undefined = profile.fields[0]?.numbers?.estimated;
+
+  void [texts, partly, estimated];
   void [size, id, fault, bytes, wrong, facts, window.records[0]?.at.toFixed()];
 }
 
@@ -94,6 +113,15 @@ on('view.count', (event) => {
   void [count.share, event.file];
 });
 on('files.updated', (event) => event.files.map((file) => file.name));
+on('index.progress', (event) => {
+  const size: number | undefined = event.size;
+  // @ts-expect-error the size may be absent
+  void [size, event.size.toFixed()];
+});
+on('error', (event) => {
+  const span: TextRange | undefined = event.span;
+  void [span?.start, span?.end];
+});
 // @ts-expect-error there is no such event
 on('view.explode', () => {});
 

@@ -706,6 +706,7 @@ fn statistics(mut kept: Kept) -> Numbers {
         p95: at(NUMBERS_PERCENTILE),
         minimum: kept.minimum.1.into(),
         maximum: kept.maximum.1.into(),
+        estimated: false,
     }
 }
 

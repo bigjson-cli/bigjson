@@ -499,6 +499,7 @@ fn failure_text(re: Option<u64>, failure: &Failure) -> Utf8Bytes {
         message: failure.message.clone(),
         view: None,
         file: None,
+        span: failure.span,
     }))
 }
 
@@ -525,7 +526,7 @@ mod tests {
     use futures_util::FutureExt;
 
     use super::*;
-    use crate::protocol::{ContainerPath, FilesUpdated, IndexProgress};
+    use crate::protocol::{ContainerPath, FilesUpdated, IndexProgress, TextRange};
 
     fn progress(records: u64, done: bool) -> Event {
         Event::new(ServerEvent::IndexProgress(IndexProgress {
@@ -534,6 +535,7 @@ mod tests {
             bytes: records,
             records,
             done,
+            size: None,
         }))
     }
 
@@ -593,6 +595,21 @@ mod tests {
 
         tab.tell(&grown(None));
         assert_eq!(in_line(&tab)[3].get("added"), None);
+    }
+
+    #[test]
+    fn a_failure_is_sent_with_its_span() {
+        let tab = Tab::new(1);
+        let mut failure = Failure::new(ErrorCode::Filter, "Expected a value");
+        tab.push_failure(Some(7), &failure);
+        failure.span = Some(TextRange { start: 3, end: 7 });
+        tab.push_failure(Some(8), &failure);
+        let lines = in_line(&tab);
+        assert_eq!(lines[0].get("span"), None);
+        assert_eq!(
+            lines[1]["span"],
+            serde_json::json!({ "start": 3, "end": 7 })
+        );
     }
 
     #[tokio::test]

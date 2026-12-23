@@ -1,6 +1,6 @@
 //! The events, and the error codes.
 
-use bigjson::protocol::{ErrorCode, ServerEvent};
+use bigjson::protocol::{ErrorCode, ServerEvent, TextRange};
 
 use crate::round_trip;
 
@@ -92,4 +92,35 @@ fn the_error_codes_are_those_of_the_spec() {
         "internal", "outside_root", "read_only", "saving", "bad_request", "not_open", "read_failed",
         "cancelled"]"#;
     round_trip::<Vec<ErrorCode>>(codes);
+}
+
+#[test]
+fn an_error_of_a_filter_has_a_span() {
+    let span = |text| {
+        let ServerEvent::Error(report) = round_trip(text) else {
+            panic!("not an error: {text}");
+        };
+        report.span
+    };
+    let marked = r#"{"ev": "error", "re": 7, "code": "filter", "message": "Expected a value",
+        "span": {"start": 3, "end": 7}}"#;
+    assert_eq!(span(marked), Some(TextRange { start: 3, end: 7 }));
+    let plain = r#"{"ev": "error", "re": 7, "code": "not_open", "message": "It is not open"}"#;
+    assert_eq!(span(plain), None);
+}
+
+#[test]
+fn an_index_tells_its_size() {
+    let size = |text| {
+        let ServerEvent::IndexProgress(progress) = round_trip(text) else {
+            panic!("not the progress of an index: {text}");
+        };
+        progress.size
+    };
+    let known = r#"{"ev": "index.progress", "file": 1, "container": ["0"], "bytes": 40,
+        "records": 5, "done": false, "size": 90}"#;
+    assert_eq!(size(known), Some(90));
+    let unknown = r#"{"ev": "index.progress", "file": 1, "container": ["0"], "bytes": 40,
+        "records": 5, "done": false}"#;
+    assert_eq!(size(unknown), None);
 }

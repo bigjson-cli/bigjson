@@ -63,6 +63,25 @@ pub struct View {
     /// The offset after the container's last byte. `null` until the index has found
     /// it; until then the scrollbar uses the size of the file.
     pub end: Option<u64>,
+    /// The texts to mark in the records, in the order of the condition. Absent
+    /// when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<Highlight>>", optional)]
+    pub highlights: Vec<Highlight>,
+}
+
+/// A text to mark in the records of a view (Conditions reference, section 9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Highlight {
+    /// `ignoreCase` is true for `icontains`.
+    Text { text: String, ignore_case: bool },
+    /// What stands between the slashes, and the flags, as typed.
+    Pattern { pattern: String, flags: String },
 }
 
 /// What a container holds: `list` for lines or the items of an array, `object`

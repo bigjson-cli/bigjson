@@ -12,7 +12,8 @@
 //!
 //! All offsets here count from the start of the file.
 
-use std::sync::Arc;
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
 
 use crate::cancel::Cancel;
 use crate::error::Error;
@@ -27,6 +28,12 @@ use crate::span::Span;
 /// Every method may be called from any thread at any time, also while
 /// [`index`](Self::index) runs on another one, and none waits for it to end.
 /// The answers can differ from call to call as long as it runs.
+///
+/// **For now** the methods about chunks have default bodies, which say "no
+/// chunks". They hide a container that forgot them: a pass would find nothing in
+/// it and say that it is done. They are there only until every container has
+/// methods of its own, and go away with the first pass (phase 2, package 2b-1).
+/// Write all five out in every new container.
 pub trait Container: Send + Sync {
     /// Whether the records are members with a key. It never changes.
     fn kind(&self) -> ContainerKind;
@@ -92,6 +99,109 @@ pub trait Container: Send + Sync {
     /// a very long line takes time. [`Error::Changed`] and [`Error::Read`] when
     /// the file cannot be read.
     fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error>;
+
+    /// The chunks at this moment.
+    fn chunks(&self) -> Chunks {
+        Chunks {
+            known: 0,
+            complete: true,
+        }
+    }
+
+    /// One chunk. `None` when `index` is not below `chunks().known`.
+    fn chunk(&self, index: u64) -> Option<Chunk> {
+        let _ = index;
+        None
+    }
+
+    /// The chunk whose span holds `offset`; an offset outside the container
+    /// counts as its nearest end. `None` when that chunk is not known yet, and
+    /// when there is none.
+    fn chunk_at(&self, offset: u64) -> Option<u64> {
+        let _ = offset;
+        None
+    }
+
+    /// Calls `each` for every record of the chunk, in file order, and returns
+    /// how many there are. A chunk of lines that is not indexed yet is indexed
+    /// on the way, from the same bytes, unless another thread is at it.
+    ///
+    /// # Errors
+    ///
+    /// Those of `each`, and [`Error::Cancelled`], [`Error::Changed`] and
+    /// [`Error::Read`].
+    fn walk(
+        &self,
+        chunk: &Chunk,
+        how: Walk<'_>,
+        each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        let _ = (chunk, how, each);
+        Ok(0)
+    }
+
+    /// The records at these positions of a chunk. `positions` go up.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`], [`Error::Changed`] and [`Error::Read`].
+    fn pick(
+        &self,
+        chunk: &Chunk,
+        positions: &[u32],
+        cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        let _ = (chunk, positions, cancel);
+        Ok(Vec::new())
+    }
+}
+
+/// A piece of a container that a pass tests as one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chunk {
+    /// Its place among the chunks, from 0.
+    pub index: u64,
+    /// The bytes in which its records start.
+    pub span: Span,
+    /// The number of its first record, when the index knows it.
+    pub first: Option<u64>,
+}
+
+/// How many chunks there are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chunks {
+    /// The chunks that can be asked for. For lines: all, indexed or not. Inside
+    /// a document: those that the index has finished.
+    pub known: u64,
+    /// Whether no more will come, except when the file grows.
+    pub complete: bool,
+}
+
+/// A record on its way through a pass.
+#[derive(Clone, Debug)]
+pub struct Walked<'a> {
+    /// Its number is exact only when the chunk knows its first number.
+    pub record: Record,
+    /// Its place in the chunk, from 0.
+    pub position: u32,
+    /// The name of a member, with its escapes decoded.
+    pub key: Option<Cow<'a, str>>,
+    /// Its text. `None` above
+    /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES): it
+    /// was not read.
+    pub text: Option<&'a [u8]>,
+}
+
+/// What all walks of one program share.
+#[derive(Clone, Copy, Debug)]
+pub struct Walk<'a> {
+    /// Asked at least once for every
+    /// [`CHUNK_BYTES`](crate::limits::CHUNK_BYTES) that are read.
+    pub cancel: &'a Cancel,
+    /// Held while a record above
+    /// [`TESTED_ALONE_ABOVE_BYTES`](crate::limits::TESTED_ALONE_ABOVE_BYTES) is
+    /// in memory, so that there is only one of them at a time.
+    pub alone: &'a Mutex<()>,
 }
 
 /// The bytes that a container covers.

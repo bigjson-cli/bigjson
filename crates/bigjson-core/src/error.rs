@@ -136,6 +136,9 @@ pub enum Error {
     /// The system reports an error while reading.
     #[error("The file cannot be read: {0}")]
     Read(#[from] io::Error),
+    /// A fault in the program ended a pass, or an export.
+    #[error("Something went wrong while filtering")]
+    Fault,
 }
 
 impl Error {
@@ -153,6 +156,7 @@ impl Error {
             Self::Changed => ErrorCode::Changed,
             Self::Cancelled => ErrorCode::Cancelled,
             Self::Read(_) => ErrorCode::ReadFailed,
+            Self::Fault => ErrorCode::Internal,
         }
     }
 }

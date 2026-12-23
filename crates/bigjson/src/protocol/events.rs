@@ -46,6 +46,11 @@ pub struct IndexProgress {
     /// The records found so far.
     pub records: u64,
     pub done: bool,
+    /// The bytes of the container, as soon as its end is known, also before
+    /// `done`. Absent until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub size: Option<u64>,
 }
 
 /// `profile.ready`: `profile.get` has a first or a better answer. Phase 1.
@@ -203,6 +208,20 @@ pub struct ErrorReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub file: Option<FileId>,
+    /// What to underline in the filter text. Only with the codes `filter` and
+    /// `regex`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub span: Option<TextRange>,
+}
+
+/// A part of filter text, in UTF-16 units from 0, as JavaScript counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TextRange {
+    pub start: u64,
+    /// After the last unit. Equal to `start` when something is missing at the
+    /// end.
+    pub end: u64,
 }
 
 /// The codes of section 17 of the design spec, and `cancelled` of section 12.

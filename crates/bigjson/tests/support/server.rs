@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use bigjson::browse::shown_path;
 use bigjson::cli::Options;
 use bigjson::folders::Folders;
-use bigjson::server::testing::{Gate, Hooks, start_with};
+use bigjson::server::testing::{Gate, Hooks, runtime, start_with};
 use bigjson::server::{Running, StartError};
 use clap::Parser;
 use serde_json::{Value, json};
@@ -73,7 +73,7 @@ impl Place {
     pub fn try_start_as_given(self, args: &[&str], hooks: Hooks) -> Result<Server, StartError> {
         let all = [&["bigjson"], args].concat();
         let options = Options::try_parse_from(all).expect("the options are right");
-        let runtime = Runtime::new().expect("a runtime");
+        let runtime = runtime().expect("a runtime");
         let running = runtime.block_on(start_with(options, self.folders(), hooks))?;
         Ok(Server {
             running: Some(running),

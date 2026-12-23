@@ -282,6 +282,7 @@ impl Track {
             records: told.map(|told| told.records),
             start: container.extent().span.start,
             end: told.map(|told| told.end),
+            highlights: Vec::new(),
         }
     }
 }

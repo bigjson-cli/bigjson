@@ -10,6 +10,7 @@ use bigjson_core::error::Error;
 use bigjson_core::profile::Profile;
 
 use super::Running;
+pub use super::program::runtime;
 pub use super::start_with;
 pub use crate::session::tab::Load;
 

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::common::{ContainerPath, FileId, RecordId};
+use super::common::{ContainerPath, FileId, RecordId, is_false};
 
 /// `profile.get`: the fields of a container, taken from a sample. The answer
 /// comes when there is a profile. Phase 1; suggestions from phase 2.
@@ -31,6 +31,10 @@ pub struct ProfileGetAnswer {
     /// The sample holds every record of the container, so its shares are exact:
     /// the UI does not mark them with `≈`.
     pub whole: bool,
+    /// Fields were left out because there are too many. Absent means no.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub partly: bool,
 }
 
 /// A field that occurs in the sample.
@@ -100,6 +104,10 @@ pub struct NumberStats {
     /// 95% of the numbers are not above it.
     pub p95: String,
     pub max: String,
+    /// `median` and `p95` are estimates. Absent means no.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub estimated: bool,
 }
 
 /// A format with the share of the field's texts that fit it.

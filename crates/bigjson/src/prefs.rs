@@ -8,18 +8,24 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use bigjson_core::limits::{FILTER_HISTORY_MAX, RECENT_FILES_MAX};
+use bigjson_core::limits::{FILTER_HISTORY_MAX, MIB, RECENT_FILES_MAX};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::failure::Failure;
 use crate::folders::{create_private_file, create_private_folder, random_name};
-use crate::protocol::{ErrorCode, Prefs, PrefsSet};
+use crate::protocol::{ErrorCode, HistoryEntry, Prefs, PrefsSet};
 
 const FILE_NAME: &str = "bigjson.json";
 
-/// The key of the recent files. The other keys are those of [`PrefsSet`].
+/// The key of the recent files. The other keys are those of [`Prefs`].
 const RECENT: &str = "recent";
+
+/// The key of the filter history.
+const HISTORY: &str = "history";
+
+/// The longest text of a filter.
+pub(crate) const FILTER_MAX_BYTES: usize = MIB as usize;
 
 /// The content of the file, also the keys that this version does not know.
 type Content = Map<String, Value>;
@@ -75,16 +81,20 @@ impl Store {
         (store, failure)
     }
 
-    /// For `prefs.get`, and the theme of the page.
+    /// For `prefs.get`, and the theme of the page. Reads the file again, so that
+    /// it has what another program stored.
     pub fn prefs(&self) -> Prefs {
-        let content = &self.state().content;
+        let mut state = self.state();
+        // If that fails, what is known counts.
+        let _ = self.read_again(&mut state);
+        let content = &state.content;
         Prefs {
             theme: value(content, "theme").unwrap_or(None),
             wrap: value(content, "wrap").unwrap_or(false),
             colours: value(content, "colours").unwrap_or(true),
             depth: value(content, "depth").unwrap_or(Some(2)),
             strip_folded: value(content, "stripFolded").unwrap_or(false),
-            history: list(content, "history"),
+            history: list(content, HISTORY),
         }
     }
 
@@ -93,18 +103,33 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// `internal`: the setting could not be stored. The store then still has
-    /// the new value for this run.
-    pub fn set(&self, mut change: PrefsSet) -> Result<(), Failure> {
-        if let PrefsSet::History(history) = &mut change {
-            let mut not_starred = 0;
-            history.retain(|filter| {
-                not_starred += usize::from(!filter.starred);
-                filter.starred || not_starred <= FILTER_HISTORY_MAX
-            });
+    /// `filter`: a used filter is too long; nothing is changed. `internal`: the
+    /// setting could not be stored. The store then still has the new value for
+    /// this run.
+    pub fn set(&self, change: PrefsSet) -> Result<(), Failure> {
+        match change {
+            PrefsSet::HistoryUse(text) => {
+                check_length(&text)?;
+                self.change_history(|history| use_filter(history, text))
+            }
+            PrefsSet::HistoryStar(HistoryEntry { text, starred }) => {
+                self.change_history(|history| {
+                    for entry in history.iter_mut().filter(|entry| entry.text == text) {
+                        entry.starred = starred;
+                    }
+                })
+            }
+            PrefsSet::HistoryClear(_) => {
+                self.change_history(|history| history.retain(|entry| entry.starred))
+            }
+            value => self.set_value(&value),
         }
+    }
+
+    /// Stores a change that carries the new value of its key.
+    fn set_value(&self, change: &PrefsSet) -> Result<(), Failure> {
         // The protocol writes a change as its key and its value.
-        let Ok(Value::Object(mut change)) = serde_json::to_value(&change) else {
+        let Ok(Value::Object(mut change)) = serde_json::to_value(change) else {
             return Err(not_stored("it cannot be written as JSON"));
         };
         let (Some(Value::String(key)), Some(new)) = (change.remove("key"), change.remove("value"))
@@ -112,6 +137,16 @@ impl Store {
             return Err(not_stored("it has no key and value"));
         };
         self.change(&key, |_| new)
+    }
+
+    /// Does one step on the history that is in the file now.
+    fn change_history(&self, step: impl FnOnce(&mut Vec<HistoryEntry>)) -> Result<(), Failure> {
+        self.change(HISTORY, |content| {
+            let mut history = list(content, HISTORY);
+            step(&mut history);
+            // Texts and flags can always be written.
+            serde_json::to_value(history).unwrap_or_default()
+        })
     }
 
     /// Newest first, at most [`RECENT_FILES_MAX`].
@@ -149,23 +184,31 @@ impl Store {
     /// Changes one key, in memory in any case, and in the file if possible.
     fn change(&self, key: &str, new: impl FnOnce(&Content) -> Value) -> Result<(), Failure> {
         let mut state = self.state();
-        let stored = read(&self.folder.join(FILE_NAME));
-        // Another program may have changed the file. If it is gone or damaged,
-        // what is known is written again.
-        if let Ok(Stored::Content(content)) = &stored {
-            state.content.clone_from(content);
-            let unsaved = state.unsaved.clone();
-            state.content.extend(unsaved);
-        }
+        let stored = self.read_again(&mut state);
         let new = new(&state.content);
         state.content.insert(key.to_owned(), new.clone());
         state.unsaved.insert(key.to_owned(), new);
 
         // A file that is there and cannot be read may be fine: it stays.
         stored
-            .and_then(|_| self.write(&state.content))
+            .and_then(|()| self.write(&state.content))
             .map_err(|error| not_stored(&error.to_string()))?;
         state.unsaved.clear();
+        Ok(())
+    }
+
+    /// Another program may have changed the file. If it is gone or damaged, what
+    /// is known stays, and the next change writes it again.
+    ///
+    /// # Errors
+    ///
+    /// The file is there and cannot be read.
+    fn read_again(&self, state: &mut State) -> io::Result<()> {
+        if let Stored::Content(content) = read(&self.folder.join(FILE_NAME))? {
+            state.content = content;
+            let unsaved = state.unsaved.clone();
+            state.content.extend(unsaved);
+        }
         Ok(())
     }
 
@@ -186,6 +229,33 @@ impl Store {
         }
         written
     }
+}
+
+/// Refuses the text of a filter above [`FILTER_MAX_BYTES`].
+///
+/// # Errors
+///
+/// `filter`.
+pub(crate) fn check_length(filter: &str) -> Result<(), Failure> {
+    if filter.len() > FILTER_MAX_BYTES {
+        return Err(Failure::new(ErrorCode::Filter, "This filter is too long"));
+    }
+    Ok(())
+}
+
+/// Puts a filter first, with the star that it has, and drops the oldest ones
+/// without a star that are too many.
+fn use_filter(history: &mut Vec<HistoryEntry>, text: String) {
+    let starred = history
+        .iter()
+        .any(|entry| entry.starred && entry.text == text);
+    history.retain(|entry| entry.text != text);
+    history.insert(0, HistoryEntry { text, starred });
+    let mut not_starred = 0;
+    history.retain(|entry| {
+        not_starred += usize::from(!entry.starred);
+        entry.starred || not_starred <= FILTER_HISTORY_MAX
+    });
 }
 
 fn not_stored(reason: &str) -> Failure {

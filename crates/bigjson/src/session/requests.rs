@@ -21,7 +21,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Kind, Tab};
-use super::{records, windows};
+use super::{analyze, export, records, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::convert::record_offset;
@@ -200,6 +200,8 @@ impl Context {
             ClientRequest::ViewClose(request) => self.close_view(&request),
             ClientRequest::RecordGet(request) => records::answer(self, request).await,
             ClientRequest::ProfileGet(request) => self.profile(request, charge).await,
+            ClientRequest::Analyze(request) => analyze::answer(self, request).await,
+            ClientRequest::Export(request) => export::answer(self, request).await,
             // Done when it was read.
             ClientRequest::Cancel(_) => {
                 self.answer(&Empty {});
@@ -424,7 +426,7 @@ impl Context {
 }
 
 /// For the requests of later phases.
-fn not_yet() -> Failure {
+pub(super) fn not_yet() -> Failure {
     Failure::new(
         ErrorCode::Internal,
         "This version of bigjson cannot do this yet.",
