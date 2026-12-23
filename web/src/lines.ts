@@ -149,7 +149,22 @@ export function closedTokens(text: string, isCut: boolean, wrap: boolean): Token
 const encoder = new TextEncoder();
 const utf8Length = (text: string) => encoder.encode(text).length;
 
-const onOneLine = (text: string) => text.replace(/\s*[\r\n]\s*/g, ' ');
+/**
+ * Each line break becomes a blank, together with the blanks around it. Not with one
+ * expression for all of that: it would try every blank of a long run as a start.
+ */
+function onOneLine(text: string): string {
+  const parts = text.split(/[\r\n]+/);
+  const last = parts.length - 1;
+  if (last === 0) return text;
+  return parts
+    .map((part, index) => {
+      const rest = index > 0 ? part.trimStart() : part;
+      return index < last ? rest.trimEnd() : rest;
+    })
+    .filter((part, index) => part !== '' || index === 0 || index === last)
+    .join(' ');
+}
 
 const shownName = (name: string) => (name.length > LONG_NAME ? `${name.slice(0, LONG_NAME)}…` : name);
 

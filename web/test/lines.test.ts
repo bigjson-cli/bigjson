@@ -343,3 +343,15 @@ it('a record that is not there', () => {
     { id: '9', kind: 'gone', path },
   ]);
 });
+
+it('a long run of blanks is read in one go', () => {
+  const blanks = ' '.repeat(MIB);
+  const record = recordOf(`{"a"${blanks}x`, { valid: false, reason: 'unexpected character' });
+  const start = performance.now();
+  expect(linesOf(record)[0]?.text).toBe(`{"a"${blanks}x`);
+  expect(errorLine('7', { offset: 1, reason: '', context: `${blanks}x` }, false).text).toBe(`${blanks}x`);
+  expect(performance.now() - start).toBeLessThan(1_000);
+  // Line breaks still become one blank, with the blanks around them.
+  const text = (context: string) => errorLine('7', { offset: 1, reason: '', context }, false).text;
+  expect(['a \r\n \n b\n', '\n  a  b', ' \n '].map(text)).toEqual(['a b ', ' a  b', ' ']);
+}, 60_000);
