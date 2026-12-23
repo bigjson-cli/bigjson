@@ -178,8 +178,7 @@ pub struct Numbers {
     pub p95: String,
     /// The largest.
     pub maximum: String,
-    /// `median` and `p95` come from a part of the numbers. Until package 2c it
-    /// is always false.
+    /// `median` and `p95` come from a part of the numbers.
     pub estimated: bool,
 }
 
@@ -190,7 +189,9 @@ pub struct Suggestion {
     pub group: SuggestionGroup,
     /// The condition. It always compiles.
     pub text: String,
-    /// The share of the sampled records that match.
+    /// The share of the sampled records that match. An estimate only for
+    /// `path > p95` of a field whose numbers are
+    /// [`estimated`](Numbers::estimated).
     pub share: f64,
     /// The field it is about. `None` when it is about whole records.
     pub field: Option<FieldPath>,
@@ -652,6 +653,25 @@ mod tests {
         let profile = of_lines(&text);
         assert_eq!(field(&profile, "c9997.z").presence, 0.2);
         assert_eq!(profile.fields.len(), 10_000);
+    }
+
+    #[test]
+    fn thinned_numbers_say_so() {
+        let line = |first: u64| {
+            let numbers: Vec<String> = (first..first + 100_000).map(|n| n.to_string()).collect();
+            format!("{{\"n\":[{}],\"m\":1}}\n", numbers.join(","))
+        };
+        let text: String = (0..12).map(|n| line(n * 100_000)).collect();
+        let profile = of_lines(&text);
+        let estimated = |path| field(&profile, path).numbers.as_ref().map(|n| n.estimated);
+        assert_eq!(estimated("n[]"), Some(true));
+        // The field with few numbers kept all of them.
+        assert_eq!(estimated("m"), Some(false));
+
+        let numbers = field(&of_lines("{\"n\":1}\n{\"n\":2}\n"), "n")
+            .numbers
+            .clone();
+        assert_eq!(numbers.map(|numbers| numbers.estimated), Some(false));
     }
 
     #[test]

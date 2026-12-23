@@ -496,6 +496,30 @@ mod tests {
     }
 
     #[test]
+    fn an_estimated_upper_end_is_still_one_that_records_pass() {
+        // 40 columns, each with every number from 0 to 19,999: more numbers
+        // than the profile keeps.
+        let mut text = String::new();
+        for record in 0..20_000 {
+            let columns: Vec<String> = (0..40).map(|c| format!("\"c{c}\":{record}")).collect();
+            writeln!(text, "{{{}}}", columns.join(",")).expect("written");
+        }
+        let profile = of_lines(&text);
+        let numbers = profile.fields[0].numbers.as_ref().expect("numbers");
+        assert!(numbers.estimated, "the premise");
+        let above: Vec<_> = of_group(&profile, SuggestionGroup::Numbers)
+            .into_iter()
+            .filter(|(text, _)| text.starts_with("c0 > "))
+            .collect();
+        assert_eq!(above.len(), 1);
+        let bound: u64 = above[0].0["c0 > ".len()..].parse().expect("a number");
+        assert!((18_000..19_999).contains(&bound), "{bound}");
+        assert!((0.03..0.07).contains(&above[0].1), "{above:?}");
+        // The counts of zero are not estimates.
+        assert!(of_group(&profile, SuggestionGroup::Numbers).contains(&("c0 == 0", 0.000_05)));
+    }
+
+    #[test]
     fn nothing_and_empty() {
         let profile = of_lines("{\"a\":null,\"b\":\"\",\"c\":[]}\n");
         assert_eq!(

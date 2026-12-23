@@ -853,6 +853,7 @@ fn measured(mut kept: Kept, node: &Node) -> (Numbers, NumberEvidence) {
 }
 
 fn statistics(kept: &mut Kept) -> Numbers {
+    let estimated = (kept.list.len() as u64) < kept.seen;
     kept.list.sort_by(|a, b| a.1.order(&b.1));
     let at = |percentile: f64| {
         #[expect(
@@ -871,7 +872,7 @@ fn statistics(kept: &mut Kept) -> Numbers {
         p95: at(NUMBERS_PERCENTILE),
         minimum: kept.minimum.1.to_string(),
         maximum: kept.maximum.1.to_string(),
-        estimated: false,
+        estimated,
     }
 }
 
