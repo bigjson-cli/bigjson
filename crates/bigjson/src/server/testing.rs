@@ -38,6 +38,9 @@ pub struct Hooks {
     pub upload_pause_max: Option<Duration>,
 }
 
+/// How long changes on disk are collected before a file is looked at.
+pub const COLLECT_TIME: Duration = crate::files::COLLECT_TIME;
+
 /// What all tabs together cost at this moment.
 #[must_use]
 pub fn load(server: &Running) -> Load {

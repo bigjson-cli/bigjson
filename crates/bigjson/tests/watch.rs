@@ -6,9 +6,9 @@ use std::fs::{self, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use bigjson::server::testing::{Gate, Hooks};
+use bigjson::server::testing::{COLLECT_TIME, Gate, Hooks};
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
 use support::server::{Place, Server, numbered_lines};
@@ -230,10 +230,12 @@ fn a_later_tab_learns_of_a_changed_file() {
 #[test]
 fn many_changes_are_reported_once() {
     let (server, mut tab, _file, _view) = ten_lines(Hooks::default());
+    let begun = Instant::now();
     for n in 0..100 {
         append(&server.path("a.jsonl"), &format!("{{\"n\":{n}}}\n"));
         std::thread::sleep(Duration::from_millis(1));
     }
+    let took = begun.elapsed();
     let mut events = 0;
     let mut added = 0;
     while added < 100 {
@@ -244,10 +246,12 @@ fn many_changes_are_reported_once() {
     }
     tab.listen(QUIET);
     assert!(!tab.names().contains(&"\"file.changed\"".to_owned()));
-    assert!(
-        (added, events) <= (100, 3),
-        "{added} lines in {events} events"
-    );
+    assert_eq!(added, 100);
+    // The file is looked at once in each time of collecting, however slow the
+    // machine writes. Such a time can have begun just before the first line,
+    // and one more look comes after the last line.
+    let most = took.as_nanos() / COLLECT_TIME.as_nanos() + 2;
+    assert!(events <= most, "{events} events for changes in {took:?}");
 }
 
 #[test]
