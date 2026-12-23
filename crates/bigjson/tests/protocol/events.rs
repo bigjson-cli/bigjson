@@ -1,0 +1,95 @@
+//! The events, and the error codes.
+
+use bigjson::protocol::{ErrorCode, ServerEvent};
+
+use crate::round_trip;
+
+/// The table "Events" in section 12 of the design spec: each event with and
+/// without its optional fields.
+const EVENTS: &[&str] = &[
+    r#"{"ev": "index.progress", "file": 1, "container": ["0", "items"], "bytes": 4096,
+        "records": 51, "done": false}"#,
+    r#"{"ev": "profile.ready", "file": 1, "container": []}"#,
+    // The numbers of the third example of the "Transport" part, with every field
+    // that the table requires.
+    r#"{"ev": "view.count", "view": 3, "matched": 812, "checked": 90000, "done": false,
+        "total": null, "share": 0.25, "skipped": 0, "broken": 0, "elapsed": 1200,
+        "ticks": [0, 800, 12]}"#,
+    r#"{"ev": "view.count", "view": 3, "matched": 812, "checked": 90000, "done": false,
+        "total": 100000, "share": 0.9, "cancelled": true, "skipped": 2, "broken": 5,
+        "elapsed": 1200, "ticks": [], "kinds": [{"kind": "user.email · format", "count": 9},
+                                                {"kind": null, "count": 3}]}"#,
+    r#"{"ev": "view.count", "view": 3, "matched": 0, "checked": 0, "done": false,
+        "total": null, "share": 0.0, "skipped": 0, "broken": 0, "elapsed": 0, "ticks": [],
+        "kinds": []}"#,
+    r#"{"ev": "view.records", "view": 3, "re": 7, "end": null, "checked": 51300, "rev": 12,
+        "records": [{"id": "0", "at": 0, "number": 1, "bytes": 2, "valid": true, "text": "{}"}]}"#,
+    r#"{"ev": "view.records", "view": 3, "re": 7, "end": "end", "checked": 51300, "rev": 12,
+        "records": [], "syntaxError": {"offset": 90, "reason": "unexpected end", "context": ""}}"#,
+    r#"{"ev": "changes.updated", "file": 1, "count": 2, "rev": 13, "touched": ["0", "0+1"],
+        "undoable": true, "redoable": false}"#,
+    r#"{"ev": "changes.updated", "file": 1, "count": 0, "rev": 14, "touched": null,
+        "undoable": false, "redoable": true}"#,
+    r#"{"ev": "files.updated", "files": []}"#,
+    r#"{"ev": "files.updated", "files": [{"id": 1, "path": "/data/a.jsonl", "name": "a.jsonl",
+        "kind": "jsonl", "size": 52, "pending": 0, "records": null}]}"#,
+    r#"{"ev": "file.changed", "file": 1, "what": "grown", "added": 20, "canSaveAs": true}"#,
+    r#"{"ev": "file.changed", "file": 1, "what": "changed", "canSaveAs": false}"#,
+    r#"{"ev": "file.changed", "file": 1, "what": "gone", "canSaveAs": true}"#,
+    r#"{"ev": "save.progress", "file": 1, "written": 10, "total": 60, "done": false}"#,
+    r#"{"ev": "save.progress", "file": 1, "written": 60, "total": 60, "done": true,
+        "anchors": [{"view": 3, "container": [], "anchor": "12", "ids": {"9": "12"}}]}"#,
+    r#"{"ev": "error", "code": "internal", "message": "Something went wrong."}"#,
+    r#"{"ev": "error", "re": 7, "code": "not_found", "message": "No file at `/a`", "view": 3,
+        "file": 1}"#,
+];
+
+/// The name of an event. A new event makes this fail to compile: add it here, to
+/// the texts above and to the list below.
+fn name(event: &ServerEvent) -> &'static str {
+    match event {
+        ServerEvent::IndexProgress(_) => "index.progress",
+        ServerEvent::ProfileReady(_) => "profile.ready",
+        ServerEvent::ViewCount(_) => "view.count",
+        ServerEvent::ViewRecords(_) => "view.records",
+        ServerEvent::ChangesUpdated(_) => "changes.updated",
+        ServerEvent::FilesUpdated(_) => "files.updated",
+        ServerEvent::FileChanged(_) => "file.changed",
+        ServerEvent::SaveProgress(_) => "save.progress",
+        ServerEvent::Error(_) => "error",
+    }
+}
+
+#[test]
+fn every_event_survives_a_round_trip() {
+    let mut names: Vec<&str> = EVENTS
+        .iter()
+        .map(|text| name(&round_trip::<ServerEvent>(text)))
+        .collect();
+    names.dedup();
+    assert_eq!(
+        names,
+        [
+            "index.progress",
+            "profile.ready",
+            "view.count",
+            "view.records",
+            "changes.updated",
+            "files.updated",
+            "file.changed",
+            "save.progress",
+            "error",
+        ]
+    );
+}
+
+/// The codes in section 17 of the design spec, and `cancelled` from section 12.
+#[test]
+fn the_error_codes_are_those_of_the_spec() {
+    let codes = r#"["not_found", "no_permission", "is_folder", "encoding", "bad_id",
+        "container_gone", "filter", "regex", "schema", "schema_ref", "counting", "too_large",
+        "changed", "no_space", "cannot_replace", "locked", "write_failed", "exists", "upload",
+        "internal", "outside_root", "read_only", "saving", "bad_request", "not_open", "read_failed",
+        "cancelled"]"#;
+    round_trip::<Vec<ErrorCode>>(codes);
+}

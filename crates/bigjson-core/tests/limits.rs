@@ -1,0 +1,95 @@
+//! Relations between limits that must hold.
+//!
+//! The limits are constants, so the compiler checks these relations: when one
+//! does not hold, this file does not compile, and the message shows which.
+
+use bigjson_core::limits::*;
+
+/// JSON writes a control character as six bytes, such as `\u0001`. Nothing
+/// grows more than that when it is put into a message.
+const WORST_GROWTH: u64 = 6;
+
+/// Room for the other fields of one record in a window: ids, numbers, names
+/// of fields, a reason.
+const FIELDS_OF_A_RECORD: u64 = 4 * KIB;
+
+#[test]
+fn a_full_window_fits_in_one_message() {
+    const {
+        let text = WINDOW_MAX_TEXT_BYTES * WORST_GROWTH;
+        let fields = WINDOW_MAX_RECORDS as u64 * FIELDS_OF_A_RECORD;
+        assert!(text + fields <= MESSAGE_MAX_BYTES);
+    }
+}
+
+#[test]
+fn a_window_holds_all_its_records_as_one_line_texts() {
+    const { assert!(WINDOW_MAX_RECORDS as u64 * ONE_LINE_MAX_BYTES <= WINDOW_MAX_TEXT_BYTES) }
+}
+
+#[test]
+fn a_window_holds_at_least_one_whole_record() {
+    const { assert!(WHOLE_TEXT_MAX_BYTES <= WINDOW_MAX_TEXT_BYTES) }
+}
+
+#[test]
+fn a_copied_record_of_quotes_only_fits_in_one_message() {
+    const { assert!(COPY_MAX_BYTES * 2 + FIELDS_OF_A_RECORD <= MESSAGE_MAX_BYTES) }
+}
+
+#[test]
+fn an_outline_and_a_whole_record_fit_in_one_message() {
+    const {
+        assert!(OUTLINE_MAX_BYTES * WORST_GROWTH <= MESSAGE_MAX_BYTES);
+        assert!(WHOLE_TEXT_MAX_BYTES * WORST_GROWTH <= MESSAGE_MAX_BYTES);
+    }
+}
+
+#[test]
+fn a_stub_is_smaller_than_what_is_sent_whole() {
+    const {
+        assert!(STUB_ABOVE_BYTES < WHOLE_TEXT_MAX_BYTES);
+        assert!(BEGINNING_BYTES < STUB_ABOVE_BYTES);
+    }
+}
+
+#[test]
+fn whatever_is_opened_whole_can_be_checked_edited_and_copied() {
+    const {
+        assert!(WHOLE_TEXT_MAX_BYTES <= DRAW_CHECK_MAX_BYTES);
+        assert!(WHOLE_TEXT_MAX_BYTES <= RAW_EDIT_MAX_BYTES);
+        assert!(RAW_EDIT_MAX_BYTES <= COPY_MAX_BYTES);
+        assert!(COPY_MAX_BYTES <= TESTED_RECORD_MAX_BYTES);
+        assert!(TESTED_ALONE_ABOVE_BYTES < TESTED_RECORD_MAX_BYTES);
+    }
+}
+
+#[test]
+fn a_filter_never_reads_an_object_in_which_a_path_takes_the_first_name() {
+    // See `path::PathStep::Key`.
+    const { assert!(TESTED_RECORD_MAX_BYTES <= NESTED_INDEX_ABOVE_BYTES) }
+}
+
+#[test]
+fn the_even_sample_is_as_large_as_the_largest_sample() {
+    const { assert!(SAMPLE_PLACES * SAMPLE_RECORDS_PER_PLACE as u64 == SAMPLE_MAX_RECORDS) }
+}
+
+#[test]
+fn one_place_of_the_sample_is_read_with_one_question() {
+    // `Container::records` stops after `CHUNK_BYTES`.
+    const { assert!(SAMPLE_PLACE_MAX_BYTES <= CHUNK_BYTES) }
+}
+
+#[test]
+fn listed_values_are_a_part_of_the_distinct_values() {
+    const {
+        assert!(TOP_VALUES_MAX <= DISTINCT_VALUES_MAX);
+        assert!(INFERRED_ENUM_MAX_VALUES <= TOP_VALUES_MAX);
+    }
+}
+
+#[test]
+fn the_ports_are_a_range_of_one_hundred() {
+    const { assert!(LAST_PORT - FIRST_PORT == 99) }
+}

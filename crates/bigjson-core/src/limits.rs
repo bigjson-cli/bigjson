@@ -1,0 +1,294 @@
+//! Every number that the design spec fixes: sizes, counts and times.
+//!
+//! No other Rust file of the workspace repeats one of these numbers. "Spec"
+//! means `docs/superpowers/specs/2026-12-23-bigjson-design.md`, "Conditions
+//! reference" and "UI reference" the two documents beside it.
+//!
+//! Sizes are in bytes and typed `u64`, like file offsets. Counts are `usize`
+//! where they are the length of a list in memory, otherwise `u64`. "At most"
+//! and "or fewer" include the number itself; "above" does not.
+//!
+//! The performance targets of spec section 18 are goals to measure, not
+//! limits, so they are not here.
+
+use std::time::Duration;
+
+/// 1 KiB in bytes: a power of 1,024 (spec, "Words used here").
+pub const KIB: u64 = 1024;
+/// 1 MiB in bytes (spec, "Words used here").
+pub const MIB: u64 = 1024 * KIB;
+/// 1 GiB in bytes (spec, "Words used here").
+pub const GIB: u64 = 1024 * MIB;
+
+// ------------------------------------------------- opening a file, section 6
+
+/// The first and the last part of a file that its identity hashes, each this
+/// long. For a shorter file both hashes cover the whole file (spec section 6,
+/// "Bytes and identity"). The page hashes the same parts of a dropped file
+/// (spec section 14).
+pub const IDENTITY_PART_BYTES: u64 = 64 * KIB;
+
+/// The first bytes of a file that show a UTF-16 or UTF-32 file (spec section
+/// 6, "Encoding and kind", step 1).
+pub const ENCODING_PROBE_BYTES: u64 = 4;
+
+/// How far from the start of a file the end of its first line is looked for,
+/// to decide whether it is JSONL (spec section 6, "Encoding and kind").
+pub const KIND_PROBE_BYTES: u64 = 64 * MIB;
+
+// ------------------------------------------------------- the index, section 6
+
+/// Size of one chunk of a JSONL file, and the least size of one chunk of a
+/// container in a document (spec section 6, "JSONL index" and "Single JSON
+/// document").
+pub const CHUNK_BYTES: u64 = 4 * MIB;
+
+/// The index keeps the offset of every record whose place is a multiple of
+/// this (spec section 6, "JSONL index" and "Single JSON document").
+pub const INDEX_STEP: u64 = 64;
+
+/// A container inside a value that is larger than this is indexed by any pass
+/// that reads the value (spec section 6, "Single JSON document").
+pub const NESTED_INDEX_ABOVE_BYTES: u64 = 64 * MIB;
+
+/// Files of this size or more have their index saved in the cache folder
+/// (spec section 6, "Index cache").
+pub const CACHED_INDEX_MIN_FILE_BYTES: u64 = 256 * MIB;
+
+/// Most bytes that all saved indexes take together (spec section 6, "Index
+/// cache").
+pub const INDEX_CACHE_MAX_BYTES: u64 = GIB;
+
+// --------------------------------------- how much of a record is sent, section 6
+
+/// Longest one-line text of a record (spec section 6, "How much of a record is
+/// sent").
+pub const ONE_LINE_MAX_BYTES: u64 = 4 * KIB;
+
+/// Largest record or value that is sent whole when it is opened (spec section
+/// 6, "How much of a record is sent").
+pub const WHOLE_TEXT_MAX_BYTES: u64 = MIB;
+
+/// A value inside an opened record that is larger than this is sent as a stub
+/// (spec section 6, "How much of a record is sent").
+pub const STUB_ABOVE_BYTES: u64 = 256 * KIB;
+
+/// Longest outline (spec section 6, "How much of a record is sent").
+pub const OUTLINE_MAX_BYTES: u64 = MIB;
+
+/// How much is shown of a text value that is too large to open (spec section
+/// 6, "How much of a record is sent").
+pub const BEGINNING_BYTES: u64 = 4 * KIB;
+
+/// Largest record that is checked for validity just to draw it (spec section
+/// 6, "How much of a record is sent").
+pub const DRAW_CHECK_MAX_BYTES: u64 = MIB;
+
+/// How many bytes after a syntax error in a document are shown (spec section
+/// 6, "Broken records").
+pub const SYNTAX_ERROR_CONTEXT_BYTES: u64 = 200;
+
+// ----------------------------------------------------------- windows, section 7
+
+/// Most records in one window (spec section 7).
+pub const WINDOW_MAX_RECORDS: usize = 200;
+
+/// A window is cut after this much text (spec section 7).
+pub const WINDOW_MAX_TEXT_BYTES: u64 = 4 * MIB;
+
+/// The UI asks for the next window when fewer than this many screens of
+/// records are left on one side (spec section 7).
+pub const UI_PREFETCH_SCREENS: usize = 2;
+
+/// Most records that the UI keeps in its window cache (spec section 7).
+pub const UI_WINDOW_CACHE_RECORDS: usize = 3_000;
+
+// ---------------------------------------- conditions and the pass, section 8
+
+/// A record above this size is not read by a filter or a schema check (spec
+/// section 8, "Testing one record").
+pub const TESTED_RECORD_MAX_BYTES: u64 = 64 * MIB;
+
+/// Records above this size are tested one at a time (spec section 8, "Testing
+/// one record").
+pub const TESTED_ALONE_ABOVE_BYTES: u64 = 16 * MIB;
+
+/// Processor cores that a pass leaves free. It uses at least one (spec
+/// section 4).
+pub const PASS_SPARE_CORES: usize = 1;
+
+/// Equal parts of a container's bytes in which the density of matches is
+/// counted (spec section 8, "The pass").
+pub const DENSITY_PARTS: usize = 1_024;
+
+/// Earlier results that are kept for each container, besides the current one
+/// (spec section 8, "The pass").
+pub const KEPT_EARLIER_RESULTS: usize = 2;
+
+/// Memory for the kept results of all files together (spec section 8, "The
+/// pass"). The spec writes MB, so this is decimal.
+pub const KEPT_RESULTS_MAX_BYTES: u64 = 256_000_000;
+
+/// Deepest nesting of parentheses, calls, `not` and unary minus in a condition
+/// (Conditions reference, section 14.6).
+pub const CONDITION_MAX_DEPTH: usize = 200;
+
+/// Largest edit distance at which an error message still suggests a known word
+/// (Conditions reference, section 12.3).
+pub const HINT_MAX_DISTANCE: usize = 2;
+
+// -------------------------------------------------- the field profile, section 8
+
+/// Evenly spaced places at which a container is sampled (spec section 8,
+/// "Field profile and suggestions").
+pub const SAMPLE_PLACES: u64 = 200;
+
+/// Most records read at one place (spec section 8, "Field profile and
+/// suggestions").
+pub const SAMPLE_RECORDS_PER_PLACE: usize = 100;
+
+/// A place ends after this many bytes (spec section 8, "Field profile and
+/// suggestions").
+pub const SAMPLE_PLACE_MAX_BYTES: u64 = MIB;
+
+/// A container under this size is indexed before its profile is taken (spec
+/// section 8, "Field profile and suggestions").
+pub const SAMPLE_AFTER_INDEX_UNDER_BYTES: u64 = 64 * MIB;
+
+/// Most records in a sample. A small container with this many records or fewer
+/// is read whole; the first sample of a large document has this many (spec
+/// section 8, "Field profile and suggestions").
+pub const SAMPLE_MAX_RECORDS: u64 = 20_000;
+
+/// The high percentile of the numbers of a field (spec section 8, "Field
+/// profile and suggestions").
+pub const NUMBERS_PERCENTILE: f64 = 0.95;
+
+/// The percentile of record sizes above which a record counts as very large
+/// (spec section 8, "Field profile and suggestions").
+pub const LARGE_RECORD_PERCENTILE: f64 = 0.99;
+
+/// An object with this many members or fewer reports its members in the
+/// profile (spec section 8, "Object containers").
+pub const LISTED_MEMBERS_MAX: usize = 1_000;
+
+/// Most frequent values that the profile lists for a field (Conditions
+/// reference, section 13.3).
+pub const TOP_VALUES_MAX: usize = 12;
+
+/// A field with more distinct sampled values than this lists none (UI
+/// reference, section 5, "Suggestions").
+pub const DISTINCT_VALUES_MAX: usize = 50;
+
+/// Least share of a field's texts that fit a format for the profile to name it
+/// (UI reference, section 5, "Suggestions").
+pub const PROFILE_FORMAT_MIN_SHARE: f64 = 0.9;
+
+// ------------------------------------------------------ schema check, section 9
+
+/// Violation kinds that are counted separately (spec section 9).
+pub const VIOLATION_KINDS_MAX: usize = 1_000;
+
+/// Most violations listed for one record (spec section 12, "Requests").
+pub const VIOLATIONS_PER_RECORD_MAX: usize = 20;
+
+/// Least share of the sampled values that have a type for an inferred schema
+/// to name that type alone (spec section 9).
+pub const INFERRED_TYPE_MIN_SHARE: f64 = 0.99;
+
+/// Most distinct sampled texts for an inferred `enum` (spec section 9).
+pub const INFERRED_ENUM_MAX_VALUES: usize = 12;
+
+/// Least share of the sampled values that fit a format for an inferred
+/// `format` (spec section 9).
+pub const INFERRED_FORMAT_MIN_SHARE: f64 = 0.99;
+
+// ---------------------------------------------------------- editing, section 10
+
+/// Largest record that can be edited as raw text (spec section 10, "The
+/// overlay").
+pub const RAW_EDIT_MAX_BYTES: u64 = MIB;
+
+/// Largest record that can be duplicated (spec section 10, "The overlay").
+pub const DUPLICATE_MAX_BYTES: u64 = 16 * MIB;
+
+/// Records shown before and after in the dialog of a bulk change (spec section
+/// 10, "Bulk changes").
+pub const BULK_PREVIEW_RECORDS: usize = 3;
+
+// ---------------------------------------------- server and protocol, section 12
+
+/// First port that is tried without `--port` (spec section 12, "Start").
+pub const FIRST_PORT: u16 = 4190;
+
+/// Last port that is tried without `--port` (spec section 12, "Start").
+pub const LAST_PORT: u16 = 4289;
+
+/// Length of the random access token: 128 bits (spec section 12, "Access").
+pub const TOKEN_BYTES: usize = 16;
+
+/// Longest message on the WebSocket (spec section 12, "Transport").
+pub const MESSAGE_MAX_BYTES: u64 = 40 * MIB;
+
+/// How long the link of a download works (spec section 12, "Transport").
+pub const DOWNLOAD_LIFETIME: Duration = Duration::from_secs(60);
+
+/// Most paths in an answer to `fs.complete` (spec section 12, "Requests").
+pub const PATH_COMPLETIONS_MAX: usize = 20;
+
+/// Most entries in an answer to `fs.list` (spec section 12, "Requests").
+pub const FOLDER_ENTRIES_MAX: usize = 10_000;
+
+/// Most record ids in `keep` of a `view.hint` (spec section 12, "Requests").
+pub const KEPT_IDS_MAX: usize = 1_000;
+
+/// Largest record or value that is sent whole for copying (spec section 12,
+/// "Requests", `full`; section 15, "Other rules").
+pub const COPY_MAX_BYTES: u64 = 16 * MIB;
+
+/// `before` and `after` in `change.list` are cut after this many characters
+/// (spec section 12, "Requests").
+pub const CHANGE_TEXT_MAX_CHARS: usize = 400;
+
+/// Most events of one kind in a second, for `index.progress` and `view.count`
+/// (spec section 12, "Events").
+pub const PROGRESS_EVENTS_PER_SECOND: u32 = 10;
+
+/// Recent files that are remembered (spec section 12, "Preferences").
+pub const RECENT_FILES_MAX: usize = 20;
+
+/// Filters that the history keeps, starred ones not counted (spec section 12,
+/// "Preferences").
+pub const FILTER_HISTORY_MAX: usize = 200;
+
+// ---------------------------------------------------- opening files, section 14
+
+/// How long the server looks for a dropped file (spec section 14).
+pub const LOCATE_TIME_MAX: Duration = Duration::from_secs(2);
+
+/// Folder levels searched below the folder in which bigjson was started (spec
+/// section 14).
+pub const LOCATE_DEPTH_START_FOLDER: usize = 4;
+
+/// Folder levels searched below Downloads, Desktop and Documents (spec section
+/// 14).
+pub const LOCATE_DEPTH_USER_FOLDERS: usize = 3;
+
+/// Age at which an uploaded copy is deleted: 7 days (spec section 14).
+pub const UPLOADED_COPY_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+// --------------------------------------------------------------- UI, section 15
+
+/// Characters of the one-line text that the UI draws without Wrap (spec
+/// section 15, "Where the product differs from the preview").
+pub const UI_ONE_LINE_CHARS: usize = 700;
+
+/// The same with Wrap (spec section 15).
+pub const UI_ONE_LINE_CHARS_WRAPPED: usize = 6_000;
+
+/// Time between two attempts of the page to connect again (spec section 15,
+/// "Other rules").
+pub const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long the page tries to connect again (spec section 15, "Other rules").
+pub const RECONNECT_TIME_MAX: Duration = Duration::from_secs(5);

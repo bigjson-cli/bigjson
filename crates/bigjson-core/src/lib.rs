@@ -1,0 +1,42 @@
+//! Everything bigjson knows about files and records. No network, no async.
+//!
+//! Every function here blocks. The program calls them on threads of its own,
+//! and stops a long one with a [`cancel::Cancel`]. Progress is asked for, never
+//! reported.
+//!
+//! | Module | Does |
+//! |---|---|
+//! | [`limits`] | Holds every number of the design spec |
+//! | [`span`], [`truth`], [`kind`], [`cancel`], [`record`], [`path`], [`error`] | The words that the other modules share |
+//! | [`source`] | Reads bytes at an offset; takes and compares identities |
+//! | [`scan`] | Scans JSON in memory |
+//! | [`container`] | The trait for a list of records |
+//! | [`jsonl`] | The lines of a JSONL file as records |
+//! | [`doc`] | Containers inside JSON values; the text of records |
+//! | [`formats`] | Tests a text for a format, such as email |
+//! | [`profile`] | Samples a container and describes its fields |
+//! | [`cond`] | The filter language |
+//! | [`schema`], [`overlay`], [`pass`], [`save`] | Defined in later phases |
+
+#![warn(missing_docs)]
+
+pub mod cancel;
+pub mod cond;
+pub mod container;
+pub mod doc;
+pub mod error;
+pub mod formats;
+pub mod jsonl;
+pub mod kind;
+pub mod limits;
+pub mod overlay;
+pub mod pass;
+pub mod path;
+pub mod profile;
+pub mod record;
+pub mod save;
+pub mod scan;
+pub mod schema;
+pub mod source;
+pub mod span;
+pub mod truth;

@@ -1,0 +1,43 @@
+body {
+  margin: 16px;
+  font:
+    14px / 1.5 system-ui,
+    sans-serif;
+}
+
+.files,
+.place {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.records {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+  font:
+    12px / 20px ui-monospace,
+    monospace;
+}
+
+.records li {
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.records .number {
+  display: inline-block;
+  min-width: 12ch;
+  color: gray;
+}
+
+.records .broken {
+  color: firebrick;
+}
+
+.records button {
+  margin-left: 1ch;
+}

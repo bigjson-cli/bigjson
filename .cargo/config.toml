@@ -1,0 +1,11 @@
+[alias]
+xtask = "run --package xtask --release --"
+# Writes the TypeScript protocol types from the Rust types.
+protocol-types = "test --package bigjson --test protocol_typescript -- --ignored"
+
+[env]
+# Where the generated TypeScript protocol types are. `cargo protocol-types` writes
+# them, and `cargo test` checks that they are up to date.
+TS_RS_EXPORT_DIR = { value = "web/src/protocol", relative = true }
+# Sizes and offsets are below 2^53, so they are plain numbers in TypeScript.
+TS_RS_LARGE_INT = "number"

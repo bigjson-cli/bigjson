@@ -1,0 +1,46 @@
+[workspace]
+resolver = "3"
+members = ["crates/bigjson-core", "crates/bigjson", "xtask"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+repository = "https://github.com/nullseal/bigjson"
+publish = false
+
+# Every outside crate is declared here, once, with its version. The members
+# already list the crates that the packages of phase 1 will need, so packages
+# that are built at the same time do not all edit the same manifest.
+[workspace.dependencies]
+bigjson-core = { path = "crates/bigjson-core" }
+
+anyhow = "1.0.105"
+axum = { version = "0.8.9", features = ["ws"] }
+clap = { version = "4.6.10", features = ["derive"] }
+directories = "6.0.0"
+futures-util = "0.3.34"
+getrandom = "0.4.4"
+libm = { version = "0.2.16", default-features = false }
+memchr = "2.8.4"
+notify = "9.0.1"
+open = "5.4.5"
+percent-encoding = "2.3.2"
+proptest = "1.12.0"
+rayon = "1.12.0"
+regex = "1.13.2"
+rust-embed = { version = "8.14.0", features = ["interpolate-folder-path", "mime-guess"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+sha2 = "0.11.3"
+subtle = "2.6.1"
+tempfile = "3.27.0"
+thiserror = "2.0.23"
+tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
+ts-rs = "12.0.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

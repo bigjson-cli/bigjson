@@ -1,0 +1,93 @@
+# Format, lint, test and build.
+#
+# The repository is private, so every minute is paid for. Price per minute:
+# Linux $0.006, Windows $0.010, macOS $0.062 (ten times Linux).
+# A pull request therefore runs the Rust checks on Linux only: about $0.04 a run.
+# A push to main and a manual run add macOS and Windows: about $0.40 a run, most
+# of it macOS. Both figures are estimates with a filled build cache.
+name: CI
+
+# A change to documents only starts no run. Patterns are checked in order, so
+# the last one brings one document back: a test of bigjson-core compares its copy
+# of the conditions cases with that file. A manual run has no filter.
+on:
+  pull_request:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - 'docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json'
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - 'docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json'
+  workflow_dispatch:
+
+# A newer run for the same branch or pull request cancels the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    strategy:
+      # A failure on one system does not stop the others: one run then shows
+      # which systems are broken, and no second paid run is needed to find out.
+      fail-fast: false
+      matrix:
+        # A pull request: Linux only. A push to main or a manual run: all three.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-26", "windows-2025"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        # Also on Windows, so that every step is written once.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # Without a name, rustup installs the toolchain of rust-toolchain.toml.
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      # After the toolchain: the compiler version is part of the cache key.
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # This also fails when the generated TypeScript types in web/src/protocol/
+      # are out of date (the test protocol_typescript).
+      - name: Test
+        run: cargo test --workspace
+
+  web:
+    # The result does not depend on the system, so Linux, the cheapest, is enough.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
