@@ -222,6 +222,23 @@ it('numbers are corrected after the index', async () => {
   expect(windows.view).toMatchObject({ records: 1_000_000, end: backend.server.file(1).info.size });
 });
 
+it('a file that grew while it was indexed goes on', async () => {
+  const { backend, windows, find, next } = await open(SLOW);
+  const last = await find({ fraction: 1 });
+  expect(await next(last.id, 1)).toBe('end');
+  expect(windows.view).toMatchObject({ records: null, end: null });
+  const { size } = backend.server.file(1).info;
+  const text = '{"a": 1}';
+  const added: ViewRecord = { id: `${size}`, at: size, number: 1_000_001, bytes: 8, valid: true, text };
+  const numbered = { ...last, number: 1_000_000 };
+  backend.reply = ({ op }) =>
+    op === 'view.window' ? { records: [numbered, added], end: 'end', checked: 0, rev: 0 } : undefined;
+  const [bytes, records] = [size + 9, 1_000_001];
+  backend.push({ ev: 'index.progress', file: 1, container: [], bytes, records, done: true });
+  expect(await next(last.id, 1)).toEqual(added);
+  expect(await next(added.id, 1)).toBe('end');
+});
+
 it('more records after the file grew', async () => {
   const { backend, windows, find, next, cached } = await open();
   const last = await find({ fraction: 1 });

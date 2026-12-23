@@ -559,11 +559,10 @@ export class Windows {
     const { view } = this;
     const end = view.start + bytes;
     if (view.records === records && view.end === end) return;
-    const hasGrown = view.end !== null;
     view.records = records;
     view.end = end;
     this.#correctNumbers();
-    if (hasGrown) this.#readEndAgain();
+    this.#readEndAgain();
     this.#changed();
   }
 
@@ -606,7 +605,10 @@ export class Windows {
     });
   }
 
-  /** Text was added to the file: there are more records, and the last one may be longer. */
+  /**
+   * The end was reached before the index was done, or before the file grew. Text may
+   * have been added since: more records, or a longer last one.
+   */
   #readEndAgain(): void {
     const last = this.#records.at(-1);
     const edge = this.#edges[1];
