@@ -74,4 +74,4 @@ Further decisions:
 - **Counts and faults of a view that is not known yet** are kept while a view is being opened: in the demo they come before the page has read the answer.
 - **`combine` puts a side into parentheses also when the `or` stands inside parentheses already,** as the seam says. Too many never change the meaning. A side with a `/` outside quotes and an `or` anywhere gets them too, because only the server can tell a pattern from a division.
 - **A record that is an array** has no path for its items (`[0]` and `.[0]` are errors of the language). Its conditions speak of `.`: `. contains 5`, or `any(., …)`.
-- **The demo** tests 2,000 records in one turn of the event loop. A search does not wait for the count.
+- **The demo** tests 1,000 records in one turn of the event loop. A search does not wait for the count.

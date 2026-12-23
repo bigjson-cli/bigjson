@@ -1,5 +1,5 @@
 // What a handler of the demo server is made of. See `server.ts`.
-import type { Answers, ErrorCode, ServerEvent } from '../protocol/index.ts';
+import type { Answers, ErrorCode, ServerEvent, TextRange } from '../protocol/index.ts';
 import type { Fields, Op } from '../transport.ts';
 import type { DemoServer, DemoTab } from './server.ts';
 
@@ -32,9 +32,12 @@ export type Handlers = { readonly [O in Op]?: Handler<O> };
 /** Thrown by a handler: the request is answered by the event `error`. */
 export class Refusal extends Error {
   readonly code: ErrorCode;
+  /** What to underline in the text of a filter. */
+  readonly span: TextRange | undefined;
 
-  constructor(code: ErrorCode, message: string) {
+  constructor(code: ErrorCode, message: string, span?: TextRange) {
     super(message);
     this.code = code;
+    this.span = span;
   }
 }

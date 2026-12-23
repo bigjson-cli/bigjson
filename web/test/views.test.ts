@@ -58,9 +58,13 @@ describe('view.open', () => {
     await expect(answer).rejects.toMatchObject({ code: 'not_open' });
   });
 
-  it('refuses a spec, which the demo does not know yet', async () => {
-    const answer = tab.ask('view.open', { file: 1, container: [], spec: { mode: 'filter', text: 'a' } });
-    await expect(answer).rejects.toMatchObject({ code: 'internal' });
+  it('a schema view is refused', async () => {
+    const spec = { mode: 'schema', schema: '{}', show: 'matches' } as const;
+    const answer = tab.ask('view.open', { file: 1, container: [], spec });
+    await expect(answer).rejects.toMatchObject({
+      code: 'internal',
+      message: 'This version of bigjson cannot do this yet.',
+    });
   });
 });
 

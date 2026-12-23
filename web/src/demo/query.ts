@@ -1,0 +1,844 @@
+// The conditions of the demo server, part 1: text -> tokens -> tree, and what the
+// editor offers. A port of `query-parse.js` and `query-complete.js` of the approved
+// preview. It knows the language of the preview, not all of the product's: no
+// arithmetic, no `$key`, regular expressions of the browser.
+import { formatPercent, formatShare } from '../format.ts';
+import type {
+  Completion,
+  Field,
+  Highlight,
+  ProfileGetAnswer,
+  Token,
+  TokenKind,
+  ValueType,
+} from '../protocol/index.ts';
+
+const KINDS = (
+  'string number integer boolean null array object ' +
+  'email uuid date-time date ipv4 url json int numeric empty unique'
+).split(' ');
+
+export type FunctionName =
+  'exists' | 'missing' | 'len' | 'type' | 'lower' | 'upper' | 'any' | 'all' | 'count';
+type Argument = 'path' | 'value' | 'array' | 'condition';
+
+const FUNCTIONS: Record<FunctionName, { args: Argument[]; detail: string }> = {
+  exists: { args: ['path'], detail: 'the field is present' },
+  missing: { args: ['path'], detail: 'the field is absent' },
+  len: { args: ['value'], detail: 'length of text, array, object' },
+  type: { args: ['value'], detail: 'JSON type name' },
+  lower: { args: ['value'], detail: 'text in lower case' },
+  upper: { args: ['value'], detail: 'text in upper case' },
+  any: { args: ['array', 'condition'], detail: 'some element passes' },
+  all: { args: ['array', 'condition'], detail: 'every element passes' },
+  count: { args: ['array', 'condition'], detail: 'how many elements pass' },
+};
+const META_DETAIL = {
+  $line: 'record number',
+  $bytes: 'size of the record',
+  $valid: 'false for broken lines',
+  $raw: 'the raw text',
+};
+const META_FIELDS = Object.keys(META_DETAIL);
+const TEXT_OPS = ['contains', 'icontains', 'startswith', 'endswith', 'matches'];
+const KEYWORDS = new Set(['and', 'or', 'not', 'in', 'is', ...TEXT_OPS]);
+
+/** The path step `[*]` or `[]`. Names are strings, positions are numbers. */
+export const EACH = Symbol('each');
+export type Step = string | number | typeof EACH;
+
+/** Why a text is no condition. The places count UTF-16 units. */
+export class QueryError extends Error {
+  readonly code: 'filter' | 'regex';
+  readonly start: number;
+  readonly end: number;
+
+  constructor(message: string, start: number, end: number, code: 'filter' | 'regex' = 'filter') {
+    super(message);
+    this.code = code;
+    this.start = start;
+    this.end = end;
+  }
+}
+
+/** A regular expression: for the test, and as it was typed. */
+export interface Pattern {
+  test: RegExp;
+  typed: Extract<Highlight, { kind: 'pattern' }>;
+}
+
+// ------------------------------------------------------------------- tokens
+
+interface Lexeme extends Token {
+  /** Of a word in lower case, unless it is a name; of a text without its quotes. */
+  value: string | number | boolean | null;
+  pattern?: Pattern;
+  /** Only of an `error`. */
+  problem?: string;
+}
+type Read = Omit<Lexeme, 'start'>;
+
+const SPACE = /\s+/y;
+const DATE = /\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?(?![\w-])/iy;
+const NUMBER = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+const WORD = /[\p{L}_][\p{L}\p{N}_]*/uy;
+const META = /\$[a-z]*/iy;
+const SYMBOL = /==|!=|>=|<=|&&|\|\||[=<>!()[\],.*]/y;
+const SYMBOL_WORDS: Record<string, string> = { '&&': 'and', '||': 'or', '!': 'not' };
+
+function matchAt(pattern: RegExp, text: string, at: number): string {
+  pattern.lastIndex = at;
+  return pattern.exec(text)?.[0] ?? '';
+}
+
+const problem = (end: number, message: string): Read => ({ type: 'error', end, value: '', problem: message });
+
+/** Where a text in quotes that starts at `at` ends, or -1 when it never does. */
+function endOfText(text: string, at: number): number {
+  for (let i = at + 1; i < text.length; i++) {
+    if (text[i] === '\\') i += 1;
+    else if (text[i] === text[at]) return i + 1;
+  }
+  return -1;
+}
+
+function readText(text: string, at: number): Read {
+  const end = endOfText(text, at);
+  if (end < 0) return problem(text.length, 'Missing closing quote');
+  let body = text.slice(at + 1, end - 1).replaceAll('\t', '\\t');
+  if (text[at] === "'") body = body.replace(/\\'|"/g, (hit) => (hit === '"' ? '\\"' : "'"));
+  try {
+    return { type: 'string', end, value: JSON.parse(`"${body}"`) as string };
+  } catch {
+    return problem(end, 'This text has an escape that JSON does not allow');
+  }
+}
+
+/** Where the body of a pattern ends. A slash inside `[…]` does not end it. */
+function endOfPattern(text: string, at: number): number {
+  let inClass = false;
+  for (let i = at + 1; i < text.length; i++) {
+    if (text[i] === '\\') i += 1;
+    else if (text[i] === '[') inClass = true;
+    else if (text[i] === ']') inClass = false;
+    else if (text[i] === '/' && !inClass) return i + 1;
+  }
+  return -1;
+}
+
+const BAD_PATTERN = 'This regular expression is not valid';
+
+function readPattern(text: string, at: number): Read {
+  const bodyEnd = endOfPattern(text, at);
+  if (bodyEnd < 0) return problem(text.length, 'Missing closing "/"');
+  let end = bodyEnd;
+  while (/[a-z]/i.test(text[end] ?? '')) end += 1;
+  const pattern = text.slice(at + 1, bodyEnd - 1);
+  const flags = text.slice(bodyEnd, end);
+  try {
+    // With `g` and `y` it would remember a place from one record to the next.
+    const test = new RegExp(pattern, flags.replace(/[gy]/g, ''));
+    return { type: 'regex', end, value: '', pattern: { test, typed: { kind: 'pattern', pattern, flags } } };
+  } catch {
+    return problem(end, BAD_PATTERN);
+  }
+}
+
+/** What a word is depends on its place. */
+function classify(word: string, before: readonly Lexeme[], start: number, text: string): Omit<Read, 'end'> {
+  const last = before.at(-1);
+  const lower = word.toLowerCase();
+  if (last?.type === 'dot' && last.end === start) return { type: 'field', value: word };
+  if (followsIs(before) && lower !== 'not') return { type: 'kind', value: lower };
+  if (KEYWORDS.has(lower)) return { type: 'keyword', value: lower };
+  if (/^\s*\(/.test(text.slice(start + word.length))) return { type: 'func', value: lower };
+  if (lower === 'true' || lower === 'false') return { type: 'bool', value: lower === 'true' };
+  if (lower === 'null') return { type: 'null', value: null };
+  return { type: 'field', value: word };
+}
+
+/** The tokens end with `is` or `is not`. */
+function followsIs(tokens: readonly Lexeme[]): boolean {
+  const isWord = (token: Lexeme | undefined, word: string) =>
+    token?.type === 'keyword' && token.value === word;
+  return isWord(tokens.at(-1), 'is') || (isWord(tokens.at(-1), 'not') && isWord(tokens.at(-2), 'is'));
+}
+
+function readToken(text: string, at: number, before: readonly Lexeme[]): Read {
+  const char = text[at] as string;
+  if (char === '"' || char === "'") return readText(text, at);
+  if (char === '/') return readPattern(text, at);
+  if (char === '$') {
+    const name = matchAt(META, text, at);
+    return { type: 'meta', end: at + name.length, value: name.toLowerCase() };
+  }
+  const date = matchAt(DATE, text, at);
+  if (date) return { type: 'date', end: at + date.length, value: date };
+  const number = matchAt(NUMBER, text, at);
+  if (number) return { type: 'number', end: at + number.length, value: Number(number) };
+  let word = matchAt(WORD, text, at);
+  if (word) {
+    if (word.toLowerCase() === 'date' && /^-time\b/i.test(text.slice(at + 4))) word = text.slice(at, at + 9);
+    return { end: at + word.length, ...classify(word, before, at, text) };
+  }
+  const symbol = matchAt(SYMBOL, text, at);
+  if (!symbol) return problem(at + 1, `Unexpected "${char}"`);
+  const end = at + symbol.length;
+  const asWord = SYMBOL_WORDS[symbol];
+  if (asWord) return { type: 'keyword', end, value: asWord };
+  if (/[=<>]/.test(symbol)) return { type: 'op', end, value: symbol === '=' ? '==' : symbol };
+  return { type: symbol === '.' ? 'dot' : 'punct', end, value: symbol };
+}
+
+/** Cuts a text into tokens. It never throws: what is no token has the type `error`. */
+export function tokenize(text: string): Lexeme[] {
+  const tokens: Lexeme[] = [];
+  for (let at = 0; at < text.length; ) {
+    const space = matchAt(SPACE, text, at);
+    if (space) {
+      at += space.length;
+      continue;
+    }
+    const token = { ...readToken(text, at, tokens), start: at };
+    tokens.push(token);
+    at = token.end;
+  }
+  return tokens;
+}
+
+// --------------------------------------------------------------------- tree
+
+export type CompareOp = '==' | '!=' | '>' | '>=' | '<' | '<=';
+export type TextOp = 'contains' | 'icontains' | 'startswith' | 'endswith' | 'matches';
+export type MetaName = 'line' | 'bytes' | 'valid' | 'raw';
+export type Literal = string | number | boolean | null | Moment;
+
+export type Node =
+  | { type: 'or' | 'and'; items: Node[] }
+  | { type: 'not' | 'truthy' | 'group'; item: Node }
+  | { type: 'literal'; value: Literal }
+  | { type: 'regex'; pattern: Pattern }
+  | { type: 'meta'; name: MetaName }
+  | { type: 'path'; steps: Step[] }
+  | { type: 'call'; name: FunctionName; args: Node[] }
+  | { type: 'compare'; op: CompareOp; left: Node; right: Node }
+  | { type: 'text'; op: TextOp; left: Node; right: Node }
+  | { type: 'in'; isNegated: boolean; left: Node; list: Literal[] }
+  | { type: 'is'; isNegated: boolean; left: Node; kind: string }
+  /** A text or a pattern alone: it is looked for in the raw text. */
+  | { type: 'search'; for: string | Pattern };
+
+const ISO = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/i;
+
+/** The moment that an ISO date means, in milliseconds. No zone means UTC. `NaN` for any other text. */
+export function momentOf(text: string): number {
+  const match = ISO.exec(text);
+  if (!match) return Number.NaN;
+  return Date.parse(match[1] && !match[4] ? `${text}Z` : text);
+}
+
+/** A date without quotes. */
+export class Moment {
+  readonly ms: number;
+  constructor(text: string) {
+    this.ms = momentOf(text);
+  }
+}
+
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const changed = (row[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1);
+      next.push(Math.min((row[j] as number) + 1, (next[j - 1] as number) + 1, changed));
+    }
+    row = next;
+  }
+  return row[b.length] as number;
+}
+
+/** ` Did you mean "len"?` when a known word is close, otherwise nothing. */
+function hint(word: string, known: readonly string[]): string {
+  const [best] = known
+    .map((name) => ({ name, edits: distance(word, name) }))
+    .toSorted((a, b) => a.edits - b.edits);
+  if (best && best.edits <= 2 && best.edits < best.name.length) return ` Did you mean "${best.name}"?`;
+  const start = known.find((name) => name.length > 2 && word.startsWith(name));
+  return start ? ` Did you mean "${start}"?` : '';
+}
+
+const LITERALS = new Set<TokenKind>(['string', 'number', 'bool', 'null', 'date']);
+
+class Parser {
+  readonly #text: string;
+  readonly #tokens: Lexeme[];
+  #at = 0;
+
+  constructor(text: string) {
+    this.#text = text;
+    this.#tokens = tokenize(text);
+    const bad = this.#tokens.find(({ type }) => type === 'error');
+    if (!bad) return;
+    const message = bad.problem ?? '';
+    throw new QueryError(message, bad.start, bad.end, message === BAD_PATTERN ? 'regex' : 'filter');
+  }
+
+  parse(): Node {
+    const tree = this.#or();
+    if (this.#token) this.#failLeftover(tree);
+    return tree;
+  }
+
+  // ----------------------------------------------------------- the tokens
+
+  get #token(): Lexeme | undefined {
+    return this.#tokens[this.#at];
+  }
+
+  #source({ start, end }: Lexeme): string {
+    return this.#text.slice(start, end);
+  }
+
+  #is(type: TokenKind, value?: string, offset = 0): boolean {
+    const token = this.#tokens[this.#at + offset];
+    return token?.type === type && (value === undefined || token.value === value);
+  }
+
+  #take(type: TokenKind, value?: string): Lexeme | null {
+    if (!this.#is(type, value)) return null;
+    this.#at += 1;
+    return this.#tokens[this.#at - 1] ?? null;
+  }
+
+  /** Fails at a token, or at the end of the text when there is none. */
+  #fail(message: string, token = this.#token): never {
+    const end = this.#text.trimEnd().length;
+    throw new QueryError(message, token?.start ?? end, token?.end ?? end);
+  }
+
+  #expect(value: string): void {
+    if (!this.#take('punct', value)) this.#fail(`Missing "${value}"`);
+  }
+
+  #failLeftover(tree: Node): never {
+    const token = this.#token as Lexeme;
+    const found = this.#source(token);
+    if (found === ')') this.#fail('This ")" has no matching "("');
+    let last = tree;
+    for (;;) {
+      if (last.type === 'or' || last.type === 'and') last = last.items.at(-1) as Node;
+      else if (last.type === 'not') last = last.item;
+      else break;
+    }
+    if (token.type === 'field' && last.type === 'truthy') {
+      const known = ['in', 'is', 'and', 'or', ...TEXT_OPS];
+      this.#fail(`Unknown operator "${found}".${hint(found.toLowerCase(), known)}`);
+    }
+    this.#fail(`Expected "and" or "or" before ${/^["']/.test(found) ? found : `"${found}"`}`);
+  }
+
+  // ----------------------------------------------------------- conditions
+
+  #or(): Node {
+    const items = [this.#and()];
+    while (this.#take('keyword', 'or')) items.push(this.#and());
+    return items.length > 1 ? { type: 'or', items } : (items[0] as Node);
+  }
+
+  #and(): Node {
+    const items = [this.#not()];
+    while (this.#take('keyword', 'and')) items.push(this.#not());
+    return items.length > 1 ? { type: 'and', items } : (items[0] as Node);
+  }
+
+  #not(): Node {
+    return this.#take('keyword', 'not') ? { type: 'not', item: this.#not() } : this.#test();
+  }
+
+  #test(): Node {
+    const left = this.#operand();
+    const operator = this.#take('op');
+    if (operator) {
+      return { type: 'compare', op: operator.value as CompareOp, left, right: this.#operand() };
+    }
+    const isNegated = this.#is('keyword', 'not') && this.#is('keyword', 'in', 1);
+    if (isNegated) this.#at += 1;
+    if (this.#take('keyword', 'in')) return { type: 'in', isNegated, left, list: this.#list() };
+    if (this.#token?.type === 'keyword' && TEXT_OPS.includes(String(this.#token.value))) {
+      return this.#textTest(left);
+    }
+    if (this.#take('keyword', 'is')) return this.#kindTest(left);
+    if (left.type === 'literal' && typeof left.value === 'string') return { type: 'search', for: left.value };
+    if (left.type === 'regex') return { type: 'search', for: left.pattern };
+    return left.type === 'group' ? left : { type: 'truthy', item: left };
+  }
+
+  #textTest(left: Node): Node {
+    const op = this.#take('keyword')?.value as TextOp;
+    const at = this.#token;
+    const right = this.#operand();
+    if (op === 'matches' && right.type !== 'regex') {
+      this.#fail('"matches" needs a pattern such as /time ?out/i', at);
+    }
+    if (op !== 'matches' && right.type === 'regex') {
+      this.#fail(`"${op}" needs text, use "matches" for a pattern`, at);
+    }
+    return { type: 'text', op, left, right };
+  }
+
+  #kindTest(left: Node): Node {
+    const isNegated = Boolean(this.#take('keyword', 'not'));
+    const token = this.#take('kind');
+    if (!token) this.#fail(`Expected a type or format after "${isNegated ? 'is not' : 'is'}"`);
+    const kind = String(token.value);
+    if (!KINDS.includes(kind)) this.#fail(`Unknown type "${kind}".${hint(kind, KINDS)}`, token);
+    return { type: 'is', isNegated, left, kind };
+  }
+
+  #list(): Literal[] {
+    if (!this.#take('punct', '[')) this.#fail('Expected a list such as ["a", "b"] after "in"');
+    const values: Literal[] = [];
+    if (this.#take('punct', ']')) return values;
+    do {
+      const token = this.#token;
+      if (!token || !LITERALS.has(token.type)) this.#fail('Expected a value in the list');
+      this.#at += 1;
+      values.push(this.#literal(token));
+    } while (this.#take('punct', ','));
+    this.#expect(']');
+    return values;
+  }
+
+  #literal(token: Lexeme): Literal {
+    if (token.type !== 'date') return token.value;
+    const moment = new Moment(String(token.value));
+    if (Number.isNaN(moment.ms)) this.#fail(`"${token.value}" is not a real date`, token);
+    return moment;
+  }
+
+  // ------------------------------------------------------------- operands
+
+  #operand(): Node {
+    const token = this.#token;
+    if (token && LITERALS.has(token.type)) {
+      this.#at += 1;
+      return { type: 'literal', value: this.#literal(token) };
+    }
+    const pattern = this.#take('regex')?.pattern;
+    if (pattern) return { type: 'regex', pattern };
+    if (token?.type === 'func') return this.#call(token);
+    if (token?.type === 'meta') {
+      if (!META_FIELDS.includes(String(token.value))) {
+        this.#fail(`Unknown field "${this.#source(token)}". Use ${META_FIELDS.join(', ')}`);
+      }
+      this.#at += 1;
+      return { type: 'meta', name: String(token.value).slice(1) as MetaName };
+    }
+    if (token?.type === 'field' || token?.type === 'dot') return { type: 'path', steps: this.#path() };
+    if (this.#take('punct', '(')) {
+      const item = this.#or();
+      this.#expect(')');
+      return { type: 'group', item };
+    }
+    const previous = this.#tokens[this.#at - 1];
+    return this.#fail(
+      previous ? `Expected a value after "${this.#source(previous)}"` : 'Expected a field or a value',
+    );
+  }
+
+  #call(token: Lexeme): Node {
+    this.#at += 1;
+    const written = String(token.value);
+    if (!Object.hasOwn(FUNCTIONS, written)) {
+      this.#fail(`Unknown function "${this.#source(token)}".${hint(written, Object.keys(FUNCTIONS))}`, token);
+    }
+    const name = written as FunctionName;
+    const wanted = FUNCTIONS[name].args;
+    this.#expect('(');
+    const args: Node[] = [];
+    if (!this.#is('punct', ')')) {
+      do args.push(this.#or());
+      while (this.#take('punct', ','));
+    }
+    this.#expect(')');
+    if (args.length !== wanted.length)
+      this.#fail(`"${name}" is written ${name}(${wanted.join(', ')})`, token);
+    return { type: 'call', name, args: args.map((arg, i) => this.#argument(arg, wanted[i], token)) };
+  }
+
+  /** A path or a text alone is a value here, and no test. */
+  #argument(node: Node, wanted: Argument | undefined, token: Lexeme): Node {
+    if (wanted === 'condition') return node;
+    let value = node;
+    if (node.type === 'truthy') value = node.item;
+    else if (node.type === 'search' && typeof node.for === 'string')
+      value = { type: 'literal', value: node.for };
+    if (wanted === 'path' && value.type !== 'path') this.#fail(`"${token.value}" needs a field name`, token);
+    return value;
+  }
+
+  #path(): Step[] {
+    const steps: Step[] = [];
+    let end = this.#token?.start;
+    const first = this.#take('field');
+    if (first) {
+      steps.push(String(first.value));
+      end = first.end;
+    } else if (!this.#nameFollowsDot()) {
+      this.#at += 1;
+      return steps; // `.` alone: the record itself, or the item
+    }
+    for (;;) {
+      if (this.#token?.start !== end) return steps;
+      if (this.#is('dot')) {
+        const name = this.#nameFollowsDot();
+        if (!name) this.#fail('Expected a field name after "."');
+        this.#at += 2;
+        steps.push(String(name.value));
+      } else if (this.#take('punct', '[')) {
+        steps.push(this.#bracket());
+      } else {
+        return steps;
+      }
+      end = this.#tokens[this.#at - 1]?.end;
+    }
+  }
+
+  #nameFollowsDot(): Lexeme | null {
+    const name = this.#tokens[this.#at + 1];
+    if (!this.#is('dot') || !name || name.start !== this.#token?.end) return null;
+    return name.type === 'field' || name.type === 'string' ? name : null;
+  }
+
+  #bracket(): Step {
+    if (this.#take('punct', ']')) return EACH;
+    if (this.#take('punct', '*')) {
+      this.#expect(']');
+      return EACH;
+    }
+    const position = this.#take('number');
+    if (!position || !Number.isInteger(position.value)) {
+      this.#fail('Expected a position such as [0], or [*]', position ?? this.#token);
+    }
+    this.#expect(']');
+    return position.value as number;
+  }
+}
+
+/** Reads a condition. Throws a `QueryError`. */
+export const parse = (text: string): Node => new Parser(text).parse();
+
+// --------------------------------------------------------------- completion
+
+/** What completion needs of a profile. */
+export type Known = Pick<ProfileGetAnswer, 'fields' | 'whole'>;
+
+const PATH_TOKENS = new Set<TokenKind>(['field', 'dot', 'meta', 'func', 'keyword', 'bool', 'null', 'kind']);
+const VALUE_TOKENS = new Set<TokenKind>(['string', 'number', 'bool', 'null', 'date', 'regex', 'kind']);
+const VALUE_CALLS = new Set<unknown>(['len', 'type', 'lower', 'upper', 'count']);
+const ELEMENT_CALLS = new Set<unknown>(['any', 'all', 'count']);
+const OPERATOR_DETAIL: Record<string, string> = {
+  '==': 'equals',
+  '!=': 'is not',
+  '>': 'greater than',
+  '>=': 'at least',
+  '<': 'less than',
+  '<=': 'at most',
+  in: 'is one of',
+  contains: 'holds',
+  startswith: 'begins with',
+  endswith: 'ends with',
+  matches: 'regular expression',
+  is: 'type or format',
+  '== null': 'is null',
+};
+const BADGES: Record<ValueType, string> = {
+  string: 'str',
+  number: 'num',
+  integer: 'int',
+  boolean: 'bool',
+  null: 'null',
+  array: 'arr',
+  object: 'obj',
+};
+
+type Offer = Omit<Completion, 'from' | 'to'>;
+interface Place {
+  name: 'operand' | 'operator' | 'connector' | 'kind' | 'value';
+  path?: string | null;
+  op?: string;
+  asList?: boolean;
+}
+
+/** What can stand at the cursor. Only the text before it counts. */
+export function complete(text: string, cursor: number, profile: Known): Completion[] {
+  const tokens = tokenize(text.slice(0, cursor));
+  const typed = typedPart(tokens, text, cursor);
+  const before = tokens.slice(0, tokens.length - typed.tokens);
+  const place = placeOf(before);
+  const scope = scopeOf(before);
+  const at = (from: number) => (offer: Offer) => ({ ...offer, from, to: cursor });
+  const offers = offersFor(place, typed.text, scope, profile, isDirectlyInCall(before));
+  if (place.name === 'operand' && typed.text && offers.length === 0) {
+    // A whole name: what comes next, with a space before it.
+    const path = typed.text.replace(/^\.(?=[^"])/, '');
+    const field = findField(profile, scope, path);
+    return field ? operatorsFor(field, path).map(operatorOffer(' ')).map(at(cursor)) : [];
+  }
+  return offers.map(at(typed.from));
+}
+
+/** The unfinished word, path or text that touches the cursor. */
+function typedPart(
+  tokens: Lexeme[],
+  text: string,
+  cursor: number,
+): { from: number; text: string; tokens: number } {
+  const last = tokens.at(-1);
+  const none = { from: cursor, text: '', tokens: 0 };
+  if (last?.end !== cursor) return none;
+  const { start } = last;
+  if (/["']/.test(text[start] ?? '')) {
+    return { from: start, text: text.slice(start + 1, cursor).replace(/["']$/, ''), tokens: 1 };
+  }
+  if (last.type === 'number') return { from: start, text: text.slice(start, cursor), tokens: 1 };
+  if (!PATH_TOKENS.has(last.type) || /^[!&|]/.test(text.slice(start))) return none;
+  const count = pathLength(tokens);
+  const from = tokens.at(-count)?.start ?? start;
+  return { from, text: text.slice(from, cursor), tokens: count };
+}
+
+/** How many tokens at the end of the list are one path. */
+function pathLength(tokens: Lexeme[]): number {
+  let count = 1;
+  while (joins(tokens.at(-count - 1), tokens.at(-count))) count += 1;
+  return count;
+}
+
+function joins(previous: Lexeme | undefined, current: Lexeme | undefined): boolean {
+  if (!previous || !current || previous.end !== current.start) return false;
+  if (current.type === 'dot' || current.value === '[')
+    return previous.type === 'field' || previous.value === ']';
+  if (current.value === ']') return ['*', '['].includes(String(previous.value)) || previous.type === 'number';
+  if (current.value === '*' || current.type === 'number') return previous.value === '[';
+  return previous.type === 'dot';
+}
+
+/** What may come next, from the finished tokens before it (Conditions reference, 13.2). */
+function placeOf(before: Lexeme[]): Place {
+  const last = before.at(-1);
+  if (!last) return { name: 'operand' };
+  if (followsIs(before)) return { name: 'kind' };
+  const list = openList(before);
+  if (list >= 0) return { name: 'value', path: pathAtEnd(before.slice(0, list - 1)) };
+  const word = String(last.value);
+  if (last.type === 'keyword' && word === 'in') {
+    return { name: 'value', path: pathAtEnd(before.slice(0, -1)), asList: true };
+  }
+  if (last.type === 'op' || (last.type === 'keyword' && TEXT_OPS.includes(word))) {
+    return { name: 'value', path: pathAtEnd(before.slice(0, -1)), op: word };
+  }
+  if (last.type === 'keyword' || (last.type === 'punct' && /[(,]/.test(word))) return { name: 'operand' };
+  if (last.type === 'punct' && word === ')') {
+    return { name: VALUE_CALLS.has(callClosedAtEnd(before)) ? 'operator' : 'connector' };
+  }
+  const path = pathAtEnd(before);
+  if (path === null || VALUE_TOKENS.has(last.type)) return { name: 'connector' };
+  // In `a < b |` the path at the end is the right side already.
+  const isCompared = before.at(-pathLength(before) - 1)?.type === 'op';
+  return isCompared ? { name: 'connector' } : { name: 'operator', path };
+}
+
+const isPunct = (token: Lexeme | undefined, value: string) =>
+  token?.type === 'punct' && token.value === value;
+
+/** The place of the `[` of a list after `in` that is still open, or -1. */
+function openList(tokens: Lexeme[]): number {
+  const at = tokens.findLastIndex((token) => isPunct(token, '[') || isPunct(token, ']'));
+  const before = tokens[at - 1];
+  return isPunct(tokens[at], '[') && before?.type === 'keyword' && before.value === 'in' ? at : -1;
+}
+
+/** The function whose `)` is the last token. */
+function callClosedAtEnd(tokens: Lexeme[]): unknown {
+  let depth = 0;
+  for (let i = tokens.length - 1; i > 0; i--) {
+    if (isPunct(tokens[i], ')')) depth += 1;
+    if (!isPunct(tokens[i], '(')) continue;
+    depth -= 1;
+    if (depth === 0) return tokens[i - 1]?.type === 'func' ? tokens[i - 1]?.value : null;
+  }
+  return null;
+}
+
+/** The path that ends the tokens, as the profile writes it (`items[].price`), or `null`. */
+function pathAtEnd(tokens: Lexeme[]): string | null {
+  const end = tokens.at(-1)?.value === 'not' ? tokens.slice(0, -1) : tokens; // `path not in [`
+  if (end.length === 0) return null;
+  const path = end.slice(-pathLength(end));
+  if (path[0]?.type === 'meta') return String(path[0].value);
+  if (path[0]?.type !== 'field' && path[0]?.type !== 'dot') return null;
+  let out = '';
+  for (const { type, value } of path) {
+    if (type === 'string') out += JSON.stringify(value);
+    else if (type !== 'number' && value !== '*') out += value;
+  }
+  return out.replace(/^\.(?=[^"])/, '');
+}
+
+/** Inside `any(items, …)` the paths start at `items[]`: gives that start. */
+function scopeOf(tokens: Lexeme[]): string {
+  let closed = 0;
+  for (let i = tokens.length - 1; i > 0; i--) {
+    if (isPunct(tokens[i], ')')) closed += 1;
+    if (!isPunct(tokens[i], '(')) continue;
+    if (closed > 0) {
+      closed -= 1;
+      continue;
+    }
+    const comma = tokens.findIndex((token, at) => at > i && isPunct(token, ','));
+    if (ELEMENT_CALLS.has(tokens[i - 1]?.value) && comma > 0) return `${pathAtEnd(tokens.slice(0, comma))}[]`;
+  }
+  return '';
+}
+
+/** Just after `len(` and the like, where a space would be in the way. */
+const isDirectlyInCall = (tokens: Lexeme[]) => isPunct(tokens.at(-1), '(') && tokens.at(-2)?.type === 'func';
+
+const operatorOffer =
+  (before: string) =>
+  (op: string): Offer => ({
+    label: op,
+    insert: `${before}${op} `,
+    kind: 'operator',
+    detail: OPERATOR_DETAIL[op] ?? '',
+  });
+
+function offersFor(place: Place, typed: string, scope: string, profile: Known, inCall: boolean): Offer[] {
+  const needle = typed.toLowerCase();
+  const goesOn = (word: string) => word.startsWith(needle) && word !== needle;
+  const path = place.path ?? '';
+  switch (place.name) {
+    case 'operand':
+      return operands(needle.replace(/^\./, ''), scope, profile, inCall ? '' : ' ');
+    case 'operator':
+      return operatorsFor(findField(profile, scope, path), path)
+        .filter(goesOn)
+        .map(operatorOffer(''));
+    case 'connector':
+      // Nothing after a finished condition, so that Enter applies it.
+      return ['and', 'or']
+        .filter((word) => needle !== '' && goesOn(word))
+        .map((word) => ({
+          ...{ label: word, insert: `${word} `, kind: 'operator' as const },
+          detail: word === 'and' ? 'both must pass' : 'either may pass',
+        }));
+    case 'kind':
+      return KINDS.filter(goesOn).map((kind) => ({ label: kind, insert: kind, kind: 'type', detail: '' }));
+    case 'value':
+      return valuesFor(findField(profile, scope, path), place, typed, profile)
+        .filter(({ value }) => {
+          const asText = value.startsWith('"') ? (JSON.parse(value) as string) : value;
+          return asText.toLowerCase().includes(needle) && asText !== typed;
+        })
+        .map(({ value, detail }) => ({
+          ...{ label: value, insert: place.asList ? `[${value}]` : value, kind: 'value' as const, detail },
+        }));
+  }
+}
+
+function operands(needle: string, scope: string, profile: Known, space: string): Offer[] {
+  const starts = (text: string) => text.toLowerCase().startsWith(needle);
+  const fields = fieldsIn(profile, scope).filter(
+    ({ label }) => (starts(label) || label.split('.').some(starts)) && label.toLowerCase() !== needle,
+  );
+  const functions = Object.entries(FUNCTIONS).filter(([name]) => starts(name));
+  const meta = Object.entries(META_DETAIL).filter(
+    ([name]) => name !== needle && (starts(name) || starts(name.slice(1))),
+  );
+  return [
+    // Those that start with the typed text come before those with a later part that does.
+    ...[...fields.filter(({ label }) => starts(label)), ...fields.filter(({ label }) => !starts(label))].map(
+      ({ label, field }): Offer => ({
+        ...{ label, insert: label + space, kind: 'field' },
+        detail: `${badgeOf(field)} · ${shareOf(field.presence, profile)}`,
+      }),
+    ),
+    ...functions.map(
+      ([name, { args, detail }]): Offer => ({
+        ...{ label: `${name}(${args.join(', ')})`, insert: `${name}(`, kind: 'function', detail },
+      }),
+    ),
+    ...meta.map(([name, detail]): Offer => ({ label: name, insert: name + space, kind: 'record', detail })),
+  ];
+}
+
+/** A share of a sample that holds every record is exact. */
+const shareOf = (share: number, { whole }: Known) => (whole ? formatPercent(share) : formatShare(share));
+
+function fieldsIn({ fields }: Known, scope: string): { label: string; field: Field }[] {
+  if (!scope) return fields.map((field) => ({ label: field.path, field }));
+  return fields
+    .filter(({ path }) => path.startsWith(`${scope}.`))
+    .map((field) => ({ label: field.path.slice(scope.length + 1), field }));
+}
+
+function findField({ fields }: Known, scope: string, path: string): Field | undefined {
+  if (!path) return undefined;
+  const full = !scope ? path : path === '.' ? scope : `${scope}.${path}`;
+  return fields.find((field) => field.path === full);
+}
+
+function operatorsFor(field: Field | undefined, path: string): string[] {
+  if (path === '$valid') return ['==', '!='];
+  if (path === '$line' || path === '$bytes') return ['>', '>=', '<', '<=', '==', '!=', 'in'];
+  if (path === '$raw') return ['contains', 'matches', 'startswith', 'endswith'];
+  const types = new Set<ValueType>(field?.types.map(({ type }) => type) ?? ['string', 'number']);
+  const isNumber = types.has('number') || types.has('integer');
+  const isText = types.has('string');
+  return [
+    ...['==', '!='],
+    ...(isNumber ? ['>', '>=', '<', '<='] : []),
+    ...(isText || types.has('array') ? ['contains'] : []),
+    ...(isText ? ['startswith', 'endswith', 'matches'] : []),
+    ...(isText || isNumber ? ['in'] : []),
+    ...['is', '== null'],
+  ];
+}
+
+/** Values as JSON text. */
+function valuesFor(
+  field: Field | undefined,
+  { path, op }: Place,
+  typed: string,
+  profile: Known,
+): { value: string; detail: string }[] {
+  if (path === '$valid') {
+    return [
+      { value: 'false', detail: 'broken lines' },
+      { value: 'true', detail: 'readable records' },
+    ];
+  }
+  if (!field || op === 'matches') return [];
+  const values = field.top.map(({ value, share }) => ({ value, detail: shareOf(share, profile) }));
+  if (field.numbers && values.length === 0 && !typed) {
+    const { min, median, p95, max } = field.numbers;
+    values.push(
+      { value: min, detail: 'minimum' },
+      { value: median, detail: 'median' },
+      { value: p95, detail: 'p95' },
+      { value: max, detail: 'maximum' },
+    );
+  }
+  const onlyTexts = op !== undefined && TEXT_OPS.includes(op);
+  return onlyTexts ? values.filter(({ value }) => value.startsWith('"')) : values;
+}
+
+/** Three letters for the type; `mix` when there is more than one beside `null`. */
+function badgeOf({ types }: Field): string {
+  const real = types.filter(({ type }) => type !== 'null');
+  if (real.length > 1) return 'mix';
+  const type = (real[0] ?? types[0])?.type;
+  return type ? BADGES[type] : '';
+}

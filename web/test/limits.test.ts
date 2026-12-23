@@ -1,7 +1,15 @@
 // The page and its demo repeat numbers of the Rust core. They must stay the same.
 import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { DRAW_CHECK_BYTES, LIMITS, ONE_LINE_BYTES, WINDOW_TEXT_BYTES } from '../src/demo/limits.ts';
+import {
+  DENSITY_PARTS,
+  DRAW_CHECK_BYTES,
+  FILTER_HISTORY_MAX,
+  LIMITS,
+  ONE_LINE_BYTES,
+  PROGRESS_EVENTS_PER_SECOND,
+  WINDOW_TEXT_BYTES,
+} from '../src/demo/limits.ts';
 import * as ui from '../src/limits.ts';
 import type { Limits } from '../src/protocol/index.ts';
 
@@ -52,6 +60,9 @@ it.each([
   ['ONE_LINE_MAX_BYTES', ONE_LINE_BYTES],
   ['WINDOW_MAX_TEXT_BYTES', WINDOW_TEXT_BYTES],
   ['DRAW_CHECK_MAX_BYTES', DRAW_CHECK_BYTES],
+  ['DENSITY_PARTS', DENSITY_PARTS],
+  ['PROGRESS_EVENTS_PER_SECOND', PROGRESS_EVENTS_PER_SECOND],
+  ['FILTER_HISTORY_MAX', FILTER_HISTORY_MAX],
 ])('%s is the same in the demo', (name, value) => {
   expect(value).toBe(rust(name));
 });
