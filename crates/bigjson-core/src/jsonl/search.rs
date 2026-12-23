@@ -32,8 +32,10 @@ impl<'a> Search<'a> {
         }
     }
 
-    /// The answer to a question.
-    pub fn records(&mut self, query: &Query) -> Result<Found, Error> {
+    /// The answer to a question. For a [`Place::Number`], `lookup` is what the
+    /// index said about it when it had the size of this source: a later index
+    /// may know lines that this source does not have.
+    pub fn records(&mut self, query: &Query, lookup: Option<Lookup>) -> Result<Found, Error> {
         let nothing = |end| Found {
             records: Vec::new(),
             end,
@@ -48,16 +50,11 @@ impl<'a> Search<'a> {
                 Some(line) => line,
                 None => self.previous_start(offset)?.unwrap_or(self.start),
             },
-            Place::Number(number) => {
-                // Not in the `match`: the state would stay locked while the
-                // file is read.
-                let lookup = self.lines.state().index.find(number);
-                match lookup {
-                    Lookup::Nothing => return Ok(nothing(End::End)),
-                    Lookup::Pending => return Ok(nothing(End::Pending)),
-                    Lookup::After { offset, lines } => self.line_after(offset, lines)?,
-                }
-            }
+            Place::Number(_) => match lookup {
+                Some(Lookup::Nothing) => return Ok(nothing(End::End)),
+                Some(Lookup::Pending) | None => return Ok(nothing(End::Pending)),
+                Some(Lookup::After { offset, lines }) => self.line_after(offset, lines)?,
+            },
         };
         let mut found = match query.direction {
             Direction::Forward => self.forward(line, query)?,

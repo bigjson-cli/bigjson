@@ -22,7 +22,7 @@ use std::time::Duration;
 use self::index::{Index, Job, scan};
 use self::search::Search;
 use crate::cancel::Cancel;
-use crate::container::{Container, Extent, Found, Progress, Query, SyntaxError};
+use crate::container::{Container, Extent, Found, Place, Progress, Query, SyntaxError};
 use crate::error::Error;
 use crate::kind::ContainerKind;
 use crate::limits::{CACHED_INDEX_MIN_FILE_BYTES, CHUNK_BYTES, INDEX_CACHE_MAX_BYTES, KIB};
@@ -350,8 +350,17 @@ impl Container for Lines {
     }
 
     fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
-        let bytes = self.bytes();
-        Search::new(self, &*bytes, cancel).records(query)
+        // Both under one lock, so that they belong to the same size. It is not
+        // held while the file is read.
+        let (bytes, lookup) = {
+            let state = self.state();
+            let lookup = match query.from {
+                Place::Number(number) => Some(state.index.find(number)),
+                Place::Record(_) | Place::Offset(_) => None,
+            };
+            (Arc::clone(&state.bytes), lookup)
+        };
+        Search::new(self, &*bytes, cancel).records(query, lookup)
     }
 }
 
@@ -361,7 +370,7 @@ mod tests {
 
     use super::test_sources::Endless;
     use super::*;
-    use crate::container::{Direction, End, Place};
+    use crate::container::{Direction, End};
     use crate::error::ErrorCode;
     use crate::limits::MIB;
 
