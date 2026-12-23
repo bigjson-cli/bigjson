@@ -206,3 +206,26 @@ it('a typed path that names no file selects nothing', async () => {
   type('/nowhere/orders.json');
   expect(primary().disabled).toBe(true);
 });
+
+it('a full path selects a file that the switch leaves out', async () => {
+  const { session, backend } = await browse();
+  const openFiles = vi.spyOn(session, 'openFiles').mockResolvedValue([]);
+  // As it is typed: letter by letter, in one folder.
+  for (const typed of ['/var/log/shop/ngin', '/var/log/shop/nginx.con', '/var/log/shop/nginx.conf']) {
+    type(typed);
+  }
+  await until(() => selected().join() === 'nginx.conf', 'the file');
+  expect(primary().disabled).toBe(false);
+  expect(dialog()?.querySelector('select')?.value).toBe('json');
+  // The folder is asked for all its files once, not with every letter.
+  expect(backend.requests('fs.list').filter(({ all }) => all)).toHaveLength(1);
+  primary().click();
+  expect(openFiles).toHaveBeenCalledExactlyOnceWith(['/var/log/shop/nginx.conf']);
+});
+
+it('a full path selects such a file in another folder too', async () => {
+  await browse();
+  type('/data/exports/export.log');
+  await until(() => selected().join() === 'export.log', 'the file');
+  expect(names()).toContain('users.jsonl');
+});

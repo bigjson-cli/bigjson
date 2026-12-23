@@ -81,6 +81,25 @@ function showBrowser(session: Session, closed: () => void): void {
   let completed = 0;
   let isOpening = false;
   let isClosed = false;
+  /** All files of the listed folder, also those that the switch leaves out. */
+  let everything: { folder: string; entries: Promise<FsEntry[]> } | null = null;
+
+  /** A file of the listed folder that only "All files" shows. */
+  function hiddenFile(name: string): Promise<FsEntry | undefined> {
+    if (everything?.folder !== folder) {
+      const answer = client.request('fs.list', { path: folder, all: true });
+      everything = {
+        folder,
+        entries: answer.then(
+          ({ entries }) => entries,
+          () => [],
+        ),
+      };
+    }
+    return everything.entries.then((all) =>
+      all.find((entry) => entry.name === name && entry.kind === 'file'),
+    );
+  }
 
   const input = h('input.text-input.mono', {
     'aria-label': 'Path',
@@ -211,7 +230,16 @@ function showBrowser(session: Session, closed: () => void): void {
     const name = typed.slice(at + 1);
     if (inside !== folder && (await load(inside)) !== true) return;
     if (input.value !== typed || name === '') return;
-    const entry = entries.find((known) => known.name === name);
+    let entry = entries.find((known) => known.name === name);
+    if (!entry && !all) {
+      // A full path selects its file, whatever the switch says.
+      entry = await hiddenFile(name);
+      if (input.value !== typed) return;
+      if (entry) {
+        entries = [...entries, entry];
+        render(false);
+      }
+    }
     if (entry?.kind === 'folder') await load(join(folder, name));
     if (entry?.kind !== 'file') return;
     chosen.add(join(folder, name));
