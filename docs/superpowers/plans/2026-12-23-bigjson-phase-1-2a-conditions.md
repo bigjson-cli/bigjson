@@ -23,6 +23,7 @@ All in `crates/bigjson-core/`. The modules under `src/cond/` are private.
 | `src/cond/outside.rs` | The private trait in front of `scan` and `formats` | 2, 3 |
 | `src/cond/value.rs` | Values while a record is tested; equality of whole values | 3 |
 | `src/cond/program.rs` | The tree made ready for testing: scopes and picked paths | 3 |
+| `src/cond/fan.rs` | The values of an operand, one or many, made only when they are asked for | 3 |
 | `src/cond/eval.rs` | Testing a record | 3 |
 | `src/cond/complete.rs` | Completion (section 13) | 4 |
 | `src/cond/stand_in.rs` | Tests only: the trait on top of `serde_json` and small tables | 3 |
@@ -71,6 +72,16 @@ All in `crates/bigjson-core/`. The modules under `src/cond/` are private.
 - [x] `a_whole_profile_has_exact_shares`: no `≈`.
 - [x] More: what is replaced, scopes of `any`, `all` and `count`, details, `$key`.
 - [x] Commit.
+
+## After the review
+
+- [x] The pairs of two fans are tested without holding them; a test counts what is held.
+- [x] Completion holds one path for the scope, however deep the text is nested; `it_never_fails` makes deep texts.
+- [x] Tests on literals only are unknown when a record is too large (section 11).
+- [x] Operators are offered after a `$` name that does not exist (13.2).
+- [x] The editor compiles each regular expression once.
+- [x] `is unique` tells large integers apart that round to the same double.
+- [x] The fields of a condition are looked up in a map.
 
 ## Task 5: Joining (second pull request)
 
