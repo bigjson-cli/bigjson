@@ -1,0 +1,103 @@
+# The built program and the built page in browsers, and the demo server compared
+# with the program.
+#
+# The repository is private, so every minute is paid for (prices in ci.yml).
+# A pull request runs on Linux with Chromium only. A push to main and a manual run
+# use all three browsers. macOS and Windows run only when a manual run asks for
+# them, because a macOS minute costs ten times a Linux minute.
+name: End to end
+
+on:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'web/**'
+      - 'Cargo.*'
+      - '.github/workflows/e2e.yml'
+      - '!**/*.md'
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run on macOS (ten times the price of Linux)
+        type: boolean
+        default: false
+      windows:
+        description: Also run on Windows
+        type: boolean
+        default: false
+
+# A newer run for the same branch or pull request cancels the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  browsers:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(format('["ubuntu-24.04"{0}{1}]', inputs.macos && ',"macos-26"' || '', inputs.windows && ',"windows-2025"' || '')) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        # Also on Windows, so that every step is written once.
+        shell: bash
+    env:
+      BROWSERS: ${{ github.event_name == 'pull_request' && 'chromium' || 'chromium firefox webkit' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # Without a name, rustup installs the toolchain of rust-toolchain.toml.
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      # After the toolchain: the compiler version is part of the cache key.
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the page
+        run: npm ci && npm run build
+        working-directory: web
+
+      # After the page: the program holds it.
+      - name: Build the program and the file generator
+        run: cargo build --release -p bigjson -p xtask
+
+      - name: Install the browsers
+        run: npx playwright install --with-deps $BROWSERS
+        working-directory: web
+
+      - name: Compare the demo server with the program
+        run: npm run contract
+        working-directory: web
+
+      - name: Test in the browsers
+        run: |
+          projects=()
+          for browser in $BROWSERS; do projects+=("--project=$browser"); done
+          npm run e2e -- "${projects[@]}"
+        working-directory: web
+
+      - name: Keep the screenshots of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-${{ matrix.os }}
+          path: target/e2e-results
+          if-no-files-found: ignore
+          retention-days: 7
