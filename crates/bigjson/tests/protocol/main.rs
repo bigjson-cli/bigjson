@@ -8,7 +8,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+mod fields;
 mod files;
+mod views;
 
 /// Reads the text as a `T`, and checks that the `T` is written as the same JSON.
 fn round_trip<T: Serialize + DeserializeOwned>(text: &str) -> T {
@@ -38,7 +40,7 @@ fn refusal(text: &str) -> String {
 }
 
 fn examples() -> Vec<&'static str> {
-    [files::REQUESTS].concat()
+    [files::REQUESTS, views::REQUESTS, fields::REQUESTS].concat()
 }
 
 #[test]

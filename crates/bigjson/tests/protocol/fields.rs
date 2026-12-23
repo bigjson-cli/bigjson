@@ -1,0 +1,78 @@
+//! `profile.get`, `analyze` and `schema.infer`.
+
+use bigjson::protocol::{Analyze, ProfileGet, SchemaInfer};
+
+use crate::answer;
+
+pub const REQUESTS: &[&str] = &[
+    r#"{"id": 1, "op": "profile.get", "file": 1, "container": []}"#,
+    r#"{"id": 2, "op": "analyze", "file": 1, "container": ["0", "items"], "text": "a > ",
+        "cursor": 4}"#,
+    r#"{"id": 3, "op": "schema.infer", "file": 1, "container": []}"#,
+];
+
+#[test]
+fn profiles() {
+    answer::<ProfileGet>(
+        r#"{"re": 1, "sampled": 4000, "whole": false, "fields": [
+            {"path": "level", "inArray": false, "presence": 1.0,
+             "types": [{"type": "string", "share": 0.75}, {"type": "null", "share": 0.25}],
+             "top": [{"value": "\"info\"", "share": 0.5}, {"value": "null", "share": 0.25}],
+             "format": {"name": "email", "share": 0.95}},
+            {"path": "items[].price", "inArray": true, "presence": 0.5,
+             "types": [{"type": "number", "share": 1.0}], "top": [],
+             "numbers": {"min": "-0.50", "median": "12", "p95": "1e3",
+                         "max": "9007199254740993"}}],
+            "suggestions": [
+             {"group": "values", "text": "level == \"info\"", "share": 0.5, "field": "level"},
+             {"group": "missing", "text": "missing(a)", "share": 0.5, "field": "a"},
+             {"group": "types", "text": "a is string", "share": 0.5, "field": "a"},
+             {"group": "formats", "text": "not (a is email)", "share": 0.5, "field": "a"},
+             {"group": "numbers", "text": "a > 9", "share": 0.5, "field": "a"},
+             {"group": "empties", "text": "a == null", "share": 0.5, "field": "a"},
+             {"group": "broken", "text": "$valid == false", "share": 0.5, "field": null},
+             {"group": "large", "text": "$bytes > 900", "share": 0.01, "field": null}]}"#,
+    );
+    answer::<ProfileGet>(
+        r#"{"re": 1, "sampled": 3, "whole": true, "fields": [], "suggestions": [], "members": [
+            {"id": "12", "key": "orders", "type": "array", "children": 250000},
+            {"id": "90", "key": "meta", "type": "object", "children": 0},
+            {"id": "99", "key": "ok", "type": "boolean", "children": null}]}"#,
+    );
+}
+
+#[test]
+fn analysis() {
+    answer::<Analyze>(r#"{"re": 2, "tokens": [], "error": null, "completions": []}"#);
+    answer::<Analyze>(
+        r#"{"re": 2,
+            "tokens": [{"start": 0, "end": 1, "type": "field"}, {"start": 2, "end": 3, "type": "op"}],
+            "error": {"start": 3, "end": 3, "message": "Expected a value after \">\""},
+            "completions": [
+             {"label": "9", "kind": "value", "detail": "p95", "insert": "9", "from": 4, "to": 4}]}"#,
+    );
+}
+
+#[test]
+fn token_and_completion_kinds() {
+    for kind in [
+        "field", "dot", "meta", "func", "keyword", "kind", "string", "number", "date", "regex",
+        "bool", "null", "op", "punct", "error",
+    ] {
+        answer::<Analyze>(&format!(
+            r#"{{"re": 2, "tokens": [{{"start": 0, "end": 1, "type": "{kind}"}}], "error": null,
+                "completions": []}}"#
+        ));
+    }
+    for kind in ["field", "function", "record", "operator", "value", "type"] {
+        answer::<Analyze>(&format!(
+            r#"{{"re": 2, "tokens": [], "error": null, "completions": [{{"label": "a",
+                "kind": "{kind}", "detail": "", "insert": "a ", "from": 0, "to": 1}}]}}"#
+        ));
+    }
+}
+
+#[test]
+fn inferred_schemas() {
+    answer::<SchemaInfer>(r#"{"re": 3, "schema": "{\n  \"type\": \"object\"\n}"}"#);
+}

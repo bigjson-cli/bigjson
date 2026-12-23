@@ -1,6 +1,6 @@
 //! What the messages of every subject share: ids, paths and the empty answer.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
 /// The number of an open file, given by the server.
@@ -39,3 +39,22 @@ pub struct ValuePath(pub Vec<PathStep>);
 /// An answer without fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Empty {}
+
+/// For `skip_serializing_if`: a flag that is off is left out.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+pub(super) fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
+/// For `deserialize_with`: the field may be `null` but not absent. Without it,
+/// serde reads an absent `Option` as `None`.
+pub(super) fn nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer)
+}

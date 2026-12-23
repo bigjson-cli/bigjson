@@ -3,9 +3,13 @@
 //! `bigjson-core`.
 
 mod common;
+mod fields;
 mod files;
 mod requests;
+mod views;
 
 pub use common::*;
+pub use fields::*;
 pub use files::*;
 pub use requests::*;
+pub use views::*;

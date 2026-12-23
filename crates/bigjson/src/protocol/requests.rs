@@ -5,10 +5,17 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::common::Empty;
+use super::fields::{
+    Analyze, AnalyzeAnswer, ProfileGet, ProfileGetAnswer, SchemaInfer, SchemaInferAnswer,
+};
 use super::files::{
     Cancel, FileAnswer, FileClose, FileOpen, FileReload, FsComplete, FsCompleteAnswer, FsList,
     FsListAnswer, FsLocate, FsLocateAnswer, FsRecent, FsRecentAnswer, Hello, HelloAnswer, Prefs,
     PrefsGet, PrefsSet,
+};
+use super::views::{
+    RecordGet, RecordGetAnswer, ViewClose, ViewHint, ViewOpen, ViewOpenAnswer, ViewWindow,
+    ViewWindowAnswer,
 };
 
 /// A request as it travels: `{"id": 7, "op": "view.window", …}`.
@@ -79,5 +86,13 @@ requests! {
     FileOpen "file.open" => FileAnswer;
     FileClose "file.close" => Empty;
     FileReload "file.reload" => FileAnswer;
+    ViewOpen "view.open" => ViewOpenAnswer;
+    ViewWindow "view.window" => ViewWindowAnswer;
+    ViewHint "view.hint" => Empty;
+    ViewClose "view.close" => Empty;
+    RecordGet "record.get" => RecordGetAnswer;
+    ProfileGet "profile.get" => ProfileGetAnswer;
+    Analyze "analyze" => AnalyzeAnswer;
     Cancel "cancel" => Empty;
+    SchemaInfer "schema.infer" => SchemaInferAnswer;
 }
