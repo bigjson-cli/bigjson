@@ -1,0 +1,727 @@
+//! The conditions that a profile suggests (design spec, section 8, "Field
+//! profile and suggestions"; UI reference, section 5, "Suggestions").
+//!
+//! A share is always that of the sampled records that the condition matches,
+//! broken ones included, so what is counted here follows the rules by which
+//! `cond` compares.
+
+use std::fmt::Write as _;
+
+use super::number::{Equal, Number};
+use super::{Scalar, SeenType, Suggestion, SuggestionGroup};
+use crate::cancel::Cancel;
+use crate::cond;
+use crate::error::Error;
+use crate::formats::Format;
+use crate::limits::LARGE_RECORD_PERCENTILE;
+use crate::path::{FieldPath, FieldStep};
+
+/// A field has conditions on its values only with this many different ones.
+const VALUES_DIFFERENT: std::ops::RangeInclusive<usize> = 2..=12;
+/// Most values of one field that are suggested.
+const VALUES_PER_FIELD: usize = 4;
+/// A longer value makes a long chip, so it is not suggested.
+const VALUE_MAX_CHARS: usize = 60;
+/// A field is measured when its numbers have more than this many different
+/// values.
+const MEASURED_ABOVE: usize = 50;
+/// A field is "missing" in more than the first and less than the second share
+/// of the records.
+const PRESENCE: (f64, f64) = (0.005, 0.995);
+/// Records are called large only in a sample of more than this many.
+const LARGE_SAMPLE_ABOVE: u64 = 100;
+
+/// What was counted in one field.
+pub(super) struct Evidence<'a> {
+    pub path: &'a FieldPath,
+    /// Records that have the field.
+    pub with: u64,
+    /// Most frequent first; whole and other numbers are one type when both
+    /// occur.
+    pub types: &'a [(SeenType, u64)],
+    /// All different values that are not arrays or objects, most frequent
+    /// first, when they are listed.
+    pub values: Option<&'a [(Scalar, u64)]>,
+    /// The format that the profile names, and how many texts fit it.
+    pub format: Option<(Format, u64)>,
+    pub empty_strings: u64,
+    pub empty_arrays: u64,
+    pub empty_objects: u64,
+    pub numbers: Option<NumberEvidence>,
+}
+
+/// What was counted in the numbers of a field.
+pub(super) struct NumberEvidence {
+    /// Whether there are more than [`MEASURED_ABOVE`] different ones.
+    pub many: bool,
+    /// The number at the high percentile, as it is written.
+    pub p95: String,
+    /// How many are above it: an estimate when numbers were thrown away.
+    pub above: f64,
+    pub zeros: u64,
+    pub negatives: u64,
+}
+
+/// A condition before it is known whether it compiles.
+struct Candidate {
+    text: String,
+    /// How many records match.
+    matches: f64,
+    field: Option<FieldPath>,
+}
+
+/// The conditions, by group, in the order of the fields.
+#[derive(Default)]
+pub(super) struct Suggestions {
+    /// Valid records of the sample, to be set before the first field.
+    pub valid: u64,
+    groups: [Vec<Candidate>; 8],
+}
+
+const GROUPS: [SuggestionGroup; 8] = [
+    SuggestionGroup::Values,
+    SuggestionGroup::Missing,
+    SuggestionGroup::Types,
+    SuggestionGroup::Formats,
+    SuggestionGroup::Numbers,
+    SuggestionGroup::Empties,
+    SuggestionGroup::Broken,
+    SuggestionGroup::Large,
+];
+
+#[expect(clippy::cast_precision_loss, reason = "counts of a sample are small")]
+fn float(count: u64) -> f64 {
+    count as f64
+}
+
+impl Suggestions {
+    fn push(
+        &mut self,
+        group: SuggestionGroup,
+        text: String,
+        matches: f64,
+        field: Option<&FieldPath>,
+    ) {
+        if matches > 0.0 {
+            self.groups[group as usize].push(Candidate {
+                text,
+                matches,
+                field: field.cloned(),
+            });
+        }
+    }
+
+    /// The conditions on one field. A field inside an array gets none.
+    pub(super) fn field(&mut self, evidence: &Evidence<'_>) {
+        let path = evidence.path;
+        if path.0.contains(&FieldStep::Each) {
+            return;
+        }
+        self.values(evidence);
+        let records = self.valid;
+        let presence = float(evidence.with) / float(records.max(1));
+        if presence > PRESENCE.0 && presence < PRESENCE.1 {
+            let text = format!("missing({path})");
+            let matches = float(records - evidence.with);
+            self.push(SuggestionGroup::Missing, text, matches, Some(path));
+        }
+        let real: Vec<_> = evidence
+            .types
+            .iter()
+            .filter(|(seen, _)| *seen != SeenType::Null)
+            .collect();
+        for &&(seen, count) in real.iter().skip(1) {
+            let text = format!("{path} is {}", kind(seen));
+            self.push(SuggestionGroup::Types, text, float(count), Some(path));
+        }
+        if let (Some((format, fit)), [(SeenType::String, texts)]) = (
+            evidence.format,
+            &real.iter().map(|&&found| found).collect::<Vec<_>>()[..],
+        ) && fit < *texts
+        {
+            let text = format!("not ({path} is {})", format.name());
+            let matches = float(records - fit);
+            self.push(SuggestionGroup::Formats, text, matches, Some(path));
+        }
+        self.numbers(evidence);
+        self.empties(evidence);
+    }
+
+    fn values(&mut self, evidence: &Evidence<'_>) {
+        let Some(values) = evidence
+            .values
+            .filter(|values| VALUES_DIFFERENT.contains(&values.len()))
+        else {
+            return;
+        };
+        let path = evidence.path;
+        let rarest_first = values.iter().rev().filter_map(|(value, count)| {
+            let written = written(value)?;
+            Some((value, written, *count))
+        });
+        for (value, written, count) in rarest_first.take(VALUES_PER_FIELD) {
+            // Numbers that the profile tells apart can be equal to `cond`.
+            let matches = match value {
+                Scalar::Number(text) => {
+                    let number = Number::written(text).equal;
+                    values
+                        .iter()
+                        .filter(|(other, _)| {
+                            matches!(other, Scalar::Number(other)
+                                if equal(number, Number::written(other).equal))
+                        })
+                        .map(|(_, count)| count)
+                        .sum()
+                }
+                _ => count,
+            };
+            let text = format!("{path} == {written}");
+            self.push(SuggestionGroup::Values, text, float(matches), Some(path));
+        }
+    }
+
+    fn numbers(&mut self, evidence: &Evidence<'_>) {
+        let path = evidence.path;
+        let is_id = matches!(path.0.last(), Some(FieldStep::Key(name))
+            if name == "id" || name.ends_with("_id"));
+        let Some(numbers) = evidence
+            .numbers
+            .as_ref()
+            .filter(|numbers| numbers.many && !is_id)
+        else {
+            return;
+        };
+        let group = SuggestionGroup::Numbers;
+        let above = format!("{path} > {}", numbers.p95);
+        self.push(group, above, numbers.above, Some(path));
+        let zero = format!("{path} == 0");
+        self.push(group, zero, float(numbers.zeros), Some(path));
+        let negative = format!("{path} < 0");
+        self.push(group, negative, float(numbers.negatives), Some(path));
+    }
+
+    fn empties(&mut self, evidence: &Evidence<'_>) {
+        let path = evidence.path;
+        let count = |wanted| {
+            let found = evidence.types.iter().find(|(seen, _)| *seen == wanted);
+            found.map(|&(_, count)| count)
+        };
+        let group = SuggestionGroup::Empties;
+        if let Some(nulls) = count(SeenType::Null) {
+            self.push(group, format!("{path} == null"), float(nulls), Some(path));
+        }
+        if count(SeenType::Array).is_some() {
+            // `len` of an empty text and of an empty object is 0 too.
+            let empty = evidence.empty_strings + evidence.empty_arrays + evidence.empty_objects;
+            self.push(group, format!("len({path}) == 0"), float(empty), Some(path));
+        } else if count(SeenType::String).is_some() {
+            let empty = float(evidence.empty_strings);
+            self.push(group, format!("{path} == \"\""), empty, Some(path));
+        }
+    }
+
+    /// The conditions on whole records. `sizes` are those of the sampled
+    /// records whose size is known.
+    pub(super) fn records(&mut self, broken: u64, sampled: u64, mut sizes: Vec<u64>) {
+        let text = "$valid == false".to_owned();
+        self.push(SuggestionGroup::Broken, text, float(broken), None);
+        if sampled <= LARGE_SAMPLE_ABOVE || sizes.is_empty() {
+            return;
+        }
+        sizes.sort_unstable();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a position in a short list"
+        )]
+        let place = (LARGE_RECORD_PERCENTILE * float(sizes.len() as u64)).floor() as usize;
+        let bound = sizes[place.min(sizes.len() - 1)];
+        let above = sizes.iter().filter(|&&size| size > bound).count();
+        let text = format!("$bytes > {bound}");
+        self.push(SuggestionGroup::Large, text, float(above as u64), None);
+    }
+
+    /// The conditions that compile, in the order of display.
+    pub(super) fn finish(self, sampled: u64, cancel: &Cancel) -> Result<Vec<Suggestion>, Error> {
+        let mut suggestions = Vec::new();
+        for (group, candidates) in GROUPS.into_iter().zip(self.groups) {
+            for candidate in candidates {
+                if cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                if cond::compile(&candidate.text).is_ok() {
+                    suggestions.push(Suggestion {
+                        group,
+                        text: candidate.text,
+                        share: candidate.matches / float(sampled.max(1)),
+                        field: candidate.field,
+                    });
+                }
+            }
+        }
+        Ok(suggestions)
+    }
+}
+
+/// The word after `is` for a type.
+fn kind(seen: SeenType) -> &'static str {
+    match seen {
+        SeenType::String => "string",
+        SeenType::Integer => "integer",
+        SeenType::Number => "number",
+        SeenType::Boolean => "boolean",
+        SeenType::Null => "null",
+        SeenType::Array => "array",
+        SeenType::Object => "object",
+    }
+}
+
+/// A value as a condition writes it, the same as JSON. `None` for one that is
+/// not suggested: `null`, an empty text, and a long one.
+fn written(value: &Scalar) -> Option<String> {
+    match value {
+        Scalar::Null => None,
+        Scalar::Boolean(value) => Some(value.to_string()),
+        Scalar::Number(text) => (text.len() <= VALUE_MAX_CHARS).then(|| text.clone()),
+        Scalar::String(text) => {
+            let suited = !text.is_empty() && text.chars().count() <= VALUE_MAX_CHARS;
+            suited.then(|| quoted(text))
+        }
+    }
+}
+
+fn quoted(text: &str) -> String {
+    let mut quoted = String::from("\"");
+    for character in text.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\t' => quoted.push_str("\\t"),
+            control if control < ' ' => {
+                // Writing to a `String` does not fail.
+                let _ = write!(quoted, "\\u{:04x}", u32::from(control));
+            }
+            other => quoted.push(other),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+#[expect(clippy::cast_precision_loss, reason = "as `cond` compares them")]
+fn double(number: Equal) -> f64 {
+    match number {
+        Equal::Integer(value) => value as f64,
+        Equal::Double(bits) => f64::from_bits(bits),
+    }
+}
+
+/// As `cond` compares: exactly for two 64-bit integers, as doubles for any
+/// other pair.
+fn equal(a: Equal, b: Equal) -> bool {
+    match (a, b) {
+        (Equal::Integer(a), Equal::Integer(b)) => a == b,
+        _ => double(a) == double(b),
+    }
+}
+
+/// Whether `a > b`, as `cond` compares.
+pub(super) fn greater(a: Equal, b: Equal) -> bool {
+    match (a, b) {
+        (Equal::Integer(a), Equal::Integer(b)) => a > b,
+        _ => double(a) > double(b),
+    }
+}
+
+/// Whether a number is 0, and whether it is below 0.
+pub(super) fn sign(number: Equal) -> (bool, bool) {
+    let double = double(number);
+    (double == 0.0, double < 0.0)
+}
+
+/// Whether there are more different numbers than a field needs to be measured.
+pub(super) fn many(numbers: impl Iterator<Item = Equal>) -> bool {
+    let mut different = std::collections::HashSet::new();
+    for number in numbers {
+        different.insert(number);
+        if different.len() > MEASURED_ABOVE {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+    use std::sync::Arc;
+
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::cond::{self, Content, Subject};
+    use crate::doc::Containers;
+    use crate::jsonl::Lines;
+    use crate::path::{FieldPath, FieldStep};
+    use crate::profile::{Profile, profile};
+
+    fn of_lines(text: &str) -> Profile {
+        let file = Lines::new(Arc::new(text.as_bytes().to_vec()), 0, None);
+        profile(&file, &Cancel::new()).expect("it reads")
+    }
+
+    fn of_document(text: &str) -> Profile {
+        let bytes = Arc::new(text.as_bytes().to_vec());
+        let root = Containers::new().document(bytes, 0).expect("it opens");
+        profile(&*root, &Cancel::new()).expect("it reads")
+    }
+
+    /// One record on each line: `{"<name>":<value>}`.
+    fn of_values<S: AsRef<str>>(name: &str, values: impl IntoIterator<Item = S>) -> Profile {
+        let lines = values
+            .into_iter()
+            .map(|value| format!("{{\"{name}\":{}}}\n", value.as_ref()));
+        of_lines(&lines.collect::<String>())
+    }
+
+    fn of_group(profile: &Profile, group: SuggestionGroup) -> Vec<(&str, f64)> {
+        profile
+            .suggestions
+            .iter()
+            .filter(|suggestion| suggestion.group == group)
+            .map(|suggestion| (suggestion.text.as_str(), suggestion.share))
+            .collect()
+    }
+
+    fn texts(profile: &Profile) -> Vec<&str> {
+        profile
+            .suggestions
+            .iter()
+            .map(|suggestion| suggestion.text.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn rare_values_come_first() {
+        let values = std::iter::repeat_n("\"info\"", 90)
+            .chain(std::iter::repeat_n("\"warn\"", 8))
+            .chain(std::iter::repeat_n("\"error\"", 2));
+        let profile = of_values("level", values);
+        assert_eq!(
+            of_group(&profile, SuggestionGroup::Values),
+            [
+                ("level == \"error\"", 0.02),
+                ("level == \"warn\"", 0.08),
+                ("level == \"info\"", 0.9),
+            ]
+        );
+        assert_eq!(
+            profile.suggestions[0].field,
+            Some(FieldPath(vec![FieldStep::Key("level".to_owned())]))
+        );
+    }
+
+    #[test]
+    fn thirteen_values_give_none() {
+        let different = |count: u32| {
+            let profile = of_values("a", (0..count).map(|n| format!("\"v{n}\"")));
+            of_group(&profile, SuggestionGroup::Values).len()
+        };
+        assert_eq!(different(13), 0);
+        assert_eq!(different(12), 4);
+    }
+
+    #[test]
+    fn a_field_that_is_almost_everywhere_is_missed() {
+        let missing = |with: usize| {
+            let text = "{\"a\":1}\n".repeat(with) + &"{}\n".repeat(1000 - with);
+            let profile = of_lines(&text);
+            of_group(&profile, SuggestionGroup::Missing)
+                .into_iter()
+                .map(|(text, share)| (text.to_owned(), share))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(missing(500), [("missing(a)".to_owned(), 0.5)]);
+        assert_eq!(missing(996), []);
+        assert_eq!(missing(4), []);
+    }
+
+    #[test]
+    fn another_type_is_an_outlier() {
+        let numbers = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+        let profile = of_values("a", numbers.iter().copied().chain(["\"x\""]));
+        assert_eq!(
+            of_group(&profile, SuggestionGroup::Types),
+            [("a is string", 0.1)]
+        );
+        let profile = of_values("a", numbers.iter().copied().chain(["null"]));
+        assert_eq!(of_group(&profile, SuggestionGroup::Types), []);
+    }
+
+    #[test]
+    fn texts_that_do_not_fit_are_an_outlier() {
+        let emails = std::iter::repeat_n("\"ada@example.com\"", 19);
+        let profile = of_values("a", emails.chain(["\"x\""]));
+        assert_eq!(
+            of_group(&profile, SuggestionGroup::Formats),
+            [("not (a is email)", 0.05)]
+        );
+    }
+
+    fn one_to_a_hundred(name: &str) -> Profile {
+        of_values(name, (1..=100).map(|n| n.to_string()))
+    }
+
+    #[test]
+    fn numbers_have_an_upper_end() {
+        assert_eq!(
+            of_group(&one_to_a_hundred("a"), SuggestionGroup::Numbers),
+            [("a > 96", 0.04)]
+        );
+    }
+
+    #[test]
+    fn ids_are_not_measured() {
+        for name in ["user_id", "id"] {
+            let profile = one_to_a_hundred(name);
+            assert_eq!(of_group(&profile, SuggestionGroup::Numbers), []);
+        }
+        assert_eq!(
+            of_group(&one_to_a_hundred("grid"), SuggestionGroup::Numbers),
+            [("grid > 96", 0.04)]
+        );
+    }
+
+    #[test]
+    fn nothing_and_empty() {
+        let profile = of_lines("{\"a\":null,\"b\":\"\",\"c\":[]}\n");
+        assert_eq!(
+            of_group(&profile, SuggestionGroup::Empties),
+            [("a == null", 1.0), ("b == \"\"", 1.0), ("len(c) == 0", 1.0)]
+        );
+    }
+
+    #[test]
+    fn broken_and_large_records() {
+        let mut text = String::new();
+        for record in 0..200 {
+            if record == 100 {
+                writeln!(text, "{{\"a\":\"{}\"}}", "x".repeat(1_000_000)).expect("written");
+            } else if record % 20 == 10 {
+                text.push_str("{\"a\":\n");
+            } else {
+                text.push_str("{\"a\":1}\n");
+            }
+        }
+        let profile = of_lines(&text);
+        assert_eq!(profile.sampled, 200);
+        assert_eq!(
+            of_group(&profile, SuggestionGroup::Broken),
+            [("$valid == false", 0.05)]
+        );
+        let large = of_group(&profile, SuggestionGroup::Large);
+        assert_eq!(large.len(), 1, "{large:?}");
+        assert!(large[0].0.starts_with("$bytes > "), "{large:?}");
+        assert!(large[0].1 > 0.0 && large[0].1 <= 0.01, "{large:?}");
+    }
+
+    #[test]
+    fn fields_in_arrays_get_none() {
+        let profile = of_lines("{\"items\":[{\"price\":1}]}\n{\"items\":[{\"price\":\"x\"},{}]}\n");
+        assert!(!profile.fields.is_empty());
+        assert_eq!(texts(&profile), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn odd_names_are_quoted() {
+        for name in ["a b", "and", "x-y", "", "q\"uote", "tab\there", "date-time"] {
+            let written = name.replace('"', "\\\"").replace('\t', "\\t");
+            let text = format!("{{\"{written}\":null}}\n{{}}\n");
+            let profile = of_lines(&text);
+            assert_eq!(profile.suggestions.len(), 2, "{name:?}");
+            for suggestion in &profile.suggestions {
+                let condition = cond::compile(&suggestion.text).expect("it compiles");
+                let path = FieldPath(vec![FieldStep::Key(name.to_owned())]);
+                assert_eq!(condition.reads().fields, [path], "{}", suggestion.text);
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_value_is_no_chip() {
+        let fits = format!("\"{}\"", "é".repeat(60));
+        let long = format!("\"{}\"", "é".repeat(61));
+        let profile = of_values("a", [fits.as_str(), long.as_str()]);
+        let expected = format!("a == {fits}");
+        assert_eq!(
+            of_group(&profile, SuggestionGroup::Values),
+            [(expected.as_str(), 0.5)]
+        );
+    }
+
+    #[test]
+    fn nothing_is_above_an_infinite_number() {
+        let values = (1..=60)
+            .map(|n| n.to_string())
+            .chain(std::iter::repeat_n("1E+400".to_owned(), 40));
+        let profile = of_values("a", values);
+        assert_eq!(of_group(&profile, SuggestionGroup::Numbers), []);
+    }
+
+    #[test]
+    fn a_condition_that_does_not_compile_is_left_out() {
+        let mut suggestions = Suggestions::default();
+        let group = SuggestionGroup::Numbers;
+        suggestions.push(group, "a > 1.".to_owned(), 1.0, None);
+        suggestions.push(group, "a > 1".to_owned(), 1.0, None);
+        let found = suggestions
+            .finish(2, &Cancel::new())
+            .expect("not cancelled");
+        let texts: Vec<_> = found.iter().map(|found| found.text.as_str()).collect();
+        assert_eq!(texts, ["a > 1"]);
+    }
+
+    #[test]
+    fn numbers_that_conditions_take_as_equal_count_together() {
+        // The second one is not whole, but the nearest double is 1.
+        let profile = of_values("a", ["1", "1.0000000000000000001", "2", "2"]);
+        let shares: Vec<_> = of_group(&profile, SuggestionGroup::Values)
+            .into_iter()
+            .map(|(_, share)| share)
+            .collect();
+        assert_eq!(shares, [0.5, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn the_compiling_can_be_cancelled() {
+        let mut suggestions = Suggestions::default();
+        suggestions.push(SuggestionGroup::Broken, "a".to_owned(), 1.0, None);
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let found = suggestions.finish(1, &cancel);
+        assert!(matches!(found, Err(Error::Cancelled)));
+    }
+
+    /// A value of a field, as it is written.
+    fn value() -> impl Strategy<Value = String> {
+        prop_oneof![
+            3 => prop::sample::select(&[
+                "null", "true", "false", "0", "-0", "1", "1.0", "1.0000000000000000001", "1e0", "-1", "-2.5", "0.0",
+                "1e-400", "1E+400", "9007199254740993", "9007199254740992", "18446744073709551615",
+                "\"\"", "\"a\"", "\"b\"", "\"q\\\"\\\\\"", "\"\\u0001\\n\"", "\"\\ud800\"",
+                "\"é\\u0061\"", "\"ada@example.com\"", "\"2026-01-02\"", "\"12\"", "[]", "{}",
+                "[ ]", "[1]", "{\"x\":null}",
+            ][..])
+            .prop_map(str::to_owned),
+            1 => (-300_i32..300).prop_map(|n| n.to_string()),
+            1 => Just("\"ada@example.com\"".to_owned()),
+        ]
+    }
+
+    fn name() -> impl Strategy<Value = &'static str> {
+        prop::sample::select(
+            &[
+                "a", "b", "id", "a_id", "a b", "and", "x-y", "", "q\\\"", "\\u0061", "$line",
+            ][..],
+        )
+    }
+
+    /// A record: an object, a value on its own, or nothing that can be read.
+    fn record() -> impl Strategy<Value = String> {
+        let object = vec((name(), value()), 0..5).prop_map(|members| {
+            let members: Vec<String> = members
+                .into_iter()
+                .map(|(name, value)| format!("\"{name}\":{value}"))
+                .collect();
+            format!("{{{}}}", members.join(","))
+        });
+        let nested = vec((name(), value()), 0..3).prop_map(|members| {
+            let members: Vec<String> = members
+                .into_iter()
+                .map(|(name, value)| format!("\"{name}\":{value}"))
+                .collect();
+            format!("{{\"n\":{{{}}}}}", members.join(","))
+        });
+        prop_oneof![
+            8 => object,
+            3 => nested,
+            1 => value(),
+            1 => Just("{\"a\":".to_owned()),
+        ]
+    }
+
+    /// Checks every suggestion against the records, given as their texts.
+    fn check(profile: &Profile, records: &[&str]) -> Result<(), TestCaseError> {
+        prop_assert!(profile.whole);
+        prop_assert_eq!(profile.sampled, records.len() as u64);
+        for suggestion in &profile.suggestions {
+            let condition = cond::compile(&suggestion.text).expect("it compiles");
+            let matches = records
+                .iter()
+                .enumerate()
+                .filter(|(at, record)| {
+                    let subject = Subject {
+                        content: Content::Text(record.as_bytes()),
+                        number: Some(*at as u64 + 1),
+                        key: None,
+                    };
+                    condition.test(&subject).is_true()
+                })
+                .count();
+            prop_assert!(matches > 0, "{} matches nothing", suggestion.text);
+            #[expect(clippy::cast_precision_loss, reason = "few records")]
+            let share = matches as f64 / records.len() as f64;
+            prop_assert_eq!(suggestion.share, share, "{}", &suggestion.text);
+        }
+        Ok(())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(300))]
+
+        #[test]
+        fn the_share_is_what_the_condition_finds(
+            records in vec(record(), 1..150),
+            document in any::<bool>(),
+        ) {
+            let records: Vec<&str> = records.iter().map(String::as_str).collect();
+            if document {
+                // A document has no broken records.
+                let records: Vec<&str> =
+                    records.into_iter().filter(|record| *record != "{\"a\":").collect();
+                check(&of_document(&format!("[{}]", records.join(","))), &records)?;
+            } else {
+                check(&of_lines(&(records.join("\n") + "\n")), &records)?;
+            }
+        }
+
+        #[test]
+        fn a_format_is_measured_as_the_condition_tests_it(
+            records in vec(prop_oneof![
+                40 => Just("{\"a\":\"ada@example.com\"}".to_owned()),
+                1 => Just("{\"a\":\"x\"}".to_owned()),
+                1 => Just("{\"a\":null}".to_owned()),
+                1 => Just("{}".to_owned()),
+                1 => Just("7".to_owned()),
+                1 => Just("{\"a\":".to_owned()),
+            ], 1..150),
+        ) {
+            let records: Vec<&str> = records.iter().map(String::as_str).collect();
+            check(&of_lines(&(records.join("\n") + "\n")), &records)?;
+        }
+
+        #[test]
+        fn many_numbers_are_measured_as_the_conditions_measure_them(
+            records in vec(prop_oneof![
+                (-100_i32..100).prop_map(|n| format!("{{\"a\":{n}}}")),
+                value().prop_map(|value| format!("{{\"a\":{value}}}")),
+            ], 60..200),
+        ) {
+            let records: Vec<&str> = records.iter().map(String::as_str).collect();
+            check(&of_lines(&(records.join("\n") + "\n")), &records)?;
+        }
+    }
+}

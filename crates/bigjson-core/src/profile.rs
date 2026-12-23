@@ -10,6 +10,7 @@ mod fields;
 mod members;
 mod number;
 mod sample;
+mod suggest;
 
 use crate::cancel::Cancel;
 use crate::container::Container;
@@ -260,7 +261,9 @@ pub struct Member {
 /// [`Error::Read`].
 pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Error> {
     let mut tree = fields::Tree::new();
+    let mut sizes = Vec::new();
     let taken = sample::sample(container, cancel, &mut |record| {
+        sizes.extend(record.text().map(|text| text.len()));
         let Some(text) = record
             .text()
             .filter(|text| text.len() <= TESTED_RECORD_MAX_BYTES)
@@ -274,13 +277,16 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
         ContainerKind::Object => members::members(container, cancel)?,
         ContainerKind::List => None,
     };
+    let mut suggestions = suggest::Suggestions::default();
+    suggestions.records(tree.broken, taken.sampled, sizes);
+    let fields = tree.into_fields(cancel, &mut suggestions)?;
     Ok(Profile {
         sampled: taken.sampled,
         whole: taken.whole,
         provisional: taken.provisional,
-        fields: tree.into_fields(),
+        fields,
         members,
-        suggestions: Vec::new(),
+        suggestions: suggestions.finish(taken.sampled, cancel)?,
         partly: false,
     })
 }

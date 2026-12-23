@@ -32,7 +32,8 @@ Added tests:
 | Test | Input | Result |
 |---|---|---|
 | `a_long_value_is_no_chip` | values of 60 and of 61 characters | only the first is in `Values` |
-| `a_number_that_cannot_be_written_in_a_condition_is_left_out` | `p95` that does not compile | no `>` condition; every text compiles |
+| `nothing_is_above_an_infinite_number` | `p95` is `1E+400` | no `>` condition |
+| `a_condition_that_does_not_compile_is_left_out` | one candidate that does not compile, one that does | only the second is listed |
 | `the_counts_of_zero_and_below_survive_thinning` (in `fields.rs`) | numbers beyond the budget | the counts of zero and of negative numbers are exact |
 | `the_conditions_can_be_cancelled` (in `fields.rs`) | a cancelled signal when the fields are made | `Error::Cancelled` |
 
