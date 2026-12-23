@@ -1,0 +1,564 @@
+//! The requests about files, folders and preferences (design spec, section 12).
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use bigjson::server::testing::{Gate, Hooks};
+use bigjson_core::limits::{
+    COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
+    PROGRESS_EVENTS_PER_SECOND, RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
+};
+use bigjson_core::profile::Profile;
+use serde_json::{Value, json};
+use support::server::{Place, Server, numbered_lines};
+use support::tab::{Tab, each, window};
+
+/// Long enough for a message that should not come.
+const QUIET: Duration = Duration::from_millis(300);
+
+fn profile(sampled: u64, provisional: bool) -> Profile {
+    Profile {
+        sampled,
+        provisional,
+        ..Profile::default()
+    }
+}
+
+/// Hooks with a profile that needs no package 1c.
+fn with_profile() -> Hooks {
+    Hooks {
+        profile: Some(Arc::new(|_, _| Ok(profile(1, false)))),
+        ..Hooks::default()
+    }
+}
+
+#[test]
+fn hello_says_what_the_page_needs() {
+    let place = Place::new();
+    place.write("a.jsonl", "1\n2\n");
+    let server = place.start(&["a.jsonl"]);
+    let (_tab, hello) = server.greeted_tab();
+    assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        (&hello["readOnly"], &hello["roots"]),
+        (&json!(false), &json!([]))
+    );
+    assert_eq!(
+        hello["limits"],
+        json!({
+            "windowRecords": WINDOW_MAX_RECORDS,
+            "openWhole": WHOLE_TEXT_MAX_BYTES,
+            "copy": COPY_MAX_BYTES,
+            "rawEdit": RAW_EDIT_MAX_BYTES,
+            "duplicate": DUPLICATE_MAX_BYTES,
+            "keepIds": KEPT_IDS_MAX,
+            "hash": IDENTITY_PART_BYTES,
+            "message": MESSAGE_MAX_BYTES,
+        })
+    );
+    assert_eq!(
+        each(&json!({ "records": hello["files"] }), "name"),
+        ["a.jsonl"]
+    );
+    assert_eq!(hello.get("openDialog"), None);
+
+    let run = hello["run"].as_str().expect("a name");
+    assert!(!run.is_empty() && !server.token().contains(run));
+    let (_tab, other) = Server::new().greeted_tab();
+    assert_ne!(other["run"], run);
+}
+
+#[test]
+fn opening_puts_the_file_on_every_list() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", numbered_lines(3));
+    let (mut one, mut two) = (server.tab(), server.tab());
+    let id = one.send("file.open", json!({ "path": path }));
+    one.next_that("files.updated", |message| message["ev"] == "files.updated");
+    // The answer came before the event, so it is in line already.
+    assert!(one.names().contains(&format!("answer {id}")));
+    let file = one.answer(id)["file"].take();
+    assert_eq!(
+        (&file["path"], &file["name"]),
+        (&json!(path), &json!("a.jsonl"))
+    );
+    assert_eq!(
+        (&file["kind"], &file["pending"]),
+        (&json!("jsonl"), &json!(0))
+    );
+    let files = two.event("files.updated")["files"].take();
+    assert_eq!(files[0]["id"], file["id"]);
+    let recent = two.ask("fs.recent", json!({}));
+    assert_eq!(recent["files"][0]["path"], path);
+}
+
+#[test]
+fn an_open_file_is_not_opened_twice() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", "[1]\n");
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    tab.event("files.updated");
+    let mut paths = vec![path.clone(), "a.jsonl".to_owned()];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&path, server.path("link.json")).expect("a link");
+        paths.push("link.json".to_owned());
+    }
+    #[cfg(not(unix))]
+    paths.push("./a.jsonl".to_owned());
+    for path in paths {
+        let again = tab.ask("file.open", json!({ "path": path, "as": "json" }));
+        assert_eq!(
+            (&again["file"]["id"], &again["file"]["kind"]),
+            (&file["id"], &json!("jsonl"))
+        );
+    }
+    tab.listen(QUIET);
+    assert!(!tab.names().contains(&"\"files.updated\"".to_owned()));
+}
+
+#[test]
+fn each_failure_has_its_code() {
+    let server = Server::new();
+    let missing = json!({ "path": "none.json" });
+    server.write("folder/a.json", "1");
+    server.write("utf16.json", b"\xff\xfe1\0");
+    let mut tab = server.tab();
+    assert_eq!(tab.refused("file.open", missing), "not_found");
+    let folder = json!({ "path": "folder" });
+    assert_eq!(tab.refused("file.open", folder), "is_folder");
+    let utf16 = json!({ "path": "utf16.json" });
+    assert_eq!(tab.refused("file.open", utf16), "encoding");
+    for (op, fields) in [
+        ("file.close", json!({ "file": 9 })),
+        ("file.reload", json!({ "file": 9 })),
+        (
+            "view.open",
+            json!({ "file": 9, "container": [], "spec": null }),
+        ),
+        ("view.close", json!({ "view": 9 })),
+        ("profile.get", json!({ "file": 9, "container": [] })),
+        (
+            "record.get",
+            json!({ "file": 9, "container": [], "record": "0" }),
+        ),
+    ] {
+        assert_eq!(tab.refused(op, fields), "not_open", "{op}");
+    }
+}
+
+#[test]
+fn a_copy_shows_the_name_it_was_dropped_with() {
+    let server = Server::new();
+    let answer = server.upload("%C3%A4%20b.json", b"[1]");
+    let answer: Value = serde_json::from_slice(&answer.body).expect("JSON");
+    let mut tab = server.tab();
+    let file = tab.open(answer["path"].as_str().expect("a path"));
+    assert_eq!(file["name"], "ä b.json");
+    assert_eq!(tab.event("files.updated")["files"][0]["name"], "ä b.json");
+    let recent = tab.ask("fs.recent", json!({}));
+    assert_eq!(recent["files"][0]["name"], "ä b.json");
+}
+
+#[test]
+fn a_first_profile_is_announced_to_the_other_tabs() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let server = Place::new().start_with(
+        &[],
+        Hooks {
+            profile: Some(Arc::new(move |_, cancel| {
+                held.wait(cancel);
+                Ok(profile(7, false))
+            })),
+            ..Hooks::default()
+        },
+    );
+    let path = server.write("a.jsonl", numbered_lines(10));
+    let (mut one, mut two) = (server.tab(), server.tab());
+    let file = one.open(&path);
+    let fields = json!({ "file": file["id"], "container": [] });
+    let id = one.send("profile.get", fields.clone());
+    // Until it waits.
+    one.listen(QUIET);
+    gate.open();
+    assert_eq!(one.answer(id)["sampled"], 7);
+    let ready = two.event("profile.ready");
+    assert_eq!(
+        (&ready["file"], &ready["container"]),
+        (&file["id"], &json!([]))
+    );
+    one.listen(QUIET);
+    assert!(!one.names().contains(&"\"profile.ready\"".to_owned()));
+    assert_eq!(two.ask("profile.get", fields)["sampled"], 7);
+}
+
+#[test]
+fn a_better_profile_is_announced() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let calls = AtomicUsize::new(0);
+    let server = Place::new().start_with(
+        &[],
+        Hooks {
+            profile: Some(Arc::new(move |_, cancel| {
+                if calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                    return Ok(profile(1, true));
+                }
+                held.wait(cancel);
+                Ok(profile(10, false))
+            })),
+            ..Hooks::default()
+        },
+    );
+    let path = server.write("a.jsonl", numbered_lines(10));
+    let (mut one, mut two) = (server.tab(), server.tab());
+    let file = one.open(&path);
+    let fields = json!({ "file": file["id"], "container": [] });
+    one.event("profile.ready");
+    two.event("profile.ready");
+    assert_eq!(one.ask("profile.get", fields.clone())["sampled"], 1);
+    gate.open();
+    for tab in [&mut one, &mut two] {
+        tab.event("profile.ready");
+        assert_eq!(tab.ask("profile.get", fields.clone())["sampled"], 10);
+    }
+}
+
+#[test]
+fn a_profile_that_panics_ends_only_its_request() {
+    let server = Place::new().start_with(
+        &[],
+        Hooks {
+            profile: Some(Arc::new(|_, _| panic!("this is a part of the test"))),
+            ..Hooks::default()
+        },
+    );
+    let path = server.write("a.jsonl", numbered_lines(10));
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let fields = json!({ "file": file["id"], "container": [] });
+    assert_eq!(tab.refused("profile.get", fields), "internal");
+    let view = tab.view(&file);
+    let answer = tab.window(&view, json!({ "number": 1 }), 1, 1);
+    assert_eq!(each(&answer, "number"), [1]);
+    tab.listen(QUIET);
+    let names = tab.names();
+    assert!(!names.contains(&"\"error\"".to_owned()), "{names:?}");
+    assert!(
+        !names.contains(&"\"profile.ready\"".to_owned()),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn closing_ends_the_views() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", numbered_lines(10));
+    let (mut one, mut two) = (server.tab(), server.tab());
+    let file = one.open(&path);
+    let view = two.view(&file);
+    let answer = one.ask("file.close", json!({ "file": file["id"] }));
+    assert_eq!(answer.as_object().expect("an object").len(), 1);
+    let fields = window(&view, json!({ "fraction": 0 }), 1, 1);
+    assert_eq!(two.refused("view.window", fields), "not_open");
+    two.next_that("an empty list of files", |message| {
+        message["ev"] == "files.updated" && message["files"] == json!([])
+    });
+}
+
+#[test]
+fn reload_changes_the_kind() {
+    let server = Server::new();
+    let path = server.write("a.json", "[1,2]\n");
+    let (mut one, mut two) = (server.tab(), server.tab());
+    let file = one.open(&path);
+    assert_eq!(file["kind"], "json");
+    let view = one.view(&file);
+    two.event("files.updated");
+    let again = one.ask("file.reload", json!({ "file": file["id"], "as": "jsonl" }));
+    let again = &again["file"];
+    assert_eq!(
+        (&again["id"], &again["kind"]),
+        (&file["id"], &json!("jsonl"))
+    );
+    let fields = window(&view, json!({ "fraction": 0 }), 1, 1);
+    assert_eq!(one.refused("view.window", fields), "not_open");
+    for tab in [&mut one, &mut two] {
+        tab.next_that("the new kind", |message| {
+            message["ev"] == "files.updated" && message["files"][0]["kind"] == "jsonl"
+        });
+    }
+    let view = one.view(again);
+    let answer = one.window(&view, json!({ "fraction": 0 }), 1, 9);
+    assert_eq!(each(&answer, "text"), ["[1,2]"]);
+    // Without `as` the kind stays.
+    let again = one.ask("file.reload", json!({ "file": file["id"] }));
+    assert_eq!(again["file"]["kind"], "jsonl");
+}
+
+#[test]
+fn a_failed_reload_keeps_the_file() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", numbered_lines(3));
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let view = tab.view(&file);
+    // Windows deletes a file that is open only when its last handle is closed,
+    // but its name is gone at once.
+    std::fs::remove_file(server.path("a.jsonl")).expect("the file is deleted");
+    let fields = json!({ "file": file["id"] });
+    assert_eq!(tab.refused("file.reload", fields), "not_found");
+    let answer = tab.window(&view, json!({ "fraction": 0 }), 1, 3);
+    assert_eq!(each(&answer, "at"), [0, 8, 16]);
+}
+
+#[test]
+fn progress_ends_with_done() {
+    let server = Server::new();
+    let lines = numbered_lines(1_000);
+    let path = server.write("a.jsonl", &lines);
+    let mut tab = server.tab();
+    let id = tab.send("file.open", json!({ "path": path }));
+    let done = tab.event("index.progress");
+    assert!(tab.names().contains(&format!("answer {id}")));
+    assert_eq!(
+        (&done["done"], &done["records"], &done["bytes"]),
+        (&json!(true), &json!(1_000), &json!(lines.len()))
+    );
+    // Whoever comes later finds the number in the list.
+    let (_tab, hello) = server.greeted_tab();
+    assert_eq!(hello["files"][0]["records"], 1_000);
+}
+
+#[test]
+fn progress_is_not_too_frequent() {
+    let server = Place::new().start_with(&[], with_profile());
+    let line = format!("{{\"text\":\"{}\"}}\n", "x".repeat(1_000));
+    let lines = line.repeat(200 * 1024 * 1024 / line.len());
+    let path = server.write("a.jsonl", &lines);
+    let mut tab = server.tab();
+    tab.open(&path);
+    let mut times = Vec::new();
+    loop {
+        let event = tab.event("index.progress");
+        times.push(Instant::now());
+        if event["done"] == true {
+            assert_eq!(event["bytes"], lines.len());
+            break;
+        }
+    }
+    // The last one may come at any time.
+    times.pop();
+    for (at, first) in times.iter().enumerate() {
+        let in_a_second = times[at..].iter();
+        let count = in_a_second
+            .take_while(|time| time.duration_since(*first) < Duration::from_secs(1))
+            .count();
+        assert!(count <= PROGRESS_EVENTS_PER_SECOND as usize, "{count}");
+    }
+}
+
+#[test]
+fn preferences_and_browsing_are_passed_on() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", "1\n");
+    let mut tab = server.tab();
+    let prefs = tab.ask("prefs.get", json!({}));
+    assert_eq!(
+        (&prefs["theme"], &prefs["wrap"]),
+        (&Value::Null, &json!(false))
+    );
+    // The newest value wins, although each request has its own task.
+    for round in 0..20 {
+        let wrap = json!({ "key": "wrap", "value": round % 2 == 0 });
+        tab.send("prefs.set", wrap);
+    }
+    tab.ask("prefs.set", json!({ "key": "theme", "value": "dark" }));
+    let prefs = tab.ask("prefs.get", json!({}));
+    assert_eq!(
+        (&prefs["theme"], &prefs["wrap"]),
+        (&json!("dark"), &json!(false))
+    );
+    if support::page::built().is_some() {
+        let page = server.get("/", &[&server.own_cookie()]).text();
+        assert!(page.contains("<html lang=\"en\" data-theme=\"dark\">"));
+    }
+
+    let list = tab.ask("fs.list", json!({ "path": "", "all": false }));
+    assert_eq!(list["entries"][0]["name"], "a.jsonl");
+    let prefix = &path[..path.len() - "jsonl".len()];
+    let complete = tab.ask("fs.complete", json!({ "prefix": prefix }));
+    assert_eq!(complete["paths"], json!([path]));
+    assert_eq!(tab.ask("fs.recent", json!({}))["files"], json!([]));
+    let entry = &list["entries"][0];
+    let fields = json!({ "name": "a.jsonl", "size": 2, "mtime": entry["mtime"] });
+    let located = tab.ask("fs.locate", fields);
+    assert_eq!(
+        (&located["matches"], &located["sure"]),
+        (&json!([{ "path": path }]), &json!(false))
+    );
+}
+
+#[test]
+fn an_unreadable_message_is_a_bad_request() {
+    let server = Server::new();
+    let mut tab = server.tab();
+    for (text, re) in [
+        ("{", None),
+        ("[]", None),
+        ("{\"op\":\"hello\"}", None),
+        ("{\"id\":\"1\",\"op\":\"hello\"}", None),
+        ("{\"id\":-1,\"op\":\"hello\"}", None),
+        ("{\"id\":1}", Some(1)),
+        ("{\"id\":2,\"op\":\"nothing\"}", Some(2)),
+        ("{\"id\":3,\"op\":\"file.close\",\"file\":\"x\"}", Some(3)),
+        ("{\"id\":4,\"op\":\"file.close\"}", Some(4)),
+    ] {
+        tab.send_text(text);
+        let error = tab.event("error");
+        assert_eq!(error["code"], "bad_request", "{text}");
+        assert_eq!(error.get("re"), re.map(Value::from).as_ref(), "{text}");
+    }
+    // Nested as deep as the message is long.
+    tab.send_text(&format!("{{\"id\":5,\"x\":{}", "[".repeat(100_000)));
+    assert_eq!(tab.event("error")["code"], "bad_request");
+    tab.send_binary(b"{\"id\":6,\"op\":\"hello\"}");
+    assert_eq!(tab.event("error")["code"], "bad_request");
+    tab.ask("hello", json!({}));
+}
+
+#[test]
+fn requests_of_later_phases_are_refused() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", "1\n");
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let id = file["id"].clone();
+    let spec = json!({ "mode": "filter", "text": "a = 1" });
+    let action = json!({ "op": "delete" });
+    let change = json!({ "kind": "delete", "container": [], "id": "0" });
+    for (op, fields) in [
+        (
+            "analyze",
+            json!({ "file": id, "container": [], "text": "", "cursor": 0 }),
+        ),
+        ("export", json!({ "view": 1, "format": "json" })),
+        (
+            "view.open",
+            json!({ "file": id, "container": [], "spec": spec }),
+        ),
+        ("change.add", json!({ "file": id, "change": change })),
+        ("change.undo", json!({ "file": id })),
+        ("change.redo", json!({ "file": id })),
+        ("change.discard", json!({ "file": id })),
+        ("change.revert", json!({ "file": id, "seq": 1 })),
+        ("change.list", json!({ "file": id })),
+        ("changes.export", json!({ "file": id })),
+        ("bulk.preview", json!({ "view": 1, "action": action })),
+        ("save", json!({ "file": id })),
+        ("save.as", json!({ "file": id, "path": "b.jsonl" })),
+        ("schema.infer", json!({ "file": id, "container": [] })),
+    ] {
+        let request = tab.send(op, fields);
+        let error = tab.answer(request);
+        assert_eq!(error["code"], "internal", "{op}: {error}");
+        assert_eq!(
+            error["message"],
+            "This version of bigjson cannot do this yet."
+        );
+    }
+}
+
+#[test]
+fn a_panic_is_an_internal_error() {
+    let server = Place::new().start_with(
+        &[],
+        Hooks {
+            before_request: Some(Arc::new(|op| {
+                assert_ne!(op, "fs.recent", "this is a part of the test");
+            })),
+            ..Hooks::default()
+        },
+    );
+    let mut tab = server.tab();
+    assert_eq!(tab.refused("fs.recent", json!({})), "internal");
+    tab.ask("prefs.get", json!({}));
+}
+
+/// A server that holds every index, a tab, and a view on a file of ten lines.
+fn held() -> (Server, Gate, Tab, Value) {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..with_profile()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let path = server.write("a.jsonl", numbered_lines(10));
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let view = tab.view(&file);
+    (server, gate, tab, view)
+}
+
+#[test]
+fn too_many_requests_are_refused_and_answered() {
+    let (_server, gate, mut tab, view) = held();
+    let last = window(&view, json!({ "number": 10 }), 1, 1);
+    let ids: Vec<u64> = (0..300)
+        .map(|_| tab.send("view.window", last.clone()))
+        .collect();
+    let mut waiting = Vec::new();
+    for id in ids {
+        let answer = tab.answer(id);
+        match answer.get("code") {
+            Some(code) => assert_eq!(code, "internal"),
+            None => waiting.push(id),
+        }
+    }
+    assert!((200..300).contains(&waiting.len()), "{}", waiting.len());
+    // The others still work, and there is room again after a `cancel`.
+    for id in waiting.drain(..10) {
+        tab.send("cancel", json!({ "target": id }));
+        assert_eq!(tab.answer(id)["code"], "cancelled");
+    }
+    tab.ask("fs.recent", json!({}));
+    gate.open();
+    for id in waiting {
+        let late = tab.next_that("late records", |message| {
+            message["ev"] == "view.records" && message["re"] == id
+        });
+        assert_eq!(each(&late, "number"), [10]);
+    }
+}
+
+#[test]
+fn a_tab_that_reads_nothing_holds_up_nobody() {
+    let server = Place::new().start_with(&[], with_profile());
+    let line = format!("\"{}\"\n", "x".repeat(1_000_000));
+    let path = server.write("a.jsonl", line.repeat(4));
+    let (mut slow, mut quick) = (server.tab(), server.tab());
+    let file = slow.open(&path);
+    let (slow_view, quick_view) = (slow.view(&file), quick.view(&file));
+    // Each answer has 4 MB. All together are far more than what may wait.
+    let whole = |view: &Value| {
+        let mut fields = window(view, json!({ "fraction": 0 }), 1, 4);
+        fields["whole"] = true.into();
+        fields
+    };
+    let ids: Vec<u64> = (0..40)
+        .map(|_| slow.send("view.window", whole(&slow_view)))
+        .collect();
+    let start = Instant::now();
+    for _ in 0..3 {
+        assert_eq!(quick.ask("view.window", whole(&quick_view))["end"], "end");
+    }
+    assert!(start.elapsed() < support::PATIENCE / 2);
+    for id in ids {
+        assert_eq!(slow.answer(id)["end"], "end");
+    }
+}
