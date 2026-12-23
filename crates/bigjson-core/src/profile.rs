@@ -127,6 +127,12 @@ pub enum Scalar {
 /// Statistics of the numbers of a field. Each is a number that occurs in the
 /// sample, as it is written in the file.
 ///
+/// `minimum` and `maximum` are those of the whole sample. When the numbers of
+/// all fields would take more than about 32 MiB, each field keeps a
+/// pseudo-random selection of its own, the same for the same file, and `median`
+/// and `p95` are estimates from it, also when [`Profile::whole`] is true. A
+/// number written with more than 4 KiB is in none of the four.
+///
 /// The number at percentile `p` of `n` sorted numbers is the one at position
 /// `floor(p * n)`, counted from 0, and at most `n - 1`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -409,5 +415,32 @@ mod tests {
         let members = of_document(&text).members.expect("an object");
         assert!(members[0].name.ends_with('…'));
         assert!(members[0].name.len() < 5_000);
+    }
+
+    #[test]
+    fn numbers_that_alternate_keep_both_their_parts() {
+        // One low number, then three high ones, over and over: a quarter of all
+        // is near 10, the rest is spread evenly from 50.0 to 50.0999.
+        let mut high = 0_u64;
+        let mut text = String::new();
+        for _ in 0..2_500 {
+            let mut numbers = Vec::new();
+            for _ in 0..100 {
+                numbers.push("10.5".to_owned());
+                for _ in 0..3 {
+                    high += 1;
+                    numbers.push(format!("50.0{:03}", high * 7919 % 1000));
+                }
+            }
+            writeln!(text, "{{\"c\":[{}]}}", numbers.join(",")).expect("it is written");
+        }
+        let profile = of_lines(&text);
+        let numbers = field(&profile, "c[]").numbers.clone().expect("numbers");
+        let near = |text: &str| text.parse::<f64>().expect("a number");
+        let (median, p95) = (near(&numbers.median), near(&numbers.p95));
+        assert!((50.02..50.05).contains(&median), "median {median}");
+        assert!((50.085..50.1).contains(&p95), "p95 {p95}");
+        assert_eq!(numbers.minimum, "10.5");
+        assert_eq!(of_lines(&text), profile, "the same file, the same profile");
     }
 }

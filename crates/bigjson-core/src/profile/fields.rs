@@ -27,10 +27,12 @@ const PATH_MAX_BYTES: u64 = 4 * KIB;
 /// that needs more lists none.
 const VALUES_MAX_BYTES: u64 = 32 * MIB;
 /// About the most bytes that the numbers of all fields take together. Beyond
-/// it, every second one of each field is dropped.
+/// it, each field keeps a pseudo-random half of its numbers, and so on.
 const NUMBERS_MAX_BYTES: u64 = 32 * MIB;
 /// What one kept number or value takes besides its text.
 const ENTRY_BYTES: u64 = 48;
+/// A field with this many kept numbers or fewer keeps them all.
+const NUMBERS_NOT_THINNED: usize = 64;
 
 /// The formats that are tried, the first of them winning a tie.
 const TRIED: [Format; 5] = [
@@ -59,11 +61,16 @@ struct Values {
     places: HashMap<ValueKey, usize>,
 }
 
-/// Numbers of one field: every `stride`th one of those that were seen, and
-/// the smallest and the largest of all.
+/// Numbers of one field: a selection of those that were seen, and the
+/// smallest and the largest of all.
+///
+/// A number is selected by a hash of its field and of how many came before it,
+/// so the same file always gives the same selection, and no pattern in the data
+/// decides what is left. At `level` n, one in 2 to the power of n is kept.
 struct Kept {
-    list: Vec<(Number, Box<str>)>,
-    stride: u64,
+    /// Each with its hash.
+    list: Vec<(u32, Number, Box<str>)>,
+    level: u32,
     seen: u64,
     minimum: (Number, Box<str>),
     maximum: (Number, Box<str>),
@@ -336,7 +343,7 @@ impl Tree {
         let kept = self.nodes[node].numbers.get_or_insert_with(|| {
             Box::new(Kept {
                 list: Vec::new(),
-                stride: 1,
+                level: 0,
                 seen: 0,
                 minimum: entry(),
                 maximum: entry(),
@@ -348,10 +355,10 @@ impl Tree {
         if number.order(&kept.maximum.0).is_gt() {
             kept.maximum = entry();
         }
-        let wanted = kept.seen.is_multiple_of(kept.stride);
+        let hash = scramble(kept.seen ^ ((node as u64) << 40));
         kept.seen += 1;
-        if wanted {
-            kept.list.push(entry());
+        if selected(hash, kept.level) {
+            kept.list.push((hash, number, text.into()));
             self.numbers_bytes += text.len() as u64 + ENTRY_BYTES;
             if self.numbers_bytes > self.numbers_limit {
                 self.thin_the_numbers();
@@ -359,7 +366,7 @@ impl Tree {
         }
     }
 
-    /// Drops every second kept number of each field.
+    /// Drops about half of the kept numbers of each field that has many.
     fn thin_the_numbers(&mut self) {
         let mut bytes = 0;
         for kept in self
@@ -367,17 +374,15 @@ impl Tree {
             .iter_mut()
             .filter_map(|node| node.numbers.as_mut())
         {
-            if kept.list.len() > 1 {
-                let mut place = 0;
-                kept.list.retain(|_| {
-                    place += 1;
-                    place % 2 == 1
-                });
-                kept.stride *= 2;
+            if kept.list.len() > NUMBERS_NOT_THINNED {
+                kept.level += 1;
+                let level = kept.level;
+                kept.list.retain(|&(hash, ..)| selected(hash, level));
+                kept.list.shrink_to_fit();
             }
             let texts = kept.list.iter();
             bytes += texts
-                .map(|(_, text)| text.len() as u64 + ENTRY_BYTES)
+                .map(|(_, _, text)| text.len() as u64 + ENTRY_BYTES)
                 .sum::<u64>();
         }
         self.numbers_bytes = bytes;
@@ -492,13 +497,28 @@ impl Tree {
     }
 }
 
+/// Whether a number with this hash is kept at this level.
+fn selected(hash: u32, level: u32) -> bool {
+    hash.trailing_zeros() >= level
+}
+
+/// A number that looks random, the same for the same `seed` (SplitMix64).
+fn scramble(seed: u64) -> u32 {
+    let mut mixed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    #[expect(clippy::cast_possible_truncation, reason = "half of it is enough")]
+    let low = (mixed ^ (mixed >> 31)) as u32;
+    low
+}
+
 #[expect(clippy::cast_precision_loss, reason = "counts of a sample are small")]
 fn share(part: u64, whole: u64) -> f64 {
     part as f64 / whole.max(1) as f64
 }
 
 fn statistics(mut kept: Kept) -> Numbers {
-    kept.list.sort_by(|a, b| a.0.order(&b.0));
+    kept.list.sort_by(|a, b| a.1.order(&b.1));
     let at = |percentile: f64| {
         #[expect(
             clippy::cast_precision_loss,
@@ -507,8 +527,9 @@ fn statistics(mut kept: Kept) -> Numbers {
             reason = "a position in a short list"
         )]
         let place = (percentile * kept.list.len() as f64).floor() as usize;
-        // The first number is always kept, so the list is not empty.
-        kept.list[place.min(kept.list.len() - 1)].1.to_string()
+        // Only a selection that lost all of many numbers is empty.
+        let found = kept.list.get(place.min(kept.list.len().saturating_sub(1)));
+        found.map_or(&kept.minimum.1, |entry| &entry.2).to_string()
     };
     Numbers {
         median: at(0.5),
