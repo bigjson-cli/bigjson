@@ -1,7 +1,9 @@
 //! Paths as the user sees them, and the messages about them.
 
+use std::fs::Metadata;
 use std::io;
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 use bigjson_core::error::Error;
 
@@ -55,6 +57,19 @@ pub(super) fn not_a_folder(path: &Path) -> Failure {
         ErrorCode::NotFound,
         format!("{} is not a folder", shown_path(path)),
     )
+}
+
+/// The time of the last change in whole milliseconds since 1970, cut and not
+/// rounded, as `File.lastModified` in a browser.
+pub(super) fn modified_ms(facts: &Metadata) -> Option<i64> {
+    let time = facts.modified().ok()?;
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_millis()).ok(),
+        Err(before) => {
+            let nanos = i128::try_from(before.duration().as_nanos()).ok()?;
+            i64::try_from((-nanos).div_euclid(1_000_000)).ok()
+        }
+    }
 }
 
 #[cfg(test)]
