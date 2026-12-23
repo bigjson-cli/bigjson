@@ -6,14 +6,19 @@
 //! sends it to the UI. Suggested conditions are added in phase 2, inferred
 //! schemas in phase 4.
 
+mod fields;
+mod members;
+mod number;
 mod sample;
 
 use crate::cancel::Cancel;
 use crate::container::Container;
 use crate::error::Error;
 use crate::formats::Format;
+use crate::kind::ContainerKind;
 use crate::limits::TESTED_RECORD_MAX_BYTES;
 use crate::path::FieldPath;
+use crate::scan;
 
 /// What a sample of a container shows. Shares are between 0 and 1.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -184,6 +189,7 @@ pub struct Member {
 /// [`Error::Cancelled`] soon after `cancel` is set, [`Error::Changed`] and
 /// [`Error::Read`].
 pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Error> {
+    let mut tree = fields::Tree::new();
     let taken = sample::sample(container, cancel, &mut |record| {
         let Some(text) = record
             .text()
@@ -191,14 +197,217 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
         else {
             return Ok(());
         };
-        container.bytes().read_span(text)?;
+        let text = container.bytes().read_span(text)?;
+        if let Ok(value) = scan::validate(&text) {
+            tree.add(&text, value);
+        }
         Ok(())
     })?;
+    let members = match container.kind() {
+        ContainerKind::Object => members::members(container, cancel)?,
+        ContainerKind::List => None,
+    };
     Ok(Profile {
         sampled: taken.sampled,
         whole: taken.whole,
         provisional: taken.provisional,
-        fields: Vec::new(),
-        members: None,
+        fields: tree.into_fields(),
+        members,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::doc::Containers;
+    use crate::jsonl::Lines;
+
+    fn of_lines(text: &str) -> Profile {
+        let file = Lines::new(Arc::new(text.as_bytes().to_vec()), 0, None);
+        profile(&file, &Cancel::new()).expect("it reads")
+    }
+
+    fn of_document(text: &str) -> Profile {
+        let bytes = Arc::new(text.as_bytes().to_vec());
+        let root = Containers::new().document(bytes, 0).expect("it opens");
+        profile(&*root, &Cancel::new()).expect("it reads")
+    }
+
+    /// One record on each line, each with the field `f`.
+    fn of_values(values: impl IntoIterator<Item = String>) -> Profile {
+        let lines = values
+            .into_iter()
+            .map(|value| format!("{{\"f\":{value}}}\n"));
+        of_lines(&lines.collect::<String>())
+    }
+
+    fn paths(profile: &Profile) -> Vec<String> {
+        profile
+            .fields
+            .iter()
+            .map(|field| field.path.to_string())
+            .collect()
+    }
+
+    fn field<'a>(profile: &'a Profile, path: &str) -> &'a Field {
+        let found = profile
+            .fields
+            .iter()
+            .find(|field| field.path.to_string() == path);
+        found.expect("it is listed")
+    }
+
+    #[test]
+    fn broken_records_count_only_in_sampled() {
+        let profile = of_lines("{\"a\":1}\n{\"a\":2}\n{\"a\":\n{\"a\":3}\n");
+        assert_eq!(profile.sampled, 4);
+        assert_eq!(field(&profile, "a").presence, 1.0);
+    }
+
+    #[test]
+    fn shares_inside_an_array_are_of_the_objects() {
+        let profile = of_lines(r#"{"items":[{"a":1},{"b":1}]}"#);
+        assert_eq!(field(&profile, "items[].a").presence, 0.5);
+        assert_eq!(paths(&profile), ["items", "items[].a", "items[].b"]);
+    }
+
+    #[test]
+    fn whole_and_fraction_numbers_are_one_type() {
+        let types = |values: [&str; 2]| {
+            let profile = of_values(values.map(str::to_owned));
+            field(&profile, "f").types.clone()
+        };
+        assert_eq!(types(["1", "1.5"]), [(SeenType::Number, 1.0)]);
+        assert_eq!(types(["1", "1.0"]), [(SeenType::Integer, 1.0)]);
+    }
+
+    #[test]
+    fn numbers_keep_their_text() {
+        let profile = of_values(["9007199254740993", "1.0"].map(str::to_owned));
+        let numbers = field(&profile, "f").numbers.clone().expect("numbers");
+        assert_eq!(numbers.maximum, "9007199254740993");
+        assert_eq!(numbers.minimum, "1.0");
+    }
+
+    #[test]
+    fn too_many_values_list_none() {
+        let different = |count: u32| {
+            let profile = of_values((0..count).map(|number| format!("\"t{number}\"")));
+            field(&profile, "f").values.len()
+        };
+        assert_eq!(different(51), 0);
+        assert_eq!(different(50), 12);
+    }
+
+    #[test]
+    fn a_format_needs_nine_of_ten() {
+        let format = |emails: usize, others: usize| {
+            let email = std::iter::repeat_n("\"ada@example.com\"".to_owned(), emails);
+            let other = std::iter::repeat_n("\"x\"".to_owned(), others);
+            let profile = of_values(email.chain(other));
+            field(&profile, "f").format
+        };
+        assert_eq!(format(9, 1), Some((Format::Email, 0.9)));
+        assert_eq!(format(8, 2), None);
+    }
+
+    #[test]
+    fn a_thousand_members_are_listed() {
+        let members = |count: u32| {
+            let mut text = "{".to_owned();
+            for number in 0..count {
+                write!(text, "\"m{number}\":{number},").expect("it is written");
+            }
+            text.pop();
+            text.push('}');
+            of_document(&text).members.map(|members| members.len())
+        };
+        assert_eq!(members(1_000), Some(1_000));
+        assert_eq!(members(1_001), None);
+    }
+
+    #[test]
+    fn the_last_of_two_names_counts() {
+        let profile = of_lines(r#"{"a":{"x":1},"b":1,"a":"text"}"#);
+        assert_eq!(paths(&profile), ["a", "b"]);
+        assert_eq!(field(&profile, "a").types, [(SeenType::String, 1.0)]);
+    }
+
+    #[test]
+    fn items_that_are_values_have_a_share_of_the_arrays() {
+        let profile = of_lines(r#"{"t":["a","a","a"]}"#);
+        let items = field(&profile, "t[]");
+        assert_eq!(items.presence, 1.0);
+        assert_eq!(items.values[0].share, 3.0);
+    }
+
+    #[test]
+    fn a_hostile_record_gives_a_bounded_profile() {
+        let mut names = "{".to_owned();
+        for number in 0..20_000 {
+            write!(names, "\"n{number}\":1,").expect("it is written");
+        }
+        names.push_str("\"last\":1}\n");
+        assert_eq!(of_lines(&names).fields.len(), 10_000);
+
+        let deep = format!("{{\"d\":{}{}}}\n", "[".repeat(100_000), "]".repeat(100_000));
+        let profile = of_lines(&deep);
+        // `d`, and the deepest items that are still listed.
+        let depths: Vec<_> = profile
+            .fields
+            .iter()
+            .map(|field| field.path.0.len())
+            .collect();
+        assert_eq!(depths, [1, 64]);
+
+        let long = format!("{{\"{}\":{{\"x\":1}},\"y\":1}}\n", "n".repeat(100_000));
+        assert_eq!(paths(&of_lines(&long)), ["y"]);
+    }
+
+    #[test]
+    fn many_numbers_keep_their_smallest_and_largest() {
+        let line = |first: u64| {
+            let numbers: Vec<String> = (first..first + 100_000).map(|n| n.to_string()).collect();
+            format!("{{\"n\":[{}]}}\n", numbers.join(","))
+        };
+        let text: String = (0..12).map(|n| line(n * 100_000)).collect();
+        let profile = of_lines(&text);
+        let numbers = field(&profile, "n[]").numbers.clone().expect("numbers");
+        assert_eq!(numbers.minimum, "0");
+        assert_eq!(numbers.maximum, "1199999");
+        let median: u64 = numbers.median.parse().expect("a number");
+        assert!((590_000..610_000).contains(&median), "{median}");
+    }
+
+    #[test]
+    fn a_member_tells_what_its_value_is() {
+        let profile = of_document(r#"{"a":1.5,"b":{"x":[1,2]},"c":[],"d":"t","e":null,"a":2}"#);
+        let members = profile.members.expect("an object");
+        let seen: Vec<_> = members
+            .iter()
+            .map(|member| (member.name.as_str(), member.seen, member.children))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("a", SeenType::Number, None),
+                ("b", SeenType::Object, Some(1)),
+                ("c", SeenType::Array, Some(0)),
+                ("d", SeenType::String, None),
+                ("e", SeenType::Null, None),
+                ("a", SeenType::Integer, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_very_long_member_name_is_cut() {
+        let text = format!("{{\"{}\":1}}", "n".repeat(100_000));
+        let members = of_document(&text).members.expect("an object");
+        assert!(members[0].name.ends_with('…'));
+        assert!(members[0].name.len() < 5_000);
+    }
 }

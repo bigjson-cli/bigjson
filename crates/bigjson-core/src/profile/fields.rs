@@ -1,0 +1,519 @@
+//! The fields of the sampled records, in the order in which they were first
+//! seen, and what was counted in each.
+//!
+//! A file can hold any number of names, and nest its values without end. So
+//! everything here has a limit: see the constants.
+
+use std::collections::HashMap;
+
+use super::number::{Equal, Number};
+use super::{Field, Numbers, Scalar, SeenType, SeenValue};
+use crate::formats::Format;
+use crate::kind::ValueKind;
+use crate::limits::{
+    DISTINCT_VALUES_MAX, KIB, MIB, NUMBERS_PERCENTILE, ONE_LINE_MAX_BYTES,
+    PROFILE_FORMAT_MIN_SHARE, TOP_VALUES_MAX,
+};
+use crate::path::{FieldPath, FieldStep};
+use crate::scan::{Children, Value, children, decode_string};
+
+/// Most fields that are listed. Fields that are found later are left out.
+const FIELDS_MAX: usize = 10_000;
+/// Deepest path of a field.
+const DEPTH_MAX: usize = 64;
+/// Most bytes that the names of one path take together.
+const PATH_MAX_BYTES: u64 = 4 * KIB;
+/// Most bytes that the different values of all fields take together. A field
+/// that needs more lists none.
+const VALUES_MAX_BYTES: u64 = 32 * MIB;
+/// About the most bytes that the numbers of all fields take together. Beyond
+/// it, every second one of each field is dropped.
+const NUMBERS_MAX_BYTES: u64 = 32 * MIB;
+/// What one kept number or value takes besides its text.
+const ENTRY_BYTES: u64 = 48;
+
+/// The formats that are tried, the first of them winning a tie.
+const TRIED: [Format; 5] = [
+    Format::Email,
+    Format::Uuid,
+    Format::DateTime,
+    Format::Url,
+    Format::Int,
+];
+
+/// The node of the record itself.
+const RECORD: usize = 0;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum ValueKey {
+    Null,
+    Boolean(bool),
+    Number(Equal),
+    String(String),
+}
+
+#[derive(Default)]
+struct Values {
+    /// In the order in which they were first seen.
+    list: Vec<(Scalar, u64)>,
+    places: HashMap<ValueKey, usize>,
+}
+
+/// Numbers of one field: every `stride`th one of those that were seen, and
+/// the smallest and the largest of all.
+struct Kept {
+    list: Vec<(Number, Box<str>)>,
+    stride: u64,
+    seen: u64,
+    minimum: (Number, Box<str>),
+    maximum: (Number, Box<str>),
+}
+
+struct Node {
+    parent: usize,
+    /// `None` for the record itself.
+    step: Option<FieldStep>,
+    depth: usize,
+    path_bytes: u64,
+    /// In the order in which they were made.
+    children: Vec<usize>,
+    /// The types of the values, in the order in which they were first seen.
+    types: Vec<(SeenType, u64)>,
+    /// `None` when there are too many different ones.
+    values: Option<Values>,
+    numbers: Option<Box<Kept>>,
+    formats: [u64; TRIED.len()],
+}
+
+impl Node {
+    fn new(parent: usize, step: Option<FieldStep>, depth: usize, path_bytes: u64) -> Self {
+        Self {
+            parent,
+            step,
+            depth,
+            path_bytes,
+            children: Vec::new(),
+            types: Vec::new(),
+            values: Some(Values::default()),
+            numbers: None,
+            formats: [0; TRIED.len()],
+        }
+    }
+
+    fn total(&self) -> u64 {
+        self.types.iter().map(|(_, count)| count).sum()
+    }
+
+    fn count(&self, seen: SeenType) -> u64 {
+        let of_type = self.types.iter().find(|(other, _)| *other == seen);
+        of_type.map_or(0, |(_, count)| *count)
+    }
+}
+
+/// The values inside one value that are still to be counted.
+enum Frame<'a> {
+    Items {
+        items: Children<'a>,
+        /// Where the text of `items` starts in the record.
+        at: u64,
+        node: usize,
+    },
+    Members(std::vec::IntoIter<(usize, Value)>),
+}
+
+/// The fields of the records that were added.
+pub(super) struct Tree {
+    nodes: Vec<Node>,
+    by_name: HashMap<(usize, String), usize>,
+    /// The node of the items of each node.
+    items: HashMap<usize, usize>,
+    values_bytes: u64,
+    numbers_bytes: u64,
+    numbers_limit: u64,
+}
+
+impl Tree {
+    pub(super) fn new() -> Self {
+        Self {
+            nodes: vec![Node::new(RECORD, None, 0, 0)],
+            by_name: HashMap::new(),
+            items: HashMap::new(),
+            values_bytes: 0,
+            numbers_bytes: 0,
+            numbers_limit: NUMBERS_MAX_BYTES,
+        }
+    }
+
+    /// Counts the valid record `text`, whose value is `value`.
+    pub(super) fn add(&mut self, text: &[u8], value: Value) {
+        let mut stack: Vec<Frame<'_>> = Vec::new();
+        let mut next = Some((RECORD, value));
+        loop {
+            if let Some((node, value)) = next.take() {
+                self.count(node, value.kind, &text[value.span.range()]);
+                stack.extend(self.inside(node, value, text));
+            }
+            let Some(frame) = stack.last_mut() else {
+                return;
+            };
+            next = match frame {
+                // The record is valid, so there is no fault.
+                Frame::Items { items, at, node } => items.next().and_then(Result::ok).map(|item| {
+                    let span = item.value.span.moved(*at);
+                    (*node, Value { span, ..item.value })
+                }),
+                Frame::Members(members) => members.next(),
+            };
+            if next.is_none() {
+                stack.pop();
+            }
+        }
+    }
+
+    /// What has to be counted inside this value.
+    fn inside<'a>(&mut self, node: usize, value: Value, text: &'a [u8]) -> Option<Frame<'a>> {
+        let part = &text[value.span.range()];
+        let at = value.span.start;
+        match value.kind {
+            ValueKind::Array => {
+                // An empty array has no items to make a field for.
+                let _first = children(part).next()?;
+                let node = self.items_of(node)?;
+                Some(Frame::Items {
+                    items: children(part),
+                    at,
+                    node,
+                })
+            }
+            ValueKind::Object => Some(Frame::Members(self.members_of(node, part, at).into_iter())),
+            _ => None,
+        }
+    }
+
+    /// The members of the object in `part`, one for each field: the last one
+    /// of a name counts.
+    fn members_of(&mut self, node: usize, part: &[u8], at: u64) -> Vec<(usize, Value)> {
+        let mut members: Vec<(usize, Value)> = Vec::new();
+        let mut places = HashMap::new();
+        for child in children(part).filter_map(Result::ok) {
+            let Some(key) = child.key else { continue };
+            // An escape takes at most six bytes for one.
+            if key.len() > 6 * PATH_MAX_BYTES + 2 {
+                continue;
+            }
+            let name = decode_string(&part[key.range()]);
+            let Some(field) = self.member(node, &name) else {
+                continue;
+            };
+            let value = Value {
+                span: child.value.span.moved(at),
+                ..child.value
+            };
+            if let Some(&place) = places.get(&field) {
+                members[place] = (field, value);
+            } else {
+                places.insert(field, members.len());
+                members.push((field, value));
+            }
+        }
+        members
+    }
+
+    fn member(&mut self, parent: usize, name: &str) -> Option<usize> {
+        let key = (parent, name.to_owned());
+        if let Some(&node) = self.by_name.get(&key) {
+            return Some(node);
+        }
+        let step = FieldStep::Key(key.1.clone());
+        let node = self.make(parent, step, name.len() as u64 + 1)?;
+        self.by_name.insert(key, node);
+        Some(node)
+    }
+
+    fn items_of(&mut self, parent: usize) -> Option<usize> {
+        if let Some(&node) = self.items.get(&parent) {
+            return Some(node);
+        }
+        let node = self.make(parent, FieldStep::Each, 1)?;
+        self.items.insert(parent, node);
+        Some(node)
+    }
+
+    /// A new node, unless a limit does not allow it.
+    fn make(&mut self, parent: usize, step: FieldStep, bytes: u64) -> Option<usize> {
+        let depth = self.nodes[parent].depth + 1;
+        let path_bytes = self.nodes[parent].path_bytes + bytes;
+        if self.nodes.len() > FIELDS_MAX || depth > DEPTH_MAX || path_bytes > PATH_MAX_BYTES {
+            return None;
+        }
+        let node = self.nodes.len();
+        self.nodes
+            .push(Node::new(parent, Some(step), depth, path_bytes));
+        self.nodes[parent].children.push(node);
+        Some(node)
+    }
+
+    /// Counts one value of a field.
+    fn count(&mut self, node: usize, kind: ValueKind, literal: &[u8]) {
+        let short = literal.len() as u64 <= ONE_LINE_MAX_BYTES;
+        let (seen, scalar) = match kind {
+            ValueKind::Array => (SeenType::Array, None),
+            ValueKind::Object => (SeenType::Object, None),
+            ValueKind::Null => (SeenType::Null, Some((ValueKey::Null, Scalar::Null))),
+            ValueKind::Boolean => {
+                let value = literal == b"true";
+                let scalar = (ValueKey::Boolean(value), Scalar::Boolean(value));
+                (SeenType::Boolean, Some(scalar))
+            }
+            ValueKind::Number => {
+                // A valid number is ASCII.
+                let text = std::str::from_utf8(literal).unwrap_or_default();
+                let number = Number::written(text);
+                let seen = if number.whole {
+                    SeenType::Integer
+                } else {
+                    SeenType::Number
+                };
+                if short {
+                    self.keep_number(node, number, text);
+                    let scalar = Scalar::Number(text.to_owned());
+                    (seen, Some((ValueKey::Number(number.equal), scalar)))
+                } else {
+                    self.nodes[node].values = None;
+                    (seen, None)
+                }
+            }
+            ValueKind::String => {
+                let text = decode_string(literal);
+                for (matches, format) in self.nodes[node].formats.iter_mut().zip(TRIED) {
+                    *matches += u64::from(format.matches(&text));
+                }
+                if text.len() as u64 <= ONE_LINE_MAX_BYTES {
+                    let text = text.into_owned();
+                    let scalar = Scalar::String(text.clone());
+                    (SeenType::String, Some((ValueKey::String(text), scalar)))
+                } else {
+                    self.nodes[node].values = None;
+                    (SeenType::String, None)
+                }
+            }
+        };
+        let types = &mut self.nodes[node].types;
+        match types.iter_mut().find(|(other, _)| *other == seen) {
+            Some((_, count)) => *count += 1,
+            None => types.push((seen, 1)),
+        }
+        // The record itself is not listed, so its values are not kept.
+        if let Some((key, scalar)) = scalar.filter(|_| node != RECORD) {
+            self.keep_value(node, key, scalar, literal.len() as u64);
+        }
+    }
+
+    fn keep_value(&mut self, node: usize, key: ValueKey, scalar: Scalar, bytes: u64) {
+        let Some(values) = &mut self.nodes[node].values else {
+            return;
+        };
+        if let Some(&place) = values.places.get(&key) {
+            values.list[place].1 += 1;
+            return;
+        }
+        let bytes = 2 * bytes + ENTRY_BYTES;
+        if values.list.len() == DISTINCT_VALUES_MAX || self.values_bytes + bytes > VALUES_MAX_BYTES
+        {
+            self.nodes[node].values = None;
+            return;
+        }
+        self.values_bytes += bytes;
+        values.places.insert(key, values.list.len());
+        values.list.push((scalar, 1));
+    }
+
+    fn keep_number(&mut self, node: usize, number: Number, text: &str) {
+        if node == RECORD {
+            return;
+        }
+        let entry = || (number, Box::<str>::from(text));
+        let kept = self.nodes[node].numbers.get_or_insert_with(|| {
+            Box::new(Kept {
+                list: Vec::new(),
+                stride: 1,
+                seen: 0,
+                minimum: entry(),
+                maximum: entry(),
+            })
+        });
+        if number.order(&kept.minimum.0).is_lt() {
+            kept.minimum = entry();
+        }
+        if number.order(&kept.maximum.0).is_gt() {
+            kept.maximum = entry();
+        }
+        let wanted = kept.seen.is_multiple_of(kept.stride);
+        kept.seen += 1;
+        if wanted {
+            kept.list.push(entry());
+            self.numbers_bytes += text.len() as u64 + ENTRY_BYTES;
+            if self.numbers_bytes > self.numbers_limit {
+                self.thin_the_numbers();
+            }
+        }
+    }
+
+    /// Drops every second kept number of each field.
+    fn thin_the_numbers(&mut self) {
+        let mut bytes = 0;
+        for kept in self
+            .nodes
+            .iter_mut()
+            .filter_map(|node| node.numbers.as_mut())
+        {
+            if kept.list.len() > 1 {
+                let mut place = 0;
+                kept.list.retain(|_| {
+                    place += 1;
+                    place % 2 == 1
+                });
+                kept.stride *= 2;
+            }
+            let texts = kept.list.iter();
+            bytes += texts
+                .map(|(_, text)| text.len() as u64 + ENTRY_BYTES)
+                .sum::<u64>();
+        }
+        self.numbers_bytes = bytes;
+        // With very many fields there is little to drop. Not again at once.
+        self.numbers_limit = NUMBERS_MAX_BYTES.max(bytes + NUMBERS_MAX_BYTES / 4);
+    }
+
+    /// The fields, depth first.
+    pub(super) fn into_fields(mut self) -> Vec<Field> {
+        let records = self.nodes[RECORD].total();
+        let mut fields = Vec::new();
+        let mut path = Vec::new();
+        let mut stack: Vec<usize> = self.nodes[RECORD].children.iter().rev().copied().collect();
+        while let Some(node) = stack.pop() {
+            let found = &self.nodes[node];
+            path.truncate(found.depth - 1);
+            path.extend(found.step.clone());
+            stack.extend(found.children.iter().rev().copied());
+
+            let total = found.total();
+            let is_items = found.step == Some(FieldStep::Each);
+            let inside_seen = found
+                .children
+                .iter()
+                .any(|&child| self.nodes[child].total() > 0);
+            if total == 0 || (is_items && inside_seen) {
+                continue;
+            }
+            let (presence_of, share_of) = if is_items {
+                (total, self.nodes[found.parent].count(SeenType::Array))
+            } else {
+                let unit = self.objects_around(node).unwrap_or(records);
+                (unit, unit)
+            };
+            let values = self.nodes[node].values.take();
+            fields.push(self.field(
+                node,
+                FieldPath(path.clone()),
+                share(total, presence_of),
+                values,
+                share_of,
+            ));
+        }
+        fields
+    }
+
+    /// How many objects are items of the nearest array around a field.
+    fn objects_around(&self, mut node: usize) -> Option<u64> {
+        while node != RECORD {
+            node = self.nodes[node].parent;
+            if self.nodes[node].step == Some(FieldStep::Each) {
+                return Some(self.nodes[node].count(SeenType::Object));
+            }
+        }
+        None
+    }
+
+    fn field(
+        &mut self,
+        node: usize,
+        path: FieldPath,
+        presence: f64,
+        values: Option<Values>,
+        share_of: u64,
+    ) -> Field {
+        let node = &mut self.nodes[node];
+        let total = node.total();
+
+        let mut types = node.types.clone();
+        if node.count(SeenType::Number) > 0 {
+            let numbers = node.count(SeenType::Number) + node.count(SeenType::Integer);
+            let number = |seen| matches!(seen, SeenType::Number | SeenType::Integer);
+            let place = types.iter().position(|&(seen, _)| number(seen));
+            types.retain(|&(seen, _)| !number(seen));
+            types.insert(place.unwrap_or(0), (SeenType::Number, numbers));
+        }
+        // Stable, so that the first seen stays first on a tie.
+        types.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+
+        let mut values = values.map_or_else(Vec::new, |values| values.list);
+        values.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+        values.truncate(TOP_VALUES_MAX);
+
+        let texts = node.count(SeenType::String);
+        let mut format: Option<(Format, u64)> = None;
+        for (candidate, &matches) in TRIED.into_iter().zip(&node.formats) {
+            if matches > format.map_or(0, |(_, most)| most) {
+                format = Some((candidate, matches));
+            }
+        }
+        let format = format
+            .map(|(format, matches)| (format, share(matches, texts)))
+            .filter(|&(_, share)| share >= PROFILE_FORMAT_MIN_SHARE);
+
+        Field {
+            path,
+            presence,
+            types: types
+                .into_iter()
+                .map(|(seen, count)| (seen, share(count, total)))
+                .collect(),
+            values: values
+                .into_iter()
+                .map(|(value, count)| SeenValue {
+                    value,
+                    share: share(count, share_of),
+                })
+                .collect(),
+            numbers: node.numbers.take().map(|kept| statistics(*kept)),
+            format,
+        }
+    }
+}
+
+#[expect(clippy::cast_precision_loss, reason = "counts of a sample are small")]
+fn share(part: u64, whole: u64) -> f64 {
+    part as f64 / whole.max(1) as f64
+}
+
+fn statistics(mut kept: Kept) -> Numbers {
+    kept.list.sort_by(|a, b| a.0.order(&b.0));
+    let at = |percentile: f64| {
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a position in a short list"
+        )]
+        let place = (percentile * kept.list.len() as f64).floor() as usize;
+        // The first number is always kept, so the list is not empty.
+        kept.list[place.min(kept.list.len() - 1)].1.to_string()
+    };
+    Numbers {
+        median: at(0.5),
+        p95: at(NUMBERS_PERCENTILE),
+        minimum: kept.minimum.1.into(),
+        maximum: kept.maximum.1.into(),
+    }
+}

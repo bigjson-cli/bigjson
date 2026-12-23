@@ -28,7 +28,6 @@ fn value(value: Scalar, share: f64) -> SeenValue {
 }
 
 #[test]
-#[ignore = "package 1c"]
 fn profile_a_list() {
     let profile = profile_of(
         r#"[
@@ -88,7 +87,6 @@ fn profile_a_list() {
 }
 
 #[test]
-#[ignore = "package 1c"]
 fn profile_an_object() {
     let profile = profile_of(r#"{"v": 2, "orders": [{"id": 1}, {"id": 2}]}"#);
     let member = |start, name: &str, seen, children| Member {

@@ -11,6 +11,7 @@ use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::jsonl::Lines;
 use bigjson_core::limits::{
     MIB, SAMPLE_AFTER_INDEX_UNDER_BYTES, SAMPLE_MAX_RECORDS, SAMPLE_PLACE_MAX_BYTES, SAMPLE_PLACES,
+    TESTED_RECORD_MAX_BYTES,
 };
 use bigjson_core::profile::{Profile, profile};
 use bigjson_core::source::ReadAt;
@@ -44,11 +45,12 @@ impl Repeated {
         }
     }
 
-    /// Lines of `length` bytes each, line end included.
+    /// Lines of `length` bytes each, line end included. The padding is white
+    /// space, which costs a test build the least to read.
     fn lines(length: u64, count: u64) -> Self {
-        let mut unit = br#"{"a":1,"pad":""#.to_vec();
-        unit.resize(usize::try_from(length).expect("small") - 3, b'x');
-        unit.extend_from_slice(b"\"}\n");
+        let mut unit = br#"{"a":1}"#.to_vec();
+        unit.resize(usize::try_from(length).expect("small") - 1, b' ');
+        unit.push(b'\n');
         Self::new(b"", unit, count, b"")
     }
 
@@ -263,4 +265,23 @@ fn the_sample_can_be_cancelled() {
     cancel.cancel();
     let error = profile(&file, &cancel).expect_err("it stops");
     assert_eq!(error.code(), ErrorCode::Cancelled);
+}
+
+#[test]
+fn a_member_too_large_to_test_has_its_children() {
+    let source = Arc::new(Repeated::new(
+        br#"{"big":["#,
+        b"1,".to_vec(),
+        34_000_000,
+        b"1]}",
+    ));
+    assert!(source.size() > TESTED_RECORD_MAX_BYTES);
+    let root = Containers::new()
+        .document(source as Arc<dyn ReadAt>, 0)
+        .expect("it opens");
+    root.index(&Cancel::new()).expect("it reads");
+    let profile = take(&*root);
+    assert_eq!(profile.sampled, 1);
+    let members = profile.members.expect("an object");
+    assert_eq!(members[0].children, Some(34_000_001));
 }
