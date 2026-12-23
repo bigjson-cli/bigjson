@@ -243,8 +243,8 @@ export class Scroller {
 
   /** The container cannot be read. */
   fail(): void {
-    this.#clear();
     this.#nothing = 'failed';
+    this.#clear();
   }
 
   setWrap(wrap: boolean): void {

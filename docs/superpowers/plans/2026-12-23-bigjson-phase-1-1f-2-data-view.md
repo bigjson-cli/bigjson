@@ -24,48 +24,52 @@ Further decisions:
 
 Files: `src/jsontext.ts`; `test/jsontext.test.ts`.
 
-- [ ] `tokens cover the text`, `a text that was cut`, `numbers stay as they are written`, `a name that occurs twice`, `deep nesting`: as in the plan
-- [ ] **+** `text that is not JSON`: stray brackets, quotes, control characters and other blanks give no exception; the tokens, joined, are the text
+- [x] `tokens cover the text`, `a text that was cut`, `numbers stay as they are written`, `a name that occurs twice`, `deep nesting`: as in the plan
+- [x] **+** `text that is not JSON`: stray brackets, quotes, control characters and other blanks give no exception; the tokens, joined, are the text
 
 ## Task 2: lines
 
 Files: `src/lines.ts`; `test/lines.test.ts`.
 
-- [ ] `the lines of the preview`, `repeated names have their own keys`, `a large list is lazy`, `an outline shows stubs`, `a stub opens or zooms`, `a text that is too large to show`, `an outline that was cut`, `a text that is on its way`, `a broken record`, `a document that ends with an error`, `long texts`, `the length of a closed record`: as in the plan
-- [ ] **+** `an opened stub shows its members`: the text of the stub stands in place of it, with the paths of the record
-- [ ] **+** `a text that cannot be read`: `Opened` with `failed` gives the record's line and one line with the message
-- [ ] **+** `a line is found again`: the same key, the nearest line around it, the first line
-- [ ] **+** `very deep records open in part`: 100,000 nested lists, all levels open: no exception, a `lazy` line at level 500
+- [x] `the lines of the preview`, `repeated names have their own keys`, `a large list is lazy`, `an outline shows stubs`, `a stub opens or zooms`, `a text that is too large to show`, `an outline that was cut`, `a text that is on its way`, `a broken record`, `a document that ends with an error`, `long texts`, `the length of a closed record`: as in the plan
+- [x] **+** `an opened stub shows its members`: the text of the stub stands in place of it, with the paths of the record
+- [x] **+** `a text that cannot be read`: `Opened` with `failed` gives the record's line and one line with the message
+- [x] **+** `a line is found again`: the same key, the nearest line around it, the first line
+- [x] **+** `very deep records open in part`: 100,000 nested lists, all levels open: no exception, a `lazy` line at level 500
 
 ## Task 3: rows
 
 Files: `src/render.ts`, `src/styles/data.css`; `test/render.test.ts` (happy-dom).
 
-- [ ] `text stays text`, `no style attribute in the markup`, `every value of a closed record has its path`, `an estimated number has its mark`, `a record without a number`: as in the plan
-- [ ] **+** `each action has its mark`: `data-act` for each kind of line that has one
+- [x] `text stays text`, `no style attribute in the markup`, `every value of a closed record has its path`, `an estimated number has its mark`, `a record without a number`: as in the plan
+- [x] **+** `each action has its mark`: `data-act` for each kind of line that has one
 
 ## Task 4: the scroller
 
 Files: `src/scroller.ts`, `src/dataview.ts` (what the scroller reads: lines, neighbours, places); `test/scroller.test.ts` (happy-dom, the demo server, heights given by the test).
 
-- [ ] The thirteen tests of the plan, from `down and up again` to `a jump is cancelled by the wheel`
-- [ ] **+** `an opened text does not move the rows`: a text that comes late for a record above the screen
-- [ ] **+** `an empty container`, `a view that cannot be opened`: `nothing` is `empty`, `failed`
-- [ ] **+** `a record that is gone`: the cache starts anew by fraction; the view follows
+- [x] The thirteen tests of the plan, from `down and up again` to `a jump is cancelled by the wheel`
+- [x] **+** `an opened text does not move the rows`: a text that comes late for a record above the screen
+- [x] **+** `an empty container`, `a view that cannot be opened`: `nothing` is `empty`, `failed`
+- [x] **+** `another depth keeps the top line`; `the place in a large record comes back`: its text is read again first; `a jump before the view is open`; `wheel units`
+- [x] **+** `a note says that records are waited for`, `a jump that fails leaves the rows`, `a first window that fails`, `a lost connection keeps the rows`, `a document that is an error from the start`
+- [x] **+** `a record that is gone`: the cache starts anew by fraction; the view follows
 
 ## Task 5: the scrollbar
 
 Files: `src/scrollbar.ts`; `test/scrollbar.test.ts`.
 
-- [ ] The seven tests of the plan, from `the thumb shows the place in bytes` to `the track pages`
+- [x] The seven tests of the plan, from `the thumb shows the place in bytes` to `the track pages`
 
 ## Task 6: keys, pointer, joining
 
 Files: `src/dataview.ts`; `test/scroller.test.ts`. One test of 1f-1, `the page starts on the demo server` in `test/session.test.ts`, checks the stub that this package replaces; it is adapted to rows.
 
-- [ ] The twelve tests of the plan, from `up and down` to `the button of the error row`
-- [ ] **+** `lines and elements find each other`: `lineAt`, `elementOf`
+- [x] The twelve tests of the plan, from `up and down` to `the button of the error row`
+- [x] **+** `lines and elements find each other`: `lineAt`, `elementOf`; `right on a stub`; `keys of an element in the view are its own`; `a long text is shown in full`; `a broken record that was cut opens and closes`
 
 ## Task 7: a look at the page
 
-- [ ] `demo.html` in Chromium, with `delay` and `indexing`: `clickstream-2026.jsonl` scrolls, jumps and drags to its end; `orders.json` zooms into `orders` and back; Wrap, Colours, both themes
+- [x] `demo.html` in Chromium, with `delay` and `indexing`: `clickstream-2026.jsonl` scrolls, jumps and drags to its end; `orders.json` zooms into `orders` and back; Wrap, Colours, both themes
+- [x] The same page with a sample file made for the look: repeated names, HTML in names and values, broken lines, a record of 5 MB with stubs, 150,000 numbers in one list, 3,000 levels
+- [x] Each test was seen to fail with the code that it guards broken

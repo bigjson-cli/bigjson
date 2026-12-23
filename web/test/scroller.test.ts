@@ -3,7 +3,7 @@
 // has 20 lines, unless a test says otherwise.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
-import type { FileId, RequestMessage } from '../src/protocol/index.ts';
+import type { FileId } from '../src/protocol/index.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -200,6 +200,20 @@ describe('what stays in place', () => {
     expect(top(shown)).toBe(3);
   });
 
+  it('another depth keeps the top line', async () => {
+    const texts = Array.from({ length: 50 }, (_, i) => `{"a":{"x":1,"y":2},"b":${i}}`);
+    const shown = await show({ samples: [fileOf(texts)] });
+    shown.session.foldAll(true, 2);
+    shown.wheel(12 * LINE + 3);
+    await settle();
+    const line = shown.line(0);
+    expect(line.path).toEqual(['b']);
+    shown.session.foldAll(true, 1);
+    await settle();
+    expect(shown.line(0)).toEqual(line);
+    expect(shown.anchor()).toMatchObject({ line: 2, px: 3 });
+  });
+
   it('wrap keeps the top line', async () => {
     const heightOf = (row: HTMLElement) =>
       shownIsWrapped() ? 3 * LINE + (row.textContent?.length ?? 0) : LINE;
@@ -301,18 +315,18 @@ describe('what stays in place', () => {
     shown.place().folds.setOpen(idOf(shown, 200), [], true);
     shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
     await goTo(shown, { number: 205 });
-    shown.wheel(-4 * LINE); // up, until the reading is seen
+    shown.wheel(-5 * LINE); // up, until the reading is seen
     await settle();
-    expect(shown.texts().slice(0, 2)).toEqual(['reading…', '"record 201"']);
-    const line = shown.line(1);
+    expect(shown.texts().slice(0, 3)).toEqual(['[', 'reading…', '"record 201"']);
+    const line = shown.line(2);
     const y = shown.y(line);
     shown.backend.release();
-    await until(() => shown.texts()[0] !== 'reading…');
+    await until(() => shown.texts()[1] !== 'reading…');
     expect(shown.y(line)).toBe(y);
-    expect(shown.texts()[0]).toBe(']');
+    expect(shown.texts().slice(0, 2)).toEqual(['1999', ']']);
     shown.wheel(-LINE);
     await settle();
-    expect(shown.texts()[0]).toBe('1999');
+    expect(shown.texts()[0]).toBe('1998,');
 
     // Opened by hand, the text grows downwards.
     shown.place().folds.setAll(false);
@@ -328,17 +342,22 @@ describe('what stays in place', () => {
   it('a record that is gone', async () => {
     const shown = await showSmall();
     await goTo(shown, { number: 500 });
-    let isGone = true;
-    shown.backend.reply = (message: RequestMessage) => {
-      if (message.op !== 'view.window' || !('id' in message.from) || !isGone) return undefined;
-      isGone = false;
-      return failure('bad_id');
-    };
-    shown.wheel(150 * LINE); // the next window is asked for
-    await until(() => !isGone);
+    // The server does not know the last record any more. What it gives instead lies elsewhere.
+    const { root } = shown.backend.server.file(1);
+    const elsewhere = [900, 901].map((position) => {
+      const { id, at, bytes, valid, text } = root.record(position);
+      return { id, at, bytes, valid, text, number: position + 1 };
+    });
+    const answers = [failure('bad_id'), { records: elsewhere, end: null, checked: 0, rev: 0 }];
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? answers.shift() : undefined);
+    shown.place().windows?.next(root.record(100).id, 1); // a record that is not in the cache
+    await until(() => answers.length === 0);
     await settle();
-    expect(shown.rows().length).toBeGreaterThan(20);
-    expect(Math.abs((top(shown) ?? 0) - 650)).toBeLessThan(100);
+    expect(shown.place().windows?.record(root.record(499).id)).not.toBeNull();
+    expect(shown.numbers()[0]).toBe('500');
+    shown.wheel(3 * LINE);
+    await settle();
+    expect(shown.numbers()[0]).toBe('503');
   });
 });
 
@@ -414,6 +433,64 @@ describe('searches', () => {
     shown.backend.release();
     await drawn(shown);
     expect(shown.numbers()[0]).toBe('7,000');
+  });
+});
+
+describe('when the server is slow or fails', () => {
+  it('a note says that records are waited for', async () => {
+    const shown = await show({ samples: [events] });
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    const start = performance.now();
+    shown.wheel(195 * LINE);
+    await until(() => shown.notes().length > 0);
+    expect(performance.now() - start).toBeGreaterThan(149);
+    expect(shown.notes()).toEqual(['searching…']);
+    shown.backend.release();
+    await until(() => shown.notes().length === 0);
+    expect(shown.rows().length).toBeGreaterThan(20);
+  });
+
+  it('a jump that fails leaves the rows', async () => {
+    const shown = await show({ samples: [events] });
+    const texts = shown.texts();
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? failure('read_failed') : undefined);
+    await goTo(shown, { fraction: 0.5 });
+    await new Promise((resolve) => setTimeout(resolve, 200)); // longer than it takes to get dim
+    expect(shown.texts()).toEqual(texts);
+    expect(shown.view.waiting).toBe(false);
+    expect(shown.view.nothing).toBeNull();
+    shown.backend.release();
+    await goTo(shown, { number: 500_000 });
+    expect(shown.numbers()[0]).toBe('500,000');
+  });
+
+  it('a first window that fails', async () => {
+    const shown = await showView({ samples: [events] }, {}, (backend) => {
+      backend.reply = ({ op }) => (op === 'view.window' ? failure('read_failed') : undefined);
+    });
+    open.push(shown);
+    await until(() => shown.view.nothing === 'failed');
+    shown.backend.release();
+    await press(shown, 'Home');
+    expect(shown.view.nothing).toBeNull();
+    expect(top(shown)).toBe(1);
+  });
+
+  it('a lost connection keeps the rows', async () => {
+    const shown = await show({ samples: [events] });
+    await goTo(shown, { number: 300_000 });
+    shown.wheel(5);
+    await settle();
+    const anchor = { ...shown.anchor() };
+    const { windows } = shown.place();
+    shown.backend.lose();
+    expect(shown.numbers()[0]).toBe('300,000');
+    await until(() => shown.place().windows !== null && shown.place().windows !== windows, 'the new view');
+    expect(shown.numbers()[0]).toBe('300,000');
+    await settle();
+    expect(shown.anchor()).toEqual(anchor);
+    await press(shown, 'PageDown');
+    expect(shown.numbers()[0]).toBe('300,019');
   });
 });
 
@@ -500,6 +577,7 @@ describe('keys', () => {
     await press(shown, 'End');
     expect(shown.numbers().at(-1)).toBe('1,000');
     expect(shown.y(lastLine(shown))).toBe(19 * LINE);
+    expect(shown.thumb()).toEqual({ top: 20 * LINE - 28, height: 28, isHidden: false });
     await press(shown, 'Home');
     expect(top(shown)).toBe(1);
     expect(shown.y(shown.line(0))).toBe(0);
