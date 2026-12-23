@@ -4,7 +4,9 @@
 
 use std::fmt::Write as _;
 
-use super::lexer::{Arithmetic, Keyword, Lexeme, Lexical, Reason, follows_is, tokens};
+use super::lexer::{
+    Arithmetic, Keyword, Lexeme, Lexical, Reason, follows_is, tokens_without_patterns,
+};
 use super::tree::{Function, Kind};
 use super::{Completion, CompletionKind, MetaField, TextSpan};
 use crate::kind::ContainerKind;
@@ -18,7 +20,7 @@ pub(super) fn complete(
     container: ContainerKind,
     profile: Option<&Profile>,
 ) -> Vec<Completion> {
-    let tokens = tokens(text);
+    let tokens = tokens_without_patterns(text);
     let typed = typed_part(text, &tokens);
     let before = &tokens[..typed.first];
     let place = place(before);
@@ -1135,7 +1137,9 @@ mod tests {
         // each level, the paths of this text would need 100 GB.
         let levels = 50_000;
         let text = "any(items,".repeat(levels);
-        assert!(scope(&tokens(&text)).is_some_and(|scope| scope.len() == 2 * levels));
+        assert!(
+            scope(&tokens_without_patterns(&text)).is_some_and(|scope| scope.len() == 2 * levels)
+        );
         assert_eq!(labels(&format!("{text} pri")), Vec::<String>::new());
         let closed = format!("{text}{} lev", " a) and".repeat(levels));
         assert_eq!(labels(&closed), ["level"]);

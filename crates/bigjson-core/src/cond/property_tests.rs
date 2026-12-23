@@ -3,6 +3,7 @@
 use proptest::prelude::*;
 
 use super::eval;
+use super::pattern::COMPILED;
 use super::plain::{LINE, samples};
 use super::stand_in::StandIn;
 use super::{Content, Subject, analyze_with, parse, program};
@@ -28,6 +29,15 @@ proptest! {
         let expected = sample.expected.map_or(Truth::Unknown, Truth::from);
         prop_assert_eq!(found, expected);
     }
+}
+
+#[test]
+fn a_pattern_is_compiled_once() {
+    let text = "a matches /x/i and /(/ and /y/ and ";
+    let before = COMPILED.get();
+    let analysis = analyze_with::<StandIn>(text, text.len(), ContainerKind::List, None);
+    assert!(!analysis.completions.is_empty());
+    assert_eq!(COMPILED.get() - before, 3);
 }
 
 /// Pieces of conditions, joined without any order.

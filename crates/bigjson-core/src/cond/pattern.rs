@@ -20,6 +20,12 @@ impl fmt::Debug for Pattern {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many expressions this thread has compiled.
+    pub(super) static COMPILED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 const NOT_VALID: &str = "This regular expression is not valid";
 
 impl Pattern {
@@ -34,6 +40,8 @@ impl Pattern {
         if "imsx".chars().any(|flag| flags.matches(flag).count() > 1) {
             return Err(NOT_VALID.to_owned());
         }
+        #[cfg(test)]
+        COMPILED.with(|compiled| compiled.set(compiled.get() + 1));
         let regex = RegexBuilder::new(source)
             .case_insensitive(has('i'))
             .multi_line(has('m'))

@@ -173,10 +173,22 @@ fn is_word_character(character: char) -> bool {
 /// Splits a text into tokens. It never fails: what cannot be read becomes a
 /// [`Lexical::Error`], and the rest of the text is read after it.
 pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
+    read(text, Pattern::new)
+}
+
+/// The same for the completion, which does not look into regular expressions.
+/// To compile them costs much more than all the rest, so each of them is left as
+/// one that is refused.
+pub(super) fn tokens_without_patterns(text: &str) -> Vec<Lexeme> {
+    read(text, |_, _| Err(String::new()))
+}
+
+fn read(text: &str, pattern: fn(&str, &str) -> Result<Pattern, String>) -> Vec<Lexeme> {
     let mut lexer = Lexer {
         text,
         at: 0,
         tokens: Vec::new(),
+        pattern,
     };
     while let Some(character) = lexer.rest().chars().next() {
         if is_space(character) {
@@ -192,6 +204,8 @@ struct Lexer<'a> {
     text: &'a str,
     at: usize,
     tokens: Vec<Lexeme>,
+    /// Compiles the source and the flags of a regular expression.
+    pattern: fn(&str, &str) -> Result<Pattern, String>,
 }
 
 impl<'a> Lexer<'a> {
@@ -266,7 +280,7 @@ impl<'a> Lexer<'a> {
             .take_while(u8::is_ascii_alphabetic)
             .count();
         let length = body + flags;
-        match Pattern::new(&rest[1..body - 1], &rest[body..length]) {
+        match (self.pattern)(&rest[1..body - 1], &rest[body..length]) {
             Ok(pattern) => self.push(length, Lexical::Regex(pattern)),
             Err(message) => self.push_error(length, Reason::Pattern, message),
         }
