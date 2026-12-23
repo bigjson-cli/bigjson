@@ -129,3 +129,17 @@ it('a zoomed container that is indexed shows its count', async () => {
   progress(2_000, 9_999, false);
   expect(text('st-records')).toBe('9,999 records');
 });
+
+it('a reload forgets the count of a zoomed container', async () => {
+  const { backend, session } = await openPage({ samples: [orders], indexing: { steps: 2, every: 1_000_000 } });
+  const id = layOut(orders).root.record(2).id;
+  session.zoomTo([id]);
+  await until(() => Boolean(session.place?.windows), 'the view');
+  backend.push({ ev: 'index.progress', file: 1, container: [id], bytes: 1_000, records: 4_321, done: false });
+  expect(text('st-records')).toBe('4,321 records');
+  // The file is read anew, and nothing of the new index is known yet.
+  const old = session.place?.windows;
+  await session.reload(session.files[0] as never);
+  await until(() => Boolean(session.place?.windows) && session.place?.windows !== old, 'the new view');
+  expect([text('st-records'), text('st-index')]).toEqual(['', 'indexing']);
+});

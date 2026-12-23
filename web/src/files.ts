@@ -120,6 +120,9 @@ export class TabPlace implements Place {
     this.windows?.close();
     this.windows = null;
     this.opening = null;
+    // The index of a container inside the file goes with its views: after a
+    // reload it starts anew. That of the file itself is told to all tabs.
+    if (this.path.length > 0) this.found = 0;
   }
 }
 
