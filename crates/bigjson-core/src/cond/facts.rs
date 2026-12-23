@@ -1,6 +1,7 @@
 //! What a condition reads, and the texts to mark in the view.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 
 use super::tree::{Function, Literal, TextTest, Tree};
 use super::{Highlight, MetaField, Reads};
@@ -22,8 +23,10 @@ pub(super) fn facts(tree: &Tree) -> (Reads, Vec<Highlight>) {
 #[derive(Default)]
 struct Facts {
     reads: Reads,
-    /// The fields in `reads`, to find them quickly.
-    known: HashSet<FieldPath>,
+    /// The places of the fields in `reads`, by the hashes of their paths. A path
+    /// inside `any` can be long, so it is not held a second time.
+    known: HashMap<u64, Vec<usize>>,
+    hasher: RandomState,
     highlights: Vec<Highlight>,
     has_path: bool,
 }
@@ -116,8 +119,11 @@ impl Facts {
 
     fn field(&mut self, steps: Vec<FieldStep>) {
         let path = FieldPath(steps);
-        if self.known.insert(path.clone()) {
-            self.reads.fields.push(path);
+        let fields = &mut self.reads.fields;
+        let alike = self.known.entry(self.hasher.hash_one(&path)).or_default();
+        if alike.iter().all(|&at| fields[at] != path) {
+            alike.push(fields.len());
+            fields.push(path);
         }
     }
 
