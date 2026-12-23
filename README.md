@@ -15,7 +15,7 @@ In development. There is nothing to install yet.
 | `crates/bigjson-core` | Everything about files and records. No network, no async. |
 | `crates/bigjson` | Command line, HTTP and WebSocket server, file browsing, preferences, embedded UI |
 | `web/` | The UI, in TypeScript |
-| `npm/` | Launcher and platform packages (not there yet) |
+| `npm/` | Launcher, package names and the smoke test of the npm packages |
 | `xtask/` | Developer commands |
 | `design/mockup/` | The approved preview of the UI |
 | `docs/` | The design spec and the plans |
