@@ -109,6 +109,8 @@ export class Scroller {
   #layout = NO_ROWS;
   /** The anchor is the one from which `#layout` was made. */
   #isDrawn = false;
+  /** It is not, only because a row was held where `#layout` has it, and no frame was drawn since. */
+  #isHeld = false;
   /** Pixels that were asked for and are not walked yet. */
   #wheel = 0;
   #dir: Direction = 1;
@@ -210,6 +212,7 @@ export class Scroller {
     this.#anchor = null;
     this.#isPlaceWaiting = false;
     this.#isDrawn = false;
+    this.#isHeld = false;
     this.#wheel = 0;
     this.#toEnd = false;
     this.#dir = 1;
@@ -282,6 +285,7 @@ export class Scroller {
       if (lines[line]?.key !== top.key) anchor.px = 0;
       anchor.line = line;
       this.#isDrawn = false;
+      this.#isHeld = false;
     }
     this.#settleCurrent();
     this.schedule();
@@ -309,6 +313,7 @@ export class Scroller {
   #lookAgain(): void {
     this.#anchor = null;
     this.#isDrawn = false;
+    this.#isHeld = false;
     this.#wheel = 0;
     this.#seek({ fraction: this.#fraction }, 1, (id) => this.#place(id, 0, 0));
   }
@@ -320,7 +325,8 @@ export class Scroller {
   #keepPlace(): void {
     const source = this.#source;
     const { rows } = this.#layout;
-    if (!source || !this.#isDrawn) return;
+    // Before the frame, `#layout` is still what is on screen: a second change is held by it too.
+    if (!source || !(this.#isDrawn || this.#isHeld)) return;
     if (!rows.some((row) => source.has(row.id) && source.lines(row.id) !== row.lines)) return;
     // A value that begins above the view grows upwards when the user came from below:
     // then the rows after it are held. One that begins on screen grows downwards.
@@ -329,7 +335,9 @@ export class Scroller {
     const from = this.#dir === -1 && beginsAbove ? waiting + 1 : 0;
     const canHold = ({ id, line }: Row) => !isWaiting(line) && source.has(id);
     const held = rows.slice(from).find(canHold) ?? rows.find(canHold);
-    if (held) this.#place(held.id, findLine(source.lines(held.id), held.line), held.y);
+    if (!held) return;
+    this.#place(held.id, findLine(source.lines(held.id), held.line), held.y);
+    this.#isHeld = true;
   }
 
   /** The current line follows to the same line, or to the nearest one around it. */
@@ -434,6 +442,7 @@ export class Scroller {
   #place(id: RecordId, line: number, y: number): void {
     this.#anchor = { id, line, px: 0 };
     this.#isDrawn = false;
+    this.#isHeld = false;
     this.#walk(-y);
   }
 
@@ -634,6 +643,7 @@ export class Scroller {
     const { px } = this.#anchor as Anchor;
     this.#flow.style.transform = `translateY(${-Math.round(px * ratio) / ratio}px)`;
     this.#isDrawn = true;
+    this.#isHeld = false;
     this.#noteAfterAWhile('head', isAboveWaited);
     this.#noteAfterAWhile('tail', tail === 'pending');
     this.#updateBar();
