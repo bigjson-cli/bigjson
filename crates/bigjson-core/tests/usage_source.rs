@@ -11,7 +11,6 @@ use bigjson_core::source::{DiskState, ReadAt, SourceFile, compare, first_record_
 use bigjson_core::span::Span;
 
 #[test]
-#[ignore = "package 1a"]
 fn open_read_and_compare() {
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("small.jsonl");
@@ -67,7 +66,6 @@ fn open_read_and_compare() {
 }
 
 #[test]
-#[ignore = "package 1a"]
 fn refuse_what_cannot_be_read() {
     let folder = tempfile::tempdir().expect("a folder");
     let code = |path: &Path| SourceFile::open(path).err().map(|error| error.code());

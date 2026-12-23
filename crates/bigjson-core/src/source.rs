@@ -4,11 +4,16 @@
 //! Everything in this crate reads through [`ReadAt`]. A file on disk is a
 //! [`SourceFile`]; a `Vec<u8>` works in the same way, so tests need no file.
 
+use std::fs::{self, File, Metadata};
+use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
+use sha2::{Digest, Sha256};
+
 use crate::error::Error;
 use crate::kind::FileKind;
+use crate::limits::{ENCODING_PROBE_BYTES, IDENTITY_PART_BYTES};
 use crate::span::Span;
 
 /// Bytes that can be read at any offset, from several threads at once.
@@ -86,7 +91,8 @@ pub struct Identity {
 /// On Windows the handle is shared for reading, writing and deleting, so other
 /// programs can still change, replace or delete the file.
 pub struct SourceFile {
-    _private: (),
+    file: File,
+    identity: Identity,
 }
 
 impl SourceFile {
@@ -100,14 +106,31 @@ impl SourceFile {
     /// every system, also where opening a folder works), or [`Error::Read`] for
     /// anything else that the system reports.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let _ = path;
-        todo!("package 1a")
+        // Asked before opening: opening a pipe waits for its writer, and on
+        // Windows opening a folder fails like a file without permission.
+        let metadata = fs::metadata(path).map_err(|error| why_not_opened(path, error))?;
+        if metadata.is_dir() {
+            return Err(Error::IsFolder {
+                path: path.to_owned(),
+            });
+        }
+        if !metadata.is_file() {
+            return Err(Error::Read(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "it is not a regular file",
+            )));
+        }
+        // On Windows the standard library shares the handle for reading,
+        // writing and deleting. That is its documented default.
+        let file = File::open(path).map_err(|error| why_not_opened(path, error))?;
+        let identity = identity_of(&file, &file.metadata()?)?;
+        Ok(Self { file, identity })
     }
 
     /// The identity taken by [`open`](Self::open). It is not read again.
     #[must_use]
     pub fn identity(&self) -> &Identity {
-        todo!("package 1a")
+        &self.identity
     }
 
     /// Whether this handle still reads the bytes that it read when it was
@@ -120,19 +143,96 @@ impl SourceFile {
     ///
     /// [`Error::Read`]. A file that became shorter gives `false`, not an error.
     pub fn is_intact(&self) -> Result<bool, Error> {
-        todo!("package 1a")
+        let metadata = self.file.metadata()?;
+        if metadata.len() != self.identity.size || metadata.modified()? != self.identity.modified {
+            return Ok(false);
+        }
+        match identity_of(&self.file, &metadata) {
+            Ok(identity) => Ok(identity == self.identity),
+            Err(Error::Changed) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 }
 
 impl ReadAt for SourceFile {
     fn size(&self) -> u64 {
-        todo!("package 1a")
+        self.identity.size
     }
 
     fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
-        let _ = (offset, buffer);
-        todo!("package 1a")
+        let left = self.size().saturating_sub(offset);
+        let count = usize::try_from(left).map_or(buffer.len(), |left| left.min(buffer.len()));
+        read_exactly(&self.file, offset, &mut buffer[..count])?;
+        Ok(count)
     }
+}
+
+/// The error for a path that the system does not open.
+fn why_not_opened(path: &Path, error: io::Error) -> Error {
+    let path = path.to_owned();
+    match error.kind() {
+        // `NotADirectory`: a part of the path before the last one is a file.
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Error::NotFound { path },
+        io::ErrorKind::PermissionDenied => Error::NoPermission { path },
+        _ => Error::Read(error),
+    }
+}
+
+/// Fills `buffer` from `offset` on. [`Error::Changed`] when the file ends
+/// before.
+fn read_exactly(file: &File, offset: u64, buffer: &mut [u8]) -> Result<(), Error> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match read_once(file, offset + filled as u64, &mut buffer[filled..]) {
+            Ok(0) => return Err(Error::Changed),
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(Error::Read(error)),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_once(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, buffer, offset)
+}
+
+/// This moves the position of the handle. Nothing here uses that position, so
+/// several threads can read at once.
+#[cfg(windows)]
+fn read_once(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buffer, offset)
+}
+
+fn sha256(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+/// The hash of `count` bytes from `offset` on, at most
+/// [`IDENTITY_PART_BYTES`].
+fn hash_part(file: &File, offset: u64, count: u64) -> Result<[u8; 32], Error> {
+    let mut bytes = vec![0; Span::new(0, count).range().len()];
+    read_exactly(file, offset, &mut bytes)?;
+    Ok(sha256(&bytes))
+}
+
+fn identity_of(file: &File, metadata: &Metadata) -> Result<Identity, Error> {
+    let size = metadata.len();
+    let part = size.min(IDENTITY_PART_BYTES);
+    let head = hash_part(file, 0, part)?;
+    let tail = if part == size {
+        head
+    } else {
+        hash_part(file, size - part, part)?
+    };
+    Ok(Identity {
+        size,
+        modified: metadata.modified()?,
+        head,
+        tail,
+    })
 }
 
 /// What happened to a file on disk since its identity was taken.
@@ -177,8 +277,48 @@ pub enum DiskState {
 ///
 /// [`Error::NoPermission`] and [`Error::Read`].
 pub fn compare(path: &Path, known: &Identity, kind: FileKind) -> Result<DiskState, Error> {
-    let _ = (path, known, kind);
-    todo!("package 1a")
+    match fs::metadata(path) {
+        Ok(metadata) if !metadata.is_file() => return Ok(DiskState::Changed),
+        Ok(_) => {}
+        Err(error) => return gone_or_changed(why_not_opened(path, error)),
+    }
+    let state = SourceFile::open(path).and_then(|now| {
+        if now.identity == *known {
+            Ok(DiskState::Same)
+        } else if kind == FileKind::Jsonl && has_grown(&now, known)? {
+            Ok(DiskState::Grown(now))
+        } else {
+            Ok(DiskState::Changed)
+        }
+    });
+    state.or_else(gone_or_changed)
+}
+
+/// What an error while comparing says about the file. It can be deleted, cut or
+/// replaced by a folder at any moment.
+fn gone_or_changed(error: Error) -> Result<DiskState, Error> {
+    match error {
+        Error::NotFound { .. } => Ok(DiskState::Gone),
+        Error::IsFolder { .. } | Error::Changed => Ok(DiskState::Changed),
+        error => Err(error),
+    }
+}
+
+/// Rule 3 of [`compare`], with its exception.
+fn has_grown(now: &SourceFile, known: &Identity) -> Result<bool, Error> {
+    if now.size() <= known.size {
+        return Ok(false);
+    }
+    let part = known.size.min(IDENTITY_PART_BYTES);
+    if hash_part(&now.file, 0, part)? != known.head
+        || hash_part(&now.file, known.size - part, part)? != known.tail
+    {
+        return Ok(false);
+    }
+    let probe = now.read_span(Span::new(0, now.size().min(ENCODING_PROBE_BYTES)))?;
+    let old = Span::new(0, known.size.min(probe.len() as u64)).range();
+    let first = start_after_mark(&probe);
+    Ok(first.is_ok() && first.ok() == start_after_mark(&probe[old]).ok())
 }
 
 /// Refuses a file that is not UTF-8, and finds where its first record may start
@@ -202,6 +342,216 @@ pub fn compare(path: &Path, known: &Identity, kind: FileKind) -> Result<DiskStat
 /// | the bytes 0 and 2, or the bytes 1 and 3, are zero and the other two are not | `UTF-16` |
 /// | any other zero byte | `not text` |
 pub fn first_record_offset(bytes: &dyn ReadAt) -> Result<u64, Error> {
-    let _ = bytes;
-    todo!("package 1a")
+    let probe = bytes.read_span(Span::new(0, bytes.size().min(ENCODING_PROBE_BYTES)))?;
+    start_after_mark(&probe).map_err(|found| Error::Encoding { found })
+}
+
+/// [`first_record_offset`] for the first bytes of a file, at most
+/// [`ENCODING_PROBE_BYTES`]. The error is the name of the encoding.
+fn start_after_mark(probe: &[u8]) -> Result<u64, &'static str> {
+    const MARK: &[u8] = b"\xef\xbb\xbf";
+    match probe {
+        [0xff, 0xfe, 0, 0] | [0, 0, 0xfe, 0xff] => return Err("UTF-32"),
+        [0xff, 0xfe, ..] | [0xfe, 0xff, ..] => return Err("UTF-16"),
+        _ => {}
+    }
+    let zeros: Vec<bool> = probe.iter().map(|&byte| byte == 0).collect();
+    match zeros[..] {
+        [a, b, c, d] if [a, b, c, d].iter().filter(|&&zero| zero).count() == 3 => Err("UTF-32"),
+        [true, false, true, false] | [false, true, false, true] => Err("UTF-16"),
+        _ if zeros.contains(&true) => Err("not text"),
+        _ if probe.starts_with(MARK) => Ok(MARK.len() as u64),
+        _ => Ok(0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::error::ErrorCode;
+
+    /// A file with these bytes. The folder is deleted when it is dropped.
+    fn file(bytes: &[u8]) -> (TempDir, PathBuf) {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("file");
+        fs::write(&path, bytes).expect("the file is written");
+        (folder, path)
+    }
+
+    /// Opens a file with the bytes `old`, appends `more`, and compares.
+    fn after_appending(old: &[u8], more: &[u8], kind: FileKind) -> DiskState {
+        let (_folder, path) = file(old);
+        let source = SourceFile::open(&path).expect("it opens");
+        let mut appender = OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("it opens");
+        appender.write_all(more).expect("it writes");
+        drop(appender);
+        compare(&path, source.identity(), kind).expect("it compares")
+    }
+
+    #[test]
+    fn both_hashes_cover_a_short_file() {
+        let (_folder, path) = file(b"0123456789");
+        let source = SourceFile::open(&path).expect("it opens");
+        assert_eq!(source.identity().head, source.identity().tail);
+        assert_eq!(source.identity().head, sha256(b"0123456789"));
+    }
+
+    #[test]
+    fn the_tail_is_the_last_64_kib() {
+        let part = Span::new(0, IDENTITY_PART_BYTES).range().len();
+        let (a, b) = (vec![b'a'; part], vec![b'b'; part]);
+        let (_folder, path) = file(&[&a[..], &b[..]].concat());
+        let source = SourceFile::open(&path).expect("it opens");
+        assert_eq!(source.identity().head, sha256(&a));
+        assert_eq!(source.identity().tail, sha256(&b));
+    }
+
+    #[test]
+    fn a_read_past_the_end_is_short() {
+        let (_folder, path) = file(b"0123456789");
+        let source = SourceFile::open(&path).expect("it opens");
+        let mut buffer = [b'x'; 10];
+        assert_eq!(source.read_at(7, &mut buffer).expect("it reads"), 3);
+        assert_eq!(&buffer, b"789xxxxxxx");
+        assert_eq!(source.read_at(10, &mut buffer).expect("it reads"), 0);
+        assert_eq!(source.read_at(u64::MAX, &mut buffer).expect("it reads"), 0);
+    }
+
+    #[test]
+    fn bytes_that_are_gone_are_changed() {
+        let (_folder, path) = file(b"0123456789");
+        let source = SourceFile::open(&path).expect("it opens");
+        fs::write(&path, b"01234").expect("it writes");
+        let error = source
+            .read_at(3, &mut [0; 4])
+            .expect_err("two of the four bytes are gone");
+        assert_eq!(error.code(), ErrorCode::Changed);
+    }
+
+    #[test]
+    fn appended_bytes_are_grown() {
+        let state = after_appending(b"{}\n", b"{}\n", FileKind::Jsonl);
+        let DiskState::Grown(grown) = state else {
+            panic!("it has grown")
+        };
+        assert_eq!(grown.identity().size, 6);
+    }
+
+    #[test]
+    fn an_appended_document_has_changed() {
+        let state = after_appending(b"{}\n", b"{}\n", FileKind::Json);
+        assert!(matches!(state, DiskState::Changed));
+    }
+
+    #[test]
+    fn an_empty_file_with_new_content_has_grown() {
+        let state = after_appending(b"", b"1\n", FileKind::Jsonl);
+        assert!(matches!(state, DiskState::Grown(_)));
+    }
+
+    #[test]
+    fn a_new_start_that_is_refused_has_changed() {
+        let state = after_appending(b"1", b"\0\0\0", FileKind::Jsonl);
+        assert!(matches!(state, DiskState::Changed));
+    }
+
+    #[test]
+    fn a_new_byte_order_mark_has_changed() {
+        let state = after_appending(b"", b"\xef\xbb\xbf1\n", FileKind::Jsonl);
+        assert!(matches!(state, DiskState::Changed));
+    }
+
+    #[test]
+    fn only_the_time_changed() {
+        let (_folder, path) = file(b"{}\n");
+        let source = SourceFile::open(&path).expect("it opens");
+        let writer = OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("it opens");
+        let earlier = source.identity().modified - Duration::from_secs(60 * 60);
+        writer.set_modified(earlier).expect("the time is set");
+        drop(writer);
+        let state = compare(&path, source.identity(), FileKind::Jsonl).expect("it compares");
+        assert!(matches!(state, DiskState::Changed));
+    }
+
+    #[test]
+    fn a_shorter_file_has_changed() {
+        let (_folder, path) = file(b"{}\n{}\n");
+        let source = SourceFile::open(&path).expect("it opens");
+        let writer = OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("it opens");
+        writer.set_len(3).expect("it is cut");
+        drop(writer);
+        let state = compare(&path, source.identity(), FileKind::Jsonl).expect("it compares");
+        assert!(matches!(state, DiskState::Changed));
+        assert!(!source.is_intact().expect("it reads"));
+    }
+
+    #[test]
+    fn a_replaced_file_leaves_the_handle_intact() {
+        let (folder, path) = file(b"{\"a\":1}\n");
+        let source = SourceFile::open(&path).expect("it opens");
+        let other = folder.path().join("other");
+        fs::write(&other, b"{\"b\":2}\n").expect("it writes");
+        fs::rename(&other, &path).expect("it is renamed");
+        let state = compare(&path, source.identity(), FileKind::Jsonl).expect("it compares");
+        assert!(matches!(state, DiskState::Changed));
+        assert!(source.is_intact().expect("it reads"));
+        let bytes = source.read_span(Span::new(0, 8)).expect("it reads");
+        assert_eq!(bytes, b"{\"a\":1}\n");
+    }
+
+    #[test]
+    fn a_folder_at_the_path_has_changed() {
+        let (_folder, path) = file(b"{}\n");
+        let source = SourceFile::open(&path).expect("it opens");
+        let identity = source.identity().clone();
+        drop(source);
+        fs::remove_file(&path).expect("it is deleted");
+        fs::create_dir(&path).expect("a folder");
+        let state = compare(&path, &identity, FileKind::Jsonl).expect("it compares");
+        assert!(matches!(state, DiskState::Changed));
+    }
+
+    #[test]
+    fn each_bad_start_has_its_name() {
+        let rows: [(&[u8], &str); 14] = [
+            (b"\xff\xfe\0\0", "UTF-32"),
+            (b"\0\0\xfe\xff", "UTF-32"),
+            (b"\xff\xfe1\0", "UTF-16"),
+            (b"\xfe\xff\0a", "UTF-16"),
+            (b"\xff\xfe", "UTF-16"),
+            (b"1\0\0\0", "UTF-32"),
+            (b"\0\0\0a", "UTF-32"),
+            (b"\0a\0b", "UTF-16"),
+            (b"a\0b\0", "UTF-16"),
+            (b"ab\0c", "not text"),
+            (b"\0\0ab", "not text"),
+            (b"\0\0\0\0", "not text"),
+            (b"1\0", "not text"),
+            (b"\xef\xbb\xbf\0", "not text"),
+        ];
+        for (bytes, name) in rows {
+            match first_record_offset(&bytes.to_vec()) {
+                Err(Error::Encoding { found }) => assert_eq!(found, name, "{bytes:?}"),
+                other => panic!("{bytes:?} gives {other:?}"),
+            }
+        }
+        let marked = b"\xef\xbb\xbf\x31".to_vec();
+        assert_eq!(first_record_offset(&marked).expect("it is UTF-8"), 3);
+    }
 }
