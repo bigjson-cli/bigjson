@@ -1,0 +1,243 @@
+//! One trait for every list of records: the lines of a file, the items of an
+//! array, the members of an object.
+//!
+//! [`jsonl::Lines`](crate::jsonl::Lines) and the containers that
+//! [`doc::Containers`](crate::doc::Containers) opens implement it. The server
+//! and the filter pass use containers only through this trait.
+//!
+//! A container answers where records lie. What a record says is read by
+//! [`doc::draw`](crate::doc::draw) and [`doc::read_value`](crate::doc::read_value).
+//! All of this is about the file as it is on disk: pending changes are laid
+//! over it by `overlay`, in phase 3.
+//!
+//! All offsets here count from the start of the file.
+
+use std::sync::Arc;
+
+use crate::cancel::Cancel;
+use crate::error::Error;
+use crate::kind::ContainerKind;
+use crate::record::{RecordId, RecordNumber};
+use crate::scan::JsonError;
+use crate::source::ReadAt;
+use crate::span::Span;
+
+/// A list of records in a file.
+///
+/// Every method may be called from any thread at any time, also while
+/// [`index`](Self::index) runs on another one, and none waits for it to end.
+/// The answers can differ from call to call as long as it runs.
+pub trait Container: Send + Sync {
+    /// Whether the records are members with a key. It never changes.
+    fn kind(&self) -> ContainerKind;
+
+    /// The file that the container lies in. After
+    /// [`Lines::grow`](crate::jsonl::Lines::grow) it is the new source.
+    fn bytes(&self) -> Arc<dyn ReadAt>;
+
+    /// The bytes that the container covers.
+    fn extent(&self) -> Extent;
+
+    /// How far the index is.
+    fn progress(&self) -> Progress;
+
+    /// The syntax error that ends this container (design spec, section 6,
+    /// "Broken records"). `None` when there is none, or when the index has not
+    /// reached it. Always `None` for the lines of a file: a broken line is a
+    /// record.
+    ///
+    /// The container then ends with the last record before the error.
+    fn syntax_error(&self) -> Option<SyntaxError>;
+
+    /// Says that the user looks at the record that holds `offset`. A running
+    /// [`index`](Self::index) goes on with the chunk there and then with the
+    /// nearest ones. A container inside a document is indexed from its start,
+    /// so there this has no effect. An offset outside the container counts as
+    /// its nearest end.
+    fn focus(&self, offset: u64);
+
+    /// Builds the index and returns when it is complete. It continues where an
+    /// earlier call stopped, and returns at once when nothing is left to do.
+    ///
+    /// The caller gives it a thread of its own. Work that can be shared runs on
+    /// the rayon pool that the calling thread belongs to. When two threads call
+    /// this, both return when the index is complete.
+    ///
+    /// A syntax error in a document completes the index; it is not an error of
+    /// this call.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`] soon after `cancel` is set; what is indexed stays.
+    /// [`Error::Changed`] and [`Error::Read`] when the file cannot be read.
+    fn index(&self, cancel: &Cancel) -> Result<(), Error>;
+
+    /// Finds up to `query.count` neighbouring records.
+    ///
+    /// Lines are found anywhere in a file, indexed or not. Records inside a
+    /// document are found up to [`Progress::reach`]; what lies behind it is
+    /// answered with [`End::Pending`].
+    ///
+    /// The answer can hold fewer records than asked for: it stops after the
+    /// record with which the found ones cover more than
+    /// [`CHUNK_BYTES`](crate::limits::CHUNK_BYTES). `end` is then
+    /// [`End::More`], and the caller asks again from the last record. At least
+    /// one record is found if there is one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BadId`] when [`Place::Record`] names an offset at which no
+    /// record starts, or, in a document, one that the index has not reached.
+    /// [`Error::Cancelled`] soon after `cancel` is set: looking for the end of
+    /// a very long line takes time. [`Error::Changed`] and [`Error::Read`] when
+    /// the file cannot be read.
+    fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error>;
+}
+
+/// The bytes that a container covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extent {
+    /// For a file of lines: from the first record to the end of the file. For
+    /// a value inside a document: the whole value, brackets included. As long
+    /// as its end is not known, `span.end` is the end of the file.
+    pub span: Span,
+    /// Whether `span.end` is the real end.
+    pub end_known: bool,
+}
+
+impl Extent {
+    /// The offset at a fraction of the container: `start + fraction * length`,
+    /// rounded down. A fraction below 0, or one that is not a number, counts as
+    /// 0, and one above 1 as 1. Use the result with [`Place::Offset`].
+    #[must_use]
+    pub fn at(self, fraction: f64) -> u64 {
+        let fraction = if fraction.is_nan() {
+            0.0
+        } else {
+            fraction.clamp(0.0, 1.0)
+        };
+        // File sizes are below 2^53, so this is exact.
+        let distance = (self.span.len() as f64 * fraction) as u64;
+        self.span.start + distance.min(self.span.len())
+    }
+}
+
+/// How far an index is. A snapshot: the caller asks again when it wants to know
+/// more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// Bytes of the container that are indexed. They need not be neighbours.
+    pub bytes: u64,
+    /// Records found in these bytes. The number of all records when `done`.
+    pub records: u64,
+    /// Whether the index is complete.
+    pub done: bool,
+    /// Records that start below this offset can be asked for. For the lines of
+    /// a file it is always the end of the file.
+    pub reach: u64,
+}
+
+/// A syntax error in a document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyntaxError {
+    /// The fault. Its offset counts from the start of the file.
+    pub error: JsonError,
+    /// The [`SYNTAX_ERROR_CONTEXT_BYTES`](crate::limits::SYNTAX_ERROR_CONTEXT_BYTES)
+    /// bytes from that offset on, or fewer at the end of the file. Bytes that
+    /// are not UTF-8, and a character that is cut at the end, are `�`.
+    pub context: String,
+}
+
+/// Where a record lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Record {
+    /// Offset of its first byte: the first byte of a line or of an array item,
+    /// the opening quote of the key of a member.
+    pub start: u64,
+    /// Its number in the container. In one answer the estimates go up by one
+    /// from record to record.
+    pub number: RecordNumber,
+    /// The key with its quotes, in an object container.
+    pub key: Option<Span>,
+    /// First byte of its text: of the line, or of the value of an item or a
+    /// member.
+    pub text_start: u64,
+    /// The end of its text. For a line it is before the line end, `\n` or
+    /// `\r\n`. White space inside a line stays, also at its start and end.
+    /// `None` when the index of a document is still inside this value.
+    pub text_end: Option<u64>,
+}
+
+impl Record {
+    /// The id of the record.
+    #[must_use]
+    pub fn id(&self) -> RecordId {
+        RecordId::File(self.start)
+    }
+
+    /// The bytes of its text, when the end is known.
+    #[must_use]
+    pub fn text(&self) -> Option<Span> {
+        self.text_end.map(|end| Span::new(self.text_start, end))
+    }
+}
+
+/// A question for neighbouring records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Query {
+    /// The record to start from.
+    pub from: Place,
+    /// Which way to go from there.
+    pub direction: Direction,
+    /// Most records in the answer. With 0 the answer has none, and its `end` is
+    /// [`End::More`].
+    pub count: usize,
+    /// Whether the record that `from` leads to may be in the answer.
+    pub inclusive: bool,
+}
+
+/// Names a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The record that starts at this offset.
+    Record(u64),
+    /// The first record that starts at or after this offset; past the last
+    /// record start, the last record. In a document that is still being indexed
+    /// "last" means the last one found so far.
+    Offset(u64),
+    /// The record with this number, from 1. 0 counts as 1, and a number past
+    /// the last record as the last record. When the index does not know the
+    /// record yet, the answer has no records and ends with [`End::Pending`]: it
+    /// does not wait. The caller asks again when [`Progress`] has moved.
+    Number(u64),
+}
+
+/// A direction in a container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// Towards the end of the file.
+    Forward,
+    /// Towards the start of the file.
+    Backward,
+}
+
+/// The answer to a [`Query`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// The records in file order, in both directions.
+    pub records: Vec<Record>,
+    /// What lies behind the last record in the direction of the question: after
+    /// `records.last()` going forward, before `records.first()` going backward.
+    pub end: End,
+}
+
+/// What lies further on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// There may be more records.
+    More,
+    /// There is nothing further that way. An empty container answers this.
+    End,
+    /// The index has to go on before this can be answered.
+    Pending,
+}

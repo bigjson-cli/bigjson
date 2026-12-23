@@ -10,11 +10,15 @@
 //! | [`span`], [`truth`], [`kind`], [`cancel`], [`record`], [`path`], [`error`] | The words that the other modules share |
 //! | [`source`] | Reads bytes at an offset; takes and compares identities |
 //! | [`scan`] | Scans JSON in memory |
+//! | [`container`] | The trait for a list of records |
+//! | [`jsonl`] | The lines of a JSONL file as records |
 
 #![warn(missing_docs)]
 
 pub mod cancel;
+pub mod container;
 pub mod error;
+pub mod jsonl;
 pub mod kind;
 pub mod limits;
 pub mod path;
