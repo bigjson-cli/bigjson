@@ -81,8 +81,12 @@ interface Opening {
 
 const nothing = () => {};
 const noEdge = (): Edge => ({ ended: false, blocked: false, fetch: null });
-/** An inserted record never has a number. */
-const lacksNumber = ({ number, state }: ViewRecord) => number === null && state !== 'inserted';
+/**
+ * The index had not reached the record yet, or not its end: the number or the size
+ * is missing. An inserted record never has a number.
+ */
+const isIncomplete = ({ number, bytes, state }: ViewRecord) =>
+  (number === null || bytes === null) && state !== 'inserted';
 
 export class Windows {
   /** With `records` and `end` filled in as soon as they are known. */
@@ -467,7 +471,7 @@ export class Windows {
     this.#setRecords([...above, ...records, ...below]);
     const isAtEdge = (dir === 1 ? below : above).length === 0;
     if (isEnd && isAtEdge) this.#edges[dir].ended = true;
-    this.#checkNumbers(records);
+    this.#checkComplete(records);
     return isAtEdge;
   }
 
@@ -508,7 +512,7 @@ export class Windows {
       .filter(({ id }) => !this.#positions.has(id))
       .map((record) => this.#withCheck(record));
     this.#setRecords(dir === 1 ? [...this.#records, ...records] : [...records, ...this.#records]);
-    this.#checkNumbers(records);
+    this.#checkComplete(records);
     this.#trim();
     this.#changed();
   }
@@ -561,35 +565,35 @@ export class Windows {
     if (view.records === records && view.end === end) return;
     view.records = records;
     view.end = end;
-    this.#correctNumbers();
+    this.#completeRecords();
     this.#readEndAgain();
     this.#changed();
   }
 
-  /** Asks again for the records on screen that have an estimate, and drops the others that do. */
-  #correctNumbers(): void {
-    if (!this.#records.some(lacksNumber)) return;
+  /** Asks again for the records on screen that lack a number or a size, and drops the others that do. */
+  #completeRecords(): void {
+    if (!this.#records.some(isIncomplete)) return;
     let [first, last] = this.#kept();
     if (!this.#screen) last = Math.min(this.#records.length, first + this.#limits.windowRecords) - 1;
-    const hasNumber = (position: number) => {
+    const isComplete = (position: number) => {
       const record = this.#records[position];
-      return record !== undefined && !lacksNumber(record);
+      return record !== undefined && !isIncomplete(record);
     };
-    while (hasNumber(first - 1)) first -= 1;
-    while (hasNumber(last + 1)) last += 1;
+    while (isComplete(first - 1)) first -= 1;
+    while (isComplete(last + 1)) last += 1;
     this.#cutTo(first, last + 1);
-    this.#askNumbers();
+    this.#askAgain();
   }
 
   /** The server may have made a window before it was done with the index. */
-  #checkNumbers(added: ViewRecord[]): void {
-    if (this.view.records !== null && added.some(lacksNumber)) this.#askNumbers();
+  #checkComplete(added: ViewRecord[]): void {
+    if (this.view.records !== null && added.some(isIncomplete)) this.#askAgain();
   }
 
-  /** @param before  the first record without a number when it was asked last */
-  #askNumbers(before: RecordId | null = null): void {
-    const first = this.#records.find(lacksNumber);
-    const last = this.#records.findLastIndex(lacksNumber);
+  /** @param before  the first incomplete record when it was asked last */
+  #askAgain(before: RecordId | null = null): void {
+    const first = this.#records.find(isIncomplete);
+    const last = this.#records.findLastIndex(isIncomplete);
     if (!first || first.id === before) return;
     const count = Math.min(this.#limits.windowRecords, last - (this.#positions.get(first.id) ?? 0) + 1);
     this.#ask({ id: first.id }, 1, count, true, {
@@ -599,7 +603,7 @@ export class Windows {
           if (position !== undefined) this.#records[position] = this.#withCheck(record);
         }
         this.#changed();
-        if (end !== 'pending') this.#askNumbers(first.id);
+        if (end !== 'pending') this.#askAgain(first.id);
       },
       failed: (error) => this.#rereadFailed(error),
     });

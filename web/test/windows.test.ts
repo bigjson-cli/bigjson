@@ -222,6 +222,17 @@ it('numbers are corrected after the index', async () => {
   expect(windows.view).toMatchObject({ records: 1_000_000, end: backend.server.file(1).info.size });
 });
 
+it('a member has its size after the index', async () => {
+  const { windows, backend, find } = await open({ indexing: { steps: 2, every: 150 } }, 2);
+  const { root } = backend.server.file(2);
+  const orders = root.record(2);
+  await find({ fraction: 0 });
+  expect(windows.record(orders.id)).toMatchObject({ number: 3, bytes: null });
+  await until(() => windows.record(orders.id)?.bytes !== null, 'the size');
+  expect(windows.record(orders.id)?.bytes).toBe(orders.bytes);
+  expect(windows.view.records).toBe(3);
+});
+
 it('a file that grew while it was indexed goes on', async () => {
   const { backend, windows, find, next } = await open(SLOW);
   const last = await find({ fraction: 1 });
