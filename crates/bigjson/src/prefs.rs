@@ -1,1 +1,235 @@
-//! Preferences, filter history and recent files, stored in the user's configuration folder. Written in phase 1, package 1e.
+//! Preferences, filter history and recent files, stored in the user's
+//! configuration folder in one JSON file.
+//!
+//! All functions here block.
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use bigjson_core::limits::{FILTER_HISTORY_MAX, RECENT_FILES_MAX};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+
+use crate::failure::Failure;
+use crate::folders::{create_private_file, create_private_folder, random_name};
+use crate::protocol::{ErrorCode, Prefs, PrefsSet};
+
+const FILE_NAME: &str = "bigjson.json";
+
+/// The key of the recent files. The other keys are those of [`PrefsSet`].
+const RECENT: &str = "recent";
+
+/// The content of the file, also the keys that this version does not know.
+type Content = Map<String, Value>;
+
+/// The preferences of the user, as they are in the file.
+#[derive(Debug)]
+pub struct Store {
+    folder: PathBuf,
+    state: Mutex<State>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// The file when it was read last, with the changes of this run.
+    content: Content,
+    /// Changes that could not be stored. The next change stores them, too.
+    unsaved: Content,
+}
+
+/// What reading the file gave.
+enum Stored {
+    Missing,
+    /// It is there, but it is no JSON object.
+    Damaged(String),
+    Content(Content),
+}
+
+impl Store {
+    /// Reads `<folder>/bigjson.json`. A file that is not there gives the
+    /// defaults. One that cannot be read gives the defaults and a [`Failure`]
+    /// with the code `internal`, which the server reports once.
+    #[must_use]
+    pub fn open(folder: &Path) -> (Self, Option<Failure>) {
+        let (content, problem) = match read(&folder.join(FILE_NAME)) {
+            Ok(Stored::Content(content)) => (content, None),
+            Ok(Stored::Missing) => (Content::new(), None),
+            Ok(Stored::Damaged(reason)) => (Content::new(), Some(reason)),
+            Err(error) => (Content::new(), Some(error.to_string())),
+        };
+        let store = Self {
+            folder: folder.to_path_buf(),
+            state: Mutex::new(State {
+                content,
+                unsaved: Content::new(),
+            }),
+        };
+        let failure = problem.map(|reason| {
+            Failure::new(
+                ErrorCode::Internal,
+                format!("Your settings cannot be read, so the defaults are used: {reason}"),
+            )
+        });
+        (store, failure)
+    }
+
+    /// For `prefs.get`, and the theme of the page.
+    pub fn prefs(&self) -> Prefs {
+        let content = &self.state().content;
+        Prefs {
+            theme: value(content, "theme").unwrap_or(None),
+            wrap: value(content, "wrap").unwrap_or(false),
+            colours: value(content, "colours").unwrap_or(true),
+            depth: value(content, "depth").unwrap_or(Some(2)),
+            strip_folded: value(content, "stripFolded").unwrap_or(false),
+            history: list(content, "history"),
+        }
+    }
+
+    /// For `prefs.set`. Reads the file again, changes one key, writes a new
+    /// file and renames it over the old one.
+    ///
+    /// # Errors
+    ///
+    /// `internal`: the setting could not be stored. The store then still has
+    /// the new value for this run.
+    pub fn set(&self, mut change: PrefsSet) -> Result<(), Failure> {
+        if let PrefsSet::History(history) = &mut change {
+            let mut not_starred = 0;
+            history.retain(|filter| {
+                not_starred += usize::from(!filter.starred);
+                filter.starred || not_starred <= FILTER_HISTORY_MAX
+            });
+        }
+        // The protocol writes a change as its key and its value.
+        let Ok(Value::Object(mut change)) = serde_json::to_value(&change) else {
+            return Err(not_stored("it cannot be written as JSON"));
+        };
+        let (Some(Value::String(key)), Some(new)) = (change.remove("key"), change.remove("value"))
+        else {
+            return Err(not_stored("it has no key and value"));
+        };
+        self.change(&key, |_| new)
+    }
+
+    /// Newest first, at most [`RECENT_FILES_MAX`].
+    pub fn recent(&self) -> Vec<PathBuf> {
+        recent(&self.state().content)
+            .into_iter()
+            .take(RECENT_FILES_MAX)
+            .map(PathBuf::from)
+            .collect()
+    }
+
+    /// Puts a file first. A path that is there already moves. A path that is
+    /// not UTF-8 is not remembered: no message could name it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::set`].
+    pub fn add_recent(&self, file: &Path) -> Result<(), Failure> {
+        let Some(file) = file.to_str() else {
+            return Ok(());
+        };
+        self.change(RECENT, |content| {
+            let others = recent(content).into_iter().filter(|other| other != file);
+            std::iter::once(file.to_owned())
+                .chain(others)
+                .take(RECENT_FILES_MAX)
+                .collect()
+        })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes one key, in memory in any case, and in the file if possible.
+    fn change(&self, key: &str, new: impl FnOnce(&Content) -> Value) -> Result<(), Failure> {
+        let mut state = self.state();
+        let stored = read(&self.folder.join(FILE_NAME));
+        // Another program may have changed the file. If it is gone or damaged,
+        // what is known is written again.
+        if let Ok(Stored::Content(content)) = &stored {
+            state.content.clone_from(content);
+            let unsaved = state.unsaved.clone();
+            state.content.extend(unsaved);
+        }
+        let new = new(&state.content);
+        state.content.insert(key.to_owned(), new.clone());
+        state.unsaved.insert(key.to_owned(), new);
+
+        // A file that is there and cannot be read may be fine: it stays.
+        stored
+            .and_then(|_| self.write(&state.content))
+            .map_err(|error| not_stored(&error.to_string()))?;
+        state.unsaved.clear();
+        Ok(())
+    }
+
+    fn write(&self, content: &Content) -> io::Result<()> {
+        let text = serde_json::to_vec_pretty(content)?;
+        create_private_folder(&self.folder)?;
+        let new = self
+            .folder
+            .join(format!("{FILE_NAME}.{}.tmp", random_name()?));
+        let written = create_private_file(&new)
+            .and_then(|mut file| {
+                file.write_all(&text)?;
+                file.sync_all()
+            })
+            .and_then(|()| fs::rename(&new, self.folder.join(FILE_NAME)));
+        if written.is_err() {
+            let _ = fs::remove_file(&new);
+        }
+        written
+    }
+}
+
+fn not_stored(reason: &str) -> Failure {
+    Failure::new(
+        ErrorCode::Internal,
+        format!("The setting could not be stored: {reason}"),
+    )
+}
+
+fn read(file: &Path) -> io::Result<Stored> {
+    let bytes = match fs::read(file) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(Stored::Missing);
+        }
+        bytes => bytes?,
+    };
+    Ok(match serde_json::from_slice(&bytes) {
+        Ok(content) => Stored::Content(content),
+        Err(error) => Stored::Damaged(error.to_string()),
+    })
+}
+
+/// The value of a key. `None` when it is missing, or when it is of a type that
+/// this version does not understand.
+fn value<T: DeserializeOwned>(content: &Content, key: &str) -> Option<T> {
+    T::deserialize(content.get(key)?).ok()
+}
+
+fn recent(content: &Content) -> Vec<String> {
+    list(content, RECENT)
+}
+
+/// The entries of a list. One that this version does not understand is left
+/// out, and the others stay.
+fn list<T: DeserializeOwned>(content: &Content, key: &str) -> Vec<T> {
+    let entries = content.get(key).and_then(Value::as_array);
+    entries
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| T::deserialize(entry).ok())
+        .collect()
+}

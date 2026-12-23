@@ -1,0 +1,202 @@
+//! The check of paths against `--root`.
+
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+use super::paths::{not_a_folder, path_failure, shown_path};
+use crate::failure::Failure;
+use crate::folders::Folders;
+use crate::protocol::ErrorCode;
+
+/// How many broken links are followed to find out where a missing file would
+/// lie. Linux gives up after 40, too.
+const LINKS_MAX: usize = 40;
+
+/// The longest path that is looked at, in bytes. No system opens a longer one:
+/// Linux and macOS stop at 4,096 or before, Windows at 32,767. A message can
+/// hold a path of millions of parts, and each part costs a look at the disk.
+const PATH_MAX_BYTES: usize = if cfg!(windows) { 32_767 } else { 4_096 };
+
+/// Which paths may be used: `--root` (spec, section 12, "File access").
+#[derive(Clone, Debug)]
+pub struct Access {
+    /// Canonical. Empty: every path is allowed.
+    roots: Vec<PathBuf>,
+    /// Canonical. Always allowed.
+    copies: PathBuf,
+    /// Where relative paths start.
+    start: PathBuf,
+}
+
+impl Access {
+    /// Without roots every path is allowed. `folders.copies` is always allowed.
+    /// A relative root is taken from `folders.start`.
+    ///
+    /// # Errors
+    ///
+    /// `not_found` when a root does not exist or is a file, `no_permission`
+    /// when it cannot be read.
+    pub fn new(roots: &[PathBuf], folders: &Folders) -> Result<Self, Failure> {
+        let roots = roots
+            .iter()
+            .map(|root| {
+                let real = fs::canonicalize(folders.start.join(root))
+                    .map_err(|error| path_failure(root, error))?;
+                if !real.is_dir() {
+                    return Err(not_a_folder(root));
+                }
+                fs::read_dir(&real).map_err(|error| path_failure(root, error))?;
+                Ok(real)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            roots,
+            copies: folders.copies.clone(),
+            start: folders.start.clone(),
+        })
+    }
+
+    /// The roots, canonical, for `hello`. Empty when every path is allowed.
+    #[must_use]
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
+    /// The canonical path of an existing file or folder: links are resolved
+    /// first, then the result is checked. A relative path is taken from
+    /// `folders.start`. Open exactly the path that this returns: the one that
+    /// was given can lead elsewhere a moment later.
+    ///
+    /// # Errors
+    ///
+    /// `outside_root`, also for a path outside that does not exist, and for one
+    /// that leaves the roots on its way and comes back;
+    /// `not_found`, also for a path that is too long for any system;
+    /// `no_permission`; `read_failed` when the system reports
+    /// another error.
+    pub fn resolve(&self, path: &Path) -> Result<PathBuf, Failure> {
+        // Said without a look at the disk, so it tells nothing about it. The
+        // path is not repeated in the message: it can fill megabytes.
+        if path.as_os_str().len() > PATH_MAX_BYTES {
+            return Err(Failure::new(ErrorCode::NotFound, "The path is too long"));
+        }
+        let real = if self.roots.is_empty() {
+            fs::canonicalize(self.start.join(path)).map_err(Refusal::System)
+        } else {
+            self.walk(path)
+        };
+        real.map_err(|refusal| match refusal {
+            Refusal::System(error) => path_failure(path, error),
+            Refusal::Outside => Failure::new(
+                ErrorCode::OutsideRoot,
+                format!(
+                    "{} is outside the folders given with --root",
+                    shown_path(path)
+                ),
+            ),
+        })
+    }
+
+    /// Goes along a path step by step, for when there are roots. The system
+    /// alone would only tell where the path ends: `out/x/../../in/a.json` ends
+    /// in the root `in`, but only if there is a folder `out/x`, and that is not
+    /// to be told. So a step out of a root ends the way, and outside there is
+    /// no step up. A link from outside into a root is fine.
+    fn walk(&self, path: &Path) -> Result<PathBuf, Refusal> {
+        let full;
+        let from_start = path.is_relative() && !path.has_root();
+        // `place` is canonical after each step.
+        let (mut place, steps) = if from_start {
+            (self.start.clone(), path.components())
+        } else {
+            full = self.start.join(path);
+            (PathBuf::new(), full.components())
+        };
+        // Steps up from the start folder tell nothing: the folders around it
+        // are there.
+        let mut around_start = from_start;
+        for step in steps {
+            match step {
+                Component::CurDir => {}
+                Component::Prefix(_) | Component::RootDir => place.push(step),
+                Component::ParentDir if around_start => {
+                    place.pop();
+                }
+                Component::ParentDir => {
+                    if !place.is_dir() && self.allows(&place) {
+                        return Err(Refusal::System(io::ErrorKind::NotADirectory.into()));
+                    }
+                    place.pop();
+                    if !self.allows(&place) {
+                        return Err(Refusal::Outside);
+                    }
+                }
+                Component::Normal(name) => {
+                    around_start = false;
+                    let next = place.join(name);
+                    let real = fs::canonicalize(&next).map_err(|error| {
+                        // The error would tell what exists outside, so it is
+                        // given only for a place inside.
+                        if self.would_allow(&next) {
+                            Refusal::System(error)
+                        } else {
+                            Refusal::Outside
+                        }
+                    })?;
+                    if self.allows(&place) && !self.allows(&real) {
+                        return Err(Refusal::Outside);
+                    }
+                    place = real;
+                }
+            }
+        }
+        // For a path that is only a root of the system, such as `C:\`.
+        let place = fs::canonicalize(&place).map_err(|_| Refusal::Outside)?;
+        if self.allows(&place) {
+            Ok(place)
+        } else {
+            Err(Refusal::Outside)
+        }
+    }
+
+    /// Whether a canonical path may be used. The comparison goes part by part:
+    /// `in2` is not in `in`.
+    pub(super) fn allows(&self, real: &Path) -> bool {
+        self.roots.is_empty()
+            || real.starts_with(&self.copies)
+            || self.roots.iter().any(|root| real.starts_with(root))
+    }
+
+    /// Whether something in this canonical folder may be used, at any depth.
+    pub(super) fn reaches_into(&self, real: &Path) -> bool {
+        self.allows(real) || self.roots.iter().any(|root| root.starts_with(real))
+    }
+
+    /// Whether a path that cannot be resolved lies in an allowed folder.
+    fn would_allow(&self, full: &Path) -> bool {
+        nearest_folder(full, LINKS_MAX).is_some_and(|real| self.allows(&real))
+    }
+}
+
+/// Why a path cannot be used.
+enum Refusal {
+    Outside,
+    System(io::Error),
+}
+
+/// The canonical path of the last part of `path` that can be resolved. A link
+/// that leads to nothing counts as the place that it names. `None` when links
+/// lead in a circle.
+fn nearest_folder(path: &Path, links: usize) -> Option<PathBuf> {
+    for part in path.ancestors() {
+        if let Ok(real) = fs::canonicalize(part) {
+            return Some(real);
+        }
+        if let Ok(target) = fs::read_link(part) {
+            let named = part.parent()?.join(target);
+            return nearest_folder(&named, links.checked_sub(1)?);
+        }
+    }
+    None
+}
