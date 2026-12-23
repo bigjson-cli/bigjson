@@ -7,7 +7,7 @@ use super::outside::{Core, Outside};
 use super::pattern::COMPILED;
 use super::plain::{LINE, Sample, fixed_samples, samples};
 use super::stand_in::StandIn;
-use super::{Content, Subject, analyze_with, facts, parse, program};
+use super::{Content, Subject, analyze, analyze_with, compile, facts, parse, program};
 use crate::kind::ContainerKind;
 use crate::path::{FieldPath, FieldStep};
 use crate::profile::{Field, Profile, Scalar, SeenType, SeenValue};
@@ -194,6 +194,19 @@ fn many_fields_are_compiled_quickly() {
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
+/// The same with the real `Picker`. It looks through all names of an object one
+/// after the other: for each path when it is made, and for each member of a
+/// record.
+#[test]
+#[ignore = "scan: Picker::new needs quadratic time for many names in one object"]
+fn many_fields_are_shared_out_quickly() {
+    let fields: Vec<_> = (0..50_000).map(|at| format!("f{at}")).collect();
+    let start = std::time::Instant::now();
+    let condition = compile(&fields.join(" or ")).expect("it compiles");
+    assert_eq!(condition.reads().fields.len(), fields.len());
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
+
 /// Pieces of conditions, joined without any order.
 fn pieces() -> impl Strategy<Value = String> {
     let piece = prop::sample::select(
@@ -310,11 +323,12 @@ proptest! {
         text in prop_oneof![4 => pieces(), 1 => any::<String>()],
         cursor in prop_oneof![0_usize..40, 0_usize..6_000],
         in_object: bool,
+        record in odd_records(),
     ) {
         let container = if in_object { ContainerKind::Object } else { ContainerKind::List };
         let profile = profile();
         let length = text.encode_utf16().count();
-        let analysis = analyze_with::<StandIn>(&text, cursor, container, Some(&profile));
+        let analysis = analyze(&text, cursor, container, Some(&profile));
 
         let mut end = 0;
         for token in &analysis.tokens {
@@ -323,7 +337,12 @@ proptest! {
         }
         prop_assert!(end <= length);
 
-        let compiled = parse::<StandIn>(&text);
+        let compiled = compile(&text);
+        if let Ok(condition) = &compiled {
+            for content in [Content::Text(&record), Content::TooLarge { bytes: 1 }] {
+                let _ = condition.test(&Subject { content, number: None, key: Some("a") });
+            }
+        }
         if analysis.tokens.is_empty() {
             prop_assert_eq!(&analysis.error, &None);
         } else {
