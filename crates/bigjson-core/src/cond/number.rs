@@ -123,6 +123,31 @@ impl Number {
         self.order(other) == Some(Ordering::Equal)
     }
 
+    /// The same for any two numbers that are equal, and for all integers that
+    /// round to the same double.
+    pub(super) fn rounded_key(self) -> i128 {
+        // Adding zero turns -0 into 0.
+        i128::from((self.as_double() + 0.0).to_bits())
+    }
+
+    /// The same for two numbers that are equal and have such a key. It tells
+    /// large integers apart that round to the same double. `None` for a double
+    /// that can equal several of these.
+    #[expect(clippy::cast_precision_loss, reason = "the limits are doubles")]
+    pub(super) fn exact_key(self) -> Option<i128> {
+        // From here on, not every integer is a double.
+        let is_large = self.as_double().abs() >= (1_u64 << 53) as f64;
+        match self.size {
+            Size::Exact(value) if is_large => Some(value),
+            Size::Double(value)
+                if is_large && (SMALLEST as f64..=LARGEST as f64).contains(&value) =>
+            {
+                None
+            }
+            _ => Some(self.rounded_key()),
+        }
+    }
+
     /// Which of two numbers is larger: exactly for two 64-bit integers, as
     /// doubles for any other pair.
     pub(super) fn order(self, other: Self) -> Option<Ordering> {

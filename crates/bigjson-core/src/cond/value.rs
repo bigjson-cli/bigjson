@@ -388,21 +388,47 @@ pub(super) fn is_unique<O: Outside>(array: &Val<'_>) -> bool {
     // Equal values have the same hash, so only items with the same hash are
     // compared.
     let mut seen: HashMap<u64, Vec<&[u8]>> = HashMap::new();
+    let mut rounded = Vec::new();
+    let mut all = Vec::new();
     for item in items {
         let Val::Json(_, json) = item else {
             continue;
         };
-        let alike = seen.entry(hash::<O>(json)).or_default();
+        let mut is_exact = true;
+        let hash = hash::<O>(json, &mut |number| {
+            number.exact_key().unwrap_or_else(|| {
+                is_exact = false;
+                number.rounded_key()
+            })
+        });
+        let alike = seen.entry(hash).or_default();
         if alike.iter().any(|other| equal_json::<O>(json, other)) {
             return false;
         }
         alike.push(json);
+        if !is_exact {
+            rounded.push(all.len());
+        }
+        all.push(json);
     }
-    true
+    // An item with a double that can equal several large integers can be equal to
+    // an item with another hash. Such items are compared by the rounded values.
+    let hash = |at: usize| hash::<O>(all[at], &mut Number::rounded_key);
+    let mut doubles: HashMap<u64, Vec<usize>> = HashMap::new();
+    for &at in &rounded {
+        doubles.entry(hash(at)).or_default().push(at);
+    }
+    doubles.is_empty()
+        || (0..all.len()).all(|at| {
+            let alike = doubles.get(&hash(at)).map_or(&[][..], Vec::as_slice);
+            let mut others = alike.iter().filter(|&&other| other != at);
+            !others.any(|&other| equal_json::<O>(all[at], all[other]))
+        })
 }
 
-/// A number that is the same for equal values.
-fn hash<O: Outside>(json: &[u8]) -> u64 {
+/// A number that is the same for equal values, when `key` is the same for equal
+/// numbers.
+fn hash<O: Outside>(json: &[u8], key: &mut impl FnMut(Number) -> i128) -> u64 {
     /// An array or object that is not closed yet.
     enum Open<'a> {
         Array(DefaultHasher),
@@ -424,7 +450,7 @@ fn hash<O: Outside>(json: &[u8]) -> u64 {
                 open.push(Open::Object(Vec::new()));
                 continue;
             }
-            Piece::Scalar(json) => hash_scalar::<O>(json),
+            Piece::Scalar(json) => hash_scalar::<O>(json, key),
             Piece::Close => match open.pop() {
                 Some(Open::Array(mut hasher)) => {
                     b'['.hash(&mut hasher);
@@ -448,13 +474,11 @@ fn hash<O: Outside>(json: &[u8]) -> u64 {
     0
 }
 
-fn hash_scalar<O: Outside>(json: &[u8]) -> u64 {
+fn hash_scalar<O: Outside>(json: &[u8], key: &mut impl FnMut(Number) -> i128) -> u64 {
     let mut hasher = DefaultHasher::new();
     match json[0] {
         b'"' => O::decode(json).hash(&mut hasher),
-        // Two numbers that are equal have the same double. Adding zero turns -0
-        // into 0.
-        b'-' | b'0'..=b'9' => (number(json).as_double() + 0.0).to_bits().hash(&mut hasher),
+        b'-' | b'0'..=b'9' => key(number(json)).hash(&mut hasher),
         _ => json.hash(&mut hasher),
     }
     hasher.finish()

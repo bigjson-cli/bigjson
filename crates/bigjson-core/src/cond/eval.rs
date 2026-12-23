@@ -672,6 +672,44 @@ mod tests {
     }
 
     #[test]
+    fn unique_tells_large_integers_apart() {
+        check(
+            r#"{"a":[9007199254740992,9007199254740993],"b":[9007199254740993,1,9007199254740992.5],"c":[[18446744073709551616],[18446744073709551615]],"d":[{"x":-9223372036854775808},{"x":-9223372036854775807}],"e":[-0.0,1e400,0],"f":[1e400,-1e400,1e300,2.5],"g":[1,2,1.00000000000000000001],"h":[[1,9007199254740992.5],[2,9007199254740993]],"i":[9007199254740992.5,9007199254740992.25]}"#,
+            &[
+                ("a is unique", true),
+                ("b is unique", false),
+                ("c is unique", false),
+                ("d is unique", true),
+                ("e is unique", false),
+                ("f is unique", true),
+                ("g is unique", false),
+                ("h is unique", true),
+                ("i is unique", false),
+            ],
+        );
+    }
+
+    /// These all have the same doubles, so an engine that tells them apart only
+    /// by comparing each with each needs minutes.
+    #[test]
+    fn many_integers_with_one_double_are_unique_quickly() {
+        let start = std::time::Instant::now();
+        let pair = |at: u64| {
+            let large = u64::MAX - 1_023;
+            format!("[{},{}]", large + at % 1_000, large + at / 1_000)
+        };
+        let pairs: Vec<_> = (0..40_000).map(pair).collect();
+        let list = pairs.join(",");
+        let twice = format!("[{list},{}]", pair(7));
+        check(&format!("[{list}]"), &[(". is unique", true)]);
+        check(&twice, &[(". is unique", false)]);
+        // 2^64 is no 64-bit integer, so it equals every one that rounds to it.
+        let double = format!("[{list},[18446744073709551616,18446744073709550595]]");
+        check(&double, &[(". is unique", false)]);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
     fn integers_are_exact() {
         check(
             r#"{"id":9007199254740993,"top":18446744073709551615,"low":-9223372036854775808,"h":9007199254740992.5,"big":1e400,"list":[9007199254740993]}"#,
