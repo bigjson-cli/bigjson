@@ -1,0 +1,511 @@
+//! A container in use: its index, which runs on a thread of its own, and what
+//! the pages were told about it.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
+
+use bigjson_core::cancel::Cancel;
+use bigjson_core::container::{Container, Extent, Found, Progress, Query, SyntaxError};
+use bigjson_core::error::Error;
+use bigjson_core::kind::ContainerKind;
+use bigjson_core::limits::{
+    PASS_SPARE_CORES, PROGRESS_EVENTS_PER_SECOND, SAMPLE_AFTER_INDEX_UNDER_BYTES,
+};
+use bigjson_core::source::ReadAt;
+use rayon::ThreadPool;
+use tokio::sync::{oneshot, watch};
+use tokio::time::{Instant, sleep};
+
+use super::profiles::ProfileState;
+use super::{File, Files, Shown, lock, not_open};
+use crate::failure::Failure;
+use crate::protocol::{
+    ContainerPath, ErrorCode, FileChange, FileChanged, FileId, IndexProgress, ProfileReady,
+    ServerEvent,
+};
+use crate::server::work::internal;
+use crate::session::tab::Event;
+
+/// How often a running index is asked how far it is: often at first, because
+/// the first screen may wait for it, and then less.
+const FIRST_LOOK: Duration = Duration::from_millis(2);
+const LOOK_INTERVAL_MAX: Duration = Duration::from_millis(50);
+
+/// The time between two events of an index. A fifth longer than the limit asks,
+/// because the network can bring two events closer together.
+const EVENT_INTERVAL: Duration = Duration::from_millis(1_200 / PROGRESS_EVENTS_PER_SECOND as u64);
+
+/// The key of a container in maps: the text of its path.
+pub(super) fn key(path: &ContainerPath) -> String {
+    // A path of texts and numbers can always be written.
+    serde_json::to_string(path).unwrap_or_default()
+}
+
+/// The threads that index files of lines. An index keeps all threads of its
+/// pool busy until it ends.
+#[derive(Default)]
+pub(super) struct Pools {
+    /// All cores but [`PASS_SPARE_CORES`].
+    large: OnceLock<Option<ThreadPool>>,
+    /// One thread, so that a small file does not wait for a large one.
+    small: OnceLock<Option<ThreadPool>>,
+}
+
+impl Pools {
+    fn for_file_of(&self, bytes: u64) -> Option<&ThreadPool> {
+        let make = |threads| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+            pool.thread_name(|_| "index".to_owned()).build().ok()
+        };
+        if bytes < SAMPLE_AFTER_INDEX_UNDER_BYTES {
+            return self.small.get_or_init(|| make(1)).as_ref();
+        }
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let threads = cores.saturating_sub(PASS_SPARE_CORES).max(1);
+        self.large.get_or_init(|| make(threads)).as_ref()
+    }
+}
+
+/// A container that somebody holds: a view, or a request. Its work stops when
+/// the last one lets it go.
+pub(crate) struct Track {
+    job: Arc<Job>,
+    /// How often the file had grown when the path was followed last.
+    checked_at: AtomicU64,
+}
+
+/// What the threads and tasks share that work on a container.
+pub(crate) struct Job {
+    /// The file that it belongs to.
+    owner: Weak<File>,
+    file: FileId,
+    path: ContainerPath,
+    container: Arc<dyn Container>,
+    cancel: Cancel,
+    index: Mutex<IndexRun>,
+    /// Changes whenever the index is further, or has ended.
+    news: watch::Sender<u64>,
+    /// What the last event with `done: true` said. Changed only under the hub.
+    pub(super) told: Mutex<Option<Told>>,
+    pub(super) profile: Mutex<ProfileState>,
+}
+
+#[derive(Default)]
+struct IndexRun {
+    is_running: bool,
+    /// Why the last run ended early.
+    failure: Option<Failure>,
+}
+
+/// The facts of an index that is complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Told {
+    pub records: u64,
+    pub end: u64,
+}
+
+impl Track {
+    pub(super) fn root(
+        owner: Weak<File>,
+        file: FileId,
+        container: Arc<dyn Container>,
+    ) -> Arc<Self> {
+        Arc::new(Self::inside(
+            owner,
+            file,
+            ContainerPath(Vec::new()),
+            container,
+            0,
+        ))
+    }
+
+    pub(super) fn inside(
+        owner: Weak<File>,
+        file: FileId,
+        path: ContainerPath,
+        container: Arc<dyn Container>,
+        checked_at: u64,
+    ) -> Self {
+        Self {
+            job: Arc::new(Job {
+                owner,
+                file,
+                path,
+                container,
+                cancel: Cancel::new(),
+                index: Mutex::default(),
+                news: watch::Sender::new(0),
+                told: Mutex::default(),
+                profile: Mutex::default(),
+            }),
+            checked_at: AtomicU64::new(checked_at),
+        }
+    }
+
+    pub(crate) fn job(&self) -> &Arc<Job> {
+        &self.job
+    }
+
+    pub(super) fn is_checked_at(&self, grown: u64) -> bool {
+        self.checked_at.load(Ordering::Acquire) == grown
+    }
+
+    pub(super) fn set_checked_at(&self, grown: u64) {
+        self.checked_at.store(grown, Ordering::Release);
+    }
+
+    pub(super) fn is_for(&self, container: &Arc<dyn Container>) -> bool {
+        let address = |container: &Arc<dyn Container>| Arc::as_ptr(container).cast::<()>();
+        address(&self.job.container) == address(container)
+    }
+}
+
+impl Drop for Track {
+    fn drop(&mut self) {
+        self.job.cancel();
+    }
+}
+
+/// So that whoever holds the container keeps its index running.
+impl Container for Track {
+    fn kind(&self) -> ContainerKind {
+        self.job.container.kind()
+    }
+
+    fn bytes(&self) -> Arc<dyn ReadAt> {
+        self.job.container.bytes()
+    }
+
+    fn extent(&self) -> Extent {
+        self.job.container.extent()
+    }
+
+    fn progress(&self) -> Progress {
+        self.job.container.progress()
+    }
+
+    fn syntax_error(&self) -> Option<SyntaxError> {
+        self.job.container.syntax_error()
+    }
+
+    fn focus(&self, offset: u64) {
+        self.job.container.focus(offset);
+    }
+
+    fn index(&self, cancel: &Cancel) -> Result<(), Error> {
+        self.job.container.index(cancel)
+    }
+
+    fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
+        self.job.container.records(query, cancel)
+    }
+}
+
+impl Job {
+    pub(super) fn owner(&self) -> Weak<File> {
+        Weak::clone(&self.owner)
+    }
+
+    pub(super) fn profile_ready(&self) -> Event {
+        Event::new(ServerEvent::ProfileReady(ProfileReady {
+            file: self.file,
+            container: self.path.clone(),
+        }))
+    }
+
+    pub(crate) fn container(&self) -> &dyn Container {
+        &*self.container
+    }
+
+    pub(super) fn signal(&self) -> &Cancel {
+        &self.cancel
+    }
+
+    pub(super) fn cancel(&self) {
+        self.cancel.cancel();
+        self.tell_waiting();
+    }
+
+    fn is_root(&self) -> bool {
+        self.path.0.is_empty()
+    }
+
+    fn tell_waiting(&self) {
+        self.news
+            .send_modify(|count| *count = count.wrapping_add(1));
+    }
+
+    /// Starts the index if it is not complete and does not run, also after a
+    /// failure. If it is complete already, the pages are told.
+    pub(crate) fn start_index(self: &Arc<Self>, files: &Files) {
+        if self.container.progress().done {
+            self.report(files);
+        } else {
+            self.run_index(files, true);
+        }
+    }
+
+    /// The index of a file from the cache is thrown away when it turns out not
+    /// to fit. Then it has to be built, although nobody asked for it.
+    pub(crate) fn keep_indexing(self: &Arc<Self>, files: &Files) {
+        if !self.container.progress().done {
+            self.run_index(files, false);
+        }
+    }
+
+    fn run_index(self: &Arc<Self>, files: &Files, also_after_failure: bool) {
+        let mut run = lock(&self.index);
+        if run.is_running
+            || self.cancel.is_cancelled()
+            || (run.failure.is_some() && !also_after_failure)
+        {
+            return;
+        }
+        run.is_running = true;
+        run.failure = None;
+        drop(run);
+        let runtime = files.shared.runtime.clone();
+        runtime.spawn(index(files.clone(), Arc::clone(self)));
+    }
+
+    /// Tells the pages how far the index is. When it is complete, also what
+    /// follows for the file from that.
+    pub(super) fn report(&self, files: &Files) {
+        let hub = files.hub();
+        if self.cancel.is_cancelled() {
+            return;
+        }
+        let progress = self.container.progress();
+        let span = self.container.extent().span;
+        let event = Event::new(ServerEvent::IndexProgress(IndexProgress {
+            file: self.file,
+            container: self.path.clone(),
+            bytes: if progress.done {
+                span.len()
+            } else {
+                progress.bytes
+            },
+            records: progress.records,
+            done: progress.done,
+        }));
+        let now = progress.done.then_some(Told {
+            records: progress.records,
+            end: span.end,
+        });
+        let before = std::mem::replace(&mut *lock(&self.told), now);
+        if !self.is_root() {
+            if now.is_none() || now != before {
+                hub.tell_viewers(&event, self);
+            }
+            return;
+        }
+        let Some(file) = self.owner.upgrade() else {
+            return;
+        };
+        let growth = progress.done.then(|| lock(&file.disk).growth.take());
+        let growth = growth.flatten();
+        if now.is_some() && now == before && growth.is_none() {
+            return;
+        }
+        hub.tell_all(&event);
+        if !progress.done {
+            return;
+        }
+        let shown = Shown {
+            size: self.container.bytes().size(),
+            records: Some(progress.records),
+        };
+        let shown_before = std::mem::replace(&mut *lock(&file.shown), shown);
+        // The first index changes nothing that a page has to be told twice.
+        let is_other = shown_before.size != shown.size
+            || (shown_before.records.is_some() && shown_before.records != shown.records);
+        if is_other || growth.is_some() {
+            hub.tell_files();
+        }
+        if let Some(growth) = growth {
+            hub.tell_all(&Event::new(ServerEvent::FileChanged(FileChanged {
+                file: self.file,
+                what: FileChange::Grown,
+                added: growth
+                    .records_before
+                    .map(|before| progress.records.saturating_sub(before)),
+                can_save_as: true,
+            })));
+        }
+    }
+
+    /// Blocks. Runs on a thread that does nothing else.
+    fn index_now(&self, files: &Files) -> Result<(), Failure> {
+        let shared = &files.shared;
+        if let Some(gate) = &shared.hooks.index_gate {
+            gate.wait(&self.cancel);
+        }
+        let run = || self.container.index(&self.cancel);
+        // The pass over a document is sequential. It needs no pool, and there it
+        // would wait behind the files.
+        let is_lines = self.is_root()
+            && self
+                .owner
+                .upgrade()
+                .is_some_and(|file| file.lines.is_some());
+        let pool = is_lines
+            .then(|| shared.pools.for_file_of(self.container.bytes().size()))
+            .flatten();
+        pool.map_or_else(run, |pool| pool.install(run))
+            .map_err(Failure::from)
+    }
+}
+
+/// Runs the index of a container to its end.
+async fn index(files: Files, job: Arc<Job>) {
+    let limit = Arc::clone(&files.shared.work.inner_indexes);
+    // Nobody closes the limit.
+    let _permit = if job.is_root() {
+        None
+    } else {
+        limit.acquire_owned().await.ok()
+    };
+    loop {
+        let result = index_once(&files, &job).await;
+        let mut run = lock(&job.index);
+        run.failure = match result {
+            // The file has grown just now.
+            Ok(()) if !job.container.progress().done && !job.cancel.is_cancelled() => continue,
+            Ok(()) => None,
+            Err(_) if job.cancel.is_cancelled() => Some(not_open("file")),
+            Err(failure) => Some(failure),
+        };
+        run.is_running = false;
+        break;
+    }
+    if job.container.progress().done {
+        job.report(&files);
+    }
+    job.tell_waiting();
+    let failure = lock(&job.index).failure.clone();
+    if let Some(failure) = failure
+        && !job.cancel.is_cancelled()
+    {
+        tracing::warn!("The index of a file ended early: {failure}");
+        if let Some(file) = job.owner.upgrade()
+            && failure.code == ErrorCode::Changed
+        {
+            files.check(&file);
+        }
+    }
+}
+
+async fn index_once(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
+    let (sender, mut result) = oneshot::channel();
+    let thread = {
+        let (files, job) = (files.clone(), Arc::clone(job));
+        let counted = files.shared.work.count();
+        std::thread::Builder::new()
+            .name("index".to_owned())
+            .spawn(move || {
+                let result = catch_unwind(AssertUnwindSafe(|| job.index_now(&files)));
+                // What it holds goes first: it can be the last one to do so.
+                drop((job, files, counted));
+                let _ = sender.send(result.unwrap_or_else(|_| Err(internal())));
+            })
+    };
+    if thread.is_err() {
+        return Err(internal());
+    }
+    let mut interval = FIRST_LOOK;
+    let mut seen = job.container.progress();
+    let mut told_at = Instant::now();
+    loop {
+        tokio::select! {
+            result = &mut result => return result.unwrap_or_else(|_| Err(internal())),
+            () = sleep(interval) => {}
+        }
+        interval = (interval * 3 / 2).min(LOOK_INTERVAL_MAX);
+        let progress = job.container.progress();
+        if progress == seen {
+            continue;
+        }
+        seen = progress;
+        job.tell_waiting();
+        // The end is told when the thread has ended.
+        if !progress.done && told_at.elapsed() >= EVENT_INTERVAL {
+            told_at = Instant::now();
+            job.report(files);
+        }
+    }
+}
+
+/// Waits for an index on behalf of a request that got no full answer.
+pub(crate) struct Waiter {
+    job: Arc<Job>,
+    news: watch::Receiver<u64>,
+    has_waited: bool,
+}
+
+impl Waiter {
+    pub fn new(track: &Track) -> Self {
+        Self::for_job(track.job())
+    }
+
+    pub(super) fn for_job(job: &Arc<Job>) -> Self {
+        Self {
+            job: Arc::clone(job),
+            news: job.news.subscribe(),
+            has_waited: false,
+        }
+    }
+
+    /// To be called before the container is asked: news from then on end the
+    /// next [`wait`](Self::wait).
+    pub fn mark(&mut self) {
+        self.news.mark_unchanged();
+    }
+
+    /// Returns when it is worth asking again.
+    ///
+    /// # Errors
+    ///
+    /// Why the index has ended early.
+    pub async fn wait(&mut self, files: &Files) -> Result<(), Failure> {
+        // Asked after `mark`: a cancel that comes later is news.
+        if self.job.cancel.is_cancelled() {
+            return Err(not_open("file"));
+        }
+        let failure = |job: &Job| lock(&job.index).failure.clone().map_or(Ok(()), Err);
+        if self.has_waited {
+            // Before the index is started again, or its failure would be lost.
+            failure(&self.job)?;
+        }
+        self.has_waited = true;
+        if !self.job.container.progress().done {
+            self.job.run_index(files, true);
+        }
+        let is_running = lock(&self.job.index).is_running;
+        if !is_running && self.job.container.progress().done {
+            // It has ended since the container was asked. The pause is for the
+            // case that this happens again and again.
+            sleep(FIRST_LOOK).await;
+            return Ok(());
+        }
+        // The job holds the sender.
+        let _ = self.news.changed().await;
+        failure(&self.job)
+    }
+
+    /// Waits until the index is complete.
+    ///
+    /// # Errors
+    ///
+    /// As [`wait`](Self::wait).
+    pub async fn wait_until_done(&mut self, files: &Files) -> Result<(), Failure> {
+        loop {
+            self.mark();
+            if self.job.container.progress().done {
+                return Ok(());
+            }
+            self.wait(files).await?;
+        }
+    }
+}

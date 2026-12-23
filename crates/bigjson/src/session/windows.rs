@@ -1,0 +1,232 @@
+//! `view.window`: runs of neighbouring records (design spec, section 12, "Rules
+//! for windows").
+
+use std::sync::Arc;
+
+use bigjson_core::cancel::Cancel;
+use bigjson_core::container::{Container, Direction, End, Place, Query};
+use bigjson_core::doc::draw;
+use bigjson_core::error::{Error, ErrorCode as CoreCode};
+use bigjson_core::limits::{WINDOW_MAX_RECORDS, WINDOW_MAX_TEXT_BYTES};
+use tokio::sync::OwnedSemaphorePermit;
+
+use super::requests::Context;
+use crate::failure::Failure;
+use crate::files::Waiter;
+use crate::files::convert::{document_error, record_offset, view_record};
+use crate::protocol::{
+    self, DocumentError, RecordId, ServerEvent, ViewRecord, ViewRecords, ViewWindow,
+    ViewWindowAnswer, WindowEnd, WindowFrom,
+};
+
+/// What is still to be found for a window.
+#[derive(Clone, Copy, Debug)]
+struct Search {
+    from: Place,
+    direction: Direction,
+    /// Records that may still be sent.
+    left: usize,
+    inclusive: bool,
+    whole: bool,
+}
+
+/// What was found of it.
+struct Part {
+    /// In file order.
+    records: Vec<ViewRecord>,
+    end: Option<WindowEnd>,
+    syntax_error: Option<DocumentError>,
+    /// Where to go on when `end` is `pending`.
+    rest: Search,
+}
+
+pub(super) async fn answer(
+    context: &Context,
+    request: ViewWindow,
+    charge: Option<OwnedSemaphorePermit>,
+) -> Result<(), Failure> {
+    let view = {
+        let hub = context.app.files.hub();
+        let view = hub.view(&context.tab, request.view)?;
+        context.call.end_with(view.id);
+        view
+    };
+    let mut search = Search {
+        from: place(&request.from, &*view.track)?,
+        direction: match request.dir {
+            protocol::Direction::Forward => Direction::Forward,
+            protocol::Direction::Backward => Direction::Backward,
+        },
+        left: usize::try_from(request.count)
+            .unwrap_or(usize::MAX)
+            .min(WINDOW_MAX_RECORDS),
+        inclusive: request.inclusive,
+        whole: request.whole,
+    };
+    // It may wait for minutes from here on, and needs its message no longer.
+    drop((request, charge));
+
+    let rev = view.file.rev();
+    let work = &context.app.work;
+    let mut waiter = Waiter::new(&view.track);
+    let mut is_first = true;
+    loop {
+        let part = {
+            let _turn = context.tab.turn().await;
+            waiter.mark();
+            let track = Arc::clone(&view.track);
+            let cancel = context.call.cancel.clone();
+            let part = work.run(&work.reads, move || find(&*track, search, &cancel));
+            let part = part.await?.map_err(Failure::from);
+            context.note_change(&view.file, &part);
+            let part = part?;
+            // The question can have shown that the index does not fit.
+            view.track.job().keep_indexing(&context.app.files);
+            let is_last = part.end != Some(WindowEnd::Pending);
+            if is_first {
+                let answer = ViewWindowAnswer {
+                    rev,
+                    records: part.records,
+                    end: part.end,
+                    checked: 0,
+                    syntax_error: part.syntax_error,
+                };
+                if is_last {
+                    context.answer(&answer);
+                } else {
+                    context.tab.answer_in_part(&context.call, &answer);
+                }
+            } else if is_last || !part.records.is_empty() {
+                let event = ServerEvent::ViewRecords(ViewRecords {
+                    view: view.id,
+                    re: context.call.id(),
+                    records: part.records,
+                    end: part.end,
+                    checked: 0,
+                    rev,
+                    syntax_error: part.syntax_error,
+                });
+                context.tab.event_of(&context.call, &event, is_last);
+            }
+            if is_last {
+                return Ok(());
+            }
+            part.rest
+        };
+        is_first = false;
+        search = part;
+        waiter.wait(&context.app.files).await?;
+    }
+}
+
+fn place(from: &WindowFrom, container: &dyn Container) -> Result<Place, Failure> {
+    Ok(match from {
+        WindowFrom::Id(id) => Place::Record(record_offset(id).ok_or_else(|| bad_id(id))?),
+        WindowFrom::Fraction(fraction) => Place::Offset(container.extent().at(*fraction)),
+        WindowFrom::Number(number) => Place::Number(*number),
+    })
+}
+
+/// For an id that no record of the file has.
+pub(super) fn bad_id(id: &RecordId) -> Failure {
+    let mut place = id.0.clone();
+    // The page can send megabytes.
+    place.truncate(place.floor_char_boundary(100));
+    Error::BadId { place }.into()
+}
+
+/// Whether the index has to go on before anybody can know this record. `reach`
+/// and `done` are from before the question.
+pub(super) fn is_ahead(
+    error: &Error,
+    offset: u64,
+    before: bigjson_core::container::Progress,
+    container: &dyn Container,
+) -> bool {
+    error.code() == CoreCode::BadId
+        && !before.done
+        && (before.reach..container.bytes().size()).contains(&offset)
+}
+
+/// Finds the next part of a window. Blocks.
+fn find(container: &dyn Container, search: Search, cancel: &Cancel) -> Result<Part, Error> {
+    let part = |records, end, rest| Part {
+        records,
+        end,
+        syntax_error: None,
+        rest,
+    };
+    if search.left == 0 {
+        return Ok(part(Vec::new(), None, search));
+    }
+    if let Place::Offset(offset) | Place::Record(offset) = search.from {
+        // A running index goes on where the user looks.
+        container.focus(offset);
+    }
+    let before = container.progress();
+    let query = Query {
+        from: search.from,
+        direction: search.direction,
+        count: search.left,
+        inclusive: search.inclusive,
+    };
+    let found = match (container.records(&query, cancel), search.from) {
+        (Ok(found), _) => found,
+        (Err(error), Place::Record(offset)) if is_ahead(&error, offset, before, container) => {
+            return Ok(part(Vec::new(), Some(WindowEnd::Pending), search));
+        }
+        (Err(error), _) => return Err(error),
+    };
+
+    // From the place that was asked for outwards: what has no room is left out
+    // at the far end.
+    let is_forward = search.direction == Direction::Forward;
+    let count = found.records.len();
+    let mut records = Vec::with_capacity(count);
+    let mut last = None;
+    let mut bytes = 0;
+    for at in 0..count {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let record = &found.records[if is_forward { at } else { count - 1 - at }];
+        let drawn = draw(container, record, search.whole)?;
+        bytes += drawn.line.text.len() as u64;
+        if bytes > WINDOW_MAX_TEXT_BYTES && !records.is_empty() {
+            break;
+        }
+        last = Some(record.start);
+        records.push(view_record(record, drawn));
+    }
+    let is_cut = records.len() < count;
+    if !is_forward {
+        records.reverse();
+    }
+
+    let left = search.left - records.len();
+    let end = match found.end {
+        _ if is_cut => None,
+        End::More => None,
+        End::End => Some(WindowEnd::End),
+        // All records that were asked for are there.
+        End::Pending if left == 0 => None,
+        End::Pending => Some(WindowEnd::Pending),
+    };
+    let syntax_error = if end == Some(WindowEnd::End) && is_forward {
+        container.syntax_error().map(document_error)
+    } else {
+        None
+    };
+    let rest = last.map_or(search, |last| Search {
+        from: Place::Record(last),
+        left,
+        inclusive: false,
+        ..search
+    });
+    Ok(Part {
+        records,
+        end,
+        syntax_error,
+        rest,
+    })
+}

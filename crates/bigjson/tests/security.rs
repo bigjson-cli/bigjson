@@ -1,0 +1,317 @@
+//! Who may ask the server, and what it lets them do (design spec, section 12,
+//! "Access", "File access" and "Page safety").
+
+mod support;
+
+use std::fs;
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+use support::http::{Answer, connect, write_head};
+use support::server::{Place, Server, is_empty};
+use support::tab::Tab;
+
+const NO_TOKEN: &str = "Open the link that bigjson printed in the terminal.";
+
+fn assert_refused(answer: &Answer, status: u16) {
+    assert_eq!(answer.status, status, "{}", answer.text());
+    assert_eq!(answer.header("set-cookie"), None);
+    let kind = answer.header("content-type").expect("a type");
+    assert!(kind.starts_with("text/plain"), "{kind}");
+}
+
+#[test]
+fn the_link_gives_the_page_and_the_cookie() {
+    let server = Server::new();
+    let answer = server.get(&format!("/?t={}", server.token()), &[]);
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.header("location"), None);
+    let cookie = answer.header("set-cookie").expect("a cookie");
+    let mut parts = cookie.split("; ");
+    let port = server.address().port();
+    assert_eq!(
+        parts.next(),
+        Some(format!("bigjson_{port}={}", server.token()).as_str())
+    );
+    let parts: Vec<_> = parts.collect();
+    assert!(parts.contains(&"HttpOnly") && parts.contains(&"SameSite=Strict"));
+
+    let page = server.get("/", &[&server.own_cookie()]);
+    assert_eq!((page.status, page.body), (200, answer.body));
+}
+
+#[test]
+fn no_token_is_refused() {
+    let server = Server::new();
+    let host = format!("Host: {}", server.host());
+    let origin = format!("Origin: http://{}", server.host());
+    let upload = server.post(&[&origin, "X-File-Name: a.json"], b"{}");
+    for answer in [
+        server.get("/", &[]),
+        server.get("/ws", &[&origin]),
+        server.get("/none", &[]),
+        upload,
+    ] {
+        assert_refused(&answer, 401);
+        assert_eq!(answer.text(), NO_TOKEN);
+    }
+    let refused = Tab::upgrade(server.address(), &[&host, &origin]);
+    assert_eq!(refused.err(), Some(401));
+    assert!(is_empty(&server.place.folders().copies));
+}
+
+#[test]
+fn a_wrong_token_is_refused() {
+    let server = Server::new();
+    let token = server.token();
+    let last = if token.ends_with('0') { '1' } else { '0' };
+    let changed = format!("{}{last}", &token[..token.len() - 1]);
+    let longer = format!("{token}0");
+    for wrong in [changed.as_str(), "", &longer] {
+        let answer = server.get(&format!("/?t={wrong}"), &[]);
+        assert_refused(&answer, 401);
+        let port = server.address().port();
+        let cookie = format!("Cookie: bigjson_{port}={wrong}");
+        assert_refused(&server.get("/", &[&cookie]), 401);
+    }
+    // The cookie of another port, and a wrong link in a tab with a cookie.
+    assert_refused(&server.get("/", &[&server.cookie(1)]), 401);
+    assert_refused(&server.get("/?t=0", &[&server.own_cookie()]), 401);
+}
+
+#[test]
+fn the_link_works_again() {
+    let server = Server::new();
+    for _ in 0..2 {
+        let answer = server.get(&format!("/?t={}", server.token()), &[]);
+        assert_eq!(answer.status, 200);
+    }
+}
+
+#[test]
+fn static_files_need_no_cookie() {
+    let server = Server::new();
+    assert_eq!(server.get("/assets/none.js", &[]).status, 404);
+    assert_eq!(server.get("/assets/../index.html", &[]).status, 404);
+    let Some(page) = support::page::built() else {
+        return;
+    };
+    let path = format!("/assets/{}", support::page::script(&page));
+    let answer = server.get(&path, &[]);
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.header("content-type"), Some("text/javascript"));
+    assert!(!answer.body.is_empty());
+}
+
+#[test]
+fn a_foreign_host_is_refused() {
+    let server = Server::new();
+    let port = server.address().port();
+    let cookies = [server.cookie(port), server.cookie(80)];
+    for path in ["/", "/assets/x", "/ws"] {
+        for host in [
+            Some("Host: example.com".to_owned()),
+            Some(format!("Host: example.com:{port}")),
+            Some("Host: 127.0.0.1.example.com".to_owned()),
+            None,
+        ] {
+            let headers: Vec<&str> = host.iter().chain(&cookies).map(String::as_str).collect();
+            let answer = server.get_from(path, &headers);
+            assert_refused(&answer, 403);
+        }
+    }
+    let twice = [
+        format!("Host: 127.0.0.1:{port}"),
+        "Host: example.com".to_owned(),
+        server.own_cookie(),
+    ];
+    let twice: Vec<&str> = twice.iter().map(String::as_str).collect();
+    assert_eq!(server.get_from("/", &twice).status, 403);
+}
+
+#[test]
+fn a_forwarded_port_is_accepted() {
+    let server = Server::new();
+    let link = format!("/?t={}", server.token());
+    for host in ["localhost:9999", "[::1]:9999"] {
+        let header = format!("Host: {host}");
+        let answer = server.get_from(&link, &[&header]);
+        assert_eq!(answer.status, 200);
+        let cookie = answer.header("set-cookie").expect("a cookie");
+        assert!(cookie.starts_with("bigjson_9999="), "{cookie}");
+        let origin = format!("Origin: http://{host}");
+        let tab = Tab::upgrade(server.address(), &[&header, &origin, &server.cookie(9999)]);
+        assert!(tab.is_ok());
+    }
+}
+
+#[test]
+fn a_foreign_origin_is_refused() {
+    let server = Server::new();
+    let cookie = server.own_cookie();
+    let host = format!("Host: {}", server.host());
+    let own = format!("http://{}", server.host());
+    for origin in [
+        Some("http://example.com".to_owned()),
+        Some("null".to_owned()),
+        Some(format!("https://{}", server.host())),
+        Some("http://127.0.0.1:1".to_owned()),
+        Some(format!("{own}.example.com")),
+        None,
+    ] {
+        let origin = origin.map(|origin| format!("Origin: {origin}"));
+        let mut headers: Vec<&str> = vec![&cookie];
+        headers.extend(origin.as_deref());
+        let upload = server.post(&[&headers[..], &["X-File-Name: a.json"]].concat(), b"{}");
+        assert_refused(&upload, 403);
+        headers.push(&host);
+        let refused = Tab::upgrade(server.address(), &headers);
+        assert_eq!(refused.err(), Some(403), "{origin:?}");
+    }
+    assert!(is_empty(&server.place.folders().copies));
+}
+
+#[test]
+fn every_answer_has_the_safety_headers() {
+    let server = Server::new();
+    let cookie = server.own_cookie();
+    let mut answers = vec![
+        (200, server.get("/", &[&cookie])),
+        (401, server.get("/", &[])),
+        (403, server.post(&[&cookie], b"")),
+        (404, server.get("/none", &[&cookie])),
+        (404, server.get("/assets/none.js", &[])),
+    ];
+    if let Some(page) = support::page::built() {
+        let path = format!("/assets/{}", support::page::script(&page));
+        answers.push((200, server.get(&path, &[])));
+    }
+    let policy = format!(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
+         font-src 'self'; connect-src 'self' ws://{}; base-uri 'none'; form-action 'none'; \
+         frame-ancestors 'none'",
+        server.host()
+    );
+    for (status, answer) in answers {
+        assert_eq!(answer.status, status);
+        assert_eq!(answer.header("x-content-type-options"), Some("nosniff"));
+        assert_eq!(
+            answer.header("content-security-policy"),
+            Some(policy.as_str())
+        );
+    }
+    // A `Host` that was refused is not repeated.
+    let foreign = server.get_from("/", &["Host: example.com"]);
+    let policy = foreign.header("content-security-policy").expect("a policy");
+    assert!(policy.contains("connect-src 'self';"), "{policy}");
+}
+
+#[test]
+fn an_upload_is_not_limited_to_2_mb() {
+    let server = Server::new();
+    let copies = server.place.folders().copies;
+    let body: Vec<u8> = (0..5 * 1024 * 1024_u32).map(|n| (n % 251) as u8).collect();
+    let answer = server.upload("a.json", &body);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let answer: serde_json::Value = serde_json::from_slice(&answer.body).expect("JSON");
+    let path = answer["path"].as_str().expect("a path");
+    assert!(fs::read(path).expect("the copy") == body);
+    let before = fs::read_dir(&copies).expect("the folder").count();
+
+    let failed = server.upload("%zz", b"{}");
+    assert_eq!(failed.status, 500);
+    let failed: serde_json::Value = serde_json::from_slice(&failed.body).expect("JSON");
+    assert_eq!(failed["code"], "upload");
+    assert_ne!(failed["message"], "");
+
+    // Half of the body, and then the connection breaks.
+    let mut stream = connect(server.address());
+    let lines = [
+        "POST /upload HTTP/1.1".to_owned(),
+        format!("Host: {}", server.host()),
+        format!("Origin: http://{}", server.host()),
+        format!("Content-Length: {}", body.len()),
+        "X-File-Name: half.json".to_owned(),
+        server.own_cookie(),
+    ];
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    write_head(&mut stream, &lines);
+    stream
+        .write_all(&body[..body.len() / 2])
+        .expect("half is sent");
+    let files = || fs::read_dir(&copies).expect("the folder").count();
+    wait_until("the copy begins", || files() > before);
+    drop(stream);
+    wait_until("the copy is deleted", || files() == before);
+}
+
+fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+    let until = Instant::now() + support::PATIENCE;
+    while !is_so() {
+        assert!(Instant::now() < until, "{what}: not in time");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_path_outside_the_root_is_refused() {
+    let place = Place::new();
+    let inside = place.write("in/a.json", "[1]");
+    let outside = place.write("out/a.json", "[1]");
+    let server = place.start(&["--root", "in"]);
+    let (mut tab, hello) = server.greeted_tab();
+    let root = inside.trim_end_matches("a.json");
+    let root = &root[..root.len() - 1];
+    assert_eq!(hello["roots"], json!([root]));
+    tab.open(&inside);
+
+    let folder = outside.trim_end_matches("a.json").to_owned();
+    let mut files = vec![outside, "in/../out/a.json".to_owned()];
+    let mut folders = vec![folder, "in/../out".to_owned(), "..".to_owned()];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(server.path("out"), server.path("in/link")).expect("a link");
+        symlink(server.path("out/a.json"), server.path("in/b.json")).expect("a link");
+        files.extend(["in/link/a.json".to_owned(), "in/b.json".to_owned()]);
+        folders.push("in/link".to_owned());
+    }
+    #[cfg(not(unix))]
+    let _ = (&mut files, &mut folders);
+    for path in files {
+        assert_eq!(
+            tab.refused("file.open", json!({ "path": path })),
+            "outside_root"
+        );
+    }
+    for path in folders {
+        let fields = json!({ "path": path, "all": true });
+        assert_eq!(tab.refused("fs.list", fields), "outside_root");
+    }
+}
+
+#[test]
+fn changes_are_refused_in_read_only_mode() {
+    let requests = [
+        (
+            "change.add",
+            json!({ "file": 1, "change": { "kind": "delete", "container": [], "id": "0" } }),
+        ),
+        ("change.undo", json!({ "file": 1 })),
+        ("change.redo", json!({ "file": 1 })),
+        ("change.discard", json!({ "file": 1 })),
+        ("change.revert", json!({ "file": 1, "seq": 1 })),
+        ("change.list", json!({ "file": 1 })),
+        ("save", json!({ "file": 1 })),
+        ("save.as", json!({ "file": 1, "path": "b.json" })),
+        // Nothing else is looked at before.
+        ("change.undo", json!({})),
+    ];
+    let server = Place::new().start(&["--read-only"]);
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(hello["readOnly"], true);
+    for (op, fields) in requests {
+        assert_eq!(tab.refused(op, fields), "read_only", "{op}");
+    }
+}

@@ -1,0 +1,266 @@
+//! Which files, tabs and views there are, and who is told what.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use super::{File, Track, lock, not_open};
+use crate::failure::Failure;
+use crate::protocol::{
+    ErrorCode, FileId, FilesUpdated, OpenFile, ServerEvent, View as ShownView, ViewId,
+};
+use crate::session::tab::{Event, Tab};
+
+/// The most views that one tab may have. The page has one for each container
+/// that it has shown, and people do not zoom that often.
+const VIEWS_PER_TAB_MAX: usize = 4_096;
+
+#[derive(Default)]
+pub(crate) struct Hub {
+    /// In the order in which they were opened.
+    files: Vec<Arc<File>>,
+    tabs: Vec<Arc<Tab>>,
+    views: HashMap<ViewId, Arc<View>>,
+    last_file: u64,
+    last_view: u64,
+    last_tab: u64,
+    /// What went wrong at the start. The first tab takes it.
+    pub startup: Vec<Failure>,
+    /// The server has stopped: nothing is added any more.
+    is_stopped: bool,
+}
+
+/// A container on the screen of one tab.
+pub(crate) struct View {
+    pub id: ViewId,
+    tab: u64,
+    pub file: Arc<File>,
+    pub track: Arc<Track>,
+}
+
+/// What was taken out of the hub. Dropping it can close files, so that happens
+/// without the lock.
+pub(crate) struct Gone {
+    pub file: Arc<File>,
+    _views: Vec<Arc<View>>,
+}
+
+/// The same for the end of the server.
+pub(super) struct AllGone {
+    _files: Vec<Arc<File>>,
+    _tabs: Vec<Arc<Tab>>,
+    _views: HashMap<ViewId, Arc<View>>,
+}
+
+impl Hub {
+    // ---------------------------------------------------------------- files
+
+    pub(super) fn new_file_id(&mut self) -> FileId {
+        self.last_file += 1;
+        FileId(self.last_file)
+    }
+
+    pub(super) fn file_at(&self, path: &Path) -> Option<Arc<File>> {
+        self.files.iter().find(|file| file.path == path).cloned()
+    }
+
+    pub fn file(&self, id: FileId) -> Result<Arc<File>, Failure> {
+        let file = self.files.iter().find(|file| file.id == id);
+        file.cloned().ok_or_else(|| not_open("file"))
+    }
+
+    pub(super) fn files(&self) -> &[Arc<File>] {
+        &self.files
+    }
+
+    pub(super) fn add_file(&mut self, file: Arc<File>) -> Result<(), Failure> {
+        if self.is_stopped {
+            return Err(stopped());
+        }
+        self.files.push(file);
+        Ok(())
+    }
+
+    /// Takes a file out and ends its views.
+    pub fn remove_file(&mut self, id: FileId) -> Result<Gone, Failure> {
+        let at = self.files.iter().position(|file| file.id == id);
+        let file = self.files.remove(at.ok_or_else(|| not_open("file"))?);
+        Ok(self.end_file(file))
+    }
+
+    /// Puts the new state of a file in the place of the old one, whose views
+    /// end.
+    pub fn replace_file(&mut self, new: Arc<File>) -> Result<Gone, Failure> {
+        let old = self.files.iter_mut().find(|file| file.id == new.id);
+        let old = old.ok_or_else(|| not_open("file"))?;
+        let old = std::mem::replace(old, new);
+        Ok(self.end_file(old))
+    }
+
+    fn end_file(&mut self, file: Arc<File>) -> Gone {
+        file.close();
+        let ended: Vec<Arc<View>> = self
+            .views
+            .extract_if(|_, view| Arc::ptr_eq(&view.file, &file))
+            .map(|(_, view)| view)
+            .collect();
+        for view in &ended {
+            if let Some(tab) = self.tabs.iter().find(|tab| tab.id == view.tab) {
+                tab.end_view(view.id);
+            }
+        }
+        Gone {
+            file,
+            _views: ended,
+        }
+    }
+
+    pub fn list(&self) -> Vec<OpenFile> {
+        self.files.iter().map(|file| file.info()).collect()
+    }
+
+    // ----------------------------------------------------------------- tabs
+
+    /// A new tab. `None` when the server has stopped.
+    pub fn add_tab(&mut self) -> Option<Arc<Tab>> {
+        if self.is_stopped {
+            return None;
+        }
+        self.last_tab += 1;
+        let tab = Arc::new(Tab::new(self.last_tab));
+        self.tabs.push(Arc::clone(&tab));
+        Some(tab)
+    }
+
+    /// Gives the views of the tab, to be dropped without the lock.
+    #[must_use]
+    pub fn remove_tab(&mut self, tab: &Tab) -> Vec<Arc<View>> {
+        self.tabs.retain(|other| other.id != tab.id);
+        self.views
+            .extract_if(|_, view| view.tab == tab.id)
+            .map(|(_, view)| view)
+            .collect()
+    }
+
+    /// The tabs that have been greeted: a page listens after its `hello`.
+    fn listening(&self) -> impl Iterator<Item = &Arc<Tab>> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.is_greeted.load(Ordering::Acquire))
+    }
+
+    pub fn tell_all(&self, event: &Event) {
+        self.listening().for_each(|tab| tab.tell(event));
+    }
+
+    pub fn tell_all_but(&self, event: &Event, others: &[u64]) {
+        self.listening()
+            .filter(|tab| !others.contains(&tab.id))
+            .for_each(|tab| tab.tell(event));
+    }
+
+    /// To the tabs with a view on a container.
+    pub(super) fn tell_viewers(&self, event: &Event, track: &super::track::Job) {
+        self.listening()
+            .filter(|tab| {
+                let mut views = self.views.values();
+                views.any(|view| view.tab == tab.id && std::ptr::eq(&**view.track.job(), track))
+            })
+            .for_each(|tab| tab.tell(event));
+    }
+
+    /// `files.updated`.
+    pub fn tell_files(&self) {
+        let files = self.list();
+        self.tell_all(&Event::new(ServerEvent::FilesUpdated(FilesUpdated {
+            files,
+        })));
+    }
+
+    // ---------------------------------------------------------------- views
+
+    /// A view for `view.open`. It is not there yet: see
+    /// [`add_view`](Self::add_view).
+    pub fn new_view(
+        &mut self,
+        tab: &Tab,
+        file: Arc<File>,
+        track: Arc<Track>,
+    ) -> Result<(Arc<View>, ShownView), Failure> {
+        // Closed or read again since the request came.
+        if self.is_stopped || file.is_closed() {
+            return Err(not_open("file"));
+        }
+        let views = self.views.values().filter(|view| view.tab == tab.id);
+        if views.count() >= VIEWS_PER_TAB_MAX {
+            return Err(Failure::new(
+                ErrorCode::Internal,
+                "Too many lists are open in this tab. Close some files.",
+            ));
+        }
+        self.last_view += 1;
+        let id = ViewId(self.last_view);
+        let shown = track.shown(id);
+        let view = Arc::new(View {
+            id,
+            tab: tab.id,
+            file,
+            track,
+        });
+        Ok((view, shown))
+    }
+
+    pub fn add_view(&mut self, view: Arc<View>) {
+        self.views.insert(view.id, view);
+    }
+
+    /// A view of this tab. That of another one is as good as none.
+    pub fn view(&self, tab: &Tab, id: ViewId) -> Result<Arc<View>, Failure> {
+        let view = self.views.get(&id).filter(|view| view.tab == tab.id);
+        view.cloned().ok_or_else(|| not_open("list"))
+    }
+
+    pub fn remove_view(&mut self, tab: &Tab, id: ViewId) -> Result<Arc<View>, Failure> {
+        let view = self.view(tab, id)?;
+        self.views.remove(&id);
+        tab.end_view(id);
+        Ok(view)
+    }
+
+    // ------------------------------------------------------------------ end
+
+    pub(super) fn stop(&mut self) -> AllGone {
+        self.is_stopped = true;
+        for file in &self.files {
+            file.close();
+        }
+        for tab in &self.tabs {
+            tab.close();
+        }
+        AllGone {
+            _files: std::mem::take(&mut self.files),
+            _tabs: std::mem::take(&mut self.tabs),
+            _views: std::mem::take(&mut self.views),
+        }
+    }
+}
+
+impl Track {
+    /// The caller holds the hub: what is not known here comes as an event.
+    fn shown(&self, id: ViewId) -> ShownView {
+        let container = self.job().container();
+        let told = *lock(&self.job().told);
+        ShownView {
+            id,
+            kind: super::convert::view_kind(container.kind()),
+            records: told.map(|told| told.records),
+            start: container.extent().span.start,
+            end: told.map(|told| told.end),
+        }
+    }
+}
+
+fn stopped() -> Failure {
+    Failure::new(ErrorCode::Internal, "bigjson has stopped")
+}

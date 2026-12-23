@@ -1,0 +1,337 @@
+//! Changes on disk (design spec, section 6, "Changes on disk").
+//!
+//! The system tells the watcher that something in a folder has changed. The files
+//! there are marked, and after a short while a task compares each marked file
+//! with its identity. The system may tell too much or nothing at all: only the
+//! comparison counts, and the page asks for it too when it gets the focus.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::time::Duration;
+
+use bigjson_core::container::Container;
+use bigjson_core::source::{DiskState, SourceFile, compare};
+use notify::event::EventKindMask;
+use notify::{Config, Event as Notice, RecommendedWatcher, RecursiveMode, Watcher as _};
+use tokio::runtime::Handle;
+use tokio::sync::Notify;
+
+use super::{File, Files, Shared, lock, to_core};
+use crate::protocol::{ErrorCode, FileChange, FileChanged, ServerEvent};
+use crate::session::tab::Event;
+
+/// How long changes are collected before a file is looked at. A program that
+/// writes a file causes many notices, and one that replaces it deletes it
+/// first.
+const COLLECT_TIME: Duration = Duration::from_millis(200);
+
+/// What is known about a file on the disk.
+pub(super) struct Disk {
+    source: Arc<SourceFile>,
+    /// The state that the pages were told last, with `canSaveAs`. `None` as long
+    /// as the file is the one that was opened.
+    told: Option<(FileChange, bool)>,
+    /// Bytes were added that are not indexed yet.
+    pub growth: Option<Growth>,
+    look: Look,
+    /// The watcher has seen a change.
+    is_marked: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Growth {
+    /// The number of records before, if it was known.
+    pub records_before: Option<u64>,
+}
+
+/// Only one thread looks at a file at a time: on a drive that hangs there would
+/// be more and more of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    Idle,
+    Running,
+    /// Something changed while it ran.
+    RunningAndAgain,
+}
+
+impl Disk {
+    pub fn new(source: Arc<SourceFile>) -> Self {
+        Self {
+            source,
+            told: None,
+            growth: None,
+            look: Look::Idle,
+            is_marked: false,
+        }
+    }
+}
+
+enum Command {
+    Watch(PathBuf),
+    Unwatch(PathBuf),
+    Stop,
+}
+
+/// Its thread is the only one that talks to the system: a call can take long.
+pub(super) struct Watcher {
+    /// `None` in a test that turned it off.
+    commands: Option<Mutex<mpsc::Sender<Command>>>,
+    marked: Arc<Notify>,
+}
+
+/// Dropped with the open files. The task that looks at them then ends.
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.marked.notify_one();
+    }
+}
+
+impl Watcher {
+    pub fn start(files: Weak<Shared>, runtime: &Handle, is_on: bool) -> Self {
+        let marked = Arc::new(Notify::new());
+        if !is_on {
+            return Self {
+                commands: None,
+                marked,
+            };
+        }
+        runtime.spawn(look_at_marked(files.clone(), Arc::clone(&marked)));
+        let (sender, commands) = mpsc::channel();
+        let of_thread = Arc::clone(&marked);
+        let thread = std::thread::Builder::new()
+            .name("watcher".to_owned())
+            .spawn(move || watch_folders(&files, &of_thread, &commands));
+        if let Err(error) = thread {
+            tracing::warn!("Files are not watched: {error}");
+        }
+        Self {
+            commands: Some(Mutex::new(sender)),
+            marked,
+        }
+    }
+
+    pub fn watch(&self, file: &Path) {
+        self.send(file.parent().map(|folder| Command::Watch(folder.into())));
+    }
+
+    pub fn unwatch(&self, file: &Path) {
+        self.send(file.parent().map(|folder| Command::Unwatch(folder.into())));
+    }
+
+    pub fn stop(&self) {
+        self.send(Some(Command::Stop));
+    }
+
+    fn send(&self, command: Option<Command>) {
+        if let (Some(commands), Some(command)) = (&self.commands, command) {
+            // Without its thread, files are not watched.
+            let _ = lock(commands).send(command);
+        }
+    }
+}
+
+/// The thread of the watcher. Each folder is watched once, however many open
+/// files it holds.
+fn watch_folders(files: &Weak<Shared>, marked: &Arc<Notify>, commands: &mpsc::Receiver<Command>) {
+    let handler = {
+        let (files, marked) = (files.clone(), Arc::clone(marked));
+        move |notice: notify::Result<Notice>| {
+            let shared = files.upgrade();
+            if shared.is_some_and(|shared| mark(&shared, notice.as_ref().ok())) {
+                marked.notify_one();
+            }
+        }
+    };
+    // Without opening and closing: bigjson itself does both when it looks at a
+    // file, and that would never end.
+    let config = Config::default().with_event_kinds(EventKindMask::CORE);
+    let mut watcher = match RecommendedWatcher::new(handler, config) {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            tracing::warn!("Files are not watched: {error}");
+            return;
+        }
+    };
+    let mut folders: HashMap<PathBuf, usize> = HashMap::new();
+    while let Ok(command) = commands.recv() {
+        match command {
+            Command::Watch(folder) => {
+                let count = folders.entry(folder.clone()).or_default();
+                *count += 1;
+                if *count == 1
+                    && let Err(error) = watcher.watch(&folder, RecursiveMode::NonRecursive)
+                {
+                    // The look at the focus remains.
+                    tracing::warn!("{folder:?} is not watched: {error}");
+                }
+                // A file can have changed before it was watched.
+                if let Some(shared) = files.upgrade() {
+                    let files = shared.hub_files();
+                    for file in files.iter().filter(|file| is_in(file, &folder)) {
+                        lock(&file.disk).is_marked = true;
+                    }
+                    marked.notify_one();
+                }
+            }
+            Command::Unwatch(folder) => {
+                let Some(count) = folders.get_mut(&folder) else {
+                    continue;
+                };
+                *count -= 1;
+                if *count == 0 {
+                    folders.remove(&folder);
+                    // It fails when the folder is gone.
+                    let _ = watcher.unwatch(&folder);
+                }
+            }
+            Command::Stop => return,
+        }
+    }
+}
+
+fn is_in(file: &File, folder: &Path) -> bool {
+    file.path.parent() == Some(folder)
+}
+
+impl Shared {
+    fn hub_files(&self) -> Vec<Arc<File>> {
+        lock(&self.hub).files().to_vec()
+    }
+}
+
+/// Marks the files that a notice is about. One that names no path, or that says
+/// that notices were lost, is about all files. Returns whether there are any.
+fn mark(shared: &Shared, notice: Option<&Notice>) -> bool {
+    let paths = notice
+        .filter(|notice| !notice.need_rescan())
+        .map_or(&[][..], |notice| &notice.paths);
+    let mut is_any = false;
+    for file in shared.hub_files() {
+        let is_about = |path: &PathBuf| *path == file.path || is_in(&file, path);
+        if paths.is_empty() || paths.iter().any(is_about) {
+            lock(&file.disk).is_marked = true;
+            is_any = true;
+        }
+    }
+    is_any
+}
+
+async fn look_at_marked(files: Weak<Shared>, marked: Arc<Notify>) {
+    loop {
+        marked.notified().await;
+        tokio::time::sleep(COLLECT_TIME).await;
+        let Some(shared) = files.upgrade() else {
+            return;
+        };
+        let files = Files { shared };
+        for file in files.shared.hub_files() {
+            if std::mem::take(&mut lock(&file.disk).is_marked) {
+                files.check(&file);
+            }
+        }
+    }
+}
+
+impl Files {
+    /// Compares an open file with the disk, on another thread, and tells the
+    /// pages what happened to it.
+    pub(crate) fn check(&self, file: &Arc<File>) {
+        {
+            let mut disk = lock(&file.disk);
+            if disk.look != Look::Idle {
+                disk.look = Look::RunningAndAgain;
+                return;
+            }
+            disk.look = Look::Running;
+        }
+        let (files, file) = (self.clone(), Arc::clone(file));
+        self.shared.runtime.spawn(async move {
+            loop {
+                let work = &files.shared.work;
+                let look = {
+                    let (files, file) = (files.clone(), Arc::clone(&file));
+                    move || files.look(&file)
+                };
+                // A panic is reported by the thread itself.
+                let _ = work.run(&work.folders, look).await;
+                let mut disk = lock(&file.disk);
+                if disk.look == Look::RunningAndAgain {
+                    disk.look = Look::Running;
+                } else {
+                    disk.look = Look::Idle;
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Blocks.
+    fn look(&self, file: &Arc<File>) {
+        if file.is_closed() || !file.is_started.load(Ordering::Acquire) {
+            return;
+        }
+        // A link can lie at the path now, and lead out of the roots.
+        match self.shared.access.resolve(&file.path) {
+            Ok(real) if real == file.path => {}
+            Ok(_) => return self.tell_disk(file, FileChange::Changed),
+            Err(failure) => match failure.code {
+                ErrorCode::NotFound => return self.tell_disk(file, FileChange::Gone),
+                ErrorCode::OutsideRoot => return self.tell_disk(file, FileChange::Changed),
+                // The disk cannot be asked now, so nothing is known.
+                _ => return,
+            },
+        }
+        let source = Arc::clone(&lock(&file.disk).source);
+        match compare(&file.path, source.identity(), to_core(file.kind)) {
+            Ok(DiskState::Same) => lock(&file.disk).told = None,
+            Ok(DiskState::Grown(now)) => self.grow(file, now),
+            Ok(DiskState::Changed) => self.tell_disk(file, FileChange::Changed),
+            Ok(DiskState::Gone) => self.tell_disk(file, FileChange::Gone),
+            Err(error) => tracing::warn!("{:?} cannot be compared: {error}", file.path),
+        }
+    }
+
+    /// `file.changed` with `changed` or `gone`, once for each new state.
+    fn tell_disk(&self, file: &File, what: FileChange) {
+        let source = Arc::clone(&lock(&file.disk).source);
+        let can_save_as = source.is_intact().unwrap_or(false);
+        let hub = self.hub();
+        let now = Some((what, can_save_as));
+        let before = std::mem::replace(&mut lock(&file.disk).told, now);
+        if before == now || file.is_closed() {
+            return;
+        }
+        tracing::info!("{:?} is {what:?} on disk", file.path);
+        hub.tell_all(&Event::new(ServerEvent::FileChanged(FileChanged {
+            file: file.id,
+            what,
+            added: None,
+            can_save_as,
+        })));
+    }
+
+    /// Goes on with a file to which lines were added. The pages are told when
+    /// the new part is indexed.
+    fn grow(&self, file: &File, now: SourceFile) {
+        let Some(lines) = &file.lines else { return };
+        let identity = now.identity().clone();
+        let now = Arc::new(now);
+        {
+            // Under the hub, so that no event about the old part comes in
+            // between.
+            let _hub = self.hub();
+            let before = lines.progress();
+            lines.grow(now.clone(), identity);
+            let mut disk = lock(&file.disk);
+            disk.source = now;
+            disk.told = None;
+            disk.growth.get_or_insert(Growth {
+                records_before: before.done.then_some(before.records),
+            });
+        }
+        file.grown.fetch_add(1, Ordering::AcqRel);
+        file.root.job().start_index(self);
+    }
+}
