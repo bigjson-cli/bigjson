@@ -240,7 +240,7 @@ it('a file that grew while it was indexed goes on', async () => {
 });
 
 it('more records after the file grew', async () => {
-  const { backend, windows, find, next, cached } = await open();
+  const { backend, windows, find, next } = await open();
   const last = await find({ fraction: 1 });
   expect(await next(last.id, 1)).toBe('end');
   const { size } = backend.server.file(1).info;
@@ -262,9 +262,9 @@ it('more records after the file grew', async () => {
     records: 1_000_001,
     done: true,
   });
-  await until(() => windows.next(last.id, 1) !== 'pending');
+  expect(await next(last.id, 1)).toEqual(added);
+  expect(await next(added.id, 1)).toBe('end');
   expect(windows.view).toMatchObject({ records: 1_000_001, end: size + 9 });
-  expect(cached(last.id)[0]?.id).toBe(last.id);
 });
 
 describe('opened records', () => {
