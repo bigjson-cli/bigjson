@@ -5,6 +5,7 @@
 //! (`docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md`) defines
 //! the language. Its section 14 wins over the others.
 
+mod complete;
 mod eval;
 mod facts;
 mod lexer;
@@ -331,6 +332,56 @@ pub fn analyze(
     container: ContainerKind,
     profile: Option<&Profile>,
 ) -> Analysis {
-    let _ = (text, cursor, container, profile);
-    todo!("package 2a")
+    analyze_with::<Core>(text, cursor, container, profile)
+}
+
+fn analyze_with<O: Outside>(
+    text: &str,
+    cursor: usize,
+    container: ContainerKind,
+    profile: Option<&Profile>,
+) -> Analysis {
+    let tokens = lexer::tokens(text);
+    let error = if tokens.is_empty() {
+        None
+    } else {
+        let parsed = parser::parse(text, &tokens, O::DAY_EXISTS);
+        parsed.err().map(|mistake| mistake.into_error(text))
+    };
+    Analysis {
+        tokens: colours(text, &tokens),
+        error,
+        completions: complete::complete(&text[..byte_at(text, cursor)], container, profile),
+    }
+}
+
+/// The place of a cursor in bytes.
+fn byte_at(text: &str, cursor: usize) -> usize {
+    let mut units = 0;
+    let after = text.char_indices().find(|(_, character)| {
+        units += character.len_utf16();
+        units > cursor
+    });
+    after.map_or(text.len(), |(at, _)| at)
+}
+
+/// The tokens for the editor, with their places in UTF-16 units.
+fn colours(text: &str, tokens: &[lexer::Lexeme]) -> Vec<Token> {
+    let mut units = 0;
+    let mut at = 0;
+    let mut units_to = |end: usize| {
+        units += text[at..end].encode_utf16().count();
+        at = end;
+        units
+    };
+    tokens
+        .iter()
+        .map(|token| Token {
+            span: TextSpan {
+                start: units_to(token.start),
+                end: units_to(token.end),
+            },
+            kind: token.kind.colour(),
+        })
+        .collect()
 }

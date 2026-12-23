@@ -6,7 +6,7 @@ use regex::Regex;
 
 use super::number::Number;
 use super::pattern::Pattern;
-use super::{ConditionError, TextSpan};
+use super::{ConditionError, TextSpan, TokenKind};
 
 /// A piece of the text, in bytes.
 #[derive(Clone, Debug)]
@@ -43,6 +43,29 @@ pub(super) enum Lexical {
     /// One of `(`, `)`, `[`, `]`, `,` and the `*` of `[*]`.
     Punctuation(char),
     Error(Bad),
+}
+
+impl Lexical {
+    /// The kind of token that the editor shows.
+    pub(super) fn colour(&self) -> TokenKind {
+        match self {
+            Self::Field(_) => TokenKind::Field,
+            Self::Dot => TokenKind::Dot,
+            Self::Meta(_) => TokenKind::Meta,
+            Self::Function(_) => TokenKind::Function,
+            Self::Keyword(_) => TokenKind::Keyword,
+            Self::Kind(_) => TokenKind::Kind,
+            Self::Boolean(_) => TokenKind::Boolean,
+            Self::Null => TokenKind::Null,
+            Self::String(_) => TokenKind::String,
+            Self::Number(_) => TokenKind::Number,
+            Self::Date => TokenKind::Date,
+            Self::Regex(_) => TokenKind::Regex,
+            Self::Compare(_) | Self::Calculate(_) => TokenKind::Operator,
+            Self::Punctuation(_) => TokenKind::Punctuation,
+            Self::Error(_) => TokenKind::Error,
+        }
+    }
 }
 
 /// A piece that is no token.

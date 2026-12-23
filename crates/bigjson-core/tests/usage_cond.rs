@@ -147,7 +147,6 @@ fn say_what_is_wrong() {
 }
 
 #[test]
-#[ignore = "package 2a"]
 fn analyse_a_text_while_it_is_typed() {
     let level = Field {
         path: FieldPath(vec![key("level")]),

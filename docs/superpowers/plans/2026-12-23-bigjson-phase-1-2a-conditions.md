@@ -32,45 +32,45 @@ All in `crates/bigjson-core/`. The modules under `src/cond/` are private.
 
 ## Task 1: Tokens and errors of the lexer
 
-- [ ] `every_token_kind`: one text for each kind of section 2; the kinds and spans of the tokens.
-- [ ] `the_first_bad_token_wins`: `a # "x` gives `Unexpected "#"`, 2–3.
-- [ ] `a_hyphen_after_a_letter`: `user-agent == "curl"` gives 0–10, `$line-1 == 0` gives 0–7, both with the message for a name.
-- [ ] `a_hyphen_after_a_digit`: `ts > 2026-12-1` gives 5–14, `10-3 == 7` gives 0–4, both with the message for a digit.
-- [ ] `a_slash_after_an_operand_divides`: `a / 2` holds a division, `a matches /2/` a regular expression.
-- [ ] `spans_count_utf16`: `"😀" == #` gives 8–9.
-- [ ] More: escapes of both kinds of quotes, places of a word (2.1), dates that do not fit, messages of 14.5, a run that begins inside a token.
-- [ ] Commit.
+- [x] `every_token_kind`: one text for each kind of section 2; the kinds and spans of the tokens.
+- [x] `the_first_bad_token_wins`: `a # "x` gives `Unexpected "#"`, 2–3.
+- [x] `a_hyphen_after_a_letter`: `user-agent == "curl"` gives 0–10, `$line-1 == 0` gives 0–7, both with the message for a name.
+- [x] `a_hyphen_after_a_digit`: `ts > 2026-12-1` gives 5–14, `10-3 == 7` gives 0–4, both with the message for a digit.
+- [x] `a_slash_after_an_operand_divides`: `a / 2` holds a division, `a matches /2/` a regular expression.
+- [x] `spans_count_utf16`: `"😀" == #` gives 8–9.
+- [x] More: escapes of both kinds of quotes, places of a word (2.1), dates that do not fit, messages of 14.5, a run that begins inside a token.
+- [x] Commit.
 
 ## Task 2: The parser
 
-- [ ] Switch on `say_what_is_wrong` and `say_what_a_condition_reads`.
-- [ ] `precedence`: the trees of `not a == 1 and b or c`, `-2 * 3 + 4 == -2`, `10 - 1 - 3 == 6`.
-- [ ] `every_message_of_section_12`: each row of 12.1 and 12.2 with its trigger, message and span.
-- [ ] `the_hints`: `a is and` suggests `int`, `lenght(a)` suggests `len`, `msg contain "x"` suggests `contains`; a word that is like none has no hint.
-- [ ] `two_hundred_levels`: 200 parentheses compile, 201 give `This condition is nested too deeply` at the last one; the same for calls, `not` and unary minus.
-- [ ] `the_smallest_integer_is_exact`: `-9223372036854775808` is that integer.
-- [ ] More: a sum of 100,000 parts compiles, because a chain is no nesting.
-- [ ] Commit.
+- [x] Switch on `say_what_is_wrong` and `say_what_a_condition_reads`.
+- [x] `precedence`: the trees of `not a == 1 and b or c`, `-2 * 3 + 4 == -2`, `10 - 1 - 3 == 6`.
+- [x] `every_message_of_section_12`: each row of 12.1 and 12.2 with its trigger, message and span.
+- [x] `the_hints`: `a is and` suggests `int`, `lenght(a)` suggests `len`, `msg contain "x"` suggests `contains`; a word that is like none has no hint.
+- [x] `two_hundred_levels`: 200 parentheses compile, 201 give `This condition is nested too deeply` at the last one; the same for calls, `not` and unary minus.
+- [x] `the_smallest_integer_is_exact`: `-9223372036854775808` is that integer.
+- [x] More: a sum of 100,000 parts compiles, because a chain is no nesting.
+- [x] Commit.
 
 ## Task 3: Testing
 
-- [ ] `three_values`: all 9 combinations of `and` and of `or`, and `not`, on a broken record.
-- [ ] `every_operator_with_a_fan`: each row of the table in 7.3 on `[]`, one item and two items.
-- [ ] `integers_are_exact`: the examples of 14.3 and the number cases of the cases file.
-- [ ] `arithmetic_without_a_number`: `a / 0 != 1` is false, `not (a / 0 == 1)` is true, and the other rules of 14.1.
-- [ ] `equals_a_plain_evaluation` (property, 2,000 cases): generated conditions on generated records, valid and broken, against the slow evaluator.
-- [ ] More: the cases of the cases file with the stand-in; records too large to test; `$key` and an inserted record; deep and long values.
-- [ ] Commit.
+- [x] `three_values`: all 9 combinations of `and` and of `or`, and `not`, on a broken record.
+- [x] `every_operator_with_a_fan`: each row of the table in 7.3 on `[]`, one item and two items.
+- [x] `integers_are_exact`: the examples of 14.3 and the number cases of the cases file.
+- [x] `arithmetic_without_a_number`: `a / 0 != 1` is false, `not (a / 0 == 1)` is true, and the other rules of 14.1.
+- [x] `equals_a_plain_evaluation` (property, 2,000 cases): generated conditions on generated records, valid and broken, against the slow evaluator.
+- [x] More: the cases of the cases file with the stand-in; records too large to test; `$key` and an inserted record; deep and long values.
+- [x] Commit.
 
 ## Task 4: The editor
 
-- [ ] Switch on `analyse_a_text_while_it_is_typed`.
-- [ ] `every_place_of_section_13`: each row of 13.2 with what 13.3 offers there.
-- [ ] `operators_fit_the_field`: each row of 13.4, and `$key` (14.4).
-- [ ] `it_never_fails` (property): any text and any cursor; no panic, tokens do not overlap.
-- [ ] `a_whole_profile_has_exact_shares`: no `≈`.
-- [ ] More: the completion tests of the preview.
-- [ ] Commit.
+- [x] Switch on `analyse_a_text_while_it_is_typed`.
+- [x] `every_place_of_section_13`: each row of 13.2 with what 13.3 offers there.
+- [x] `operators_fit_the_field`: each row of 13.4, and `$key` (14.4).
+- [x] `it_never_fails` (property): any text and any cursor; no panic, tokens do not overlap.
+- [x] `a_whole_profile_has_exact_shares`: no `≈`.
+- [x] More: what is replaced, scopes of `any`, `all` and `count`, details, `$key`.
+- [x] Commit.
 
 ## Task 5: Joining (second pull request)
 
