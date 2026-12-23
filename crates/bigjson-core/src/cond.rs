@@ -5,18 +5,26 @@
 //! (`docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md`) defines
 //! the language. Its section 14 wins over the others.
 
-#[allow(dead_code, reason = "the next steps of package 2a use it")]
+mod facts;
 mod lexer;
-#[allow(dead_code, reason = "the next steps of package 2a use it")]
+mod moment;
+#[allow(dead_code, reason = "the next step of package 2a uses all of it")]
 mod number;
-#[allow(dead_code, reason = "the next steps of package 2a use it")]
+mod outside;
+mod parser;
+#[allow(dead_code, reason = "the next step of package 2a uses all of it")]
 mod pattern;
+#[cfg(test)]
+mod stand_in;
+#[allow(dead_code, reason = "the next step of package 2a uses all of it")]
+mod tree;
 
 use crate::error::ErrorCode;
 use crate::kind::ContainerKind;
 use crate::path::FieldPath;
 use crate::profile::Profile;
 use crate::truth::Truth;
+use outside::{Core, Outside};
 
 /// A part of the text of a condition, in UTF-16 units from its start, as
 /// JavaScript counts. The column that the user sees is `start + 1`.
@@ -74,7 +82,8 @@ impl ConditionError {
 
 /// A compiled condition. Several threads can test records with it at once.
 pub struct Condition {
-    _private: (),
+    reads: Reads,
+    highlights: Vec<Highlight>,
 }
 
 /// A field of the record itself, not of its content (Conditions reference,
@@ -166,8 +175,14 @@ pub enum Content<'a> {
 /// The first error in the text. A text that is empty or only white space is an
 /// error too: the caller treats it as "no filter" and does not call this.
 pub fn compile(text: &str) -> Result<Condition, ConditionError> {
-    let _ = text;
-    todo!("package 2a")
+    let tree = parse::<Core>(text)?;
+    let (reads, highlights) = facts::facts(&tree);
+    Ok(Condition { reads, highlights })
+}
+
+fn parse<O: Outside>(text: &str) -> Result<tree::Tree, ConditionError> {
+    parser::parse(text, &lexer::tokens(text), O::DAY_EXISTS)
+        .map_err(|mistake| mistake.into_error(text))
 }
 
 impl Condition {
@@ -187,13 +202,13 @@ impl Condition {
     /// What the condition looks at.
     #[must_use]
     pub fn reads(&self) -> &Reads {
-        todo!("package 2a")
+        &self.reads
     }
 
     /// The texts to mark in the view, in the order of the condition.
     #[must_use]
     pub fn highlights(&self) -> &[Highlight] {
-        todo!("package 2a")
+        &self.highlights
     }
 }
 
