@@ -684,8 +684,14 @@ export class Scroller {
     this.#on.current();
   }
 
+  /** Several keys may come before the next frame. Each has to see what the one before it did. */
+  #catchUp(): void {
+    if (this.#wheel || !this.#isDrawn) this.#frame();
+  }
+
   /** Makes a line current, and scrolls just enough to show all of it. */
   select(line: Line): void {
+    this.#catchUp();
     this.#setCurrent(line);
     const row = this.#rowOf(line);
     if (row) {
@@ -706,6 +712,7 @@ export class Scroller {
 
   /** Makes the next or the previous line current; the first one on screen, if the current one is not there. */
   selectNeighbour(dir: Direction): void {
+    this.#catchUp();
     const { rows } = this.#layout;
     const row = this.#current && this.#rowOf(this.#current);
     const isOnScreen = row && row.y < this.#height && row.y + row.height > 0;

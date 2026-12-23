@@ -580,6 +580,33 @@ describe('keys', () => {
     expect(top(shown)).toBe(52);
   });
 
+  it('fast presses go on from line to line', async () => {
+    const shown = await showSmall();
+    const current = () => shown.view.lineAt(shown.host.querySelector('.current') as Element);
+    await goTo(shown, { number: 3 });
+    await select(shown, 18); // record 21
+    for (let i = 0; i < 9; i++) shown.key('ArrowDown'); // all before the next frame
+    await settle();
+    expect(current()).toEqual(shown.line(19));
+    expect(shown.numbers()[19]).toBe('30');
+    for (let i = 0; i < 25; i++) shown.key('ArrowUp');
+    await settle();
+    expect(current()).toEqual(shown.line(0));
+    expect(shown.numbers()[0]).toBe('5');
+  });
+
+  it('a current line just below the view is off screen', async () => {
+    const shown = await showSmall();
+    await goTo(shown, { number: 100 });
+    await select(shown, 19); // record 119
+    shown.wheel(-2 * LINE); // it is still drawn, but out of sight
+    await settle();
+    expect(shown.numbers()).toContain('119');
+    await press(shown, 'ArrowDown');
+    expect(shown.place().current).toEqual(shown.line(0));
+    expect(shown.numbers()[0]).toBe('98');
+  });
+
   it('pages', async () => {
     const shown = await showSmall();
     await press(shown, 'PageDown');
