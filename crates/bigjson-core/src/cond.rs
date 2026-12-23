@@ -5,19 +5,23 @@
 //! (`docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md`) defines
 //! the language. Its section 14 wins over the others.
 
+mod eval;
 mod facts;
 mod lexer;
 mod moment;
-#[allow(dead_code, reason = "the next step of package 2a uses all of it")]
 mod number;
 mod outside;
 mod parser;
-#[allow(dead_code, reason = "the next step of package 2a uses all of it")]
 mod pattern;
 #[cfg(test)]
+mod plain;
+mod program;
+#[cfg(test)]
+mod property_tests;
+#[cfg(test)]
 mod stand_in;
-#[allow(dead_code, reason = "the next step of package 2a uses all of it")]
 mod tree;
+mod value;
 
 use crate::error::ErrorCode;
 use crate::kind::ContainerKind;
@@ -82,6 +86,7 @@ impl ConditionError {
 
 /// A compiled condition. Several threads can test records with it at once.
 pub struct Condition {
+    program: program::Program<<Core as Outside>::Picker>,
     reads: Reads,
     highlights: Vec<Highlight>,
 }
@@ -177,7 +182,11 @@ pub enum Content<'a> {
 pub fn compile(text: &str) -> Result<Condition, ConditionError> {
     let tree = parse::<Core>(text)?;
     let (reads, highlights) = facts::facts(&tree);
-    Ok(Condition { reads, highlights })
+    Ok(Condition {
+        program: program::program::<Core>(&tree),
+        reads,
+        highlights,
+    })
 }
 
 fn parse<O: Outside>(text: &str) -> Result<tree::Tree, ConditionError> {
@@ -195,8 +204,7 @@ impl Condition {
     /// condition reads neither a field nor `$valid`.
     #[must_use]
     pub fn test(&self, subject: &Subject<'_>) -> Truth {
-        let _ = subject;
-        todo!("package 2a")
+        eval::test::<Core>(&self.program, subject)
     }
 
     /// What the condition looks at.

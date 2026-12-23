@@ -3,6 +3,8 @@
 
 use std::cmp::Ordering;
 
+use super::lexer::Arithmetic;
+
 /// A number, as a condition compares it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Number {
@@ -131,6 +133,92 @@ impl Number {
     }
 }
 
+// ------------------------------------------------------------------ arithmetic
+
+impl Number {
+    /// A calculated double. `None` when it is too large or not a number.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        reason = "the double is whole and in the range"
+    )]
+    fn calculated(value: f64) -> Option<Self> {
+        let whole = value.fract() == 0.0;
+        if whole && value >= SMALLEST as f64 && value < LARGEST as f64 {
+            return Some(Self::exact(value as i128));
+        }
+        value.is_finite().then_some(Self {
+            size: Size::Double(value),
+            whole,
+        })
+    }
+
+    /// Calculates exactly when both numbers and the result are 64-bit integers,
+    /// with doubles otherwise. `None` is "no number" (Conditions reference,
+    /// section 14.1).
+    pub(super) fn calculate(self, operator: Arithmetic, other: Self) -> Option<Self> {
+        if matches!(operator, Arithmetic::Divide | Arithmetic::Remainder)
+            && other.as_double() == 0.0
+        {
+            return None;
+        }
+        if let (Size::Exact(a), Size::Exact(b)) = (self.size, other.size) {
+            let exact = match operator {
+                Arithmetic::Add => a.checked_add(b),
+                Arithmetic::Subtract => a.checked_sub(b),
+                Arithmetic::Multiply => a.checked_mul(b),
+                Arithmetic::Divide => (a % b == 0).then(|| a / b),
+                Arithmetic::Remainder => Some(a % b),
+            };
+            if let Some(value) = exact.filter(|value| (SMALLEST..=LARGEST).contains(value)) {
+                return Some(Self::exact(value));
+            }
+        }
+        let (a, b) = (self.as_double(), other.as_double());
+        Self::calculated(match operator {
+            Arithmetic::Add => a + b,
+            Arithmetic::Subtract => a - b,
+            Arithmetic::Multiply => a * b,
+            Arithmetic::Divide => a / b,
+            Arithmetic::Remainder => a % b,
+        })
+    }
+
+    pub(super) fn negative(self) -> Option<Self> {
+        Self::exact(0).calculate(Arithmetic::Subtract, self)
+    }
+
+    /// The number as `JSON.stringify` writes it, but with every digit of a
+    /// 64-bit integer.
+    pub(super) fn to_json(self) -> String {
+        let value = match self.size {
+            Size::Exact(value) => return value.to_string(),
+            Size::Double(value) => value,
+        };
+        let sign = if value < 0.0 { "-" } else { "" };
+        let shortest = format!("{:e}", value.abs());
+        let (digits, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+        let digits = digits.replace('.', "");
+        let exponent: i32 = exponent.parse().unwrap_or_default();
+        let zeros = |count: i32| "0".repeat(usize::try_from(count).unwrap_or_default());
+        let length = i32::try_from(digits.len()).unwrap_or(i32::MAX);
+        let number = match exponent {
+            21.. | ..-6 => {
+                let (first, others) = digits.split_at(1);
+                let point = if others.is_empty() { "" } else { "." };
+                format!("{first}{point}{others}e{exponent:+}")
+            }
+            ..0 => format!("0.{}{digits}", zeros(-exponent - 1)),
+            _ if length <= exponent + 1 => format!("{digits}{}", zeros(exponent + 1 - length)),
+            _ => {
+                let (before, after) = digits.split_at(usize::try_from(exponent + 1).unwrap_or(1));
+                format!("{before}.{after}")
+            }
+        };
+        format!("{sign}{number}")
+    }
+}
+
 /// An exponent, cut to what fits. The text holds a sign and digits only.
 fn exponent_of(text: &str) -> i64 {
     text.parse().unwrap_or(if text.starts_with('-') {
@@ -214,5 +302,63 @@ mod tests {
         assert_eq!(number("1.5").position(), None);
         assert_eq!(number("18446744073709551615").position(), Some(i64::MAX));
         assert_eq!(number("-1e400").position(), Some(i64::MIN));
+    }
+
+    #[test]
+    fn calculations_are_exact_when_they_can_be() {
+        use Arithmetic::{Add, Divide, Multiply, Remainder, Subtract};
+        let calculate = |a: &str, operator, b: &str| {
+            let result = number(a).calculate(operator, number(b));
+            result.map_or_else(|| "none".to_owned(), Number::to_json)
+        };
+        for (a, operator, b, result) in [
+            ("9007199254740993", Add, "2", "9007199254740995"),
+            (
+                "18446744073709551615",
+                Subtract,
+                "1",
+                "18446744073709551614",
+            ),
+            ("18446744073709551615", Add, "1", "18446744073709552000"),
+            (
+                "18446744073709551615",
+                Multiply,
+                "18446744073709551615",
+                "3.402823669209385e+38",
+            ),
+            ("9007199254740993", Divide, "1", "9007199254740993"),
+            ("10", Divide, "4", "2.5"),
+            ("-7", Remainder, "5", "-2"),
+            ("7", Remainder, "-5", "2"),
+            ("5.5", Remainder, "2", "1.5"),
+            ("2.5", Multiply, "2", "5"),
+            ("1", Divide, "0", "none"),
+            ("1", Remainder, "0.0", "none"),
+            ("1e308", Multiply, "10", "none"),
+            ("1e400", Subtract, "1", "none"),
+        ] {
+            assert_eq!(calculate(a, operator, b), result, "{a} {operator:?} {b}");
+        }
+        assert_eq!(number("5").negative(), Some(number("-5")));
+        assert_eq!(number("0").negative(), Some(number("0")));
+        assert_eq!(number("1e400").negative(), None);
+        let five = number("2.5").calculate(Multiply, number("2"));
+        assert!(five.is_some_and(Number::is_whole));
+    }
+
+    #[test]
+    fn a_number_is_written_as_javascript_does() {
+        for (text, json) in [
+            ("0.1", "0.1"),
+            ("-12.5", "-12.5"),
+            ("0.000001", "0.000001"),
+            ("0.0000001", "1e-7"),
+            ("1.25e-10", "1.25e-10"),
+            ("1e20", "100000000000000000000"),
+            ("123456789012345680000", "123456789012345680000"),
+            ("1.5e21", "1.5e+21"),
+        ] {
+            assert_eq!(number(text).to_json(), json, "{text}");
+        }
     }
 }
