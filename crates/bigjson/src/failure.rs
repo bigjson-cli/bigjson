@@ -1,8 +1,9 @@
 //! One error type for everything that the server reports to a page.
 
+use bigjson_core::cond::ConditionError;
 use bigjson_core::error::{Error, ErrorCode};
 
-use crate::protocol;
+use crate::protocol::{self, TextRange};
 
 /// Why something did not work, ready to be sent as the event `error`.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -11,6 +12,9 @@ pub struct Failure {
     pub code: protocol::ErrorCode,
     /// A full sentence for the user (spec, section 17).
     pub message: String,
+    /// What to underline in the text of a filter. Only with the codes `filter`
+    /// and `regex`.
+    pub span: Option<TextRange>,
 }
 
 impl Failure {
@@ -18,6 +22,7 @@ impl Failure {
         Self {
             code,
             message: message.into(),
+            span: None,
         }
     }
 }
@@ -27,6 +32,20 @@ impl Failure {
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         Self::new(from_core(error.code()), error.to_string())
+    }
+}
+
+/// Also keeps the place of the error in the text.
+impl From<ConditionError> for Failure {
+    fn from(error: ConditionError) -> Self {
+        let span = error.span();
+        Self {
+            span: Some(TextRange {
+                start: span.start as u64,
+                end: span.end as u64,
+            }),
+            ..Self::new(from_core(error.code()), error.to_string())
+        }
     }
 }
 
@@ -50,6 +69,8 @@ fn from_core(code: ErrorCode) -> protocol::ErrorCode {
 
 #[cfg(test)]
 mod tests {
+    use bigjson_core::cond::compile;
+
     use super::*;
 
     #[test]
@@ -68,5 +89,21 @@ mod tests {
         assert_eq!(failure.code, protocol::ErrorCode::NotFound);
         assert_eq!(failure.message, "No file at a.jsonl");
         assert_eq!(failure.to_string(), failure.message);
+        assert_eq!(failure.span, None);
+    }
+
+    #[test]
+    fn an_error_of_a_condition_keeps_its_span() {
+        for (text, code, start, end) in [
+            ("level ==", protocol::ErrorCode::Filter, 8, 8),
+            ("a matches /(?=b)/", protocol::ErrorCode::Regex, 10, 17),
+        ] {
+            let error = compile(text).err().expect("an error");
+            let message = error.to_string();
+            let failure = Failure::from(error);
+            assert_eq!(failure.code, code, "{text}");
+            assert_eq!(failure.message, message);
+            assert_eq!(failure.span, Some(TextRange { start, end }), "{text}");
+        }
     }
 }

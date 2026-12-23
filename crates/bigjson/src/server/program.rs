@@ -6,6 +6,7 @@ use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use tokio::runtime::{Builder, Runtime};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -45,16 +46,22 @@ pub(super) fn run(mut options: Options) -> ExitCode {
         }
         options.clear_cache = false;
     }
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build();
-    let runtime = match runtime {
+    let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(error) => return fail(&format!("bigjson cannot start: {error}")),
     };
     let code = runtime.block_on(serve(options, folders));
     runtime.shutdown_timeout(END_TIME_MAX);
     code
+}
+
+/// The runtime of the server, for the program and for tests.
+///
+/// # Errors
+///
+/// The system gives no threads, or no way to wait for events.
+pub fn runtime() -> io::Result<Runtime> {
+    Builder::new_multi_thread().enable_all().build()
 }
 
 async fn serve(options: Options, folders: Folders) -> ExitCode {
