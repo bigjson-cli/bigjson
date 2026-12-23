@@ -1,0 +1,119 @@
+// Starts the built program, and makes the files that it is given. The end-to-end
+// tests and the contract test share it.
+//
+// Both need `cargo build --release -p bigjson` and, for the program to hold the
+// page, `npm run build` before it.
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { existsSync, renameSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** The root of the repository. */
+export const repository = fileURLToPath(new URL('../..', import.meta.url));
+
+const PROGRAM =
+  process.env.BIGJSON_BIN ??
+  join(repository, 'target', 'release', process.platform === 'win32' ? 'bigjson.exe' : 'bigjson');
+
+/** How long the program may take to print its link. It reads nothing before that. */
+const LINK_TIME_MAX = 30_000;
+/** How long it may take to end after it was asked to. */
+const END_TIME_MAX = 5_000;
+
+export interface Generated {
+  dataset?: 'events' | 'orders' | 'users';
+  records?: number;
+  /** As `cargo xtask gen --size`, such as `2GiB`. */
+  size?: string;
+}
+
+/**
+ * A file of `cargo xtask gen`, below `target/gen/`. It is made once: a run that
+ * finds it takes it as it is. A test that changes a file copies it first.
+ */
+export function generate(name: string, { dataset = 'events', records, size }: Generated): string {
+  const folder = join(repository, 'target', 'gen', 'tests');
+  const amount = size ?? String(records);
+  const path = join(folder, `${amount}-${name}`);
+  if (existsSync(path)) return path;
+  const half = `${path}.${process.pid}`;
+  const limit = size ? ['--size', size] : ['--records', String(records)];
+  execFileSync('cargo', ['xtask', 'gen', '--dataset', dataset, ...limit, '--out', half], {
+    cwd: repository,
+    stdio: 'pipe',
+  });
+  renameSync(half, path);
+  return path;
+}
+
+export interface Program {
+  /** The link that it printed, with the token. */
+  readonly url: string;
+  /** Asks it to end, and waits until it has. A second call does nothing. */
+  stop(): Promise<void>;
+}
+
+export interface StartOptions {
+  /** Its own folder for the cache, the copies and the preferences. */
+  data: string;
+  /** The folder in which it is started. */
+  cwd?: string;
+  files?: string[];
+  /** `null`: the program chooses, as for a user. */
+  port?: number | null;
+}
+
+export async function startProgram(options: StartOptions): Promise<Program> {
+  const { data, files = [], port = 0 } = options;
+  if (!existsSync(PROGRAM)) throw new Error(`No program at ${PROGRAM}: cargo build --release -p bigjson`);
+  const cwd = options.cwd ?? join(data, 'start');
+  await mkdir(cwd, { recursive: true });
+  // Port 0: the system gives a free port, and none that a browser refuses.
+  const args = ['--no-open', ...(port === null ? [] : ['--port', String(port)]), ...files];
+  const child = spawn(PROGRAM, args, {
+    cwd,
+    env: { ...process.env, BIGJSON_DATA_DIR: join(data, 'data') },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const ended = new Promise<void>((resolve) => child.once('close', () => resolve()));
+  const stop = () => end(child, ended);
+  // A test run that is stopped leaves no program behind.
+  const kill = () => child.kill('SIGKILL');
+  process.once('exit', kill);
+  void ended.then(() => process.off('exit', kill));
+  try {
+    return { url: await linkOf(child), stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+function linkOf(child: ChildProcess): Promise<string> {
+  let said = '';
+  return new Promise((resolve, reject) => {
+    const fail = (why: string) => reject(new Error(`bigjson ${why}:\n${said}`));
+    const timer = setTimeout(() => fail('printed no link'), LINK_TIME_MAX);
+    const read = (chunk: Buffer) => {
+      said += chunk.toString();
+      const link = /^(http:\/\/\S+\?t=\S+)$/m.exec(said)?.[1];
+      if (!link) return;
+      clearTimeout(timer);
+      resolve(link);
+    };
+    child.stdout?.on('data', read);
+    child.stderr?.on('data', read);
+    child.once('error', (error) => fail(`did not start (${error.message})`));
+    child.once('close', (code) => fail(`ended with ${code} and no link`));
+  });
+}
+
+async function end(child: ChildProcess, ended: Promise<void>): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  // On Windows the process is ended at once: there is no interrupt to send.
+  child.kill('SIGINT');
+  const timer = setTimeout(() => child.kill('SIGKILL'), END_TIME_MAX);
+  await ended;
+  clearTimeout(timer);
+}

@@ -9,6 +9,12 @@
     "indentWidth": 2,
     "lineWidth": 110
   },
+  "overrides": [
+    {
+      "includes": ["test/**", "contract/**"],
+      "linter": { "domains": { "playwright": "none" } }
+    }
+  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "single"

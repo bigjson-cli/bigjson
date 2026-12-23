@@ -340,6 +340,32 @@ describe('what stays in place', () => {
     expect(shown.y({ ...record, kind: 'open' })).toBe(at);
   });
 
+  it('two texts within one frame do not move the rows', async () => {
+    const list = JSON.stringify(Array.from({ length: 2_000 }, (_, i) => i));
+    const texts = Array.from({ length: 400 }, (_, i) => (i === 200 || i === 201 ? list : `"record ${i}"`));
+    const shown = await show({ samples: [fileOf(texts)] });
+    for (const position of [200, 201]) shown.place().folds.setOpen(idOf(shown, position), [], true);
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await goTo(shown, { number: 206 });
+    shown.wheel(-6 * LINE + 5);
+    await settle();
+    expect(shown.texts().slice(0, 4)).toEqual(['reading…', '[', 'reading…', '"record 202"']);
+    const line = shown.line(1); // the first line of the lower record
+    const y = shown.y(line);
+    // Both answers in one turn, the lower record first: no frame comes between them.
+    const asked = shown.backend.requests('record.get');
+    for (const position of [201, 200]) {
+      const request = asked.find(({ record }) => record === idOf(shown, position));
+      const facts = { rev: 0, bytes: list.length, valid: true };
+      shown.backend.push({ re: request?.id, ...facts, text: list });
+    }
+    await until(() => !shown.texts().includes('reading…'), 'the texts');
+    await settle();
+    expect(shown.y(line)).toBe(y);
+    // The upper list has grown upwards, out of the view.
+    expect(shown.texts().slice(0, 3)).toEqual([']', '[', '0,']);
+  });
+
   it('a text that comes after a small scroll up does not move the rows', async () => {
     const list = JSON.stringify(Array.from({ length: 2_000 }, (_, i) => i));
     const texts = Array.from({ length: 400 }, (_, i) => (i === 210 ? list : `"record ${i}"`));

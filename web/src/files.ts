@@ -57,6 +57,8 @@ export interface Place {
   readonly path: ContainerPath;
   /** From the file to this container; the last one is this. */
   readonly crumbs: readonly Crumb[];
+  /** The records that the index of the container has found so far. */
+  readonly found: number;
   /** `null` while the view is being opened, or when that failed. */
   windows: Windows | null;
   failed: RequestError | null;
@@ -92,7 +94,6 @@ export class TabPlace implements Place {
   fraction = 0;
   current: LineRef | null = null;
   profile: ProfileGetAnswer | null = null;
-  /** The records of the container that the index has found so far. */
   found = 0;
   /** The view that is being opened. An answer to an older request is dropped. */
   opening: symbol | null = null;
@@ -119,6 +120,9 @@ export class TabPlace implements Place {
     this.windows?.close();
     this.windows = null;
     this.opening = null;
+    // The index of a container inside the file goes with its views: after a
+    // reload it starts anew. That of the file itself is told to all tabs.
+    if (this.path.length > 0) this.found = 0;
   }
 }
 

@@ -42,7 +42,10 @@ export function mountStatusBar(session: Session): StatusBar {
   function total(): number | null {
     const { active, place } = session;
     if (!active || !place) return null;
-    return place.windows?.view.records ?? (place.path.length === 0 ? active.found : null);
+    const known = place.windows?.view.records;
+    if (known !== null && known !== undefined) return known;
+    if (place.path.length === 0) return active.found;
+    return place.found > 0 ? place.found : null;
   }
 
   function showFacts(): void {
