@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use bigjson::prefs::Store;
 use bigjson::protocol::{Empty, ErrorCode, HistoryEntry, Prefs, PrefsSet, Theme};
+use bigjson_core::limits::MESSAGE_MAX_BYTES;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -321,6 +322,105 @@ fn a_filter_that_is_too_long_is_not_kept() {
     assert_eq!(failure.message, "This filter is too long");
     // Not compared with `assert_eq`: its message would have both texts.
     assert!(history(folder.path(), &store) == [(longest, false)]);
+}
+
+/// A filter of exactly 1 MiB, the longest that is allowed.
+fn long_filter(number: usize) -> String {
+    let mut text = number.to_string();
+    text.push_str(&"x".repeat(1024 * 1024 - text.len()));
+    text
+}
+
+/// The first bytes of each text, with its star: the whole texts are too long
+/// for the message of a failed test.
+fn beginnings(history: &[HistoryEntry]) -> Vec<(&str, bool)> {
+    let beginning = |entry: &HistoryEntry| entry.text.find('x').unwrap_or(entry.text.len());
+    history
+        .iter()
+        .map(|entry| (&entry.text[..beginning(entry)], entry.starred))
+        .collect()
+}
+
+#[test]
+fn a_long_history_fits_into_a_message() {
+    let folder = folder();
+    let store = open(folder.path());
+    for number in 0..40 {
+        use_filter(&store, &long_filter(number));
+    }
+    let prefs = store.prefs();
+    let answer = serde_json::to_string(&prefs).expect("JSON");
+    assert!((answer.len() as u64) < MESSAGE_MAX_BYTES);
+    assert_eq!(
+        beginnings(&prefs.history),
+        [("39", false), ("38", false), ("37", false), ("36", false)]
+    );
+    assert!(open(folder.path()).prefs() == prefs);
+}
+
+#[test]
+fn starred_filters_are_never_dropped_for_room() {
+    let folder = folder();
+    let store = open(folder.path());
+    for number in 0..3 {
+        use_filter(&store, &long_filter(number));
+    }
+    star_filter(&store, &long_filter(0));
+    for number in 3..8 {
+        use_filter(&store, &long_filter(number));
+    }
+    assert_eq!(
+        beginnings(&store.prefs().history),
+        [("7", false), ("6", false), ("5", false), ("0", true)]
+    );
+}
+
+#[test]
+fn a_history_full_of_stars_takes_no_more() {
+    let folder = folder();
+    let store = open(folder.path());
+    for number in 0..4 {
+        use_filter(&store, &long_filter(number));
+        star_filter(&store, &long_filter(number));
+    }
+    let failure = store
+        .set(PrefsSet::HistoryUse("a".to_owned()))
+        .expect_err("there is no room");
+    assert_eq!(failure.code, ErrorCode::Filter);
+    assert_eq!(
+        failure.message,
+        "The filter history is full. Remove a starred filter first."
+    );
+    let before = [("3", true), ("2", true), ("1", true), ("0", true)];
+    assert_eq!(beginnings(&store.prefs().history), before);
+    assert_eq!(beginnings(&open(folder.path()).prefs().history), before);
+
+    // It needs no more room.
+    use_filter(&store, &long_filter(1));
+    assert_eq!(
+        beginnings(&store.prefs().history),
+        [("1", true), ("3", true), ("2", true), ("0", true)]
+    );
+}
+
+#[test]
+fn a_history_above_the_limit_is_cut_at_its_next_change() {
+    let folder = folder();
+    let stored: Vec<_> = (0..6)
+        .map(|number| HistoryEntry {
+            text: long_filter(number),
+            starred: number == 5,
+        })
+        .collect();
+    let content = serde_json::json!({ "history": stored });
+    fs::write(file(folder.path()), content.to_string()).expect("a file");
+    let store = open(folder.path());
+    assert!(store.prefs().history == stored);
+    use_filter(&store, "a");
+    assert_eq!(
+        beginnings(&store.prefs().history),
+        [("a", false), ("0", false), ("1", false), ("5", true)]
+    );
 }
 
 #[test]

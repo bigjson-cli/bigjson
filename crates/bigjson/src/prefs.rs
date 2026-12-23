@@ -27,6 +27,11 @@ const HISTORY: &str = "history";
 /// The longest text of a filter.
 pub(crate) const FILTER_MAX_BYTES: usize = MIB as usize;
 
+/// The most that the texts of the filter history take together, so that the
+/// answer to `prefs.get` fits into a message, also when every character needs an
+/// escape.
+const HISTORY_MAX_BYTES: usize = 4 * MIB as usize;
+
 /// The content of the file, also the keys that this version does not know.
 type Content = Map<String, Value>;
 
@@ -103,25 +108,17 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// `filter`: a used filter is too long; nothing is changed. `internal`: the
-    /// setting could not be stored. The store then still has the new value for
-    /// this run.
+    /// `filter`: a used filter is too long, or the history has no room for it;
+    /// nothing is changed. `internal`: the setting could not be stored. The store
+    /// then still has the new value for this run.
     pub fn set(&self, change: PrefsSet) -> Result<(), Failure> {
         match change {
             PrefsSet::HistoryUse(text) => {
                 check_length(&text)?;
-                self.change_history(|history| use_filter(history, text))
+                self.change_history(Step::Use(text))
             }
-            PrefsSet::HistoryStar(HistoryEntry { text, starred }) => {
-                self.change_history(|history| {
-                    for entry in history.iter_mut().filter(|entry| entry.text == text) {
-                        entry.starred = starred;
-                    }
-                })
-            }
-            PrefsSet::HistoryClear(_) => {
-                self.change_history(|history| history.retain(|entry| entry.starred))
-            }
+            PrefsSet::HistoryStar(entry) => self.change_history(Step::Star(entry)),
+            PrefsSet::HistoryClear(_) => self.change_history(Step::Clear),
             value => self.set_value(&value),
         }
     }
@@ -140,13 +137,13 @@ impl Store {
     }
 
     /// Does one step on the history that is in the file now.
-    fn change_history(&self, step: impl FnOnce(&mut Vec<HistoryEntry>)) -> Result<(), Failure> {
-        self.change(HISTORY, |content| {
-            let mut history = list(content, HISTORY);
-            step(&mut history);
-            // Texts and flags can always be written.
-            serde_json::to_value(history).unwrap_or_default()
-        })
+    fn change_history(&self, step: Step) -> Result<(), Failure> {
+        let mut state = self.state();
+        let stored = self.read_again(&mut state);
+        let history = step.done_on(&state.content)?;
+        state.content.insert(HISTORY.to_owned(), history.clone());
+        state.unsaved.insert(HISTORY.to_owned(), history);
+        self.store(&mut state, stored)
     }
 
     /// Newest first, at most [`RECENT_FILES_MAX`].
@@ -188,7 +185,11 @@ impl Store {
         let new = new(&state.content);
         state.content.insert(key.to_owned(), new.clone());
         state.unsaved.insert(key.to_owned(), new);
+        self.store(&mut state, stored)
+    }
 
+    /// Writes what is known. `stored` is what reading the file has given.
+    fn store(&self, state: &mut State, stored: io::Result<()>) -> Result<(), Failure> {
         // A file that is there and cannot be read may be fine: it stays.
         stored
             .and_then(|()| self.write(&state.content))
@@ -243,19 +244,72 @@ pub(crate) fn check_length(filter: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Puts a filter first, with the star that it has, and drops the oldest ones
-/// without a star that are too many.
-fn use_filter(history: &mut Vec<HistoryEntry>, text: String) {
-    let starred = history
-        .iter()
-        .any(|entry| entry.starred && entry.text == text);
-    history.retain(|entry| entry.text != text);
-    history.insert(0, HistoryEntry { text, starred });
+/// One change of the filter history.
+#[derive(Debug)]
+enum Step {
+    /// Puts a filter first, with the star that it has.
+    Use(String),
+    /// Sets or takes away the star of a filter, if it is there.
+    Star(HistoryEntry),
+    /// Drops every filter without a star.
+    Clear,
+}
+
+impl Step {
+    /// The history of `content` after this step.
+    ///
+    /// # Errors
+    ///
+    /// `filter`: those with a star leave no room for the used one.
+    fn done_on(&self, content: &Content) -> Result<Value, Failure> {
+        let mut history: Vec<HistoryEntry> = list(content, HISTORY);
+        match self {
+            Self::Use(text) => {
+                let starred = history
+                    .iter()
+                    .any(|entry| entry.starred && entry.text == *text);
+                if !starred && bytes_with_star(&history) + text.len() > HISTORY_MAX_BYTES {
+                    return Err(Failure::new(
+                        ErrorCode::Filter,
+                        "The filter history is full. Remove a starred filter first.",
+                    ));
+                }
+                history.retain(|entry| entry.text != *text);
+                let text = text.clone();
+                history.insert(0, HistoryEntry { text, starred });
+            }
+            Self::Star(HistoryEntry { text, starred }) => {
+                for entry in history.iter_mut().filter(|entry| entry.text == *text) {
+                    entry.starred = *starred;
+                }
+            }
+            Self::Clear => history.retain(|entry| entry.starred),
+        }
+        drop_oldest(&mut history);
+        // Texts and flags can always be written.
+        Ok(serde_json::to_value(history).unwrap_or_default())
+    }
+}
+
+/// Drops the oldest filters without a star, until neither they are too many nor
+/// all texts together too long.
+fn drop_oldest(history: &mut Vec<HistoryEntry>) {
+    let mut bytes = bytes_with_star(history);
     let mut not_starred = 0;
     history.retain(|entry| {
-        not_starred += usize::from(!entry.starred);
-        entry.starred || not_starred <= FILTER_HISTORY_MAX
+        if entry.starred {
+            return true;
+        }
+        // Behind one that is dropped, none is kept: the sums only grow.
+        not_starred += 1;
+        bytes += entry.text.len();
+        not_starred <= FILTER_HISTORY_MAX && bytes <= HISTORY_MAX_BYTES
     });
+}
+
+fn bytes_with_star(history: &[HistoryEntry]) -> usize {
+    let starred = history.iter().filter(|entry| entry.starred);
+    starred.map(|entry| entry.text.len()).sum()
 }
 
 fn not_stored(reason: &str) -> Failure {
