@@ -1,0 +1,345 @@
+// A record, its folds and its opened text as lines.
+import { describe, expect, it } from 'vitest';
+import * as preview from '../../design/mockup/js/lines.js';
+import { RequestError } from '../src/client.ts';
+import { SAMPLE_FILES, type SampleFile, type SampleList } from '../src/demo/data.ts';
+import { DemoServer } from '../src/demo/server.ts';
+import { utf8Length } from '../src/demo/text.ts';
+import { FoldState } from '../src/folds.ts';
+import { buildLines, closedTokens, errorLine, findLine, type Line, type LinesOf } from '../src/lines.ts';
+import type { Outline, ValuePath, ViewRecord } from '../src/protocol/index.ts';
+import type { Opened } from '../src/windows.ts';
+import { connect } from './connect.ts';
+
+const KIB = 1024;
+const MIB = 1024 * KIB;
+
+const recordOf = (text: string, facts: Partial<ViewRecord> = {}): ViewRecord => ({
+  id: '7',
+  at: 7,
+  number: 1,
+  bytes: utf8Length(text),
+  valid: true,
+  text,
+  ...facts,
+});
+
+const whole = (text: string): Opened => ({ state: 'text', text, bytes: utf8Length(text), cut: false });
+
+/** The lines of a record that starts open. `opened` has the texts by the JSON of their path. */
+function linesOf(record: ViewRecord, change: Partial<LinesOf> & { texts?: Record<string, Opened> } = {}) {
+  const { texts = {}, ...rest } = change;
+  const folds = new FoldState();
+  folds.setAll(true, 2);
+  return buildLines({
+    record,
+    folds,
+    opened: (path) => texts[JSON.stringify(path)] ?? whole(record.text),
+    isMember: false,
+    children: null,
+    openWhole: MIB,
+    ...rest,
+  });
+}
+
+const kinds = (lines: readonly Line[]) => lines.map(({ kind }) => kind).join(' ');
+const outlineOf = (parts: Outline['parts'], cut = false): Opened => ({
+  state: 'outline',
+  outline: { parts, cut },
+  bytes: 5 * MIB,
+});
+
+describe('the lines of the preview', () => {
+  const textOf = (line: { name?: string | undefined; kind: string; value?: unknown; size?: number }) => {
+    const name = line.name === undefined ? '' : `${JSON.stringify(line.name)}: `;
+    const list = Array.isArray(line.value);
+    if (line.kind === 'open') return name + (list ? '[' : '{');
+    if (line.kind === 'close') return list ? ']' : '}';
+    if (line.kind === 'folded') return `${name}${list ? '[…]' : '{…}'} ${line.size}`;
+    // Differs, as the spec wants: a long text is cut when the lines are made, not when they are drawn.
+    if (line.kind === 'value' && typeof line.value === 'string' && line.value.length > 400) {
+      return name + JSON.stringify(line.value.slice(0, 400)).slice(0, -1);
+    }
+    return name + JSON.stringify(line.value);
+  };
+  const ourTextOf = (line: Line) => {
+    const name = line.name === undefined ? '' : `${line.name}: `;
+    if (line.kind === 'open') return name + (line.isList ? '[' : '{');
+    if (line.kind === 'close') return line.isList ? ']' : '}';
+    if (line.kind === 'folded') return `${name}${line.isList ? '[…]' : '{…}'} ${line.size}`;
+    return name + line.text;
+  };
+
+  // The preview notes the comma on the opening line too, but never draws it there.
+  const factsOf = ({ kind, depth, key, path, comma, foldable }: Line) => ({
+    ...{ kind, depth, key, path, foldable },
+    comma: comma && kind !== 'open',
+  });
+
+  it.each([0, 2])('of sample file %i', (file) => {
+    const list = SAMPLE_FILES[file]?.content as SampleList;
+    for (let index = 0; index < 50; index++) {
+      const { text, valid } = list.make(index);
+      for (const depth of [1, 2, 3, Number.POSITIVE_INFINITY]) {
+        for (const expanded of [true, false]) {
+          const folds = new preview.FoldState();
+          folds.setAll(expanded, depth);
+          const theirs = preview.buildLines(index, { valid, value: JSON.parse(text) }, folds) as Parameters<
+            typeof textOf
+          >[0][];
+          const ours = linesOf(recordOf(text), {
+            folds: Object.assign(new FoldState(), { depth, expanded }),
+          });
+          expect(ours.map(factsOf)).toEqual(theirs.map((line) => factsOf(line as unknown as Line)));
+          expect(ours.map(ourTextOf)).toEqual(theirs.map(textOf));
+        }
+      }
+    }
+  });
+});
+
+it('repeated names have their own keys', () => {
+  expect(linesOf(recordOf('{"a":1,"a":2}')).map(({ key }) => key)).toEqual(['[]', '["a"]', '["a"]#2', '[]/']);
+  const nested = linesOf(recordOf('{"a":{"x":1},"b":0,"a":{"x":2,"y":3},"a":[]}'));
+  expect(nested.map(({ key }) => key)).toEqual([
+    '[]',
+    ...['["a"]', '["a","x"]', '["a"]/'],
+    '["b"]',
+    ...['["a"]#2', '["a","x"]#2', '["a","y"]', '["a"]#2/'],
+    '["a"]#3',
+    '[]/',
+  ]);
+  expect(nested.every(({ path, key }) => key.startsWith(JSON.stringify(path)))).toBe(true);
+});
+
+it('a large list is lazy', async () => {
+  const { ask } = connect(new DemoServer({ samples: [SAMPLE_FILES[1] as SampleFile] }));
+  const { view } = await ask('view.open', { file: 1, container: [], spec: null });
+  const from = { fraction: 0 };
+  const fields = { view: view.id, from, dir: 1, count: 3, inclusive: true } as const;
+  const { records } = await ask('view.window', fields);
+  const [, meta, orders] = records as [ViewRecord, ViewRecord, ViewRecord];
+  const closed = { isMember: true, folds: new FoldState() };
+
+  const lazy = {
+    kind: 'lazy',
+    size: 250_000,
+    name: '"orders"',
+    isList: true,
+    foldable: true,
+    action: 'zoom',
+  };
+  expect(linesOf(orders, { ...closed, children: 250_000 })).toMatchObject([lazy]);
+  // Also while its end is not known, and before the profile has told how many there are.
+  expect(linesOf({ ...orders, bytes: null }, closed)).toMatchObject([{ ...lazy, size: null }]);
+  expect(kinds(linesOf(meta, closed))).toBe('compact');
+  // A large list in a list opens in parts.
+  expect(kinds(linesOf(orders, { folds: new FoldState() }))).toBe('compact');
+});
+
+describe('a large record', () => {
+  const stub = (kind: 'array' | 'object' | 'string', bytes: number, children: number | null) => ({
+    path: ['b'],
+    kind,
+    bytes,
+    children,
+  });
+  const large = recordOf('{"a":1,"b":[1,1', { bytes: 5 * MIB, cut: true, valid: null });
+  const open = (parts: Outline['parts'], cut = false, more: Record<string, Opened> = {}) =>
+    linesOf(large, { texts: { '[]': outlineOf(parts, cut), ...more } });
+
+  it('an outline shows stubs', () => {
+    const text = { ...stub('string', 400_000, null), path: ['c', 0] };
+    const lines = open(['{"a":1,"b":', stub('array', 300_000, 7), ',"c":[', text, ',2]}']);
+    expect(kinds(lines)).toBe('open value stub open stub value close close');
+    expect(lines[2]).toMatchObject({
+      name: '"b"',
+      path: ['b'],
+      size: 7,
+      bytes: 300_000,
+      isList: true,
+      comma: true,
+    });
+    expect(lines[4]).toMatchObject({ path: ['c', 0], size: null, bytes: 400_000, comma: true });
+    expect(lines[4]?.name).toBeUndefined();
+  });
+
+  it('a stub opens or zooms', () => {
+    const stubs = [stub('array', 300 * KIB, 7), stub('array', 2 * MIB, 7)];
+    const texts = [stub('string', 300 * KIB, null), stub('string', 2 * MIB, null)];
+    const actions = [...stubs, ...texts].map((one) => open(['{"b":', one, '}'])[1]?.action);
+    expect(actions).toEqual(['open', 'zoom', 'open', 'open']);
+  });
+
+  it('an opened stub shows its members', () => {
+    const folds = new FoldState();
+    folds.setAll(true, 1);
+    folds.showInFull('7', ['b']);
+    folds.setOpen('7', ['b'], true);
+    const parts = ['{"b":', stub('array', 300 * KIB, 2), ',"c":1}'];
+    const lines = (b: Opened) => linesOf(large, { folds, texts: { '[]': outlineOf(parts), '["b"]': b } });
+
+    const ready = lines(whole('[1,{"x":2}]'));
+    expect(kinds(ready)).toBe('open open value folded close value close');
+    expect(ready.map(({ key }) => key)).toEqual([
+      '[]',
+      '["b"]',
+      '["b",0]',
+      '["b",1]',
+      '["b"]/',
+      '["c"]',
+      '[]/',
+    ]);
+    expect(ready[1]).toMatchObject({ name: '"b"', comma: false });
+    expect(ready[4]).toMatchObject({ comma: true });
+
+    const waiting = lines({ state: 'pending' });
+    expect(kinds(waiting)).toBe('open open waiting value close');
+    expect(new Set(waiting.map(({ key }) => key)).size).toBe(5);
+
+    folds.setOpen('7', ['b'], false);
+    expect(kinds(lines(whole('[1,{"x":2}]')))).toBe('open folded value close');
+  });
+
+  it('a text that is too large to show', () => {
+    const start = `"${'x'.repeat(4 * KIB - 1)}`;
+    const cut: Opened = { state: 'text', text: start, bytes: 2 * MIB, cut: true };
+    const folds = new FoldState();
+    folds.setAll(true, 2);
+    folds.showInFull('7', ['b']);
+    const parts = ['{"b":', stub('string', 2 * MIB, null), '}'];
+    const [, line] = linesOf(large, { folds, texts: { '[]': outlineOf(parts), '["b"]': cut } });
+    expect(line).toMatchObject({ kind: 'value', text: start, bytes: 2 * MIB, action: 'copy', path: ['b'] });
+    expect(line?.reason).toBeUndefined();
+
+    const reason = 'unexpected character';
+    const broken = { ...large, valid: false, reason };
+    const bad: Opened = { state: 'text', text: '{"a" 1', bytes: 2 * MIB, cut: true };
+    expect(linesOf(broken, { texts: { '[]': bad } })).toMatchObject([
+      { kind: 'raw', text: '{"a" 1', bytes: 2 * MIB, action: 'copy', reason, foldable: true, isOpen: true },
+    ]);
+  });
+
+  it('an outline that was cut', () => {
+    const lines = open(['{"a":1,"b":[2,3'], true);
+    expect(kinds(lines)).toBe('open value open value value more');
+    expect(lines.at(-1)).toMatchObject({ key: '[]+', path: [], text: 'Zoom in to see all', action: 'zoom' });
+  });
+
+  it('a text that is on its way', () => {
+    const lines = linesOf(large, { texts: { '[]': { state: 'pending' } } });
+    expect(lines).toMatchObject([
+      { kind: 'open', key: '[]', isList: false, foldable: true },
+      { kind: 'waiting', depth: 1, text: 'reading…' },
+    ]);
+  });
+
+  it('a text that cannot be read', () => {
+    const error = new RequestError('read_failed', 'The file cannot be read: gone.');
+    const lines = linesOf(large, { texts: { '[]': { state: 'failed', error } } });
+    expect(lines).toMatchObject([{ kind: 'open' }, { kind: 'waiting', reason: error.message }]);
+  });
+});
+
+it('a broken record', () => {
+  const record = recordOf('{"a":1', { valid: false, reason: 'the value is not complete' });
+  expect(linesOf(record)).toMatchObject([
+    { kind: 'raw', key: '[]', text: '{"a":1', reason: 'the value is not complete', foldable: false },
+  ]);
+});
+
+it('a document that ends with an error', () => {
+  const error = { offset: 1234, reason: 'unexpected character', context: '}}\n  "x"' };
+  expect(errorLine('7', error, true)).toMatchObject({
+    id: '7',
+    kind: 'syntax-error',
+    text: '}} "x"',
+    reason: 'Syntax error at byte 1,234: unexpected character',
+    action: 'reopen',
+  });
+  expect(errorLine('7', error, false).action).toBeNull();
+});
+
+describe('long texts', () => {
+  const rest = 2_500;
+  const text = JSON.stringify({ a: 'x'.repeat(401), b: 'x'.repeat(400), c: 'x'.repeat(400 + rest) });
+
+  it('are cut at 400 characters', () => {
+    const [, a, b, c] = linesOf(recordOf(text));
+    expect(a).toMatchObject({ text: `"${'x'.repeat(400)}`, rest: 1, action: 'more' });
+    expect(b).toMatchObject({ text: `"${'x'.repeat(400)}"`, rest: 0, action: null });
+    expect(c).toMatchObject({ text: `"${'x'.repeat(400)}`, rest, action: 'more' });
+  });
+
+  it('are shown in full when that was asked for', () => {
+    const folds = new FoldState();
+    folds.setAll(true);
+    folds.showInFull('7', ['a']);
+    expect(linesOf(recordOf(text), { folds })[1]).toMatchObject({ rest: 0, action: null });
+  });
+
+  it('are never cut inside an escape or a character', () => {
+    const odd = `{"a":"${'x'.repeat(399)}\\u00e9zz","b":"${'x'.repeat(399)}\ud83d\ude00zz"}`;
+    const [, a, b] = linesOf(recordOf(odd));
+    expect(a?.text).toBe(`"${'x'.repeat(399)}\\u00e9`);
+    expect(b?.text).toBe(`"${'x'.repeat(399)}\ud83d\ude00`);
+    expect(b?.rest).toBe(2);
+  });
+
+  it('a record that is a long text opens in the same way', () => {
+    const start = recordOf(`"${'x'.repeat(4_000)}`, { bytes: 10_002, cut: true });
+    const folds = new FoldState();
+    expect(linesOf(start, { folds })).toMatchObject([{ kind: 'value', rest: 10_002 - 401, action: 'more' }]);
+    folds.showInFull('7', []);
+    const all = `"${'x'.repeat(10_000)}"`;
+    expect(linesOf(start, { folds, texts: { '[]': whole(all) } })).toMatchObject([{ text: all, rest: 0 }]);
+    expect(kinds(linesOf(start, { folds, texts: { '[]': { state: 'pending' } } }))).toBe('value waiting');
+  });
+});
+
+it('the length of a closed record', () => {
+  const long = `{"a": "${'x'.repeat(7_000 - 8)}"}`.slice(0, 7_000);
+  const read = (text: string, isCut: boolean, wrap: boolean) =>
+    closedTokens(text, isCut, wrap)
+      .map((token) => token.text)
+      .join('');
+  // The blank after the colon is not drawn, so it does not count.
+  const dense = long.replace(' ', '');
+  expect(read(long, false, false)).toBe(`${dense.slice(0, 700)}…`);
+  expect(read(long, false, true)).toBe(`${dense.slice(0, 6_000)}…`);
+  expect(read('[1, 2]', false, false)).toBe('[1,2]');
+  expect(read('[1, 2', true, false)).toBe('[1,2…');
+  expect(read(`"${'x'.repeat(698)}"`, false, false)).toHaveLength(700); // exactly as long: nothing is left out
+});
+
+it('a line is found again', () => {
+  const folds = new FoldState();
+  folds.setAll(true, 9);
+  const record = recordOf('{"a":{"b":{"c":1}},"d":2}');
+  const deep = linesOf(record, { folds }).find(({ key }) => key === '["a","b","c"]') as Line;
+  const end = linesOf(record, { folds }).at(-1) as Line;
+  expect(findLine(linesOf(record, { folds }), deep)).toBe(3);
+  folds.setAll(true, 1);
+  expect(findLine(linesOf(record, { folds }), deep)).toBe(1);
+  folds.setAll(false);
+  expect(findLine(linesOf(record, { folds }), deep)).toBe(0);
+  expect(findLine(linesOf(record, { folds }), end)).toBe(0);
+});
+
+it('very deep records open in part', () => {
+  const folds = new FoldState();
+  folds.openFully('7');
+  const lines = linesOf(recordOf('['.repeat(100_000) + ']'.repeat(100_000)), { folds });
+  const at = lines.findIndex(({ kind }) => kind === 'lazy');
+  expect(lines[at]).toMatchObject({ depth: 500, size: 1, action: 'zoom' });
+  expect(lines[at]?.path).toHaveLength(500);
+  expect(kinds(lines.slice(at + 1))).toBe(Array(500).fill('close').join(' '));
+});
+
+it('a record that is not there', () => {
+  const folds = new FoldState();
+  const path: ValuePath = [];
+  expect(linesOf(null as never, { folds, record: null, id: '9' })).toMatchObject([
+    { id: '9', kind: 'gone', path },
+  ]);
+});
