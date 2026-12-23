@@ -5,7 +5,8 @@
 use std::thread;
 use std::time::Instant;
 
-use bigjson_core::cond::{Content, Subject, compile};
+use bigjson_core::cond::{Content, STACK_BYTES, Subject, analyze, compile};
+use bigjson_core::kind::ContainerKind;
 use bigjson_core::truth::Truth;
 use proptest::prelude::*;
 use proptest::sample::select;
@@ -15,9 +16,8 @@ mod plain;
 
 use plain::{LINE, Sample, fixed_samples, samples};
 
-/// The stack of a thread that Rust starts, which is what the threads of a pass
-/// have. The main thread of a test can have more.
-const STACK_BYTES: usize = 2 * 1024 * 1024;
+/// Half of what a thread that tests conditions has.
+const HALF_THE_STACK: usize = STACK_BYTES / 2;
 
 /// Wide enough for a slow machine, and far below what a square of the lengths
 /// here would need.
@@ -289,14 +289,15 @@ fn deep_records_need_no_stack() {
             start.elapsed()
         );
     };
-    let thread = thread::Builder::new().stack_size(STACK_BYTES);
+    let thread = thread::Builder::new().stack_size(HALF_THE_STACK);
     let thread = thread.spawn(test).expect("a thread starts");
     thread.join().expect("the test passes");
 }
 
-/// Each way to nest, as deep as a condition may be, on records of the same shape.
+/// Each way to nest, as deep as a condition may be: compiled, analysed, and tested
+/// on records of the same shape.
 #[test]
-fn the_deepest_conditions_need_no_more_stack_than_a_thread_has() {
+fn the_worst_nesting_fits_the_stack() {
     // What stands before and after, and how many levels it adds.
     let ways = [
         ("(", ")", 1),
@@ -324,11 +325,14 @@ fn the_deepest_conditions_need_no_more_stack_than_a_thread_has() {
                 .find(|&times| compile(&nested(times)).is_ok())
                 .expect("without nesting it compiles");
             assert!(times >= 200 / levels - 1, "{open}: only {times} times");
-            let _ = result(&nested(times), record.as_bytes());
+            let text = nested(times);
+            let analysis = analyze(&text, text.len(), ContainerKind::List, None);
+            assert_eq!(analysis.error, None, "{open}");
+            let _ = result(&text, record.as_bytes());
             assert_eq!(result(&nested(times), b"["), Truth::Unknown, "{open}");
         }
     };
-    let thread = thread::Builder::new().stack_size(STACK_BYTES);
+    let thread = thread::Builder::new().stack_size(HALF_THE_STACK);
     let thread = thread.spawn(test).expect("a thread starts");
     thread.join().expect("the test passes");
 }

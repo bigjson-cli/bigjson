@@ -26,6 +26,10 @@ thread_local! {
     pub(super) static COMPILED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The most memory that one compiled expression may need. This is the default of
+/// the crate, written down so that it cannot change without a sign.
+const COMPILED_MAX_BYTES: usize = 10 * 1024 * 1024;
+
 const NOT_VALID: &str = "This regular expression is not valid";
 
 impl Pattern {
@@ -47,6 +51,7 @@ impl Pattern {
             .multi_line(has('m'))
             .dot_matches_new_line(has('s'))
             .ignore_whitespace(has('x'))
+            .size_limit(COMPILED_MAX_BYTES)
             .build()
             .map_err(|error| message(&error).to_owned())?;
         Ok(Self {

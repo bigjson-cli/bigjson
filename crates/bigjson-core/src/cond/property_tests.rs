@@ -191,7 +191,8 @@ fn many_fields_are_compiled_quickly() {
     let fields: Vec<_> = (0..100_000).map(|at| format!("f{at}")).collect();
     let text = format!("{0} or {0}", fields.join(" or "));
     let tree = parse::<StandIn>(&text).expect("it compiles");
-    assert_eq!(facts::facts(&tree).0.fields.len(), fields.len());
+    // The list of the fields ends at its limit, but every field is tested.
+    assert!(facts::facts(&tree).0.more);
     let program = program::program::<StandIn>(&tree);
     assert_eq!(program.scope.paths.len(), fields.len());
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());

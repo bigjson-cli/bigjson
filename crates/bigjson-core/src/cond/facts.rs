@@ -7,12 +7,22 @@ use super::tree::{Function, Literal, TextTest, Tree};
 use super::{Highlight, MetaField, Reads};
 use crate::path::{FieldPath, FieldStep};
 
+/// The most fields that are listed, and the most memory for them. A path inside
+/// `any` is as long as the text before it and the text of its own together, so
+/// without a limit the list grows with the square of the text.
+const FIELDS_MAX: usize = 1_000;
+const FIELDS_MAX_BYTES: usize = 1024 * 1024;
+
+/// About what the system adds to the memory of a short name.
+const NAME_BYTES: usize = 16;
+
 /// Looks through a condition once, from left to right.
 pub(super) fn facts(tree: &Tree) -> (Reads, Vec<Highlight>) {
     let mut facts = Facts::default();
     facts.test(tree, &Place::Record);
-    // A path that starts at a computed value reads no field of its own. It still
-    // makes the result depend on whether the record is valid.
+    // A path that starts at a computed value reads no field of its own, and one
+    // that is longer than the limit is not listed. Both still make the result
+    // depend on whether the record is valid.
     if facts.has_path && facts.reads.fields.is_empty() {
         facts.reads.fields.push(FieldPath::default());
     }
@@ -26,6 +36,8 @@ struct Facts {
     /// The places of the fields in `reads`, by the hashes of their paths. A path
     /// inside `any` can be long, so it is not held a second time.
     known: HashMap<u64, Vec<usize>>,
+    /// The memory that the fields need.
+    bytes: usize,
     hasher: RandomState,
     highlights: Vec<Highlight>,
     has_path: bool,
@@ -101,7 +113,10 @@ impl Facts {
             Tree::Meta(field) => self.meta(*field),
             Tree::Path(steps) => {
                 self.has_path = true;
-                if let Some(steps) = place.path(steps) {
+                // After the first field that is left out, nothing is added.
+                if !self.reads.more
+                    && let Some(steps) = place.path(steps)
+                {
                     self.field(steps);
                 }
             }
@@ -121,10 +136,20 @@ impl Facts {
         let path = FieldPath(steps);
         let fields = &mut self.reads.fields;
         let alike = self.known.entry(self.hasher.hash_one(&path)).or_default();
-        if alike.iter().all(|&at| fields[at] != path) {
-            alike.push(fields.len());
-            fields.push(path);
+        if alike.iter().any(|&at| fields[at] == path) {
+            return;
         }
+        let names = path.0.iter().map(|step| match step {
+            FieldStep::Key(name) => name.len() + NAME_BYTES,
+            _ => 0,
+        });
+        self.bytes += size_of_val(&path.0[..]) + names.sum::<usize>();
+        if fields.len() == FIELDS_MAX || self.bytes > FIELDS_MAX_BYTES {
+            self.reads.more = true;
+            return;
+        }
+        alike.push(fields.len());
+        fields.push(path);
     }
 
     fn meta(&mut self, field: MetaField) {
@@ -187,8 +212,8 @@ impl Place {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cond::parse;
     use crate::cond::stand_in::StandIn;
+    use crate::cond::{compile, parse};
 
     fn of(text: &str) -> (Reads, Vec<Highlight>) {
         facts(&parse::<StandIn>(text).unwrap_or_else(|error| panic!("{text}: {error}")))
@@ -212,6 +237,46 @@ mod tests {
             let found: Vec<_> = of(text).0.fields.iter().map(ToString::to_string).collect();
             assert_eq!(found, fields, "{text}");
         }
+    }
+
+    #[test]
+    fn the_list_of_fields_has_a_limit() {
+        let start = std::time::Instant::now();
+        let names = |count: usize| {
+            let names: Vec<_> = (0..count).map(|at| format!("f{at}")).collect();
+            names.join(" or ")
+        };
+        let deep = vec!["a"; 200].join(".");
+        let long = vec!["a"; 100_000].join(".");
+        for (text, more) in [
+            (format!("any({deep}, {})", names(5_000)), true),
+            (names(FIELDS_MAX), false),
+            (format!("{0} or {0}", names(FIELDS_MAX)), false),
+            (names(FIELDS_MAX + 1), true),
+            (long, true),
+        ] {
+            let condition = compile(&text).expect("it compiles");
+            let reads = condition.reads();
+            assert_eq!(reads.more, more);
+            assert!(!reads.fields.is_empty() && reads.fields.len() <= FIELDS_MAX);
+            let held = reads.fields.iter().map(|path| {
+                let names = path.0.iter().map(|step| match step {
+                    FieldStep::Key(name) => name.capacity(),
+                    _ => 0,
+                });
+                size_of::<FieldPath>()
+                    + path.0.capacity() * size_of::<FieldStep>()
+                    + names.sum::<usize>()
+            });
+            let held: usize = held.sum();
+            assert!(held < 2 * 1024 * 1024, "{held} bytes");
+        }
+        // What comes later is still looked at.
+        let text = format!("{} or $line == 1 or \"x\"", names(FIELDS_MAX + 1));
+        let (reads, marks) = of(&text);
+        assert_eq!(reads.meta, [MetaField::Line, MetaField::Raw]);
+        assert_eq!(marks.len(), 1);
+        assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
     }
 
     #[test]

@@ -37,6 +37,11 @@ use crate::profile::Profile;
 use crate::truth::Truth;
 use outside::{Core, Outside};
 
+/// The stack of a thread that compiles, analyses or tests conditions.
+///
+/// The worst condition fits into half of it, also in a debug build.
+pub const STACK_BYTES: usize = 4 * 1024 * 1024;
+
 /// A part of the text of a condition, in UTF-16 units from its start, as
 /// JavaScript counts. The column that the user sees is `start + 1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -125,9 +130,14 @@ pub struct Reads {
     /// path without steps, or `items[]` inside such a call.
     ///
     /// When this is empty, no result depends on the fields of a record.
+    ///
+    /// At most 1,000 fields, with paths of at most 1 MiB. See
+    /// [`more`](Self::more).
     pub fields: Vec<FieldPath>,
     /// The meta fields, each once, in the order of [`MetaField`].
     pub meta: Vec<MetaField>,
+    /// `fields` was cut: the condition reads more than are listed.
+    pub more: bool,
 }
 
 /// A text that the view marks in the records it shows (Conditions reference,
@@ -194,9 +204,8 @@ pub enum Content<'a> {
 
 /// Compiles a condition.
 ///
-/// A thread that compiles, analyses or tests conditions needs a stack of at
-/// least 2 MiB, which is what Rust gives to a thread: a condition can be nested
-/// 200 levels deep.
+/// A thread that compiles, analyses or tests conditions has a stack of
+/// [`STACK_BYTES`], because a condition can be nested 200 levels deep.
 ///
 /// # Errors
 ///

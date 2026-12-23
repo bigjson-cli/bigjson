@@ -135,6 +135,7 @@ fn say_what_a_condition_reads() {
                 FieldPath(vec![key("user"), key("name")]),
             ],
             meta: vec![MetaField::Line, MetaField::Raw],
+            more: false,
         }
     );
     let text = |text: &str, ignore_case| Highlight::Text {
@@ -166,6 +167,35 @@ fn say_what_is_wrong() {
         error.to_string(),
         "Look-around such as (?=…) is not supported"
     );
+}
+
+#[test]
+fn a_hundred_patterns_are_enough() {
+    let patterns = |count: usize| {
+        let parts: Vec<_> = (0..count).map(|at| format!("a matches /x{at}/")).collect();
+        parts.join(" or ")
+    };
+    assert!(compile(&patterns(100)).is_ok());
+    for more in ["", " or a matches /y/ or /(/ or"] {
+        let text = patterns(101) + more;
+        let error = compile(&text).err().expect("it has too many");
+        assert_eq!(error.code(), ErrorCode::Regex);
+        assert_eq!(
+            error.to_string(),
+            "This filter has more than 100 regular expressions"
+        );
+        let start = text.find("/x100/").expect("it is there");
+        assert_eq!(error.span(), span(start, start + 6));
+        let analysis = analyze(&text, 0, ContainerKind::List, None);
+        assert_eq!(analysis.error, Some(error));
+    }
+}
+
+#[test]
+fn skip_records_that_cannot_match() {
+    let errors = condition(r#"level == "error" and service.name"#);
+    assert!(errors.cannot_match(br#"{"level":"info"}"#));
+    assert!(!errors.cannot_match(br#"{"level":"error"}"#), "test it");
 }
 
 #[test]
