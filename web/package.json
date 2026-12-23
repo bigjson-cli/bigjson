@@ -10,11 +10,14 @@
     "dev": "vite",
     "build": "vite build",
     "check": "biome check --error-on-warnings .",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p ../crates/bigjson/tests/typescript",
-    "test": "vitest run"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p tsconfig.e2e.json && tsc -p ../crates/bigjson/tests/typescript",
+    "test": "vitest run",
+    "contract": "vitest run --config vitest.contract.config.ts",
+    "e2e": "playwright test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
+    "@playwright/test": "1.66.1",
     "@types/node": "24.19.5",
     "happy-dom": "21.0.4",
     "typescript": "7.1.2",

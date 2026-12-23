@@ -1,0 +1,28 @@
+import { defineConfig, devices } from '@playwright/test';
+
+// `npm run e2e`: the built program and the built page in a browser. See
+// `e2e/program.ts` for what has to be built first. One browser is chosen with
+// `--project`.
+
+/** A Chromium that is on the machine already, of another revision than Playwright's own. */
+const chromium = process.env.BIGJSON_CHROMIUM;
+
+export default defineConfig({
+  testDir: 'e2e',
+  outputDir: '../target/e2e-results',
+  // Each test has a program of its own, and some a large file.
+  timeout: 90_000,
+  expect: { timeout: 20_000 },
+  forbidOnly: Boolean(process.env.CI),
+  workers: 2,
+  reporter: 'list',
+  use: { trace: 'off', screenshot: 'only-on-failure', viewport: { width: 1280, height: 720 } },
+  projects: [
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'], ...(chromium && { launchOptions: { executablePath: chromium } }) },
+    },
+    { name: 'firefox', use: devices['Desktop Firefox'] },
+    { name: 'webkit', use: devices['Desktop Safari'] },
+  ],
+});
