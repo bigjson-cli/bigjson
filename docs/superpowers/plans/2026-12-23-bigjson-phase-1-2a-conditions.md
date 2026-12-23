@@ -82,6 +82,10 @@ All in `crates/bigjson-core/`. The modules under `src/cond/` are private.
 - [x] The editor compiles each regular expression once.
 - [x] `is unique` tells large integers apart that round to the same double.
 - [x] The fields of a condition are looked up in a map.
+- [x] The plain evaluator reads a moment without its case, and has a list of fixed samples.
+- [x] A short fan is read once; a longer one again for each part of the other side.
+- [x] The samples hold flat calculations and fans longer than what is held at once, which is 3 values in the tests.
+- [x] The paths that a condition reads are held once while it is compiled.
 
 ## Task 5: Joining (second pull request)
 
