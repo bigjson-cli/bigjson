@@ -164,6 +164,7 @@ fn the_deepest_conditions_need_no_more_stack_than_a_thread_has() {
         ("lower(type(", "))", 2),
         ("len(.) + len(.) * (", ")", 1),
         ("1 + 1 * count(., ", ")", 1),
+        ("any(., false or true and ", ")", 1),
         ("any(., missing(.a) or (false or ", "))", 2),
     ];
     let record = format!("{}1{}", "[".repeat(300), "]".repeat(300));
