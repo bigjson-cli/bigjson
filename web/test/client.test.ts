@@ -228,12 +228,15 @@ describe('a lost connection', () => {
 
   it('another run stops the page', () => {
     const { client, connection, states } = opened();
+    vi.advanceTimersByTime(60_000); // so that the first try comes at once
     connection.close();
+    expect(newest()).not.toBe(connection);
     newest().welcome({ run: 'two' });
-    vi.advanceTimersByTime(60_000);
+    // Now, and not only after the five seconds.
     expect([client.state, states.at(-1), client.hello?.run]).toEqual(['stopped', 'stopped', 'one']);
-    expect(connections).toHaveLength(2);
     expect(newest().state).toBe('closed');
+    vi.advanceTimersByTime(60_000);
+    expect(connections).toHaveLength(2);
   });
 
   it('after five seconds it stops', () => {
@@ -252,10 +255,12 @@ describe('a lost connection', () => {
 
   it('a try without an answer ends with the five seconds', () => {
     const { client, connection } = opened();
+    vi.advanceTimersByTime(60_000);
     connection.close();
     newest().become('open'); // but `hello` is never answered
     vi.advanceTimersByTime(5_000);
     expect([client.state, newest().state]).toEqual(['stopped', 'closed']);
+    expect(connections).toHaveLength(2);
   });
 
   it('a server that is not there at the start is tried again too', () => {
@@ -269,9 +274,12 @@ describe('a lost connection', () => {
 
   it('a request without a connection is refused', async () => {
     const { client, connection } = opened();
+    vi.advanceTimersByTime(60_000);
     connection.close();
-    await expect(client.request('fs.recent', {})).rejects.toMatchObject({ code: 'disconnected' });
+    expect(newest()).not.toBe(connection);
+    const refused = expect(client.request('fs.recent', {})).rejects.toMatchObject({ code: 'disconnected' });
     expect(newest().ops).toEqual(['hello']);
+    await refused;
     client.close();
     expect(client.state).toBe('stopped');
     await expect(client.request('fs.recent', {})).rejects.toMatchObject({ code: 'disconnected' });
