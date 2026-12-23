@@ -263,3 +263,22 @@ it('the breadcrumb of a Windows drive', async () => {
   expect(crumbs().textContent).toBe('C:\\a\\b');
   expect(steps()).toEqual(['C:\\', 'a', 'b']);
 });
+
+it('an older list of a folder that comes late is dropped', async () => {
+  const { backend } = await browse();
+  const answers = new Map<string, () => void>();
+  backend.reply = (message) => {
+    if (message.op !== 'fs.list') return undefined;
+    const entries = [{ name: `in ${message.path}.json`, kind: 'file', size: 1, mtime: null }];
+    answers.set(message.path, () =>
+      backend.push({ re: message.id, path: message.path, parent: null, entries, cut: false }),
+    );
+    return 'hold';
+  };
+  type('/data/');
+  type('/var/');
+  answers.get('/var')?.();
+  answers.get('/data')?.();
+  await settle();
+  expect(names()).toEqual(['in /var.json']);
+});

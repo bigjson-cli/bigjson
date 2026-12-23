@@ -75,3 +75,12 @@ it('a narrow window', async () => {
   await until(open, 'the sidebar to open');
   expect($('toggle-side').getAttribute('aria-expanded')).toBe('true');
 });
+
+it('900 pixels are narrow, 901 are not', async () => {
+  setWidth(901);
+  await openPage({ samples: [events] });
+  const open = () => !$('main').classList.contains('no-side');
+  expect(open()).toBe(true);
+  setWidth(900);
+  await until(() => !open(), 'the sidebar to close');
+});

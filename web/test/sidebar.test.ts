@@ -6,7 +6,7 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { Field, ProfileGetAnswer } from '../src/protocol/index.ts';
 import { until } from './backend.ts';
-import { button, closePages, openPage, press } from './panels-page.ts';
+import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 
 const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 
@@ -239,4 +239,18 @@ it('an object that reports no members shows its fields', async () => {
   expect(texts()).toEqual([['n', 'str', '']]);
   rows()[0]?.click();
   expect(card()?.querySelector('h2')?.textContent).toBe('n');
+});
+
+it('the card stays inside a narrow window', async () => {
+  setWidth(420);
+  await withProfile(profile([field('a')]));
+  await until(() => rows().length === 1, 'the fields');
+  const [row] = rows() as [HTMLButtonElement];
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ right: 252, top: 100 } as DOMRect);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(300);
+  row.click();
+  expect((card() as HTMLElement).style.left).toBe('112px');
+  setWidth(1024);
+  row.click();
+  expect((card() as HTMLElement).style.left).toBe('258px');
 });

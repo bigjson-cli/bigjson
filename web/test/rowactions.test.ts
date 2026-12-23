@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // The row actions. The rows are those of a stand-in for the data view, built as
 // "Clicks inside a row" of the plan says.
+import { readFile } from 'node:fs/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { $, h } from '../src/dom.ts';
@@ -23,10 +24,10 @@ const sample: SampleFile = {
 };
 
 /** The page with one row on screen, of one line, and a `lineAt` that reads it. */
-async function withRow(kind: LineKind = 'compact', options: { lines?: boolean } = {}) {
+async function withRow(kind: LineKind = 'compact', options: { lines?: boolean; file?: SampleFile } = {}) {
   const row = h('div.row');
   const lines = new Map<Element, LineRef>();
-  const page = await openPage({ samples: [sample] }, undefined, {
+  const page = await openPage({ samples: [options.file ?? sample] }, undefined, {
     lineAt: (element) =>
       options.lines === false ? null : (lines.get(element.closest('.row') as Element) ?? null),
     elementOf: (line) => [...lines].find(([, known]) => known.key === line.key)?.[0] as HTMLElement | null,
@@ -202,4 +203,23 @@ it('a press on an action does not reach the keys of the records', async () => {
   expect(keys).not.toHaveBeenCalled();
   press('ArrowDown', copy);
   expect(keys).toHaveBeenCalledOnce();
+});
+
+it('in an object the path starts with the name of the member', async () => {
+  const file: SampleFile = { ...sample, kind: 'json', content: [{ key: 'meta', value: RECORD }] };
+  const { session, hover, pick, entry } = await withRow('compact', { file });
+  const copyText = vi.spyOn(session, 'copyText').mockResolvedValue();
+  hover();
+  expect(entry('Copy path').querySelector('.hint')?.textContent).toBe('meta');
+  pick(['user', 'email']);
+  entry('Copy path').click();
+  expect(copyText).toHaveBeenCalledExactlyOnceWith('meta.user.email');
+});
+
+it('the picked value has the accent outline', async () => {
+  const { row, pick } = await withRow();
+  pick(['n']);
+  expect([...row.querySelectorAll('.picked')].map((value) => value.textContent)).toEqual(['5']);
+  const css = await readFile('src/styles/panels.css', 'utf8');
+  expect(/\.picked \{([^}]*)\}/.exec(css)?.[1]).toMatch(/outline: 1px solid var\(--accent\)/);
 });

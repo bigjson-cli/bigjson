@@ -104,3 +104,15 @@ it('why there are no records', async () => {
   expect(message()).toBeNull();
   expect($('viewport').textContent).not.toContain('A fault.');
 });
+
+// Spec, section 6: a notice says how many records were added, whichever tab or
+// file is on screen.
+it('a file that is not on screen grew', async () => {
+  const [, , users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
+  const { backend, session } = await openPage({ samples: [events, users] });
+  backend.push({ ev: 'file.changed', file: 2, what: 'grown', added: 5, canSaveAs: true });
+  expect(session.notice).toBe('users.jsonl: 5 records were added.');
+  expect(banner('disk')).toBeNull();
+  backend.push({ ev: 'file.changed', file: 9, what: 'grown', added: 1, canSaveAs: true });
+  expect(session.notice).toBe('users.jsonl: 5 records were added.');
+});

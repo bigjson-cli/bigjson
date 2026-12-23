@@ -34,9 +34,14 @@ function mountDiskBanner(session: Session): void {
 
   session.on('disk files', show);
   session.client.on('file.changed', ({ file, what, added }) => {
-    if (what !== 'grown' || session.active?.info.id !== file) return;
-    if (added === undefined) session.tell('Records were added.');
-    else session.tell(`${plural(added, 'record')} ${added === 1 ? 'was' : 'were'} added.`);
+    const grown = session.files.find(({ info }) => info.id === file);
+    if (what !== 'grown' || !grown) return;
+    const said =
+      added === undefined
+        ? 'Records were added.'
+        : `${plural(added, 'record')} ${added === 1 ? 'was' : 'were'} added.`;
+    // A file that is not on screen is named.
+    session.tell(grown === session.active ? said : `${grown.info.name}: ${said}`);
   });
 }
 

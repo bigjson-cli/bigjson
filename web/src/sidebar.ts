@@ -229,7 +229,8 @@ function fieldCard(session: Session) {
     shown = el;
     document.body.append(el);
     const at = button.getBoundingClientRect();
-    el.style.left = `${at.right + 6}px`;
+    // In a narrow window there is no room beside the sidebar: the card lies over the field.
+    el.style.left = `${Math.max(8, Math.min(at.right + 6, window.innerWidth - el.offsetWidth - 8))}px`;
     el.style.top = `${Math.max(8, Math.min(at.top - 6, window.innerHeight - el.offsetHeight - 8))}px`;
   }
 
