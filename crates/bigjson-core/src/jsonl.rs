@@ -2,26 +2,37 @@
 //! index between runs (design spec, section 6, "JSONL index" and "Index
 //! cache").
 
+mod index;
+#[cfg(test)]
+mod index_tests;
+#[cfg(test)]
+mod property_tests;
 mod reader;
 mod search;
 #[cfg(test)]
 mod test_sources;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
+use self::index::{Index, Job, scan};
 use self::search::Search;
 use crate::cancel::Cancel;
 use crate::container::{Container, Extent, Found, Progress, Query, SyntaxError};
 use crate::error::Error;
 use crate::kind::ContainerKind;
-use crate::limits::KIB;
+use crate::limits::{CHUNK_BYTES, KIB};
 use crate::source::{Identity, ReadAt};
 use crate::span::Span;
 
 /// How much is read at once: small enough for the cache of a processor core,
 /// large enough that the calls to the system cost little.
 const READ_BYTES: u64 = 256 * KIB;
+
+/// A thread that waits for the chunks of another one looks this often whether
+/// it was cancelled.
+const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(20);
 
 /// The records of a JSONL file.
 ///
@@ -41,8 +52,48 @@ const READ_BYTES: u64 = 256 * KIB;
 /// - A number is exact when all chunks up to the record are indexed. Otherwise
 ///   it is an estimate; it is unknown as long as no chunk is indexed.
 pub struct Lines {
-    bytes: Arc<dyn ReadAt>,
+    /// Where the first line starts.
     start: u64,
+    sizes: Sizes,
+    state: Mutex<State>,
+    /// Told when a chunk was read or given back, and when the file has grown.
+    changed: Condvar,
+}
+
+/// The sizes that a test makes smaller, so that few bytes cross many borders.
+#[derive(Clone, Copy, Debug)]
+struct Sizes {
+    /// One chunk of the index.
+    chunk_bytes: u64,
+    /// One read.
+    read_bytes: u64,
+}
+
+impl Default for Sizes {
+    fn default() -> Self {
+        Self {
+            chunk_bytes: CHUNK_BYTES,
+            read_bytes: READ_BYTES,
+        }
+    }
+}
+
+/// What changes while the container is used. It is locked for each question,
+/// and never while the file is read.
+struct State {
+    bytes: Arc<dyn ReadAt>,
+    index: Index,
+    /// The offset that the user looks at.
+    focus: u64,
+}
+
+/// A job of the index. Dropped before [`commit`](Claim::commit), also by a
+/// panic, it gives its chunk back, so that no other thread waits for it.
+struct Claim<'a> {
+    lines: &'a Lines,
+    job: Job,
+    bytes: Arc<dyn ReadAt>,
+    counted: Option<index::Counted>,
 }
 
 /// Where the index of a file is kept between runs.
@@ -73,9 +124,28 @@ impl Lines {
     /// index is built again; a folder that cannot be used is as good as none.
     #[must_use]
     pub fn new(bytes: Arc<dyn ReadAt>, start: u64, cache: Option<CacheEntry>) -> Self {
+        Self::with_sizes(bytes, start, cache, Sizes::default())
+    }
+
+    fn with_sizes(
+        bytes: Arc<dyn ReadAt>,
+        start: u64,
+        cache: Option<CacheEntry>,
+        sizes: Sizes,
+    ) -> Self {
         let _ = cache;
         let start = start.min(bytes.size());
-        Self { bytes, start }
+        let index = Index::new(start, bytes.size(), sizes.chunk_bytes);
+        Self {
+            start,
+            sizes,
+            state: Mutex::new(State {
+                bytes,
+                index,
+                focus: start,
+            }),
+            changed: Condvar::new(),
+        }
     }
 
     /// Goes on with a file that has grown
@@ -93,6 +163,81 @@ impl Lines {
         let _ = (bytes, identity);
         todo!("package 1a")
     }
+
+    /// The state is sound after a panic of another thread: no code that can
+    /// panic runs between two changes that belong together.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until a chunk is free or all are read. `true` means that all are.
+    fn wait_for_work(&self, cancel: &Cancel) -> Result<bool, Error> {
+        let mut state = self.state();
+        loop {
+            if state.index.is_done() {
+                return Ok(true);
+            }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if state.index.has_open_chunks() {
+                return Ok(false);
+            }
+            // Other calls of `index` read the last chunks. They always end:
+            // nothing waits while it holds a chunk.
+            let waited = self.changed.wait_timeout(state, CANCEL_CHECK_INTERVAL);
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// Reads chunks until none is free, `cancel` is set, or a read fails here
+    /// or in another thread that shares `failed`.
+    fn read_chunks(&self, cancel: &Cancel, failed: &Mutex<Option<Error>>) {
+        let failed = || failed.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut buffer = Vec::new();
+        while !cancel.is_cancelled()
+            && failed().is_none()
+            && let Some(claim) = self.claim()
+        {
+            let read_bytes = self.sizes.read_bytes;
+            match scan(&claim.job, &*claim.bytes, read_bytes, &mut buffer, cancel) {
+                Ok(counted) => claim.commit(counted),
+                Err(error) => {
+                    failed().get_or_insert(error);
+                }
+            }
+        }
+    }
+
+    fn claim(&self) -> Option<Claim<'_>> {
+        let mut state = self.state();
+        let focus = state.focus;
+        let job = state.index.claim(focus)?;
+        Some(Claim {
+            lines: self,
+            job,
+            bytes: Arc::clone(&state.bytes),
+            counted: None,
+        })
+    }
+}
+
+impl Claim<'_> {
+    fn commit(mut self, counted: index::Counted) {
+        self.counted = Some(counted);
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let mut state = self.lines.state();
+        match self.counted.take() {
+            Some(counted) => state.index.commit(&self.job, counted),
+            None => state.index.release(&self.job),
+        }
+        drop(state);
+        self.lines.changed.notify_all();
+    }
 }
 
 impl Container for Lines {
@@ -101,23 +246,18 @@ impl Container for Lines {
     }
 
     fn bytes(&self) -> Arc<dyn ReadAt> {
-        Arc::clone(&self.bytes)
+        Arc::clone(&self.state().bytes)
     }
 
     fn extent(&self) -> Extent {
         Extent {
-            span: Span::new(self.start, self.bytes.size()),
+            span: Span::new(self.start, self.state().bytes.size()),
             end_known: true,
         }
     }
 
     fn progress(&self) -> Progress {
-        Progress {
-            bytes: 0,
-            records: 0,
-            done: false,
-            reach: self.bytes.size(),
-        }
+        self.state().index.progress()
     }
 
     fn syntax_error(&self) -> Option<SyntaxError> {
@@ -125,17 +265,30 @@ impl Container for Lines {
     }
 
     fn focus(&self, offset: u64) {
-        let _ = offset;
-        todo!("package 1a")
+        self.state().focus = offset;
     }
 
     fn index(&self, cancel: &Cancel) -> Result<(), Error> {
-        let _ = cancel;
-        todo!("package 1a")
+        while !self.wait_for_work(cancel)? {
+            let failed = Mutex::new(None);
+            // Outside a pool, this and the scope use the global one.
+            let threads = rayon::current_num_threads();
+            rayon::scope(|scope| {
+                for _ in 0..threads {
+                    scope.spawn(|_| self.read_chunks(cancel, &failed));
+                }
+            });
+            let failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
+            if let Some(error) = failed {
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
-        Search::new(&*self.bytes, self.start, READ_BYTES, cancel).records(query)
+        let bytes = self.bytes();
+        Search::new(self, &*bytes, cancel).records(query)
     }
 }
 

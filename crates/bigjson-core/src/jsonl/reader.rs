@@ -3,7 +3,6 @@
 use crate::cancel::Cancel;
 use crate::error::Error;
 use crate::source::ReadAt;
-use crate::span::Span;
 
 /// Keeps the block that was read last, so that neighbouring lines are found in
 /// one read. The cancel signal is asked before each read.
@@ -56,6 +55,16 @@ impl<'a> Reader<'a> {
         Ok(None)
     }
 
+    /// How many newlines there are from `from` up to, but not including, `to`.
+    pub fn count_newlines(&mut self, mut from: u64, to: u64) -> Result<u64, Error> {
+        let mut count = 0;
+        while let Some(newline) = self.first_newline(from, to)? {
+            count += 1;
+            from = newline + 1;
+        }
+        Ok(count)
+    }
+
     fn block_start_of(&self, offset: u64) -> u64 {
         offset - offset % self.block_bytes
     }
@@ -69,19 +78,24 @@ impl<'a> Reader<'a> {
             self.load(start)?;
         }
         let end = to.min(start + self.block.len() as u64);
-        Ok(&self.block[Span::new(from - start, end - start).range()])
+        Ok(&self.block[in_memory(from - start)..in_memory(end - start)])
     }
 
     fn load(&mut self, start: u64) -> Result<(), Error> {
         let count = self.block_bytes.min(self.bytes.size() - start);
         self.block_start = start;
-        self.block.resize(Span::new(0, count).range().len(), 0);
+        self.block.resize(in_memory(count), 0);
         let read = read_whole(self.bytes, start, &mut self.block, self.cancel);
         if read.is_err() {
             self.block.clear();
         }
         read
     }
+}
+
+/// A number of things that are, or fit, in memory.
+pub(super) fn in_memory(count: u64) -> usize {
+    usize::try_from(count).expect("it fits in memory")
 }
 
 /// Fills `buffer`, whose end is not past the end of the file.

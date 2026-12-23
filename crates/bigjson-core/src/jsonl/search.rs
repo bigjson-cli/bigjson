@@ -1,6 +1,9 @@
-//! Finds lines from the bytes of the file, without an index.
+//! Finds lines from the bytes of the file. The index gives numbers, and helps
+//! over long lines.
 
+use super::index::{Lookup, Numbering};
 use super::reader::Reader;
+use super::{Lines, State};
 use crate::cancel::Cancel;
 use crate::container::{Direction, End, Found, Place, Query, Record};
 use crate::error::Error;
@@ -10,6 +13,7 @@ use crate::source::ReadAt;
 
 /// One question to a file of lines. All of its reads go to the same source.
 pub(super) struct Search<'a> {
+    lines: &'a Lines,
     reader: Reader<'a>,
     /// Where the first line starts.
     start: u64,
@@ -17,10 +21,13 @@ pub(super) struct Search<'a> {
 }
 
 impl<'a> Search<'a> {
-    pub fn new(bytes: &'a dyn ReadAt, start: u64, read_bytes: u64, cancel: &'a Cancel) -> Self {
+    /// `bytes` is the source of `lines`. It stays the same one when the file
+    /// grows during the search.
+    pub fn new(lines: &'a Lines, bytes: &'a dyn ReadAt, cancel: &'a Cancel) -> Self {
         Self {
-            reader: Reader::new(bytes, read_bytes, cancel),
-            start,
+            lines,
+            reader: Reader::new(bytes, lines.sizes.read_bytes, cancel),
+            start: lines.start,
             size: bytes.size(),
         }
     }
@@ -41,12 +48,56 @@ impl<'a> Search<'a> {
                 Some(line) => line,
                 None => self.previous_start(offset)?.unwrap_or(self.start),
             },
-            Place::Number(_) => return Ok(nothing(End::Pending)),
+            Place::Number(number) => match self.lines.state().index.find(number) {
+                Lookup::Nothing => return Ok(nothing(End::End)),
+                Lookup::Pending => return Ok(nothing(End::Pending)),
+                Lookup::After { offset, lines } => self.line_after(offset, lines)?,
+            },
         };
-        match query.direction {
-            Direction::Forward => self.forward(line, query),
-            Direction::Backward => self.backward(line, query),
+        let mut found = match query.direction {
+            Direction::Forward => self.forward(line, query)?,
+            Direction::Backward => self.backward(line, query)?,
+        };
+        self.number(&mut found.records)?;
+        Ok(found)
+    }
+
+    /// Gives neighbouring records their numbers.
+    fn number(&mut self, records: &mut [Record]) -> Result<(), Error> {
+        let Some(first) = records.first().map(|record| record.start) else {
+            return Ok(());
+        };
+        let (numbering, exact_end) = {
+            let State { index, .. } = &*self.lines.state();
+            (index.number_of(first), index.exact_end())
+        };
+        let (first, exact_end) = match numbering {
+            Numbering::CountFrom { offset, number } => (
+                number + self.reader.count_newlines(offset, first)?,
+                exact_end,
+            ),
+            Numbering::Estimate(number) => (number, 0),
+            Numbering::Unknown => return Ok(()),
+        };
+        for (number, record) in (first..).zip(records) {
+            record.number = if record.start < exact_end {
+                RecordNumber::Exact(number)
+            } else {
+                RecordNumber::Estimate(number)
+            };
         }
+        Ok(())
+    }
+
+    /// The line that comes `lines` lines after the one at `offset`.
+    fn line_after(&mut self, offset: u64, lines: u64) -> Result<u64, Error> {
+        let mut line = offset;
+        for _ in 0..lines {
+            // The index counted this line, so the file was changed in place
+            // when it is not there.
+            line = self.next_start(line + 1)?.ok_or(Error::Changed)?;
+        }
+        Ok(line)
     }
 
     fn forward(&mut self, line: u64, query: &Query) -> Result<Found, Error> {
@@ -130,18 +181,38 @@ impl<'a> Search<'a> {
         if from <= self.start {
             return Ok((self.start < self.size).then_some(self.start));
         }
-        let newline = self.reader.first_newline(from - 1, self.size - 1)?;
-        Ok(newline.map(|newline| newline + 1))
+        let mut from = from;
+        while from < self.size {
+            let border = self.border_before(from) + self.lines.sizes.chunk_bytes;
+            let end = border.min(self.size) - 1;
+            if let Some(newline) = self.reader.first_newline(from - 1, end)? {
+                return Ok(Some(newline + 1));
+            }
+            from = self.lines.state().index.skip_forward(border);
+        }
+        Ok(None)
     }
 
     /// The last line that starts before `before`.
     fn previous_start(&mut self, before: u64) -> Result<Option<u64>, Error> {
-        let before = before.min(self.size);
-        if before <= self.start {
-            return Ok(None);
+        let mut before = before.min(self.size);
+        while before > self.start {
+            let border = self.border_before(before - 1);
+            let from = border.saturating_sub(1).max(self.start);
+            if let Some(newline) = self.reader.last_newline(from, before - 1)? {
+                return Ok(Some(newline + 1));
+            }
+            if border == self.start {
+                return Ok(Some(self.start));
+            }
+            before = self.lines.state().index.skip_backward(border);
         }
-        let newline = self.reader.last_newline(self.start, before - 1)?;
-        Ok(Some(newline.map_or(self.start, |newline| newline + 1)))
+        Ok(None)
+    }
+
+    /// The start of the chunk that holds `offset`.
+    fn border_before(&self, offset: u64) -> u64 {
+        offset - (offset - self.start) % self.lines.sizes.chunk_bytes
     }
 }
 
