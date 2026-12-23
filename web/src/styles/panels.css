@@ -159,3 +159,51 @@
   text-align: center;
   overflow-wrap: anywhere;
 }
+
+/* ------------------------------------------------------------ row actions */
+.row-actions {
+  position: absolute;
+  right: 18px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  padding: 0 1px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-float);
+  font: 13px / 1.4 var(--font-ui);
+}
+.row-actions .icon-btn {
+  width: 26px;
+  height: 24px;
+}
+/* The value that the actions are about. */
+.picked {
+  border-radius: 2px;
+  background: var(--accent-soft);
+}
+
+/* ---------------------------------------------------------------- banners */
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+  overflow-wrap: anywhere;
+}
+/* The server is gone, so this lies over whatever is on screen. */
+.banner.connection {
+  position: fixed;
+  top: 40px;
+  left: 50%;
+  z-index: 50;
+  max-width: calc(100vw - 16px);
+  transform: translateX(-50%);
+  border: 1px solid var(--warn);
+  border-radius: 0 0 8px 8px;
+  box-shadow: var(--shadow-float);
+}

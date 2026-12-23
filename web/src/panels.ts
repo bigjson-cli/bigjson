@@ -3,8 +3,10 @@
 // one another, except for what is passed here.
 import { mountBanners } from './banner.ts';
 import { mountDrop } from './drop.ts';
+import { mountHelp } from './help.ts';
 import { resetLayers, toast } from './layers.ts';
 import { mountOpenFiles } from './openfiles.ts';
+import { mountRowActions } from './rowactions.ts';
 import type { Session } from './session.ts';
 import { mountSidebar } from './sidebar.ts';
 import { mountStatusBar } from './statusbar.ts';
@@ -25,8 +27,10 @@ export function mountPanels(session: Session): void {
   mountTopbar(session, signal);
   mountViewbar(session);
   mountSidebar(session);
-  mountStatusBar(session);
-  mountOpenFiles(session);
+  const { goTo } = mountStatusBar(session);
+  const { open: openFiles } = mountOpenFiles(session);
   mountDrop(session, signal);
   mountBanners(session);
+  mountRowActions(session);
+  mountHelp(session, { openFiles, goTo }, signal);
 }

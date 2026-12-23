@@ -1,12 +1,84 @@
 // What the page says about its state: that a list is empty or cannot be opened,
 // that the file changed on disk, or that the server is gone.
+import type { ClientState } from './client.ts';
 import { $, h } from './dom.ts';
+import { plural } from './format.ts';
 import type { Session } from './session.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
 export const START_COMMAND = 'npx bigjson';
 
 export function mountBanners(session: Session): void {
+  mountDiskBanner(session);
+  mountConnectionBanner(session);
+  mountNothing(session);
+}
+
+/** The file on screen is not what is on disk any more. */
+function mountDiskBanner(session: Session): void {
+  const banner = h('div.banner.disk', { role: 'alert', hidden: true });
+  $('viewport').before(banner);
+
+  function show(): void {
+    const { active } = session;
+    const what = active?.disk?.what;
+    banner.hidden = what !== 'changed' && what !== 'gone';
+    if (banner.hidden || !active) banner.replaceChildren();
+    else if (what === 'changed') {
+      const reload = h('button.btn', { type: 'button', onclick: () => session.reload(active) }, 'Reload');
+      banner.replaceChildren(h('span', {}, 'This file changed on disk.'), reload);
+    } else {
+      banner.replaceChildren(h('span', {}, 'This file was deleted. bigjson still shows what it had open.'));
+    }
+  }
+
+  session.on('disk files', show);
+  session.client.on('file.changed', ({ file, what, added }) => {
+    if (what !== 'grown' || session.active?.info.id !== file) return;
+    if (added === undefined) session.tell('Records were added.');
+    else session.tell(`${plural(added, 'record')} ${added === 1 ? 'was' : 'were'} added.`);
+  });
+}
+
+/** A path as one word of the command line; `null` when no quoting is safe. */
+function quoted(path: string): string | null {
+  if (/^[\p{L}\p{N}_./:\\-]+$/u.test(path)) return path;
+  if (/\p{Cc}/u.test(path)) return null;
+  // Windows: between double quotes its shells still read `$`, `` ` ``, `%` and `!`.
+  if (/^([A-Za-z]:\\|\\\\)/.test(path)) return /[$`%!"]/.test(path) ? null : `"${path}"`;
+  // Between single quotes a POSIX shell reads nothing.
+  return `'${path.replaceAll("'", "'\\''")}'`;
+}
+
+/** The command that starts bigjson with the open files, the one on screen first. */
+function startCommand(session: Session): string {
+  const { active, files } = session;
+  const paths = [...(active ? [active] : []), ...files.filter((file) => file !== active)]
+    .map((file) => quoted(file.info.path))
+    .filter((path) => path !== null);
+  return [START_COMMAND, ...paths].join(' ');
+}
+
+function mountConnectionBanner(session: Session): void {
+  const banner = h('div.banner.connection', { role: 'alert', hidden: true });
+  document.body.append(banner);
+
+  function show(state: ClientState): void {
+    banner.hidden = state !== 'reconnecting' && state !== 'stopped';
+    if (state === 'reconnecting') banner.replaceChildren('Connecting again…');
+    else if (state === 'stopped') {
+      banner.replaceChildren(
+        h('strong', {}, 'bigjson stopped.'),
+        h('span', {}, 'Start it again: ', h('code', {}, startCommand(session))),
+      );
+    } else banner.replaceChildren();
+  }
+
+  session.client.onState(show);
+  show(session.client.state);
+}
+
+function mountNothing(session: Session): void {
   const viewport = $('viewport');
   const message = h('div.nothing', { hidden: true });
 
