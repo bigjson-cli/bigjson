@@ -2,8 +2,13 @@
 
 use std::process::ExitCode;
 
-#[allow(dead_code)] // The command uses it from Task 3 on.
+// The command uses these from Task 3 on.
+#[allow(dead_code)]
+mod json;
+#[allow(dead_code)]
 mod random;
+#[allow(dead_code)]
+mod time;
 
 /// Options of `cargo xtask gen`.
 #[derive(clap::Args)]
