@@ -6,7 +6,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use rayon::ThreadPool;
 
@@ -369,12 +369,22 @@ fn a_number_in_a_file_that_was_changed_in_place_is_answered() {
     assert!(progress.done);
 }
 
+/// Sets a flag when it is dropped, also by a panic.
+struct SetOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for SetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 #[test]
 fn the_last_line_is_found_while_the_file_grows() {
     let whole = b"123456\r\n".repeat(400);
     let grown = AtomicBool::new(false);
     let lines = small(Arc::new(whole[..1].to_vec()));
     let pool = pool(1);
+    let started = Instant::now();
     let ask_until_grown = |direction| {
         let query = Query {
             from: Place::Number(u64::MAX),
@@ -383,6 +393,7 @@ fn the_last_line_is_found_while_the_file_grows() {
             inclusive: true,
         };
         while !grown.load(Ordering::Relaxed) {
+            assert!(started.elapsed() < PATIENCE, "the file still grows");
             // No error: the file only grew.
             let found = lines.records(&query, &Cancel::new()).expect("it reads");
             for record in found.records {
@@ -399,12 +410,14 @@ fn the_last_line_is_found_while_the_file_grows() {
             .into_iter()
             .map(|direction| scope.spawn(move || ask_until_grown(direction)))
             .collect();
+        // The scope waits for the readers, also when something fails here.
+        let done = SetOnDrop(&grown);
         for size in 2..=whole.len() {
             grow(&lines, whole[..size].to_vec());
             pool.install(|| lines.index(&Cancel::new()))
                 .expect("it reads");
         }
-        grown.store(true, Ordering::Relaxed);
+        drop(done);
         for reader in readers {
             reader.join().expect("no reader panicked");
         }
