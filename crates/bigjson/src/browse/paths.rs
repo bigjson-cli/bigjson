@@ -15,7 +15,8 @@ use crate::protocol::ErrorCode;
 /// result.
 ///
 /// [`Access::resolve`]: super::Access::resolve
-pub(crate) fn shown_path(path: &Path) -> String {
+#[must_use]
+pub fn shown_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     if cfg!(windows) {
         without_prefix(&text)

@@ -13,6 +13,7 @@ use std::fs;
 use std::path::Path;
 
 pub use access::Access;
+pub use paths::shown_path;
 pub use upload::Upload;
 
 use crate::folders::{Folders, name_file};

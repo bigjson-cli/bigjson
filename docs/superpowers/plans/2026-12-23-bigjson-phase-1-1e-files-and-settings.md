@@ -22,7 +22,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 
 ## Task 1: failures and folders
 
-- [ ] Unit tests in `src/failure.rs` and `src/folders.rs`, tests in `tests/folders.rs`
+- [x] Unit tests in `src/failure.rs` and `src/folders.rs`, tests in `tests/folders.rs`
 
 | Test | Input | Result |
 |---|---|---|
@@ -34,11 +34,11 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 | `a_name_file_goes_with_its_copy` | one old copy with its name file | neither is left, and the count is 1 |
 | `the_variable_moves_everything` (added, unit) | `find` with the variable set, empty, and relative | below that folder; as without it; below the current folder |
 
-- [ ] Commit: `feat: add failures and the folders of bigjson`
+- [x] Commit: `feat: add failures and the folders of bigjson`
 
 ## Task 2: the command line
 
-- [ ] Tests in `tests/cli.rs`
+- [x] Tests in `tests/cli.rs`
 
 | Test | Input | Result |
 |---|---|---|
@@ -47,11 +47,11 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 | `wrong_options_have_exit_code_2` | `--nope`; `--port 70000`; `--as csv`; `--host example.com` | `exit_code()` is 2 |
 | `help_lists_every_option` | `--help` | exit code 0, each option of spec, section 13, is in the text; `BIGJSON_DATA_DIR` is not |
 
-- [ ] Commit: `feat: read the command line`
+- [x] Commit: `feat: read the command line`
 
 ## Task 3: which paths are allowed
 
-- [ ] Tests in `tests/access.rs`
+- [x] Tests in `tests/access.rs`
 
 | Test | Input | Result |
 |---|---|---|
@@ -68,11 +68,11 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 | `a_missing_path_inside_is_not_found` (added) | root `in/`, `in/no.json` | `not_found` |
 | `a_broken_link_does_not_say_what_is_outside` (added, Unix) | `in/link` to `out/no.json`; a link to itself | `outside_root` for both |
 
-- [ ] Commit: `feat: check paths against --root`
+- [x] Commit: `feat: check paths against --root`
 
 ## Task 4: listing and completion
 
-- [ ] Tests in `tests/browse.rs`
+- [x] Tests in `tests/browse.rs`
 
 | Test | Input | Result |
 |---|---|---|
@@ -91,11 +91,11 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 | `a_link_that_leads_out_is_not_shown` (added, Unix) | a root with links to a file outside, there and not there | neither is listed or completed |
 | `hidden_names_are_completed_when_asked_for` (added) | `.x/` and `a/`; the prefixes `<start>/` and `<start>/.` | `a/`; `.x/` |
 
-- [ ] Commit: `feat: list folders, complete paths and describe recent files`
+- [x] Commit: `feat: list folders, complete paths and describe recent files`
 
 ## Task 5: finding a dropped file
 
-- [ ] Tests in `tests/locate.rs`; unit tests in `src/browse/locate.rs`
+- [x] Tests in `tests/locate.rs`; unit tests in `src/browse/locate.rs`
 
 | Test | Input | Result |
 |---|---|---|
@@ -112,11 +112,11 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 | `large_files_are_compared_at_both_ends` (added) | a file above 128 KiB; a change in the last byte | found; not found |
 | `the_answer_of_mdfind_is_read` (added, unit, Unix) | a command that prints two paths with a zero byte after each; one that sleeps | the two paths; nothing, in time |
 
-- [ ] Commit: `feat: find a dropped file on the disk`
+- [x] Commit: `feat: find a dropped file on the disk`
 
 ## Task 6: copies
 
-- [ ] Tests in `tests/upload.rs`
+- [x] Tests in `tests/upload.rs`
 
 | Test | Input | Result |
 |---|---|---|
@@ -128,11 +128,11 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 | `only_the_user_can_read_it` (Unix) | a finished copy | 600; the folder 700 |
 | `a_name_that_cannot_be_decoded_is_refused` (added) | `%FF`, `%zz`, `%4` | `upload`, no file |
 
-- [ ] Commit: `feat: store copies of dropped files`
+- [x] Commit: `feat: store copies of dropped files`
 
 ## Task 7: preferences
 
-- [ ] Tests in `tests/prefs.rs`
+- [x] Tests in `tests/prefs.rs`
 
 | Test | Input | Result |
 |---|---|---|
@@ -147,7 +147,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 | `a_folder_that_cannot_be_written` | the folder's path is a file | `internal`, and `prefs()` has the new value |
 | `a_change_that_was_not_stored_is_stored_with_the_next` (added) | a `set` that fails, then the folder can be written, then another `set` | the file has both |
 
-- [ ] Commit: `feat: store preferences and recent files`
+- [x] Commit: `feat: store preferences and recent files`
 
 ## Decisions left to the package
 
@@ -163,3 +163,8 @@ Further decisions:
 - A link in a root that leads outside is not listed, completed or found, whether its target exists or not.
 - Completion ignores case, gives folders first, offers all files (the request has no `all`), and offers names with a leading dot only when a dot was typed.
 - A value of the wrong type in the preferences file counts as its default; the rest of the file is used.
+- `browse::shown_path(&Path) -> String` is public beside the items of "Seams": a path as text for messages, on Windows without the prefix of the canonical form. The server needs it for `path` of an open file and for `roots` of `hello`.
+- A path that is not UTF-8 is listed, but not completed, not found by `fs.locate` and not remembered as recent: no message can name it.
+- A preferences file that is damaged is replaced by the next `set`. One that is there and cannot be read, for example without permission, is left alone, and `set` gives `internal`.
+
+Smaller tests that were added while building are not listed above: they are in the test files.
