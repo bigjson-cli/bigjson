@@ -427,8 +427,12 @@ impl<'a> Walk<'a> {
                         text_end: Some(at),
                     });
                 }
+                // The index has seen that this record is complete, so a number or
+                // a word that goes up to the limit ends there. For anything
+                // else this gives a fault.
+                Step::More => self.stream.go_on_to(self.view.reach),
                 // The index has read records here. They are gone.
-                Step::More | Step::Done | Step::Fault(_) => return Err(Error::Changed),
+                Step::Done | Step::Fault(_) => return Err(Error::Changed),
                 _ => {}
             }
         }

@@ -77,7 +77,7 @@ impl<'a> Stream<'a> {
     /// The next token from the bytes that are in memory. After [`Step::More`],
     /// call [`fill`](Self::fill).
     pub(super) fn step(&mut self) -> Step {
-        let last = self.ends && self.end() == self.limit;
+        let last = self.ends && self.end() >= self.limit;
         self.machine.next(&self.buffer, self.base, last)
     }
 
@@ -127,7 +127,8 @@ impl<'a> Stream<'a> {
         }
     }
 
-    /// Lets the parser go on to the end of the text, which is at `limit`.
+    /// Lets the parser go on to the end of the text, which is at `limit`. After
+    /// this there is no [`Step::More`] from [`next`](Self::next).
     pub(super) fn go_on_to(&mut self, limit: u64) {
         self.limit = limit;
         self.ends = true;

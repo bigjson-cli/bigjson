@@ -351,6 +351,16 @@ impl RangeStart for Record {
     }
 }
 
+/// Lifts the gate at the end, also when a check fails: otherwise the index would
+/// wait for ever, and the test with it.
+struct Lift<'a>(&'a Gate);
+
+impl Drop for Lift<'_> {
+    fn drop(&mut self) {
+        self.0.lift();
+    }
+}
+
 /// Runs the index on a thread of its own, up to the gate, then `check`, then
 /// the rest of the index.
 fn while_reading(gate: &Arc<Gate>, records: u64, check: impl FnOnce(&Containers, &dyn Container)) {
@@ -359,13 +369,14 @@ fn while_reading(gate: &Arc<Gate>, records: u64, check: impl FnOnce(&Containers,
         .document(Arc::clone(gate) as Arc<dyn ReadAt>, 0)
         .expect("it opens");
     std::thread::scope(|scope| {
+        let lift = Lift(gate);
         let index = scope.spawn(|| root.index(&Cancel::new()));
         while root.progress().records < records {
             std::thread::sleep(Duration::from_millis(1));
         }
         check(&containers, &*root);
         assert!(!root.progress().done);
-        gate.lift();
+        drop(lift);
         index.join().expect("no panic").expect("it reads");
     });
     assert!(root.progress().done);
@@ -1412,6 +1423,28 @@ fn questions_are_answered_while_an_index_completes() {
                 let found = ask(&*root, Place::Number(2), Direction::Forward, 1);
                 assert!(found.records.len() <= 1);
             }
+        });
+    }
+}
+
+#[test]
+fn a_record_that_ends_where_the_index_has_come_is_found() {
+    // The first piece of the file ends inside the `é`, directly behind the last
+    // value. The index then knows that the value has ended, but has read
+    // nothing behind it.
+    let piece = 64 * 1024;
+    for last in ["12", "true"] {
+        let ones = (piece - 2 - last.len()) / 2;
+        let text = format!("[{}{last}é, 1]", "1,".repeat(ones));
+        assert_eq!(text.find('é'), Some(piece - 1));
+        let gate = Gate::new(text.into_bytes(), piece as u64);
+        let count = ones as u64 + 1;
+        while_reading(&gate, count, |_, root| {
+            assert_eq!(root.progress().reach, piece as u64 - 1);
+            let found = ask(root, Place::Number(count), Direction::Backward, 3);
+            assert_eq!(found.records.len(), 3);
+            let end = found.records[2].text_end;
+            assert_eq!(end, Some(piece as u64 - 1), "{last}");
         });
     }
 }
