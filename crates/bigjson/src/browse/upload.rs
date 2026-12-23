@@ -25,6 +25,9 @@ pub struct Upload {
     name: String,
     /// `None` once the copy is complete.
     file: Option<File>,
+    /// The first failure of `write`. A part is then missing, so the copy can no
+    /// longer be finished.
+    failed: Option<Failure>,
 }
 
 impl Browser {
@@ -47,21 +50,25 @@ impl Browser {
             path,
             name: name[..name.floor_char_boundary(COPY_NAME_MAX_BYTES)].to_owned(),
             file: Some(file),
+            failed: None,
         })
     }
 }
 
 impl Upload {
-    /// Adds bytes at the end.
+    /// Adds bytes at the end. After a failure every further call, and `finish`,
+    /// gives the same failure.
     ///
     /// # Errors
     ///
     /// `upload`, with the reason of the system.
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
-        self.file
-            .as_mut()
-            .map_or(Ok(()), |file| file.write_all(bytes))
-            .map_err(|error| failure(&error))
+        if self.failed.is_none()
+            && let Some(file) = &mut self.file
+        {
+            self.failed = file.write_all(bytes).err().map(|error| failure(&error));
+        }
+        self.failed.clone().map_or(Ok(()), Err)
     }
 
     /// Writes the name file, and gives the canonical path of the copy, complete
@@ -69,8 +76,12 @@ impl Upload {
     ///
     /// # Errors
     ///
-    /// `upload`, with the reason of the system. The copy is then deleted.
+    /// `upload`, with the reason of the system, also when a `write` failed
+    /// before. The copy is then deleted.
     pub fn finish(mut self) -> Result<PathBuf, Failure> {
+        if let Some(failure) = self.failed.take() {
+            return Err(failure);
+        }
         let path = self.complete().map_err(|error| failure(&error))?;
         self.file = None;
         Ok(path)
@@ -151,4 +162,34 @@ fn create(copies: &Path, extension: Option<String>) -> io::Result<(PathBuf, File
     let path = copies.join(name);
     let file = create_private_file(&path)?;
     Ok((path, file))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::browse::Access;
+    use crate::folders::Folders;
+
+    #[test]
+    fn a_failed_write_cannot_be_finished() {
+        let data = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(data.path(), data.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let browser = Browser::new(folders.clone(), access);
+        let mut upload = browser.begin_upload("a.json").expect("a copy begins");
+        upload.write(b"[1,").expect("the first part");
+
+        // A file that is open for reading only refuses the next part.
+        let reading = File::open(&upload.path).expect("the copy is there");
+        let writing = upload.file.replace(reading);
+        let failure = upload.write(b"2,").expect_err("it cannot be written");
+        assert_eq!(failure.code, ErrorCode::Upload);
+
+        // The disk works again, but a part is missing.
+        upload.file = writing;
+        assert_eq!(upload.write(b"3]"), Err(failure.clone()));
+        assert_eq!(upload.finish(), Err(failure));
+        let left = fs::read_dir(&folders.copies).expect("the folder is there");
+        assert_eq!(left.count(), 0);
+    }
 }
