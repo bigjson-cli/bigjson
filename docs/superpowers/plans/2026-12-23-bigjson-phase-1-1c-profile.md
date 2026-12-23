@@ -1,0 +1,76 @@
+# Package 1c: Formats and field profile — Task list
+
+The section "Package 1c" of [the phase 1 plan](2026-12-23-bigjson-phase-1-viewer.md) says what to build. This file says in which order and how. Every test named there keeps its name; tests marked "added" are not in the plan.
+
+## Files
+
+| File | Holds |
+|---|---|
+| `crates/bigjson-core/src/formats.rs` | `Format::matches`, `day_exists`, their unit tests |
+| `crates/bigjson-core/src/profile.rs` | The public types, `profile`, the unit tests of task 3 |
+| `crates/bigjson-core/src/profile/sample.rs` | Which records are read |
+| `crates/bigjson-core/src/profile/fields.rs` | The tree of fields and what is counted in it |
+| `crates/bigjson-core/src/profile/number.rs` | Numbers as written: whole or not, equal, in order |
+| `crates/bigjson-core/src/profile/members.rs` | The members of an object container |
+| `crates/bigjson-core/tests/profile_sample.rs` | The tests of task 2 |
+
+## Tasks
+
+Each task: switch on or write the tests, see them fail, write the code, see them pass, run the checks, commit.
+
+### Task 1: formats
+
+- [ ] Switch on `test_a_text` and `test_a_day` (`tests/usage_formats.rs`).
+- [ ] Unit tests in `formats.rs`:
+
+| Test | Input | Result |
+|---|---|---|
+| `only_ascii_digits_count` | `١٢٣` for `int` and `numeric` | `false` |
+| `a_date_must_exist` | `2028-02-29`, `2026-02-29`, `2026-02-30` | `true`, `false`, `false` |
+| `a_zone_has_limits` | `2026-12-15T08:30:00+23:59`, `…+24:00`, `…08:30:60Z` | `true`, `false`, `true` |
+| `an_address_has_no_leading_zeros` | `0.0.0.0`, `01.2.3.4`, `1.2.3.4.`, `256.1.1.1` | `true`, then three times `false` |
+| `space_is_that_of_javascript` | `a\u{FEFF}@example.com`, `a\u{0085}@example.com` | `false`, `true` |
+
+### Task 2: the sample
+
+- [ ] `tests/profile_sample.rs`:
+
+| Test | Input | Result |
+|---|---|---|
+| `a_small_container_is_read_whole` | 20,000 records below 64 MiB | `sampled` 20,000, `whole` `true` |
+| `one_record_more_is_sampled` | 20,001 records of 100 bytes | `sampled` at most 20,000, `whole` `false` |
+| `a_large_file_needs_no_index` | lines above 64 MiB, `index` never called | `Ok`, `provisional` `false`, `progress().bytes` is 0 |
+| `a_document_that_is_not_indexed_is_provisional` | a document above 64 MiB whose index is blocked by its `ReadAt` | `provisional` `true`, only records from the start |
+| `places_do_not_overlap` | 1,000 records of 100 KiB | no record is counted twice; no place has more than 1 MiB |
+| `the_sample_can_be_cancelled` | `cancel` is set before the call | `Error::Cancelled` |
+
+- [ ] Added: `a_place_ends_after_a_mebibyte` (places wider than 1 MiB: no record 1 MiB or more after the first of its place), `a_long_line_is_looked_for_once` (a few very long lines: the file is not read again for each place), `a_broken_document_is_not_provisional` (a large document with a syntax error, indexed: `provisional` is `false`).
+
+### Task 3: fields, values, members
+
+- [ ] Switch on `profile_a_list` and `profile_an_object` (`tests/usage_profile.rs`).
+- [ ] Unit tests in `profile.rs`, each with one JSONL text:
+
+| Test | Input | Result |
+|---|---|---|
+| `broken_records_count_only_in_sampled` | 3 good lines and 1 broken one | `sampled` 4, `presence` of a common field 1 |
+| `shares_inside_an_array_are_of_the_objects` | `{"items":[{"a":1},{"b":1}]}` | `items[].a` has `presence` 0.5; `items[]` is not listed |
+| `whole_and_fraction_numbers_are_one_type` | `1` and `1.5`; `1` and `1.0` | one type `Number` with share 1; `Integer` |
+| `numbers_keep_their_text` | `9007199254740993` and `1.0` | `maximum` is `9007199254740993`, `minimum` is `1.0` |
+| `too_many_values_list_none` | 51 different texts; 50 different texts | `values` is empty; it has 12 entries |
+| `a_format_needs_nine_of_ten` | 9 emails and 1 other text; 8 and 2 | `Some((Email, 0.9))`; `None` |
+| `a_thousand_members_are_listed` | an object with 1,000 members, and one with 1,001 | `Some` with 1,000 entries; `None` |
+
+- [ ] Added: the last of two equal names counts; a hostile record (very many names, very deep nesting, very long names) gives a bounded profile; the items of an array of values have a share that can be above 1; a member that is larger than a tested record still has its number of children.
+
+## Decisions left to the package
+
+**The data structure that keeps the first-seen order.** A tree of field nodes in one vector. Each node holds the list of its children in the order in which they were made, and one hash map finds a child by its parent and name. The fields are written out by walking the tree without recursion.
+
+**How much memory a field with many different values may use before it lists none.** A field keeps at most 50 different values, each of at most 4 KiB of text, so one field takes at most about 200 KiB. All fields together share 32 MiB; when that is used up, a field that needs more lists no values. Only a hostile file reaches this.
+
+**Further limits, so that no file makes the profile allocate without bound.** At most 10,000 fields are listed; paths deeper than 64 steps, or whose names take more than 4 KiB together, are not listed. The numbers kept for the statistics take at most about 32 MiB; beyond that every second one of each field is dropped, and smallest and largest stay exact. A number written with more than 4 KiB counts for the type only.
+
+**Which objects a share inside an array is of.** The objects that are items of the nearest array around the field. So `items[].meta.name` is a share of the items, as `user.email` is a share of the records.
+
+**When a sample is `whole` beyond the small container.** Also when the index is complete and every record that it found was read.
