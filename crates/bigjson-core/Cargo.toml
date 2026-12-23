@@ -32,3 +32,7 @@ bench = false
 [[bench]]
 name = "index"
 harness = false
+
+[[bench]]
+name = "cond"
+harness = false
