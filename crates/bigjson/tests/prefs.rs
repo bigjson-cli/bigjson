@@ -168,6 +168,36 @@ fn unknown_keys_stay() {
 }
 
 #[test]
+fn an_entry_that_cannot_be_read_does_not_drop_the_others() {
+    let folder = folder();
+    fs::write(
+        file(folder.path()),
+        r#"{
+            "history": [
+                {"text": "a = 0", "starred": true},
+                {"text": "a = 1"},
+                7,
+                {"text": "a = 2", "starred": false, "later": 1}
+            ],
+            "recent": ["/a.json", null, "/b.json"]
+        }"#,
+    )
+    .expect("a file");
+    let store = open(folder.path());
+    let history = filters([0, 2].into_iter(), |number| number == 0);
+    assert_eq!(store.prefs().history, history);
+    assert_eq!(store.recent(), ["/a.json", "/b.json"].map(PathBuf::from));
+
+    assert_eq!(store.add_recent(Path::new("/c.json")), Ok(()));
+    let store = open(folder.path());
+    assert_eq!(store.prefs().history, history);
+    assert_eq!(
+        store.recent(),
+        ["/c.json", "/a.json", "/b.json"].map(PathBuf::from)
+    );
+}
+
+#[test]
 fn the_history_has_a_limit() {
     let folder = folder();
     let store = open(folder.path());

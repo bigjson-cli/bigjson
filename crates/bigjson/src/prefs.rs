@@ -84,7 +84,7 @@ impl Store {
             colours: value(content, "colours").unwrap_or(true),
             depth: value(content, "depth").unwrap_or(Some(2)),
             strip_folded: value(content, "stripFolded").unwrap_or(false),
-            history: value(content, "history").unwrap_or_default(),
+            history: list(content, "history"),
         }
     }
 
@@ -220,5 +220,16 @@ fn value<T: DeserializeOwned>(content: &Content, key: &str) -> Option<T> {
 }
 
 fn recent(content: &Content) -> Vec<String> {
-    value(content, RECENT).unwrap_or_default()
+    list(content, RECENT)
+}
+
+/// The entries of a list. One that this version does not understand is left
+/// out, and the others stay.
+fn list<T: DeserializeOwned>(content: &Content, key: &str) -> Vec<T> {
+    let entries = content.get(key).and_then(Value::as_array);
+    entries
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| T::deserialize(entry).ok())
+        .collect()
 }
