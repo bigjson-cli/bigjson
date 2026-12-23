@@ -7,7 +7,9 @@
 pub mod assets;
 pub mod browse;
 pub mod cli;
+pub mod failure;
 pub mod files;
+pub mod folders;
 pub mod prefs;
 pub mod protocol;
 pub mod server;
