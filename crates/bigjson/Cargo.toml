@@ -1,0 +1,38 @@
+[package]
+name = "bigjson"
+description = "View, filter and edit very large JSON and JSONL files in the browser."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bigjson-core.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+directories.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+notify.workspace = true
+open.workspace = true
+percent-encoding.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

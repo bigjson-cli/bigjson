@@ -1,0 +1,14 @@
+//! The library half of the `bigjson` program: command line, HTTP and WebSocket
+//! server, file browsing, preferences and the embedded UI.
+//!
+//! `main.rs` calls into this library. Tests use it to start a server in the
+//! test process.
+
+pub mod assets;
+pub mod browse;
+pub mod cli;
+pub mod files;
+pub mod prefs;
+pub mod protocol;
+pub mod server;
+pub mod session;

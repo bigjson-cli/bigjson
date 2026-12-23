@@ -1,0 +1,7 @@
+# Text files have LF line ends on every system.
+* text=auto eol=lf
+
+# Data files are never converted: their bytes are what the tests are about.
+*.jsonl -text
+*.ndjson -text
+**/fixtures/** -text
