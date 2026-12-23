@@ -6,7 +6,27 @@ one at a time or in bulk. It is one Rust program.
 
 ## State
 
-In development. There is nothing to install yet.
+In development. Version 0.1, the read-only viewer, is built but not published yet:
+there is nothing to install from npm. To run it, build it as under
+"For contributors".
+
+## Start
+
+Once it is published:
+
+```sh
+npx bigjson [OPTIONS] [FILES]...
+```
+
+From a build of this repository:
+
+```sh
+target/release/bigjson big.jsonl
+```
+
+bigjson prints a link and opens it in the browser. It runs until Ctrl+C.
+Without files the page is empty: open them there, or drop them on it.
+`--no-open` only prints the link, and `--help` lists all options.
 
 ## Layout
 
@@ -57,6 +77,17 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+The program and the page together are tested in `web/`, after `npm run build`
+and `cargo build --release -p bigjson`:
+
+```sh
+npm run contract   # the demo server answers as the program does
+npm run e2e        # in Chromium, Firefox and WebKit
+```
+
+The browsers come from `npx playwright install`; one is chosen with
+`npm run e2e -- --project=chromium`.
 
 Test files are written by a developer command:
 
