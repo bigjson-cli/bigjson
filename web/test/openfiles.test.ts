@@ -187,3 +187,22 @@ it('recent files are listed', async () => {
   await until(() => selected().join() === 'users.jsonl', 'the file');
   expect(path().value).toBe('/data/exports/');
 });
+
+it('a typed path that names no file selects nothing', async () => {
+  const { session } = await browse('/var/log');
+  const openFiles = vi.spyOn(session, 'openFiles');
+  type('/data/exports/orders.json');
+  await until(() => selected().join() === 'orders.json', 'the file');
+  type('/data/exports/nothere.json');
+  await settle();
+  expect(selected()).toEqual([]);
+  expect(primary().disabled).toBe(true);
+  // `Enter` in the path field presses the primary button.
+  primary().click();
+  expect(openFiles).not.toHaveBeenCalled();
+  // Also at once, before the folder of the new path has been listed.
+  type('/data/exports/orders.json');
+  await until(() => selected().join() === 'orders.json', 'the file');
+  type('/nowhere/orders.json');
+  expect(primary().disabled).toBe(true);
+});

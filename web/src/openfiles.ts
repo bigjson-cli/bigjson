@@ -214,7 +214,6 @@ function showBrowser(session: Session, closed: () => void): void {
     const entry = entries.find((known) => known.name === name);
     if (entry?.kind === 'folder') await load(join(folder, name));
     if (entry?.kind !== 'file') return;
-    chosen.clear();
     chosen.add(join(folder, name));
     markAll();
   }
@@ -280,6 +279,11 @@ function showBrowser(session: Session, closed: () => void): void {
   }
 
   input.oninput = () => {
+    // What was selected does not stand for another path: `Enter` must not open it.
+    if (chosen.size > 0) {
+      chosen.clear();
+      markAll();
+    }
     complete(input.value);
     follow(input.value);
   };
