@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use bigjson::browse::Access;
 use bigjson::failure::Failure;
@@ -262,6 +263,25 @@ fn a_broken_link_does_not_say_what_is_outside() {
     }
     let path = place.at("in/inside");
     assert_eq!(access.resolve(&path), Err(not_found(&path)));
+}
+
+#[test]
+fn a_path_of_very_many_parts_is_refused_quickly() {
+    let place = Place::new();
+    fs::create_dir(place.at("in").join("folder")).expect("a folder");
+    let everywhere = Access::new(&[], &place.folders).expect("no roots");
+    for access in [everywhere, place.limited()] {
+        for step in ["a/", "folder/../", "./"] {
+            let path = PathBuf::from(format!("in/{}a.json", step.repeat(1_000_000)));
+            let began = Instant::now();
+            let failure = access.resolve(&path).expect_err("no system has this path");
+            assert!(began.elapsed() < Duration::from_secs(1), "{step}");
+            assert_eq!(
+                failure,
+                Failure::new(ErrorCode::NotFound, "The path is too long")
+            );
+        }
+    }
 }
 
 #[test]

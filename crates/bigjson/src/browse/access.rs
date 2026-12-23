@@ -13,6 +13,11 @@ use crate::protocol::ErrorCode;
 /// lie. Linux gives up after 40, too.
 const LINKS_MAX: usize = 40;
 
+/// The longest path that is looked at, in bytes. No system opens a longer one:
+/// Linux and macOS stop at 4,096 or before, Windows at 32,767. A message can
+/// hold a path of millions of parts, and each part costs a look at the disk.
+const PATH_MAX_BYTES: usize = if cfg!(windows) { 32_767 } else { 4_096 };
+
 /// Which paths may be used: `--root` (spec, section 12, "File access").
 #[derive(Clone, Debug)]
 pub struct Access {
@@ -67,9 +72,15 @@ impl Access {
     ///
     /// `outside_root`, also for a path outside that does not exist, and for one
     /// that leaves the roots on its way and comes back;
-    /// `not_found`; `no_permission`; `read_failed` when the system reports
+    /// `not_found`, also for a path that is too long for any system;
+    /// `no_permission`; `read_failed` when the system reports
     /// another error.
     pub fn resolve(&self, path: &Path) -> Result<PathBuf, Failure> {
+        // Said without a look at the disk, so it tells nothing about it. The
+        // path is not repeated in the message: it can fill megabytes.
+        if path.as_os_str().len() > PATH_MAX_BYTES {
+            return Err(Failure::new(ErrorCode::NotFound, "The path is too long"));
+        }
         let real = if self.roots.is_empty() {
             fs::canonicalize(self.start.join(path)).map_err(Refusal::System)
         } else {
