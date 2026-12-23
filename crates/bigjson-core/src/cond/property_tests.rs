@@ -194,17 +194,33 @@ fn many_fields_are_compiled_quickly() {
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
-/// The same with the real `Picker`. It looks through all names of an object one
-/// after the other: for each path when it is made, and for each member of a
-/// record.
+/// The real `Picker` compares each member of a record with the names of all
+/// fields, one after the other, and each path with them when it is made. With a
+/// map, all of this takes a moment. The time is checked after each record, so
+/// that the test fails and does not hang.
 #[test]
-#[ignore = "scan: Picker::new needs quadratic time for many names in one object"]
+#[ignore = "scan::Picker: each record costs names × fields, and so does making the Picker"]
 fn many_fields_are_shared_out_quickly() {
-    let fields: Vec<_> = (0..50_000).map(|at| format!("f{at}")).collect();
+    const NAMES: usize = 10_000;
     let start = std::time::Instant::now();
+    let check = |done: usize| {
+        let time = start.elapsed();
+        assert!(time.as_secs() < 3, "{time:?} for {done} records");
+    };
+    let fields: Vec<_> = (0..NAMES).map(|at| format!("f{at}")).collect();
     let condition = compile(&fields.join(" or ")).expect("it compiles");
-    assert_eq!(condition.reads().fields.len(), fields.len());
-    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    check(0);
+    let members: Vec<_> = (0..NAMES).map(|at| format!("\"g{at}\":1")).collect();
+    let record = format!("{{{}}}", members.join(","));
+    for done in 1..=20 {
+        let subject = Subject {
+            content: Content::Text(record.as_bytes()),
+            number: None,
+            key: None,
+        };
+        assert_eq!(condition.test(&subject), Truth::False);
+        check(done);
+    }
 }
 
 /// Pieces of conditions, joined without any order.
