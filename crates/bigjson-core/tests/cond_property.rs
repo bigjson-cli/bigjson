@@ -66,6 +66,7 @@ proptest! {
 /// unit tests.
 #[test]
 fn long_fans_are_tested_to_their_last_value() {
+    let start = Instant::now();
     let list = |values: &mut dyn Iterator<Item = u32>| {
         let values: Vec<_> = values.map(|value| value.to_string()).collect();
         format!("[{}]", values.join(","))
@@ -89,6 +90,11 @@ fn long_fans_are_tested_to_their_last_value() {
         let found = result(condition, record.as_bytes());
         assert_eq!(found, Truth::from(expected), "{condition}");
     }
+    assert!(
+        start.elapsed().as_secs() < SECONDS_MAX,
+        "{:?}",
+        start.elapsed()
+    );
 }
 
 /// Records that are nested as deep as their size allows, whole and cut off.
