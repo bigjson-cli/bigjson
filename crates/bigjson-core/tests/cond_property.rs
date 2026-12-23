@@ -8,6 +8,7 @@ use std::time::Instant;
 use bigjson_core::cond::{Content, Subject, compile};
 use bigjson_core::truth::Truth;
 use proptest::prelude::*;
+use proptest::sample::select;
 
 #[path = "../src/cond/plain.rs"]
 mod plain;
@@ -59,6 +60,143 @@ proptest! {
     #[test]
     fn equals_a_plain_evaluation_from_outside(sample in samples()) {
         check(&sample)?;
+    }
+}
+
+/// Conditions in which a text can be needed, and some in which it only looks so.
+fn conditions_on_texts() -> impl Strategy<Value = String> {
+    let left = select(vec![
+        "a", "b", "b.a", "a[*]", "b[*].a", ".", "a[-1]", "$raw", "$raw", "$key", "lower(a)",
+        "type(a)",
+    ]);
+    let operator = select(vec![
+        "==",
+        "==",
+        "!=",
+        ">",
+        "contains",
+        "contains",
+        "startswith",
+        "endswith",
+        "icontains",
+    ]);
+    let text = select(vec![
+        r#""x""#,
+        r#""xy""#,
+        r#""é""#,
+        r#""x\"y""#,
+        r#""\n""#,
+        r#""""#,
+        r#""\ufffd""#,
+        r#""a""#,
+        r#""\\""#,
+        r#""ab""#,
+        r#""x\ufffd""#,
+        r#""string""#,
+        r#"("y")"#,
+    ]);
+    let test = (left, operator, text.clone())
+        .prop_map(|(left, operator, text)| format!("{left} {operator} {text}"));
+    let leaf = prop_oneof![
+        8 => test,
+        3 => text.clone().prop_map(str::to_owned),
+        1 => text.prop_map(|text| format!("a in [{}]", text.trim_matches(['(', ')']))),
+        1 => select(vec!["$valid", "missing(a)", "b", "a matches /x/"]).prop_map(str::to_owned),
+    ];
+    leaf.prop_recursive(3, 12, 3, |inner| {
+        let joined = |operator: &'static str| {
+            let parts = prop::collection::vec(inner.clone(), 2..4);
+            parts.prop_map(move |parts| format!("({})", parts.join(operator)))
+        };
+        let call = (
+            select(vec!["any", "all", "count"]),
+            select(vec!["a", "b", "."]),
+            inner.clone(),
+        )
+            .prop_map(|(name, array, inner)| format!("{name}({array}, {inner})"));
+        prop_oneof![
+            3 => joined(" and "),
+            3 => joined(" or "),
+            1 => inner.clone().prop_map(|inner| format!("not ({inner})")),
+            1 => inner.clone().prop_map(|inner| format!("({inner}) == true")),
+            1 => call,
+        ]
+    })
+}
+
+/// Records with the texts of [`conditions_on_texts`], written in several ways,
+/// whole and damaged.
+fn records_with_texts() -> impl Strategy<Value = Vec<u8>> {
+    let text = select(vec![
+        r#""x""#,
+        r#""\u0078""#,
+        r#""xy""#,
+        r#""é""#,
+        r#""\u00e9""#,
+        r#""x\"y""#,
+        r#""AB""#,
+        r#""\n""#,
+        r#""\ufffd""#,
+        r#""\ud800""#,
+        "\"\u{fffd}\"",
+        r#""""#,
+        r#""z""#,
+        r#""X""#,
+        "1",
+        "null",
+        r#"["x"]"#,
+        r#"[{"a":"y"},"ab"]"#,
+        r#"{"a":"xy"}"#,
+    ]);
+    let record = (text.clone(), text).prop_map(|(a, b)| format!(r#"{{"a": {a},"b":{b}}}"#));
+    let damage = prop::option::weighted(
+        0.3,
+        (any::<prop::sample::Index>(), select(b"\xff]\\x".to_vec())),
+    );
+    (record, damage).prop_map(|(record, damage)| {
+        let mut record = record.into_bytes();
+        if let Some((at, byte)) = damage {
+            let at = at.index(record.len());
+            record[at] = byte;
+        }
+        record
+    })
+}
+
+fn check_skipping(condition: &str, record: &[u8]) -> Result<(), TestCaseError> {
+    let compiled =
+        compile(condition).map_err(|error| TestCaseError::fail(format!("{condition}: {error}")))?;
+    let truth = compiled.test(&Subject {
+        content: Content::Text(record),
+        number: Some(LINE),
+        key: Some("ab"),
+    });
+    let shown = String::from_utf8_lossy(record);
+    prop_assert!(
+        !(compiled.cannot_match(record) && truth == Truth::True),
+        "{condition} on {shown}"
+    );
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(20_000))]
+
+    #[test]
+    fn skipping_never_changes_a_result(
+        condition in conditions_on_texts(),
+        record in records_with_texts(),
+    ) {
+        check_skipping(&condition, &record)?;
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2_000))]
+
+    #[test]
+    fn skipping_never_changes_a_result_of_any_condition(sample in samples()) {
+        check_skipping(&sample.condition, sample.record.as_bytes())?;
     }
 }
 

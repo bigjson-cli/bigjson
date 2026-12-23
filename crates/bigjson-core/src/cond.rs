@@ -11,6 +11,7 @@ mod facts;
 mod fan;
 mod lexer;
 mod moment;
+mod needs;
 mod number;
 mod outside;
 mod parser;
@@ -95,6 +96,7 @@ pub struct Condition {
     program: program::Program<<Core as Outside>::Picker>,
     reads: Reads,
     highlights: Vec<Highlight>,
+    needs: needs::Needs,
 }
 
 /// A field of the record itself, not of its content (Conditions reference,
@@ -207,6 +209,7 @@ pub fn compile(text: &str) -> Result<Condition, ConditionError> {
         program: program::program::<Core>(&tree),
         reads,
         highlights,
+        needs: needs::Needs::new(&tree),
     })
 }
 
@@ -244,6 +247,16 @@ impl Condition {
     /// in another way.
     pub fn test_within(&self, subject: &Subject<'_>, cancel: &Cancel) -> Result<Tested, Error> {
         eval::test::<Core>(&self.program, subject, cancel)
+    }
+
+    /// Whether a record with this text surely does not match, found without
+    /// reading it as JSON. `false` says nothing. A text with a backslash always
+    /// gives `false`.
+    ///
+    /// `text` is that of [`Content::Text`].
+    #[must_use]
+    pub fn cannot_match(&self, text: &[u8]) -> bool {
+        self.needs.are_missing(text)
     }
 
     /// What the condition looks at.

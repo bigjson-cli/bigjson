@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use bigjson_core::cond::{Content, Subject, compile};
 use bigjson_core::truth::Truth;
-use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use criterion::measurement::WallTime;
+use criterion::{BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main};
 
 /// Different records, so that the processor cannot learn one by heart.
 const RECORDS: usize = 2_000;
@@ -91,6 +92,49 @@ fn on_nested_fields() -> String {
     parts.join(" or ")
 }
 
+fn group<'a>(criterion: &'a mut Criterion, name: &str) -> BenchmarkGroup<'a, WallTime> {
+    let mut group = criterion.benchmark_group(name);
+    group
+        .sample_size(20)
+        .warm_up_time(Duration::from_millis(500))
+        .measurement_time(Duration::from_millis(1_500));
+    group
+}
+
+/// The same with records left out that cannot match. The first line shows what
+/// that costs when it never helps: compare it with `test/wide/text in all`.
+fn skip_records(criterion: &mut Criterion) {
+    let records: Vec<_> = (0..RECORDS).map(wide).collect();
+    let bytes = records.iter().map(String::len).sum::<usize>();
+    let mut group = group(criterion, "skip");
+    group.throughput(Throughput::BytesDecimal(bytes as u64));
+    for (name, condition) in [
+        ("wide/text in all", "name_21 == \"text\""),
+        ("wide/text in none", "name_21 == \"gone\""),
+        (
+            "wide/8 texts in none",
+            r#""s1" or "s2" or "s3" or "s4" or "s5" or "s6" or "s7" or "s8""#,
+        ),
+    ] {
+        let condition = compile(condition).expect("it compiles");
+        group.bench_function(name, |bencher| {
+            bencher.iter(|| {
+                for record in &records {
+                    let text = black_box(record.as_bytes());
+                    let matches = !condition.cannot_match(text)
+                        && condition.test(&Subject {
+                            content: Content::Text(text),
+                            number: None,
+                            key: None,
+                        }) == Truth::True;
+                    assert!(!matches, "no record matches");
+                }
+            });
+        });
+    }
+    group.finish();
+}
+
 fn test_records(criterion: &mut Criterion) {
     let make = |record: fn(usize) -> String| -> Vec<String> { (0..RECORDS).map(record).collect() };
     let (wide, nested, small, orders) = (make(wide), make(nested), make(small), make(order));
@@ -120,13 +164,11 @@ fn test_records(criterion: &mut Criterion) {
         ("wide/search", &wide, "\"not there\"".to_owned()),
         ("wide/regex", &wide, "name_21 matches /x[0-9]+$/".to_owned()),
         ("wide/regex search", &wide, "/x[0-9]+y/".to_owned()),
+        // The text is in every record, but nowhere the whole value.
+        ("wide/text in all", &wide, "name_21 == \"text\"".to_owned()),
     ];
 
-    let mut group = criterion.benchmark_group("test");
-    group
-        .sample_size(20)
-        .warm_up_time(Duration::from_millis(500))
-        .measurement_time(Duration::from_millis(1_500));
+    let mut group = group(criterion, "test");
     for (name, records, condition) in &cases {
         let condition = compile(condition).expect("it compiles");
         let bytes = records.iter().map(String::len).sum::<usize>();
@@ -147,5 +189,5 @@ fn test_records(criterion: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, test_records);
+criterion_group!(benches, test_records, skip_records);
 criterion_main!(benches);
