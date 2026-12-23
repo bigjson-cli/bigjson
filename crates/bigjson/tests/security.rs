@@ -5,6 +5,7 @@ mod support;
 
 use std::fs;
 use std::io::Write;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -314,4 +315,21 @@ fn changes_are_refused_in_read_only_mode() {
     for (op, fields) in requests {
         assert_eq!(tab.refused(op, fields), "read_only", "{op}");
     }
+}
+
+#[test]
+fn a_file_outside_the_root_on_the_command_line() {
+    let place = Place::new();
+    place.write("in/b.json", "[1]");
+    place.write("out/a.json", "[1]");
+    let output = Command::new(env!("CARGO_BIN_EXE_bigjson"))
+        .args(["--no-open", "--port", "0", "--root", "in", "out/a.json"])
+        .env("BIGJSON_DATA_DIR", place.data())
+        .current_dir(place.folders().start)
+        .output()
+        .expect("the program ends");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(errors.contains("out/a.json is outside"), "{errors}");
 }
