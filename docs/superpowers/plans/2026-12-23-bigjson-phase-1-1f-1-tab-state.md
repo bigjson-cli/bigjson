@@ -71,6 +71,17 @@ Files: `src/{files,session}.ts`, then `src/{app,dataview,panels}.ts`; `test/sess
 - [x] **+** `one action tells once`: a listener for `files place` runs once for `activate`
 - [x] **+** `the page starts on the demo server`: `startApp` shows the texts of the first window as text
 
+## Task 7: after the review
+
+Each test below was seen to fail with the code it guards broken.
+
+- [x] `another run stops the page` and `a request without a connection is refused` reach the new connection, not the old one; also `a try without an answer ends with the five seconds`
+- [x] **+** `a file that grew while it was indexed goes on`: the end is read again after every `done` that tells something new, also after the first one
+- [x] `more records after the file grew` follows the added record
+- [x] **+** `a member has its size after the index`: records with `bytes: null` are asked for again, as those without a number
+- [x] **+** `a jump leaves the ends behind`, `records of a fetch that was replaced are dropped`, `an estimate that comes after the index is asked for again`, `a search that finds nothing looks the other way`, `the texts of forgotten records are freed`, `a lost connection ends the view`, `a view that is opened too late is closed again`, `an old connection is not read any more`
+- [x] **+** `a fault of the page is logged, and not told to the user`: `bad_request` causes no notice, whatever the action
+
 ## At the end
 
 - [x] `npm run dev`, `/demo.html` in Chromium: the skeleton with the one-line texts of `events-2026-12.jsonl`, in both themes, no message in the console
