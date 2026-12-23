@@ -301,3 +301,161 @@ fn a_root_must_be_a_folder() {
     let missing = place.at("no");
     assert_eq!(refusal(&missing), not_found(&missing));
 }
+
+/// With the root `in`, and without a root.
+fn both(place: &Place) -> [Access; 2] {
+    let everywhere = Access::new(&[], &place.folders).expect("no roots");
+    [place.limited(), everywhere]
+}
+
+#[test]
+fn a_new_file_inside_the_root() {
+    let place = Place::new();
+    let new = place.at("in").join("new.jsonl");
+    for access in both(&place) {
+        for path in [Path::new("in/new.jsonl"), &new] {
+            assert_eq!(access.resolve_new(path), Ok(new.clone()));
+        }
+        // One that is there already is no error here: the user is asked first.
+        let old = place.at("in").join("a.json");
+        assert_eq!(access.resolve_new(&old), Ok(old));
+        assert!(!new.exists());
+    }
+    // In the start folder itself.
+    let [limited, everywhere] = both(&place);
+    let name = Path::new("new.jsonl");
+    assert_eq!(everywhere.resolve_new(name), Ok(place.at("new.jsonl")));
+    assert_eq!(limited.resolve_new(name), outside(name));
+}
+
+#[test]
+fn a_new_file_outside_the_root() {
+    let place = Place::new();
+    let [limited, everywhere] = both(&place);
+    // The words are the same whether the folder is there, is a file, or is not
+    // there.
+    for path in [
+        "out/new.jsonl",
+        "in/../out/new.jsonl",
+        "no/new.jsonl",
+        "in/../no/new.jsonl",
+        "out/a.json/new.jsonl",
+        "out/a.json",
+        "in2/new.jsonl",
+        "../new.jsonl",
+    ] {
+        for path in [PathBuf::from(path), place.at(path)] {
+            assert_eq!(limited.resolve_new(&path), outside(&path));
+        }
+    }
+    for path in ["out/new.jsonl", "in/../out/new.jsonl"] {
+        let new = place.at("out").join("new.jsonl");
+        assert_eq!(everywhere.resolve_new(Path::new(path)), Ok(new));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_outside() {
+    let place = Place::new();
+    std::os::unix::fs::symlink(place.at("out"), place.at("in/link")).expect("a link");
+    let [limited, everywhere] = both(&place);
+    let path = Path::new("in/link/new.jsonl");
+    assert_eq!(limited.resolve_new(path), outside(path));
+    assert_eq!(everywhere.resolve_new(path), Ok(place.at("out/new.jsonl")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_as_the_target() {
+    use std::os::unix::fs::symlink;
+
+    let place = Place::new();
+    let path = Path::new("in/link.jsonl");
+    let link = place.at("in/link.jsonl");
+    for (target, everywhere_leads_to) in [
+        ("out/a.json", place.at("out/a.json")),
+        ("out/no.json", link.clone()),
+        ("out", place.at("out")),
+        ("no/no.json", link.clone()),
+    ] {
+        for target in [place.at(target), Path::new("..").join(target)] {
+            symlink(&target, &link).expect("a link");
+            let [limited, everywhere] = both(&place);
+            assert_eq!(limited.resolve_new(path), outside(path));
+            assert_eq!(
+                everywhere.resolve_new(path),
+                Ok(everywhere_leads_to.clone())
+            );
+            fs::remove_file(&link).expect("the link goes");
+        }
+    }
+    // Nobody knows where this one leads.
+    symlink("link.jsonl", &link).expect("a link");
+    assert_eq!(place.limited().resolve_new(path), outside(path));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_inside_the_root_leads_to_its_file() {
+    use std::os::unix::fs::symlink;
+
+    let place = Place::new();
+    symlink("a.json", place.at("in/link")).expect("a link");
+    symlink("no.json", place.at("in/nowhere")).expect("a link");
+    for access in both(&place) {
+        let file = access.resolve_new(Path::new("in/link"));
+        assert_eq!(file, Ok(place.at("in/a.json")));
+        // It counts as a file that is there.
+        let link = access.resolve_new(Path::new("in/nowhere"));
+        assert_eq!(link, Ok(place.at("in/nowhere")));
+    }
+}
+
+#[test]
+fn a_name_is_needed() {
+    let place = Place::new();
+    for access in both(&place) {
+        for path in ["in/", "in/..", "in/.", "", ".", "..", "/", "in/new\0.jsonl"] {
+            let failure = access
+                .resolve_new(Path::new(path))
+                .expect_err("there is no name");
+            assert_eq!(failure.code, ErrorCode::NotFound, "{path:?}");
+        }
+    }
+    #[cfg(windows)]
+    for access in both(&place) {
+        // A stream beside the content of a file, and a path on another drive.
+        for path in ["in\\", "in/a.json:b", "C:new.jsonl"] {
+            let failure = access.resolve_new(Path::new(path)).expect_err("no name");
+            assert_eq!(failure.code, ErrorCode::NotFound, "{path:?}");
+        }
+    }
+}
+
+#[test]
+fn a_folder_that_is_not_there() {
+    let place = Place::new();
+    for access in both(&place) {
+        for folder in ["in/no", "in/a.json"] {
+            let path = Path::new(folder).join("new.jsonl");
+            let failure = access.resolve_new(&path).expect_err("no such folder");
+            assert_eq!(failure.code, ErrorCode::NotFound);
+            assert_eq!(failure.message, format!("{folder} is not a folder"));
+        }
+        assert!(!place.at("in").join("no").exists());
+    }
+}
+
+#[test]
+fn a_new_path_that_is_too_long() {
+    let place = Place::new();
+    for access in both(&place) {
+        let path = PathBuf::from(format!("in/{}new.jsonl", "./".repeat(1_000_000)));
+        let failure = access.resolve_new(&path).expect_err("no system has it");
+        assert_eq!(
+            failure,
+            Failure::new(ErrorCode::NotFound, "The path is too long")
+        );
+    }
+}
