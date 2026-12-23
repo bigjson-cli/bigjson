@@ -4,9 +4,9 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::slice;
 
-use super::lexer::{Arithmetic, Comparison};
+use super::fan::{Values, as_number, calculated, calculation, walk};
+use super::lexer::Comparison;
 use super::number::Number;
 use super::outside::Outside;
 use super::program::{Items, Logic, Operand, Program, Scope, Test, TestKind};
@@ -14,7 +14,6 @@ use super::tree::{Function, Kind, TextTest};
 use super::value::{Val, compact, equal, is_unique, order};
 use super::{Content, MetaField, Subject};
 use crate::kind::ValueKind;
-use crate::path::FieldStep;
 use crate::scan::Value;
 use crate::truth::Truth;
 
@@ -102,32 +101,6 @@ impl<'a> Record<'_, 'a> {
     }
 }
 
-/// The value of an operand: one value, or the values of a path with `[*]`.
-enum Values<'a> {
-    One(Val<'a>),
-    Fan(Vec<Val<'a>>),
-}
-
-impl<'a> Values<'a> {
-    fn as_slice(&self) -> &[Val<'a>] {
-        match self {
-            Self::One(value) => slice::from_ref(value),
-            Self::Fan(values) => values,
-        }
-    }
-
-    fn map(self, change: impl Fn(Val<'a>) -> Val<'a>) -> Self {
-        match self {
-            Self::One(value) => Self::One(change(value)),
-            Self::Fan(values) => Self::Fan(values.into_iter().map(change).collect()),
-        }
-    }
-
-    fn some(&self, test: impl Fn(&Val<'a>) -> bool) -> bool {
-        self.as_slice().iter().any(test)
-    }
-}
-
 /// Where a part of a condition is tested: at the record, or at an item.
 #[derive(Clone, Copy)]
 struct Place<'r, 'a> {
@@ -179,7 +152,7 @@ impl<'a> Place<'_, 'a> {
         match test {
             TestKind::Compare(comparison, left, right) => {
                 let (left, right) = (self.read::<O>(left), self.read::<O>(right));
-                left.some(|left| right.some(|right| compare::<O>(*comparison, left, right)))
+                left.some_pair::<O>(&right, |left, right| compare::<O>(*comparison, left, right))
             }
             TestKind::In {
                 value,
@@ -194,24 +167,23 @@ impl<'a> Place<'_, 'a> {
                 if *negated {
                     // No value may be in the list, and a test on "no number" is
                     // false.
-                    let passes = |value| !matches!(value, &Val::NoNumber) && !listed(value);
-                    value.as_slice().iter().all(passes)
+                    !value.some::<O>(|value| matches!(value, Val::NoNumber) || listed(value))
                 } else {
-                    value.some(listed)
+                    value.some::<O>(listed)
                 }
             }
             TestKind::Text(test, left, right) => {
                 let (left, right) = (self.read::<O>(left), self.read::<O>(right));
-                left.some(|left| right.some(|right| test_text::<O>(*test, left, right)))
+                left.some_pair::<O>(&right, |left, right| test_text::<O>(*test, left, right))
             }
             TestKind::Matches(value, regex) => self
                 .read::<O>(value)
-                .some(|value| matches!(value, Val::Text(text) if regex.is_match(text))),
+                .some::<O>(|value| matches!(value, Val::Text(text) if regex.is_match(text))),
             TestKind::Is {
                 value,
                 negated,
                 kind,
-            } => self.operand::<O>(value).some(|value| {
+            } => self.operand::<O>(value).some::<O>(|value| {
                 !matches!(value, Val::NoNumber) && is_kind::<O>(value, *kind) != *negated
             }),
             TestKind::Search(needle) => match self.item {
@@ -224,7 +196,7 @@ impl<'a> Place<'_, 'a> {
                 None => regex.is_match(self.record.readable()),
                 Some(item) => item_text::<O>(item).is_some_and(|text| regex.is_match(&text)),
             },
-            TestKind::Bare(value) => self.operand::<O>(value).some(Val::is_true),
+            TestKind::Bare(value) => self.operand::<O>(value).some::<O>(Val::is_true),
         }
     }
 
@@ -241,12 +213,15 @@ impl<'a> Place<'_, 'a> {
             Operand::Path { start, rest } => return walk::<O>(self.values[*start].clone(), rest),
             Operand::Call(function, value) => return self.call::<O>(*function, value),
             Operand::Items(items) => self.items::<O>(items),
-            Operand::Calculation(first, others) => return self.calculation::<O>(first, others),
+            Operand::Calculation(first, others) => {
+                let others = others.iter();
+                let others = others.map(|(operator, other)| (*operator, self.read::<O>(other)));
+                return calculation(self.read::<O>(first), others);
+            }
             Operand::Negative(value) => {
-                let negative = |value: Number| value.negative();
                 return self
                     .read::<O>(value)
-                    .map(|value| calculated(as_number(&value).and_then(negative)));
+                    .map(|value| calculated(as_number(&value).and_then(Number::negative)));
             }
             Operand::Logic(logic) => Val::Boolean(self.logic::<O>(logic).is_true()),
         })
@@ -255,45 +230,35 @@ impl<'a> Place<'_, 'a> {
     fn call<O: Outside>(self, function: Function, value: &'a Operand<O::Picker>) -> Values<'a> {
         let values = self.operand::<O>(value);
         let is_present = |value: &Val<'a>| !matches!(value, Val::Missing | Val::NoNumber);
-        let is_missing = |value: &Val<'a>| matches!(value, Val::Missing);
-        let result: fn(Val<'a>) -> Val<'a> = match function {
-            Function::Exists => return Values::One(Val::Boolean(values.some(is_present))),
-            Function::Missing => {
-                let missing = values.as_slice().iter().all(is_missing);
-                return Values::One(Val::Boolean(missing));
-            }
+        let is_there = |value: &Val<'a>| !matches!(value, Val::Missing);
+        // "No number" goes through every function.
+        let change: fn(Val<'a>) -> Val<'a> = match function {
+            Function::Exists => return Values::One(Val::Boolean(values.some::<O>(is_present))),
+            Function::Missing => return Values::One(Val::Boolean(!values.some::<O>(is_there))),
             Function::Len => |value| length::<O>(value),
-            Function::Type => |value| {
-                let name = value.kind().map_or("missing", ValueKind::name);
-                Val::Text(Cow::Borrowed(name))
+            Function::Type => |value| match value {
+                Val::NoNumber => value,
+                value => Val::Text(Cow::Borrowed(
+                    value.kind().map_or("missing", ValueKind::name),
+                )),
             },
-            Function::Lower => |value| match value.read::<O>() {
-                Val::Text(text) => Val::Text(Cow::Owned(text.to_lowercase())),
-                _ => Val::Missing,
-            },
-            Function::Upper => |value| match value.read::<O>() {
-                Val::Text(text) => Val::Text(Cow::Owned(text.to_uppercase())),
-                _ => Val::Missing,
-            },
+            Function::Lower => |value| change_text::<O>(value, str::to_lowercase),
+            Function::Upper => |value| change_text::<O>(value, str::to_uppercase),
             Function::Any | Function::All | Function::Count => |_| Val::Missing,
         };
-        // "No number" goes through every function.
-        values.map(|value| match value {
-            Val::NoNumber => Val::NoNumber,
-            value => result(value),
-        })
+        values.map(change)
     }
 
     /// `any`, `all` and `count`.
     fn items<O: Outside>(self, items: &'a Items<O::Picker>) -> Val<'a> {
         match self.operand::<O>(&items.array) {
-            Values::Fan(values) => self.test_items::<O>(items, values.into_iter()),
             Values::One(Val::NoNumber) => Val::NoNumber,
             Values::One(array) => match (array.items::<O>(), items.function) {
                 (Some(values), _) => self.test_items::<O>(items, values),
                 (None, Function::Count) => Val::Missing,
                 (None, _) => Val::Boolean(false),
             },
+            fan => self.test_items::<O>(items, fan.iter::<O>()),
         }
     }
 
@@ -319,38 +284,6 @@ impl<'a> Place<'_, 'a> {
                 Val::Number(Number::count(count))
             }
             _ => Val::Boolean(values.any(passes)),
-        }
-    }
-
-    /// Calculates from left to right. A fan on one side gives a fan, and fans on
-    /// both sides give one value for each pair.
-    fn calculation<O: Outside>(
-        self,
-        first: &'a Operand<O::Picker>,
-        others: &'a [(Arithmetic, Operand<O::Picker>)],
-    ) -> Values<'a> {
-        let numbers = |values: &Values<'a>| -> Vec<Option<Number>> {
-            values.as_slice().iter().map(as_number).collect()
-        };
-        let first = self.read::<O>(first);
-        let mut is_fan = matches!(first, Values::Fan(_));
-        let mut results = numbers(&first);
-        for (operator, other) in others {
-            let other = self.read::<O>(other);
-            is_fan |= matches!(other, Values::Fan(_));
-            let other = numbers(&other);
-            let pairs = results
-                .iter()
-                .flat_map(|&left| other.iter().map(move |&right| (left, right)));
-            results = pairs
-                .map(|(left, right)| left?.calculate(*operator, right?))
-                .collect();
-        }
-        let mut results = results.into_iter().map(calculated);
-        if is_fan {
-            Values::Fan(results.collect())
-        } else {
-            Values::One(results.next().unwrap_or(Val::NoNumber))
         }
     }
 }
@@ -381,67 +314,6 @@ impl<'a> Inner<'a> {
             })),
         }
     }
-}
-
-/// Follows the steps that the picker does not know.
-fn walk<'a, O: Outside>(start: Val<'a>, steps: &[FieldStep]) -> Values<'a> {
-    let mut values = Values::One(start);
-    for step in steps {
-        values = match (step, values) {
-            (FieldStep::Each, Values::One(value)) => match value.items::<O>() {
-                Some(items) => Values::Fan(items.collect()),
-                None => Values::One(nothing(&value)),
-            },
-            (FieldStep::Each, Values::Fan(values)) => {
-                let mut fan = Vec::with_capacity(values.len());
-                for value in values {
-                    match value.items::<O>() {
-                        Some(items) => fan.extend(items),
-                        None => fan.push(nothing(&value)),
-                    }
-                }
-                Values::Fan(fan)
-            }
-            (step, values) => values.map(|value| step_into::<O>(&value, step)),
-        };
-    }
-    values
-}
-
-/// What a step leads to that does not fit the value.
-fn nothing<'a>(value: &Val<'a>) -> Val<'a> {
-    match value {
-        Val::NoNumber => Val::NoNumber,
-        _ => Val::Missing,
-    }
-}
-
-fn step_into<'a, O: Outside>(value: &Val<'a>, step: &FieldStep) -> Val<'a> {
-    let found = match (step, value) {
-        (FieldStep::Key(name), Val::Json(ValueKind::Object, json)) => {
-            let is_named = |key: &[u8]| {
-                // Most names have no escape, so they need not be decoded.
-                let inner = &key[1..key.len() - 1];
-                inner == name.as_bytes() && !inner.contains(&b'\\')
-                    || inner.contains(&b'\\') && O::decode(key) == *name
-            };
-            O::children(json)
-                .filter(|child| child.key.is_some_and(|key| is_named(&json[key.range()])))
-                .last()
-                .map(|child| picked(json, Some(child.value)))
-        }
-        (FieldStep::Position(at), array) => array.items::<O>().and_then(|mut items| {
-            if let Ok(at) = usize::try_from(*at) {
-                return items.nth(at);
-            }
-            let from_end = usize::try_from(at.unsigned_abs()).ok()?;
-            let items: Vec<_> = items.collect();
-            let at = items.len().checked_sub(from_end)?;
-            items.into_iter().nth(at)
-        }),
-        _ => None,
-    };
-    found.unwrap_or_else(|| nothing(value))
 }
 
 // ------------------------------------------------------- tests on single values
@@ -505,6 +377,14 @@ fn is_kind<O: Outside>(value: &Val<'_>, kind: Kind) -> bool {
     }
 }
 
+fn change_text<O: Outside>(value: Val<'_>, change: fn(&str) -> String) -> Val<'_> {
+    match value.read::<O>() {
+        Val::Text(text) => Val::Text(Cow::Owned(change(&text))),
+        Val::NoNumber => Val::NoNumber,
+        _ => Val::Missing,
+    }
+}
+
 fn length<O: Outside>(value: Val<'_>) -> Val<'_> {
     let length = match value.read::<O>() {
         Val::Text(text) => text.chars().count(),
@@ -515,20 +395,10 @@ fn length<O: Outside>(value: Val<'_>) -> Val<'_> {
             let names: HashSet<_> = names.map(|key| O::decode(&json[key.range()])).collect();
             names.len()
         }
+        Val::NoNumber => return Val::NoNumber,
         _ => return Val::Missing,
     };
     Val::Number(Number::count(length as u64))
-}
-
-fn as_number(value: &Val<'_>) -> Option<Number> {
-    match value {
-        Val::Number(number) => Some(*number),
-        _ => None,
-    }
-}
-
-fn calculated<'a>(number: Option<Number>) -> Val<'a> {
-    number.map_or(Val::NoNumber, Val::Number)
 }
 
 /// The text that a search inside `any`, `all` and `count` looks at (Conditions
@@ -752,6 +622,42 @@ mod tests {
         );
     }
 
+    /// Every pair is tested, but no list of all pairs is made: with three fans
+    /// it would need terabytes here.
+    #[test]
+    fn fans_on_both_sides_are_not_held_in_memory() {
+        let list = |last: &str| format!("[{}{last}]", "1,".repeat(2_999));
+        let record = format!("{{\"a\":{},\"b\":{}}}", list("2"), list("7"));
+        check(
+            &record,
+            &[
+                ("a[*] + a[*] + a[*] + a[*] == 4", true),
+                ("any(a[*] * a[*] - a[*], . == 0)", true),
+                ("a[*] + a[*] + a[*] in [3]", true),
+                ("-(a[*] + a[*]) == (a[*] + a[*]) * -1", true),
+                ("a[*] + b[*] == 9", true),
+                ("a[*] + b[*] > 9", false),
+                ("a[*] + 5 == b[*]", true),
+                ("a[*] == b[*] + 1", true),
+                ("a[*] == b[*] + 2", false),
+            ],
+        );
+        let short = r#"{"a":[1,2,"x"],"b":[10,20],"none":[]}"#;
+        check(
+            short,
+            &[
+                ("count(a[*] + b[*], true) == 6", true),
+                ("count(a[*] + b[*], exists(.)) == 4", true),
+                ("count(a[*] - 1 + b[*] * 2 - b[*], true) == 12", true),
+                ("a[*] - b[*] - 1 == -9", true),
+                ("a[*] - b[*] - 1 == -10", true),
+                ("count(a[*] + none[*] + b[*], true) == 0", true),
+                ("count(none[*] + b[*], true) == 0", true),
+                ("100 - b[*] - a[*] == 78", true),
+            ],
+        );
+    }
+
     #[test]
     fn integers_are_exact() {
         check(
@@ -951,6 +857,19 @@ mod tests {
         check(
             "{\"a\":1}",
             &[(&nested("(", ")"), true), (&nested("-", ""), true)],
+        );
+        let fans = [
+            format!("{}l[*] == 2", "-".repeat(200)),
+            format!("{}l[*]{} == 202", "(".repeat(200), " + 1)".repeat(200)),
+            format!(
+                "{}l[*]{} == \"string\"",
+                "type(".repeat(200),
+                ")".repeat(200)
+            ),
+        ];
+        check(
+            "{\"l\":[1,2]}",
+            &fans.each_ref().map(|text| (&text[..], true)),
         );
         let tests = format!("{}a == 1{}", "(true == (".repeat(100), "))".repeat(100));
         check("{\"a\":1}", &[(&tests, true)]);

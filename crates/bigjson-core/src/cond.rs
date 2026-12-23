@@ -8,6 +8,7 @@
 mod complete;
 mod eval;
 mod facts;
+mod fan;
 mod lexer;
 mod moment;
 mod number;

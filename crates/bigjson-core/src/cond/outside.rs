@@ -9,7 +9,7 @@ use crate::path::PathStep;
 use crate::scan::{Child, Value};
 
 /// The other modules, as `cond` sees them.
-pub(super) trait Outside {
+pub(super) trait Outside: 'static {
     /// Whether a day exists in the calendar.
     const DAY_EXISTS: DayExists;
 
