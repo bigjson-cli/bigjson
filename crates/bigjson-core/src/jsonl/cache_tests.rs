@@ -62,6 +62,16 @@ fn saved(entry: &CacheEntry) -> PathBuf {
     entry.folder.join(file_name(&entry.file))
 }
 
+/// Changes the content of a saved index and gives it the right checksum.
+fn forge(entry: &CacheEntry, change: impl FnOnce(&mut Vec<u8>)) {
+    let mut content = fs::read(saved(entry)).expect("it reads");
+    content.truncate(content.len() - 32);
+    change(&mut content);
+    let checksum = Sha256::digest(&content);
+    content.extend(checksum);
+    fs::write(saved(entry), content).expect("it writes");
+}
+
 fn folder() -> TempDir {
     tempfile::tempdir().expect("a folder")
 }
@@ -139,15 +149,42 @@ fn a_file_of_another_version_is_deleted() {
     let (folder, bytes) = (folder(), file());
     let entry = entry(folder.path(), "a", &bytes);
     index(&bytes, &entry, SIZES);
-    let mut other = fs::read(saved(&entry)).expect("it reads");
-    // The version follows the 8 bytes of the format. The checksum is right.
-    other[8] += 1;
-    let content = other.len() - 32;
-    let checksum = Sha256::digest(&other[..content]);
-    other[content..].copy_from_slice(&checksum);
-    fs::write(saved(&entry), other).expect("it writes");
+    forge(&entry, |content| {
+        // The version follows the 8 bytes of the format.
+        content[8] += 1;
+    });
     assert!(!open(&bytes, &entry, SIZES).progress().done);
     assert!(!saved(&entry).exists());
+}
+
+#[test]
+fn a_file_that_is_too_large_for_the_source_is_not_read() {
+    let (folder, bytes) = (folder(), file());
+    let mut entry = entry(folder.path(), "a", &bytes);
+    index(&bytes, &entry, SIZES);
+    // The index of another state of the file stays when it was read, because its
+    // checksum is right. This one is larger than any index of the file, so it
+    // is deleted because of its length alone.
+    entry.identity.modified += Duration::from_nanos(100);
+    forge(&entry, |content| content.resize(content.len() + 1_000, 0));
+    assert!(!open(&bytes, &entry, SIZES).progress().done);
+    assert!(!saved(&entry).exists());
+}
+
+#[test]
+fn the_largest_index_is_not_too_large() {
+    // Each byte is a line, so no index of a file of this size is larger. The
+    // last chunk is not full.
+    let (folder, bytes) = (folder(), b"\n".repeat(1_100));
+    let entry = entry(folder.path(), "a", &bytes);
+    for chunk_bytes in [64, 100, 500, 2_000] {
+        let sizes = Sizes {
+            chunk_bytes,
+            ..SIZES
+        };
+        index(&bytes, &entry, sizes);
+        assert!(open(&bytes, &entry, sizes).progress().done);
+    }
 }
 
 #[test]

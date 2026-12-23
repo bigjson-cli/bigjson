@@ -40,7 +40,8 @@ const TEMPORARY_FILE_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 enum Unusable {
     /// It is not there, or it is the sound index of another state of the file.
     Other,
-    /// Its bytes are not what was written, or another version wrote them.
+    /// Its bytes are not what was written, another version wrote them, or it is
+    /// larger than any index of the file can be.
     Damaged,
 }
 
@@ -69,7 +70,16 @@ fn read(path: &Path, entry: &CacheEntry, empty: &Index, max: u64) -> Result<Inde
         io::ErrorKind::NotFound => Unusable::Other,
         _ => Unusable::Damaged,
     })?;
-    // Nothing larger was ever written, so it is not read into memory.
+    // No index of this file is larger, so nothing larger is read into memory.
+    let header = header(entry, empty);
+    let max = max.min(largest_size(&header, empty));
+    if file
+        .metadata()
+        .map_or(true, |metadata| metadata.len() > max)
+    {
+        return Err(Unusable::Damaged);
+    }
+    // The file can grow after its length was asked.
     let mut bytes = Vec::new();
     let read = file.take(max.saturating_add(1)).read_to_end(&mut bytes);
     if read.is_err() || bytes.len() as u64 > max {
@@ -81,7 +91,6 @@ fn read(path: &Path, entry: &CacheEntry, empty: &Index, max: u64) -> Result<Inde
     if Sha256::digest(content)[..] != checksum[..] {
         return Err(Unusable::Damaged);
     }
-    let header = header(entry, empty);
     let Some(chunks) = content.strip_prefix(&header[..]) else {
         let same_format = FORMAT.len() + size_of_val(&VERSION);
         return Err(if content.starts_with(&header[..same_format]) {
@@ -92,6 +101,14 @@ fn read(path: &Path, entry: &CacheEntry, empty: &Index, max: u64) -> Result<Inde
     };
     let chunks = read_chunks(chunks, empty).ok_or(Unusable::Damaged)?;
     Ok(empty.completed(chunks))
+}
+
+/// The size of a cache file in which every byte of the indexed file is a line.
+fn largest_size(header: &[u8], index: &Index) -> u64 {
+    let numbers = index
+        .chunk_lengths()
+        .map(|bytes| 1 + bytes.div_ceil(INDEX_STEP));
+    (header.len() + CHECKSUM_BYTES) as u64 + numbers.sum::<u64>() * size_of::<u32>() as u64
 }
 
 /// `None` when the bytes are not the chunks of such an index. The checksum was
