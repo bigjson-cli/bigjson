@@ -493,6 +493,52 @@ describe('what is kept', () => {
     }
   };
 
+  it('row elements are kept for a while', async () => {
+    const shown = await showSmall();
+    const [first] = shown.rows();
+    const pages = async (key: string, count: number) => {
+      for (let i = 0; i < count; i++) await press(shown, key);
+    };
+    await pages('PageDown', 5);
+    await pages('PageUp', 5);
+    expect(shown.rows()[0]).toBe(first);
+    await pages('PageDown', 25); // more than 400 rows
+    await pages('PageUp', 25);
+    expect(shown.texts()[0]).toBe(first?.querySelector('.code')?.textContent);
+    expect(shown.rows()[0]).not.toBe(first);
+  });
+
+  it('a place that is not shown any more draws nothing', async () => {
+    const shown = await show({ samples: [small, events] });
+    const { session } = shown;
+    const { windows } = shown.place();
+    session.activate(session.files[1] as never);
+    await drawn(shown);
+    await new Promise((resolve) => setTimeout(resolve, 200)); // the switch may still look at the clock
+    const drew = vi.fn();
+    session.on('frame', drew);
+    const changed = vi.fn();
+    windows?.onChange(changed);
+    windows?.seek({ fraction: 0.5 }, 1, () => {});
+    await until(() => changed.mock.calls.length > 0);
+    await settle();
+    expect(drew).not.toHaveBeenCalled();
+  });
+
+  it('nobody waits for the text of a record that was closed again', async () => {
+    const shown = await show({ samples: [fileOf([JSON.stringify(Array(3_000).fill(1)), '2'])] });
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    shown.session.toggleFold(shown.line(0));
+    await settle();
+    expect(shown.texts()[1]).toBe('reading…');
+    expect(shown.backend.count('cancel')).toBe(0);
+    shown.session.toggleFold(shown.line(0));
+    await settle();
+    expect(shown.backend.requests('cancel').map(({ target }) => target)).toEqual(
+      shown.backend.requests('record.get').map(({ id }) => id),
+    );
+  });
+
   it('lines are kept for a number of records', async () => {
     const shown = await show({ samples: [records(5_000)] });
     const { id } = shown.line(0);
@@ -869,6 +915,24 @@ describe('clicks', () => {
     await settle();
     expect(shown.texts()[5]).toBe('{');
     expect(shown.place().current).toEqual(line);
+  });
+
+  it('a button gives the focus to the view', async () => {
+    const shown = await show({ samples: [fileOf([`{"a":${JSON.stringify('x'.repeat(500))}}`])] });
+    shown.session.toggleFold(shown.line(0));
+    await settle();
+    const button = act(shown, 1, 'more') as HTMLElement;
+    button.focus(); // as a browser does with a press
+    expect(document.activeElement).toBe(button);
+    shown.click(button);
+    await settle();
+    expect(document.activeElement).toBe(shown.host);
+
+    // The focus of another part of the page is left alone.
+    const other = document.body.appendChild(document.createElement('button'));
+    other.focus();
+    shown.click(act(shown, 0, 'fold'));
+    expect(document.activeElement).toBe(other);
   });
 
   it('a click with selected text does not', async () => {
