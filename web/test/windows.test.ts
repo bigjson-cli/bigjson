@@ -607,6 +607,8 @@ it('a lost connection ends the view', async () => {
   backend.sent.length = 0;
   expect(windows.next(all.at(-1)?.id ?? '', 1)).toBe('pending');
   windows.look(all.at(-20)?.id ?? '', all.at(-1)?.id ?? '', 1);
+  expect(windows.next('5', 1)).toBe('pending'); // not in the cache
+  expect(windows.seeking).toBe(false);
   windows.seek({ fraction: 0.1 }, 1, nothing);
   windows.opened(all[0]?.id ?? '', ['level']);
   await new Promise((resolve) => setTimeout(resolve, 250)); // longer than the pause before a hint

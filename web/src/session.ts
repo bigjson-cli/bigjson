@@ -124,9 +124,7 @@ export class Session {
     client.on('index.progress', (event) => this.#indexed(event));
     client.on('file.changed', (event) => this.#changedOnDisk(event));
     client.on('profile.ready', (event) => this.#profileReady(event));
-    client.on('error', ({ code, message }) => {
-      if (code !== 'bad_request') this.tell(message); // the client has logged that one
-    });
+    client.on('error', (error) => this.#tellError(error));
     client.onState(() => this.#connectionChanged());
     window.addEventListener('focus', () => this.#focused());
     document.addEventListener('visibilitychange', () => {
@@ -242,6 +240,11 @@ export class Session {
     this.emit('notice');
   }
 
+  /** Tells why a request failed. `bad_request` is a fault of the page: the client has logged it. */
+  #tellError({ code, message }: Pick<RequestError, 'code' | 'message'>): void {
+    if (code !== 'bad_request') this.tell(message);
+  }
+
   // -------------------------------------------------------------------- files
 
   /** Opens files one after the other; the last one that opens becomes active. Returns the errors by path. */
@@ -282,9 +285,9 @@ export class Session {
     try {
       await this.client.request('file.close', { file: id });
     } catch (error) {
-      const { code, message } = asError(error);
-      if (code !== 'not_open') {
-        this.tell(message);
+      const refused = asError(error);
+      if (refused.code !== 'not_open') {
+        this.#tellError(refused);
         return;
       }
     }
@@ -300,7 +303,7 @@ export class Session {
       const tab = this.#fileOf(info.id);
       if (tab) this.#act(() => this.#reloaded(tab, info));
     } catch (error) {
-      this.tell(asError(error).message);
+      this.#tellError(asError(error));
     }
   }
 
@@ -501,10 +504,10 @@ export class Session {
   /** A window or a search of a place has failed. */
   #windowFailed(place: TabPlace, windows: Windows, error: RequestError): void {
     if (place.windows !== windows) return;
-    const { code, message } = error;
+    const { code } = error;
     if (code === 'not_open') this.#viewGone(place);
     else if (code === 'container_gone' && place.path.length > 0) this.#gone(place);
-    else if (code !== 'disconnected' && code !== 'bad_request' && place === this.#place) this.tell(message);
+    else if (code !== 'disconnected' && place === this.#place) this.#tellError(error);
   }
 
   /** The server has closed a view, because the file was reloaded. */
@@ -724,9 +727,11 @@ export class Session {
     );
     try {
       await write(text);
+      await text; // a clipboard may say yes although there is no text
       this.tell('Copied');
     } catch {
-      this.tell((refused as RequestError | null)?.message ?? COPY_REFUSED);
+      if (refused) this.#tellError(refused);
+      else this.tell(COPY_REFUSED);
     }
   }
 }

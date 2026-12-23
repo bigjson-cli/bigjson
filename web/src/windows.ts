@@ -176,7 +176,7 @@ export class Windows {
   next(id: RecordId, dir: Direction): Neighbour {
     const position = this.#positions.get(id);
     if (position === undefined) {
-      if (!this.#search && this.#lookedFor !== id) {
+      if (!this.#isOver && !this.#search && this.#lookedFor !== id) {
         this.#start({ from: { id }, dir, found: nothing });
         this.#lookedFor = id;
       }

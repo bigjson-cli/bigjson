@@ -318,6 +318,32 @@ it('an error event becomes a notice', async () => {
   expect(notices).toEqual(['The settings cannot be read.']);
 });
 
+it('a fault of the page is logged, and not told to the user', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { session, backend, notices } = await start();
+  const file = session.files[0] as never;
+  const id = await recordAt(session, 0);
+  const refuse = (code: 'bad_request' | 'internal') => {
+    backend.reply = ({ op }) =>
+      ['file.close', 'file.reload', 'record.get'].includes(op) ? failure(code, `It is ${code}.`) : undefined;
+  };
+  const act = async () => {
+    await session.close(file);
+    await session.reload(file);
+    await session.copyValue(id, [], 'json');
+  };
+  refuse('bad_request');
+  await act();
+  backend.push(failure('bad_request'));
+  expect(notices).toEqual([]);
+  expect(log).toHaveBeenCalledTimes(4);
+  log.mockRestore();
+  refuse('internal');
+  await act();
+  expect(notices).toEqual(Array(3).fill('It is internal.'));
+  expect(session.files).toHaveLength(4);
+});
+
 it('a failed window becomes a notice', async () => {
   const { session, backend, notices } = await start();
   const id = await recordAt(session, 0.5);
