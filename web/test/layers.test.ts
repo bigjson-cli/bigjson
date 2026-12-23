@@ -114,3 +114,18 @@ it('a notice outlives the dialog that was open', () => {
   vi.advanceTimersByTime(1);
   expect(document.body.querySelector(':scope > .toast')?.textContent).toBe('kept');
 });
+
+it('what is opened right after a dialog stays', async () => {
+  anchor.focus();
+  const dialog = openDialog({ title: 'T', body: h('p', {}, 'x'), actions: [] });
+  // A browser tells of the close later, not inside the call.
+  dialog.el.close = () => {
+    dialog.el.removeAttribute('open');
+    setTimeout(() => dialog.el.dispatchEvent(new Event('close')));
+  };
+  dialog.close();
+  openPopover(anchor, h('input'));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(popovers()).toHaveLength(1);
+  expect(document.activeElement?.tagName).toBe('INPUT');
+});

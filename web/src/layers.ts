@@ -171,8 +171,11 @@ export function openDialog({ title, body, actions, cls, onClose }: DialogOptions
   const before = document.activeElement as HTMLElement | null;
   const el = h('dialog.dialog', { 'aria-label': title });
   if (cls) el.classList.add(cls);
+  // A browser tells of a close only later. What has to happen then happens at
+  // once, so that it cannot hit what is opened after it.
   const close = () => {
     if (el.open) el.close();
+    closed();
   };
   const buttons = actions.map(({ label, primary, run }) =>
     h(
@@ -206,14 +209,16 @@ export function openDialog({ title, body, actions, cls, onClose }: DialogOptions
     ),
   );
   const dialog: Dialog = { el, close, buttons };
-  el.addEventListener('close', () => {
+  function closed(): void {
+    if (!dialogs.delete(dialog)) return;
     closePopover(false);
     keepToast(el);
     el.remove();
-    dialogs.delete(dialog);
-    before?.isConnected && before.focus();
+    if (before?.isConnected) before.focus();
     onClose?.();
-  });
+  }
+  // The browser can close a dialog by itself.
+  el.addEventListener('close', closed);
   el.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
@@ -262,7 +267,6 @@ function keepToast(dialog: Element): void {
 export function resetLayers(): void {
   closePopover(false);
   for (const dialog of [...dialogs]) dialog.close();
-  dialogs.clear();
   waiting.length = 0;
   if (shown) {
     clearTimeout(shown.timer);
