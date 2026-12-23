@@ -1,7 +1,7 @@
 //! Where bigjson keeps its own files, and where it looks for files.
 
 use std::ffi::{OsStr, OsString};
-use std::fs;
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -159,6 +159,33 @@ pub(crate) fn name_file(copy: &Path) -> PathBuf {
     path.push(".");
     path.push(NAME_FILE_EXTENSION);
     path.into()
+}
+
+/// Makes a folder and those around it that are missing. On Unix only the user
+/// can enter what is made here. On Windows the user's own folders are closed to
+/// others already.
+pub(crate) fn create_private_folder(folder: &Path) -> io::Result<()> {
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(folder)
+}
+
+/// Creates a file that only the user can read. Fails when it is there already.
+pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// 32 random hex digits: a file name that is not there yet.
+pub(crate) fn random_name() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// The canonical path, also when the last parts do not exist yet: then the

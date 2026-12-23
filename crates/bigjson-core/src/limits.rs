@@ -277,6 +277,10 @@ pub const LOCATE_DEPTH_USER_FOLDERS: usize = 3;
 /// Age at which an uploaded copy is deleted: 7 days (spec section 14).
 pub const UPLOADED_COPY_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// Longest name that is kept for an uploaded copy, for display (spec section
+/// 12, "Transport").
+pub const COPY_NAME_MAX_BYTES: usize = 255;
+
 // --------------------------------------------------------------- UI, section 15
 
 /// Characters of the one-line text that the UI draws without Wrap (spec

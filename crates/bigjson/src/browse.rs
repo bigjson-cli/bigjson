@@ -7,11 +7,13 @@ mod access;
 mod list;
 mod locate;
 mod paths;
+mod upload;
 
 use std::fs;
 use std::path::Path;
 
 pub use access::Access;
+pub use upload::Upload;
 
 use crate::folders::{Folders, name_file};
 
