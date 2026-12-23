@@ -97,6 +97,11 @@ struct State {
     cache: Option<CacheEntry>,
     /// Whether the index was handed to the cache as it is now, or came from it.
     saved: bool,
+    /// Whether the index, or its older part, came from the cache.
+    from_cache: bool,
+    /// Counts how often the index was thrown away. What was found out about an
+    /// earlier index is not used for this one.
+    generation: u64,
     /// The offset that the user looks at.
     focus: u64,
 }
@@ -106,6 +111,7 @@ struct State {
 struct Claim<'a> {
     lines: &'a Lines,
     job: Job,
+    generation: u64,
     bytes: Arc<dyn ReadAt>,
     counted: Option<index::Counted>,
 }
@@ -136,6 +142,12 @@ impl Lines {
     ///
     /// The cache never causes an error. A damaged file in it is deleted and the
     /// index is built again; a folder that cannot be used is as good as none.
+    ///
+    /// The file is not read here, so that a saved index with a wrong offset can
+    /// be noticed only when [`records`](Container::records) uses it. It is then
+    /// thrown away: [`progress`](Container::progress) is no longer done, a
+    /// question for a number ends with [`End::Pending`](crate::container::End::Pending),
+    /// and the caller calls [`index`](Container::index) again.
     #[must_use]
     pub fn new(bytes: Arc<dyn ReadAt>, start: u64, cache: Option<CacheEntry>) -> Self {
         Self::with_sizes(bytes, start, cache, Sizes::default())
@@ -160,6 +172,8 @@ impl Lines {
                 bytes,
                 cache,
                 saved: saved.is_some(),
+                from_cache: saved.is_some(),
+                generation: 0,
                 index: saved.unwrap_or(empty),
                 focus: start,
             }),
@@ -271,6 +285,33 @@ impl Lines {
         cache::save(&entry, &index, self.sizes.cache_max_bytes);
     }
 
+    /// Told that the index of a generation does not fit the file. If it came from
+    /// the cache, it is thrown away there and here, so that it is built anew, and
+    /// the answer is `true`. `false`: the index was made from this file.
+    fn distrust(&self, generation: u64) -> bool {
+        // So that this deletes no index that was built meanwhile.
+        let _nobody_saves = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = {
+            let mut state = self.state();
+            if state.generation != generation {
+                return true;
+            }
+            if !state.from_cache {
+                return false;
+            }
+            state.index = Index::new(self.start, state.bytes.size(), self.sizes.chunk_bytes);
+            state.generation += 1;
+            state.from_cache = false;
+            state.saved = false;
+            state.cache.clone()
+        };
+        if let Some(entry) = entry {
+            cache::remove(&entry);
+        }
+        self.changed.notify_all();
+        true
+    }
+
     fn claim(&self) -> Option<Claim<'_>> {
         let mut state = self.state();
         let focus = state.focus;
@@ -278,6 +319,7 @@ impl Lines {
         Some(Claim {
             lines: self,
             job,
+            generation: state.generation,
             bytes: Arc::clone(&state.bytes),
             counted: None,
         })
@@ -300,6 +342,7 @@ impl Drop for Claim<'_> {
     fn drop(&mut self) {
         let mut state = self.lines.state();
         match self.counted.take() {
+            _ if state.generation != self.generation => {}
             Some(counted) => state.index.commit(&self.job, counted),
             None => state.index.release(&self.job),
         }
@@ -352,15 +395,15 @@ impl Container for Lines {
     fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
         // Both under one lock, so that they belong to the same size. It is not
         // held while the file is read.
-        let (bytes, lookup) = {
+        let (bytes, generation, lookup) = {
             let state = self.state();
             let lookup = match query.from {
                 Place::Number(number) => Some(state.index.find(number)),
                 Place::Record(_) | Place::Offset(_) => None,
             };
-            (Arc::clone(&state.bytes), lookup)
+            (Arc::clone(&state.bytes), state.generation, lookup)
         };
-        Search::new(self, &*bytes, cancel).records(query, lookup)
+        Search::new(self, &*bytes, generation, lookup, cancel).records(query)
     }
 }
 

@@ -2,7 +2,8 @@
 
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
@@ -13,8 +14,9 @@ use super::property_tests::check;
 use super::test_sources::Watched;
 use super::{CacheEntry, Lines, Sizes};
 use crate::cancel::Cancel;
-use crate::container::Container;
+use crate::container::{Container, Direction, End, Found, Place, Query};
 use crate::limits::KIB;
+use crate::record::RecordNumber;
 use crate::source::{Identity, ReadAt};
 
 const SIZES: Sizes = Sizes {
@@ -185,6 +187,138 @@ fn the_largest_index_is_not_too_large() {
         index(&bytes, &entry, sizes);
         assert!(open(&bytes, &entry, sizes).progress().done);
     }
+}
+
+/// Where the numbers of the first chunk are in a cache file, and those of the
+/// second one: the number of lines, then the start of the first one. No chunk of
+/// 64 bytes has more than one start.
+const CHUNKS_AT: usize = 153;
+const SECOND_CHUNK_AT: usize = CHUNKS_AT + 8;
+
+/// Forges the start of the first line in a chunk.
+fn forge_start(entry: &CacheEntry, chunk_at: usize, start: u8) {
+    forge(entry, |content| content[chunk_at + 4] = start);
+}
+
+/// Offsets in the second chunk of [`file`] at which no line starts.
+fn no_starts(bytes: &[u8]) -> Vec<u8> {
+    (0..64)
+        .filter(|&start| bytes[63 + usize::from(start)] != b'\n')
+        .collect()
+}
+
+/// The lines of [`file`] that start in the second chunk.
+fn starts_in_second_chunk(bytes: &[u8]) -> Vec<u64> {
+    let start = |offset: &u64| bytes[usize::try_from(*offset).expect("it is small") - 1] == b'\n';
+    (64..128).filter(start).collect()
+}
+
+fn ask(lines: &Lines, from: Place) -> Found {
+    let query = Query {
+        from,
+        direction: Direction::Forward,
+        count: 1,
+        inclusive: true,
+    };
+    lines.records(&query, &Cancel::new()).expect("it reads")
+}
+
+/// The number of the first line in the second chunk.
+fn first_number_in_second_chunk(bytes: &[u8]) -> u64 {
+    // Each newline before its last byte starts a line of the first chunk, and
+    // so does the start of the file.
+    2 + memchr::memchr_iter(b'\n', &bytes[..63]).count() as u64
+}
+
+#[test]
+fn a_forged_start_of_the_first_line_is_noticed_at_once() {
+    let folder = folder();
+    for mark in [&b""[..], b"\xef\xbb\xbf"] {
+        let bytes = [mark, &file()].concat();
+        let first = mark.len() as u64;
+        let entry = entry(folder.path(), "a", &bytes);
+        let open = || Lines::with_sizes(Arc::new(bytes.clone()), first, Some(entry.clone()), SIZES);
+        open().index(&Cancel::new()).expect("it reads");
+        assert!(open().progress().done);
+        // A line starts there, but it is the second one.
+        forge_start(&entry, CHUNKS_AT, 1);
+        let lines = open();
+        assert!(!lines.progress().done);
+        assert!(!saved(&entry).exists());
+        lines.index(&Cancel::new()).expect("it reads");
+        check(&lines, &bytes, first).expect("every lookup is right");
+    }
+}
+
+#[test]
+fn a_forged_start_is_noticed_when_it_is_used() {
+    let (folder, bytes) = (folder(), file());
+    let entry = entry(folder.path(), "a", &bytes);
+    index(&bytes, &entry, SIZES);
+    let sound = fs::read(saved(&entry)).expect("it reads");
+    let number = first_number_in_second_chunk(&bytes);
+    let last = *starts_in_second_chunk(&bytes).last().expect("there is one");
+
+    for start in no_starts(&bytes) {
+        for from in [Place::Number(number), Place::Record(last)] {
+            forge_start(&entry, SECOND_CHUNK_AT, start);
+            let lines = open(&bytes, &entry, SIZES);
+            assert!(lines.progress().done, "nothing was read yet");
+            let found = ask(&lines, from);
+            if let Place::Number(_) = from {
+                assert_eq!((found.records.len(), found.end), (0, End::Pending));
+            } else {
+                assert_eq!(found.records[0].start, last);
+                assert_eq!(found.records[0].number, RecordNumber::Unknown);
+            }
+            let progress = lines.progress();
+            assert_eq!((progress.done, progress.bytes), (false, 0));
+            assert!(!saved(&entry).exists());
+
+            lines.index(&Cancel::new()).expect("it reads");
+            check(&lines, &bytes, 0).expect("every lookup is right");
+            assert_eq!(fs::read(saved(&entry)).expect("it reads"), sound);
+        }
+    }
+}
+
+#[test]
+fn a_forged_index_is_thrown_away_while_the_new_part_is_read() {
+    let (folder, bytes) = (folder(), file());
+    let entry = entry(folder.path(), "a", &bytes);
+    index(&bytes, &entry, SIZES);
+    forge_start(&entry, SECOND_CHUNK_AT, no_starts(&bytes)[0]);
+    let lines = open(&bytes, &entry, SIZES);
+
+    let (blocked, is_blocked) = mpsc::channel();
+    let (go_on, may_go_on) = mpsc::channel::<()>();
+    let gate = Mutex::new(Some(may_go_on));
+    let longer = [&bytes[..], &bytes].concat();
+    let source = Watched::new(longer.clone(), move |_, _| {
+        // Only the first read of the index waits.
+        if rayon::current_thread_index().is_some()
+            && let Some(gate) = gate.lock().expect("no thread panicked").take()
+        {
+            blocked.send(()).expect("the test waits");
+            // An error means that the test is over.
+            let _ = gate.recv();
+        }
+        Ok(())
+    });
+    lines.grow(source, identity(&longer));
+    thread::scope(|scope| {
+        let index = scope.spawn(|| lines.index(&Cancel::new()));
+        is_blocked.recv_timeout(MINUTE).expect("the index reads");
+        let number = first_number_in_second_chunk(&bytes);
+        let found = ask(&lines, Place::Number(number));
+        drop(go_on);
+        assert_eq!(found.end, End::Pending);
+        index
+            .join()
+            .expect("the thread ends")
+            .expect("the index is built");
+    });
+    check(&lines, &longer, 0).expect("every lookup is right");
 }
 
 #[test]

@@ -86,6 +86,9 @@ pub(super) enum Numbering {
     CountFrom { offset: u64, number: u64 },
     /// Its number is about this.
     Estimate(u64),
+    /// The index is complete up to there and knows no line at or before this
+    /// place of its chunk, so it does not fit the file. This is the estimate.
+    Missing(u64),
     /// Nothing is indexed yet.
     Unknown,
 }
@@ -271,19 +274,24 @@ impl Index {
             let origin = self.origin_of(chunk);
             let every = &self.chunks[chunk].every;
             let after = every.partition_point(|&start| origin + u64::from(start) <= line);
-            // 0 only when the file was changed in place since it was indexed.
-            if let Some(step) = after.checked_sub(1) {
-                return Numbering::CountFrom {
+            return match after.checked_sub(1) {
+                Some(step) => Numbering::CountFrom {
                     offset: origin + u64::from(every[step]),
                     number: self.totals[chunk] + step as u64 * INDEX_STEP + 1,
-                };
-            }
+                },
+                None => Numbering::Missing(self.estimate(line)),
+            };
         }
+        Numbering::Estimate(self.estimate(line))
+    }
+
+    /// About the number of a line, once something is indexed.
+    fn estimate(&self, line: u64) -> u64 {
         // In 128 bits, because the product of two offsets does not fit in 64.
         // No line at all in the indexed bytes: they lie in one long line.
         let lines = u128::from(line - self.start) * u128::from(self.lines.max(1));
         let before = lines / u128::from(self.bytes);
-        Numbering::Estimate(u64::try_from(before).unwrap_or(u64::MAX - 1) + 1)
+        u64::try_from(before).unwrap_or(u64::MAX - 1) + 1
     }
 
     /// The numbers of lines that start below this offset are known.

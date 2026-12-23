@@ -1,9 +1,9 @@
 //! Finds lines from the bytes of the file. The index gives numbers, and helps
 //! over long lines.
 
+use super::Lines;
 use super::index::{Lookup, Numbering};
 use super::reader::Reader;
-use super::{Lines, State};
 use crate::cancel::Cancel;
 use crate::container::{Direction, End, Found, Place, Query, Record};
 use crate::error::Error;
@@ -18,24 +18,35 @@ pub(super) struct Search<'a> {
     /// Where the first line starts.
     start: u64,
     size: u64,
+    /// The generation of the index that `lookup` comes from.
+    generation: u64,
+    /// What the index said about the number that is asked for, when it had the
+    /// size of this source: a later index may know lines that are not in it.
+    lookup: Option<Lookup>,
 }
 
 impl<'a> Search<'a> {
-    /// `bytes` is the source of `lines`. It stays the same one when the file
-    /// grows during the search.
-    pub fn new(lines: &'a Lines, bytes: &'a dyn ReadAt, cancel: &'a Cancel) -> Self {
+    /// `bytes`, `generation` and `lookup` are from one state of `lines`. They
+    /// stay the same when the file grows during the search.
+    pub fn new(
+        lines: &'a Lines,
+        bytes: &'a dyn ReadAt,
+        generation: u64,
+        lookup: Option<Lookup>,
+        cancel: &'a Cancel,
+    ) -> Self {
         Self {
             lines,
             reader: Reader::new(bytes, lines.sizes.read_bytes, cancel),
             start: lines.start,
             size: bytes.size(),
+            generation,
+            lookup,
         }
     }
 
-    /// The answer to a question. For a [`Place::Number`], `lookup` is what the
-    /// index said about it when it had the size of this source: a later index
-    /// may know lines that this source does not have.
-    pub fn records(&mut self, query: &Query, lookup: Option<Lookup>) -> Result<Found, Error> {
+    /// The answer to a question.
+    pub fn records(&mut self, query: &Query) -> Result<Found, Error> {
         let nothing = |end| Found {
             records: Vec::new(),
             end,
@@ -50,10 +61,18 @@ impl<'a> Search<'a> {
                 Some(line) => line,
                 None => self.previous_start(offset)?.unwrap_or(self.start),
             },
-            Place::Number(_) => match lookup {
+            Place::Number(_) => match self.lookup {
                 Some(Lookup::Nothing) => return Ok(nothing(End::End)),
                 Some(Lookup::Pending) | None => return Ok(nothing(End::Pending)),
-                Some(Lookup::After { offset, lines }) => self.line_after(offset, lines)?,
+                Some(Lookup::After { offset, lines }) => match self.line_after(offset, lines)? {
+                    Some(line) => line,
+                    // The number is known again when the new index is there.
+                    None if self.lines.distrust(self.generation) => {
+                        return Ok(nothing(End::Pending));
+                    }
+                    // The index is right, so the file was changed in place.
+                    None => return Err(Error::Changed),
+                },
             },
         };
         let mut found = match query.direction {
@@ -69,16 +88,26 @@ impl<'a> Search<'a> {
         let Some(first) = records.first().map(|record| record.start) else {
             return Ok(());
         };
-        let (numbering, exact_end) = {
-            let State { index, .. } = &*self.lines.state();
-            (index.number_of(first), index.exact_end())
+        let (numbering, exact_end, generation) = {
+            let state = self.lines.state();
+            let index = &state.index;
+            (index.number_of(first), index.exact_end(), state.generation)
         };
+        let fits = match numbering {
+            Numbering::CountFrom { offset, .. } => self.starts_line(offset)?,
+            Numbering::Missing(_) => false,
+            Numbering::Estimate(_) | Numbering::Unknown => true,
+        };
+        if !fits && self.lines.distrust(generation) {
+            // As before the index: the records have no numbers.
+            return Ok(());
+        }
         let (first, exact_end) = match numbering {
             Numbering::CountFrom { offset, number } => (
                 number + self.reader.count_newlines(offset, first)?,
                 exact_end,
             ),
-            Numbering::Estimate(number) => (number, 0),
+            Numbering::Estimate(number) | Numbering::Missing(number) => (number, 0),
             Numbering::Unknown => return Ok(()),
         };
         for (number, record) in (first..).zip(records) {
@@ -91,15 +120,20 @@ impl<'a> Search<'a> {
         Ok(())
     }
 
-    /// The line that comes `lines` lines after the one at `offset`.
-    fn line_after(&mut self, offset: u64, lines: u64) -> Result<u64, Error> {
+    /// The line that comes `lines` lines after the one at `offset`. `None` when
+    /// they are not there, although the index knows them.
+    fn line_after(&mut self, offset: u64, lines: u64) -> Result<Option<u64>, Error> {
+        if !self.starts_line(offset)? {
+            return Ok(None);
+        }
         let mut line = offset;
         for _ in 0..lines {
-            // The index counted this line, so the file was changed in place
-            // when it is not there.
-            line = self.next_start(line + 1)?.ok_or(Error::Changed)?;
+            match self.next_start(line + 1)? {
+                Some(next) => line = next,
+                None => return Ok(None),
+            }
         }
-        Ok(line)
+        Ok(Some(line))
     }
 
     fn forward(&mut self, line: u64, query: &Query) -> Result<Found, Error> {
@@ -165,10 +199,15 @@ impl<'a> Search<'a> {
         })
     }
 
+    /// Whether a line starts at `offset`.
+    fn starts_line(&mut self, offset: u64) -> Result<bool, Error> {
+        let inside = self.start <= offset && offset < self.size;
+        Ok(inside && (offset == self.start || self.reader.byte(offset - 1)? == b'\n'))
+    }
+
     /// `offset`, if a line starts there.
     fn line_at(&mut self, offset: u64) -> Result<u64, Error> {
-        let inside = self.start <= offset && offset < self.size;
-        if inside && (offset == self.start || self.reader.byte(offset - 1)? == b'\n') {
+        if self.starts_line(offset)? {
             Ok(offset)
         } else {
             Err(Error::BadId {

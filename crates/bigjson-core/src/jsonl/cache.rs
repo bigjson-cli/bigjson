@@ -65,6 +65,11 @@ pub(super) fn load(entry: &CacheEntry, empty: &Index, max_bytes: u64) -> Option<
     }
 }
 
+/// Deletes a saved index that does not fit the file.
+pub(super) fn remove(entry: &CacheEntry) {
+    let _ = fs::remove_file(entry.folder.join(file_name(&entry.file)));
+}
+
 fn read(path: &Path, entry: &CacheEntry, empty: &Index, max: u64) -> Result<Index, Unusable> {
     let file = File::open(path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => Unusable::Other,
@@ -112,8 +117,9 @@ fn largest_size(header: &[u8], index: &Index) -> u64 {
 }
 
 /// `None` when the bytes are not the chunks of such an index. The checksum was
-/// right, so only a fault in the program that wrote them can cause this. A wrong
-/// offset must not get through all the same.
+/// right, so only a fault in the program that wrote them, or a forged file, can
+/// cause this. The file itself is not read here, so a wrong offset can still get
+/// through. It is noticed when it is used: see `Lines::distrust`.
 fn read_chunks(bytes: &[u8], empty: &Index) -> Option<Vec<Chunk>> {
     let (numbers, []) = bytes.as_chunks::<4>() else {
         return None;
@@ -129,7 +135,9 @@ fn read_chunks(bytes: &[u8], empty: &Index) -> Option<Vec<Chunk>> {
         let every: Vec<u32> = numbers.by_ref().take(steps).collect();
         let sound = every.len() == steps
             && every.is_sorted_by(|one, next| one < next)
-            && every.last().is_none_or(|&last| u64::from(last) < bytes);
+            && every.last().is_none_or(|&last| u64::from(last) < bytes)
+            // The first line starts where the first chunk does.
+            && (!chunks.is_empty() || every.first() == Some(&0));
         if !sound {
             return None;
         }
