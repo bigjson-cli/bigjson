@@ -1,1 +1,262 @@
-/* Rows of data and the scrollbar. Package 1f-2 fills this file. */
+/* biome-ignore-all lint/style/noDescendingSpecificity: the rules stand part by part, as in the preview; parts that never meet cannot overrule each other. */
+/* Rows of data and the scrollbar. */
+.viewport .flow.waiting {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.flow {
+  position: absolute;
+  inset: 0 14px auto 0;
+  will-change: transform;
+}
+.measure {
+  position: absolute;
+  inset: 0 14px auto 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* -------------------------------------------------------------------- rows */
+/* Without Wrap every row has this height, whatever is in it: the scroller counts on it. */
+.row {
+  display: flex;
+  height: var(--line);
+}
+.wrap .row {
+  height: auto;
+  min-height: var(--line);
+}
+.row:hover {
+  background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
+}
+.row.current {
+  background: var(--bg-hover);
+}
+.gut {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  flex: none;
+  width: calc(var(--digits, 9) * 1ch + 38px);
+  height: var(--line);
+  padding-right: 6px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.row.current .num {
+  color: var(--text);
+}
+.wrap .gut {
+  height: auto;
+}
+.wrap .gut .num,
+.wrap .gut .fold {
+  height: var(--line);
+}
+.fold {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: var(--line);
+  margin-left: 2px;
+  color: var(--text-faint);
+}
+.fold:not(.none):hover {
+  color: var(--text);
+}
+.fold .i {
+  width: 12px;
+  height: 12px;
+}
+.fold.open .i {
+  transform: rotate(90deg);
+}
+.code {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding-left: calc(var(--d) * 2ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.code .fold {
+  position: absolute;
+  top: 0;
+  left: calc(var(--d) * 2ch - 2.3ch);
+  width: 2ch;
+  margin: 0;
+}
+.guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  margin-left: 0.5ch;
+  border-left: 1px solid var(--border);
+}
+/* The last guide makes room for the arrow. */
+.code:has(> .fold) .guide:nth-last-child(1 of .guide) {
+  bottom: auto;
+  height: 3px;
+}
+.k-compact .code {
+  mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
+}
+/* Like a terminal: fill every visual line to the edge, break anywhere. */
+.wrap .code {
+  padding-left: calc(var(--d) * 2ch + 2ch);
+  text-indent: -2ch;
+  line-break: anywhere;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+.wrap .code .fold,
+.wrap .code .link {
+  text-indent: 0;
+}
+.wrap .k-compact .code {
+  mask-image: none;
+}
+
+/* ------------------------------------------------------------ parts of rows */
+.k {
+  color: var(--syn-key);
+}
+.s {
+  color: var(--syn-string);
+}
+.n {
+  color: var(--syn-number);
+}
+.b {
+  color: var(--syn-bool);
+}
+.z {
+  color: var(--syn-null);
+  font-style: italic;
+}
+.p {
+  color: var(--syn-punct);
+}
+.raw {
+  color: var(--text-muted);
+}
+.gap {
+  margin-right: 0.45ch;
+}
+.plain :is(.k, .s, .n, .b, .z, .raw) {
+  color: var(--text);
+  font-style: normal;
+}
+.plain .p {
+  color: var(--text-muted);
+}
+.stub {
+  border-radius: 3px;
+}
+.stub:hover {
+  background: var(--bg-active);
+  color: var(--text);
+}
+.note {
+  margin-left: 1.5ch;
+  color: var(--text-faint);
+  font: 12px var(--font-ui);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.k-waiting .note {
+  margin-left: 0;
+}
+.fault {
+  color: var(--danger);
+  font: 12px var(--font-ui);
+}
+.context {
+  margin-left: 2ch;
+}
+.why {
+  flex: none;
+  max-width: 45%;
+  padding: 0 8px 0 12px;
+  overflow: hidden;
+  color: var(--danger);
+  font: 12px / var(--line) var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.link {
+  margin-left: 1ch;
+  color: var(--accent);
+  font: 12px var(--font-ui);
+}
+.k-more .link {
+  margin-left: 0;
+}
+.link:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+/* ------------------------------------------------- notes above and below */
+.edge-note {
+  height: var(--line);
+  padding-left: 48px;
+  color: var(--text-faint);
+  font: 12px / var(--line) var(--font-ui);
+}
+.edge-note.head {
+  position: absolute;
+  inset: 0 14px auto 0;
+  z-index: 2;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+/* --------------------------------------------------------------- scrollbar */
+.track {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 3;
+  width: 14px;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  touch-action: none;
+}
+.track.off {
+  border-color: transparent;
+}
+.track.off .thumb {
+  visibility: hidden;
+}
+.thumb {
+  position: absolute;
+  inset: 0 2px auto;
+  border-radius: 4px;
+  background: var(--scroll-thumb);
+}
+.thumb:hover,
+.dragging .thumb {
+  background: var(--scroll-thumb-hover);
+}
+.thumb-tip {
+  position: absolute;
+  right: 20px;
+  padding: 3px 8px;
+  transform: translateY(-50%);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-float);
+  box-shadow: var(--shadow-float);
+  font: 12px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}

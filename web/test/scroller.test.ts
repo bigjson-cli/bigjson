@@ -1,0 +1,1016 @@
+// @vitest-environment happy-dom
+// The data view on the demo server: scrolling, folding, keys and clicks. The view
+// has 20 lines, unless a test says otherwise.
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import type { LineRef } from '../src/files.ts';
+import type { FileId } from '../src/protocol/index.ts';
+import { failure, until } from './backend.ts';
+import { settle } from './connect.ts';
+import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
+
+const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
+const SLOW = { indexing: { steps: 4, every: 1_000_000 } }; // the first step never comes
+/** Records that open to 5 lines: `{`, three members, `}`. */
+const records = (count: number) =>
+  fileOf(Array.from({ length: count }, (_, i) => `{"n":${i + 1},"b":"x","c":null}`));
+const small = records(1_000);
+
+let open: Shown[] = [];
+beforeEach(giveSizes);
+afterEach(() => {
+  for (const { client } of open) client.close();
+  open = [];
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function show(...args: Parameters<typeof showView>): Promise<Shown> {
+  const shown = await showView(...args);
+  open.push(shown);
+  await drawn(shown);
+  return shown;
+}
+const showSmall = (sizes?: Parameters<typeof showView>[1]) => show({ samples: [small] }, sizes);
+
+async function goTo(shown: Shown, target: Parameters<Shown['session']['goTo']>[0]): Promise<void> {
+  shown.session.goTo(target);
+  await settle();
+}
+/** Clicks on a row, not on something that acts. */
+async function select(shown: Shown, index: number): Promise<void> {
+  shown.click(shown.rows()[index]);
+  await settle();
+}
+async function press(shown: Shown, key: string, more?: KeyboardEventInit): Promise<KeyboardEvent> {
+  const event = shown.key(key, more);
+  await settle();
+  return event;
+}
+/** The number of the record at the top. */
+const top = ({ view }: Shown) => view.top?.record.number;
+const lastLine = (shown: Shown) => shown.line(shown.rows().length - 1);
+/** mulberry32, from 0 to 1. */
+function random(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe('scrolling', () => {
+  async function goDownAndUp(isOpen: boolean): Promise<void> {
+    const heightOf = (row: HTMLElement) => LINE * (1 + ((row.textContent?.length ?? 0) % 3));
+    const shown = await show({ samples: [isOpen ? events : records(20_000)] }, isOpen ? { heightOf } : {});
+    if (isOpen) {
+      shown.session.look.wrap = true;
+      shown.session.emit('look');
+      shown.session.foldAll(true, 3);
+    }
+    await goTo(shown, { number: 5_000 });
+    shown.wheel(7);
+    await settle();
+    const start = { ...shown.anchor() };
+    expect(start.px).toBe(7);
+
+    const next = random(1);
+    const steps = Array.from({ length: 500 }, () => Math.floor(next() * 400));
+    const pause = async () => {
+      if (next() < 0.3) await new Promise((resolve) => setTimeout(resolve));
+    };
+    for (const step of steps) {
+      shown.wheel(step);
+      await pause();
+    }
+    await until(() => (top(shown) ?? 0) > 5_000 + (isOpen ? 50 : 3_000));
+    await settle();
+    for (const step of steps) {
+      shown.wheel(-step);
+      await pause();
+    }
+    await until(() => shown.anchor().id === start.id);
+    await settle();
+    expect(shown.anchor()).toEqual(start);
+  }
+
+  it('down and up again', async () => {
+    await goDownAndUp(false);
+    await goDownAndUp(true); // open records, whose lines have several heights
+  }, 30_000);
+
+  it('wheel units', async () => {
+    const shown = await showSmall();
+    shown.wheel(3, { deltaMode: 1 });
+    await settle();
+    expect(top(shown)).toBe(4);
+    shown.wheel(1, { deltaMode: 2 });
+    await settle();
+    expect(top(shown)).toBe(24);
+    expect(shown.wheel(100, { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(shown.wheel(0, { deltaX: 100 }).defaultPrevented).toBe(false);
+    await settle();
+    expect(top(shown)).toBe(24);
+  });
+
+  it('the anchor survives late records', async () => {
+    const shown = await show({ samples: [events] });
+    await goTo(shown, { number: 1_000 });
+    shown.wheel(180 * LINE + 5); // still in the cache
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    await settle();
+    shown.wheel(15 * LINE);
+    await settle();
+    const line = shown.line(0);
+    const y = shown.y(line);
+    const count = shown.rows().length;
+    expect(count).toBeLessThan(20); // the records below are not there
+    shown.backend.release();
+    await until(() => shown.rows().length > count);
+    await settle();
+    expect(shown.line(0)).toEqual(line);
+    expect(shown.y(line)).toBe(y);
+  });
+
+  it('the end has no gap', async () => {
+    const shown = await showSmall({ height: 445 });
+    await goTo(shown, 'last');
+    expect(shown.numbers().at(-1)).toBe('1,000');
+    expect(shown.y(lastLine(shown))).toBe(445 - LINE);
+    shown.wheel(10_000);
+    await settle();
+    expect(shown.y(lastLine(shown))).toBe(445 - LINE);
+
+    const { place } = shown;
+    shown.session.toggleFold(lastLine(shown));
+    await settle();
+    await goTo(shown, 'first');
+    await goTo(shown, 'last');
+    expect(lastLine(shown)).toMatchObject({ kind: 'close', id: place().anchor && lastLine(shown).id });
+    expect(shown.y(lastLine(shown))).toBe(445 - LINE);
+  });
+
+  it('a short container starts at the top', async () => {
+    const shown = await show({ samples: [fileOf(['1', '2', '3'])] });
+    expect(shown.numbers()).toEqual(['1', '2', '3']);
+    expect(shown.y(shown.line(0))).toBe(0);
+    expect(shown.thumb().isHidden).toBe(true);
+    await goTo(shown, 'last');
+    shown.wheel(500);
+    await settle();
+    expect(shown.y(shown.line(0))).toBe(0);
+    expect(shown.thumb().isHidden).toBe(true);
+  });
+});
+
+describe('what stays in place', () => {
+  it('folding keeps the line', async () => {
+    const shown = await showSmall();
+    shown.wheel(100 * LINE + 9);
+    await settle();
+    const line = shown.line(8);
+    const y = shown.y(line);
+    expect(y).toBe(8 * LINE - 9);
+    shown.session.toggleFold(line);
+    await settle();
+    expect(shown.y({ ...line, kind: 'open' })).toBe(y);
+    expect(shown.rows()).toHaveLength(24); // 20, a part of one, and three more
+    expect(shown.texts().slice(8, 13)).toEqual(['{', '"n": 109,', '"b": "x",', '"c": null', '}']);
+    shown.session.toggleFold(shown.line(8));
+    await settle();
+    expect(shown.y(line)).toBe(y);
+    expect(shown.texts()[9]).toMatch(/^\{"n":110/);
+  });
+
+  it('collapse all keeps the top', async () => {
+    const shown = await showSmall();
+    shown.session.foldAll(true, 2);
+    await settle();
+    shown.wheel(12 * LINE + 3); // in the third record
+    await settle();
+    expect(shown.line(0).path).toEqual(['b']);
+    const { id } = shown.line(0);
+    shown.session.foldAll(false);
+    await settle();
+    expect(shown.anchor()).toEqual({ id, line: 0, px: 0 });
+    expect(top(shown)).toBe(3);
+  });
+
+  it('another depth keeps the top line', async () => {
+    const texts = Array.from({ length: 50 }, (_, i) => `{"a":{"x":1,"y":2},"b":${i}}`);
+    const shown = await show({ samples: [fileOf(texts)] });
+    shown.session.foldAll(true, 2);
+    shown.wheel(12 * LINE + 3);
+    await settle();
+    const line = shown.line(0);
+    expect(line.path).toEqual(['b']);
+    shown.session.foldAll(true, 1);
+    await settle();
+    expect(shown.line(0)).toEqual(line);
+    expect(shown.anchor()).toMatchObject({ line: 2, px: 3 });
+  });
+
+  it('wrap keeps the top line', async () => {
+    const heightOf = (row: HTMLElement) =>
+      shownIsWrapped() ? 3 * LINE + (row.textContent?.length ?? 0) : LINE;
+    const shownIsWrapped = () => document.querySelector('.wrap') !== null;
+    const shown = await showSmall({ heightOf });
+    shown.session.foldAll(true, 2);
+    shown.wheel(203 * LINE + 6);
+    await settle();
+    const line = shown.line(0);
+    expect(line.path).toEqual(['c']);
+    for (const wraps of [true, false]) {
+      shown.session.toggleLook('wrap');
+      await settle();
+      expect(shown.host.classList.contains('wrap')).toBe(wraps);
+      expect(shown.line(0)).toEqual(line);
+      expect(shown.y(line)).toBe(-6);
+    }
+  });
+
+  it('a resize keeps the top line', async () => {
+    const shown = await showSmall({ heightOf: (_, width) => (width < 500 ? 5 * LINE : 2 * LINE) });
+    shown.session.toggleLook('wrap');
+    shown.wheel(100 * LINE + 30);
+    await settle();
+    const line = shown.line(0);
+    expect(shown.y(line)).toBe(-30);
+    expect(shown.rows()).toHaveLength(13);
+    shown.resize({ width: 400 });
+    await settle();
+    expect(shown.line(0)).toEqual(line);
+    expect(shown.y(line)).toBe(-30);
+    expect(shown.rows()).toHaveLength(5);
+    shown.wheel(60); // 90 pixels, which is more than the line is high afterwards
+    await settle();
+    shown.resize({ width: 800 });
+    await settle();
+    expect(shown.line(0)).toEqual(line);
+    expect(shown.y(line)).toBe(0);
+  });
+
+  it('the place comes back', async () => {
+    const shown = await show({ samples: [small, events] });
+    const { session } = shown;
+    shown.wheel(300 * LINE);
+    await settle();
+    session.toggleFold(shown.line(2));
+    await settle();
+    await select(shown, 4);
+    shown.wheel(3 * LINE + 4);
+    await settle();
+    const anchor = { ...shown.anchor() };
+    const line = shown.line(1);
+    expect(anchor).toMatchObject({ line: 1, px: 4 });
+    expect(shown.place().current).toEqual(line);
+
+    session.activate(session.files[1] as never);
+    await drawn(shown);
+    expect(shown.texts()[0]).toMatch(/"ts"/);
+    expect(shown.place().current).toBeNull();
+    session.activate(session.files[0] as never);
+    await drawn(shown);
+    expect(shown.anchor()).toEqual(anchor);
+    expect(shown.rows()[1]?.classList.contains('current')).toBe(true);
+
+    // Also when the view was closed in the meantime.
+    session.activate(session.files[1] as never);
+    session.files[0]?.place.windows?.close();
+    Object.assign(session.files[0]?.place as object, { windows: null });
+    await drawn(shown);
+    session.activate(session.files[0] as never);
+    await until(() => shown.texts()[0]?.startsWith('"n"') === true);
+    expect(shown.anchor()).toEqual(anchor);
+    expect(shown.place().current).toEqual(line);
+  });
+
+  it('the place in a large record comes back', async () => {
+    const text = JSON.stringify(Array.from({ length: 2_000 }, (_, i) => i));
+    const shown = await show({ samples: [fileOf(['1', text, '3']), small] });
+    const { session } = shown;
+    session.toggleFold(shown.line(1));
+    await until(() => shown.rows().length > 20);
+    shown.wheel(1_000 * LINE + 1);
+    await settle();
+    const anchor = { ...shown.anchor() };
+    expect(anchor).toMatchObject({ line: 999, px: 1 });
+    session.activate(session.files[1] as never);
+    await drawn(shown);
+    session.files[0]?.place.windows?.close();
+    Object.assign(session.files[0]?.place as object, { windows: null });
+    session.activate(session.files[0] as never);
+    await until(() => shown.texts()[0] === '998,', 'the line');
+    expect(shown.anchor()).toEqual(anchor);
+  });
+
+  it('an opened text does not move the rows', async () => {
+    const text = JSON.stringify(Array.from({ length: 2_000 }, (_, i) => i));
+    const texts = Array.from({ length: 400 }, (_, i) => (i === 200 ? text : `"record ${i}"`));
+    const shown = await show({ samples: [fileOf(texts)] });
+    shown.place().folds.setOpen(idOf(shown, 200), [], true);
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await goTo(shown, { number: 205 });
+    shown.wheel(-5 * LINE + 5); // up, until the reading is seen, and a part of the line above it
+    await settle();
+    expect(shown.texts().slice(0, 3)).toEqual(['[', 'reading…', '"record 201"']);
+    const line = shown.line(2);
+    const y = shown.y(line);
+    shown.backend.release();
+    await until(() => shown.texts()[1] !== 'reading…');
+    expect(shown.y(line)).toBe(y);
+    expect(shown.texts().slice(0, 2)).toEqual(['1999', ']']);
+    shown.wheel(-LINE);
+    await settle();
+    expect(shown.texts()[0]).toBe('1998,');
+
+    // Opened by hand, the text grows downwards.
+    shown.place().folds.setAll(false);
+    await goTo(shown, { number: 199 });
+    shown.place().windows?.stopOpening(idOf(shown, 200));
+    const record = shown.line(2);
+    const at = shown.y(record);
+    shown.session.toggleFold(record);
+    await until(() => shown.texts()[3] === '0,');
+    expect(shown.y({ ...record, kind: 'open' })).toBe(at);
+  });
+
+  it('a text that comes after a small scroll up does not move the rows', async () => {
+    const list = JSON.stringify(Array.from({ length: 2_000 }, (_, i) => i));
+    const texts = Array.from({ length: 400 }, (_, i) => (i === 210 ? list : `"record ${i}"`));
+    const shown = await show({ samples: [fileOf(texts)] });
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await goTo(shown, { number: 201 });
+    shown.session.toggleFold(shown.line(10));
+    await settle();
+    shown.wheel(-30);
+    await settle();
+    const above = shown.rows().slice(0, 13);
+    expect(shown.texts()[12]).toBe('[');
+    const lines = above.map((row) => shown.view.lineAt(row) as LineRef);
+    const places = lines.map(shown.y);
+    shown.backend.release();
+    await until(() => shown.texts()[13] === '0,', 'the text');
+    expect(lines.map(shown.y)).toEqual(places);
+  });
+
+  it('a record that is gone', async () => {
+    const shown = await showSmall();
+    await goTo(shown, { number: 500 });
+    // The server does not know the last record any more. What it gives instead lies elsewhere.
+    const { root } = shown.backend.server.file(1);
+    const elsewhere = [900, 901].map((position) => {
+      const { id, at, bytes, valid, text } = root.record(position);
+      return { id, at, bytes, valid, text, number: position + 1 };
+    });
+    const answers = [failure('bad_id'), { records: elsewhere, end: null, checked: 0, rev: 0 }];
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? answers.shift() : undefined);
+    shown.place().windows?.next(root.record(100).id, 1); // a record that is not in the cache
+    await until(() => answers.length === 0);
+    await settle();
+    expect(shown.place().windows?.record(root.record(499).id)).not.toBeNull();
+    expect(shown.numbers()[0]).toBe('500');
+    shown.wheel(3 * LINE);
+    await settle();
+    expect(shown.numbers()[0]).toBe('503');
+  });
+});
+
+/** The id of a record by its position. */
+function idOf({ backend, place }: Shown, position: number): string {
+  return backend.server.file(place().file.info.id as FileId).root.record(position).id;
+}
+
+describe('searches', () => {
+  it('rows get dim after 150 ms', async () => {
+    let delay = 0;
+    const shown = await show({ samples: [events], delay: ({ op }) => (op === 'view.window' ? delay : 0) });
+    const flow = shown.host.querySelector('.flow') as HTMLElement;
+    const wasDim = async (after: number, number: number) => {
+      delay = after;
+      let isDim = false;
+      shown.session.goTo({ number });
+      await until(() => {
+        if (flow.classList.contains('waiting')) isDim = true;
+        expect(shown.view.waiting).toBe(flow.classList.contains('waiting'));
+        return top(shown) === number;
+      });
+      await settle();
+      expect(shown.view.waiting).toBe(false);
+      return isDim;
+    };
+    expect(await wasDim(200, 400_000)).toBe(true);
+    delay = 0;
+    await settle();
+    expect(await wasDim(100, 500_000)).toBe(false);
+  });
+
+  it('a jump to a number', async () => {
+    const shown = await show({ samples: [events] });
+    await goTo(shown, { number: 500_000 });
+    expect(shown.numbers()[0]).toBe('500,000');
+    expect(shown.y(shown.line(0))).toBe(0);
+    expect(shown.place().current).toEqual(shown.line(0));
+    expect(shown.rows()[0]?.classList.contains('current')).toBe(true);
+  });
+
+  it('a jump to a share', async () => {
+    const shown = await show({ samples: [events] });
+    await goTo(shown, { fraction: 0.6 });
+    const { root } = shown.backend.server.file(1);
+    const expected = root.record(root.indexFrom(Math.floor(0.6 * root.end))).id;
+    expect(shown.anchor()).toEqual({ id: expected, line: 0, px: 0 });
+    expect(shown.place().current).toBeNull();
+  });
+
+  it('a jump is cancelled by the wheel', async () => {
+    const shown = await show({ samples: [events], ...SLOW });
+    const { session } = shown;
+    const line = shown.line(3);
+    session.goTo({ number: 900_000 });
+    await settle();
+    expect(session.going).toEqual({ number: 900_000 });
+    shown.wheel(LINE);
+    await settle();
+    expect(session.going).toBeNull();
+    expect(shown.place().windows?.seeking).toBe(false);
+    expect(shown.backend.count('cancel')).toBe(1);
+    expect(shown.view.waiting).toBe(false);
+    expect(shown.y(line)).toBe(2 * LINE);
+  });
+
+  it('a jump before the view is open', async () => {
+    const shown = await showView({ samples: [events] }, {}, (backend) => {
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    });
+    open.push(shown);
+    shown.session.goTo({ number: 7_000 });
+    shown.backend.release();
+    await drawn(shown);
+    expect(shown.numbers()[0]).toBe('7,000');
+  });
+});
+
+describe('what is kept', () => {
+  /** Frees all memory that nothing refers to. */
+  const collect = () => {
+    setFlagsFromString('--expose-gc');
+    (runInNewContext('gc') as () => void)();
+  };
+
+  it('the lines of records that are gone are freed', async () => {
+    const shown = await show({ samples: [events] });
+    shown.session.foldAll(true, 3);
+    await settle();
+    const { id } = shown.line(0);
+    const record = new WeakRef(shown.place().windows?.record(id) as object);
+    await goTo(shown, { number: 500_000 });
+    expect(shown.place().windows?.record(id)).toBeNull();
+    collect();
+    expect(record.deref()).toBeUndefined();
+  });
+
+  /** How often the lines of a record are built while something is done. */
+  async function builds(shown: Shown, id: string, run: () => Promise<void>): Promise<number> {
+    const isOpen = vi.spyOn(shown.place().folds, 'isOpen');
+    await run();
+    const count = isOpen.mock.calls.filter(([of, path]) => of === id && path.length === 0).length;
+    isOpen.mockRestore();
+    return count;
+  }
+  const scroll = async (shown: Shown, lines: number) => {
+    const pages = Math.abs(lines) / 1_000;
+    for (let i = 0; i < pages; i++) {
+      shown.wheel(Math.sign(lines) * 1_000 * LINE);
+      await settle();
+    }
+  };
+
+  it('row elements are kept for a while', async () => {
+    const shown = await showSmall();
+    const [first] = shown.rows();
+    const pages = async (key: string, count: number) => {
+      for (let i = 0; i < count; i++) await press(shown, key);
+    };
+    await pages('PageDown', 5);
+    await pages('PageUp', 5);
+    expect(shown.rows()[0]).toBe(first);
+    await pages('PageDown', 25); // more than 400 rows
+    await pages('PageUp', 25);
+    expect(shown.texts()[0]).toBe(first?.querySelector('.code')?.textContent);
+    expect(shown.rows()[0]).not.toBe(first);
+  });
+
+  it('a place that is not shown any more draws nothing', async () => {
+    const shown = await show({ samples: [small, events] });
+    const { session } = shown;
+    const { windows } = shown.place();
+    session.activate(session.files[1] as never);
+    await drawn(shown);
+    await new Promise((resolve) => setTimeout(resolve, 200)); // the switch may still look at the clock
+    const drew = vi.fn();
+    session.on('frame', drew);
+    const changed = vi.fn();
+    windows?.onChange(changed);
+    windows?.seek({ fraction: 0.5 }, 1, () => {});
+    await until(() => changed.mock.calls.length > 0);
+    await settle();
+    expect(drew).not.toHaveBeenCalled();
+  });
+
+  it('nobody waits for the text of a record that was closed again', async () => {
+    const shown = await show({ samples: [fileOf([JSON.stringify(Array(3_000).fill(1)), '2'])] });
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    shown.session.toggleFold(shown.line(0));
+    await settle();
+    expect(shown.texts()[1]).toBe('reading…');
+    expect(shown.backend.count('cancel')).toBe(0);
+    shown.session.toggleFold(shown.line(0));
+    await settle();
+    expect(shown.backend.requests('cancel').map(({ target }) => target)).toEqual(
+      shown.backend.requests('record.get').map(({ id }) => id),
+    );
+  });
+
+  it('lines are kept for a number of records', async () => {
+    const shown = await show({ samples: [records(5_000)] });
+    const { id } = shown.line(0);
+    const thereAndBack = (lines: number) => async () => {
+      await scroll(shown, lines);
+      expect(shown.place().windows?.record(id)).not.toBeNull();
+      await scroll(shown, -lines);
+      expect(shown.line(0).id).toBe(id);
+    };
+    shown.wheel(500 * LINE);
+    await settle();
+    expect(
+      await builds(shown, id, async () => {
+        shown.wheel(-500 * LINE);
+        await settle();
+      }),
+    ).toBe(0);
+    expect(await builds(shown, id, thereAndBack(2_000))).toBe(1);
+  });
+
+  it('lines are kept up to a total', async () => {
+    const list = JSON.stringify(Array(2_000).fill(1)); // not cut, and 2,002 lines
+    const shown = await show({ samples: [fileOf(Array(200).fill(list))] });
+    shown.session.foldAll(true, 1);
+    await settle();
+    const { id } = shown.line(0);
+    const thereAndBack = (count: number) => async () => {
+      for (const dir of [1, -1]) {
+        shown.wheel(dir * count * 2_002 * LINE);
+        await settle();
+        expect(shown.numbers()[0]).toBe(String(dir === 1 ? count + 1 : 1));
+      }
+    };
+    expect(await builds(shown, id, thereAndBack(40))).toBe(0);
+    expect(await builds(shown, id, thereAndBack(190))).toBeGreaterThan(0);
+  });
+});
+
+describe('when the server is slow or fails', () => {
+  it('a note says that records are waited for', async () => {
+    const shown = await show({ samples: [events] });
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    const start = performance.now();
+    shown.wheel(195 * LINE);
+    await until(() => shown.notes().length > 0);
+    expect(performance.now() - start).toBeGreaterThan(149);
+    expect(shown.notes()).toEqual(['searching…']);
+    shown.backend.release();
+    await until(() => shown.notes().length === 0);
+    expect(shown.rows().length).toBeGreaterThan(20);
+  });
+
+  it('a jump that fails leaves the rows', async () => {
+    const shown = await show({ samples: [events] });
+    const texts = shown.texts();
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? failure('read_failed') : undefined);
+    await goTo(shown, { fraction: 0.5 });
+    await new Promise((resolve) => setTimeout(resolve, 200)); // longer than it takes to get dim
+    expect(shown.texts()).toEqual(texts);
+    expect(shown.view.waiting).toBe(false);
+    expect(shown.view.nothing).toBeNull();
+    shown.backend.release();
+    await goTo(shown, { number: 500_000 });
+    expect(shown.numbers()[0]).toBe('500,000');
+  });
+
+  it('a first window that fails', async () => {
+    const shown = await showView({ samples: [events] }, {}, (backend) => {
+      backend.reply = ({ op }) => (op === 'view.window' ? failure('read_failed') : undefined);
+    });
+    open.push(shown);
+    await until(() => shown.view.nothing === 'failed');
+    shown.backend.release();
+    await press(shown, 'Home');
+    expect(shown.view.nothing).toBeNull();
+    expect(top(shown)).toBe(1);
+  });
+
+  it('a lost connection keeps the rows', async () => {
+    const shown = await show({ samples: [events] });
+    await goTo(shown, { number: 300_000 });
+    shown.wheel(5);
+    await settle();
+    const anchor = { ...shown.anchor() };
+    const { windows } = shown.place();
+    shown.backend.lose();
+    expect(shown.numbers()[0]).toBe('300,000');
+    await until(() => shown.place().windows !== null && shown.place().windows !== windows, 'the new view');
+    expect(shown.numbers()[0]).toBe('300,000');
+    await settle();
+    expect(shown.anchor()).toEqual(anchor);
+    await press(shown, 'PageDown');
+    expect(shown.numbers()[0]).toBe('300,019');
+  });
+});
+
+describe('when there are no rows', () => {
+  it('an empty container', async () => {
+    const empty = {
+      ...small,
+      name: 'empty.json',
+      kind: 'json' as const,
+      content: [{ key: 'a', value: '[]' }],
+    };
+    const shown = await show({ samples: [empty] });
+    expect(shown.view.nothing).toBeNull();
+    shown.session.zoomIn(shown.line(0));
+    await until(() => shown.view.nothing === 'empty');
+    expect(shown.rows()).toEqual([]);
+    expect(shown.view.top).toBeNull();
+    expect(shown.thumb().isHidden).toBe(true);
+    shown.session.up();
+    await drawn(shown);
+    expect(shown.view.nothing).toBeNull();
+  });
+
+  it('a view that cannot be opened', async () => {
+    const shown = await showView({ samples: [events] }, {}, (backend) => {
+      backend.reply = ({ op }) => (op === 'view.open' ? failure('read_failed') : undefined);
+    });
+    open.push(shown);
+    await until(() => shown.view.nothing === 'failed');
+    expect(shown.rows()).toEqual([]);
+  });
+
+  it('a document that is an error from the start', async () => {
+    const syntaxError = { offset: 1, reason: 'unexpected character', context: '}}' };
+    const shown = await showView({ samples: [orders] }, {}, (backend) => {
+      backend.reply = ({ op }) =>
+        op === 'view.window' ? { records: [], end: 'end', checked: 0, rev: 0, syntaxError } : undefined;
+    });
+    open.push(shown);
+    await drawn(shown);
+    expect(shown.line(0).kind).toBe('syntax-error');
+    expect(shown.view.nothing).toBeNull();
+  });
+});
+
+describe('keys', () => {
+  it('up and down', async () => {
+    const shown = await showSmall();
+    await press(shown, 'ArrowDown');
+    expect(shown.place().current).toEqual(shown.line(0));
+    await press(shown, 'ArrowDown');
+    expect(shown.place().current).toEqual(shown.line(1));
+    await press(shown, 'ArrowUp');
+    expect(shown.place().current).toEqual(shown.line(0));
+
+    shown.wheel(50 * LINE + 5);
+    await settle();
+    await press(shown, 'ArrowDown'); // the current line is off screen
+    expect(shown.place().current).toEqual(shown.line(1)); // the first whole one
+    await press(shown, 'ArrowUp');
+    expect(shown.place().current).toEqual(shown.line(0));
+    expect(shown.y(shown.line(0))).toBe(0);
+
+    await select(shown, 19);
+    await press(shown, 'ArrowDown');
+    expect(shown.place().current).toEqual(shown.line(19));
+    expect(top(shown)).toBe(52);
+  });
+
+  it('fast presses go on from line to line', async () => {
+    const shown = await showSmall();
+    const current = () => shown.view.lineAt(shown.host.querySelector('.current') as Element);
+    await goTo(shown, { number: 3 });
+    await select(shown, 18); // record 21
+    for (let i = 0; i < 9; i++) shown.key('ArrowDown'); // all before the next frame
+    await settle();
+    expect(current()).toEqual(shown.line(19));
+    expect(shown.numbers()[19]).toBe('30');
+    for (let i = 0; i < 25; i++) shown.key('ArrowUp');
+    await settle();
+    expect(current()).toEqual(shown.line(0));
+    expect(shown.numbers()[0]).toBe('5');
+  });
+
+  it('a current line just below the view is off screen', async () => {
+    const shown = await showSmall();
+    await goTo(shown, { number: 100 });
+    await select(shown, 19); // record 119
+    shown.wheel(-2 * LINE); // it is still drawn, but out of sight
+    await settle();
+    expect(shown.numbers()).toContain('119');
+    await press(shown, 'ArrowDown');
+    expect(shown.place().current).toEqual(shown.line(0));
+    expect(shown.numbers()[0]).toBe('98');
+  });
+
+  it('pages', async () => {
+    const shown = await showSmall();
+    await press(shown, 'PageDown');
+    expect(top(shown)).toBe(20);
+    expect((await press(shown, ' ')).defaultPrevented).toBe(true);
+    expect(top(shown)).toBe(39);
+    await press(shown, 'PageUp');
+    expect(top(shown)).toBe(20);
+    await press(shown, ' ', { shiftKey: true });
+    expect(top(shown)).toBe(1);
+  });
+
+  it('home and end', async () => {
+    const shown = await showSmall();
+    await press(shown, 'End');
+    expect(shown.numbers().at(-1)).toBe('1,000');
+    expect(shown.y(lastLine(shown))).toBe(19 * LINE);
+    expect(shown.thumb()).toEqual({ top: 20 * LINE - 28, height: 28, isHidden: false });
+    await press(shown, 'Home');
+    expect(top(shown)).toBe(1);
+    expect(shown.y(shown.line(0))).toBe(0);
+  });
+
+  it('right', async () => {
+    const shown = await show({ samples: [small, orders] });
+    const { session } = shown;
+    await select(shown, 0);
+    await press(shown, 'ArrowRight');
+    expect(shown.texts()[1]).toBe('"n": 1,');
+    await press(shown, 'ArrowRight'); // it is open already
+    expect(shown.texts()[1]).toBe('"n": 1,');
+
+    session.activate(session.files[1] as never);
+    await drawn(shown);
+    const zoomIn = vi.spyOn(session, 'zoomIn').mockImplementation(() => {});
+    const lazy = shown.line(2);
+    expect(lazy.kind).toBe('lazy');
+    await select(shown, 2);
+    await press(shown, 'ArrowRight');
+    expect(zoomIn.mock.calls).toEqual([[lazy]]);
+  });
+
+  it('right on a stub', async () => {
+    const listOf = (length: number) => JSON.stringify(Array(length).fill('x'.repeat(997)));
+    const texts = [listOf(300), JSON.stringify('x'.repeat(300_000)), listOf(1_100)];
+    const shown = await show({ samples: [fileOf([`{"a":${texts[0]},"b":${texts[1]},"c":${texts[2]}}`])] });
+    shown.session.toggleFold(shown.line(0));
+    await until(() => shown.rows().length === 5);
+    expect([1, 2, 3].map((index) => shown.line(index).kind)).toEqual(['stub', 'stub', 'stub']);
+    expect(shown.texts()[1]).toBe('"a": […],300 items · 300 KB');
+
+    const zoomIn = vi.spyOn(shown.session, 'zoomIn').mockImplementation(() => {});
+    await select(shown, 3);
+    await press(shown, 'ArrowRight');
+    expect(zoomIn.mock.calls).toEqual([[shown.line(3)]]);
+
+    await select(shown, 2);
+    await press(shown, 'ArrowRight');
+    await until(() => shown.line(2).kind === 'value');
+    expect(shown.texts()[2]).toHaveLength(300_000 + '"b": "",'.length);
+
+    await select(shown, 1);
+    await press(shown, 'ArrowRight');
+    await until(() => shown.texts()[2]?.startsWith('"xxx') === true);
+    expect(shown.line(1).kind).toBe('open');
+    expect(shown.place().current).toMatchObject({ kind: 'open', path: ['a'] });
+    await press(shown, 'ArrowLeft');
+    expect(shown.texts()[1]).toBe('"a": […],300 items');
+    await press(shown, 'ArrowRight');
+    expect(shown.texts()[2]).toMatch(/^"xxx/);
+  });
+
+  it('a stub that could not be read is tried again', async () => {
+    const list = JSON.stringify(Array(300).fill('x'.repeat(997)));
+    const text = JSON.stringify('x'.repeat(300_000));
+    const last = JSON.stringify(Array(800).fill('x'.repeat(997)));
+    const shown = await show({ samples: [fileOf([`{"a":${text},"b":${list},"c":${last}}`])] });
+    shown.session.toggleFold(shown.line(0));
+    await until(() => shown.rows().length === 5);
+    const click = (row: number) => shown.click(shown.rows()[row]?.querySelector('[data-act]'));
+
+    for (const [row, isRead] of [
+      [2, () => shown.texts()[3]?.startsWith('"xxx') === true],
+      [1, () => shown.line(1).kind === 'value'],
+    ] as const) {
+      shown.backend.reply = ({ op }) => (op === 'record.get' ? failure('read_failed') : undefined);
+      click(row);
+      await until(() => shown.texts()[row + 1] === 'The server says read_failed.');
+      const count = shown.backend.count('record.get');
+      await settle();
+      expect(shown.backend.count('record.get')).toBe(count); // nobody asked for it
+      shown.backend.release();
+      click(row); // a list folds first
+      await settle();
+      if (!isRead()) click(row);
+      await until(isRead, 'the value');
+    }
+  });
+
+  it('left', async () => {
+    const shown = await show({ samples: [fileOf(['{"a":{"b":1,"c":[2]},"a":{"d":3}}', '4'])] });
+    shown.session.toggleFold(shown.line(0), true);
+    await settle();
+    const all = shown.texts();
+    expect(all).toHaveLength(12);
+    await select(shown, 4); // 2, in the list
+    for (const [key, kind] of [
+      ['["a","c"]', 'open'],
+      ['["a","c"]', 'folded'],
+      ['["a"]', 'open'],
+      ['["a"]', 'folded'],
+      ['[]', 'open'],
+      ['[]', 'compact'],
+    ]) {
+      await press(shown, 'ArrowLeft');
+      expect(shown.place().current).toMatchObject({ key, kind });
+    }
+    // From a closing bracket, and with a name that occurs twice.
+    shown.session.toggleFold(shown.line(0), true);
+    await settle();
+    await select(shown, 8);
+    await press(shown, 'ArrowLeft');
+    expect(shown.place().current?.key).toBe('["a"]#2');
+    await select(shown, 9);
+    await press(shown, 'ArrowLeft');
+    expect(shown.place().current).toMatchObject({ key: '["a"]#2', kind: 'open' });
+  });
+
+  it('left on a closed record does nothing', async () => {
+    const shown = await showSmall();
+    await select(shown, 3);
+    const texts = shown.texts();
+    const line = shown.line(3);
+    await press(shown, 'ArrowLeft');
+    expect(shown.place().current).toEqual(line);
+    expect(shown.texts()).toEqual(texts);
+  });
+
+  it('keys with a modifier are ignored', async () => {
+    const shown = await showSmall();
+    await select(shown, 3);
+    const before = [shown.texts(), { ...shown.anchor() }, shown.place().current];
+    const keys = [
+      ['ArrowDown', { ctrlKey: true }],
+      ['ArrowRight', { altKey: true }],
+      ['End', { metaKey: true }],
+    ] as const;
+    for (const [key, modifier] of keys) {
+      expect((await press(shown, key, modifier)).defaultPrevented).toBe(false);
+    }
+    expect([shown.texts(), shown.anchor(), shown.place().current]).toEqual(before);
+  });
+
+  it('keys of an element in the view are its own', async () => {
+    const shown = await showSmall();
+    const button = shown.host.appendChild(document.createElement('button'));
+    const event = new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true });
+    button.dispatchEvent(event);
+    await settle();
+    expect(event.defaultPrevented).toBe(false);
+    expect(top(shown)).toBe(1);
+  });
+});
+
+describe('clicks', () => {
+  const act = (shown: Shown, row: number, action: string) =>
+    shown.rows()[row]?.querySelector(`[data-act="${action}"]`);
+
+  it('a click makes a line current', async () => {
+    const shown = await showSmall();
+    const told = vi.fn();
+    shown.session.on('current', told);
+    await select(shown, 3);
+    const line = shown.line(3);
+    expect(shown.place().current).toEqual(line);
+    expect(told).toHaveBeenCalledOnce();
+    expect(
+      shown
+        .rows()
+        .map((row) => row.classList.contains('current'))
+        .indexOf(true),
+    ).toBe(3);
+
+    shown.click(act(shown, 5, 'fold'));
+    await settle();
+    expect(shown.texts()[5]).toBe('{');
+    expect(shown.place().current).toEqual(line);
+  });
+
+  it('a button gives the focus to the view', async () => {
+    const shown = await show({ samples: [fileOf([`{"a":${JSON.stringify('x'.repeat(500))}}`])] });
+    shown.session.toggleFold(shown.line(0));
+    await settle();
+    const button = act(shown, 1, 'more') as HTMLElement;
+    button.focus(); // as a browser does with a press
+    expect(document.activeElement).toBe(button);
+    shown.click(button);
+    await settle();
+    expect(document.activeElement).toBe(shown.host);
+
+    // The focus of another part of the page is left alone.
+    const other = document.body.appendChild(document.createElement('button'));
+    other.focus();
+    shown.click(act(shown, 0, 'fold'));
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('a click with selected text does not', async () => {
+    const shown = await showSmall();
+    await select(shown, 3);
+    const line = shown.line(3);
+    vi.stubGlobal('getSelection', () => ({ isCollapsed: false }));
+    await select(shown, 5);
+    expect(shown.place().current).toEqual(line);
+  });
+
+  it('alt click unfolds fully', async () => {
+    const shown = await show({ samples: [fileOf(['{"a":{"b":{"c":[1]}}}', '2'])] });
+    for (let i = 0; i < 2; i++) {
+      shown.click(act(shown, 0, 'fold'), { altKey: true });
+      await settle();
+      expect(shown.texts()).toEqual(['{', '"a": {', '"b": {', '"c": [', '1', ']', '}', '}', '}', '2']);
+    }
+  });
+
+  it('zoom from a lazy line', async () => {
+    const shown = await show({ samples: [orders] });
+    const zoomIn = vi.spyOn(shown.session, 'zoomIn');
+    const lazy = shown.line(2);
+    shown.click(shown.rows()[2]?.querySelector('.stub'));
+    expect(zoomIn.mock.calls).toEqual([[lazy]]);
+    await until(() => shown.texts()[0]?.startsWith('{"id"') === true);
+    shown.session.up();
+    await drawn(shown);
+    expect(shown.line(2)).toEqual(lazy);
+  });
+
+  it('copy from a large text', async () => {
+    const shown = await show({ samples: [fileOf([`{"a":${JSON.stringify('x'.repeat(1_100_000))}}`])] });
+    const copyValue = vi.spyOn(shown.session, 'copyValue').mockResolvedValue();
+    shown.session.toggleFold(shown.line(0));
+    await until(() => shown.rows().length === 3);
+    shown.click(act(shown, 1, 'open'));
+    await until(() => Boolean(act(shown, 1, 'copy')));
+    expect(shown.texts()[1]).toMatch(/^"a": "x{4095}…1\.1 MBCopy value$/);
+    shown.click(act(shown, 1, 'copy'));
+    expect(copyValue.mock.calls).toEqual([[shown.line(0).id, ['a'], 'value']]);
+  });
+
+  it('a long text is shown in full', async () => {
+    const shown = await show({ samples: [fileOf([`{"a":${JSON.stringify('x'.repeat(500))}}`])] });
+    shown.session.toggleFold(shown.line(0));
+    await settle();
+    shown.click(act(shown, 1, 'more'));
+    await settle();
+    expect(shown.texts()[1]).toBe(`"a": "${'x'.repeat(500)}"`);
+  });
+
+  it('a broken record that was cut opens and closes', async () => {
+    const shown = await show({ samples: [fileOf([`{"a":"${'x'.repeat(5_000)}`], false)] });
+    expect(shown.texts()[0]).toHaveLength(4_096 + 1);
+    for (const length of [5_006, 4_097]) {
+      shown.click(act(shown, 0, 'fold'));
+      await until(() => shown.texts()[0]?.length === length);
+    }
+  });
+
+  it('the button of the error row', async () => {
+    const syntaxError = { offset: 9, reason: 'unexpected character', context: '}}' };
+    const shown = await show({ samples: [orders] });
+    const reload = vi.spyOn(shown.session, 'reload').mockResolvedValue();
+    const { windows } = shown.place();
+    vi.spyOn(windows as NonNullable<typeof windows>, 'syntaxError', 'get').mockReturnValue(syntaxError);
+    shown.session.foldAll(false);
+    await settle();
+    expect(shown.line(3)).toMatchObject({ kind: 'syntax-error', id: shown.line(2).id });
+    shown.click(act(shown, 3, 'reopen'));
+    expect(reload.mock.calls).toEqual([[shown.session.active, 'jsonl']]);
+  });
+});
+
+it('lines and elements find each other', async () => {
+  const { view, line, rows, host } = await showSmall();
+  expect(view.elementOf(line(4))).toBe(rows()[4]);
+  expect(view.lineAt(rows()[4]?.querySelector('.p') as Element)).toEqual(line(4));
+  expect(view.lineAt(host)).toBeNull();
+  expect(view.elementOf({ id: 'x', key: '[]', path: [], kind: 'compact' })).toBeNull();
+});
