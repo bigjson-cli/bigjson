@@ -343,3 +343,20 @@ fn a_cancel_inside_a_large_record_stops() {
     let error = profile(&file, &cancel).expect_err("it stops");
     assert_eq!(error.code(), ErrorCode::Cancelled);
 }
+
+#[test]
+fn a_cancel_while_a_large_record_is_checked_stops() {
+    // A broken record: nothing after the check would read it again.
+    let mut line = br#"{"a":["#.to_vec();
+    line.extend(b"1,".repeat(1_000_000));
+    line.push(b'\n');
+    let cancel = Cancel::new();
+    let source = CancelAt {
+        length: line.len() - 1,
+        bytes: line,
+        cancel: cancel.clone(),
+    };
+    let file = Lines::new(Arc::new(source), 0, None);
+    let error = profile(&file, &cancel).expect_err("it stops");
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+}

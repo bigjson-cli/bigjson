@@ -18,7 +18,6 @@ use crate::formats::Format;
 use crate::kind::ContainerKind;
 use crate::limits::TESTED_RECORD_MAX_BYTES;
 use crate::path::FieldPath;
-use crate::scan;
 
 /// What a sample of a container shows. Shares are between 0 and 1.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -227,10 +226,7 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
             return Ok(());
         };
         let text = container.bytes().read_span(text)?;
-        if scan::validate(&text).is_ok() {
-            tree.add(&text, cancel)?;
-        }
-        Ok(())
+        tree.add(&text, cancel)
     })?;
     let members = match container.kind() {
         ContainerKind::Object => members::members(container, cancel)?,

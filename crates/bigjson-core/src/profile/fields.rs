@@ -168,9 +168,11 @@ struct Open {
     members: HashMap<usize, u64>,
 }
 
-/// The two walks over a record. The first one finds the members that do not
-/// count because their name comes again, the second one counts.
+/// The three walks over a record. The first one checks that it is one valid
+/// JSON value, the second one finds the members that do not count because their
+/// name comes again, the third one counts.
 enum Walk<'a> {
+    Check,
     FindRepeated(&'a mut Vec<u64>),
     Count(&'a [u64]),
 }
@@ -207,22 +209,29 @@ impl Tree {
         }
     }
 
-    /// Counts the valid record `text`. A name that comes twice in one object
-    /// counts with its last value.
+    /// Counts the record `text`, if it is valid JSON. A name that comes twice
+    /// in one object counts with its last value.
     ///
     /// # Errors
     ///
     /// [`Error::Cancelled`] soon after `cancel` is set.
     pub(super) fn add(&mut self, text: &[u8], cancel: &Cancel) -> Result<(), Error> {
+        // As `scan::validate`, but it can be stopped. A broken record must
+        // not make a field.
+        if !self.walk(text, cancel, Walk::Check)? {
+            return Ok(());
+        }
         let mut repeated = Vec::new();
         self.walk(text, cancel, Walk::FindRepeated(&mut repeated))?;
         repeated.sort_unstable();
-        self.walk(text, cancel, Walk::Count(&repeated))
+        self.walk(text, cancel, Walk::Count(&repeated))?;
+        Ok(())
     }
 
     /// Reads the record once, from its start to its end, and keeps only the
-    /// values that are open, at most one for each step of a path.
-    fn walk(&mut self, text: &[u8], cancel: &Cancel, mut walk: Walk<'_>) -> Result<(), Error> {
+    /// values that are open, at most one for each step of a path. `false` when
+    /// the record is broken.
+    fn walk(&mut self, text: &[u8], cancel: &Cancel, mut walk: Walk<'_>) -> Result<bool, Error> {
         let mut machine = Machine::strict(0);
         let mut open: Vec<Open> = Vec::new();
         // The field of the member whose name was read last.
@@ -235,7 +244,11 @@ impl Tree {
             if tokens.is_multiple_of(TOKENS_BETWEEN_CHECKS) && cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            match machine.next(text, 0, true) {
+            let step = machine.next(text, 0, true);
+            if matches!(walk, Walk::Check) && !matches!(step, Step::Done | Step::Fault(_)) {
+                continue;
+            }
+            match step {
                 Step::Key { span, .. } if skipping.is_none() => {
                     named = open
                         .last()
@@ -277,8 +290,9 @@ impl Tree {
                         self.count(value.node, value.kind, &text[span.range()]);
                     }
                 }
-                // The record is valid and in one piece.
-                Step::Done | Step::Fault(_) | Step::More => return Ok(()),
+                // The record is in one piece, so no more of it can come.
+                Step::Fault(_) | Step::More => return Ok(false),
+                Step::Done => return Ok(true),
                 _ => {}
             }
         }
@@ -698,10 +712,8 @@ fn statistics(mut kept: Kept) -> Numbers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scan;
 
     fn add(tree: &mut Tree, record: &str) {
-        assert!(scan::validate(record.as_bytes()).is_ok());
         tree.add(record.as_bytes(), &Cancel::new())
             .expect("not cancelled");
     }
