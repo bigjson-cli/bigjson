@@ -131,7 +131,10 @@ it('a zoomed container that is indexed shows its count', async () => {
 });
 
 it('a reload forgets the count of a zoomed container', async () => {
-  const { backend, session } = await openPage({ samples: [orders], indexing: { steps: 2, every: 1_000_000 } });
+  const { backend, session } = await openPage({
+    samples: [orders],
+    indexing: { steps: 2, every: 1_000_000 },
+  });
   const id = layOut(orders).root.record(2).id;
   session.zoomTo([id]);
   await until(() => Boolean(session.place?.windows), 'the view');
