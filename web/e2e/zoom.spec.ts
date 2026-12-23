@@ -1,5 +1,5 @@
 // Zooming into a list of a document and back, and the actions of a row.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { expect, openPage, record, rows, screen, test, wheel, zoomIntoOrders } from './page.ts';
 import { generate } from './program.ts';
@@ -87,4 +87,31 @@ test('row actions', async ({ page, run }) => {
   await menu('Zoom in');
   await expect(page.locator('#crumbs button')).toHaveText([/orders\.json/, 'orders', 'record 2', 'lines']);
   await expect(record(page, '1')).toContainText('"sku"');
+});
+
+test('opens a large record in parts', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('large.jsonl');
+  // Above 1 MiB a record is sent as an outline, and a member above 256 KiB as a stub.
+  const list = Array.from({ length: 200_000 }, (_, i) => i);
+  writeFileSync(path, `${JSON.stringify({ long: 'x'.repeat(600_000), list, last: true })}\n{"next":1}\n`);
+  await openPage(page, await run({ files: [path] }));
+  await record(page, '1').locator('.gut .fold').click();
+  await expect(rows(page).filter({ hasText: '"last": true' })).toBeVisible();
+  const stub = rows(page).filter({ hasText: '"list":' });
+  await expect(stub).toContainText('200,000 items');
+  // A large list is opened on its own.
+  await stub.locator('.stub').click();
+  await expect(page.locator('#crumbs button')).toHaveText(['large.jsonl', 'record 1', 'list']);
+  await expect(page.locator('#st-records')).toHaveText('200,000 records');
+});
+
+test('shows where a document breaks, and reopens it as lines', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('broken.json');
+  writeFileSync(path, '[\n{"first":1},\n{"second":2},\nnonsense\n]\n');
+  await openPage(page, await run({ files: [path] }));
+  await expect(record(page, '2')).toContainText('"second":2');
+  await expect(rows(page).locator('.fault')).toContainText(/offset|unexpected/i);
+  await page.getByRole('button', { name: 'Reopen as JSONL' }).click();
+  await expect(page.locator('#st-records')).toHaveText('5 records');
+  await expect(record(page, '4')).toContainText('nonsense');
 });
