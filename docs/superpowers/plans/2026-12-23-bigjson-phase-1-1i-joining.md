@@ -83,6 +83,7 @@ Needs the target `x86_64-unknown-linux-musl` and a C compiler for it. When they 
 ## What differs from the plan
 
 - `drags to the end while indexing`: a 2 GiB file in the page cache is indexed in about 0.15 s, faster than a drag. The test drops the file from the page cache and opens it from the loaded page. Only Linux can be asked for that, so the test is skipped on macOS and Windows.
+- `the default link opens` runs in Chromium only: Firefox and WebKit refuse port 4190. The default port waits for a decision of the owner.
 - Still open: `indexing N%` for a zoomed container (UI reference, section 9). The protocol gives no end of a container before its index is done, so there is nothing to take a share of. The count grows; the text stays `indexing`.
 - Task 4 was not done: the machine has no musl target and no C compiler for it.
 - `biome.json`: the Playwright rules, which the new dependency switches on, are off for `test/` and `contract/`.
