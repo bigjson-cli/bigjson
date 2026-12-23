@@ -24,54 +24,54 @@ Further decisions:
 
 Files: `src/{paths,format,folds,limits,dom}.ts`; `test/{paths,folds,format}.test.ts`, `test/limits.test.ts`.
 
-- [ ] `a path inside a record`: one case for each row of the table in "Seams"; `null` without `number` or `key`
-- [ ] `a path as text`: `user.email`, `items[0]`, `."user-agent"`, `."a\"b"`; **+** a keyword gets its dot (`.and`), no steps give `.`
-- [ ] `folds as in the preview`: the same calls on `FoldState` of `design/mockup/js/lines.js` and on ours give the same answers
-- [ ] `numbers from the file keep their digits`: `9007199254740993` gives `9,007,199,254,740,993`; **+** the other texts are those of `design/mockup/js/format.js`
-- [ ] `limits equal the Rust file`: the seven constants, times in milliseconds
+- [x] `a path inside a record`: one case for each row of the table in "Seams"; `null` without `number` or `key`
+- [x] `a path as text`: `user.email`, `items[0]`, `."user-agent"`, `."a\"b"`; **+** a keyword gets its dot (`.and`), no steps give `.`
+- [x] `folds as in the preview`: the same calls on `FoldState` of `design/mockup/js/lines.js` and on ours give the same answers
+- [x] `numbers from the file keep their digits`: `9007199254740993` gives `9,007,199,254,740,993`; **+** the other texts are those of `design/mockup/js/format.js`
+- [x] `limits equal the Rust file`: the seven constants, times in milliseconds
 
 ## Task 2: the client
 
 Files: `src/client.ts`, `src/backend.ts` (the interface); `test/client.test.ts`. Fake timers, a transport made by hand.
 
-- [ ] `hello comes first`, `answers find their request`, `an error with re rejects`, `an abort sends cancel`, `late records belong to their window`, `records that come before the answer is read are kept`, `a lost connection is tried again`, `another run stops the page`, `after five seconds it stops`, `another version reloads once`: input and result as in the plan
-- [ ] **+** `a stopped window is silent`: the returned function sends one `cancel`; no call comes after it
-- [ ] **+** `a request without a connection is refused`: while `reconnecting` and when `stopped`, the code is `disconnected` and nothing is sent
+- [x] `hello comes first`, `answers find their request`, `an error with re rejects`, `an abort sends cancel`, `late records belong to their window`, `records that come before the answer is read are kept`, `a lost connection is tried again`, `another run stops the page`, `after five seconds it stops`, `another version reloads once`: input and result as in the plan
+- [x] **+** `a stopped window is silent`: the returned function sends one `cancel`; no call comes after it
+- [x] **+** `a request without a connection is refused`: while `reconnecting` and when `stopped`, the code is `disconnected` and nothing is sent
 
 ## Task 3: the socket and the start of the page
 
 Files: `src/{socket,backend,boot,layout,app,main,dataview,panels}.ts`, `src/styles/*.css`, `src/demo/{backend,main}.ts`, `index.html`, `demo.html`; `test/{socket,layout}.test.ts`. Deleted: `src/demo/page.ts`, `src/demo/demo.css`, `test/page.test.ts`. `app.ts` and the stubs need `Session`, so they are written with task 6.
 
-- [ ] `the address is that of the page`, `an upload sends the name encoded`, `a failed upload has its reason`, `an upload can be stopped`: as in the plan, with a `WebSocket` and a `fetch` made by hand
-- [ ] **+** `the socket keeps the promises of a transport`: a request before `open` is kept; `send` after the end throws; `close` tells `closed` before it returns
-- [ ] `the token leaves the address bar`, `the theme of the system counts without a choice`, `the page has every element`, `the tag for the theme is there once`: as in the plan. The list of ids is read from `design/mockup/index.html`, without the parts of later phases
+- [x] `the address is that of the page`, `an upload sends the name encoded`, `a failed upload has its reason`, `an upload can be stopped`: as in the plan, with a `WebSocket` and a `fetch` made by hand
+- [x] **+** `the socket keeps the promises of a transport`: a request before `open` is kept; `send` after the end throws; `close` tells `closed` before it returns
+- [x] `the token leaves the address bar`, `the theme of the system counts without a choice`, `the page has every element`, `the tag for the theme is there once`: as in the plan. The list of ids is read from `design/mockup/index.html`, without the parts of later phases
 
 ## Task 4: the demo server answers more
 
 Files: `src/demo/indexing.ts`, `src/demo/server.ts`, `src/demo/handlers/{view,cancel,record,hint}.ts`; `test/{demo-indexing,demo-record}.test.ts`.
 
-- [ ] `indexing in steps`, `a number that is not indexed is pending`, `a document shows its indexed part only`, `without the option nothing changes`: as in the plan
-- [ ] `a record opens`, `a large record opens in parts`, `cancel stops a record`: as in the plan, on sample files made by the test
-- [ ] **+** `a copy has a limit`: `full` above 16 MiB gives `too_large` with the size and the limit
+- [x] `indexing in steps`, `a number that is not indexed is pending`, `a document shows its indexed part only`, `without the option nothing changes`: as in the plan
+- [x] `a record opens`, `a large record opens in parts`, `cancel stops a record`: as in the plan, on sample files made by the test
+- [x] **+** `a copy has a limit`: `full` above 16 MiB gives `too_large` with the size and the limit
 
 ## Task 5: the window cache
 
 Files: `src/windows.ts`; `test/windows.test.ts`, with a small helper `test/backend.ts` that counts requests and can hold or replace answers.
 
-- [ ] The thirteen tests of the plan, from `neighbours in file order` to `a search that waits is sent after a failure`
-- [ ] **+** `a search that waits for the index gives way`: a fraction behind the indexed part of a document, then another one: `cancel`, then the second
-- [ ] **+** `the server learns what is on screen`: `look` with three tops in a row causes one `view.hint`, with the last
+- [x] The thirteen tests of the plan, from `neighbours in file order` to `a search that waits is sent after a failure`
+- [x] **+** `a search that waits for the index gives way`: a fraction behind the indexed part of a document, then another one: `cancel`, then the second
+- [x] **+** `the server learns what is on screen`: `look` with three tops in a row causes one `view.hint`, with the last
 
 ## Task 6: files, places, the session
 
 Files: `src/{files,session}.ts`, then `src/{app,dataview,panels}.ts`; `test/session.test.ts` (happy-dom).
 
-- [ ] The eighteen tests of the plan, from `the open files are there at the start` to `copying can fail`
-- [ ] **+** `a jump that waits for the index can be stopped`: `goTo` with a number behind the index sets `going`; `stopGoing` and the arrival of the record end it
-- [ ] **+** `one action tells once`: a listener for `files place` runs once for `activate`
-- [ ] **+** `the page starts on the demo server`: `startApp` shows the texts of the first window as text
+- [x] The eighteen tests of the plan, from `the open files are there at the start` to `copying can fail`
+- [x] **+** `a jump that waits for the index can be stopped`: `goTo` with a number behind the index sets `going`; `stopGoing` and the arrival of the record end it
+- [x] **+** `one action tells once`: a listener for `files place` runs once for `activate`
+- [x] **+** `the page starts on the demo server`: `startApp` shows the texts of the first window as text
 
 ## At the end
 
-- [ ] `npm run dev`, `/demo.html` in Chromium: the skeleton with the one-line texts of `events-2026-12.jsonl`, in both themes, no message in the console
-- [ ] All checks of "Global Constraints" for `web/`; `git status --porcelain` prints nothing
+- [x] `npm run dev`, `/demo.html` in Chromium: the skeleton with the one-line texts of `events-2026-12.jsonl`, in both themes, no message in the console
+- [x] All checks of "Global Constraints" for `web/`; `git status --porcelain` prints nothing
