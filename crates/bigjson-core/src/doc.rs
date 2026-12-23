@@ -10,19 +10,21 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::cancel::Cancel;
-use crate::container::{Container, Record};
+use crate::container::{Container, Direction, Place, Query, Record};
 use crate::error::Error;
 use crate::kind::{FileKind, ValueKind};
 use crate::path::{ContainerPath, PathStep};
 use crate::scan::{OneLine, Validity};
 use crate::source::ReadAt;
 
+mod locate;
 mod marks;
 mod pass;
 mod stream;
 mod value;
 
-use value::{List, Registry};
+use locate::Search;
+use value::{List, Registry, Shape};
 
 /// Decides how a file is read (design spec, section 6, "Encoding and kind",
 /// steps 3 to 5). `start` is what
@@ -147,8 +149,43 @@ impl Containers {
         path: &ContainerPath,
         cancel: &Cancel,
     ) -> Result<Arc<dyn Container>, Error> {
-        let _ = (file, path, cancel);
-        todo!("package 1b")
+        let ContainerPath::Inside { record, steps } = path else {
+            return Err(Error::ContainerGone);
+        };
+        let query = Query {
+            from: Place::Record(*record),
+            direction: Direction::Forward,
+            count: 1,
+            inclusive: true,
+        };
+        let found = file.records(&query, cancel)?;
+        let Some(record) = found.records.first() else {
+            return Err(Error::BadId {
+                place: record.to_string(),
+            });
+        };
+        let bytes = file.bytes();
+        let limit = record.text_end.unwrap_or_else(|| bytes.size());
+        let spot = Search {
+            bytes: &*bytes,
+            limit,
+            registry: Some(&self.registry),
+            cancel,
+        }
+        .follow(record.text_start, steps)?
+        .ok_or(Error::ContainerGone)?;
+        let shape = match spot.kind {
+            ValueKind::Array => Shape::Array,
+            ValueKind::Object => Shape::Object,
+            _ => return Err(Error::ContainerGone),
+        };
+        Ok(Registry::open(
+            &self.registry,
+            bytes,
+            shape,
+            spot.start,
+            limit,
+        ))
     }
 }
 

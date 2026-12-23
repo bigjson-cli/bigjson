@@ -1,7 +1,7 @@
 //! The container for a JSON value inside a file.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use crate::cancel::Cancel;
@@ -36,11 +36,58 @@ pub(super) struct Registry {
     /// The indexes of large containers that a pass found on its way, by the
     /// offset of the opening bracket. They stay as long as the file is open.
     kept: Mutex<HashMap<u64, Arc<Finished>>>,
+    /// The containers that somebody holds, by the same offset.
+    open: Mutex<HashMap<u64, Weak<List>>>,
 }
 
 impl Registry {
     pub(super) fn keep(&self, index: Finished) {
         lock(&self.kept).insert(index.span.start, Arc::new(index));
+    }
+
+    /// The container that starts at `start`: the open one, or a new one.
+    /// `limit` is the end of the text that it lies in.
+    pub(super) fn open(
+        this: &Arc<Self>,
+        bytes: Arc<dyn ReadAt>,
+        shape: Shape,
+        start: u64,
+        limit: u64,
+    ) -> Arc<List> {
+        let kept = lock(&this.kept).get(&start).cloned();
+        let mut open = lock(&this.open);
+        // When a line of a file goes on after the file has grown, a container
+        // that ended with the old line does not know the rest.
+        if let Some(list) = open.get(&start).and_then(Weak::upgrade)
+            && (limit <= list.limit || list.is_closed())
+        {
+            return list;
+        }
+        let list = List::new(Arc::clone(this), bytes, shape, false, start, limit);
+        if let Some(kept) = kept {
+            list.take_over(&kept);
+        }
+        let list = Arc::new(list);
+        open.retain(|_, list| list.strong_count() > 0);
+        open.insert(start, Arc::downgrade(&list));
+        list
+    }
+
+    /// The kind of the container that starts at `start`, if it is known.
+    pub(super) fn kind_at(&self, start: u64) -> Option<ContainerKind> {
+        lock(&self.kept).get(&start).map(|index| index.kind)
+    }
+
+    /// Asks the marks of the container that starts at `start`, if there are
+    /// any.
+    pub(super) fn ask<T>(&self, start: u64, question: impl Fn(&Marks) -> Option<T>) -> Option<T> {
+        let kept = lock(&self.kept).get(&start).cloned();
+        if let Some(index) = kept {
+            return question(&index.marks);
+        }
+        let list = lock(&self.open).get(&start).and_then(Weak::upgrade)?;
+        let known = lock(&list.known);
+        question(&known.marks)
     }
 }
 
@@ -159,6 +206,26 @@ impl List {
         let pass = Box::new(Pass::new(start, list.kind()));
         list.turn = Mutex::new(Turn::Free(pass));
         list
+    }
+
+    /// Takes over an index that is complete.
+    fn take_over(&self, index: &Finished) {
+        *lock(&self.known) = Known {
+            marks: Arc::clone(&index.marks),
+            complete: index.count,
+            current: None,
+            reach: self.limit,
+            end: Some(index.span.end),
+            error: None,
+            done: true,
+        };
+        *lock(&self.turn) = Turn::Done;
+    }
+
+    /// Whether the closing bracket was read.
+    fn is_closed(&self) -> bool {
+        let known = lock(&self.known);
+        known.end.is_some() && known.error.is_none()
     }
 
     /// Takes over what the pass has found. `root` keeps no marks.

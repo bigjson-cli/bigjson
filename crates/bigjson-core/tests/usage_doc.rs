@@ -58,7 +58,6 @@ fn decide_the_kind_of_a_file() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn open_a_document_and_zoom() {
     let containers = Containers::new();
     let bytes = Arc::new(DOCUMENT.as_bytes().to_vec());

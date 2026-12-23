@@ -4,7 +4,7 @@ use crate::cancel::Cancel;
 use crate::error::Error;
 use crate::limits::{KIB, KIND_PROBE_BYTES, MIB};
 use crate::scan::machine::{Machine, PIECE_MIN_BYTES, Step};
-use crate::scan::text::is_space;
+use crate::scan::text::{is_name, is_space};
 use crate::source::ReadAt;
 use crate::span::Span;
 
@@ -125,6 +125,26 @@ impl<'a> Stream<'a> {
             self.buffer.clear();
             self.base = end;
         }
+    }
+
+    /// Lets the parser go on to the end of the text, which is at `limit`.
+    pub(super) fn go_on_to(&mut self, limit: u64) {
+        self.limit = limit;
+        self.ends = true;
+    }
+
+    /// Whether the string at `literal`, which was just read, is `name`.
+    pub(super) fn is_name(&self, literal: Span, name: &str) -> Result<bool, Error> {
+        if literal.start >= self.base && literal.end <= self.end() {
+            let text =
+                &self.buffer[Span::new(literal.start - self.base, literal.end - self.base).range()];
+            return Ok(is_name(text, name));
+        }
+        // No name is written with more than 6 bytes for one of its own.
+        if literal.len() > 6 * name.len() as u64 + 2 {
+            return Ok(false);
+        }
+        Ok(is_name(&read(self.bytes, literal)?, name))
     }
 
     fn end(&self) -> u64 {

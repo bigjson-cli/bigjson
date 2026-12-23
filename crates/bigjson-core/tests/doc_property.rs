@@ -3,19 +3,23 @@
 mod generated;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Direction, End, Found, Place, Query, Record};
+use bigjson_core::container::{
+    Container, Direction, End, Extent, Found, Place, Progress, Query, Record, SyntaxError,
+};
 use bigjson_core::doc::Containers;
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::kind::ContainerKind;
-use bigjson_core::limits::CHUNK_BYTES;
+use bigjson_core::limits::{CHUNK_BYTES, NESTED_INDEX_ABOVE_BYTES};
+use bigjson_core::path::{ContainerPath, PathStep};
 use bigjson_core::record::RecordNumber;
 use bigjson_core::scan::{JsonFault, children, decode_string, validate};
 use bigjson_core::source::ReadAt;
-use generated::{Json, container, json, spaces, without_repeated_names};
+use bigjson_core::span::Span;
+use generated::{Json, container, decoded, json, spaces, without_repeated_names};
 use proptest::prelude::*;
 
 /// Gives at most 7 bytes for each read.
@@ -560,4 +564,407 @@ fn a_document_of_brackets_is_indexed() {
     let root = indexed(text);
     assert_eq!(root.progress().records, 1);
     assert_eq!(root.syntax_error(), None);
+}
+
+fn key(name: &str) -> PathStep {
+    PathStep::Key(name.to_owned())
+}
+
+fn inside(record: u64, steps: Vec<PathStep>) -> ContainerPath {
+    ContainerPath::Inside { record, steps }
+}
+
+/// The values one step inside a value, with their steps.
+fn inner(value: &Json) -> Vec<(PathStep, &Json)> {
+    match value {
+        Json::Scalar(_) => Vec::new(),
+        Json::List(items) => (0..).map(PathStep::Position).zip(items).collect(),
+        Json::Object(members) => members
+            .iter()
+            .map(|(name, value)| (key(&decoded(name)), value))
+            .collect(),
+    }
+}
+
+/// Every array and object inside a value, itself included, with its path.
+fn containers_in<'a>(
+    value: &'a Json,
+    path: &mut Vec<PathStep>,
+    found: &mut Vec<(Vec<PathStep>, &'a Json)>,
+) {
+    if !matches!(value, Json::Scalar(_)) {
+        found.push((path.clone(), value));
+    }
+    for (step, value) in inner(value) {
+        path.push(step);
+        containers_in(value, path, found);
+        path.pop();
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn every_path_leads_to_its_value(
+        value in container().prop_map(without_repeated_names),
+        spaces in spaces(),
+    ) {
+        let text = value.spaced(&spaces);
+        let containers = Containers::new();
+        let root = containers
+            .document(Arc::new(Trickle(text.clone().into_bytes())), 0)
+            .expect("it opens");
+        root.index(&Cancel::new()).expect("it reads");
+        for (record, (_, value)) in all(&*root).iter().zip(inner(&value)) {
+            let mut found = Vec::new();
+            containers_in(value, &mut Vec::new(), &mut found);
+            for (steps, value) in found {
+                let path = inside(record.start, steps);
+                let opened = containers.open(&*root, &path, &Cancel::new()).expect("it opens");
+                opened.index(&Cancel::new()).expect("it reads");
+                prop_assert_eq!(opened.syntax_error(), None);
+                let read = |span: Span| {
+                    serde_json::from_str::<serde_json::Value>(&text[span.range()])
+                        .expect("it is valid")
+                };
+                prop_assert_eq!(read(opened.extent().span), value.parsed());
+                let records = all(&*opened);
+                let inner = inner(value);
+                prop_assert_eq!(records.len(), inner.len());
+                for (record, (step, value)) in records.iter().zip(inner) {
+                    prop_assert_eq!(read(record.text().expect("the end is known")), value.parsed());
+                    if let PathStep::Key(name) = step {
+                        let key = record.key.expect("a member has a key");
+                        prop_assert_eq!(decoded(&text[key.range()]), name);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn error_of(containers: &Containers, file: &dyn Container, path: &ContainerPath) -> ErrorCode {
+    let opened = containers.open(file, path, &Cancel::new());
+    opened.err().expect("it does not open").code()
+}
+
+#[test]
+fn a_path_to_nothing_is_gone() {
+    let containers = Containers::new();
+    let text = br#"[{"a": 1, "b": [2]}, 5]"#.to_vec();
+    let root = containers.document(Arc::new(text), 0).expect("it opens");
+    root.index(&Cancel::new()).expect("it reads");
+    for path in [
+        inside(1, vec![key("no")]),
+        inside(1, vec![key("a")]),
+        inside(1, vec![PathStep::Position(0)]),
+        inside(1, vec![key("b"), PathStep::Position(1)]),
+        inside(1, vec![key("b"), key("b")]),
+        inside(21, vec![]),
+        ContainerPath::File,
+    ] {
+        assert_eq!(
+            error_of(&containers, &*root, &path),
+            ErrorCode::ContainerGone,
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_record_is_a_bad_id() {
+    let containers = Containers::new();
+    let root = containers
+        .document(Arc::new(b"[[1], [2]]".to_vec()), 0)
+        .expect("it opens");
+    // Nothing is indexed: no record is known.
+    assert_eq!(
+        error_of(&containers, &*root, &inside(1, vec![])),
+        ErrorCode::BadId
+    );
+    root.index(&Cancel::new()).expect("it reads");
+    assert!(
+        containers
+            .open(&*root, &inside(1, vec![]), &Cancel::new())
+            .is_ok()
+    );
+    for record in [0, 2, 5, 9, 10, 99] {
+        let path = inside(record, vec![]);
+        assert_eq!(
+            error_of(&containers, &*root, &path),
+            ErrorCode::BadId,
+            "{record}"
+        );
+    }
+}
+
+#[test]
+fn the_same_container_is_shared() {
+    let containers = Containers::new();
+    let root = containers
+        .document(Arc::new(br#"[{"a": [1, 2]}]"#.to_vec()), 0)
+        .expect("it opens");
+    root.index(&Cancel::new()).expect("it reads");
+    let path = inside(1, vec![key("a")]);
+    let open = || {
+        containers
+            .open(&*root, &path, &Cancel::new())
+            .expect("it opens")
+    };
+    let (first, second) = (open(), open());
+    assert!(Arc::ptr_eq(&first, &second));
+    first.index(&Cancel::new()).expect("it reads");
+    assert!(second.progress().done);
+    let weak = Arc::downgrade(&first);
+    drop((first, second));
+    assert!(weak.upgrade().is_none());
+    let third = open();
+    assert!(!Weak::ptr_eq(&weak, &Arc::downgrade(&third)));
+    assert!(!third.progress().done);
+}
+
+/// `before`, then one item over and over again, then `after`. Its bytes are
+/// made when they are read.
+struct Repeated {
+    before: Vec<u8>,
+    item: Vec<u8>,
+    count: u64,
+    after: Vec<u8>,
+}
+
+impl ReadAt for Repeated {
+    fn size(&self) -> u64 {
+        self.before.size() + self.item.size() * self.count + self.after.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let items = self.before.size();
+        let after = items + self.item.size() * self.count;
+        let mut filled = 0;
+        while filled < buffer.len() {
+            let at = offset + filled as u64;
+            let rest = &mut buffer[filled..];
+            let read = if at < items {
+                self.before.read_at(at, rest)?
+            } else if at < after {
+                let count = rest
+                    .len()
+                    .min(usize::try_from(after - at).unwrap_or(usize::MAX));
+                self.item
+                    .read_at((at - items) % self.item.size(), &mut rest[..count])?
+            } else {
+                self.after.read_at(at - after, rest)?
+            };
+            if read == 0 {
+                break;
+            }
+            filled += read;
+        }
+        Ok(filled)
+    }
+}
+
+/// `{"v":1,"list":[ … ],"last":[7]}` with a list of lists that is above
+/// [`NESTED_INDEX_ABOVE_BYTES`].
+fn large_inner_list() -> Repeated {
+    let item = format!("[\"{}\"],", "x".repeat(4_091)).into_bytes();
+    Repeated {
+        count: NESTED_INDEX_ABOVE_BYTES / item.size() + 100,
+        before: br#"{"v":1,"list":["#.to_vec(),
+        item,
+        after: br#"[]],"last":[7]}"#.to_vec(),
+    }
+}
+
+#[test]
+fn a_large_inner_list_is_indexed_on_the_way() {
+    let bytes = Counter::new(large_inner_list());
+    let count = bytes.bytes.count + 1;
+    let containers = Containers::new();
+    let root = containers
+        .document(Arc::clone(&bytes) as Arc<dyn ReadAt>, 0)
+        .expect("it opens");
+    root.index(&Cancel::new()).expect("it reads");
+
+    let before = bytes.read();
+    let list = containers
+        .open(&*root, &inside(7, vec![]), &Cancel::new())
+        .expect("it opens");
+    let progress = list.progress();
+    assert!(progress.done);
+    assert_eq!(progress.records, count);
+    list.index(&Cancel::new()).expect("there is nothing to do");
+    assert_eq!(bytes.read(), before);
+
+    // A record of it, and a list inside it, are found without reading it all.
+    let far = count - 10;
+    let record = ask(&*list, Place::Number(far), Direction::Forward, 1).records[0];
+    let steps = vec![PathStep::Position(far - 1)];
+    let item = containers
+        .open(&*root, &inside(7, steps), &Cancel::new())
+        .expect("it opens");
+    assert_eq!(item.extent().span.start, record.start);
+    assert!(bytes.read() - before < 4 * CHUNK_BYTES);
+}
+
+#[test]
+fn a_member_behind_a_large_one_is_found_without_reading_it() {
+    let mut bytes = large_inner_list();
+    bytes.before.splice(0..0, *b"[");
+    bytes.after.push(b']');
+    let bytes = Counter::new(bytes);
+    let containers = Containers::new();
+    let root = containers
+        .document(Arc::clone(&bytes) as Arc<dyn ReadAt>, 0)
+        .expect("it opens");
+    root.index(&Cancel::new()).expect("it reads");
+    let before = bytes.read();
+    let last = containers
+        .open(&*root, &inside(1, vec![key("last")]), &Cancel::new())
+        .expect("it opens");
+    last.index(&Cancel::new()).expect("it reads");
+    assert_eq!(last.progress().records, 1);
+    assert!(bytes.read() - before < CHUNK_BYTES);
+}
+
+#[test]
+fn a_member_that_is_being_read_can_be_opened() {
+    let text = format!(
+        "{{\"v\": 2, \"orders\": [{}7]}}",
+        "{\"id\": 1}, ".repeat(100_000)
+    );
+    let gate = Gate::new(text.into_bytes(), 100 * 1024);
+    while_reading(&gate, 2, |containers, root| {
+        let orders = containers
+            .open(root, &inside(9, vec![]), &Cancel::new())
+            .expect("it opens");
+        assert_eq!(orders.extent().span.start, 19);
+        assert!(!orders.extent().end_known);
+        let item = containers
+            .open(
+                root,
+                &inside(9, vec![PathStep::Position(3)]),
+                &Cancel::new(),
+            )
+            .expect("it opens");
+        assert_eq!(item.kind(), ContainerKind::Object);
+    });
+}
+
+/// The lines of a text, for a file of the kind that package 1a reads.
+struct TestLines {
+    bytes: Arc<Vec<u8>>,
+}
+
+impl Container for TestLines {
+    fn kind(&self) -> ContainerKind {
+        ContainerKind::List
+    }
+
+    fn bytes(&self) -> Arc<dyn ReadAt> {
+        Arc::clone(&self.bytes) as Arc<dyn ReadAt>
+    }
+
+    fn extent(&self) -> Extent {
+        Extent {
+            span: Span::new(0, self.bytes.size()),
+            end_known: true,
+        }
+    }
+
+    fn progress(&self) -> Progress {
+        unimplemented!("nothing here asks for it")
+    }
+
+    fn syntax_error(&self) -> Option<SyntaxError> {
+        None
+    }
+
+    fn focus(&self, _offset: u64) {}
+
+    fn index(&self, _cancel: &Cancel) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Answers every question with the line at the offset.
+    fn records(&self, query: &Query, _cancel: &Cancel) -> Result<Found, Error> {
+        let Place::Record(start) = query.from else {
+            unimplemented!("only records are asked for")
+        };
+        let rest = &self.bytes[usize::try_from(start).expect("it is in memory")..];
+        let length = rest
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .unwrap_or(rest.len());
+        Ok(Found {
+            records: vec![Record {
+                start,
+                number: RecordNumber::Unknown,
+                key: None,
+                text_start: start,
+                text_end: Some(start + length as u64),
+            }],
+            end: End::More,
+        })
+    }
+}
+
+fn lines(text: &str) -> TestLines {
+    TestLines {
+        bytes: Arc::new(text.as_bytes().to_vec()),
+    }
+}
+
+#[test]
+fn a_container_in_a_line_ends_with_the_line() {
+    // The line ends inside the list. The next line would go on with it.
+    let file = lines("  {\"a\": [1, 2\n, 3]}\n");
+    let containers = Containers::new();
+    let list = containers
+        .open(&file, &inside(0, vec![key("a")]), &Cancel::new())
+        .expect("it opens");
+    list.index(&Cancel::new()).expect("it reads");
+    assert_eq!(all(&*list).len(), 2);
+    let error = list.syntax_error().expect("the line is broken").error;
+    assert_eq!((error.fault, error.offset), (JsonFault::Incomplete, 13));
+
+    // Text behind the value of the line is no error of the container.
+    let file = lines("[[1], [2]] x");
+    let list = Containers::new()
+        .open(&file, &inside(0, vec![]), &Cancel::new())
+        .expect("it opens");
+    list.index(&Cancel::new()).expect("it reads");
+    assert_eq!((list.progress().records, list.syntax_error()), (2, None));
+}
+
+#[test]
+fn a_line_that_grew_is_opened_again() {
+    let containers = Containers::new();
+    let path = inside(0, vec![]);
+    let open = |text: &str| {
+        let list = containers
+            .open(&lines(text), &path, &Cancel::new())
+            .expect("it opens");
+        list.index(&Cancel::new()).expect("it reads");
+        list
+    };
+    let before = open("[1, 2");
+    assert!(before.syntax_error().is_some());
+    let after = open("[1, 2, 3]");
+    assert_eq!((after.progress().records, after.syntax_error()), (3, None));
+}
+
+#[test]
+fn a_name_in_a_broken_object_leads_to_the_last_one_before_the_fault() {
+    let file = lines(r#"{"a": [1], "a": [2, 3], x, "a": [4]}"#);
+    let list = Containers::new()
+        .open(&file, &inside(0, vec![key("a")]), &Cancel::new())
+        .expect("it opens");
+    assert_eq!(list.extent().span.start, 16);
+    let path = inside(0, vec![key("b")]);
+    assert_eq!(
+        error_of(&Containers::new(), &file, &path),
+        ErrorCode::ContainerGone
+    );
 }

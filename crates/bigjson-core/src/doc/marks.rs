@@ -153,7 +153,6 @@ impl Growing {
 }
 
 /// The complete index of a container without a syntax error.
-#[allow(dead_code)] // TEMP
 pub(super) struct Finished {
     pub(super) span: Span,
     pub(super) kind: ContainerKind,
