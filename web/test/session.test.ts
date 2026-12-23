@@ -294,6 +294,24 @@ describe('a reload keeps the fraction', () => {
   });
 });
 
+it('a view that is opened too late is closed again', async () => {
+  const { session, backend } = await start({ samples: [events, orders] });
+  backend.sent.length = 0;
+  backend.reply = ({ op }) => {
+    if (op === 'view.open') return 'hold';
+    return op === 'file.reload' ? { file: session.files[1]?.info } : undefined;
+  };
+  session.activate(session.files[1] as never);
+  await session.reload(session.files[1] as never);
+  expect(backend.count('view.open')).toBe(2);
+  backend.release();
+  await isOpen(session);
+  await settle();
+  // The first file has view 1. Of the two new ones, only the later is used.
+  expect(backend.requests('view.close').map(({ view }) => view)).toEqual([2]);
+  expect(session.place?.windows?.view.id).toBe(3);
+});
+
 it('an error event becomes a notice', async () => {
   const { backend, notices } = await start();
   backend.push(failure('internal', 'The settings cannot be read.'));

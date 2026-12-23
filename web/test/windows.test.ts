@@ -25,11 +25,20 @@ interface Opened {
   cached(id: RecordId): ViewRecord[];
 }
 
-/** File 1 is `events-2026-12.jsonl`, file 2 `orders.json`. */
-async function open(options: DemoOptions = {}, file = 1, container: ContainerPath = []): Promise<Opened> {
+/**
+ * File 1 is `events-2026-12.jsonl`, file 2 `orders.json`.
+ * @param change  gives the cache another client than the real one
+ */
+async function open(
+  options: DemoOptions = {},
+  file = 1,
+  container: ContainerPath = [],
+  change: (client: Client) => Client = (client) => client,
+): Promise<Opened> {
   const backend = new TestBackend(new DemoServer(options));
-  const client = testClient(backend);
-  clients.push(client);
+  const real = testClient(backend);
+  clients.push(real);
+  const client = change(real);
   const { view } = await client.request('view.open', { file, container, spec: null });
   const limits = client.hello?.limits;
   const size = client.hello?.files.find(({ id }) => id === file)?.size ?? 0;
@@ -123,6 +132,51 @@ it('it fetches ahead', async () => {
   expect(backend.count('view.window')).toBe(1);
   windows.look(id(10), id(29), -1);
   expect(backend.requests('view.window')[1]).toMatchObject({ from: { id: id(0) }, dir: -1 });
+});
+
+it('a jump leaves the ends behind', async () => {
+  const { find, next, cached } = await open();
+  const first = await find({ fraction: 0 });
+  expect(await next(first.id, -1)).toBe('end');
+  const middle = await find({ fraction: 0.5 });
+  expect(await next(middle.id, -1)).toMatchObject({ number: (middle.number ?? 0) - 1 });
+  const last = await find({ fraction: 1 });
+  expect(await next(last.id, 1)).toBe('end');
+  const bottom = cached((await find({ fraction: 0.2 })).id).at(-1) as ViewRecord;
+  expect(await next(bottom.id, 1)).toMatchObject({ number: (bottom.number ?? 0) + 1 });
+});
+
+it('records of a fetch that was replaced are dropped', async () => {
+  // The real client is silent after a stop. The cache must not rely on that alone:
+  // records from elsewhere would stand in the middle of the file.
+  const deaf = (client: Client): Client => ({
+    get state() {
+      return client.state;
+    },
+    get hello() {
+      return client.hello;
+    },
+    request: (op, fields, signal) => client.request(op, fields, signal),
+    window: (fields, on) => {
+      client.window(fields, on);
+      return nothing;
+    },
+    upload: (file, signal) => client.upload(file, signal),
+    on: (ev, listener) => client.on(ev, listener),
+    onState: (listener) => client.onState(listener),
+    close: () => client.close(),
+  });
+  const { backend, windows, find, next, cached } = await open({}, 1, [], deaf);
+  const old = cached((await find({ fraction: 0.5 })).id).at(-1) as ViewRecord;
+  const { root } = backend.server.file(1);
+  const late = root.record(old.number ?? 0).id; // the one after it
+  backend.reply = (message) => (message.op === 'view.window' && 'id' in message.from ? 'hold' : undefined);
+  expect(windows.next(old.id, 1)).toBe('pending');
+  const here = cached((await find({ fraction: 0.1 })).id).at(-1) as ViewRecord;
+  backend.release();
+  await settle();
+  expect(windows.record(late)).toBeNull();
+  expect(await next(here.id, 1)).toMatchObject({ number: (here.number ?? 0) + 1 });
 });
 
 it('it forgets far records', async () => {
@@ -250,6 +304,60 @@ it('a file that grew while it was indexed goes on', async () => {
   expect(await next(added.id, 1)).toBe('end');
 });
 
+describe('an estimate that comes after the index is asked for again', () => {
+  /** The real records, as the server sent them before it was done. */
+  const early = ({ root }: ReturnType<DemoServer['file']>, from: number): ViewRecord[] =>
+    [0, 1, 2].map((step) => {
+      const { id, at, bytes, valid, text } = root.record(from + step);
+      return { id, at, bytes, valid, text, number: null, estimate: 7 };
+    });
+
+  it.each(['a search', 'a fetch'])('of %s', async (kind) => {
+    const { backend, windows, find } = await open();
+    const start = kind === 'a search' ? null : await find({ number: 1_000 });
+    const from = start ? 1_199 : 1_000; // `find` has loaded 200 records
+    const records = early(backend.server.file(1), from);
+    let isFirst = true;
+    backend.reply = ({ op }) => {
+      if (op !== 'view.window' || !isFirst) return undefined;
+      isFirst = false;
+      return { records, end: null, checked: 0, rev: 0 };
+    };
+    if (start) windows.next(backend.server.file(1).root.record(from - 1).id, 1);
+    else windows.seek({ fraction: 0.001 }, 1, nothing);
+    await until(() => windows.record(records[2]?.id ?? '')?.number != null, 'the numbers');
+    expect(records.map(({ id }) => windows.record(id)?.number)).toEqual([1, 2, 3].map((n) => from + n));
+  });
+});
+
+describe('a search that finds nothing looks the other way', () => {
+  const NONE = { records: [], end: 'end', checked: 0, rev: 0 };
+
+  it('and finds the record there', async () => {
+    const { backend, windows, failed } = await open();
+    backend.sent.length = 0;
+    backend.reply = (message) => (message.op === 'view.window' && message.dir === 1 ? NONE : undefined);
+    const found = vi.fn();
+    windows.seek({ number: 500 }, 1, found);
+    await until(() => found.mock.calls.length > 0);
+    expect(found.mock.calls).toEqual([[expect.objectContaining({ number: 500 })]]);
+    expect(backend.requests('view.window').map(({ dir }) => dir)).toEqual([1, -1]);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('but only once', async () => {
+    const { backend, windows } = await open();
+    backend.sent.length = 0;
+    backend.reply = ({ op }) => (op === 'view.window' ? NONE : undefined);
+    const found = vi.fn();
+    windows.seek({ number: 500 }, 1, found);
+    await until(() => found.mock.calls.length > 0);
+    await settle();
+    expect(found.mock.calls).toEqual([[null]]);
+    expect([windows.seeking, backend.count('view.window')]).toEqual([false, 2]);
+  });
+});
+
 it('more records after the file grew', async () => {
   const { backend, windows, find, next } = await open();
   const last = await find({ fraction: 1 });
@@ -366,6 +474,23 @@ describe('opened records', () => {
   });
 });
 
+it('the texts of forgotten records are freed', async () => {
+  const { backend, windows, find } = await open();
+  const { id } = await find({ fraction: 0.5 });
+  windows.opened(id, ['level']);
+  await until(() => windows.opened(id, ['level']).state === 'text');
+  backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+  windows.opened(id, ['service']);
+  expect([backend.count('record.get'), backend.count('cancel')]).toEqual([2, 0]);
+  await find({ fraction: 0.1 });
+  expect(windows.record(id)).toBeNull();
+  expect(backend.count('cancel')).toBe(1); // of the one that was still being read
+  await find({ fraction: 0.5 });
+  expect(windows.record(id)).not.toBeNull();
+  expect(windows.opened(id, ['level'])).toEqual({ state: 'pending' });
+  expect(backend.count('record.get')).toBe(3);
+});
+
 it('an error row at the end', async () => {
   const { find, cached } = await open({}, 2);
   const syntaxError = { offset: 10, reason: 'unexpected character', context: '}' };
@@ -469,6 +594,26 @@ it('the server learns what is on screen', async () => {
   await until(() => backend.count('view.hint') > 0);
   await settle();
   expect(backend.requests('view.hint')).toMatchObject([{ anchor: all[3]?.id }]);
+});
+
+it('a lost connection ends the view', async () => {
+  const { backend, windows, failed, find, cached } = await open();
+  const all = cached((await find({ fraction: 0.5 })).id);
+  await settle();
+  const count = backend.count('hello');
+  backend.lose();
+  await until(() => backend.count('hello') > count);
+  await settle(); // connected again: a request would reach the server, with a view it does not know
+  backend.sent.length = 0;
+  expect(windows.next(all.at(-1)?.id ?? '', 1)).toBe('pending');
+  windows.look(all.at(-20)?.id ?? '', all.at(-1)?.id ?? '', 1);
+  windows.seek({ fraction: 0.1 }, 1, nothing);
+  windows.opened(all[0]?.id ?? '', ['level']);
+  await new Promise((resolve) => setTimeout(resolve, 250)); // longer than the pause before a hint
+  windows.close();
+  expect(backend.sent).toEqual([]);
+  expect(failed).not.toHaveBeenCalled();
+  expect(windows.record(all[0]?.id ?? '')).not.toBeNull(); // the rows stay
 });
 
 it('a closed view asks for nothing more', async () => {

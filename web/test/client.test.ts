@@ -272,6 +272,19 @@ describe('a lost connection', () => {
     expect(client.state).toBe('open');
   });
 
+  it('an old connection is not read any more', () => {
+    const { client, connection } = opened();
+    vi.advanceTimersByTime(60_000);
+    connection.close();
+    newest().welcome();
+    const updated = vi.fn();
+    client.on('files.updated', updated);
+    connection.receive({ ev: 'files.updated', files: [] });
+    expect(updated).not.toHaveBeenCalled();
+    newest().receive({ ev: 'files.updated', files: [] });
+    expect(updated).toHaveBeenCalledOnce();
+  });
+
   it('a request without a connection is refused', async () => {
     const { client, connection } = opened();
     vi.advanceTimersByTime(60_000);
