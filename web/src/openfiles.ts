@@ -36,7 +36,10 @@ export function parentOf(path: string): string {
 function stepsTo(folder: string): [string, string][] {
   const separator = separatorOf(folder);
   const parts = folder.split(separator).filter(Boolean);
-  const root = separator === '/' ? '/' : `${parts.shift() ?? ''}\\`;
+  let root = '/';
+  // A network folder of Windows starts with `\\server\share`, which is one step.
+  if (folder.startsWith('\\\\')) root = `\\\\${parts.splice(0, 2).join('\\')}`;
+  else if (separator === '\\') root = `${parts.shift() ?? ''}\\`;
   const steps: [string, string][] = [[root, root]];
   for (const part of parts) steps.push([part, join(steps.at(-1)?.[1] ?? root, part)]);
   return steps;
@@ -186,9 +189,14 @@ function showBrowser(session: Session, closed: () => void): void {
 
   function render(cut: boolean): void {
     crumbs.replaceChildren(
-      ...stepsTo(folder).flatMap(([label, path], index) => {
+      ...stepsTo(folder).flatMap(([label, path], index, steps) => {
         const button = h('button', { type: 'button', onclick: () => show(path) }, label);
-        return index > 1 ? [h('span', {}, separatorOf(folder)), button] : [button];
+        const separator = separatorOf(folder);
+        // A root such as `/` or `C:\` ends with the separator already.
+        const before = steps[index - 1]?.[0];
+        return before === undefined || before.endsWith(separator)
+          ? [button]
+          : [h('span', {}, separator), button];
       }),
     );
     list.replaceChildren(...entries.map(rowOf));

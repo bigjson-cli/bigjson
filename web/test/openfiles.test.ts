@@ -229,3 +229,37 @@ it('a full path selects such a file in another folder too', async () => {
   await until(() => selected().join() === 'export.log', 'the file');
   expect(names()).toContain('users.jsonl');
 });
+
+/** The dialog on a listed folder, with every path that was asked for. */
+async function browseAt(folder: string) {
+  const listed: string[] = [];
+  await openPage({ samples: [events] }, (backend) => {
+    backend.reply = (message) => {
+      if (message.op !== 'fs.list') return undefined;
+      listed.push(message.path);
+      return { path: message.path === '' ? folder : message.path, parent: null, entries: [], cut: false };
+    };
+  });
+  $('open-files').click();
+  const crumbs = () => dialog()?.querySelector('.crumbs') as HTMLElement;
+  await until(() => (dialog()?.querySelector('.crumbs')?.childElementCount ?? 0) > 0, 'the breadcrumb');
+  const steps = () => [...crumbs().querySelectorAll('button')].map((b) => b.textContent);
+  return { listed, crumbs, steps };
+}
+
+it('the breadcrumb of a Windows network folder starts at its share', async () => {
+  const { listed, crumbs, steps } = await browseAt('\\\\server\\share\\a\\b');
+  expect(crumbs().textContent).toBe('\\\\server\\share\\a\\b');
+  expect(steps()).toEqual(['\\\\server\\share', 'a', 'b']);
+  button('a', crumbs()).click();
+  await until(() => steps().length === 2, 'the folder a');
+  button('\\\\server\\share', crumbs()).click();
+  await until(() => steps().length === 1, 'the share');
+  expect(listed).toEqual(['', '\\\\server\\share\\a', '\\\\server\\share']);
+});
+
+it('the breadcrumb of a Windows drive', async () => {
+  const { crumbs, steps } = await browseAt('C:\\a\\b');
+  expect(crumbs().textContent).toBe('C:\\a\\b');
+  expect(steps()).toEqual(['C:\\', 'a', 'b']);
+});
