@@ -1,0 +1,76 @@
+//! Paths as the user sees them, and the messages about them.
+
+use std::io;
+use std::path::Path;
+
+use bigjson_core::error::Error;
+
+use crate::failure::Failure;
+use crate::protocol::ErrorCode;
+
+/// A path as text for the user. On Windows a canonical path starts with `\\?\`,
+/// which users do not know: it is left out. [`Access::resolve`] accepts the
+/// result.
+///
+/// [`Access::resolve`]: super::Access::resolve
+pub(crate) fn shown_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        without_prefix(&text)
+    } else {
+        text.into_owned()
+    }
+}
+
+fn without_prefix(text: &str) -> String {
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            // Only a drive has a short form. Others, such as `Volume{…}`, need
+            // the prefix.
+            None if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+            None => text.to_owned(),
+        },
+        None => text.to_owned(),
+    }
+}
+
+/// What the system said about a path, in the words of the core.
+pub(super) fn path_failure(path: &Path, error: io::Error) -> Failure {
+    let shown = || shown_path(path).into();
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => Error::NoPermission { path: shown() },
+        io::ErrorKind::NotFound
+        | io::ErrorKind::NotADirectory
+        // A name that no file can have, such as one with a zero byte.
+        | io::ErrorKind::InvalidInput
+        | io::ErrorKind::InvalidFilename => Error::NotFound { path: shown() },
+        _ => Error::Read(error),
+    }
+    .into()
+}
+
+pub(super) fn not_a_folder(path: &Path) -> Failure {
+    Failure::new(
+        ErrorCode::NotFound,
+        format!("{} is not a folder", shown_path(path)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prefix_of_windows_is_not_shown() {
+        for (path, shown) in [
+            (r"\\?\C:\data\a.json", r"C:\data\a.json"),
+            (r"\\?\UNC\server\share\a.json", r"\\server\share\a.json"),
+            (r"\\?\Volume{1}\a.json", r"\\?\Volume{1}\a.json"),
+            (r"C:\data", r"C:\data"),
+            ("/data/ä.json", "/data/ä.json"),
+        ] {
+            assert_eq!(without_prefix(path), shown);
+        }
+    }
+}
