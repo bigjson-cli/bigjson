@@ -1,0 +1,71 @@
+# Package 1f-2: The data view — Task List
+
+Part of [phase 1](2026-12-23-bigjson-phase-1-viewer.md), section "Package 1f-2". That section and "Seams" are binding; this list only orders the work. "Plan" below means that document. Every test named in the plan exists under exactly that name; tests marked **+** are added by this package.
+
+All paths are below `web/`. Every task ends with `npm run check`, `npm run typecheck`, `npm test`, `npm run build` and a commit.
+
+## Decisions left to the package
+
+- **Row elements kept for reuse:** at most 400, as in the preview. When there are more, all that are not on screen are dropped. An element belongs to one line object: when the lines of a record are built again, its rows are drawn again.
+- **Measured heights:** only with Wrap; without it every line is 22 px. A height is kept with its line object, not with the element, so it outlives the element. All heights are dropped when the width of the view, the width of the gutter, or Wrap changes; the heights of one record when its lines are built again.
+- **A record that is still being opened:** its first line is already the open bracket, with a `waiting` line `reading…` below. When the text comes, the bracket stays and the members take the place of the waiting line. If rows of the record are above the screen, the first whole line on screen that is not a waiting line keeps its place, so the new lines grow upwards, out of the view.
+
+Further decisions:
+
+- **Tokens carry a linked place, not a path.** A path is built only when somebody asks for it. So 100,000 nested lists cost no more than 100,000 numbers.
+- **Below 500 levels** a list or object is not unfolded but offered for zooming (kind `lazy`). Its lines would be far outside the view, and keys of that length for every line would stop the page.
+- **A stub opens only by hand,** never because of the depth: it is remembered with `showInFull`, and unfolded with `setOpen`.
+- **A large list in an object container** (kind `lazy`) is one whose text was cut and is larger than `openWhole`, or whose end is not known. Its number of items comes from `members` of the profile; until that is there, no number is shown.
+- **The error row** is one more line of the last record. In a container without records it stands alone.
+- **Notes at the edges** (`searching…`, `reading the file…`) appear after 150 ms of waiting, like the dimming, so that an ordinary request does not flash.
+- **While a document is indexed,** a place behind the indexed part leads to the last indexed record, also for `End` and the bottom of the scrollbar. A record number behind it waits, with `session.going`.
+
+## Task 1: tokens
+
+Files: `src/jsontext.ts`; `test/jsontext.test.ts`.
+
+- [ ] `tokens cover the text`, `a text that was cut`, `numbers stay as they are written`, `a name that occurs twice`, `deep nesting`: as in the plan
+- [ ] **+** `text that is not JSON`: stray brackets, quotes, control characters and other blanks give no exception; the tokens, joined, are the text
+
+## Task 2: lines
+
+Files: `src/lines.ts`; `test/lines.test.ts`.
+
+- [ ] `the lines of the preview`, `repeated names have their own keys`, `a large list is lazy`, `an outline shows stubs`, `a stub opens or zooms`, `a text that is too large to show`, `an outline that was cut`, `a text that is on its way`, `a broken record`, `a document that ends with an error`, `long texts`, `the length of a closed record`: as in the plan
+- [ ] **+** `an opened stub shows its members`: the text of the stub stands in place of it, with the paths of the record
+- [ ] **+** `a text that cannot be read`: `Opened` with `failed` gives the record's line and one line with the message
+- [ ] **+** `a line is found again`: the same key, the nearest line around it, the first line
+- [ ] **+** `very deep records open in part`: 100,000 nested lists, all levels open: no exception, a `lazy` line at level 500
+
+## Task 3: rows
+
+Files: `src/render.ts`, `src/styles/data.css`; `test/render.test.ts` (happy-dom).
+
+- [ ] `text stays text`, `no style attribute in the markup`, `every value of a closed record has its path`, `an estimated number has its mark`, `a record without a number`: as in the plan
+- [ ] **+** `each action has its mark`: `data-act` for each kind of line that has one
+
+## Task 4: the scroller
+
+Files: `src/scroller.ts`, `src/dataview.ts` (what the scroller reads: lines, neighbours, places); `test/scroller.test.ts` (happy-dom, the demo server, heights given by the test).
+
+- [ ] The thirteen tests of the plan, from `down and up again` to `a jump is cancelled by the wheel`
+- [ ] **+** `an opened text does not move the rows`: a text that comes late for a record above the screen
+- [ ] **+** `an empty container`, `a view that cannot be opened`: `nothing` is `empty`, `failed`
+- [ ] **+** `a record that is gone`: the cache starts anew by fraction; the view follows
+
+## Task 5: the scrollbar
+
+Files: `src/scrollbar.ts`; `test/scrollbar.test.ts`.
+
+- [ ] The seven tests of the plan, from `the thumb shows the place in bytes` to `the track pages`
+
+## Task 6: keys, pointer, joining
+
+Files: `src/dataview.ts`; `test/scroller.test.ts`. One test of 1f-1, `the page starts on the demo server` in `test/session.test.ts`, checks the stub that this package replaces; it is adapted to rows.
+
+- [ ] The twelve tests of the plan, from `up and down` to `the button of the error row`
+- [ ] **+** `lines and elements find each other`: `lineAt`, `elementOf`
+
+## Task 7: a look at the page
+
+- [ ] `demo.html` in Chromium, with `delay` and `indexing`: `clickstream-2026.jsonl` scrolls, jumps and drags to its end; `orders.json` zooms into `orders` and back; Wrap, Colours, both themes
