@@ -16,10 +16,12 @@ mod orders;
 mod output;
 mod random;
 mod report;
+mod size;
 mod time;
 mod users;
 mod vocabulary;
 
+use output::Limit;
 use report::{Marks, Tally};
 
 /// The data sets of the recipe.
@@ -76,15 +78,29 @@ impl Dataset {
     }
 }
 
+/// How much to write: exactly one of the two.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct Amount {
+    /// The size of the file, such as 500MB or 1GiB (KB, MB, GB: powers of
+    /// 1000; KiB, MiB, GiB: powers of 1024). Whole records are added until the
+    /// file is at least this large, so it can be larger by part of a record.
+    /// 0KB gives no record. For orders, the size counts the whole document
+    #[arg(long, value_parser = size::parse)]
+    size: Option<u64>,
+    /// The number of records
+    #[arg(long, value_name = "N")]
+    records: Option<u64>,
+}
+
 /// Options of `cargo xtask gen`.
 #[derive(clap::Args)]
 pub struct Args {
     /// The data set to write
     #[arg(long, value_enum, default_value_t = Dataset::Events)]
     dataset: Dataset,
-    /// The number of records
-    #[arg(long, value_name = "N")]
-    records: u64,
+    #[command(flatten)]
+    amount: Amount,
     /// Another seed gives other records; 0 gives those of the preview
     #[arg(long, value_name = "N", default_value_t = 0)]
     seed: u64,
@@ -121,7 +137,12 @@ fn write_file(args: &Args, path: &Path) -> io::Result<Tally> {
         }
     }
     let mut out = BufWriter::with_capacity(1 << 20, File::create(path)?);
-    let tally = output::write(args.dataset, args.seed, args.records, &mut out)?;
+    let limit = match args.amount.size {
+        Some(size) => Limit::Size(size),
+        // clap lets exactly one of the two through.
+        None => Limit::Records(args.amount.records.unwrap_or_default()),
+    };
+    let tally = output::write(args.dataset, args.seed, limit, &mut out)?;
     // Dropping the writer would hide an error of the last write.
     out.flush()?;
     Ok(tally)
