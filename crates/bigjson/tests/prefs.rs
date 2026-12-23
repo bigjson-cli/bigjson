@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use bigjson::prefs::Store;
 use bigjson::protocol::{Empty, ErrorCode, HistoryEntry, Prefs, PrefsSet, Theme};
+use bigjson_core::limits::MESSAGE_MAX_BYTES;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -323,6 +324,115 @@ fn a_filter_that_is_too_long_is_not_kept() {
     assert!(history(folder.path(), &store) == [(longest, false)]);
 }
 
+/// A filter of exactly 1 MiB, the longest that is allowed.
+fn long_filter(number: usize) -> String {
+    let mut text = number.to_string();
+    text.push_str(&"x".repeat(1024 * 1024 - text.len()));
+    text
+}
+
+/// The first bytes of each text, with its star: the whole texts are too long
+/// for the message of a failed test.
+fn beginnings(history: &[HistoryEntry]) -> Vec<(&str, bool)> {
+    let beginning = |entry: &HistoryEntry| entry.text.find('x').unwrap_or(entry.text.len());
+    history
+        .iter()
+        .map(|entry| (&entry.text[..beginning(entry)], entry.starred))
+        .collect()
+}
+
+#[test]
+fn a_long_history_fits_into_a_message() {
+    let folder = folder();
+    let store = open(folder.path());
+    for number in 0..40 {
+        use_filter(&store, &long_filter(number));
+    }
+    let prefs = store.prefs();
+    let answer = serde_json::to_string(&prefs).expect("JSON");
+    assert!((answer.len() as u64) < MESSAGE_MAX_BYTES);
+    assert_eq!(
+        beginnings(&prefs.history),
+        [("39", false), ("38", false), ("37", false), ("36", false)]
+    );
+    assert!(open(folder.path()).prefs() == prefs);
+}
+
+#[test]
+fn starred_filters_are_never_dropped_for_room() {
+    let folder = folder();
+    let store = open(folder.path());
+    for number in 0..3 {
+        use_filter(&store, &long_filter(number));
+    }
+    star_filter(&store, &long_filter(0));
+    for number in 3..8 {
+        use_filter(&store, &long_filter(number));
+    }
+    assert_eq!(
+        beginnings(&store.prefs().history),
+        [("7", false), ("6", false), ("5", false), ("0", true)]
+    );
+}
+
+#[test]
+fn a_history_full_of_stars_takes_no_more() {
+    let folder = folder();
+    let store = open(folder.path());
+    for number in 0..4 {
+        use_filter(&store, &long_filter(number));
+        star_filter(&store, &long_filter(number));
+    }
+    let failure = store
+        .set(PrefsSet::HistoryUse("a".to_owned()))
+        .expect_err("there is no room");
+    assert_eq!(failure.code, ErrorCode::Filter);
+    assert_eq!(
+        failure.message,
+        "The filter history is full. Remove a starred filter first."
+    );
+    let before = [("3", true), ("2", true), ("1", true), ("0", true)];
+    assert_eq!(beginnings(&store.prefs().history), before);
+    assert_eq!(beginnings(&open(folder.path()).prefs().history), before);
+
+    // It needs no more room.
+    use_filter(&store, &long_filter(1));
+    assert_eq!(
+        beginnings(&store.prefs().history),
+        [("1", true), ("3", true), ("2", true), ("0", true)]
+    );
+}
+
+#[test]
+fn a_history_above_the_limit_is_cut_at_its_next_change() {
+    let folder = folder();
+    let stored: Vec<_> = (0..6)
+        .map(|number| HistoryEntry {
+            text: long_filter(number),
+            starred: number == 5,
+        })
+        .collect();
+    let content = serde_json::json!({ "history": stored });
+    fs::write(file(folder.path()), content.to_string()).expect("a file");
+    let store = open(folder.path());
+    assert!(store.prefs().history == stored);
+    use_filter(&store, "a");
+    assert_eq!(
+        beginnings(&store.prefs().history),
+        [("a", false), ("0", false), ("1", false), ("5", true)]
+    );
+}
+
+#[test]
+fn an_empty_filter_is_not_kept() {
+    let folder = folder();
+    let store = open(folder.path());
+    use_filter(&store, "");
+    use_filter(&store, " \t\n");
+    assert_eq!(store.prefs().history, []);
+    assert!(!file(folder.path()).exists());
+}
+
 #[test]
 fn two_tabs_do_not_overwrite_each_other() {
     let folder = folder();
@@ -343,6 +453,70 @@ fn a_history_of_the_first_release_stays_readable() {
     assert_eq!(history(folder.path(), &store), listed(&["a", "b*"]));
     use_filter(&store, "c");
     assert_eq!(history(folder.path(), &store), listed(&["c", "a", "b*"]));
+}
+
+/// A store whose writes fail as long as a file is in the place of its folder.
+fn open_blocked(config: &Path) -> Store {
+    fs::write(config, "a file in the way").expect("a file");
+    open(config)
+}
+
+fn use_filter_unstored(store: &Store, text: &str) {
+    let failure = store.set(PrefsSet::HistoryUse(text.to_owned()));
+    assert_eq!(
+        failure.map_err(|failure| failure.code),
+        Err(ErrorCode::Internal)
+    );
+}
+
+#[test]
+fn a_step_that_was_not_stored_does_not_drop_those_of_others() {
+    let folder = folder();
+    let config = folder.path().join("config");
+    let first = open_blocked(&config);
+    use_filter_unstored(&first, "a");
+    fs::remove_file(&config).expect("the file is there");
+
+    use_filter(&open(&config), "b");
+    let texts = |store: &Store| -> Vec<String> {
+        let history = store.prefs().history;
+        history.into_iter().map(|entry| entry.text).collect()
+    };
+    assert_eq!(texts(&first), ["a", "b"]);
+    assert_eq!(texts(&open(&config)), ["b"]);
+
+    assert_eq!(first.set(PrefsSet::Wrap(true)), Ok(()));
+    assert_eq!(history(&config, &first), listed(&["a", "b"]));
+    assert!(open(&config).prefs().wrap);
+
+    // It is stored now, and not done once more.
+    let other = open(&config);
+    assert_eq!(other.set(PrefsSet::HistoryClear(Empty {})), Ok(()));
+    assert_eq!(first.set(PrefsSet::Wrap(false)), Ok(()));
+    assert_eq!(history(&config, &first), []);
+}
+
+#[test]
+fn every_kind_of_step_is_done_again() {
+    let folder = folder();
+    let config = folder.path().join("config");
+    let first = open_blocked(&config);
+    assert!(first.set(PrefsSet::HistoryClear(Empty {})).is_err());
+    use_filter_unstored(&first, "a");
+    let star = HistoryEntry {
+        text: "a".to_owned(),
+        starred: true,
+    };
+    assert!(first.set(PrefsSet::HistoryStar(star)).is_err());
+    fs::remove_file(&config).expect("the file is there");
+
+    let second = open(&config);
+    for text in ["x", "y", "b"] {
+        use_filter(&second, text);
+    }
+    star_filter(&second, "y");
+    assert_eq!(first.set(PrefsSet::Wrap(true)), Ok(()));
+    assert_eq!(history(&config, &first), listed(&["a*", "y*"]));
 }
 
 #[test]
