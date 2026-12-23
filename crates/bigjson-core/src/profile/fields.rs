@@ -21,10 +21,12 @@ use crate::scan::decode_string;
 use crate::scan::machine::{Machine, Step};
 use crate::span::Span;
 
-/// Most fields that are listed. Fields that are found later are left out.
+/// Most fields that are listed. When there are more, the less deep ones are
+/// kept: see [`Tree::make`].
 const FIELDS_MAX: usize = 10_000;
-/// Most fields with a name directly inside one field, or inside the record. So
-/// one object that is keyed by ids cannot use up all the fields.
+/// Most fields with a name directly inside one field, so that one object that
+/// is keyed by ids does not use up all the fields. The record itself has no
+/// such limit: a table can have any number of columns up to all the fields.
 const NAMES_MAX: usize = 1_000;
 /// Deepest path of a field.
 const DEPTH_MAX: usize = 64;
@@ -180,6 +182,12 @@ pub(super) struct Tree {
     by_name: HashMap<(usize, String), usize>,
     /// The node of the items of each node.
     items: HashMap<usize, usize>,
+    /// The nodes of each depth, in the order in which they were made.
+    by_depth: Vec<Vec<usize>>,
+    /// Places in `nodes` whose field was dropped.
+    free: Vec<usize>,
+    /// No new field is made at this depth or deeper.
+    closed_depth: usize,
     values_bytes: u64,
     numbers_bytes: u64,
     numbers_limit: u64,
@@ -191,6 +199,9 @@ impl Tree {
             nodes: vec![Node::new(RECORD, None, 0, 0)],
             by_name: HashMap::new(),
             items: HashMap::new(),
+            by_depth: vec![Vec::new(); DEPTH_MAX + 1],
+            free: Vec::new(),
+            closed_depth: DEPTH_MAX + 1,
             values_bytes: 0,
             numbers_bytes: 0,
             numbers_limit: NUMBERS_MAX_BYTES,
@@ -290,7 +301,7 @@ impl Tree {
         }
         let named =
             self.nodes[parent].children.len() - usize::from(self.items.contains_key(&parent));
-        if named >= NAMES_MAX {
+        if parent != RECORD && named >= NAMES_MAX {
             return None;
         }
         let step = FieldStep::Key(key.1.clone());
@@ -309,17 +320,67 @@ impl Tree {
     }
 
     /// A new node, unless a limit does not allow it.
+    ///
+    /// When all fields are taken, a new one takes the place of the deepest one,
+    /// if that one is deeper than it. So one deep or wide part of the records
+    /// never hides the fields above it, however late they are first seen. A
+    /// dropped field cannot come back, because nothing is made that deep from
+    /// then on: what is listed was counted from the first time it was seen.
     fn make(&mut self, parent: usize, step: FieldStep, bytes: u64) -> Option<usize> {
         let depth = self.nodes[parent].depth + 1;
         let path_bytes = self.nodes[parent].path_bytes + bytes;
-        if self.nodes.len() > FIELDS_MAX || depth > DEPTH_MAX || path_bytes > PATH_MAX_BYTES {
+        if depth >= self.closed_depth || path_bytes > PATH_MAX_BYTES {
             return None;
         }
-        let node = self.nodes.len();
-        self.nodes
-            .push(Node::new(parent, Some(step), depth, path_bytes));
+        if self.nodes.len() - 1 - self.free.len() == FIELDS_MAX && !self.drop_deeper_than(depth) {
+            return None;
+        }
+        let new = Node::new(parent, Some(step), depth, path_bytes);
+        let node = if let Some(node) = self.free.pop() {
+            self.nodes[node] = new;
+            node
+        } else {
+            self.nodes.push(new);
+            self.nodes.len() - 1
+        };
         self.nodes[parent].children.push(node);
+        self.by_depth[depth].push(node);
         Some(node)
+    }
+
+    /// Drops the field that was made last among the deepest ones, if it is
+    /// deeper than `depth`. A deepest field has no fields inside it, and the
+    /// walk is not inside of it: it is inside of less deep ones only.
+    fn drop_deeper_than(&mut self, depth: usize) -> bool {
+        let Some(deepest) = self.by_depth.iter().rposition(|nodes| !nodes.is_empty()) else {
+            return false;
+        };
+        if deepest <= depth {
+            return false;
+        }
+        let Some(node) = self.by_depth[deepest].pop() else {
+            return false;
+        };
+        self.closed_depth = self.closed_depth.min(deepest);
+        self.drop_values(node);
+        let dropped = std::mem::replace(&mut self.nodes[node], Node::new(RECORD, None, 0, 0));
+        if let Some(kept) = &dropped.numbers {
+            self.numbers_bytes -= kept.held();
+        }
+        let siblings = &mut self.nodes[dropped.parent].children;
+        if let Some(place) = siblings.iter().rposition(|&sibling| sibling == node) {
+            siblings.remove(place);
+        }
+        match dropped.step {
+            Some(FieldStep::Key(name)) => {
+                self.by_name.remove(&(dropped.parent, name));
+            }
+            _ => {
+                self.items.remove(&dropped.parent);
+            }
+        }
+        self.free.push(node);
+        true
     }
 
     /// Counts one value of a field.

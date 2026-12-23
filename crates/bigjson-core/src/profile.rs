@@ -45,9 +45,14 @@ pub struct Profile {
     /// field of every file is listed. Nothing in the profile says that one is
     /// missing.
     ///
-    /// - At most 10,000 fields, the ones seen first.
-    /// - At most 1,000 fields with a name directly inside one field, or inside
-    ///   the record; the items of an array do not count to these.
+    /// - At most 10,000 fields. When there are more, the less deep ones are
+    ///   kept: a field takes the place of a deeper one, the deepest and latest
+    ///   first, and from then on no field as deep as a dropped one is added.
+    ///   Among fields of one depth, the ones seen first are listed. What is
+    ///   listed was counted in the whole sample.
+    /// - At most 1,000 fields with a name directly inside one field; the items
+    ///   of an array do not count to these. The record itself has no such
+    ///   limit.
     /// - No path of more than 64 steps.
     /// - No path whose names take more than 4 KiB together.
     ///
@@ -500,5 +505,48 @@ mod tests {
     fn a_share_outside_arrays_is_of_the_records() {
         let profile = of_lines("{\"user\":{\"email\":\"a\"}}\n{}\n");
         assert_eq!(field(&profile, "user.email").presence, 0.5);
+    }
+
+    /// `"name0":{...},"name1":{...}`: members that each have ten fields.
+    fn members_of_ten(numbers: std::ops::Range<usize>) -> String {
+        let ten: Vec<String> = (0..10).map(|field| format!("\"f{field}\":1")).collect();
+        let ten = ten.join(",");
+        let members = numbers.map(|number| format!("\"u{number}\":{{{ten}}}"));
+        members.collect::<Vec<_>>().join(",")
+    }
+
+    #[test]
+    fn a_large_map_does_not_hide_the_field_behind_it() {
+        let line = format!(
+            "{{\"users\":{{{}}},\"level\":\"info\"}}\n",
+            members_of_ten(0..1_000)
+        );
+        let profile = of_lines(&line.repeat(3));
+        assert_eq!(profile.fields.len(), 10_000);
+        assert_eq!(field(&profile, "level").presence, 1.0);
+        // What is listed is counted in every record that has it.
+        assert!(profile.fields.iter().all(|field| field.presence == 1.0));
+        assert_eq!(field(&profile, "users.u999").presence, 1.0);
+    }
+
+    #[test]
+    fn a_map_of_objects_keyed_by_id_does_not_hide_a_later_field() {
+        let mut text = String::new();
+        for line in 0..5_000 {
+            let late = if line >= 3_400 { ",\"error\":true" } else { "" };
+            let users = members_of_ten(2 * line..2 * line + 2);
+            writeln!(text, "{{\"users\":{{{users}}}{late}}}").expect("it is written");
+        }
+        let profile = of_lines(&text);
+        assert_eq!(field(&profile, "error").presence, 0.32);
+    }
+
+    #[test]
+    fn a_wide_table_keeps_all_its_columns() {
+        for columns in [3_001, 10_000] {
+            let members: Vec<String> = (0..columns).map(|n| format!("\"c{n}\":1")).collect();
+            let line = format!("{{{}}}\n", members.join(","));
+            assert_eq!(of_lines(&line).fields.len(), columns);
+        }
     }
 }
