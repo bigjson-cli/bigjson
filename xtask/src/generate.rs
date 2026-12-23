@@ -2,6 +2,9 @@
 
 use std::process::ExitCode;
 
+#[allow(dead_code)] // The command uses it from Task 3 on.
+mod random;
+
 /// Options of `cargo xtask gen`.
 #[derive(clap::Args)]
 pub struct Args {}
