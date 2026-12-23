@@ -2,6 +2,9 @@
 //! index between runs (design spec, section 6, "JSONL index" and "Index
 //! cache").
 
+mod cache;
+#[cfg(test)]
+mod cache_tests;
 mod index;
 #[cfg(test)]
 mod index_tests;
@@ -22,7 +25,7 @@ use crate::cancel::Cancel;
 use crate::container::{Container, Extent, Found, Progress, Query, SyntaxError};
 use crate::error::Error;
 use crate::kind::ContainerKind;
-use crate::limits::{CHUNK_BYTES, KIB};
+use crate::limits::{CACHED_INDEX_MIN_FILE_BYTES, CHUNK_BYTES, INDEX_CACHE_MAX_BYTES, KIB};
 use crate::source::{Identity, ReadAt};
 use crate::span::Span;
 
@@ -58,6 +61,8 @@ pub struct Lines {
     state: Mutex<State>,
     /// Told when a chunk was read or given back, and when the file has grown.
     changed: Condvar,
+    /// Held while the index is saved, so that the newest one is written last.
+    saving: Mutex<()>,
 }
 
 /// The sizes that a test makes smaller, so that few bytes cross many borders.
@@ -67,6 +72,10 @@ struct Sizes {
     chunk_bytes: u64,
     /// One read.
     read_bytes: u64,
+    /// The smallest file whose index is saved.
+    cached_min_bytes: u64,
+    /// All saved indexes together.
+    cache_max_bytes: u64,
 }
 
 impl Default for Sizes {
@@ -74,6 +83,8 @@ impl Default for Sizes {
         Self {
             chunk_bytes: CHUNK_BYTES,
             read_bytes: READ_BYTES,
+            cached_min_bytes: CACHED_INDEX_MIN_FILE_BYTES,
+            cache_max_bytes: INDEX_CACHE_MAX_BYTES,
         }
     }
 }
@@ -83,6 +94,9 @@ impl Default for Sizes {
 struct State {
     bytes: Arc<dyn ReadAt>,
     index: Index,
+    cache: Option<CacheEntry>,
+    /// Whether the index was handed to the cache as it is now, or came from it.
+    saved: bool,
     /// The offset that the user looks at.
     focus: u64,
 }
@@ -133,18 +147,24 @@ impl Lines {
         cache: Option<CacheEntry>,
         sizes: Sizes,
     ) -> Self {
-        let _ = cache;
         let start = start.min(bytes.size());
-        let index = Index::new(start, bytes.size(), sizes.chunk_bytes);
+        let empty = Index::new(start, bytes.size(), sizes.chunk_bytes);
+        let saved = cache
+            .as_ref()
+            .filter(|entry| is_cached(entry, &*bytes, sizes))
+            .and_then(|entry| cache::load(entry, &empty, sizes.cache_max_bytes));
         Self {
             start,
             sizes,
             state: Mutex::new(State {
                 bytes,
-                index,
+                cache,
+                saved: saved.is_some(),
+                index: saved.unwrap_or(empty),
                 focus: start,
             }),
             changed: Condvar::new(),
+            saving: Mutex::new(()),
         }
     }
 
@@ -160,7 +180,6 @@ impl Lines {
     /// caller calls it again. When the index was complete before, the difference
     /// in `progress().records` is the number of records that were added.
     pub fn grow(&self, bytes: Arc<dyn ReadAt>, identity: Identity) {
-        let _ = identity;
         let mut state = self.state();
         // Two calls can arrive in the wrong order. The later state wins.
         if bytes.size() < state.bytes.size() {
@@ -168,6 +187,10 @@ impl Lines {
         }
         state.index.grow(bytes.size());
         state.bytes = bytes;
+        state.saved = false;
+        if let Some(entry) = &mut state.cache {
+            entry.identity = identity;
+        }
         drop(state);
         self.changed.notify_all();
     }
@@ -198,6 +221,19 @@ impl Lines {
         }
     }
 
+    /// Reads the chunks that are free, on all threads of the pool that the
+    /// calling thread belongs to. Outside a pool that is the global one.
+    fn read_open_chunks(&self, cancel: &Cancel) -> Result<(), Error> {
+        let failed = Mutex::new(None);
+        rayon::scope(|scope| {
+            for _ in 0..rayon::current_num_threads() {
+                scope.spawn(|_| self.read_chunks(cancel, &failed));
+            }
+        });
+        let failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
+        failed.map_or(Ok(()), Err)
+    }
+
     /// Reads chunks until none is free, `cancel` is set, or a read fails here
     /// or in another thread that shares `failed`.
     fn read_chunks(&self, cancel: &Cancel, failed: &Mutex<Option<Error>>) {
@@ -217,6 +253,24 @@ impl Lines {
         }
     }
 
+    /// Hands a complete index to the cache, once. Another thread that does this
+    /// already is waited for.
+    fn save(&self) {
+        let _one_at_a_time = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let (entry, index) = {
+            let mut state = self.state();
+            let Some(entry) = &state.cache else { return };
+            let wanted = is_cached(entry, &*state.bytes, self.sizes);
+            if state.saved || !wanted || !state.index.is_done() {
+                return;
+            }
+            let copy = (entry.clone(), state.index.clone());
+            state.saved = true;
+            copy
+        };
+        cache::save(&entry, &index, self.sizes.cache_max_bytes);
+    }
+
     fn claim(&self) -> Option<Claim<'_>> {
         let mut state = self.state();
         let focus = state.focus;
@@ -228,6 +282,12 @@ impl Lines {
             counted: None,
         })
     }
+}
+
+/// Whether the index of these bytes is kept between runs.
+fn is_cached(entry: &CacheEntry, bytes: &dyn ReadAt, sizes: Sizes) -> bool {
+    // An identity of another size is that of another file.
+    bytes.size() >= sizes.cached_min_bytes && bytes.size() == entry.identity.size
 }
 
 impl Claim<'_> {
@@ -277,21 +337,16 @@ impl Container for Lines {
     }
 
     fn index(&self, cancel: &Cancel) -> Result<(), Error> {
-        while !self.wait_for_work(cancel)? {
-            let failed = Mutex::new(None);
-            // Outside a pool, this and the scope use the global one.
-            let threads = rayon::current_num_threads();
-            rayon::scope(|scope| {
-                for _ in 0..threads {
-                    scope.spawn(|_| self.read_chunks(cancel, &failed));
-                }
-            });
-            let failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
-            if let Some(error) = failed {
-                return Err(error);
+        loop {
+            while !self.wait_for_work(cancel)? {
+                self.read_open_chunks(cancel)?;
+            }
+            self.save();
+            // The file can grow while its index is saved.
+            if self.progress().done {
+                return Ok(());
             }
         }
-        Ok(())
     }
 
     fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {

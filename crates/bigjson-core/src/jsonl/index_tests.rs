@@ -31,6 +31,7 @@ fn with_chunks(bytes: Arc<dyn ReadAt>, chunk_bytes: u64) -> Lines {
     let sizes = Sizes {
         chunk_bytes,
         read_bytes: chunk_bytes,
+        ..Sizes::default()
     };
     Lines::with_sizes(bytes, 0, None, sizes)
 }

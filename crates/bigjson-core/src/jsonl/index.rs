@@ -15,7 +15,9 @@ use crate::limits::INDEX_STEP;
 use crate::source::ReadAt;
 use crate::span::Span;
 
-/// What is known about the lines of a file.
+/// What is known about the lines of a file. A copy shares the lists of offsets,
+/// so it is made quickly.
+#[derive(Clone)]
 pub(super) struct Index {
     /// Where the first line, and the first chunk, starts.
     start: u64,
@@ -102,6 +104,38 @@ impl Index {
             bytes: 0,
             lines: 0,
         }
+    }
+
+    /// The complete index of the same file with these chunks.
+    pub fn completed(&self, chunks: Vec<Chunk>) -> Self {
+        let mut index = Self {
+            bytes: chunks.iter().map(|chunk| chunk.bytes).sum(),
+            lines: chunks.iter().map(|chunk| chunk.lines).sum(),
+            chunks,
+            totals: vec![0],
+            open: BTreeSet::new(),
+            claimed: BTreeSet::new(),
+            ..*self
+        };
+        index.add_totals();
+        index
+    }
+
+    pub fn start(&self) -> u64 {
+        self.start
+    }
+
+    pub fn chunk_bytes(&self) -> u64 {
+        self.chunk_bytes
+    }
+
+    pub fn chunks(&self) -> &[Chunk] {
+        &self.chunks
+    }
+
+    /// How many bytes each chunk covers.
+    pub fn chunk_lengths(&self) -> impl Iterator<Item = u64> {
+        (0..self.chunks.len()).map(|chunk| self.length_of(chunk))
     }
 
     /// Goes on with a file that has grown to `size`. What is indexed stays.

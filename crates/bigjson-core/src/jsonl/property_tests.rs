@@ -45,6 +45,7 @@ fn sizes() -> impl Strategy<Value = Sizes> {
     (1..=100_u64).prop_map(|read_bytes| Sizes {
         chunk_bytes: 64,
         read_bytes,
+        ..Sizes::default()
     })
 }
 
@@ -111,7 +112,7 @@ fn answer(lines: &Lines, query: &Query) -> Result<Found, ErrorCode> {
 }
 
 /// Asks for every line by its offset, by the offset after it, and by its number.
-fn check(lines: &Lines, bytes: &[u8], first: u64) -> Result<(), TestCaseError> {
+pub(super) fn check(lines: &Lines, bytes: &[u8], first: u64) -> Result<(), TestCaseError> {
     let records = split(bytes, first);
     prop_assert_eq!(lines.progress().records, records.len() as u64);
     prop_assert!(lines.progress().done);

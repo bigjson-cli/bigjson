@@ -105,6 +105,9 @@ Files: `core/src/jsonl.rs`, `core/src/jsonl/cache.rs`, `core/src/jsonl/cache_tes
 | `foreign_files_stay` | `note.txt` in the folder | it is still there |
 | `an_unusable_folder_is_no_error` | the folder's path is a file | `index` returns `Ok` |
 | `a_small_file_is_not_saved` (added) | 1 byte below the smallest cached size | the folder stays empty |
+| `a_file_of_another_version_is_deleted` (added) | another version number, with the right checksum | `done` is `false`, the file is gone |
+| `an_index_larger_than_the_cache_is_not_saved` (added) | a cap of 100 bytes | no file |
+| `temporary_files_of_a_crash_are_deleted` (added) | two temporary files, one of them 61 minutes old | the old one is gone, the other one stays |
 | `a_grown_file_is_saved_with_its_new_identity` (added) | index, grow, index, open again with the new identity | `done` at once |
 
 - [ ] Commit: `feat: keep the index of a large file between runs`
@@ -118,7 +121,7 @@ Files: `core/benches/index.rs`, `core/Cargo.toml`, `Cargo.toml`, `Cargo.lock`.
 
 ## Decisions left to the package
 
-- **Format of a cache file.** One binary file, all numbers little-endian: 8 bytes that name the format, a version number, the chunk size, the index step, the offset of the first record, the SHA-256 of the path, the identity, the number of chunks; then for each chunk its number of line starts and the offset of every 64th of them, counted from the start of the chunk, in 4 bytes each; at the end the SHA-256 of everything before. A file with a wrong checksum, length, format or version is deleted. A sound file of another identity is not used, and the next complete index overwrites it.
+- **Format of a cache file.** One binary file, all numbers little-endian: 8 bytes that name the format, a version number, the chunk size, the index step, the offset of the first record, the SHA-256 of the path, the identity; then for each chunk its number of line starts and the offset of every 64th of them, counted from the start of the chunk, in 4 bytes each; at the end the SHA-256 of everything before. A file with a wrong checksum, length, format or version is deleted. A sound file of another identity is not used, and the next complete index overwrites it.
 - **Name of a cache file.** The SHA-256 of the canonical path in hexadecimal, then `.index`. So a file has one entry, and the cache only ever deletes names of this form.
 - **"Used longest ago".** The modification time of the cache file. It is set when the index is saved and each time it is taken over. An index that is larger than the whole cache is not saved.
 - **A long line over several chunks.** A record is counted in the chunk in which it starts; the other chunks that it covers count nothing. A chunk that covers the offsets `a` to `b` looks for newlines from `a − 1` to `b − 2`, so it finds exactly the lines that start in it and needs nothing from its neighbours. When a lookup meets a run of indexed chunks without a line start, it skips them without reading.
