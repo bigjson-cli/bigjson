@@ -241,7 +241,8 @@ pub struct OpenFile {
     pub id: FileId,
     /// The full path.
     pub path: String,
-    /// The last part of the path, for display.
+    /// For display: the last part of the path, or, for a copy, the name it was
+    /// dropped with.
     pub name: String,
     pub kind: FileKind,
     /// In bytes, as on disk.
