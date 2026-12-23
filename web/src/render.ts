@@ -1,0 +1,135 @@
+// Display line -> element. Whatever comes from a file is put in as text nodes only.
+//
+// `data-act` marks what does something when it is clicked: see `dataview.ts`.
+// `data-path` marks the values of a record with their path, for the row actions.
+import { h, icon } from './dom.ts';
+import { keyOf } from './folds.ts';
+import { formatBytes, formatCount, plural } from './format.ts';
+import { pathOf, ROOT, type Token, type TokenKind, tokensOf } from './jsontext.ts';
+import { type Action, closedTokens, type Line } from './lines.ts';
+import type { ViewRecord } from './protocol/index.ts';
+
+/** Guides further to the right than this are outside every view. */
+const MOST_GUIDES = 100;
+
+/** @param record  the record of the line; `null` if it is not there */
+export function renderLine(line: Line, record: ViewRecord | null, wrap: boolean): HTMLElement {
+  const isFirst = line.at === ROOT && !['close', 'more', 'waiting', 'syntax-error'].includes(line.kind);
+  const row = h('div', { role: 'listitem' });
+  row.className = `row k-${line.kind}`;
+  row.append(gutter(line, record, isFirst), code(line, wrap));
+  if (line.reason !== undefined && line.kind === 'raw') row.append(h('span.why', {}, line.reason));
+  return row;
+}
+
+/** The number as it is shown in the gutter. */
+export function numberText({ number, estimate }: ViewRecord): string {
+  if (number !== null) return formatCount(number);
+  return estimate === undefined ? '' : `≈${formatCount(estimate)}`;
+}
+
+function gutter(line: Line, record: ViewRecord | null, isFirst: boolean): HTMLElement {
+  const number = isFirst && record ? numberText(record) : '';
+  return h('div.gut', {}, h('span.num', {}, number), isFirst ? arrow(line) : null);
+}
+
+function arrow(line: Line): HTMLElement {
+  if (!line.foldable) return h('i.fold.none');
+  // A stub is not there yet, so its arrow does what the stub does.
+  const act: Action = line.kind === 'stub' || line.kind === 'lazy' ? (line.action ?? 'fold') : 'fold';
+  const element = h('i.fold', { 'data-act': act }, icon('chevron'));
+  element.classList.toggle('open', line.isOpen);
+  return element;
+}
+
+function code(line: Line, wrap: boolean): HTMLElement {
+  const element = h('div.code');
+  element.style.setProperty('--d', String(line.depth));
+  for (let level = 0; level < Math.min(line.depth, MOST_GUIDES); level++) {
+    const guide = h('i.guide');
+    guide.style.left = `${level * 2}ch`;
+    element.append(guide);
+  }
+  if (line.at !== ROOT && line.foldable) element.append(arrow(line));
+  if (line.name !== undefined) element.append(h('span.k', {}, line.name), h('span.p', {}, ': '));
+  element.append(...content(line, wrap));
+  if (line.comma && line.kind !== 'open') element.append(h('span.p', {}, ','));
+  element.append(...remarks(line));
+  return element;
+}
+
+const note = (text: string) => h('span.note', {}, text);
+const button = (act: Action, text: string) =>
+  h('button.link', { type: 'button', 'data-act': act, tabindex: -1 }, text);
+
+function content(line: Line, wrap: boolean): HTMLElement[] {
+  const { kind, text, isList, isCut } = line;
+  switch (kind) {
+    case 'compact':
+      return closedTokens(text, isCut, wrap).map(closedToken);
+    case 'open':
+      return [h('span.p', {}, isList ? '[' : '{')];
+    case 'close':
+      return [h('span.p', {}, isList ? ']' : '}')];
+    case 'folded':
+    case 'lazy':
+    case 'stub': {
+      const act = kind === 'folded' ? 'fold' : line.action;
+      return [h('span.p.stub', { 'data-act': act }, text || (isList ? '[…]' : '{…}'))];
+    }
+    case 'value':
+      return [...tokensOf(text, isCut)].map((token) => valueToken(line, token));
+    case 'raw':
+      return [h('span.raw', {}, isCut ? `${text}…` : text)];
+    case 'waiting':
+      return [line.reason === undefined ? note(text) : h('span.fault', {}, line.reason)];
+    case 'more':
+      return [button('zoom', text)];
+    case 'syntax-error':
+      return [h('span.fault', {}, line.reason ?? '')];
+    case 'gone':
+      return [];
+  }
+}
+
+/** What stands after the value. */
+function remarks(line: Line): HTMLElement[] {
+  const { kind, size, bytes, isList, action, rest } = line;
+  if (kind === 'syntax-error') {
+    const context = h('span.raw.context', {}, line.text);
+    return action === 'reopen' ? [button('reopen', 'Reopen as JSONL'), context] : [context];
+  }
+  if (action === 'more') return [note(`… +${formatBytes(rest)}`), button('more', 'Show more')];
+  if (rest > 0) return [note(`… +${formatBytes(rest)}`)]; // the rest is on its way
+  const facts: string[] = [];
+  if (size !== null) facts.push(plural(size, isList ? 'item' : 'key'));
+  if (bytes !== null) facts.push(formatBytes(bytes));
+  const elements = facts.length > 0 ? [note(facts.join(' · '))] : [];
+  return action === 'copy' ? [...elements, button('copy', 'Copy value')] : elements;
+}
+
+/** The colours of the tokens. Everything else is punctuation. */
+const CLASSES: Partial<Record<TokenKind, string>> = {
+  name: 'k',
+  string: 's',
+  number: 'n',
+  bool: 'b',
+  null: 'z',
+};
+
+const isPartOfValue = ({ kind }: Token) => !['name', 'comma', 'colon', 'other'].includes(kind);
+
+function closedToken(token: Token): HTMLElement {
+  const element = h('span', {}, token.text);
+  element.className = CLASSES[token.kind] ?? 'p';
+  if (token.kind === 'comma' || token.kind === 'colon') element.classList.add('gap');
+  if (isPartOfValue(token)) element.dataset.path = keyOf(pathOf(token.at));
+  return element;
+}
+
+function valueToken(line: Line, token: Token): HTMLElement {
+  // The tokens were read from the text of the value alone, so their place is not that of the line.
+  const element = h('span', { 'data-path': keyOf(line.path) }, token.isCut ? `${token.text}…` : token.text);
+  element.className = CLASSES[token.kind] ?? 'p';
+  return element;
+}
