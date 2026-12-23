@@ -12,11 +12,13 @@
 //! | [`scan`] | Scans JSON in memory |
 //! | [`container`] | The trait for a list of records |
 //! | [`jsonl`] | The lines of a JSONL file as records |
+//! | [`doc`] | Containers inside JSON values; the text of records |
 
 #![warn(missing_docs)]
 
 pub mod cancel;
 pub mod container;
+pub mod doc;
 pub mod error;
 pub mod jsonl;
 pub mod kind;

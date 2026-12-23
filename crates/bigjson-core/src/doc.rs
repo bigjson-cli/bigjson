@@ -1,0 +1,277 @@
+//! JSON values inside a file, of any size: the kind of a file, containers
+//! inside a document or a record, and the text of records.
+//!
+//! A value here can be larger than memory. It is read in pieces.
+//!
+//! Design spec: section 5 ("Container path"), section 6 ("Encoding and kind",
+//! "Single JSON document", "How much of a record is sent", "Broken records").
+
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::cancel::Cancel;
+use crate::container::{Container, Record};
+use crate::error::Error;
+use crate::kind::{FileKind, ValueKind};
+use crate::path::{ContainerPath, PathStep};
+use crate::scan::{OneLine, Validity};
+use crate::source::ReadAt;
+
+/// Decides how a file is read (design spec, section 6, "Encoding and kind",
+/// steps 3 to 5). `start` is what
+/// [`first_record_offset`](crate::source::first_record_offset) gives, `path` is
+/// used for its extension only, and `wanted` is `--as` or the user's choice.
+///
+/// The first rule that fits decides:
+///
+/// 1. `wanted`, if given.
+/// 2. No byte from `start` on: JSONL.
+/// 3. The first line, without its line end, is one valid JSON value, and
+///    something other than white space follows after the line end: JSONL. Only
+///    the first [`KIND_PROBE_BYTES`](crate::limits::KIND_PROBE_BYTES) from
+///    `start` on are read. When they hold no line end, or only white space after
+///    it, this rule does not fit.
+/// 4. The extension `.jsonl` or `.ndjson`, in any case: JSONL.
+/// 5. Anything else: a document.
+///
+/// # Errors
+///
+/// [`Error::Changed`] and [`Error::Read`].
+pub fn detect_kind(
+    bytes: &dyn ReadAt,
+    start: u64,
+    path: &Path,
+    wanted: Option<FileKind>,
+) -> Result<FileKind, Error> {
+    let _ = (bytes, start, path, wanted);
+    todo!("package 1b")
+}
+
+/// The containers inside the JSON values of one open file, of either kind. The
+/// server keeps one for each open file; all tabs share it.
+///
+/// It keeps the index of a nested container that was found on the way (larger
+/// than [`NESTED_INDEX_ABOVE_BYTES`](crate::limits::NESTED_INDEX_ABOVE_BYTES)),
+/// so opening that one reads nothing again. It does not keep other containers
+/// alive: a container closes when its last [`Arc`] is dropped. As long as it is
+/// open, opening it again gives the same one.
+pub struct Containers {
+    _private: (),
+}
+
+impl Default for Containers {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Containers {
+    /// For a file that was just opened.
+    #[must_use]
+    pub fn new() -> Self {
+        todo!("package 1b")
+    }
+
+    /// The root value of a document, from offset `start` on, as a container.
+    /// Nothing is indexed yet.
+    ///
+    /// Its records are the items of an array or the members of an object. Any
+    /// other value is a list with that value as its only record. When there is
+    /// no value, or none that starts like one, the container is a list without
+    /// records, and its [`syntax_error`](Container::syntax_error) is known when
+    /// [`index`](Container::index) has run. Text after the root value is a
+    /// syntax error too, and all records stand before it.
+    ///
+    /// Bytes inside a string that are not UTF-8 are no syntax error: they break
+    /// the record they are in, and the container goes on after it. Outside
+    /// strings they are one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Changed`] and [`Error::Read`].
+    pub fn document(
+        &self,
+        bytes: Arc<dyn ReadAt>,
+        start: u64,
+    ) -> Result<Arc<dyn Container>, Error> {
+        let _ = (bytes, start);
+        todo!("package 1b")
+    }
+
+    /// Opens the container at `path`: zoom. `file` is the container of the
+    /// file itself, a [`Lines`](crate::jsonl::Lines) or the result of
+    /// [`document`](Self::document).
+    ///
+    /// The caller then runs [`index`](Container::index) on it, as for a file.
+    /// Its records have exact numbers, because it is indexed from its start. An
+    /// empty array or object is a container without records.
+    ///
+    /// [`PathStep::Key`] says which member counts when a name occurs twice.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BadId`] when no record of `file` starts at the offset in `path`.
+    /// In a document that is still being indexed this includes an offset that
+    /// the index has not reached; the user cannot have seen that record.
+    /// [`Error::ContainerGone`] when the steps lead to nothing or to a value
+    /// that is neither an array nor an object, when the value cannot be read
+    /// because the record is broken before it, and when `path` is
+    /// [`ContainerPath::File`]. [`Error::Cancelled`], [`Error::Changed`] and
+    /// [`Error::Read`] as in [`Container::records`].
+    pub fn open(
+        &self,
+        file: &dyn Container,
+        path: &ContainerPath,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn Container>, Error> {
+        let _ = (file, path, cancel);
+        todo!("package 1b")
+    }
+}
+
+/// A record as a row of a window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drawn {
+    /// The name of the member as text, in an object container. A name above
+    /// [`ONE_LINE_MAX_BYTES`](crate::limits::ONE_LINE_MAX_BYTES) is cut there
+    /// and ends with `…`. Bytes that are not UTF-8 are `�`.
+    pub key: Option<String>,
+    /// Size of the record's text, or `None` when its end is not known yet.
+    pub bytes: Option<u64>,
+    /// `Unchecked` for a record above
+    /// [`DRAW_CHECK_MAX_BYTES`](crate::limits::DRAW_CHECK_MAX_BYTES) and for one
+    /// whose end is not known.
+    pub validity: Validity,
+    /// The text, and whether it was cut.
+    pub line: OneLine,
+}
+
+/// Reads a record that `container` gave and makes its row. At most
+/// [`DRAW_CHECK_MAX_BYTES`](crate::limits::DRAW_CHECK_MAX_BYTES) of its text are
+/// read, whatever its size.
+///
+/// With `whole` the text of a record up to
+/// [`WHOLE_TEXT_MAX_BYTES`](crate::limits::WHOLE_TEXT_MAX_BYTES) is given as it
+/// is written, line breaks and all, and `cut` is false; bytes that are not UTF-8
+/// are `�`. A larger record gets its one-line text also with `whole`.
+///
+/// The one-line text is made with
+/// [`Spacing::Keep`](crate::scan::Spacing::Keep) when the part that was read has
+/// a fault other than [`Incomplete`](crate::scan::JsonFault::Incomplete) or
+/// [`NotUtf8`](crate::scan::JsonFault::NotUtf8), otherwise with
+/// [`Spacing::Remove`](crate::scan::Spacing::Remove). For a record that was read
+/// only in part, `cut` is true.
+///
+/// The caller adds up the lengths of the texts, and ends its window at
+/// [`WINDOW_MAX_TEXT_BYTES`](crate::limits::WINDOW_MAX_TEXT_BYTES).
+///
+/// # Errors
+///
+/// [`Error::Changed`] and [`Error::Read`]. A broken record is not an error.
+pub fn draw(container: &dyn Container, record: &Record, whole: bool) -> Result<Drawn, Error> {
+    let _ = (container, record, whole);
+    todo!("package 1b")
+}
+
+/// A record or a value that was opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    /// Whether the whole record, not only the value, is valid JSON. Never
+    /// `Unchecked`.
+    pub validity: Validity,
+    /// Size of the record's text in the file, or of the value at `path`. It can
+    /// differ from the length of the text in `content`, where bytes that are not
+    /// UTF-8 are `�`.
+    pub bytes: u64,
+    /// What to show.
+    pub content: Content,
+}
+
+/// What an opened record or value shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Content {
+    /// The whole text as it is written. Bytes that are not UTF-8 are `�`.
+    Text(String),
+    /// Its parts, for an array or object above
+    /// [`WHOLE_TEXT_MAX_BYTES`](crate::limits::WHOLE_TEXT_MAX_BYTES).
+    Outline(Outline),
+    /// Only its beginning, for a text value or a broken record above that size:
+    /// they have no parts that could be opened one by one. These are the first
+    /// [`BEGINNING_BYTES`](crate::limits::BEGINNING_BYTES) as they are written,
+    /// cut between two characters. A string starts with its quote.
+    Beginning(String),
+}
+
+/// A large value in parts: every value inside it that is larger than
+/// [`STUB_ABOVE_BYTES`](crate::limits::STUB_ABOVE_BYTES) is a stub.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outline {
+    /// Texts and stubs in the order of the file. Joined, with each stub replaced
+    /// by the text of its value, they are the text of the value as it is
+    /// written. Two texts never stand side by side.
+    pub parts: Vec<OutlinePart>,
+    /// Whether the end is missing, because the texts reached
+    /// [`OUTLINE_MAX_BYTES`](crate::limits::OUTLINE_MAX_BYTES). The last text
+    /// then ends after a whole item or member, before its comma. Only the texts
+    /// count towards the size, not the stubs.
+    pub cut: bool,
+}
+
+/// A part of an [`Outline`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutlinePart {
+    /// Text as it is written.
+    Text(String),
+    /// A closed stand-in for a large value.
+    Stub(Stub),
+}
+
+/// A closed stand-in for a large value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stub {
+    /// The steps from the record to the value, also when the outline is one of a
+    /// value inside the record. When a name occurs twice in an object, the path
+    /// leads to the member that [`PathStep::Key`] says, which can be another one
+    /// than this stub stands for.
+    pub path: Vec<PathStep>,
+    /// Array, object or string.
+    pub kind: ValueKind,
+    /// Size of its text.
+    pub bytes: u64,
+    /// Number of items or members, 0 for a string. Members with the same name
+    /// all count.
+    pub children: u64,
+}
+
+/// Reads a record that `container` gave, or the value at `path` inside it. No
+/// steps mean the record itself; in an object container that is the value of the
+/// member. [`PathStep::Key`] says which member counts when a name occurs twice.
+///
+/// Without `full` the answer is meant for the screen: [`Content::Text`] up to
+/// [`WHOLE_TEXT_MAX_BYTES`](crate::limits::WHOLE_TEXT_MAX_BYTES), otherwise
+/// [`Content::Outline`] or [`Content::Beginning`]. With `full` it is meant for
+/// copying: always [`Content::Text`], up to
+/// [`COPY_MAX_BYTES`](crate::limits::COPY_MAX_BYTES).
+///
+/// The text of a record is its whole text, white space around the value
+/// included. The text of a value inside it has none around it.
+///
+/// The whole record is read, also when its end is not known yet. That takes time
+/// for a very large one.
+///
+/// # Errors
+///
+/// [`Error::BadId`] when `path` leads to nothing, also because the record is
+/// broken. [`Error::TooLarge`] with `full` for a larger record or value.
+/// [`Error::Cancelled`] soon after `cancel` is set. [`Error::Changed`] and
+/// [`Error::Read`].
+pub fn read_value(
+    container: &dyn Container,
+    record: &Record,
+    path: &[PathStep],
+    full: bool,
+    cancel: &Cancel,
+) -> Result<Opened, Error> {
+    let _ = (container, record, path, full, cancel);
+    todo!("package 1b")
+}
