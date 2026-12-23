@@ -563,7 +563,6 @@ fn a_record_of_a_closed_container_can_be_read() {
 }
 
 #[test]
-#[ignore = "package 1c"]
 fn the_profile_of_a_file() {
     let server = Server::new();
     let line = |n: u64| format!("{{\"user\":{{\"email\":\"user{n}@example.com\"}}}}\n");
