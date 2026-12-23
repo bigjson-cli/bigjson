@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client"],
+    "allowJs": true,
+    "skipLibCheck": true
+  },
+  "include": ["test", "vite.config.ts"]
+}
