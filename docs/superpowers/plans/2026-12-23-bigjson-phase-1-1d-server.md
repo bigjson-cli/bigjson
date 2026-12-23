@@ -65,7 +65,7 @@ The names of private files can change while they are written.
 
 - [x] Tests in `tests/security.rs`: `the_link_gives_the_page_and_the_cookie`, `no_token_is_refused`, `a_wrong_token_is_refused`, `the_link_works_again`, `static_files_need_no_cookie`, `a_foreign_host_is_refused`, `a_forwarded_port_is_accepted`, `a_foreign_origin_is_refused`, `every_answer_has_the_safety_headers`, `an_upload_is_not_limited_to_2_mb`, as planned
 - [x] Tests in `tests/start.rs`: `the_first_free_port_is_taken`
-- [x] Commit: `feat: serve the page to its link only`
+- [x] Commit: `feat: serve the page to its link and answer its requests`, with the code of the tasks 3 to 6, which does not work without each other
 
 ## Task 3: open files and requests
 
@@ -78,13 +78,13 @@ The names of private files can change while they are written.
 | `too_many_requests_are_refused_and_answered` | more waiting windows than a tab may have | each gets an answer; `cancel` still works |
 | `a_tab_that_reads_nothing_holds_up_nobody` | one tab sends requests and reads no answer | another tab is answered; the first gets all its answers when it reads again |
 
-- [x] Commit: `feat: answer the requests about files`
+- [x] Commit: `test: check the requests about files, folders and preferences`
 
 ## Task 4: views and windows
 
-- [x] Tests in `tests/windows.rs`, all as planned. `the_profile_of_a_file` is switched off: `#[ignore = "needs package 1c"]`
+- [x] Tests in `tests/windows.rs`, all as planned. `the_profile_of_a_file` is switched off: `#[ignore = "package 1c"]`
 - [x] Added: `a_record_of_a_closed_container_can_be_read`: `record.get` in a nested container on which no tab has a view gives the record
-- [x] Commit: `feat: answer windows and records`
+- [x] Commit: `test: check views, windows and records`
 
 ## Task 5: changes on disk
 
@@ -95,7 +95,7 @@ The names of private files can change while they are written.
 | `a_file_that_grows_before_it_is_indexed` | the index is held, 5 lines are appended, the index goes on | `files.updated` has 15 records; `grown` has no `added` |
 | `a_state_is_told_once` | the file is replaced, then the page gets the focus twice | one `file.changed` |
 
-- [x] Commit: `feat: follow changes on disk`
+- [x] Commit: `test: check changes on disk`
 
 ## Task 6: the program
 
@@ -103,12 +103,26 @@ The names of private files can change while they are written.
 - [x] Test in `tests/security.rs`: `a_file_outside_the_root_on_the_command_line`
 - [x] Added: `a_second_interrupt_changes_nothing` (Unix): two interrupts at once; it ends within 2 seconds with code 0
 - [x] Test in `tests/version.rs`
-- [x] Commit: `feat: run the server from the command line`
+- [x] Commit: `test: check the start and the end of the program`
 
 ## Task 7: two comments of the protocol
 
 - [x] `FilesUpdated` and `OpenFile.name`, then `cargo protocol-types`
 - [x] Commit: `docs: say when files.updated is sent and what name holds`
+
+## Task 8: what the review asked for
+
+- [x] Each point is one commit, with its test
+
+| Test | Input | Result |
+|---|---|---|
+| `a_later_tab_learns_of_a_changed_file` | an open file is cut off, then a second tab connects | it gets `file.changed`; after a reload the next tab does not |
+| `a_saved_index_that_does_not_fit_is_built_again` | a saved index, then other content with the same identity | a number gives `pending`, then the right record and the new count, also a lower one; `record.get` starts the index, too |
+| `a_drive_that_hangs_holds_up_only_folders` | 80 hanging `fs.list` | `/`, `prefs.*` and the look at the disk still answer |
+| `an_upload_that_sends_nothing_is_ended` | 20 uploads that stall | `upload` for each, no copy stays, and another upload has its turn |
+| `an_index_that_fails_is_reported` | an index that ends with an error of the system | the event `error` with `file` in all tabs |
+| `what_waits_for_a_slow_tab_is_bounded` | 160 MB of answers that nobody reads | at most 8 MiB and the answers at work wait; no further request begins |
+| `a_tab_has_a_limit_of_views` | 4,097 views | the last one is refused |
 
 ## Decisions left to the package
 

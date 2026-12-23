@@ -198,6 +198,7 @@ fn every_answer_has_the_safety_headers() {
     for (status, answer) in answers {
         assert_eq!(answer.status, status);
         assert_eq!(answer.header("x-content-type-options"), Some("nosniff"));
+        assert_eq!(answer.header("referrer-policy"), Some("no-referrer"));
         assert_eq!(
             answer.header("content-security-policy"),
             Some(policy.as_str())
@@ -226,6 +227,14 @@ fn an_upload_is_not_limited_to_2_mb() {
     let failed: serde_json::Value = serde_json::from_slice(&failed.body).expect("JSON");
     assert_eq!(failed["code"], "upload");
     assert_ne!(failed["message"], "");
+
+    // Without the header nothing is copied. An empty name is as good as none to
+    // show: the copy has its stored name then.
+    let origin = format!("Origin: http://{}", server.host());
+    let unnamed = server.post(&[&origin, &server.own_cookie()], b"{}");
+    assert_eq!(unnamed.status, 500);
+    assert_eq!(server.upload("", b"{}").status, 200);
+    let before = before + 2;
 
     // Half of the body, and then the connection breaks.
     let mut stream = connect(server.address());
