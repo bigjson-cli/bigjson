@@ -10,13 +10,16 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{
     Container, Direction, End, Extent, Found, Place, Progress, Query, Record, SyntaxError,
 };
-use bigjson_core::doc::Containers;
+use bigjson_core::doc::{Containers, Content, Opened, Outline, OutlinePart, draw, read_value};
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::kind::ContainerKind;
-use bigjson_core::limits::{CHUNK_BYTES, NESTED_INDEX_ABOVE_BYTES};
+use bigjson_core::limits::{
+    BEGINNING_BYTES, CHUNK_BYTES, COPY_MAX_BYTES, DRAW_CHECK_MAX_BYTES, NESTED_INDEX_ABOVE_BYTES,
+    ONE_LINE_MAX_BYTES, OUTLINE_MAX_BYTES, STUB_ABOVE_BYTES, WHOLE_TEXT_MAX_BYTES,
+};
 use bigjson_core::path::{ContainerPath, PathStep};
 use bigjson_core::record::RecordNumber;
-use bigjson_core::scan::{JsonFault, children, decode_string, validate};
+use bigjson_core::scan::{JsonError, JsonFault, Validity, children, decode_string, validate};
 use bigjson_core::source::ReadAt;
 use bigjson_core::span::Span;
 use generated::{Json, container, decoded, json, spaces, without_repeated_names};
@@ -967,4 +970,386 @@ fn a_name_in_a_broken_object_leads_to_the_last_one_before_the_fault() {
         error_of(&Containers::new(), &file, &path),
         ErrorCode::ContainerGone
     );
+}
+
+/// One record that is all of a source, for texts that are not a document.
+struct TestRecord {
+    bytes: Arc<dyn ReadAt>,
+    record: Record,
+}
+
+impl TestRecord {
+    fn new(bytes: Arc<dyn ReadAt>) -> Self {
+        let record = Record {
+            start: 0,
+            number: RecordNumber::Exact(1),
+            key: None,
+            text_start: 0,
+            text_end: Some(bytes.size()),
+        };
+        Self { bytes, record }
+    }
+
+    fn of(text: impl Into<Vec<u8>>) -> Self {
+        Self::new(Arc::new(text.into()))
+    }
+
+    fn read(&self, path: &[PathStep], full: bool) -> Result<Opened, Error> {
+        read_value(self, &self.record, path, full, &Cancel::new())
+    }
+
+    fn outline(&self, path: &[PathStep]) -> Outline {
+        match self.read(path, false).expect("it is there").content {
+            Content::Outline(outline) => outline,
+            other => panic!("not an outline: {:.60}", format!("{other:?}")),
+        }
+    }
+}
+
+impl Container for TestRecord {
+    fn kind(&self) -> ContainerKind {
+        ContainerKind::List
+    }
+
+    fn bytes(&self) -> Arc<dyn ReadAt> {
+        Arc::clone(&self.bytes)
+    }
+
+    fn extent(&self) -> Extent {
+        Extent {
+            span: Span::new(0, self.bytes.size()),
+            end_known: true,
+        }
+    }
+
+    fn progress(&self) -> Progress {
+        Progress {
+            bytes: self.bytes.size(),
+            records: 1,
+            done: true,
+            reach: self.bytes.size(),
+        }
+    }
+
+    fn syntax_error(&self) -> Option<SyntaxError> {
+        None
+    }
+
+    fn focus(&self, _offset: u64) {}
+
+    fn index(&self, _cancel: &Cancel) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn records(&self, _query: &Query, _cancel: &Cancel) -> Result<Found, Error> {
+        Ok(Found {
+            records: vec![self.record],
+            end: End::End,
+        })
+    }
+}
+
+#[test]
+fn a_bad_byte_in_a_string_breaks_one_record() {
+    let root = indexed(b"[\"a\", \"\xFF\", \"b\"]".to_vec());
+    assert_eq!(root.syntax_error(), None);
+    let records = all(&*root);
+    let drawn: Vec<_> = records
+        .iter()
+        .map(|record| draw(&*root, record, false).expect("it reads"))
+        .collect();
+    assert_eq!(drawn.len(), 3);
+    assert_eq!(
+        (drawn[0].validity, drawn[2].validity),
+        (Validity::Valid, Validity::Valid)
+    );
+    let error = JsonError {
+        fault: JsonFault::NotUtf8,
+        offset: 1,
+    };
+    assert_eq!(drawn[1].validity, Validity::Broken(error));
+    assert_eq!(drawn[1].line.text, "\"\u{fffd}\"");
+}
+
+#[test]
+fn a_bad_byte_in_a_member_name_breaks_nothing() {
+    let root = indexed(b"{\"a\xFF\":1,\"b\":2}".to_vec());
+    assert_eq!(root.syntax_error(), None);
+    let records = all(&*root);
+    assert_eq!(records.len(), 2);
+    let drawn = draw(&*root, &records[0], false).expect("it reads");
+    assert_eq!(drawn.key.as_deref(), Some("a\u{fffd}"));
+    for record in &records {
+        assert_eq!(
+            draw(&*root, record, false).expect("it reads").validity,
+            Validity::Valid
+        );
+    }
+}
+
+#[test]
+fn a_long_name_is_cut() {
+    let limit = usize::try_from(ONE_LINE_MAX_BYTES).expect("it is small");
+    for (name, shown) in [
+        ("x".repeat(limit), "x".repeat(limit)),
+        ("x".repeat(5_000), format!("{}…", "x".repeat(limit))),
+        // Written with 6 bytes for each letter.
+        ("\\u0061".repeat(200_000), format!("{}…", "a".repeat(limit))),
+        // The last letter does not fit whole.
+        (
+            format!("x{}", "é".repeat(3_000)),
+            format!("x{}…", "é".repeat(limit / 2 - 1)),
+        ),
+    ] {
+        let root = indexed(format!("{{\"{name}\": 1}}").into_bytes());
+        let record = all(&*root)[0];
+        let drawn = draw(&*root, &record, false).expect("it reads");
+        assert_eq!(drawn.key, Some(shown));
+    }
+}
+
+#[test]
+fn a_broken_line_keeps_its_spaces() {
+    let line = |text: &[u8]| {
+        let container = TestRecord::of(text);
+        let drawn = draw(&container, &container.record, false).expect("it reads");
+        (drawn.line.text, drawn.validity)
+    };
+    let (text, validity) = line(b"ERROR at  5");
+    assert_eq!(text, "ERROR at  5");
+    assert!(matches!(validity, Validity::Broken(error) if error.fault == JsonFault::Unexpected));
+    // These two may be JSON whose end or whose text is damaged.
+    assert_eq!(line(b"{\"a\": 1, ").0, "{\"a\":1,");
+    assert_eq!(line(b"{\"a\": \"\xff\"}").0, "{\"a\":\"\u{fffd}\"}");
+}
+
+#[test]
+fn drawing_reads_at_most_1_mib() {
+    let item = format!("\"{}\", ", "é".repeat(510)).into_bytes();
+    let bytes = Counter::new(Repeated {
+        before: b"[ ".to_vec(),
+        count: 100 * 1024 * 1024 / item.size(),
+        item,
+        after: b"1]".to_vec(),
+    });
+    let container = TestRecord::new(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    for whole in [false, true] {
+        let before = bytes.read();
+        let drawn = draw(&container, &container.record, whole).expect("it reads");
+        assert!(bytes.read() - before <= DRAW_CHECK_MAX_BYTES);
+        assert_eq!(drawn.validity, Validity::Unchecked);
+        assert_eq!(drawn.bytes, Some(bytes.size()));
+        assert!(drawn.line.cut);
+        assert!(drawn.line.text.starts_with("[\"é"));
+        assert!(drawn.line.text.len() as u64 <= ONE_LINE_MAX_BYTES);
+    }
+}
+
+#[test]
+fn a_record_without_a_known_end_is_drawn_and_read() {
+    let text = br#"[{"a": [1, 2]}, 3]"#;
+    let mut container = TestRecord::of(&text[..]);
+    container.record.text_start = 1;
+    container.record.text_end = None;
+    let drawn = draw(&container, &container.record, false).expect("it reads");
+    assert_eq!((drawn.bytes, drawn.validity), (None, Validity::Unchecked));
+    // What follows the record is not shown.
+    assert_eq!(drawn.line.text, r#"{"a":[1,2]}"#);
+    let opened = container.read(&[], false).expect("it is there");
+    assert_eq!((opened.bytes, opened.validity), (13, Validity::Valid));
+    assert_eq!(opened.content, Content::Text(r#"{"a": [1, 2]}"#.to_owned()));
+}
+
+#[test]
+fn a_value_in_a_broken_record_is_read_when_it_is_whole() {
+    let container = TestRecord::of(r#"{"a": [1, 2], "b": [3, x], "c": 4}"#);
+    let opened = container.read(&[key("a")], false).expect("it is there");
+    assert_eq!(opened.content, Content::Text("[1, 2]".to_owned()));
+    assert!(matches!(opened.validity, Validity::Broken(error) if error.offset == 23));
+    for name in ["b", "c"] {
+        let error = container
+            .read(&[key(name)], false)
+            .expect_err("it is broken");
+        assert_eq!(error.code(), ErrorCode::BadId, "{name}");
+    }
+}
+
+/// A value of about `size` bytes: a string, a list or an object.
+fn filler(kind: u8, size: usize) -> String {
+    match kind % 3 {
+        0 => format!("\"{}\"", "é".repeat(size / 2 - 1)),
+        1 => format!("[ {}0]", "\"some text\", ".repeat(size / 13)),
+        _ => {
+            let count = size / 20;
+            let members: Vec<_> = (0..count)
+                .map(|at| format!("\"m{at:07}\": {:7}", at))
+                .collect();
+            format!("{{{}}}", members.join(","))
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+
+    #[test]
+    fn an_outline_joined_is_the_text(
+        values in prop::collection::vec(
+            (any::<u8>(), prop_oneof![
+                STUB_ABOVE_BYTES as usize - 40..STUB_ABOVE_BYTES as usize + 40,
+                100usize..60_000,
+                600_000usize..700_000,
+            ]),
+            4..9,
+        ),
+        object in any::<bool>(),
+        space in prop::sample::select(vec!["", " ", "\n  "]),
+    ) {
+        let children: Vec<_> = values.iter().enumerate().map(|(at, &(kind, size))| {
+            let value = filler(kind, size);
+            if object { format!("{space}\"k\\n{at}\"{space}:{space}{value}{space}") } else { format!("{space}{value}{space}") }
+        }).collect();
+        let children = children.join(",");
+        let text = if object { format!("{space}{{{children}}}{space}") } else { format!("{space}[{children}]{space}") };
+        prop_assume!(text.len() as u64 > WHOLE_TEXT_MAX_BYTES && text.len() < 3 << 20);
+
+        let container = TestRecord::of(text.clone());
+        let outline = container.outline(&[]);
+        let mut joined = String::new();
+        let mut texts = 0;
+        for part in &outline.parts {
+            match part {
+                OutlinePart::Text(part) => {
+                    texts += part.len() as u64;
+                    joined.push_str(part);
+                }
+                OutlinePart::Stub(stub) => {
+                    prop_assert!(stub.bytes > STUB_ABOVE_BYTES);
+                    let value = container.read(&stub.path, true).expect("it is there");
+                    prop_assert_eq!(value.bytes, stub.bytes);
+                    let Content::Text(value) = value.content else { panic!("it is below 16 MiB") };
+                    prop_assert_eq!(validate(value.as_bytes()).map(|value| value.kind), Ok(stub.kind));
+                    prop_assert_eq!(count_children(&value), stub.children);
+                    joined.push_str(&value);
+                }
+            }
+        }
+        let side_by_side = outline.parts.windows(2).any(|two| {
+            matches!(two, [OutlinePart::Text(_), OutlinePart::Text(_)])
+        });
+        prop_assert!(!side_by_side);
+        prop_assert!(texts <= OUTLINE_MAX_BYTES);
+        if outline.cut {
+            prop_assert!(text.starts_with(&joined));
+            let rest = text[joined.len()..].trim_start();
+            prop_assert!(rest.starts_with([',', ']', '}']), "{:.40}", rest);
+        } else {
+            prop_assert!(joined == text);
+        }
+    }
+}
+
+fn count_children(text: &str) -> u64 {
+    children(text.as_bytes()).count() as u64
+}
+
+#[test]
+fn an_outline_is_cut_after_a_member() {
+    let members: Vec<_> = (0..300_000).map(|at| format!("\"m{at}\": {at}")).collect();
+    let text = format!("{{{}}}", members.join(", "));
+    let outline = TestRecord::of(text.clone()).outline(&[]);
+    assert!(outline.cut);
+    let [OutlinePart::Text(part)] = &outline.parts[..] else {
+        panic!("small members are no stubs")
+    };
+    assert!(part.len() as u64 <= OUTLINE_MAX_BYTES);
+    // One more member would not fit.
+    assert!(part.len() as u64 > OUTLINE_MAX_BYTES - 40);
+    assert!(text.starts_with(part.as_str()));
+    assert!(text[part.len()..].starts_with(", \"m"));
+    assert!(validate(format!("{part}}}").as_bytes()).is_ok());
+}
+
+#[test]
+fn stubs_name_the_way_from_the_record() {
+    let long = "x".repeat(600_000);
+    let text = format!(r#"{{"a": [0, {{"\u0062": "{long}", "c": ["{long}"], "d": 1}}]}}"#);
+    let container = TestRecord::of(text);
+    let around = [key("a"), PathStep::Position(1)];
+    let outline = container.outline(&around);
+    let paths: Vec<_> = outline
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            OutlinePart::Stub(stub) => Some((stub.path.clone(), stub.children)),
+            OutlinePart::Text(_) => None,
+        })
+        .collect();
+    let path = |name: &str| [&around[..], &[key(name)]].concat();
+    assert_eq!(paths, [(path("b"), 0), (path("c"), 1)]);
+    assert!(!outline.cut);
+}
+
+#[test]
+fn copying_has_a_limit() {
+    for (more, fits) in [(0, true), (1, false)] {
+        let size = COPY_MAX_BYTES + more;
+        let fill = usize::try_from(size).expect("it fits in memory") - 2;
+        let text = format!("\"{}\"", "x".repeat(fill));
+        let list = TestRecord::of(format!("[{text}]"));
+        let record = TestRecord::of(text.clone());
+        for result in [
+            list.read(&[PathStep::Position(0)], true),
+            record.read(&[], true),
+        ] {
+            match result {
+                Ok(opened) => {
+                    assert!(fits);
+                    assert_eq!(opened.bytes, size);
+                    assert!(opened.content == Content::Text(text.clone()));
+                }
+                Err(Error::TooLarge { bytes, limit }) => {
+                    assert!(!fits);
+                    assert_eq!((bytes, limit), (size, COPY_MAX_BYTES));
+                }
+                Err(other) => panic!("{other}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_large_broken_record_shows_its_beginning() {
+    let text = format!("{{\"a\": \"{}\", x", "é".repeat(1 << 20));
+    let opened = TestRecord::of(text.clone())
+        .read(&[], false)
+        .expect("it reads");
+    assert_eq!(opened.bytes, text.len() as u64);
+    let error = validate(text.as_bytes()).expect_err("it is broken");
+    assert_eq!(opened.validity, Validity::Broken(error));
+    let Content::Beginning(beginning) = opened.content else {
+        panic!("it has no parts")
+    };
+    assert!(beginning.len() as u64 <= BEGINNING_BYTES);
+    assert!(beginning.len() as u64 > BEGINNING_BYTES - 4);
+    assert!(text.starts_with(&beginning));
+}
+
+#[test]
+fn reading_can_be_cancelled() {
+    let item = format!("\"{}\",", "x".repeat(1_021)).into_bytes();
+    let cancel = Cancel::new();
+    let source = Repeated {
+        before: b"[".to_vec(),
+        count: 1 << 20,
+        item,
+        after: b"1]".to_vec(),
+    };
+    let after = 8 * CHUNK_BYTES;
+    let bytes = Counter::cancelling(source, after, cancel.clone());
+    let container = TestRecord::new(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let error = read_value(&container, &container.record, &[], false, &cancel)
+        .expect_err("it is cancelled");
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert!(bytes.read() <= after + CHUNK_BYTES);
 }

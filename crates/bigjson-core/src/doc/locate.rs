@@ -72,6 +72,21 @@ impl Search<'_> {
         }
     }
 
+    /// The end of a value. `None` when it is broken.
+    pub(super) fn end_of(&self, spot: Spot) -> Result<Option<u64>, Error> {
+        if spot.end.is_some() {
+            return Ok(spot.end);
+        }
+        let mut stream = self.read(Machine::lenient(spot.start), self.limit);
+        loop {
+            match stream.next()? {
+                Step::End { at, depth: 0 } => return Ok(Some(at)),
+                Step::More | Step::Done | Step::Fault(_) => return Ok(None),
+                _ => {}
+            }
+        }
+    }
+
     fn read(&self, machine: Machine, limit: u64) -> Stream<'_> {
         let ends = limit == self.limit;
         Stream::new(self.bytes, machine, limit, ends, self.cancel)
@@ -163,6 +178,9 @@ impl Search<'_> {
                 Step::End { at, depth: 1 } if fits => {
                     if let Some(last) = &mut last {
                         last.end = Some(at);
+                    }
+                    if let Some(first) = &mut first {
+                        first.end = first.end.or(Some(at));
                     }
                 }
                 Step::More => {

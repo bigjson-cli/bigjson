@@ -20,6 +20,7 @@ use crate::source::ReadAt;
 mod locate;
 mod marks;
 mod pass;
+mod show;
 mod stream;
 mod value;
 
@@ -184,6 +185,7 @@ impl Containers {
             bytes,
             shape,
             spot.start,
+            spot.end,
             limit,
         ))
     }
@@ -229,8 +231,7 @@ pub struct Drawn {
 ///
 /// [`Error::Changed`] and [`Error::Read`]. A broken record is not an error.
 pub fn draw(container: &dyn Container, record: &Record, whole: bool) -> Result<Drawn, Error> {
-    let _ = (container, record, whole);
-    todo!("package 1b")
+    show::draw(container, record, whole)
 }
 
 /// A record or a value that was opened.
@@ -332,6 +333,5 @@ pub fn read_value(
     full: bool,
     cancel: &Cancel,
 ) -> Result<Opened, Error> {
-    let _ = (container, record, path, full, cancel);
-    todo!("package 1b")
+    show::read_value(container, record, path, full, cancel)
 }

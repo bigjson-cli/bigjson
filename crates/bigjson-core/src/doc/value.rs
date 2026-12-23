@@ -46,12 +46,14 @@ impl Registry {
     }
 
     /// The container that starts at `start`: the open one, or a new one.
-    /// `limit` is the end of the text that it lies in.
+    /// `end` is its end, if that is known already, and `limit` the end of the
+    /// text that it lies in.
     pub(super) fn open(
         this: &Arc<Self>,
         bytes: Arc<dyn ReadAt>,
         shape: Shape,
         start: u64,
+        end: Option<u64>,
         limit: u64,
     ) -> Arc<List> {
         let kept = lock(&this.kept).get(&start).cloned();
@@ -63,7 +65,8 @@ impl Registry {
         {
             return list;
         }
-        let list = List::new(Arc::clone(this), bytes, shape, false, start, limit);
+        let mut list = List::new(Arc::clone(this), bytes, shape, false, start, limit);
+        list.value_end = end;
         if let Some(kept) = kept {
             list.take_over(&kept);
         }
@@ -112,6 +115,8 @@ pub(super) struct List {
     start: u64,
     /// The end of the text that the value lies in: the file, or a record.
     pub(super) limit: u64,
+    /// The end of the value, when it was found on the way to it.
+    value_end: Option<u64>,
     known: Mutex<Known>,
     turn: Mutex<Turn>,
     turn_ended: Condvar,
@@ -191,6 +196,7 @@ impl List {
             is_document,
             start,
             limit,
+            value_end: None,
             known: Mutex::new(Known {
                 marks: Arc::default(),
                 complete: 0,
@@ -222,8 +228,11 @@ impl List {
         *lock(&self.turn) = Turn::Done;
     }
 
-    /// Whether the closing bracket was read.
+    /// Whether there is a closing bracket, as far as anybody knows.
     fn is_closed(&self) -> bool {
+        if self.value_end.is_some() {
+            return true;
+        }
         let known = lock(&self.known);
         known.end.is_some() && known.error.is_none()
     }
@@ -582,7 +591,7 @@ impl Container for List {
     }
 
     fn extent(&self) -> Extent {
-        let end = lock(&self.known).end;
+        let end = lock(&self.known).end.or(self.value_end);
         Extent {
             span: Span::new(self.start, end.unwrap_or_else(|| self.bytes.size())),
             end_known: end.is_some(),

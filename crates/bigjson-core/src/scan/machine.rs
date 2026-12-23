@@ -162,7 +162,6 @@ impl Machine {
     }
 
     /// The first bytes in a string that are not UTF-8.
-    #[allow(dead_code)] // TEMP
     pub(crate) fn bad_text(&self) -> Option<u64> {
         self.bad_text
     }
