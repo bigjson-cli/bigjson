@@ -1,0 +1,116 @@
+// @vitest-environment happy-dom
+// Popovers, menus, dialogs and toasts.
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { h } from '../src/dom.ts';
+import {
+  closePopover,
+  openDialog,
+  openMenu,
+  openPopover,
+  resetLayers,
+  toast,
+  togglePopover,
+} from '../src/layers.ts';
+
+let anchor: HTMLButtonElement;
+beforeEach(() => {
+  document.body.replaceChildren();
+  anchor = h('button', {}, 'open');
+  document.body.append(anchor);
+});
+afterEach(() => {
+  resetLayers();
+  vi.useRealTimers();
+});
+
+const popovers = () => [...document.querySelectorAll('.popover')];
+const press = (key: string, target: Element | null = document.activeElement) =>
+  target?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+it('one popover at a time', () => {
+  openPopover(anchor, h('p', {}, 'one'));
+  openPopover(anchor, h('p', {}, 'two'));
+  expect(popovers().map((el) => el.textContent)).toEqual(['two']);
+});
+
+it('escape gives the focus back', () => {
+  anchor.focus();
+  openPopover(anchor, h('button', {}, 'inside'));
+  expect(document.activeElement?.textContent).toBe('inside');
+  press('Escape');
+  expect(popovers()).toEqual([]);
+  expect(document.activeElement).toBe(anchor);
+});
+
+it('a press outside closes, the button that opened it toggles', () => {
+  const build = () => openPopover(anchor, h('p', {}, 'x'));
+  togglePopover(anchor, build);
+  anchor.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(popovers()).toHaveLength(1);
+  togglePopover(anchor, build);
+  expect(popovers()).toHaveLength(0);
+  togglePopover(anchor, build);
+  document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(popovers()).toHaveLength(0);
+});
+
+it('arrows go round in a menu', () => {
+  const run = vi.fn();
+  openMenu(anchor, [
+    { label: 'a', run },
+    { label: 'b', run },
+    { label: 'c', run },
+  ]);
+  const focused = () => document.activeElement?.textContent;
+  press('End');
+  expect(focused()).toBe('c');
+  press('ArrowDown');
+  expect(focused()).toBe('a');
+  press('ArrowUp');
+  expect(focused()).toBe('c');
+  press('Home');
+  expect(focused()).toBe('a');
+  press('End');
+  expect(focused()).toBe('c');
+  (document.activeElement as HTMLButtonElement).click();
+  expect(run).toHaveBeenCalledOnce();
+  expect(popovers()).toEqual([]);
+});
+
+it('a dialog closes and gives the focus back', () => {
+  anchor.focus();
+  const onClose = vi.fn();
+  const dialog = openDialog({ title: 'T', body: h('p', {}, 'body'), actions: [{ label: 'OK' }], onClose });
+  expect(document.querySelector('dialog[open]')).toBe(dialog.el);
+  (dialog.buttons[0] as HTMLButtonElement).focus();
+  press('Escape');
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(anchor);
+  closePopover();
+});
+
+it('notices wait for each other', () => {
+  vi.useFakeTimers();
+  const shown = () => [...document.querySelectorAll('.toast')].map((el) => el.textContent);
+  toast('first');
+  toast('second');
+  toast('second');
+  expect(shown()).toEqual(['first']);
+  vi.advanceTimersByTime(3499);
+  expect(shown()).toEqual(['first']);
+  vi.advanceTimersByTime(1);
+  expect(shown()).toEqual(['second']);
+  vi.advanceTimersByTime(3500);
+  expect(shown()).toEqual([]);
+});
+
+it('a notice outlives the dialog that was open', () => {
+  vi.useFakeTimers();
+  const dialog = openDialog({ title: 'T', body: h('p', {}, 'x'), actions: [] });
+  toast('kept');
+  expect(dialog.el.querySelector('.toast')).not.toBeNull();
+  dialog.close();
+  vi.advanceTimersByTime(1);
+  expect(document.body.querySelector(':scope > .toast')?.textContent).toBe('kept');
+});

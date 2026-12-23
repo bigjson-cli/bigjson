@@ -1,0 +1,272 @@
+// Everything that floats: popovers, menus, dialogs and toasts. One popover is
+// open at a time; it closes on Esc and on a press outside, and gives the focus
+// back to where it was.
+import { h, icon } from './dom.ts';
+
+const GAP = 4; // between a popover and its anchor
+const MARGIN = 8; // to the edge of the window
+const TOAST_TIME = 3_500;
+
+/** Where a popover goes: below the anchor, or to its right. */
+export interface PopoverOptions {
+  side?: 'below' | 'right';
+  align?: 'left' | 'right';
+  width?: number;
+  cls?: string;
+  label?: string;
+  /** `false` leaves the focus where it is. */
+  focus?: boolean;
+  onClose?: () => void;
+}
+
+export interface Popover {
+  readonly el: HTMLElement;
+  readonly anchor: Element;
+  close(refocus?: boolean): void;
+}
+
+let open: Popover | null = null;
+
+/** Layers opened from a dialog must live in it, or it would cover them. */
+const layerHost = (): Element => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body;
+
+export function openPopover(anchor: Element, content: Node, options: PopoverOptions = {}): Popover {
+  closePopover();
+  const { focus = true, cls = '', label, width, onClose } = options;
+  const before = document.activeElement as HTMLElement | null;
+  const el = h('div.popover', { role: 'dialog', 'aria-label': label, tabIndex: -1 }, content);
+  if (cls) el.classList.add(...cls.split(' '));
+  if (width) el.style.width = `${width}px`;
+  layerHost().append(el);
+  position(el, anchor, options);
+
+  const outside = (event: Event) => {
+    const target = event.target as Node;
+    if (!el.contains(target) && !anchor.contains(target)) popover.close(false);
+  };
+  const keys = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    popover.close(true);
+  };
+  const popover: Popover = {
+    el,
+    anchor,
+    close(refocus = true) {
+      if (open !== popover) return;
+      open = null;
+      const hadFocus = el.contains(document.activeElement);
+      el.remove();
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', keys, true);
+      if (refocus && hadFocus && before?.isConnected) before.focus();
+      onClose?.();
+    },
+  };
+  document.addEventListener('pointerdown', outside, true);
+  document.addEventListener('keydown', keys, true);
+  open = popover;
+  if (focus) (el.querySelector<HTMLElement>('[autofocus], input, button:not(:disabled)') ?? el).focus();
+  return popover;
+}
+
+export const closePopover = (refocus = true): void => open?.close(refocus);
+
+/** A button that opens a popover closes it when it is pressed again. */
+export function togglePopover(anchor: Element, build: () => void): void {
+  if (open?.anchor === anchor) closePopover();
+  else build();
+}
+
+function position(el: HTMLElement, anchor: Element, { side = 'below', align = 'left' }: PopoverOptions) {
+  const at = anchor.getBoundingClientRect();
+  const { width, height } = el.getBoundingClientRect();
+  let left = side === 'right' ? at.right + GAP : align === 'right' ? at.right - width : at.left;
+  let top = side === 'right' ? at.top : at.bottom + GAP;
+  const room = window.innerHeight - MARGIN;
+  if (top + height > room) {
+    const above = at.top - GAP - height;
+    top = side !== 'right' && above > MARGIN ? above : room - height;
+  }
+  left = Math.min(left, window.innerWidth - width - MARGIN);
+  el.style.left = `${Math.max(MARGIN, left)}px`;
+  el.style.top = `${Math.max(MARGIN, top)}px`;
+}
+
+/** Arrow keys walk the buttons of a list and go round; Home and End jump. */
+export function arrowKeys(container: HTMLElement, selector = 'button:not(:disabled)'): void {
+  container.addEventListener('keydown', (event) => {
+    const items = [...container.querySelectorAll<HTMLElement>(selector)];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
+    if (to === undefined || items.length === 0) return;
+    event.preventDefault();
+    items[(to + items.length) % items.length]?.focus();
+  });
+}
+
+export interface MenuItem {
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+  run: () => void;
+}
+
+/** `'-'` is a divider. */
+export function openMenu(anchor: Element, items: (MenuItem | '-')[], options: PopoverOptions = {}): Popover {
+  const list = h(
+    'div.menu',
+    { role: 'menu' },
+    ...items.map((item) => {
+      if (item === '-') return h('hr');
+      return h(
+        'button.item',
+        {
+          type: 'button',
+          role: 'menuitem',
+          disabled: Boolean(item.disabled),
+          onclick: () => {
+            closePopover();
+            item.run();
+          },
+        },
+        h('span.text', {}, item.label),
+        item.hint ? h('span.hint', {}, item.hint) : null,
+      );
+    }),
+  );
+  arrowKeys(list);
+  return openPopover(anchor, list, { cls: 'has-menu', ...options });
+}
+
+// ----------------------------------------------------------------- dialogs
+
+export interface DialogAction {
+  label: string;
+  primary?: boolean;
+  /** Returning `false` keeps the dialog open. */
+  run?: () => unknown;
+}
+
+export interface Dialog {
+  readonly el: HTMLDialogElement;
+  close(): void;
+  /** The action buttons, in order. */
+  readonly buttons: HTMLButtonElement[];
+}
+
+export interface DialogOptions {
+  title: string;
+  body: Node;
+  actions: DialogAction[];
+  cls?: string;
+  onClose?: () => void;
+}
+
+const dialogs = new Set<Dialog>();
+
+export function openDialog({ title, body, actions, cls, onClose }: DialogOptions): Dialog {
+  closePopover(false);
+  const before = document.activeElement as HTMLElement | null;
+  const el = h('dialog.dialog', { 'aria-label': title });
+  if (cls) el.classList.add(cls);
+  const close = () => {
+    if (el.open) el.close();
+  };
+  const buttons = actions.map(({ label, primary, run }) =>
+    h(
+      `button.btn${primary ? '.primary' : ''}`,
+      {
+        type: primary ? 'submit' : 'button',
+        onclick: (event: Event) => {
+          event.preventDefault();
+          if (run?.() !== false) close();
+        },
+      },
+      label,
+    ),
+  );
+  el.append(
+    h(
+      'form',
+      { onsubmit: (event: Event) => event.preventDefault() },
+      h(
+        'header',
+        {},
+        h('h2', {}, title),
+        h(
+          'button.icon-btn.dialog-close',
+          { type: 'button', 'aria-label': 'Close', title: 'Close', onclick: close },
+          icon('close'),
+        ),
+      ),
+      h('div.dialog-body', {}, body),
+      h('footer', {}, ...buttons),
+    ),
+  );
+  const dialog: Dialog = { el, close, buttons };
+  el.addEventListener('close', () => {
+    closePopover(false);
+    keepToast(el);
+    el.remove();
+    dialogs.delete(dialog);
+    before?.isConnected && before.focus();
+    onClose?.();
+  });
+  el.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    close();
+  });
+  // The form covers the dialog itself, so only a press beside it lands on the dialog.
+  el.addEventListener('pointerdown', (event) => {
+    if (event.target === el) close();
+  });
+  dialogs.add(dialog);
+  document.body.append(el);
+  el.showModal();
+  return dialog;
+}
+
+// ------------------------------------------------------------------ toasts
+
+let shown: { el: HTMLElement; text: string; timer: ReturnType<typeof setTimeout> } | null = null;
+const waiting: string[] = [];
+
+/** Shows a short message. One at a time: the next waits until this one has gone. */
+export function toast(text: string): void {
+  if (shown?.text === text || waiting.includes(text)) return;
+  if (shown) waiting.push(text);
+  else show(text);
+}
+
+function show(text: string): void {
+  const el = h('div.toast', { role: 'status' }, text);
+  layerHost().append(el);
+  const timer = setTimeout(() => {
+    el.remove();
+    shown = null;
+    const next = waiting.shift();
+    if (next !== undefined) show(next);
+  }, TOAST_TIME);
+  shown = { el, text, timer };
+}
+
+/** A toast in a dialog that closes stays on the page for the rest of its time. */
+function keepToast(dialog: Element): void {
+  if (shown && dialog.contains(shown.el)) document.body.append(shown.el);
+}
+
+/** Takes everything away. */
+export function resetLayers(): void {
+  closePopover(false);
+  for (const dialog of [...dialogs]) dialog.close();
+  dialogs.clear();
+  waiting.length = 0;
+  if (shown) {
+    clearTimeout(shown.timer);
+    shown.el.remove();
+    shown = null;
+  }
+}
