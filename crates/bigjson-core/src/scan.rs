@@ -17,6 +17,13 @@ use crate::kind::ValueKind;
 use crate::path::PathStep;
 use crate::span::Span;
 
+pub(crate) mod machine;
+mod pick;
+pub(crate) mod text;
+
+use machine::{Machine, Step};
+use pick::Tree;
+
 /// Why a text is not one valid JSON value. The text of each is the reason that
 /// the user sees beside a broken record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
@@ -27,7 +34,8 @@ pub enum JsonFault {
     /// Bytes that are not UTF-8, anywhere in the text.
     #[error("not valid UTF-8")]
     NotUtf8,
-    /// The text ends inside the value.
+    /// The text ends inside the value. That includes the inside of a character
+    /// of several bytes: more text could still make the value valid.
     #[error("the value is not complete")]
     Incomplete,
     /// A character that cannot stand here. Also a number or a word that is not
@@ -86,8 +94,23 @@ pub struct Value {
 /// UTF-8 stands at the same place as another fault, it is
 /// [`JsonFault::NotUtf8`].
 pub fn validate(text: &[u8]) -> Result<Value, JsonError> {
-    let _ = text;
-    todo!("package 1b")
+    let mut machine = Machine::strict(0);
+    let mut value = Value {
+        span: Span::default(),
+        kind: ValueKind::Null,
+    };
+    loop {
+        match machine.next(text, 0, true) {
+            Step::Start { at, kind, depth: 0 } => {
+                value.kind = kind;
+                value.span.start = at;
+            }
+            Step::End { at, depth: 0 } => value.span.end = at,
+            Step::Done => return Ok(value),
+            Step::Fault(error) => return Err(error),
+            _ => {}
+        }
+    }
 }
 
 /// Checks records and picks the same values out of each, in one pass over the
@@ -98,7 +121,7 @@ pub fn validate(text: &[u8]) -> Result<Value, JsonError> {
 /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES), so the
 /// exception for large objects at [`PathStep::Key`] never applies here.
 pub struct Picker {
-    _private: (),
+    tree: Tree,
 }
 
 impl Picker {
@@ -106,8 +129,9 @@ impl Picker {
     /// The same path may occur twice, and one path may lead into another.
     #[must_use]
     pub fn new(paths: &[Vec<PathStep>]) -> Self {
-        let _ = paths;
-        todo!("package 1b")
+        Self {
+            tree: Tree::new(paths),
+        }
     }
 
     /// Checks `text` as [`validate`] does and puts one entry for each path into
@@ -124,8 +148,7 @@ impl Picker {
     ///
     /// As [`validate`]. `found` is then empty.
     pub fn pick(&self, text: &[u8], found: &mut Vec<Option<Value>>) -> Result<(), JsonError> {
-        let _ = (text, found);
-        todo!("package 1b")
+        self.tree.pick(text, found)
     }
 }
 
@@ -148,20 +171,49 @@ pub struct Child {
 /// [`validate`] accepts there is never a fault.
 #[must_use]
 pub fn children(text: &[u8]) -> Children<'_> {
-    let _ = text;
-    todo!("package 1b")
+    Children {
+        text,
+        machine: Machine::strict(0),
+        done: false,
+    }
 }
 
 /// The iterator of [`children`]. It reads the text as it goes and keeps no list.
 pub struct Children<'a> {
-    _text: &'a [u8],
+    text: &'a [u8],
+    machine: Machine,
+    done: bool,
 }
 
 impl Iterator for Children<'_> {
     type Item = Result<Child, JsonError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        todo!("package 1b")
+        let mut key = None;
+        let mut value = Value {
+            span: Span::default(),
+            kind: ValueKind::Null,
+        };
+        while !self.done {
+            match self.machine.next(self.text, 0, true) {
+                Step::Key { span, depth: 1 } => key = Some(span),
+                Step::Start { at, kind, depth: 1 } => {
+                    value.kind = kind;
+                    value.span.start = at;
+                }
+                Step::End { at, depth: 1 } => {
+                    value.span.end = at;
+                    return Some(Ok(Child { key, value }));
+                }
+                Step::Done => self.done = true,
+                Step::Fault(error) => {
+                    self.done = true;
+                    return Some(Err(error));
+                }
+                _ => {}
+            }
+        }
+        None
     }
 }
 
@@ -176,8 +228,7 @@ impl Iterator for Children<'_> {
 /// May panic, or give any text, when `literal` is not a valid JSON string.
 #[must_use]
 pub fn decode_string(literal: &[u8]) -> Cow<'_, str> {
-    let _ = literal;
-    todo!("package 1b")
+    text::decode_string(literal)
 }
 
 /// The one-line text of a record (design spec, section 6, "How much of a record
@@ -210,6 +261,5 @@ pub enum Spacing {
 /// bytes are.
 #[must_use]
 pub fn one_line(text: &[u8], spacing: Spacing) -> OneLine {
-    let _ = (text, spacing);
-    todo!("package 1b")
+    text::one_line(text, spacing)
 }

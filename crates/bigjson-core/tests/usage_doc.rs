@@ -42,7 +42,6 @@ fn key(name: &str) -> PathStep {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn decide_the_kind_of_a_file() {
     let kind = |text: &str, path: &str| {
         detect_kind(&text.as_bytes().to_vec(), 0, Path::new(path), None).expect("it reads")
@@ -59,7 +58,6 @@ fn decide_the_kind_of_a_file() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn open_a_document_and_zoom() {
     let containers = Containers::new();
     let bytes = Arc::new(DOCUMENT.as_bytes().to_vec());
@@ -123,7 +121,6 @@ fn open_a_document_and_zoom() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn draw_rows() {
     let root = document(DOCUMENT);
     let orders = draw(&*root, &all(&*root).records[1], false).expect("it reads");
@@ -137,7 +134,6 @@ fn draw_rows() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn a_syntax_error_ends_the_document() {
     let root = document("[1, 2, x, 4]");
     let found = all(&*root);
@@ -151,7 +147,6 @@ fn a_syntax_error_ends_the_document() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn open_a_record_or_a_value_inside_it() {
     let root = document(DOCUMENT);
     let orders = all(&*root).records[1];
@@ -165,7 +160,6 @@ fn open_a_record_or_a_value_inside_it() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn open_a_large_record_in_parts() {
     // The string is above 1 MiB, so its record is an outline with one stub.
     let long = format!("\"{}\"", "x".repeat(2_000_000));
@@ -206,7 +200,6 @@ fn open_a_large_record_in_parts() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn a_name_that_occurs_twice_depends_on_the_size_of_the_object() {
     let limit = usize::try_from(NESTED_INDEX_ABOVE_BYTES).expect("it fits in memory");
     for (size, expected) in [(limit, "[2]"), (limit + 1, "[1]")] {
@@ -244,7 +237,6 @@ fn a_name_that_occurs_twice_depends_on_the_size_of_the_object() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn the_size_of_an_opened_record_is_its_size_in_the_file() {
     let bytes = b"[{\"a\":\"\xff\"}, 2]".to_vec();
     let root = Containers::new()
