@@ -359,3 +359,22 @@ it('a long run of blanks is read in one go', () => {
   const text = (context: string) => errorLine('7', { offset: 1, reason: '', context }, false).text;
   expect(['a \r\n \n b\n', '\n  a  b', ' \n '].map(text)).toEqual(['a b ', ' a  b', ' ']);
 }, 60_000);
+
+it('a line is found fast in a large and deep record', () => {
+  const [levels, items] = [400, 200_000];
+  const text = `${'['.repeat(levels)}${'1,'.repeat(items)}1${']'.repeat(levels)}`;
+  const folds = new FoldState();
+  folds.openFully('7');
+  const inside = Array<number>(levels - 1).fill(0);
+  const refTo = (path: number[], suffix = '') => ({
+    ...{ id: '7', path, key: JSON.stringify(path) + suffix },
+    kind: 'value' as const,
+  });
+  const lines = linesOf(recordOf(text), { folds });
+  const start = performance.now();
+  expect(findLine(lines, refTo([...inside, items]))).toBe(levels + items);
+  expect(findLine(lines, refTo([...inside, items, 5]))).toBe(levels + items); // the value around it
+  expect(findLine(lines, refTo(inside, '/'))).toBe(levels + items + 1);
+  expect(findLine(lines, refTo([1, 2, 3]))).toBe(0);
+  expect(performance.now() - start).toBeLessThan(500);
+}, 60_000);

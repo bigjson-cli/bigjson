@@ -339,9 +339,9 @@ export class Scroller {
     if (!source || !before || !source.has(before.id)) return;
     const lines = source.lines(before.id);
     if (lines === this.#currentLines) return;
-    if (lines.some(isWaiting) && !lines.some(({ key }) => key === before.key)) return; // it may come back
-    this.#currentLines = lines;
     const line = lines[findLine(lines, before)] as Line;
+    if (line.key !== before.key && lines.some(isWaiting)) return; // it may come back
+    this.#currentLines = lines;
     this.#current = line.kind === 'gone' ? null : line;
     this.#currentRef = null;
     if (line.key !== before.key || line.kind !== before.kind) this.#on.current();

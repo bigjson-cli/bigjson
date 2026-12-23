@@ -116,16 +116,33 @@ export function errorLine(id: RecordId, error: DocumentError, canReopen: boolean
   return line;
 }
 
-/** Index of the line with this key, or of the nearest line around it that is there. */
+/**
+ * Index of the line with this key, or of the nearest line around it that is there.
+ * Keys are long in a deep record, so only those of lines on the path are built.
+ */
 export function findLine(lines: readonly Line[], { key, path }: LineRef): number {
-  const exact = lines.findIndex((line) => line.key === key);
-  if (exact >= 0) return exact;
-  for (let depth = path.length; depth > 0; depth--) {
-    const around = keyOf(path.slice(0, depth));
-    const at = lines.findIndex((line) => line.key === around);
-    if (at >= 0) return at;
+  let nearest = 0;
+  let depth = 0;
+  for (const [index, line] of lines.entries()) {
+    const own = line.at.depth;
+    const isNearer = own > depth;
+    if ((!isNearer && own !== path.length) || !isOnPath(line.at, path)) continue;
+    if (own === path.length && line.key === key) return index;
+    if (isNearer && line.key === keyOf(line.path)) {
+      nearest = index;
+      depth = own;
+    }
   }
-  return 0;
+  return nearest;
+}
+
+/** The place is that of the path, or of a value around it. */
+function isOnPath(at: At, path: ValuePath): boolean {
+  if (at.depth > path.length) return false;
+  for (let place = at; place.parent; place = place.parent) {
+    if (place.step !== path[place.depth - 1]) return false;
+  }
+  return true;
 }
 
 /**
