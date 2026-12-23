@@ -120,6 +120,10 @@ fn largest_size(header: &[u8], index: &Index) -> u64 {
 /// right, so only a fault in the program that wrote them, or a forged file, can
 /// cause this. The file itself is not read here, so a wrong offset can still get
 /// through. It is noticed when it is used: see `Lines::distrust`.
+///
+/// A forged number of lines with a right checksum is still believed. It gives
+/// wrong numbers and merged lines, but it needs someone who can write to the
+/// user's cache folder.
 fn read_chunks(bytes: &[u8], empty: &Index) -> Option<Vec<Chunk>> {
     let (numbers, []) = bytes.as_chunks::<4>() else {
         return None;
