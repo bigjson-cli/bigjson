@@ -153,6 +153,7 @@ pub(crate) fn profile(profile: &Profile) -> ProfileGetAnswer {
         suggestions: Vec::new(),
         sampled: profile.sampled,
         whole: profile.whole,
+        partly: false,
     }
 }
 
@@ -176,6 +177,7 @@ fn field(field: &bigjson_core::profile::Field) -> Field {
             median: numbers.median.clone(),
             p95: numbers.p95.clone(),
             max: numbers.maximum.clone(),
+            estimated: false,
         }),
         format: field.format.map(|(format, share)| FormatShare {
             name: format.name().to_owned(),

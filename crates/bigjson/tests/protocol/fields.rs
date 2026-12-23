@@ -42,6 +42,22 @@ fn profiles() {
 }
 
 #[test]
+fn a_profile_says_what_it_leaves_out() {
+    let left_out = |numbers: &str, profile: &str| {
+        let answer = answer::<ProfileGet>(&format!(
+            r#"{{"re": 1, "sampled": 4, "whole": false, "suggestions": [], "fields": [
+                {{"path": "a", "inArray": false, "presence": 1.0, "types": [], "top": [],
+                 "numbers": {{"min": "1", "median": "2", "p95": "3", "max": "4"{numbers}}}}}]{profile}}}"#
+        ));
+        let numbers = answer.fields[0].numbers.as_ref().expect("numbers");
+        (answer.partly, numbers.estimated)
+    };
+    let both = left_out(r#", "estimated": true"#, r#", "partly": true"#);
+    assert_eq!(both, (true, true));
+    assert_eq!(left_out("", ""), (false, false));
+}
+
+#[test]
 fn analysis() {
     answer::<Analyze>(r#"{"re": 2, "tokens": [], "error": null, "completions": []}"#);
     answer::<Analyze>(

@@ -1,8 +1,8 @@
 //! `view.*` and `record.get`.
 
 use bigjson::protocol::{
-    ClientRequest, Direction, PathStep, RecordContent, RecordGet, ViewClose, ViewHint, ViewOpen,
-    ViewWindow, WindowEnd, WindowFrom,
+    ClientRequest, Direction, Highlight, PathStep, RecordContent, RecordGet, ViewClose, ViewHint,
+    ViewOpen, ViewWindow, WindowEnd, WindowFrom,
 };
 
 use crate::{answer, refusal, request};
@@ -169,4 +169,30 @@ fn records() {
             {"path": ["note"], "kind": "string", "bytes": 300000, "children": null},
             "}"]}}"#,
     );
+}
+
+#[test]
+fn a_view_names_the_texts_to_mark() {
+    let marked = answer::<ViewOpen>(
+        r#"{"re": 11, "view": {"id": 3, "kind": "list", "records": null, "start": 0, "end": null,
+            "highlights": [{"kind": "text", "text": "a", "ignoreCase": true},
+                           {"kind": "pattern", "pattern": "a+", "flags": "i"}]}}"#,
+    );
+    assert_eq!(
+        marked.view.highlights,
+        [
+            Highlight::Text {
+                text: "a".to_owned(),
+                ignore_case: true,
+            },
+            Highlight::Pattern {
+                pattern: "a+".to_owned(),
+                flags: "i".to_owned(),
+            },
+        ]
+    );
+    let plain = answer::<ViewOpen>(
+        r#"{"re": 11, "view": {"id": 3, "kind": "list", "records": 4, "start": 0, "end": 52}}"#,
+    );
+    assert!(plain.view.highlights.is_empty());
 }

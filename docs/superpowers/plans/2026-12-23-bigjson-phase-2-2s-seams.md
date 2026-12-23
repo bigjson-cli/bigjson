@@ -8,7 +8,7 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 
 Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`; and in `web/` `npm run check`, `npm run typecheck`, `npm test`, `npm run build` when a generated type changed.
 
-Tasks 1 and 2 are one commit for the protocol key `history`: the message and the store that takes it cannot compile apart. Task 1 therefore does everything but the history, and task 2 changes `PrefsSet` with the store.
+The message `prefs.set` and the store that takes it cannot compile apart, so task 1 leaves the history out and task 2 changes both.
 
 ## Task 1: the messages
 

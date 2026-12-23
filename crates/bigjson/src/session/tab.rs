@@ -499,6 +499,7 @@ fn failure_text(re: Option<u64>, failure: &Failure) -> Utf8Bytes {
         message: failure.message.clone(),
         view: None,
         file: None,
+        span: None,
     }))
 }
 
@@ -534,6 +535,7 @@ mod tests {
             bytes: records,
             records,
             done,
+            size: None,
         }))
     }
 

@@ -289,6 +289,7 @@ impl Job {
             },
             records: progress.records,
             done: progress.done,
+            size: None,
         }));
         let now = progress.done.then_some(Told {
             records: progress.records,
@@ -345,6 +346,7 @@ impl Job {
             message: failure.message.clone(),
             view: None,
             file: Some(self.file),
+            span: None,
         }));
         let hub = files.hub();
         if self.is_root() {

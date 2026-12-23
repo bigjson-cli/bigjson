@@ -7,8 +7,10 @@ import type {
   ClientRequest,
   FileId,
   HelloAnswer,
+  Highlight,
   RequestMessage,
   ServerEvent,
+  TextRange,
   ViewCount,
   ViewWindowAnswer,
 } from '../../../../web/src/protocol/index.ts';
@@ -83,6 +85,18 @@ export async function answers(): Promise<void> {
   if ('text' in record) record.text.slice(0, 1);
   else record.outline.parts.map((part) => (typeof part === 'string' ? part : part.path));
 
+  // Absent when there is nothing to mark.
+  const { view } = await call('view.open', { file: 1, container: [], spec: { mode: 'filter', text: 'a = 1' } });
+  const marks: Highlight[] = view.highlights ?? [];
+  const texts = marks.map((mark) => (mark.kind === 'text' ? [mark.text, mark.ignoreCase] : [mark.pattern, mark.flags]));
+  // @ts-expect-error a pattern has flags, and no `ignoreCase`
+  marks.push({ kind: 'pattern', pattern: 'a+', ignoreCase: true });
+
+  const profile = await call('profile.get', { file: 1, container: [] });
+  const partly: boolean = profile.partly ?? false;
+  const estimated: boolean | undefined = profile.fields[0]?.numbers?.estimated;
+
+  void [texts, partly, estimated];
   void [size, id, fault, bytes, wrong, facts, window.records[0]?.at.toFixed()];
 }
 
@@ -94,6 +108,15 @@ on('view.count', (event) => {
   void [count.share, event.file];
 });
 on('files.updated', (event) => event.files.map((file) => file.name));
+on('index.progress', (event) => {
+  const size: number | undefined = event.size;
+  // @ts-expect-error the size may be absent
+  void [size, event.size.toFixed()];
+});
+on('error', (event) => {
+  const span: TextRange | undefined = event.span;
+  void [span?.start, span?.end];
+});
 // @ts-expect-error there is no such event
 on('view.explode', () => {});
 
