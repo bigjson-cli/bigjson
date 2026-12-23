@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // Filters in the session: the page on the demo server, with the real data view.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startApp } from '../src/app.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { FileTab, Place } from '../src/files.ts';
@@ -568,4 +569,19 @@ it('without a filter nothing of it is asked for', async () => {
   session.tryAgain();
   await settle();
   expect(backend.count('cancel') + backend.count('view.open')).toBe(0);
+});
+
+it('the page of the demo filters', async () => {
+  // As the application puts it together, with the stubs of the filter bar and the export.
+  const session = startApp(document.body, new TestBackend(new DemoServer({ samples: [numbered(500)] })));
+  try {
+    const numbers = () =>
+      [...document.querySelectorAll('#viewport .flow .num')].map(({ textContent }) => textContent);
+    await until(() => numbers()[1] === '2', 'the rows');
+    expect(await session.setFilter('n > 100')).toBe(true);
+    await until(() => numbers()[0] === '102', 'the matches');
+    expect(document.getElementById('viewport')?.textContent).not.toContain('"n":100,');
+  } finally {
+    session.client.close();
+  }
 });

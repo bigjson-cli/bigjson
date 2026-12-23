@@ -60,6 +60,28 @@ const MARKUP = `
   </aside>
 
   <main class="content" id="content">
+    <div class="filterbar">
+      <div class="filter-row">
+        <div class="query" id="query-box">
+          <div class="query-field">
+            <div class="query-mirror" id="query-mirror" aria-hidden="true"></div>
+            <input class="query-input" id="query" aria-label="Filter" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+          </div>
+          <span class="summary" id="filter-summary"></span>
+          <button class="icon-btn" id="filter-clear" aria-label="Clear the filter" title="Clear" hidden><svg class="i"><use href="#i-close"/></svg></button>
+          <button class="icon-btn" id="filter-history" aria-label="Recent filters" title="Recent filters"><svg class="i"><use href="#i-clock"/></svg></button>
+          <button class="icon-btn" id="filter-help" aria-label="Filter syntax" title="Filter syntax"><svg class="i"><use href="#i-help"/></svg></button>
+        </div>
+        <button class="btn" id="bulk-edit" disabled>Export…</button>
+      </div>
+      <div class="filter-error" id="filter-error" role="alert" hidden></div>
+      <i class="count-progress" id="count-progress" hidden></i>
+    </div>
+    <div class="suggest" id="suggest">
+      <span class="label">Suggested</span>
+      <div class="chips" id="chips"></div>
+      <button class="icon-btn" id="fold-strip" aria-label="Show or hide suggestions" aria-expanded="true" title="Hide suggestions"><svg class="i"><use href="#i-up"/></svg></button>
+    </div>
     <div class="toolbar">
       <nav class="crumbs" id="crumbs" aria-label="Place in the file"></nav>
       <span class="grow"></span>
@@ -85,6 +107,7 @@ const MARKUP = `
 
 <footer class="statusbar">
   <span class="st-group"><span id="st-format"></span><i class="vr"></i><span id="st-records"></span><i class="vr"></i><span id="st-size"></span><i class="vr"></i><span id="st-index"></span></span>
+  <span class="st-group st-filter" id="st-filter" hidden><i class="vr"></i><span id="st-count"></span><button id="st-cancel">Cancel</button></span>
   <span class="grow"></span>
   <span class="st-group"><button id="st-position" title="Go to a record"></button></span>
 </footer>

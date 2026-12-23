@@ -49,19 +49,16 @@ it('the theme of the system counts without a choice', () => {
 });
 
 describe('the layout', () => {
-  const LATER = ['modes', 'query-box', 'schema-bar', 'bulk-edit', 'filter-error', 'count-progress'];
-  LATER.push('suggest', 'pending', 'drawer', 'st-filter');
+  const LATER = ['modes', 'schema-bar', 'edit-schema', 'pending', 'drawer'];
 
   it('the page has every element', () => {
     const preview = new DOMParser().parseFromString(
       previewPage.slice(previewPage.indexOf('<body>')), // its head wants to load files
       'text/html',
     );
-    for (const later of preview.querySelectorAll('.filterbar, #suggest, #pending, #drawer, #st-filter')) {
-      later.remove();
-    }
+    for (const later of preview.querySelectorAll('#modes, .schema-bar, #pending, #drawer')) later.remove();
     const wanted = [...preview.querySelectorAll('[id]')].map(({ id }) => id);
-    expect(wanted.length).toBeGreaterThan(40);
+    expect(wanted.length).toBeGreaterThan(55);
 
     buildLayout(document.body);
     const ids = [...document.querySelectorAll('[id]')].map(({ id }) => id);
@@ -70,6 +67,14 @@ describe('the layout', () => {
     for (const id of LATER) expect(ids).not.toContain(id);
     expect(document.getElementById('empty-command')).toMatchObject({ tagName: 'CODE', textContent: '' });
     expect(document.body.textContent).not.toMatch(/preview/i);
+  });
+
+  it('the button for the export waits', () => {
+    buildLayout(document.body);
+    expect(document.getElementById('bulk-edit')).toMatchObject({ textContent: 'Export…', disabled: true });
+    for (const id of ['st-filter', 'filter-error', 'count-progress', 'filter-clear']) {
+      expect(document.getElementById(id), id).toMatchObject({ hidden: true });
+    }
   });
 
   it('has no style attribute and no script', () => {
@@ -82,8 +87,10 @@ it('the tag for the theme is there once', () => {
   expect(page.split('<html lang="en">')).toHaveLength(2);
 });
 
-it('both pages link the five style sheets, in the same order', () => {
-  const sheets = ['tokens', 'layout', 'data', 'panels', 'layers'].map((name) => `/src/styles/${name}.css`);
+it('both pages link the six style sheets, in the same order', () => {
+  const sheets = ['tokens', 'layout', 'data', 'panels', 'filter', 'layers'].map(
+    (name) => `/src/styles/${name}.css`,
+  );
   for (const html of [page, demoPage]) {
     expect([...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(([, href]) => href)).toEqual(
       sheets,
