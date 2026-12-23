@@ -5,6 +5,7 @@
 // To answer one more request, add a file to `handlers/` whose default export is
 // a `Handlers` object. It is found by itself. See `handler.ts`.
 import type {
+  ContainerPath,
   ErrorReport,
   FileId,
   OpenFile,
@@ -16,6 +17,8 @@ import type { Op, ServerMessage } from '../transport.ts';
 import { type Container, layOut } from './containers.ts';
 import { SAMPLE_FILES, type SampleFile } from './data.ts';
 import { type Call, type Handler, type Handlers, Refusal } from './handler.ts';
+import { Index, type IndexingOptions } from './indexing.ts';
+import { DRAW_CHECK_BYTES } from './limits.ts';
 
 const handlers = collect(import.meta.glob<Handlers>('./handlers/*.ts', { eager: true, import: 'default' }));
 
@@ -44,6 +47,7 @@ export interface DemoFile {
 export interface DemoView {
   id: ViewId;
   file: DemoFile;
+  path: ContainerPath;
   container: Container;
 }
 
@@ -55,6 +59,8 @@ export interface DemoOptions {
    * different times, answers come in another order than their requests.
    */
   delay?: (message: RequestMessage) => number;
+  /** Files are indexed in this many steps, `every` milliseconds apart. Absent: at once. */
+  indexing?: IndexingOptions;
 }
 
 export class DemoServer {
@@ -63,6 +69,8 @@ export class DemoServer {
   readonly tabs = new Set<DemoTab>();
   readonly samples: readonly SampleFile[];
   readonly delay: (message: RequestMessage) => number;
+  readonly #indexing: IndexingOptions | undefined;
+  readonly #indexes = new WeakMap<Container, Index>();
   readonly #files = new Map<FileId, DemoFile>();
   #lastFile = 0;
   #lastView = 0;
@@ -71,6 +79,7 @@ export class DemoServer {
   constructor(options: DemoOptions = {}) {
     this.delay = options.delay ?? (() => 0);
     this.samples = options.samples ?? SAMPLE_FILES;
+    this.#indexing = options.indexing;
     for (const { dir, name } of this.samples) this.openFile(dir + name);
   }
 
@@ -93,16 +102,41 @@ export class DemoServer {
     const { size, root } = layOut(sample);
     this.#lastFile += 1;
     const { name, kind } = sample;
-    const info = { id: this.#lastFile, path, name, kind, size, pending: 0, records: root.count };
-    const file = { info, root, rev: 0 };
-    this.#files.set(info.id, file);
+    const records = this.#indexing ? null : root.count;
+    const file: DemoFile = {
+      info: { id: this.#lastFile, path, name, kind, size, pending: 0, records },
+      root,
+      rev: 0,
+    };
+    this.#files.set(file.info.id, file);
+    this.index(file, [], root);
     return file;
+  }
+
+  /** The index of a container. The first call starts it. */
+  index(file: DemoFile, path: ContainerPath, container: Container): Index {
+    let index = this.#indexes.get(container);
+    if (!index) {
+      const isFile = container === file.root;
+      // What is small is indexed before anybody could see it.
+      const inSteps = isFile || container.end - container.start > DRAW_CHECK_BYTES;
+      index = new Index(container, inSteps ? this.#indexing : undefined, ({ bytes, records, done }) => {
+        if (isFile && done) file.info = { ...file.info, records };
+        for (const tab of this.tabs) {
+          if (!isFile && ![...tab.views.values()].some((view) => view.container === container)) continue;
+          tab.send({ ev: 'index.progress', file: file.info.id, container: path, bytes, records, done });
+        }
+      });
+      this.#indexes.set(container, index);
+    }
+    return index;
   }
 
   /** Closes a file and every view on it, in all tabs. */
   closeFile(id: FileId): void {
     const file = this.file(id);
     this.#files.delete(id);
+    this.index(file, [], file.root).stop();
     for (const tab of this.tabs) {
       for (const view of tab.views.values()) if (view.file === file) tab.views.delete(view.id);
     }
