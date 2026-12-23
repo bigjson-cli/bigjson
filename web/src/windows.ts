@@ -1,0 +1,710 @@
+// The window cache: the records around the place on screen, in the order of the
+// server. It asks for more on the side to which the view moves, and forgets what
+// is far away.
+//
+// All records in the cache are one stretch without a gap. A jump that lands
+// elsewhere starts a new stretch.
+import type { Client, RequestError, WindowPart } from './client.ts';
+import { keyOf } from './folds.ts';
+import { UI_PREFETCH_SCREENS, UI_WINDOW_CACHE_RECORDS } from './limits.ts';
+import type {
+  ContainerPath,
+  Direction,
+  DocumentError,
+  FileId,
+  IndexProgress,
+  Limits,
+  Outline,
+  RecordGetAnswer,
+  RecordId,
+  ValuePath,
+  View,
+  ViewRecord,
+  WindowFrom,
+} from './protocol/index.ts';
+
+/** `pending`: not here yet; `changed` is called when it may be. */
+export type Neighbour = ViewRecord | 'pending' | 'end';
+
+/** The text of a record or a value that was opened. */
+export type Opened =
+  | { state: 'pending' }
+  | { state: 'text'; text: string; bytes: number; cut: boolean }
+  | { state: 'outline'; outline: Outline; bytes: number }
+  | { state: 'failed'; error: RequestError };
+
+/** The place is told to the server when it has not changed for this many milliseconds. */
+const HINT_PAUSE = 200;
+
+/** What is needed to ask by fraction before anything was on screen. */
+export interface LastPlace {
+  /** Where the place was, from 0 to 1. */
+  fraction: number;
+  /** The size of the file. It counts as the end of the container until that is known. */
+  size: number;
+}
+
+/** One side of the stretch: above its first record (-1) or below its last (1). */
+interface Edge {
+  /** The container has no further record that way. */
+  ended: boolean;
+  /** The last request failed, and nothing has moved since. */
+  blocked: boolean;
+  fetch: Running | null;
+}
+
+/** A `view.window` that is not finished. */
+interface Running {
+  stop(): void;
+  checked: number;
+}
+
+interface Wish {
+  from: WindowFrom;
+  dir: Direction;
+  found(record: ViewRecord | null): void;
+}
+
+interface Search extends Wish, Running {
+  /** The server answered, but the records are still to come. */
+  waits: boolean;
+  /** Nothing was found in the direction that was asked for. */
+  isOtherWay: boolean;
+  /** The records in the cache are out of date: none of them stays. */
+  isFresh: boolean;
+}
+
+interface Opening {
+  opened: Opened;
+  stop: AbortController;
+}
+
+const nothing = () => {};
+const noEdge = (): Edge => ({ ended: false, blocked: false, fetch: null });
+/** An inserted record never has a number. */
+const lacksNumber = ({ number, state }: ViewRecord) => number === null && state !== 'inserted';
+
+export class Windows {
+  /** With `records` and `end` filled in as soon as they are known. */
+  readonly view: View;
+  readonly #client: Client;
+  readonly #file: FileId;
+  readonly #container: ContainerPath;
+  readonly #limits: Limits;
+  readonly #size: number;
+  /** The view is closed, or its connection is gone and the view with it. */
+  #isOver = false;
+  readonly #running = new Set<Running>();
+  readonly #unsubscribe: (() => void)[];
+
+  /** The stretch of records, and the position of each in it. */
+  #records: ViewRecord[] = [];
+  #positions = new Map<RecordId, number>();
+  readonly #edges: Record<Direction, Edge> = { 1: noEdge(), [-1]: noEdge() };
+  #syntaxError: DocumentError | null = null;
+
+  #search: Search | null = null;
+  #nextSearch: Wish | null = null;
+  /** A record outside the cache that `next` has looked for. */
+  #lookedFor: RecordId | null = null;
+
+  #screen: { top: RecordId; bottom: RecordId } | null = null;
+  /** The record that was asked for last, for when nothing is on screen yet. */
+  #cursor: RecordId | null = null;
+  #fraction: number;
+  #hinted: RecordId | null = null;
+  #hintTimer: ReturnType<typeof setTimeout> | undefined;
+
+  #whole = false;
+  readonly #openings = new Map<RecordId, Map<string, Opening>>();
+  /** What opening a record has told about it. A later window does not know it. */
+  readonly #checks = new Map<RecordId, Pick<ViewRecord, 'valid' | 'reason'>>();
+
+  readonly #changeListeners = new Set<() => void>();
+  readonly #failureListeners = new Set<(error: RequestError) => void>();
+
+  /** @param last  the place where the container was left, if it was open before */
+  constructor(
+    client: Client,
+    file: FileId,
+    container: ContainerPath,
+    view: View,
+    limits: Limits,
+    last: LastPlace = { fraction: 0, size: 0 },
+  ) {
+    this.#client = client;
+    this.#file = file;
+    this.#container = container;
+    this.view = { ...view };
+    this.#limits = limits;
+    this.#size = last.size;
+    this.#fraction = last.fraction;
+    this.#unsubscribe = [
+      client.on('index.progress', (event) => this.#indexed(event)),
+      client.onState((state) => {
+        if (state !== 'open') this.#end();
+      }),
+    ];
+  }
+
+  /** The error row after the last record. `null` until its place was reached. */
+  get syntaxError(): DocumentError | null {
+    return this.#syntaxError;
+  }
+
+  /** The number of records that were tested for the request that runs now. 0 without a spec. */
+  get checked(): number {
+    const running = this.#search ?? this.#edges[1].fetch ?? this.#edges[-1].fetch;
+    return running?.checked ?? 0;
+  }
+
+  /** A record that is in the cache. */
+  record(id: RecordId): ViewRecord | null {
+    const position = this.#positions.get(id);
+    return position === undefined ? null : (this.#records[position] ?? null);
+  }
+
+  /**
+   * The record beside another one, in the order of the server. Asks for it when it
+   * is not here. For a record that the server no longer knows it stays `pending`;
+   * `record` then gives `null` for it, and only `seek` leads on.
+   */
+  next(id: RecordId, dir: Direction): Neighbour {
+    const position = this.#positions.get(id);
+    if (position === undefined) {
+      if (!this.#search && this.#lookedFor !== id) {
+        this.#start({ from: { id }, dir, found: nothing });
+        this.#lookedFor = id;
+      }
+      return 'pending';
+    }
+    this.#cursor = id;
+    const neighbour = this.#records[position + dir];
+    if (neighbour) return neighbour;
+    if (this.#edges[dir].ended) return 'end';
+    this.#fetch(dir);
+    return 'pending';
+  }
+
+  // ------------------------------------------------------------------ searches
+
+  /**
+   * Looks for a record. Only one search runs. A new one replaces one that waits;
+   * one with a fraction that is on its way is finished first, and then only the
+   * newest is sent. `found` gets `null` when the container has no records.
+   */
+  seek(from: WindowFrom, dir: Direction, found: (record: ViewRecord | null) => void): void {
+    if (this.#isOver) return;
+    this.#unblock();
+    const wish = { from, dir, found };
+    const search = this.#search;
+    // One that waits for the index may wait for minutes.
+    if (search && 'fraction' in search.from && !search.waits) {
+      this.#nextSearch = wish;
+      return;
+    }
+    search?.stop();
+    this.#start(wish);
+  }
+
+  /** Ends the running search, with `cancel` if it was sent. */
+  stopSeek(): void {
+    if (!this.#search) return;
+    this.#search.stop();
+    this.#search = null;
+    this.#nextSearch = null;
+    this.#changed();
+  }
+
+  /** Whether a search runs. */
+  get seeking(): boolean {
+    return this.#search !== null;
+  }
+
+  #start(wish: Wish, options: Partial<Pick<Search, 'isOtherWay' | 'isFresh'>> = {}): void {
+    const search: Search = {
+      ...wish,
+      isOtherWay: false,
+      isFresh: false,
+      ...options,
+      waits: false,
+      checked: 0,
+      stop: nothing,
+    };
+    this.#search = search;
+    let fetch: Running | null = null; // set when a record was found and more are to come
+    const sent = this.#ask(wish.from, wish.dir, this.#limits.windowRecords, true, {
+      part: (part) => {
+        if (fetch) this.#extend(wish.dir, fetch, part);
+        else if (this.#search === search) fetch = this.#searched(search, part);
+      },
+      failed: (error) => {
+        if (fetch) this.#fetchFailed(wish.dir, fetch, error);
+        else if (this.#search === search) this.#searchFailed(search, error);
+      },
+    });
+    search.stop = sent.stop;
+  }
+
+  /** Reads the answer to a search. Gives what still runs after a record was found. */
+  #searched(search: Search, part: WindowPart): Running | null {
+    const { dir, isOtherWay, isFresh } = search;
+    const { records, end } = part;
+    search.checked = part.checked;
+    search.waits = end === 'pending' && records.length === 0;
+    if (this.#nextSearch) {
+      search.stop();
+      this.#startNext();
+      return null;
+    }
+    if (search.waits) {
+      this.#changed();
+      return null;
+    }
+    if (part.syntaxError) this.#syntaxError = part.syntaxError;
+    if (records.length === 0 && !isOtherWay && this.view.records !== 0) {
+      this.#start({ ...search, dir: dir === 1 ? -1 : 1 }, { isOtherWay: true, isFresh });
+      return null;
+    }
+
+    this.#search = null;
+    if (isFresh || records.length === 0) this.#setRecords([]);
+    const found = (dir === 1 ? records[0] : records.at(-1)) ?? null;
+    let fetch: Running | null = null;
+    if (found) {
+      const isAtEdge = this.#merge(records, dir, end === 'end');
+      if (end === 'pending' && isAtEdge) {
+        fetch = { stop: search.stop, checked: part.checked };
+        this.#edges[dir].fetch?.stop();
+        this.#edges[dir].fetch = fetch;
+      } else {
+        search.stop();
+      }
+      this.#cursor = found.id;
+      this.#fraction = this.#fractionOf(found);
+      this.#trim();
+    } else {
+      this.#edges[1].ended = true;
+      this.#edges[-1].ended = true;
+    }
+    search.found(found);
+    this.#changed();
+    return fetch;
+  }
+
+  #searchFailed(search: Search, error: RequestError): void {
+    this.#search = null;
+    if (error.code === 'bad_id' && 'id' in search.from && !this.#nextSearch) {
+      this.#start({ ...search, from: { fraction: this.#fraction } }, { isFresh: true });
+      return;
+    }
+    if (error.code !== 'cancelled' && error.code !== 'bad_id') {
+      this.#edges[1].blocked = true;
+      this.#edges[-1].blocked = true;
+      this.#report(error);
+    }
+    this.#startNext();
+    this.#changed(); // `seeking` is another one now
+  }
+
+  #startNext(): void {
+    const wish = this.#nextSearch;
+    this.#nextSearch = null;
+    if (wish) this.#start(wish);
+  }
+
+  /** The server does not know a record of the cache any more. */
+  #askByFraction(): void {
+    if (this.#search) return;
+    this.#start({ from: { fraction: this.#fraction }, dir: 1, found: nothing }, { isFresh: true });
+  }
+
+  // ------------------------------------------------------- what is on screen
+
+  /** Tells what is on screen. Fetches ahead, forgets far records, and sends `view.hint`. */
+  look(top: RecordId, bottom: RecordId, dir: Direction): void {
+    if (this.#screen?.top !== top || this.#screen.bottom !== bottom) this.#unblock();
+    this.#screen = { top, bottom };
+    this.#hint(top);
+    const first = this.#positions.get(top);
+    const last = this.#positions.get(bottom);
+    if (first === undefined || last === undefined) return;
+    this.#fraction = this.#fractionOf(this.#records[first] as ViewRecord);
+    const left = dir === 1 ? this.#records.length - 1 - last : first;
+    if (left < UI_PREFETCH_SCREENS * (last - first + 1)) this.#fetch(dir);
+  }
+
+  /** Asks for whole texts from now on (records start open), or for one-line texts. */
+  setWhole(whole: boolean): void {
+    this.#whole = whole;
+  }
+
+  /** The place of a record in the bytes of the container, from 0 to 1. */
+  #fractionOf({ at }: ViewRecord): number {
+    const { start, end } = this.view;
+    const length = (end ?? this.#size) - start;
+    return length > 0 ? Math.min(1, Math.max(0, (at - start) / length)) : 0;
+  }
+
+  #hint(top: RecordId): void {
+    if (top === this.#hinted || this.#isOver) return;
+    this.#hinted = top;
+    clearTimeout(this.#hintTimer);
+    this.#hintTimer = setTimeout(() => {
+      this.#client.request('view.hint', { view: this.view.id, anchor: top }).catch((error: RequestError) => {
+        // The view is gone. No window may be asked for soon, so it is told here.
+        if (error.code === 'not_open') this.#report(error);
+      });
+    }, HINT_PAUSE);
+  }
+
+  // ------------------------------------------------------------ opened records
+
+  /**
+   * The text to unfold. Asks for it once when the one-line text was cut. `path` opens a stub.
+   * When the answer arrives and the record in the cache has `valid: null`, its `valid` is set from
+   * the answer, and its `reason` when the answer says `false`; then `onChange` is called. A `valid`
+   * that is not `null` is never overwritten: in a schema check `reason` holds the first violation.
+   */
+  opened(id: RecordId, path: ValuePath = []): Opened {
+    const record = this.record(id);
+    if (record && !record.cut && path.length === 0) {
+      return { state: 'text', text: record.text, bytes: record.bytes ?? record.text.length, cut: false };
+    }
+    const known = this.#openings.get(id)?.get(keyOf(path));
+    if (known) return known.opened;
+    const opening: Opening = { opened: { state: 'pending' }, stop: new AbortController() };
+    if (this.#isOver) return opening.opened;
+    let ofRecord = this.#openings.get(id);
+    if (!ofRecord) {
+      ofRecord = new Map();
+      this.#openings.set(id, ofRecord);
+    }
+    ofRecord.set(keyOf(path), opening);
+    this.#open(id, path, opening);
+    return opening.opened;
+  }
+
+  /** Cancels the reading of a large record. The next `opened` asks again, also after a failure. */
+  stopOpening(id: RecordId): void {
+    for (const [key, { opened, stop }] of this.#openings.get(id) ?? []) {
+      if (opened.state !== 'pending' && opened.state !== 'failed') continue;
+      stop.abort();
+      this.#openings.get(id)?.delete(key);
+    }
+  }
+
+  async #open(id: RecordId, path: ValuePath, opening: Opening): Promise<void> {
+    const fields = {
+      file: this.#file,
+      container: this.#container,
+      record: id,
+      ...(path.length > 0 && { path }),
+    };
+    const isWanted = () => this.#openings.get(id)?.get(keyOf(path)) === opening;
+    try {
+      const answer = await this.#client.request('record.get', fields, opening.stop.signal);
+      if (!isWanted()) return;
+      const { bytes } = answer;
+      opening.opened =
+        'outline' in answer
+          ? { state: 'outline', outline: answer.outline, bytes }
+          : { state: 'text', text: answer.text, bytes, cut: answer.cut ?? false };
+      this.#noteCheck(id, answer);
+    } catch (error) {
+      if (!isWanted()) return;
+      const { code } = error as RequestError;
+      if (code === 'cancelled' || code === 'disconnected') this.#openings.get(id)?.delete(keyOf(path));
+      else opening.opened = { state: 'failed', error: error as RequestError };
+    }
+    this.#changed();
+  }
+
+  /** Opening a large record is what checks it. */
+  #noteCheck(id: RecordId, { valid, reason }: RecordGetAnswer): void {
+    if (valid === null) return;
+    this.#checks.set(id, { valid, ...(!valid && reason !== undefined && { reason }) });
+    const position = this.#positions.get(id);
+    if (position !== undefined) {
+      this.#records[position] = this.#withCheck(this.#records[position] as ViewRecord);
+    }
+  }
+
+  #withCheck(record: ViewRecord): ViewRecord {
+    return record.valid === null ? { ...record, ...this.#checks.get(record.id) } : record;
+  }
+
+  #forgetOpened(id: RecordId): void {
+    for (const { stop } of this.#openings.get(id)?.values() ?? []) stop.abort();
+    this.#openings.delete(id);
+  }
+
+  // --------------------------------------------------------------- the stretch
+
+  #setRecords(records: ViewRecord[]): void {
+    const before = this.#records;
+    this.#records = records;
+    this.#positions = new Map(records.map(({ id }, position) => [id, position]));
+    for (const { id } of before) if (!this.#positions.has(id)) this.#forgetOpened(id);
+    if (records.length === 0) {
+      this.#resetEdge(1);
+      this.#resetEdge(-1);
+    }
+  }
+
+  /**
+   * Puts a window into the stretch. If the two have no record in common, the window
+   * is the new stretch. Says whether the window now is the edge towards `dir`.
+   */
+  #merge(window: ViewRecord[], dir: Direction, isEnd: boolean): boolean {
+    const records = window.map((record) => this.#withCheck(record));
+    const first = this.#positions.get((records[0] as ViewRecord).id);
+    const last = this.#positions.get((records.at(-1) as ViewRecord).id);
+    const above = first === undefined ? [] : this.#records.slice(0, first);
+    const below = last === undefined ? [] : this.#records.slice(last + 1);
+    if (first === undefined) this.#resetEdge(-1);
+    if (last === undefined) this.#resetEdge(1);
+    this.#setRecords([...above, ...records, ...below]);
+    const isAtEdge = (dir === 1 ? below : above).length === 0;
+    if (isEnd && isAtEdge) this.#edges[dir].ended = true;
+    this.#checkNumbers(records);
+    return isAtEdge;
+  }
+
+  #resetEdge(dir: Direction): void {
+    this.#edges[dir].fetch?.stop();
+    Object.assign(this.#edges[dir], noEdge());
+  }
+
+  #unblock(): void {
+    this.#edges[1].blocked = false;
+    this.#edges[-1].blocked = false;
+    this.#lookedFor = null;
+  }
+
+  /** Asks for the records beyond an edge, unless that is under way or of no use. */
+  #fetch(dir: Direction): void {
+    const edge = this.#edges[dir];
+    const from = dir === 1 ? this.#records.at(-1) : this.#records[0];
+    if (this.#isOver || !from || edge.fetch || edge.ended || edge.blocked) return;
+    const fetch = this.#ask({ id: from.id }, dir, this.#limits.windowRecords, false, {
+      part: (part) => this.#extend(dir, fetch, part),
+      failed: (error) => this.#fetchFailed(dir, fetch, error),
+    });
+    edge.fetch = fetch;
+  }
+
+  /** Adds the records of a fetch at its edge. */
+  #extend(dir: Direction, fetch: Running, part: WindowPart): void {
+    const edge = this.#edges[dir];
+    if (edge.fetch !== fetch) return;
+    fetch.checked = part.checked;
+    if (part.end !== 'pending') edge.fetch = null;
+    if (part.end === 'end') edge.ended = true;
+    // The server never does this. It would be asked again with every frame.
+    if (part.end === null && part.records.length === 0) edge.blocked = true;
+    if (part.syntaxError) this.#syntaxError = part.syntaxError;
+    const records = part.records
+      .filter(({ id }) => !this.#positions.has(id))
+      .map((record) => this.#withCheck(record));
+    this.#setRecords(dir === 1 ? [...this.#records, ...records] : [...records, ...this.#records]);
+    this.#checkNumbers(records);
+    this.#trim();
+    this.#changed();
+  }
+
+  #fetchFailed(dir: Direction, fetch: Running, error: RequestError): void {
+    const edge = this.#edges[dir];
+    if (edge.fetch !== fetch) return;
+    edge.fetch = null;
+    if (error.code === 'bad_id') {
+      this.#askByFraction();
+      return;
+    }
+    edge.blocked = true;
+    if (error.code !== 'cancelled') this.#report(error);
+  }
+
+  /** The first and last position that must stay: the screen, or the place asked for last. */
+  #kept(): [first: number, last: number] {
+    const top = this.#positions.get(this.#screen?.top ?? '');
+    const bottom = this.#positions.get(this.#screen?.bottom ?? '');
+    if (top !== undefined && bottom !== undefined) return [top, bottom];
+    const cursor = top ?? bottom ?? this.#positions.get(this.#cursor ?? '') ?? 0;
+    return [cursor, cursor];
+  }
+
+  /** Forgets the records that are farthest from the screen. */
+  #trim(): void {
+    const over = this.#records.length - UI_WINDOW_CACHE_RECORDS;
+    if (over <= 0) return;
+    const [first, last] = this.#kept();
+    const above = first;
+    const below = this.#records.length - 1 - last;
+    const fromTop = above > below ? Math.min(over, above) : Math.max(0, over - below);
+    this.#cutTo(fromTop, this.#records.length - Math.min(below, over - fromTop));
+  }
+
+  /** Keeps only the records from `start` up to, but not with, `end`. */
+  #cutTo(start: number, end: number): void {
+    if (start > 0) this.#resetEdge(-1);
+    if (end < this.#records.length) this.#resetEdge(1);
+    this.#setRecords(this.#records.slice(start, end));
+  }
+
+  // ----------------------------------------------------------------- the index
+
+  #indexed({ file, container, bytes, records, done }: IndexProgress): void {
+    if (!done || file !== this.#file || keyOf(container) !== keyOf(this.#container)) return;
+    const { view } = this;
+    const end = view.start + bytes;
+    if (view.records === records && view.end === end) return;
+    const hasGrown = view.end !== null;
+    view.records = records;
+    view.end = end;
+    this.#correctNumbers();
+    if (hasGrown) this.#readEndAgain();
+    this.#changed();
+  }
+
+  /** Asks again for the records on screen that have an estimate, and drops the others that do. */
+  #correctNumbers(): void {
+    if (!this.#records.some(lacksNumber)) return;
+    let [first, last] = this.#kept();
+    if (!this.#screen) last = Math.min(this.#records.length, first + this.#limits.windowRecords) - 1;
+    const hasNumber = (position: number) => {
+      const record = this.#records[position];
+      return record !== undefined && !lacksNumber(record);
+    };
+    while (hasNumber(first - 1)) first -= 1;
+    while (hasNumber(last + 1)) last += 1;
+    this.#cutTo(first, last + 1);
+    this.#askNumbers();
+  }
+
+  /** The server may have made a window before it was done with the index. */
+  #checkNumbers(added: ViewRecord[]): void {
+    if (this.view.records !== null && added.some(lacksNumber)) this.#askNumbers();
+  }
+
+  /** @param before  the first record without a number when it was asked last */
+  #askNumbers(before: RecordId | null = null): void {
+    const first = this.#records.find(lacksNumber);
+    const last = this.#records.findLastIndex(lacksNumber);
+    if (!first || first.id === before) return;
+    const count = Math.min(this.#limits.windowRecords, last - (this.#positions.get(first.id) ?? 0) + 1);
+    this.#ask({ id: first.id }, 1, count, true, {
+      part: ({ records, end }) => {
+        for (const record of records) {
+          const position = this.#positions.get(record.id);
+          if (position !== undefined) this.#records[position] = this.#withCheck(record);
+        }
+        this.#changed();
+        if (end !== 'pending') this.#askNumbers(first.id);
+      },
+      failed: (error) => this.#rereadFailed(error),
+    });
+  }
+
+  /** Text was added to the file: there are more records, and the last one may be longer. */
+  #readEndAgain(): void {
+    const last = this.#records.at(-1);
+    const edge = this.#edges[1];
+    if (!last || !edge.ended) return;
+    edge.ended = false;
+    this.#ask({ id: last.id }, 1, this.#limits.windowRecords, true, {
+      part: ({ records, end }) => {
+        if (!records[0] || !this.#positions.has(records[0].id)) return;
+        this.#forgetOpened(last.id);
+        this.#merge(records, 1, end === 'end');
+        this.#trim();
+        this.#changed();
+      },
+      failed: (error) => this.#rereadFailed(error),
+    });
+  }
+
+  #rereadFailed(error: RequestError): void {
+    if (error.code === 'bad_id') this.#askByFraction();
+    else if (error.code !== 'cancelled') this.#report(error);
+  }
+
+  // ------------------------------------------------------ requests and listeners
+
+  #ask(
+    from: WindowFrom,
+    dir: Direction,
+    count: number,
+    inclusive: boolean,
+    on: { part(part: WindowPart): void; failed(error: RequestError): void },
+  ): Running {
+    const running: Running = { stop: nothing, checked: 0 };
+    if (this.#isOver) return running;
+    const fields = { view: this.view.id, from, dir, count, inclusive, ...(this.#whole && { whole: true }) };
+    const cancel = this.#client.window(fields, {
+      part: (part) => {
+        if (part.end !== 'pending') this.#running.delete(running);
+        on.part(part);
+      },
+      failed: (error) => {
+        this.#running.delete(running);
+        on.failed(error);
+      },
+    });
+    running.stop = () => {
+      this.#running.delete(running);
+      cancel();
+    };
+    this.#running.add(running);
+    return running;
+  }
+
+  /** Called after records, texts, `view` or `syntaxError` changed, and when a search has ended. */
+  onChange(listener: () => void): () => void {
+    this.#changeListeners.add(listener);
+    return () => this.#changeListeners.delete(listener);
+  }
+
+  /**
+   * Called when a window or a search fails with a code that this class does not handle itself.
+   * It handles `bad_id` (it asks again by fraction) and `cancelled` (nothing happens).
+   * A failure ends only the search that failed: its `found` is not called. A search that waited
+   * behind it is sent then, as after a success: it is the user's newer wish.
+   * The failed window is asked for again only after `seek`, or when `look` names another top or
+   * bottom record. So a disk that fails does not cause a request with every frame.
+   */
+  onFailure(listener: (error: RequestError) => void): () => void {
+    this.#failureListeners.add(listener);
+    return () => this.#failureListeners.delete(listener);
+  }
+
+  /** Closes the view on the server and stops all requests. */
+  close(): void {
+    if (!this.#isOver) {
+      this.#end();
+      this.#client.request('view.close', { view: this.view.id }).catch(nothing); // gone already
+    }
+    this.#changeListeners.clear();
+    this.#failureListeners.clear();
+  }
+
+  /** After this nothing is sent. The records stay, so that they can be shown further. */
+  #end(): void {
+    if (this.#isOver) return;
+    this.#isOver = true;
+    clearTimeout(this.#hintTimer);
+    for (const stop of this.#unsubscribe) stop();
+    for (const { stop } of [...this.#running]) stop();
+    for (const ofRecord of this.#openings.values()) for (const { stop } of ofRecord.values()) stop.abort();
+    this.#search = null;
+    this.#nextSearch = null;
+  }
+
+  #changed(): void {
+    for (const listener of [...this.#changeListeners]) listener();
+  }
+
+  #report(error: RequestError): void {
+    for (const listener of [...this.#failureListeners]) listener(error);
+  }
+}

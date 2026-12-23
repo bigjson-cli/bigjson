@@ -1,0 +1,459 @@
+// The window cache on the demo server.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Client } from '../src/client.ts';
+import type { SampleFile, SampleRecord } from '../src/demo/data.ts';
+import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
+import type { ContainerPath, RecordId, ViewRecord, WindowFrom } from '../src/protocol/index.ts';
+import { Windows } from '../src/windows.ts';
+import { failure, TestBackend, testClient, until } from './backend.ts';
+import { settle } from './connect.ts';
+
+const clients: Client[] = [];
+afterEach(() => {
+  for (const client of clients.splice(0)) client.close();
+});
+
+interface Opened {
+  backend: TestBackend;
+  windows: Windows;
+  failed: ReturnType<typeof vi.fn>;
+  /** Searches, and waits for the record. */
+  find(from: WindowFrom): Promise<ViewRecord>;
+  /** The record beside another one, as soon as it is there. */
+  next(id: RecordId, dir: 1 | -1): Promise<ViewRecord | 'end'>;
+  /** The records in the cache from one on, downwards. Asks for nothing. */
+  cached(id: RecordId): ViewRecord[];
+}
+
+/** File 1 is `events-2026-12.jsonl`, file 2 `orders.json`. */
+async function open(options: DemoOptions = {}, file = 1, container: ContainerPath = []): Promise<Opened> {
+  const backend = new TestBackend(new DemoServer(options));
+  const client = testClient(backend);
+  clients.push(client);
+  const { view } = await client.request('view.open', { file, container, spec: null });
+  const limits = client.hello?.limits;
+  const size = client.hello?.files.find(({ id }) => id === file)?.size ?? 0;
+  if (!limits) throw new Error('no limits');
+  const windows = new Windows(client, file, container, view, limits, { fraction: 0, size });
+  const failed = vi.fn();
+  windows.onFailure(failed);
+  return {
+    backend,
+    windows,
+    failed,
+    find: async (from) => {
+      let found: ViewRecord | null | undefined;
+      windows.seek(from, 1, (record) => {
+        found = record;
+      });
+      await until(() => found !== undefined, 'a record');
+      return found as ViewRecord;
+    },
+    next: async (id, dir) => {
+      await until(() => windows.next(id, dir) !== 'pending', 'a neighbour');
+      return windows.next(id, dir) as ViewRecord | 'end';
+    },
+    cached: (id) => {
+      const { root } = backend.server.file(file);
+      const records: ViewRecord[] = [];
+      for (let index = root.indexFrom(Number(id)); index < root.count; index++) {
+        const record = windows.record(root.record(index).id);
+        if (!record) break;
+        records.push(record);
+      }
+      return records;
+    },
+  };
+}
+
+const SLOW = { indexing: { steps: 4, every: 1_000_000 } }; // the first step never comes
+const nothing = () => {};
+
+/** A file of the records of a test. */
+const sampleOf = (records: SampleRecord[]): SampleFile => ({
+  dir: '/',
+  name: 'odd.jsonl',
+  kind: 'jsonl',
+  sizeLabel: '',
+  content: {
+    count: records.length,
+    // Next to no blanks between them.
+    recordBytes: records.reduce((sum, { text }) => sum + text.length + 1, 1) / records.length,
+    make: (index) => records[index] as SampleRecord,
+  },
+});
+
+describe('neighbours in file order', () => {
+  it.each([
+    ['indexed', {}],
+    ['while it is indexed', SLOW],
+  ])('%s', async (_, options) => {
+    const { backend, windows, find, next } = await open(options);
+    const { root } = backend.server.file(1);
+    const first = await find({ fraction: 0 });
+    const ids = [first.id];
+    for (let i = 1; i < 1_000; i++) ids.push(((await next(ids.at(-1) ?? '', 1)) as ViewRecord).id);
+    expect(ids).toEqual(Array.from({ length: 1_000 }, (_, index) => root.record(index).id));
+    const back = [ids.at(-1) ?? ''];
+    for (let i = 1; i < 1_000; i++) back.push(((await next(back.at(-1) ?? '', -1)) as ViewRecord).id);
+    expect(back).toEqual(ids.toReversed());
+    expect(windows.next(first.id, -1)).toBe('pending'); // not known before it was asked for
+    expect(await next(first.id, -1)).toBe('end');
+    const last = await find({ fraction: 1 });
+    expect(last.id).toBe(root.record(root.count - 1).id);
+    expect(await next(last.id, 1)).toBe('end');
+  });
+});
+
+it('it fetches ahead', async () => {
+  const { backend, windows, find, cached } = await open();
+  const all = cached((await find({ fraction: 0.5 })).id);
+  expect(all).toHaveLength(200);
+  await settle();
+  backend.sent.length = 0;
+  const id = (index: number) => all[index]?.id ?? '';
+  windows.look(id(50), id(69), 1); // 130 below: more than two screens
+  expect(backend.count('view.window')).toBe(0);
+  windows.look(id(150), id(169), 1); // 30 below
+  windows.look(id(151), id(170), 1);
+  expect(backend.requests('view.window')).toMatchObject([
+    { from: { id: id(199) }, dir: 1, inclusive: false },
+  ]);
+  await until(() => typeof windows.next(id(199), 1) === 'object');
+  expect(backend.count('view.window')).toBe(1);
+  windows.look(id(10), id(29), -1);
+  expect(backend.requests('view.window')[1]).toMatchObject({ from: { id: id(0) }, dir: -1 });
+});
+
+it('it forgets far records', async () => {
+  const { windows, find, next } = await open();
+  const ids = [(await find({ fraction: 0 })).id];
+  let most = 0;
+  for (let i = 1; i < 10_000; i++) {
+    ids.push(((await next(ids.at(-1) ?? '', 1)) as ViewRecord).id);
+    if (i < 30 || i % 100 !== 0) continue;
+    windows.look(ids.at(-30) ?? '', ids.at(-1) ?? '', 1);
+    most = Math.max(most, ids.filter((id) => windows.record(id)).length);
+    expect(ids.slice(-30).every((id) => windows.record(id))).toBe(true);
+  }
+  expect(most).toBeLessThanOrEqual(3_000);
+  expect(most).toBeGreaterThan(2_000);
+  expect(windows.record(ids[0] ?? '')).toBeNull();
+});
+
+it('the newest search wins', async () => {
+  const { backend, windows } = await open();
+  backend.sent.length = 0;
+  const found = [0.1, 0.2, 0.3, 0.4, 0.5].map((fraction) => {
+    const listener = vi.fn();
+    windows.seek({ fraction }, 1, listener);
+    return listener;
+  });
+  expect(windows.seeking).toBe(true);
+  await until(() => !windows.seeking);
+  expect(backend.requests('view.window').map(({ from }) => from)).toEqual([
+    { fraction: 0.1 },
+    { fraction: 0.5 },
+  ]);
+  expect(backend.count('cancel')).toBe(0);
+  expect(found.map(({ mock }) => mock.calls.length)).toEqual([0, 0, 0, 0, 1]);
+});
+
+it('a search for a number is cancelled', async () => {
+  const { backend, windows, find } = await open(SLOW);
+  backend.sent.length = 0;
+  const found = vi.fn();
+  windows.seek({ number: 900_000 }, 1, found);
+  await settle();
+  expect(windows.seeking).toBe(true);
+  await find({ fraction: 0.5 });
+  expect(backend.sent.map(({ op }) => op)).toEqual(['view.window', 'cancel', 'view.window']);
+  expect(found).not.toHaveBeenCalled();
+});
+
+it('a search that waits for the index gives way', async () => {
+  const { backend, windows } = await open(SLOW, 2);
+  backend.sent.length = 0;
+  windows.seek({ fraction: 0.5 }, 1, nothing);
+  await settle();
+  windows.seek({ fraction: 0.6 }, 1, nothing);
+  expect(backend.sent.map(({ op }) => op)).toEqual(['view.window', 'cancel', 'view.window']);
+  windows.stopSeek();
+  expect(windows.seeking).toBe(false);
+  expect(backend.sent.at(-1)?.op).toBe('cancel');
+});
+
+it('an unknown record is asked for by fraction', async () => {
+  const { backend, windows, failed, find, cached } = await open();
+  const all = cached((await find({ fraction: 0.5 })).id);
+  await settle();
+  windows.look(all[20]?.id ?? '', all[40]?.id ?? '', 1);
+  backend.sent.length = 0;
+  backend.reply = (message) =>
+    message.op === 'view.window' && 'id' in message.from ? failure('bad_id') : undefined;
+  expect(windows.next(all.at(-1)?.id ?? '', 1)).toBe('pending');
+  await until(() => backend.count('view.window') === 2 && !windows.seeking);
+  const from = backend.requests('view.window')[1]?.from;
+  expect(from && 'fraction' in from && from.fraction).toBeCloseTo(0.5, 3);
+  expect(windows.record(all[20]?.id ?? '')).not.toBeNull();
+  expect(windows.record(all[0]?.id ?? '')).toBeNull(); // what was there is out of date
+
+  const found = vi.fn(); // a search of the user finds what is there now
+  windows.seek({ id: '5' }, 1, found);
+  await until(() => found.mock.calls.length > 0);
+  expect(found.mock.calls[0]?.[0]).not.toBeNull();
+  expect(failed).not.toHaveBeenCalled();
+});
+
+it('numbers are corrected after the index', async () => {
+  const { backend, windows, find, cached } = await open({ indexing: { steps: 2, every: 150 } });
+  const all = cached((await find({ fraction: 0.9 })).id);
+  expect(all[0]).toMatchObject({ number: null, estimate: expect.any(Number) });
+  windows.look(all[5]?.id ?? '', all[24]?.id ?? '', 1);
+  await until(() => windows.view.records !== null, 'the end of the index');
+  expect(windows.record(all[4]?.id ?? '')).toBeNull();
+  expect(windows.record(all[25]?.id ?? '')).toBeNull();
+  await until(() => windows.record(all[24]?.id ?? '')?.number !== null, 'the numbers');
+  const { root } = backend.server.file(1);
+  const onScreen = all.slice(5, 25);
+  expect(onScreen.map(({ id }) => root.record((windows.record(id)?.number ?? 0) - 1).id)).toEqual(
+    onScreen.map(({ id }) => id),
+  );
+  expect(windows.view).toMatchObject({ records: 1_000_000, end: backend.server.file(1).info.size });
+});
+
+it('more records after the file grew', async () => {
+  const { backend, windows, find, next, cached } = await open();
+  const last = await find({ fraction: 1 });
+  expect(await next(last.id, 1)).toBe('end');
+  const { size } = backend.server.file(1).info;
+  const added: ViewRecord = {
+    id: `${size}`,
+    at: size,
+    number: 1_000_001,
+    bytes: 8,
+    valid: true,
+    text: '{"a": 1}',
+  };
+  backend.reply = ({ op }) =>
+    op === 'view.window' ? { records: [last, added], end: 'end', checked: 0, rev: 0 } : undefined;
+  backend.push({
+    ev: 'index.progress',
+    file: 1,
+    container: [],
+    bytes: size + 9,
+    records: 1_000_001,
+    done: true,
+  });
+  await until(() => windows.next(last.id, 1) !== 'pending');
+  expect(windows.view).toMatchObject({ records: 1_000_001, end: size + 9 });
+  expect(cached(last.id)[0]?.id).toBe(last.id);
+});
+
+describe('opened records', () => {
+  const long = `"${'x'.repeat(10_000)}"`;
+  const large = `"${'y'.repeat(1_100_000)}"`;
+  const RECORDS: SampleRecord[] = [
+    { text: '{"a":1}', valid: true },
+    { text: `{"a":${long}}`, valid: true },
+    { text: large.slice(0, -1), valid: false, reason: 'the value is not complete' },
+    { text: large, valid: true },
+    { text: long.slice(0, -1), valid: false, reason: 'control character in a string' },
+    { text: `{"list":[${'1,'.repeat(200_000)}1],"long":${large}}`, valid: true },
+  ];
+  async function openSample() {
+    const opened = await open({ samples: [sampleOf(RECORDS)] });
+    const records = opened.cached((await opened.find({ fraction: 0 })).id);
+    expect(records).toHaveLength(RECORDS.length);
+    await settle();
+    opened.backend.sent.length = 0;
+    return { ...opened, id: (index: number) => records[index]?.id ?? '' };
+  }
+
+  it('a cut record is opened once', async () => {
+    const { backend, windows, id } = await openSample();
+    expect(windows.opened(id(0))).toMatchObject({ state: 'text', cut: false });
+    expect(backend.count('record.get')).toBe(0);
+    expect(windows.opened(id(1))).toEqual({ state: 'pending' });
+    windows.opened(id(1));
+    await until(() => windows.opened(id(1)).state !== 'pending');
+    const opened = windows.opened(id(1));
+    expect(opened.state === 'text' && opened.text.trimEnd()).toBe(RECORDS[1]?.text);
+    expect(backend.count('record.get')).toBe(1);
+  });
+
+  it('an opened record learns whether it is valid', async () => {
+    const { backend, windows, id } = await openSample();
+    const changed = vi.fn();
+    windows.onChange(changed);
+    expect([2, 3, 4].map((index) => windows.record(id(index))?.valid)).toEqual([null, null, false]);
+    for (const [index, valid, reason] of [
+      [2, false, 'the value is not complete'],
+      [3, true, undefined],
+    ] as const) {
+      changed.mockClear();
+      windows.opened(id(index));
+      await until(() => windows.opened(id(index)).state !== 'pending');
+      expect(changed).toHaveBeenCalled();
+      expect(windows.record(id(index))).toMatchObject({ valid });
+      expect(windows.record(id(index))?.reason).toBe(reason);
+    }
+    backend.reply = ({ op }) =>
+      op === 'record.get' ? { rev: 0, bytes: 1, text: '"', valid: false, reason: 'another' } : undefined;
+    windows.opened(id(4));
+    await until(() => windows.opened(id(4)).state !== 'pending');
+    expect(windows.record(id(4))).toMatchObject({ valid: false, reason: 'control character in a string' });
+  });
+
+  it('an outline opens its stub', async () => {
+    const { windows, id } = await openSample();
+    windows.opened(id(5));
+    await until(() => windows.opened(id(5)).state !== 'pending');
+    const opened = windows.opened(id(5));
+    if (opened.state !== 'outline') throw new Error(opened.state);
+    const [stub] = opened.outline.parts.filter((part) => typeof part !== 'string');
+    expect(stub?.path).toEqual(['list']);
+    windows.opened(id(5), ['list']);
+    await until(() => windows.opened(id(5), ['list']).state !== 'pending');
+    expect(windows.opened(id(5), ['list'])).toMatchObject({
+      state: 'text',
+      text: `[${'1,'.repeat(200_000)}1]`,
+    });
+  });
+
+  it('a stopped or failed opening can be asked for again', async () => {
+    const { backend, windows, id } = await openSample();
+    backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    windows.opened(id(1));
+    windows.stopOpening(id(1));
+    expect(backend.sent.map(({ op }) => op)).toEqual(['record.get', 'cancel']);
+    backend.reply = ({ op }) => (op === 'record.get' ? failure('read_failed') : undefined);
+    windows.opened(id(1));
+    await until(() => windows.opened(id(1)).state === 'failed');
+    expect(backend.count('record.get')).toBe(2);
+    windows.stopOpening(id(1));
+    backend.reply = () => undefined;
+    windows.opened(id(1));
+    await until(() => windows.opened(id(1)).state === 'text');
+  });
+});
+
+it('an error row at the end', async () => {
+  const { find, cached } = await open({}, 2);
+  const syntaxError = { offset: 10, reason: 'unexpected character', context: '}' };
+  const records = cached((await find({ fraction: 0 })).id).slice(0, 2);
+  const second = await open({}, 2);
+  second.backend.reply = (message) => {
+    if (message.op !== 'view.window') return undefined;
+    return 'fraction' in message.from
+      ? { records: records.slice(0, 1), end: null, checked: 0, rev: 0 }
+      : { records: records.slice(1), end: 'end', checked: 0, rev: 0, syntaxError };
+  };
+  const first = await second.find({ fraction: 0 });
+  expect(second.windows.syntaxError).toBeNull();
+  const last = (await second.next(first.id, 1)) as ViewRecord;
+  expect(second.windows.syntaxError).toEqual(syntaxError);
+  expect(await second.next(last.id, 1)).toBe('end');
+});
+
+describe('a failed window is reported', () => {
+  const failing =
+    (code: 'read_failed' | 'bad_id' | 'cancelled') =>
+    ({ op }: { op: string }) =>
+      op === 'view.window' ? failure(code) : undefined;
+
+  it('of a neighbour', async () => {
+    const { backend, windows, failed, find, cached } = await open();
+    const all = cached((await find({ fraction: 0.5 })).id);
+    await settle();
+    const id = (index: number) => all.at(index)?.id ?? '';
+    windows.look(id(-20), id(-1), -1);
+    await settle();
+    backend.sent.length = 0;
+    backend.reply = failing('read_failed');
+    windows.next(id(-1), 1);
+    await until(() => failed.mock.calls.length > 0);
+    for (let i = 0; i < 10; i++) {
+      expect(windows.next(id(-1), 1)).toBe('pending');
+      windows.look(id(-20), id(-1), 1); // a frame with the same rows
+    }
+    await settle();
+    expect(failed.mock.calls).toEqual([[expect.objectContaining({ code: 'read_failed' })]]);
+    expect(backend.count('view.window')).toBe(1);
+    windows.look(id(-21), id(-1), 1);
+    expect(backend.count('view.window')).toBe(2);
+  });
+
+  it('of a search', async () => {
+    const { backend, windows, failed, find, cached } = await open();
+    const all = cached((await find({ fraction: 0.5 })).id);
+    await settle();
+    backend.sent.length = 0;
+    backend.reply = failing('read_failed');
+    const found = vi.fn();
+    windows.seek({ fraction: 0.2 }, 1, found);
+    await until(() => failed.mock.calls.length > 0);
+    expect(failed).toHaveBeenCalledOnce();
+    expect(found).not.toHaveBeenCalled();
+    expect(windows.seeking).toBe(false);
+    for (let i = 0; i < 10; i++) windows.next(all.at(-1)?.id ?? '', 1);
+    expect(backend.count('view.window')).toBe(1);
+    windows.look(all.at(-20)?.id ?? '', all.at(-1)?.id ?? '', 1);
+    expect(backend.count('view.window')).toBe(2);
+  });
+
+  it.each(['bad_id', 'cancelled'] as const)('but not `%s`', async (code) => {
+    const { backend, windows, failed, find, cached } = await open();
+    const all = cached((await find({ fraction: 0.5 })).id);
+    await settle();
+    backend.sent.length = 0;
+    backend.reply = failing(code);
+    windows.next(all.at(-1)?.id ?? '', 1);
+    await settle();
+    windows.seek({ id: '7' }, 1, nothing);
+    await settle();
+    expect(failed).not.toHaveBeenCalled();
+    expect(windows.seeking).toBe(false);
+    expect(backend.count('view.window')).toBeLessThan(6);
+  });
+});
+
+it('a search that waits is sent after a failure', async () => {
+  const { backend, windows, failed } = await open();
+  const [first, second] = [vi.fn(), vi.fn()];
+  backend.reply = (message) =>
+    message.op === 'view.window' && 'fraction' in message.from && message.from.fraction === 0.2
+      ? failure('read_failed')
+      : undefined;
+  windows.seek({ fraction: 0.2 }, 1, first);
+  windows.seek({ fraction: 0.9 }, 1, second);
+  await until(() => second.mock.calls.length > 0);
+  expect(failed).toHaveBeenCalledOnce();
+  expect(first).not.toHaveBeenCalled();
+  expect(backend.count('view.window')).toBe(2);
+});
+
+it('the server learns what is on screen', async () => {
+  const { backend, windows, find, cached } = await open();
+  const all = cached((await find({ fraction: 0.5 })).id);
+  for (const top of [1, 2, 3]) windows.look(all[top]?.id ?? '', all[top + 20]?.id ?? '', 1);
+  expect(backend.count('view.hint')).toBe(0);
+  await until(() => backend.count('view.hint') > 0);
+  await settle();
+  expect(backend.requests('view.hint')).toMatchObject([{ anchor: all[3]?.id }]);
+});
+
+it('a closed view asks for nothing more', async () => {
+  const { backend, windows, find } = await open();
+  const { id } = await find({ fraction: 0.5 });
+  windows.seek({ number: 5 }, 1, nothing);
+  windows.look(id, id, 1);
+  windows.close();
+  const count = backend.sent.length;
+  expect(backend.sent.at(-1)?.op).toBe('view.close');
+  windows.next(id, -1);
+  windows.seek({ fraction: 0 }, 1, nothing);
+  windows.close();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  expect(backend.sent).toHaveLength(count);
+});
