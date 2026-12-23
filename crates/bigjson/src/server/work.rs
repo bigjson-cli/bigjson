@@ -17,8 +17,9 @@ const FOLDER_TIME_MAX: Duration = Duration::from_secs(10);
 /// together stay far below the number of blocking threads of the runtime.
 #[derive(Clone, Debug)]
 pub(crate) struct Work {
-    /// Windows and records.
-    pub reads: Arc<Semaphore>,
+    pub windows: Arc<Semaphore>,
+    /// Records, and the way to a container.
+    pub records: Arc<Semaphore>,
     /// Browsing, preferences, and looking whether a file changed.
     pub folders: Arc<Semaphore>,
     pub opens: Arc<Semaphore>,
@@ -36,7 +37,8 @@ impl Work {
     pub fn new() -> Self {
         let limit = |jobs| Arc::new(Semaphore::new(jobs));
         Self {
-            reads: limit(64),
+            windows: limit(64),
+            records: limit(64),
             folders: limit(64),
             opens: limit(16),
             uploads: limit(16),

@@ -19,7 +19,7 @@ use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use super::message::{self, LARGE_BYTES, Received, bad_request};
-use super::tab::{Call, Tab};
+use super::tab::{Call, Kind, Tab};
 use super::{records, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
@@ -216,7 +216,7 @@ impl Context {
         &self,
         job: impl FnOnce(&App) -> Result<T, Failure> + Send + 'static,
     ) -> Result<(), Failure> {
-        let _turn = self.tab.turn().await;
+        let _turn = self.tab.turn(Kind::Folder).await;
         let app = Arc::clone(&self.app);
         let result = self.app.work.in_folders(move || job(&app)).await??;
         self.answer(&result);
@@ -244,7 +244,7 @@ impl Context {
     }
 
     async fn locate(&self, request: FsLocate) -> Result<(), Failure> {
-        let _turn = self.tab.turn().await;
+        let _turn = self.tab.turn(Kind::Folder).await;
         let app = Arc::clone(&self.app);
         let work = &self.app.work;
         let answer = work.run(&work.searches, move || {
@@ -259,7 +259,7 @@ impl Context {
     // ---------------------------------------------------------------- files
 
     async fn open(&self, request: FileOpen) -> Result<(), Failure> {
-        let _turn = self.tab.turn().await;
+        let _turn = self.tab.turn(Kind::Open).await;
         let app = Arc::clone(&self.app);
         let work = &self.app.work;
         let opened = work.run(&work.opens, move || {
@@ -297,7 +297,7 @@ impl Context {
     }
 
     async fn reload(&self, request: FileReload) -> Result<(), Failure> {
-        let _turn = self.tab.turn().await;
+        let _turn = self.tab.turn(Kind::Open).await;
         let app = Arc::clone(&self.app);
         let work = &self.app.work;
         let read = work.run(&work.opens, move || {
@@ -327,10 +327,10 @@ impl Context {
         path: ContainerPath,
     ) -> Result<(Arc<File>, Arc<Track>), Failure> {
         let file = self.app.files.get(file)?;
-        let _turn = self.tab.turn().await;
+        let _turn = self.tab.turn(Kind::Record).await;
         let work = &self.app.work;
         let (of, cancel) = (Arc::clone(&file), self.call.cancel.clone());
-        let track = work.run(&work.reads, move || of.track(&path, &cancel));
+        let track = work.run(&work.records, move || of.track(&path, &cancel));
         let track = track.await?;
         self.note_change(&file, &track);
         Ok((file, track?))

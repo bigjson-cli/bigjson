@@ -11,6 +11,7 @@ use bigjson_core::limits::{WINDOW_MAX_RECORDS, WINDOW_MAX_TEXT_BYTES};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::requests::Context;
+use super::tab::Kind;
 use crate::failure::Failure;
 use crate::files::Waiter;
 use crate::files::convert::{document_error, record_offset, view_record};
@@ -72,11 +73,11 @@ pub(super) async fn answer(
     let mut is_first = true;
     loop {
         let part = {
-            let _turn = context.tab.turn().await;
+            let _turn = context.tab.turn(Kind::Window).await;
             waiter.mark();
             let track = Arc::clone(&view.track);
             let cancel = context.call.cancel.clone();
-            let part = work.run(&work.reads, move || find(&*track, search, &cancel));
+            let part = work.run(&work.windows, move || find(&*track, search, &cancel));
             let part = part.await?.map_err(Failure::from);
             context.note_change(&view.file, &part);
             let part = part?;

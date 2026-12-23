@@ -26,12 +26,24 @@ use crate::server::work::internal;
 /// on. An answer that is being made is still added.
 const ROOM_BYTES: usize = 8 * 1024 * 1024;
 
-/// Requests of one tab that work at the same time. Those that wait for an index
-/// or a profile do not count.
+/// Requests of one tab that work at the same time, for each [`Kind`]. Those that
+/// wait for an index or a profile do not count.
 const WORKING_MAX: usize = 8;
 
 /// Requests of one tab that have not ended, the waiting ones included.
 const OPEN_MAX: usize = 256;
+
+/// What a request spends its time on. The kinds do not wait for each other: a
+/// drive that hangs, or a record of many gigabytes, must not hold up scrolling.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Kind {
+    Window,
+    /// A record, or the way to a container.
+    Record,
+    /// Folders and preferences.
+    Folder,
+    Open,
+}
 
 /// One browser tab.
 pub(crate) struct Tab {
@@ -45,7 +57,8 @@ pub(crate) struct Tab {
     /// Bytes that were put in and not sent.
     waiting_bytes: watch::Sender<usize>,
     calls: Mutex<Calls>,
-    turns: Arc<Semaphore>,
+    /// One for each [`Kind`].
+    turns: [Arc<Semaphore>; 4],
 }
 
 #[derive(Default)]
@@ -109,7 +122,7 @@ impl Tab {
             news: Notify::new(),
             waiting_bytes: watch::Sender::new(0),
             calls: Mutex::default(),
-            turns: Arc::new(Semaphore::new(WORKING_MAX)),
+            turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
         }
     }
 
@@ -142,11 +155,14 @@ impl Tab {
         Some(call)
     }
 
-    /// Waits until one more request of this tab may work, and until the tab has
+    /// Waits until one more request of this kind may work, and until the tab has
     /// read enough of its answers.
-    pub async fn turn(&self) -> Option<OwnedSemaphorePermit> {
+    pub async fn turn(&self, kind: Kind) -> Option<OwnedSemaphorePermit> {
         // Nobody closes the semaphore.
-        let turn = Arc::clone(&self.turns).acquire_owned().await.ok();
+        let turn = Arc::clone(&self.turns[kind as usize])
+            .acquire_owned()
+            .await
+            .ok();
         self.has_room().await;
         turn
     }
@@ -465,6 +481,8 @@ fn written<T: Serialize>(call: &Call, answer: &T) -> Result<Utf8Bytes, Failure> 
 
 #[cfg(test)]
 mod tests {
+    use futures_util::FutureExt;
+
     use super::*;
     use crate::protocol::{ContainerPath, FilesUpdated, IndexProgress};
 
@@ -534,6 +552,22 @@ mod tests {
 
         tab.tell(&grown(None));
         assert_eq!(in_line(&tab)[3].get("added"), None);
+    }
+
+    #[tokio::test]
+    async fn a_kind_of_work_does_not_hold_up_the_others() {
+        let tab = Tab::new(1);
+        let mut hanging = Vec::new();
+        for _ in 0..WORKING_MAX {
+            hanging.push(tab.turn(Kind::Folder).await);
+        }
+        for kind in [Kind::Window, Kind::Record, Kind::Open] {
+            let turn = tab.turn(kind).now_or_never();
+            assert!(turn.is_some(), "{kind:?}");
+        }
+        assert!(tab.turn(Kind::Folder).now_or_never().is_none());
+        hanging.pop();
+        assert!(tab.turn(Kind::Folder).now_or_never().is_some());
     }
 
     #[test]

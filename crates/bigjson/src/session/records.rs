@@ -9,6 +9,7 @@ use bigjson_core::error::Error;
 use bigjson_core::path::PathStep;
 
 use super::requests::Context;
+use super::tab::Kind;
 use super::windows::{bad_id, is_ahead};
 use crate::failure::Failure;
 use crate::files::Waiter;
@@ -25,11 +26,11 @@ pub(super) async fn answer(context: &Context, request: RecordGet) -> Result<(), 
     let mut waiter = Waiter::new(&track);
     loop {
         {
-            let _turn = context.tab.turn().await;
+            let _turn = context.tab.turn(Kind::Record).await;
             waiter.mark();
             let (track, steps) = (Arc::clone(&track), Arc::clone(&steps));
             let cancel = context.call.cancel.clone();
-            let read = work.run(&work.reads, move || {
+            let read = work.run(&work.records, move || {
                 read(&*track, offset, &steps, full, &cancel)
             });
             let read = read.await?.map_err(Failure::from);
