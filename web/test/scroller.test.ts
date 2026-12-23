@@ -65,46 +65,44 @@ function random(seed: number): () => number {
 }
 
 describe('scrolling', () => {
-  it.each([
-    ['closed records', false],
-    ['open records of several heights', true],
-  ])(
-    'down and up again: %s',
-    async (_, isOpen) => {
-      const heightOf = (row: HTMLElement) => LINE * (1 + ((row.textContent?.length ?? 0) % 3));
-      const shown = await show({ samples: [isOpen ? events : records(20_000)] }, isOpen ? { heightOf } : {});
-      if (isOpen) {
-        shown.session.look.wrap = true;
-        shown.session.emit('look');
-        shown.session.foldAll(true, 3);
-      }
-      await goTo(shown, { number: 5_000 });
-      shown.wheel(7);
-      await settle();
-      const start = { ...shown.anchor() };
-      expect(start.px).toBe(7);
+  async function goDownAndUp(isOpen: boolean): Promise<void> {
+    const heightOf = (row: HTMLElement) => LINE * (1 + ((row.textContent?.length ?? 0) % 3));
+    const shown = await show({ samples: [isOpen ? events : records(20_000)] }, isOpen ? { heightOf } : {});
+    if (isOpen) {
+      shown.session.look.wrap = true;
+      shown.session.emit('look');
+      shown.session.foldAll(true, 3);
+    }
+    await goTo(shown, { number: 5_000 });
+    shown.wheel(7);
+    await settle();
+    const start = { ...shown.anchor() };
+    expect(start.px).toBe(7);
 
-      const next = random(1);
-      const steps = Array.from({ length: 500 }, () => Math.floor(next() * 400));
-      const pause = async () => {
-        if (next() < 0.3) await new Promise((resolve) => setTimeout(resolve));
-      };
-      for (const step of steps) {
-        shown.wheel(step);
-        await pause();
-      }
-      await until(() => (top(shown) ?? 0) > 5_000 + (isOpen ? 50 : 3_000));
-      await settle();
-      for (const step of steps) {
-        shown.wheel(-step);
-        await pause();
-      }
-      await until(() => shown.anchor().id === start.id);
-      await settle();
-      expect(shown.anchor()).toEqual(start);
-    },
-    20_000,
-  );
+    const next = random(1);
+    const steps = Array.from({ length: 500 }, () => Math.floor(next() * 400));
+    const pause = async () => {
+      if (next() < 0.3) await new Promise((resolve) => setTimeout(resolve));
+    };
+    for (const step of steps) {
+      shown.wheel(step);
+      await pause();
+    }
+    await until(() => (top(shown) ?? 0) > 5_000 + (isOpen ? 50 : 3_000));
+    await settle();
+    for (const step of steps) {
+      shown.wheel(-step);
+      await pause();
+    }
+    await until(() => shown.anchor().id === start.id);
+    await settle();
+    expect(shown.anchor()).toEqual(start);
+  }
+
+  it('down and up again', async () => {
+    await goDownAndUp(false);
+    await goDownAndUp(true); // open records, whose lines have several heights
+  }, 30_000);
 
   it('wheel units', async () => {
     const shown = await showSmall();
