@@ -13,6 +13,8 @@
 //! | [`container`] | The trait for a list of records |
 //! | [`jsonl`] | The lines of a JSONL file as records |
 //! | [`doc`] | Containers inside JSON values; the text of records |
+//! | [`formats`] | Tests a text for a format, such as email |
+//! | [`profile`] | Samples a container and describes its fields |
 
 #![warn(missing_docs)]
 
@@ -20,10 +22,12 @@ pub mod cancel;
 pub mod container;
 pub mod doc;
 pub mod error;
+pub mod formats;
 pub mod jsonl;
 pub mod kind;
 pub mod limits;
 pub mod path;
+pub mod profile;
 pub mod record;
 pub mod scan;
 pub mod source;
