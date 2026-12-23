@@ -16,6 +16,7 @@
 //! | [`formats`] | Tests a text for a format, such as email |
 //! | [`profile`] | Samples a container and describes its fields |
 //! | [`cond`] | The filter language |
+//! | [`schema`], [`overlay`], [`pass`], [`save`] | Defined in later phases |
 
 #![warn(missing_docs)]
 
@@ -28,10 +29,14 @@ pub mod formats;
 pub mod jsonl;
 pub mod kind;
 pub mod limits;
+pub mod overlay;
+pub mod pass;
 pub mod path;
 pub mod profile;
 pub mod record;
+pub mod save;
 pub mod scan;
+pub mod schema;
 pub mod source;
 pub mod span;
 pub mod truth;
