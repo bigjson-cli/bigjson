@@ -476,5 +476,6 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return line && refOf(line);
     },
     elementOf: (line) => scroller.elementOf(line),
+    flash() {}, // package 2e
   };
 }

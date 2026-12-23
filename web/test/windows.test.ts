@@ -164,6 +164,7 @@ it('records of a fetch that was replaced are dropped', async () => {
       return client.hello;
     },
     request: (op, fields, signal) => client.request(op, fields, signal),
+    openView: (fields) => client.openView(fields),
     window: (fields, on) => {
       client.window(fields, on);
       return nothing;

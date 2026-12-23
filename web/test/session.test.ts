@@ -46,6 +46,7 @@ async function start(options: DemoOptions = {}, prepare: (backend: TestBackend) 
     nothing: null,
     lineAt: () => null,
     elementOf: () => null,
+    flash: () => {},
   });
   const notices: (string | null)[] = [];
   session.on('notice', () => notices.push(session.notice));

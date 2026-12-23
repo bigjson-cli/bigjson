@@ -6,10 +6,12 @@ import { formatCount } from './format.ts';
 import type {
   ContainerPath,
   FileChanged,
+  Highlight,
   OpenFile,
   ProfileGetAnswer,
   RecordId,
   ValuePath,
+  ViewCount,
 } from './protocol/index.ts';
 import type { Windows } from './windows.ts';
 
@@ -51,6 +53,20 @@ export interface Crumb {
   path: ContainerPath;
 }
 
+/** The filter of the view on screen. */
+export interface AppliedFilter {
+  /** Trimmed. */
+  readonly text: string;
+  readonly highlights: readonly Highlight[];
+}
+
+/** Why the newest text was not applied. `start` and `end` are positions in that text. */
+export interface Refused {
+  readonly message: string;
+  readonly start: number;
+  readonly end: number;
+}
+
 /** One container of one file, as this tab sees it. It lives as long as the file is open. */
 export interface Place {
   readonly file: FileTab;
@@ -70,6 +86,20 @@ export interface Place {
   readonly folds: FoldState;
   /** `null` until the sample is read. */
   profile: ProfileGetAnswer | null;
+  /** `null`: all records are shown. */
+  readonly filter: AppliedFilter | null;
+  /** What stands in the input. It stays with the container, as the anchor does. */
+  readonly draft: string;
+  /** The trimmed draft is not the applied filter. */
+  readonly isDraft: boolean;
+  /** Set by a refused `Enter`; `null` again as soon as the draft changes. */
+  readonly refused: Refused | null;
+  /** The newest count of the view. `null` without a filter and before the first one. */
+  readonly count: ViewCount | null;
+  /** The pass ended with a fault. */
+  readonly isBroken: boolean;
+  /** The part of the container that is indexed, 0 to 1. `null` while its size is not known. */
+  readonly indexed: number | null;
 }
 
 export interface FileTab {
@@ -95,6 +125,15 @@ export class TabPlace implements Place {
   current: LineRef | null = null;
   profile: ProfileGetAnswer | null = null;
   found = 0;
+  filter: AppliedFilter | null = null;
+  draft = '';
+  refused: Refused | null = null;
+  count: ViewCount | null = null;
+  isBroken = false;
+  /** Of a container inside the file. */
+  #indexed: number | null = null;
+  /** Stops the count of the view. */
+  stopCount: () => void = () => {};
   /** The view that is being opened. An answer to an older request is dropped. */
   opening: symbol | null = null;
   /** The newest request for the profile. */
@@ -115,14 +154,46 @@ export class TabPlace implements Place {
     return crumbs;
   }
 
-  /** Lets go of the view. The place itself stays. */
+  get isDraft(): boolean {
+    return this.draft.trim() !== (this.filter?.text ?? '');
+  }
+
+  get indexed(): number | null {
+    return this.path.length > 0 ? this.#indexed : this.file.indexed;
+  }
+
+  /** How far a container inside the file is indexed. `size` is not known before its end was found. */
+  progress(bytes: number, records: number, done: boolean, size?: number): void {
+    this.found = records;
+    if (done || size === 0) this.#indexed = 1;
+    else this.#indexed = size === undefined ? null : Math.min(1, bytes / size);
+  }
+
+  /** Puts a view in the place of the one before it. */
+  takeView(windows: Windows, stopCount: () => void): void {
+    this.windows?.close();
+    this.windows = windows;
+    this.stopCount = stopCount;
+    this.#forgetCount();
+  }
+
+  #forgetCount(): void {
+    this.count = null;
+    this.isBroken = false;
+  }
+
+  /** Lets go of the view. The place itself stays, with its filter. */
   dropView(): void {
     this.windows?.close();
     this.windows = null;
     this.opening = null;
+    this.stopCount = () => {};
+    this.#forgetCount();
     // The index of a container inside the file goes with its views: after a
     // reload it starts anew. That of the file itself is told to all tabs.
-    if (this.path.length > 0) this.found = 0;
+    if (this.path.length === 0) return;
+    this.found = 0;
+    this.#indexed = null;
   }
 }
 

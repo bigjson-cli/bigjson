@@ -1,23 +1,33 @@
 // The state of the page and everything that can be done to it. The panels and the
 // data view call these actions and listen for topics; they never talk to each other.
 import { type Client, RequestError } from './client.ts';
+import { combine } from './conditions.ts';
 import { type FileTab, type LineRef, type Place, TabFile, type TabPlace } from './files.ts';
 import { formatCount } from './format.ts';
 import { pathInside } from './paths.ts';
 import type {
+  AnalyzeAnswer,
   ContainerPath,
+  ErrorReport,
+  ExportAnswer,
   FileChanged,
   FileId,
   FileKind,
+  HistoryEntry,
   IndexProgress,
+  Limits,
   OpenFile,
   PrefsSet,
   ProfileReady,
   RecordId,
   Theme,
   ValuePath,
+  View,
+  ViewCount,
+  ViewId,
   ViewRecord,
 } from './protocol/index.ts';
+import type { Fields } from './transport.ts';
 import { Windows } from './windows.ts';
 
 export type Topic =
@@ -31,7 +41,11 @@ export type Topic =
   | 'disk'
   | 'going'
   | 'notice'
-  | 'connection';
+  | 'connection'
+  /** The filter that is applied, the text in the input, a refusal, a fault of the pass. */
+  | 'filter'
+  | 'count'
+  | 'history';
 
 export type GoTarget = { number: number } | { fraction: number } | 'first' | 'last';
 
@@ -58,6 +72,8 @@ export interface DataView {
   lineAt(element: Element): LineRef | null;
   /** `null` when the line is not on screen. */
   elementOf(line: LineRef): HTMLElement | null;
+  /** Marks a record for a moment (900 ms; without movement when the system asks for that). */
+  flash(id: RecordId): void;
 }
 
 /** So many containers keep their view on the server and their records here. */
@@ -83,6 +99,7 @@ const NO_VIEW: DataView = {
   nothing: null,
   lineAt: () => null,
   elementOf: () => null,
+  flash: nothing,
 };
 
 export class Session {
@@ -95,6 +112,14 @@ export class Session {
   #view = NO_VIEW;
   #going: { number: number } | null = null;
   #notice: string | null = null;
+  #isStripFolded = false;
+  /** As the server told it last. */
+  #history: readonly HistoryEntry[] = [];
+  /** The newest text that was sent for its colours, errors and completions. */
+  #analyzed: symbol | null = null;
+  #viewsOpening = 0;
+  /** What was told about views whose `view.open` is not answered yet, as far as is known here. */
+  readonly #early = new Map<ViewId, { count?: ViewCount; isBroken?: boolean }>();
 
   /** The preferences are read, so that files can be shown. */
   #isReady = false;
@@ -124,7 +149,8 @@ export class Session {
     client.on('index.progress', (event) => this.#indexed(event));
     client.on('file.changed', (event) => this.#changedOnDisk(event));
     client.on('profile.ready', (event) => this.#profileReady(event));
-    client.on('error', (error) => this.#tellError(error));
+    client.on('view.count', (count) => this.#counted(count));
+    client.on('error', (error) => this.#failed(error));
     client.onState(() => this.#connectionChanged());
     window.addEventListener('focus', () => this.#focused());
     document.addEventListener('visibilitychange', () => {
@@ -148,6 +174,13 @@ export class Session {
   /** The folder of the command line in which the Open dialog starts. */
   get openDialog(): string | null {
     return this.client.hello?.openDialog ?? null;
+  }
+  /** Started with `--read-only`. */
+  get readOnly(): boolean {
+    return this.client.hello?.readOnly ?? false;
+  }
+  get isStripFolded(): boolean {
+    return this.#isStripFolded;
   }
   /** A "Go to" that waits for the index. */
   get going(): { number: number } | null {
@@ -190,6 +223,8 @@ export class Session {
       if (prefs) {
         this.look.wrap = prefs.wrap;
         this.look.colours = prefs.colours;
+        this.#isStripFolded = prefs.stripFolded;
+        this.#history = prefs.history;
         this.#depth = prefs.depth ?? Number.POSITIVE_INFINITY;
         for (const file of this.#files) for (const { folds } of file.places) folds.depth = this.#depth;
         if (prefs.theme) this.#theme = prefs.theme;
@@ -370,13 +405,13 @@ export class Session {
     this.emit('disk');
   }
 
-  #indexed({ file: id, container, bytes, records, done }: IndexProgress): void {
+  #indexed({ file: id, container, bytes, records, done, size }: IndexProgress): void {
     const file = this.#fileOf(id);
     if (!file) return;
     if (container.length > 0) {
       const place = file.knownPlace(container);
       if (!place) return;
-      place.found = records;
+      place.progress(bytes, records, done, size);
       if (place === this.#place) this.emit('index');
       return;
     }
@@ -439,8 +474,14 @@ export class Session {
     if (this.#recent.length > OPEN_VIEWS) this.#drop(this.#recent[0] as TabPlace);
     this.#view.show(place);
     this.emit('place');
-    if (place.windows) this.#tellPartGone();
-    else if (!place.opening) this.#open(place);
+    this.emit('filter');
+    this.emit('count');
+    if (place.windows) {
+      this.#tellPartGone();
+      if (place.count?.cancelled) void this.#open(place); // it goes on when the user comes back
+    } else if (!place.opening) {
+      void this.#open(place);
+    }
     this.#loadProfile(place);
   }
 
@@ -449,57 +490,136 @@ export class Session {
     this.#recent = this.#recent.filter((other) => other !== place);
   }
 
-  async #open(place: TabPlace): Promise<void> {
+  /**
+   * Opens a view of a place, in which the records of `text` are; empty: all records.
+   * The view of before stays until then. `held` is a line that keeps its place on the
+   * screen. `false` when it was refused, has failed, or another view was asked for.
+   */
+  async #open(place: TabPlace, text = place.filter?.text ?? '', held?: LineRef): Promise<boolean> {
     const { client } = this;
     const { limits } = client.hello ?? {};
-    if (client.state !== 'open' || !limits) return; // done when the connection is back
+    if (client.state !== 'open' || !limits) return false; // done when the connection is back
     const request = Symbol('view.open');
     place.opening = request;
     place.failed = null;
     const { info } = place.file;
+    const isWanted = () => place.opening === request;
     try {
-      const { view } = await client.request('view.open', {
+      const { view, stopCount, early } = await this.#openView({
         file: info.id,
         container: place.path,
-        spec: null,
+        spec: text ? { mode: 'filter', text } : null,
       });
-      if (place.opening !== request) {
+      if (!isWanted()) {
         client.request('view.close', { view: view.id }).catch(nothing);
-        return;
+        return false;
       }
+      const windows = this.#windowsOf(place, view, limits, text !== '');
+      const isHeld = held !== undefined && (await isLoaded(client, windows, held.id));
+      if (!isWanted() || client.state !== 'open') {
+        windows.close();
+        return false;
+      }
+      const isFirst = place.windows === null;
       place.opening = null;
-      const last = { fraction: place.fraction, size: place.file.info.size };
-      const windows = new Windows(client, info.id, place.path, view, limits, last);
-      windows.setWhole(place.folds.expanded);
-      place.windows = windows;
-      if (view.records !== null) place.found = view.records;
-      let { records, end } = windows.view;
-      windows.onFailure((error) => this.#windowFailed(place, windows, error));
-      windows.onChange(() => {
-        if (place !== this.#place) return;
-        if (records !== windows.view.records || end !== windows.view.end) {
-          ({ records, end } = windows.view);
-          this.emit('index');
+      place.takeView(windows, stopCount);
+      place.filter = text ? { text, highlights: view.highlights ?? [] } : null;
+      place.count = early.count ?? null;
+      place.isBroken = early.isBroken ?? false;
+      if (view.records !== null) place.progress((view.end ?? 0) - view.start, view.records, true);
+      if (held) {
+        place.draft = '';
+        place.refused = null;
+      }
+      if (place !== this.#place) return true;
+      this.#act(() => {
+        if (isHeld) {
+          const change = () => {
+            place.anchor = { id: held.id, line: 0, px: 0 };
+            this.#view.show(place);
+          };
+          this.#view.update(change, held);
+          this.#view.flash(held.id);
+        } else {
+          this.#view.show(place);
         }
-        if (this.#going && !windows.seeking) this.#setGoing(null);
+        if (isFirst) this.emit('place');
+        this.emit('filter');
+        this.emit('count');
+        this.#tellPartGone();
       });
+      return true;
     } catch (error) {
-      if (place.opening !== request) return;
-      place.opening = null;
-      const { code } = asError(error);
-      if (code === 'container_gone' && place.path.length > 0) {
-        this.#gone(place);
-        return;
-      }
-      // `not_open`: the file was closed, and `files.updated` tells it.
-      if (code === 'disconnected' || code === 'not_open') return;
-      place.failed = asError(error);
+      if (isWanted()) this.#openFailed(place, text, asError(error));
+      return false;
     }
-    if (place !== this.#place) return;
+  }
+
+  /** The first count, or a fault, can come before the answer was read. */
+  async #openView(fields: Fields<'view.open'>) {
+    this.#viewsOpening += 1;
+    try {
+      const opened = await this.client.openView(fields);
+      return { ...opened, early: this.#early.get(opened.view.id) ?? {} };
+    } finally {
+      this.#viewsOpening -= 1;
+      if (this.#viewsOpening === 0) this.#early.clear();
+    }
+  }
+
+  #windowsOf(place: TabPlace, view: View, limits: Limits, isFiltered: boolean): Windows {
+    const { info } = place.file;
+    const last = { fraction: place.fraction, size: info.size };
+    const windows = new Windows(this.client, info.id, place.path, view, limits, last, isFiltered);
+    windows.setWhole(place.folds.expanded);
+    let { records, end } = windows.view;
+    windows.onFailure((error) => this.#windowFailed(place, windows, error));
+    windows.onChange(() => {
+      if (place !== this.#place || place.windows !== windows) return;
+      if (records !== windows.view.records || end !== windows.view.end) {
+        ({ records, end } = windows.view);
+        this.emit('index');
+      }
+      if (this.#going && !windows.seeking) this.#setGoing(null);
+    });
+    return windows;
+  }
+
+  #openFailed(place: TabPlace, text: string, error: RequestError): void {
+    place.opening = null;
+    const { code, message, span } = error;
+    if (code === 'container_gone' && place.path.length > 0) {
+      this.#gone(place);
+      return;
+    }
+    // `not_open`: the file was closed, and `files.updated` tells it.
+    if (code === 'disconnected' || code === 'not_open') return;
     this.#act(() => {
-      this.#view.show(place);
-      this.emit('place');
-      this.#tellPartGone();
+      const isOnScreen = place === this.#place;
+      if (text && (code === 'filter' || code === 'regex')) {
+        // It was applied, but it cannot be opened again: it becomes a draft.
+        if (!place.windows && place.filter?.text === text) {
+          if (!place.isDraft) place.draft = text;
+          place.filter = null;
+        }
+        // What was typed meanwhile is another text.
+        if (place.draft.trim() === text) {
+          const before = place.draft.indexOf(text);
+          const { start, end } = span ?? { start: 0, end: text.length };
+          place.refused = { message, start: before + start, end: before + end };
+        }
+        if (!place.windows) void this.#open(place);
+      } else if (!place.windows) {
+        place.failed = error;
+        if (isOnScreen) {
+          this.#view.show(place);
+          this.emit('place');
+          this.#tellPartGone();
+        }
+      } else if (isOnScreen) {
+        this.#tellError(error);
+      }
+      if (isOnScreen) this.emit('filter');
     });
   }
 
@@ -509,7 +629,149 @@ export class Session {
     const { code } = error;
     if (code === 'not_open') this.#viewGone(place);
     else if (code === 'container_gone' && place.path.length > 0) this.#gone(place);
+    else if (code === 'internal' && place.filter) this.#break(place);
     else if (code !== 'disconnected' && place === this.#place) this.#tellError(error);
+  }
+
+  // ------------------------------------------------------- what the pass tells
+
+  /** The place whose view it is. */
+  #placeOf(view: ViewId): TabPlace | null {
+    const places = this.#files.flatMap((file) => file.places);
+    return places.find(({ windows }) => windows?.view.id === view) ?? null;
+  }
+
+  /** Keeps something about a view that may be the one that is being opened. */
+  #keepEarly(view: ViewId, facts: { count?: ViewCount; isBroken?: boolean }): void {
+    if (this.#viewsOpening > 0) this.#early.set(view, { ...this.#early.get(view), ...facts });
+  }
+
+  #counted(count: ViewCount): void {
+    const place = this.#placeOf(count.view);
+    if (!place) {
+      this.#keepEarly(count.view, { count });
+      return;
+    }
+    place.count = count;
+    if (place === this.#place) this.emit('count');
+  }
+
+  /** An error that answers no request. */
+  #failed(error: ErrorReport): void {
+    if (error.view === undefined) {
+      this.#tellError(error);
+      return;
+    }
+    const place = this.#placeOf(error.view);
+    if (!place) this.#keepEarly(error.view, { isBroken: true });
+    else if (error.code === 'internal' && place.filter) this.#break(place);
+    else if (place === this.#place) this.#tellError(error);
+  }
+
+  /** The pass of a view has ended with a fault. The data view tells it. */
+  #break(place: TabPlace): void {
+    place.isBroken = true;
+    if (place === this.#place) this.emit('filter');
+  }
+
+  // ------------------------------------------------------------------ filters
+
+  /** What was typed. Nothing is applied. */
+  draftFilter(text: string): void {
+    const place = this.#place;
+    if (!place) return;
+    if (text !== place.draft) place.refused = null;
+    place.draft = text;
+    this.emit('filter');
+  }
+
+  /**
+   * Applies a text; an empty one removes the filter. `true` when it was applied. A
+   * refused text leaves the records and sets `refused`. An applied one goes into the
+   * history. The top record stays on top, or the next one that matches, or else the
+   * nearest before.
+   */
+  async setFilter(text: string): Promise<boolean> {
+    const place = this.#place;
+    if (!place) return false;
+    this.draftFilter(text);
+    place.refused = null;
+    const wanted = text.trim();
+    const isWhole = place.windows !== null && !place.isBroken && !place.count?.cancelled;
+    if (isWhole && wanted === (place.filter?.text ?? '')) {
+      place.opening = null; // a view that is on its way is not wanted any more
+    } else if (!(await this.#open(place, wanted))) {
+      return false;
+    }
+    // The filter counts for this tab, also when it cannot be stored.
+    if (wanted) this.#changeHistory({ key: 'historyUse', value: wanted }).catch(nothing);
+    return true;
+  }
+
+  /** `setFilter`, or with `add` the applied filter `and` this text (see `combine`). */
+  useCondition(text: string, add: boolean): Promise<boolean> {
+    return this.setFilter(add ? combine(this.place?.filter?.text ?? '', text) : text);
+  }
+
+  /** Removes the filter and keeps the record of this line where it is on the screen. */
+  async showInContext(line: LineRef): Promise<void> {
+    const place = this.#place;
+    if (place?.filter) await this.#open(place, '', line);
+  }
+
+  stopCount(): void {
+    const place = this.#place;
+    if (place?.filter) place.stopCount();
+  }
+
+  /** Opens the view again, after a fault or a stopped count. */
+  tryAgain(): void {
+    const place = this.#place;
+    if (place && (place.isBroken || place.count?.cancelled || place.failed)) void this.#open(place);
+  }
+
+  /** For the text in the input. `null` when a newer call was made or it failed. */
+  async analyze(text: string, cursor: number): Promise<AnalyzeAnswer | null> {
+    const { place } = this;
+    if (!place) return null;
+    const newest = Symbol('analyze');
+    this.#analyzed = newest;
+    const fields = { file: place.file.info.id, container: place.path, text, cursor };
+    const answer = await this.client.request('analyze', fields).catch(() => null);
+    return this.#analyzed === newest ? answer : null;
+  }
+
+  /** Asks the server each time. Without an answer it is the list that was there last. */
+  async history(): Promise<readonly HistoryEntry[]> {
+    const prefs = await this.client.request('prefs.get', {}).catch(() => null);
+    if (prefs) this.#history = prefs.history;
+    return this.#history;
+  }
+
+  async star(text: string, isStarred: boolean): Promise<void> {
+    const change = { key: 'historyStar', value: { text, starred: isStarred } } as const;
+    await this.#changeHistory(change).catch((error) => this.#tellError(asError(error)));
+  }
+
+  /** Those with a star stay. */
+  async clearHistory(): Promise<void> {
+    const change = { key: 'historyClear', value: {} } as const;
+    await this.#changeHistory(change).catch((error) => this.#tellError(asError(error)));
+  }
+
+  async #changeHistory(change: PrefsSet): Promise<void> {
+    await this.client.request('prefs.set', change);
+    this.emit('history');
+  }
+
+  /** Rejects with a `RequestError`; an aborted `signal` stops the writing. */
+  async exportMatches(
+    to: { format: FileKind; path?: string; overwrite?: boolean },
+    signal: AbortSignal,
+  ): Promise<ExportAnswer> {
+    const view = this.place?.windows?.view.id;
+    if (view === undefined) throw new RequestError('not_open', 'These records are not open.');
+    return this.client.request('export', { view, ...to }, signal);
   }
 
   /** The server has closed a view, because the file was reloaded. */
@@ -656,6 +918,12 @@ export class Session {
     this.#store({ key: 'theme', value: theme });
   }
 
+  foldStrip(isFolded: boolean): void {
+    this.#isStripFolded = isFolded;
+    this.emit('look');
+    this.#store({ key: 'stripFolded', value: isFolded });
+  }
+
   /** The setting counts for this tab, also when it cannot be stored. */
   #store(change: PrefsSet): void {
     this.client.request('prefs.set', change).catch(nothing);
@@ -736,6 +1004,30 @@ export class Session {
       else this.tell(COPY_REFUSED);
     }
   }
+}
+
+/** Loads a record and those above it, as far as one window goes. `false`: it cannot be shown. */
+function isLoaded(client: Client, windows: Windows, id: RecordId): Promise<boolean> {
+  return new Promise((resolve) => {
+    const stops: (() => void)[] = [];
+    const end = (isThere: boolean) => {
+      for (const stop of stops) stop();
+      resolve(isThere);
+    };
+    const look = () => {
+      if (!windows.record(id)) {
+        if (!windows.seeking) end(false);
+      } else if (windows.next(id, -1) !== 'pending') {
+        end(true);
+      }
+    };
+    stops.push(
+      windows.onChange(look),
+      windows.onFailure(() => end(windows.record(id) !== null)),
+      client.onState(() => end(false)),
+    );
+    windows.seek({ id }, 1, nothing);
+  });
 }
 
 /** A string without its quotes and escapes; any other value as it is. */
