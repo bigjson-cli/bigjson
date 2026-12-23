@@ -318,8 +318,11 @@ export class Scroller {
     const { rows } = this.#layout;
     if (!source || !this.#isDrawn) return;
     if (!rows.some((row) => source.has(row.id) && source.lines(row.id) !== row.lines)) return;
-    // After scrolling up, a text grows upwards: the rows below it are held.
-    const from = this.#dir === -1 ? rows.findIndex(({ line }) => isWaiting(line)) + 1 : 0;
+    // A value that begins above the view grows upwards when the user came from below:
+    // then the rows after it are held. One that begins on screen grows downwards.
+    const waiting = rows.findIndex(({ line }) => isWaiting(line));
+    const beginsAbove = waiting >= 0 && (rows[waiting - 1]?.y ?? -1) < 0;
+    const from = this.#dir === -1 && beginsAbove ? waiting + 1 : 0;
     const canHold = ({ id, line }: Row) => !isWaiting(line) && source.has(id);
     const held = rows.slice(from).find(canHold) ?? rows.find(canHold);
     if (held) this.#place(held.id, findLine(source.lines(held.id), held.line), held.y);

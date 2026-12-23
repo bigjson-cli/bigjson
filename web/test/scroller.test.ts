@@ -3,6 +3,7 @@
 // has 20 lines, unless a test says otherwise.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import type { LineRef } from '../src/files.ts';
 import type { FileId } from '../src/protocol/index.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
@@ -315,7 +316,7 @@ describe('what stays in place', () => {
     shown.place().folds.setOpen(idOf(shown, 200), [], true);
     shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
     await goTo(shown, { number: 205 });
-    shown.wheel(-5 * LINE); // up, until the reading is seen
+    shown.wheel(-5 * LINE + 5); // up, until the reading is seen, and a part of the line above it
     await settle();
     expect(shown.texts().slice(0, 3)).toEqual(['[', 'reading…', '"record 201"']);
     const line = shown.line(2);
@@ -337,6 +338,25 @@ describe('what stays in place', () => {
     shown.session.toggleFold(record);
     await until(() => shown.texts()[3] === '0,');
     expect(shown.y({ ...record, kind: 'open' })).toBe(at);
+  });
+
+  it('a text that comes after a small scroll up does not move the rows', async () => {
+    const list = JSON.stringify(Array.from({ length: 2_000 }, (_, i) => i));
+    const texts = Array.from({ length: 400 }, (_, i) => (i === 210 ? list : `"record ${i}"`));
+    const shown = await show({ samples: [fileOf(texts)] });
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await goTo(shown, { number: 201 });
+    shown.session.toggleFold(shown.line(10));
+    await settle();
+    shown.wheel(-30);
+    await settle();
+    const above = shown.rows().slice(0, 13);
+    expect(shown.texts()[12]).toBe('[');
+    const lines = above.map((row) => shown.view.lineAt(row) as LineRef);
+    const places = lines.map(shown.y);
+    shown.backend.release();
+    await until(() => shown.texts()[13] === '0,', 'the text');
+    expect(lines.map(shown.y)).toEqual(places);
   });
 
   it('a record that is gone', async () => {
