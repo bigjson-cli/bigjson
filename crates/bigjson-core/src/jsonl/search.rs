@@ -48,11 +48,16 @@ impl<'a> Search<'a> {
                 Some(line) => line,
                 None => self.previous_start(offset)?.unwrap_or(self.start),
             },
-            Place::Number(number) => match self.lines.state().index.find(number) {
-                Lookup::Nothing => return Ok(nothing(End::End)),
-                Lookup::Pending => return Ok(nothing(End::Pending)),
-                Lookup::After { offset, lines } => self.line_after(offset, lines)?,
-            },
+            Place::Number(number) => {
+                // Not in the `match`: the state would stay locked while the
+                // file is read.
+                let lookup = self.lines.state().index.find(number);
+                match lookup {
+                    Lookup::Nothing => return Ok(nothing(End::End)),
+                    Lookup::Pending => return Ok(nothing(End::Pending)),
+                    Lookup::After { offset, lines } => self.line_after(offset, lines)?,
+                }
+            }
         };
         let mut found = match query.direction {
             Direction::Forward => self.forward(line, query)?,

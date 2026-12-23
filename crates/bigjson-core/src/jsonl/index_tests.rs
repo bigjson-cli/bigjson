@@ -1,6 +1,7 @@
 //! The index while it is being built: the order of its chunks, stopping it, and
 //! questions that come meanwhile. And what happens to it when the file grows.
 
+use std::fs;
 use std::io;
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::thread;
@@ -14,7 +15,7 @@ use crate::cancel::Cancel;
 use crate::container::{Container, Direction, End, Found, Place, Query};
 use crate::error::{Error, ErrorCode};
 use crate::record::RecordNumber;
-use crate::source::{Identity, ReadAt};
+use crate::source::{Identity, ReadAt, SourceFile};
 use crate::span::Span;
 
 const CHUNK: u64 = 64;
@@ -334,4 +335,35 @@ fn an_old_window_reads_the_old_source() {
     assert_eq!(old.size(), 2);
     assert_eq!(lines.bytes().size(), 4);
     assert_eq!(lines.extent().span, Span::new(0, 4));
+}
+
+#[test]
+fn a_number_in_a_file_that_was_changed_in_place_is_answered() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("file");
+    fs::write(&path, b"1234567\n".repeat(100)).expect("it writes");
+    let source = SourceFile::open(&path).expect("it opens");
+    let lines = Arc::new(Lines::new(Arc::new(source), 0, None));
+    lines.index(&Cancel::new()).expect("it reads");
+    fs::write(&path, b"x".repeat(800)).expect("it writes");
+
+    // On a thread of its own, so that a deadlock fails the test.
+    let (answer, answered) = mpsc::channel();
+    let asked = Arc::clone(&lines);
+    thread::spawn(move || {
+        let query = Query {
+            from: Place::Number(50),
+            direction: Direction::Forward,
+            count: 1,
+            inclusive: true,
+        };
+        let found = asked.records(&query, &Cancel::new());
+        answer.send((found, asked.progress()))
+    });
+    let (found, progress) = answered
+        .recv_timeout(Duration::from_secs(20))
+        .expect("there is an answer");
+    let error = found.expect_err("line 50 is gone");
+    assert_eq!(error.code(), ErrorCode::Changed);
+    assert!(progress.done);
 }
