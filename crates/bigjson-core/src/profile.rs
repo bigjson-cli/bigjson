@@ -6,10 +6,13 @@
 //! sends it to the UI. Suggested conditions are added in phase 2, inferred
 //! schemas in phase 4.
 
+mod sample;
+
 use crate::cancel::Cancel;
 use crate::container::Container;
 use crate::error::Error;
 use crate::formats::Format;
+use crate::limits::TESTED_RECORD_MAX_BYTES;
 use crate::path::FieldPath;
 
 /// What a sample of a container shows. Shares are between 0 and 1.
@@ -181,6 +184,21 @@ pub struct Member {
 /// [`Error::Cancelled`] soon after `cancel` is set, [`Error::Changed`] and
 /// [`Error::Read`].
 pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Error> {
-    let _ = (container, cancel);
-    todo!("package 1c")
+    let taken = sample::sample(container, cancel, &mut |record| {
+        let Some(text) = record
+            .text()
+            .filter(|text| text.len() <= TESTED_RECORD_MAX_BYTES)
+        else {
+            return Ok(());
+        };
+        container.bytes().read_span(text)?;
+        Ok(())
+    })?;
+    Ok(Profile {
+        sampled: taken.sampled,
+        whole: taken.whole,
+        provisional: taken.provisional,
+        fields: Vec::new(),
+        members: None,
+    })
 }
