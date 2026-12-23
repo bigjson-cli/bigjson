@@ -20,8 +20,8 @@ Each task: switch on or write the tests, see them fail, write the code, see them
 
 ### Task 1: formats
 
-- [ ] Switch on `test_a_text` and `test_a_day` (`tests/usage_formats.rs`).
-- [ ] Unit tests in `formats.rs`:
+- [x] Switch on `test_a_text` and `test_a_day` (`tests/usage_formats.rs`).
+- [x] Unit tests in `formats.rs`:
 
 | Test | Input | Result |
 |---|---|---|
@@ -33,7 +33,7 @@ Each task: switch on or write the tests, see them fail, write the code, see them
 
 ### Task 2: the sample
 
-- [ ] `tests/profile_sample.rs`:
+- [x] `tests/profile_sample.rs`:
 
 | Test | Input | Result |
 |---|---|---|
@@ -44,12 +44,12 @@ Each task: switch on or write the tests, see them fail, write the code, see them
 | `places_do_not_overlap` | 1,000 records of 100 KiB | no record is counted twice; no place has more than 1 MiB |
 | `the_sample_can_be_cancelled` | `cancel` is set before the call | `Error::Cancelled` |
 
-- [ ] Added: `a_place_ends_after_a_mebibyte` (places wider than 1 MiB: no record 1 MiB or more after the first of its place), `a_long_line_is_looked_for_once` (a few very long lines: the file is not read again for each place), `a_broken_document_is_not_provisional` (a large document with a syntax error, indexed: `provisional` is `false`).
+- [x] Added: `a_place_ends_after_a_mebibyte` (places wider than 1 MiB: no record 1 MiB or more after the first of its place), `a_long_line_is_looked_for_once` (a few very long lines: the file is not read again for each place), `a_broken_document_is_not_provisional` (a large document with a syntax error, indexed: `provisional` is `false`).
 
 ### Task 3: fields, values, members
 
-- [ ] Switch on `profile_a_list` and `profile_an_object` (`tests/usage_profile.rs`).
-- [ ] Unit tests in `profile.rs`, each with one JSONL text:
+- [x] Switch on `profile_a_list` and `profile_an_object` (`tests/usage_profile.rs`).
+- [x] Unit tests in `profile.rs`, each with one JSONL text:
 
 | Test | Input | Result |
 |---|---|---|
@@ -61,7 +61,7 @@ Each task: switch on or write the tests, see them fail, write the code, see them
 | `a_format_needs_nine_of_ten` | 9 emails and 1 other text; 8 and 2 | `Some((Email, 0.9))`; `None` |
 | `a_thousand_members_are_listed` | an object with 1,000 members, and one with 1,001 | `Some` with 1,000 entries; `None` |
 
-- [ ] Added: the last of two equal names counts; a hostile record (very many names, very deep nesting, very long names) gives a bounded profile; the items of an array of values have a share that can be above 1; a member that is larger than a tested record still has its number of children.
+- [x] Added: the last of two equal names counts; a hostile record (very many names, very deep nesting, very long names) gives a bounded profile; the items of an array of values have a share that can be above 1; a member that is larger than a tested record still has its number of children; a very long member name is cut as in the row of its record; a field with very many numbers keeps its smallest and largest.
 
 ## Decisions left to the package
 
@@ -69,7 +69,7 @@ Each task: switch on or write the tests, see them fail, write the code, see them
 
 **How much memory a field with many different values may use before it lists none.** A field keeps at most 50 different values, each of at most 4 KiB of text, so one field takes at most about 200 KiB. All fields together share 32 MiB; when that is used up, a field that needs more lists no values. Only a hostile file reaches this.
 
-**Further limits, so that no file makes the profile allocate without bound.** At most 10,000 fields are listed; paths deeper than 64 steps, or whose names take more than 4 KiB together, are not listed. The numbers kept for the statistics take at most about 32 MiB; beyond that every second one of each field is dropped, and smallest and largest stay exact. A number written with more than 4 KiB counts for the type only.
+**Further limits, so that no file makes the profile allocate without bound.** At most 10,000 fields are listed; paths deeper than 64 steps, or whose names take more than 4 KiB together, are not listed. The numbers kept for the statistics take at most about 32 MiB; beyond that every second one of each field is dropped, and smallest and largest stay exact. A number written with more than 4 KiB counts for the type only. A member name of an object container above 4 KiB is cut as in the row of its record.
 
 **Which objects a share inside an array is of.** The objects that are items of the nearest array around the field. So `items[].meta.name` is a share of the items, as `user.email` is a share of the records.
 
