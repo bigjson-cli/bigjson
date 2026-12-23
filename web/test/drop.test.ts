@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { RequestError } from '../src/client.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
-import { until } from './backend.ts';
+import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage } from './panels-page.ts';
 
@@ -19,6 +19,14 @@ function drag(type: string, files: File[], types = ['Files']): Event {
   Object.defineProperty(event, 'dataTransfer', { value: { types, files } });
   window.dispatchEvent(event);
   return event;
+}
+
+/** The same, with every notice that is told. */
+async function watched(matches: Matches, sure = true) {
+  const page = await start(matches, sure);
+  const notices: (string | null)[] = [];
+  page.session.on('notice', () => notices.push(page.session.notice));
+  return { ...page, notices };
 }
 
 const file = (content = 'abcdefghij', name = 'events-2026-12.jsonl') =>
@@ -207,4 +215,69 @@ it('what is not a file is ignored', async () => {
   await settle();
   expect(dialog()).toBeNull();
   expect(backend.count('fs.locate')).toBe(0);
+});
+
+// A `bad_request` is a fault of the page (spec, section 17): the user sees
+// nothing of it, and the page logs it.
+const silent = () => vi.spyOn(console, 'error').mockImplementation(() => {});
+const SECRET = 'The request is broken.';
+
+it('a fault of the page while a copy is made is logged, not shown', async () => {
+  const log = silent();
+  const { backend, notices } = await watched([]);
+  backend.upload = async () => {
+    throw new RequestError('bad_request', SECRET);
+  };
+  drag('drop', [file()]);
+  await until(() => pathField() !== null, 'the path field');
+  button('Open a copy (needs 10 B free)', dialog() as Element).click();
+  await settle();
+  expect(pathField()).not.toBeNull();
+  expect(document.body.textContent).not.toContain(SECRET);
+  expect(notices).toEqual([]);
+  expect(log).toHaveBeenCalledExactlyOnceWith(`bigjson: ${SECRET}`);
+});
+
+it('a fault of the page while a file is looked for is not shown', async () => {
+  const log = silent();
+  const { backend, notices } = await watched([]);
+  backend.reply = ({ op }) => (op === 'fs.locate' ? failure('bad_request', SECRET) : undefined);
+  drag('drop', [file()]);
+  await until(() => pathField() !== null, 'the path field');
+  expect(document.body.textContent).not.toContain(SECRET);
+  expect(notices).toEqual([]);
+  expect(log).toHaveBeenCalled();
+});
+
+it('a fault of the page while a file is opened is not shown', async () => {
+  const log = silent();
+  const { backend, notices } = await watched([{ path: ORDERS }]);
+  const locate = backend.reply;
+  backend.reply = (message) =>
+    message.op === 'file.open' ? failure('bad_request', SECRET) : locate(message);
+  drag('drop', [file()]);
+  await until(() => pathField() !== null, 'the path field');
+  expect(document.body.textContent).not.toContain(SECRET);
+  expect(notices).toEqual([]);
+  expect(log).toHaveBeenCalled();
+});
+
+it('a file that fails after the dialog was closed is told, a fault of the page is not', async () => {
+  silent();
+  const { backend, notices } = await watched([{ path: ORDERS }]);
+  const locate = backend.reply;
+  for (const [code, message] of [
+    ['bad_request', SECRET],
+    ['read_failed', 'The file cannot be read.'],
+  ] as const) {
+    backend.reply = (asked) => (asked.op === 'file.open' ? 'hold' : locate(asked));
+    const before = backend.count('file.open');
+    drag('drop', [file()]);
+    await until(() => backend.count('file.open') > before, 'the request');
+    button('Done', dialog() as Element).click();
+    const { id } = backend.requests('file.open').at(-1) as { id: number };
+    backend.push({ ...failure(code, message), re: id });
+    await settle();
+  }
+  expect(notices).toEqual(['The file cannot be read.']);
 });

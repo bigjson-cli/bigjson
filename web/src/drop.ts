@@ -157,9 +157,13 @@ function showDropped(session: Session, files: File[]): void {
       const path = await client.upload(row.file, signal);
       if (!signal.aborted) await openPath(row, path);
     } catch (error) {
-      const stoppedByUser = error instanceof RequestError && error.code === 'cancelled';
+      const code = error instanceof RequestError ? error.code : null;
+      // A fault of the page is not told to the user. The upload does not go through
+      // the client, which logs those of requests, so it is logged here.
+      if (code === 'bad_request') console.error(`bigjson: ${(error as Error).message}`);
       if (closed.signal.aborted) return;
-      missing(row, stoppedByUser ? null : (error as Error).message);
+      const isSilent = code === 'cancelled' || code === 'bad_request';
+      missing(row, isSilent ? null : (error as Error).message);
     }
   }
 
