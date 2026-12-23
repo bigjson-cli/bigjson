@@ -4,7 +4,7 @@
 //! A file can hold any number of names, and nest its values without end. So
 //! everything here has a limit: see the constants.
 
-use std::collections::HashMap;
+use std::collections::{BinaryHeap, HashMap};
 
 use super::number::{Equal, Number};
 use super::{Field, Numbers, Scalar, SeenType, SeenValue};
@@ -36,10 +36,9 @@ const PATH_MAX_BYTES: u64 = 4 * KIB;
 /// that needs more lists none.
 const VALUES_MAX_BYTES: u64 = 32 * MIB;
 /// About the most bytes that the numbers of all fields take together. Beyond
-/// it, each field keeps a pseudo-random half of its numbers, and so on.
+/// it, the field that holds the most keeps a pseudo-random half of its numbers,
+/// and so on.
 const NUMBERS_MAX_BYTES: u64 = 32 * MIB;
-/// A field with this many kept numbers or fewer keeps them all.
-const NUMBERS_NOT_THINNED: usize = 64;
 
 /// How many tokens of a record are read between two looks at the cancel signal.
 const TOKENS_BETWEEN_CHECKS: u32 = 4096;
@@ -509,34 +508,35 @@ impl Tree {
         }
     }
 
-    /// Drops about half of the kept numbers of each field that has many, until
-    /// a quarter of the budget is free. When that is not enough, also of fields
-    /// that have fewer.
+    /// Drops about half of the kept numbers of the field that holds the most,
+    /// again and again, until a quarter of the budget is free. So a field with
+    /// few numbers stays exact beside one with very many.
     fn thin_the_numbers(&mut self) {
-        let enough = NUMBERS_MAX_BYTES / 4 * 3;
-        let mut spared = NUMBERS_NOT_THINNED;
-        while self.numbers_bytes > enough && spared > 0 {
-            let mut thinned = false;
-            let mut bytes = 0;
-            for kept in self
-                .nodes
-                .iter_mut()
-                .filter_map(|node| node.numbers.as_mut())
-            {
-                if kept.list.len() > spared {
-                    thinned = true;
-                    kept.level += 1;
-                    let level = kept.level;
-                    kept.list.retain(|&(hash, ..)| selected(hash, level));
-                    kept.list.shrink_to_fit();
-                    let texts = kept.list.iter();
-                    kept.text_bytes = texts.map(|(_, _, text)| allocated(text)).sum();
-                }
-                bytes += kept.held();
-            }
-            self.numbers_bytes = bytes;
-            if !thinned {
-                spared /= 2;
+        let mut largest: BinaryHeap<(u64, usize)> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(node, found)| Some((found.numbers.as_ref()?, node)))
+            .filter(|(kept, _)| kept.list.len() > 1)
+            .map(|(kept, node)| (kept.held(), node))
+            .collect();
+        while self.numbers_bytes > NUMBERS_MAX_BYTES / 4 * 3
+            && let Some((before, node)) = largest.pop()
+        {
+            let Some(kept) = &mut self.nodes[node].numbers else {
+                continue;
+            };
+            kept.level += 1;
+            let level = kept.level;
+            kept.list.retain(|&(hash, ..)| selected(hash, level));
+            kept.list.shrink_to_fit();
+            let texts = kept.list.iter();
+            kept.text_bytes = texts.map(|(_, _, text)| allocated(text)).sum();
+            let after = kept.held();
+            self.numbers_bytes = self.numbers_bytes - before + after;
+            // At the latest after 33 halvings the list is empty.
+            if kept.list.len() > 1 {
+                largest.push((after, node));
             }
         }
         // With very many fields there is little to drop. Not again at once.

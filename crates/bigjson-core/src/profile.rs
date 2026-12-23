@@ -151,8 +151,8 @@ pub enum Scalar {
 /// sample, as it is written in the file.
 ///
 /// `minimum` and `maximum` are those of the whole sample. When the numbers of
-/// all fields would take more than about 32 MiB, each field keeps a
-/// pseudo-random selection of its own, the same for the same file, and `median`
+/// all fields would take more than about 32 MiB, the fields with the most keep
+/// a pseudo-random selection, the same for the same file, and their `median`
 /// and `p95` are estimates from it, also when [`Profile::whole`] is true. A
 /// number written with more than 4 KiB is in none of the four.
 ///
@@ -548,5 +548,21 @@ mod tests {
             let line = format!("{{{}}}\n", members.join(","));
             assert_eq!(of_lines(&line).fields.len(), columns);
         }
+    }
+
+    #[test]
+    fn a_small_field_stays_exact_beside_a_huge_one() {
+        // `ms` has every number from 0 to 3999 once, `e` has a million numbers.
+        let embedding = vec!["0.5"; 256].join(",");
+        let mut text = String::new();
+        for line in 0..4_000 {
+            let ms = line * 7919 % 4_000;
+            writeln!(text, "{{\"ms\":{ms},\"e\":[{embedding}]}}").expect("it is written");
+        }
+        let numbers = field(&of_lines(&text), "ms")
+            .numbers
+            .clone()
+            .expect("numbers");
+        assert_eq!((&*numbers.median, &*numbers.p95), ("2000", "3800"));
     }
 }
