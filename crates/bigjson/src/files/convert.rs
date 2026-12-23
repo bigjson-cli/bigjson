@@ -204,3 +204,110 @@ fn json_text(value: &Scalar) -> String {
         Scalar::String(text) => serde_json::Value::from(text.as_str()).to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use bigjson_core::formats::Format;
+    use bigjson_core::path::{FieldPath, FieldStep};
+    use bigjson_core::profile::{self, Numbers, SeenValue};
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn the_profile_is_passed_on() {
+        let key = |name: &str| FieldStep::Key(name.to_owned());
+        let seen = |value, share| SeenValue { value, share };
+        let given = Profile {
+            sampled: 20,
+            whole: true,
+            provisional: false,
+            fields: vec![
+                profile::Field {
+                    path: FieldPath(vec![key("items"), FieldStep::Each, key("price")]),
+                    presence: 0.5,
+                    types: vec![(SeenType::Number, 0.75), (SeenType::Null, 0.25)],
+                    values: vec![
+                        seen(Scalar::Number("1.50".to_owned()), 0.4),
+                        seen(Scalar::Null, 0.3),
+                        seen(Scalar::Boolean(true), 0.2),
+                        seen(Scalar::String("a \"b\"\n".to_owned()), 0.1),
+                    ],
+                    numbers: Some(Numbers {
+                        minimum: "0".to_owned(),
+                        median: "1.50".to_owned(),
+                        p95: "9e2".to_owned(),
+                        maximum: "1000".to_owned(),
+                    }),
+                    format: None,
+                },
+                profile::Field {
+                    path: FieldPath(vec![key("mail")]),
+                    presence: 1.0,
+                    types: vec![(SeenType::String, 1.0)],
+                    values: vec![],
+                    numbers: None,
+                    format: Some((Format::Email, 0.95)),
+                },
+            ],
+            members: Some(vec![
+                profile::Member {
+                    start: 12,
+                    name: "orders".to_owned(),
+                    seen: SeenType::Array,
+                    children: Some(3),
+                },
+                profile::Member {
+                    start: 90,
+                    name: "version".to_owned(),
+                    seen: SeenType::Integer,
+                    children: None,
+                },
+            ]),
+        };
+        let answer = serde_json::to_value(super::profile(&given)).expect("JSON");
+        assert_eq!(
+            answer,
+            json!({
+                "sampled": 20,
+                "whole": true,
+                "suggestions": [],
+                "fields": [
+                    {
+                        "path": "items[].price",
+                        "inArray": true,
+                        "presence": 0.5,
+                        "types": [
+                            { "type": "number", "share": 0.75 },
+                            { "type": "null", "share": 0.25 },
+                        ],
+                        "top": [
+                            { "value": "1.50", "share": 0.4 },
+                            { "value": "null", "share": 0.3 },
+                            { "value": "true", "share": 0.2 },
+                            { "value": "\"a \\\"b\\\"\\n\"", "share": 0.1 },
+                        ],
+                        "numbers": {
+                            "min": "0", "median": "1.50", "p95": "9e2", "max": "1000",
+                        },
+                    },
+                    {
+                        "path": "mail",
+                        "inArray": false,
+                        "presence": 1.0,
+                        "types": [{ "type": "string", "share": 1.0 }],
+                        "top": [],
+                        "format": { "name": "email", "share": 0.95 },
+                    },
+                ],
+                "members": [
+                    { "id": "12", "key": "orders", "type": "array", "children": 3 },
+                    { "id": "90", "key": "version", "type": "integer", "children": null },
+                ],
+            })
+        );
+        let list = Profile::default();
+        let answer = serde_json::to_value(super::profile(&list)).expect("JSON");
+        assert_eq!(answer.get("members"), None);
+    }
+}
