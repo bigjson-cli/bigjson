@@ -98,6 +98,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: e2e-${{ matrix.os }}
-          path: target/e2e-results
+          # Only these: a test leaves its own files there too, one of them with
+          # `<` in its name, and then nothing at all would be uploaded.
+          path: |
+            target/e2e-results/**/*.png
+            target/e2e-results/**/error-context.md
           if-no-files-found: ignore
           retention-days: 7
