@@ -19,6 +19,9 @@ use crate::scan::{Children, Value, children, decode_string};
 
 /// Most fields that are listed. Fields that are found later are left out.
 const FIELDS_MAX: usize = 10_000;
+/// Most fields with a name directly inside one field, or inside the record. So
+/// one object that is keyed by ids cannot use up all the fields.
+const NAMES_MAX: usize = 1_000;
 /// Deepest path of a field.
 const DEPTH_MAX: usize = 64;
 /// Most bytes that the names of one path take together.
@@ -230,6 +233,11 @@ impl Tree {
         let key = (parent, name.to_owned());
         if let Some(&node) = self.by_name.get(&key) {
             return Some(node);
+        }
+        let named =
+            self.nodes[parent].children.len() - usize::from(self.items.contains_key(&parent));
+        if named >= NAMES_MAX {
+            return None;
         }
         let step = FieldStep::Key(key.1.clone());
         let node = self.make(parent, step, name.len() as u64 + 1)?;

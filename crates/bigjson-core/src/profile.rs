@@ -39,6 +39,21 @@ pub struct Profile {
     /// `items[].price` is listed and `items[]` is not. The record itself is not
     /// listed.
     ///
+    /// # Limits
+    ///
+    /// A file can hold any number of names and nest without end, so not every
+    /// field of every file is listed. Nothing in the profile says that one is
+    /// missing.
+    ///
+    /// - At most 10,000 fields, the ones seen first.
+    /// - At most 1,000 fields with a name directly inside one field, or inside
+    ///   the record; the items of an array do not count to these.
+    /// - No path of more than 64 steps.
+    /// - No path whose names take more than 4 KiB together.
+    ///
+    /// What a listed field says is limited too: see [`Field::values`] and
+    /// [`Numbers`].
+    ///
     /// [`FieldStep::Each`]: crate::path::FieldStep::Each
     pub fields: Vec<Field>,
     /// The members of an object container, in the order of the file. `None` for
@@ -67,7 +82,9 @@ pub struct Field {
     /// tie, the one seen first. Empty when more than
     /// [`DISTINCT_VALUES_MAX`](crate::limits::DISTINCT_VALUES_MAX) different
     /// ones were seen, or a text above
-    /// [`ONE_LINE_MAX_BYTES`](crate::limits::ONE_LINE_MAX_BYTES).
+    /// [`ONE_LINE_MAX_BYTES`](crate::limits::ONE_LINE_MAX_BYTES), or a number
+    /// written with more than 4 KiB. Also empty when the values of all fields
+    /// together would take more than about 32 MiB and this field needs more.
     pub values: Vec<SeenValue>,
     /// Statistics of the numbers, if there are any.
     pub numbers: Option<Numbers>,
@@ -352,9 +369,15 @@ mod tests {
 
     #[test]
     fn a_hostile_record_gives_a_bounded_profile() {
+        // Twenty objects with 1,000 names each: more than all fields together
+        // may be.
         let mut names = "{".to_owned();
-        for number in 0..20_000 {
-            write!(names, "\"n{number}\":1,").expect("it is written");
+        for parent in 0..20 {
+            write!(names, "\"p{parent}\":{{").expect("it is written");
+            for number in 0..1_000 {
+                write!(names, "\"n{number}\":1,").expect("it is written");
+            }
+            names.push_str("\"n0\":1},");
         }
         names.push_str("\"last\":1}\n");
         assert_eq!(of_lines(&names).fields.len(), 10_000);
@@ -442,5 +465,25 @@ mod tests {
         assert!((50.085..50.1).contains(&p95), "p95 {p95}");
         assert_eq!(numbers.minimum, "10.5");
         assert_eq!(of_lines(&text), profile, "the same file, the same profile");
+    }
+
+    #[test]
+    fn a_map_keyed_by_id_leaves_room_for_other_fields() {
+        let mut text = String::new();
+        for line in 0..5_000 {
+            let late = if line >= 3_400 { ",\"error\":true" } else { "" };
+            let ids = format!(
+                "\"u{}\":1,\"u{}\":1,\"u{}\":1",
+                3 * line,
+                3 * line + 1,
+                3 * line + 2
+            );
+            writeln!(text, "{{\"users\":{{{ids}}}{late}}}").expect("it is written");
+        }
+        let profile = of_lines(&text);
+        let paths = paths(&profile);
+        assert!(paths.iter().any(|path| path == "error"));
+        let users = paths.iter().filter(|path| path.starts_with("users."));
+        assert_eq!(users.count(), 1_000);
     }
 }
