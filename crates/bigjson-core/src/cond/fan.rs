@@ -450,7 +450,7 @@ impl<O: Outside> Iterator for Results<'_, '_, O> {
                 self.open.pop();
                 continue;
             }
-            let results = iter::from_fn(|| open.next(step).filter(|_| self.watch.go_on(1)));
+            let results = iter::from_fn(|| open.next(step));
             let before: Vec<_> = results.take(self.held_each).collect();
             if before.is_empty() {
                 self.open.pop();
@@ -544,6 +544,38 @@ mod tests {
         };
         assert_eq!(reads(&|| sum(long, "[1]")), 20 * HELD + 1);
         assert!(reads(&|| sum(long, "[]")) <= HELD);
+    }
+
+    /// The signal is asked at least once for every 4,096 pairs, also when the
+    /// values are held and nothing is scanned.
+    #[test]
+    fn pairs_count_as_work() {
+        let cancel = crate::cancel::Cancel::new();
+        cancel.cancel();
+        let list = format!("[{}1]", "1,".repeat(2_999));
+        let fan = |list: &'static str, watch| {
+            let array = Val::Json(ValueKind::Array, list.as_bytes());
+            walk::<StandIn>(array, &EACH, watch).map(watch, read)
+        };
+        let list: &'static str = Box::leak(list.into_boxed_str());
+        for other in [list, "[1,2]"] {
+            let watch: &'static Watch<'static> =
+                Box::leak(Box::new(Watch::new(Box::leak(Box::new(cancel.clone())))));
+            let pairs = Cell::new(0);
+            let never = |_: &Val<'_>, _: &Val<'_>| {
+                pairs.set(pairs.get() + 1);
+                false
+            };
+            assert!(!fan(list, watch).some_pair::<StandIn>(&fan(other, watch), watch, never));
+            assert!((1..=4_096).contains(&pairs.get()), "{} pairs", pairs.get());
+
+            let watch: &'static Watch<'static> =
+                Box::leak(Box::new(Watch::new(Box::leak(Box::new(cancel.clone())))));
+            let others = [(Arithmetic::Add, fan(other, watch))];
+            let sum = calculation(fan(list, watch), others.into_iter());
+            let results = sum.numbers::<StandIn>(watch).take(10_000).count();
+            assert!((1..=4_096).contains(&results), "{results} results");
+        }
     }
 
     #[test]

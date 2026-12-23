@@ -324,7 +324,8 @@ impl Machine {
         }
     }
 
-    #[inline]
+    // Measured: short records are read a little faster with it.
+    #[inline(always)]
     fn text(&mut self, input: Input<'_>, mut at: usize, name: bool) -> Step {
         let piece = input.piece;
         loop {

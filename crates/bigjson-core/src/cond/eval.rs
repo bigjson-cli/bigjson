@@ -44,26 +44,38 @@ fn test_with<'a, O: Outside>(
     subject: Subject<'a>,
     watch: &'a Watch<'a>,
 ) -> Tested {
-    let paths = &program.scope.paths;
+    let Content::Text(text) = subject.content else {
+        return finish::<O>(program, subject, &[], None, watch);
+    };
+    let paths = program.scope.paths.len();
+    if paths == 0 {
+        let valid = program.checks.then(|| O::is_json(text, watch));
+        return finish::<O>(program, subject, &[], valid, watch);
+    }
     let mut few = [None; FEW];
     let mut many;
-    let found = if paths.len() <= FEW {
-        &mut few[..paths.len()]
+    let found = if paths <= FEW {
+        &mut few[..paths]
     } else {
-        many = vec![None; paths.len()];
+        many = vec![None; paths];
         &mut many[..]
     };
+    let valid = O::pick(&program.scope.picker, text, found, watch);
+    finish::<O>(program, subject, found, Some(valid), watch)
+}
+
+/// Tests a record whose text was read as far as the condition needs it.
+fn finish<'a, O: Outside>(
+    program: &'a Program<O::Picker>,
+    subject: Subject<'a>,
+    found: &[Option<Value>],
+    valid: Option<bool>,
+    watch: &'a Watch<'a>,
+) -> Tested {
     let (text, bytes) = match subject.content {
         Content::TooLarge { bytes } => (None, bytes),
         Content::Text(text) => (Some(text), text.len() as u64),
     };
-    let valid = text.filter(|_| program.checks).map(|text| {
-        if paths.is_empty() {
-            O::is_json(text, watch)
-        } else {
-            O::pick(&program.scope.picker, text, found, watch)
-        }
-    });
     let record = Record {
         subject,
         text,
@@ -73,7 +85,7 @@ fn test_with<'a, O: Outside>(
         watch,
     };
     let start = Start {
-        paths,
+        paths: &program.scope.paths,
         found: Found::In(text.unwrap_or_default(), found),
         item: None,
     };

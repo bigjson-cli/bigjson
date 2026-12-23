@@ -98,10 +98,51 @@ pub(super) struct Walk<'a> {
     /// The values around the current place, from the outermost on, as far as the
     /// tree goes with them. A value at depth `root + n` is a child of the last
     /// of them only when there are `n`.
-    open: Vec<Open>,
+    open: Around,
+}
+
+/// The first values around a place, which most paths need no more of, are held
+/// without memory of their own: to ask for it costs as much as reading a short
+/// record.
+#[derive(Default)]
+struct Around {
+    few: [Open; 3],
+    more: Vec<Open>,
+    count: usize,
+}
+
+impl Around {
+    #[inline]
+    fn push(&mut self, value: Open) {
+        match self.few.get_mut(self.count) {
+            Some(place) => *place = value,
+            None => self.more.push(value),
+        }
+        self.count += 1;
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<Open> {
+        self.count = self.count.checked_sub(1)?;
+        self.few
+            .get(self.count)
+            .copied()
+            .or_else(|| self.more.pop())
+    }
+
+    #[inline]
+    fn last_mut(&mut self) -> Option<&mut Open> {
+        let last = self.count.checked_sub(1)?;
+        if last < self.few.len() {
+            self.few.get_mut(last)
+        } else {
+            self.more.last_mut()
+        }
+    }
 }
 
 /// A value on the way that a node stands for.
+#[derive(Clone, Copy)]
 struct Open {
     node: usize,
     start: u64,
@@ -112,6 +153,19 @@ struct Open {
     items: u64,
     /// How many positions of the node lie before the next item.
     passed: usize,
+}
+
+impl Default for Open {
+    fn default() -> Self {
+        Self {
+            node: 0,
+            start: 0,
+            kind: ValueKind::Null,
+            member: None,
+            items: 0,
+            passed: 0,
+        }
+    }
 }
 
 impl<'a> Walk<'a> {
@@ -132,19 +186,20 @@ impl<'a> Walk<'a> {
             cancel,
             end: next_end(text, 0),
             root,
-            open: Vec::new(),
+            open: Around::default(),
         }
     }
 
     /// Reads on to the end of the next value that the paths start at. `found`
     /// has one entry for each path, and nothing in it.
+    #[inline]
     pub(super) fn next(&mut self, tree: &Tree, found: &mut [Option<Value>]) -> Reached {
         let (text, root) = (self.text, self.root);
         let open = &mut self.open;
         loop {
             let is_last = self.end == text.len();
             match self.machine.next(&text[..self.end], 0, is_last) {
-                Step::Key { span, depth } if open.len() as u64 + root == depth => {
+                Step::Key { span, depth } if open.count as u64 + root == depth => {
                     if let Some(parent) = open.last_mut() {
                         let names = &tree.nodes[parent.node].names;
                         parent.member =
@@ -158,7 +213,7 @@ impl<'a> Walk<'a> {
                         }
                     }
                 }
-                Step::Start { at, kind, depth } if open.len() as u64 + root == depth => {
+                Step::Start { at, kind, depth } if open.count as u64 + root == depth => {
                     let node = match open.last_mut() {
                         None => Some(0),
                         Some(parent) if parent.kind == ValueKind::Object => parent.member,
@@ -171,16 +226,16 @@ impl<'a> Walk<'a> {
                             found.map(|&(_, child)| child)
                         }
                     };
-                    open.extend(node.map(|node| Open {
-                        node,
-                        start: at,
-                        kind,
-                        member: None,
-                        items: 0,
-                        passed: 0,
-                    }));
+                    if let Some(node) = node {
+                        open.push(Open {
+                            node,
+                            start: at,
+                            kind,
+                            ..Open::default()
+                        });
+                    }
                 }
-                Step::End { at, depth } if open.len() as u64 + root == depth + 1 => {
+                Step::End { at, depth } if open.count as u64 + root == depth + 1 => {
                     if let Some(open_value) = open.pop() {
                         let value = Value {
                             span: Span::new(open_value.start, at),
@@ -189,7 +244,7 @@ impl<'a> Walk<'a> {
                         for &path in &tree.nodes[open_value.node].ends {
                             found[path] = Some(value);
                         }
-                        if open.is_empty() {
+                        if open.count == 0 {
                             return Reached::Value(value);
                         }
                     }
