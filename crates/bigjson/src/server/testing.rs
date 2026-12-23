@@ -48,6 +48,25 @@ pub fn load(server: &Running) -> Load {
     server.app.files.hub().load()
 }
 
+/// Offers these bytes as a download, as an export will do, and gives the id. The
+/// usual lifetime when `lifetime` is `None`.
+#[must_use]
+pub fn offer_download(
+    server: &Running,
+    bytes: &[u8],
+    name: &str,
+    lifetime: Option<Duration>,
+) -> String {
+    let downloads = &server.app.downloads;
+    let file = downloads.place().expect("a path");
+    std::fs::write(&file, bytes).expect("the file is written");
+    let id = match lifetime {
+        Some(lifetime) => downloads.offer_for(file, name.to_owned(), lifetime),
+        None => downloads.offer(file, name.to_owned()),
+    };
+    id.expect("the file is offered")
+}
+
 /// How many `profile.get` wait for the first profile of an open file.
 #[must_use]
 pub fn waiting_for_profiles(server: &Running) -> usize {

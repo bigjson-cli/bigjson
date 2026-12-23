@@ -8,9 +8,9 @@ use std::io::Write;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use bigjson::server::testing::Hooks;
+use bigjson::server::testing::{Hooks, offer_download};
 use serde_json::json;
-use support::http::{Answer, connect, read_answer, write_head};
+use support::http::{Answer, connect, read_answer, send, write_head};
 use support::server::{Place, Server, is_empty};
 use support::tab::Tab;
 
@@ -172,6 +172,42 @@ fn a_foreign_origin_is_refused() {
         assert_eq!(refused.err(), Some(403), "{origin:?}");
     }
     assert!(is_empty(&server.place.folders().copies));
+}
+
+#[test]
+fn a_download_needs_the_cookie() {
+    let server = Server::new();
+    let id = offer_download(server.running(), b"[1]", "a.json", None);
+    let path = format!("/download/{id}");
+    let port = server.address().port();
+    let wrong = format!("Cookie: bigjson_{port}={}", "0".repeat(32));
+    assert_refused(&server.get(&path, &[]), 401);
+    assert_refused(&server.get(&path, &[&wrong]), 401);
+    assert_refused(&server.get(&path, &[&server.cookie(1)]), 401);
+    // The token of the link counts only for the page itself.
+    let with_token = format!("{path}?t={}", server.token());
+    assert_refused(&server.get(&with_token, &[]), 401);
+    let foreign = format!("Host: example.com:{port}");
+    let refused = server.get_from(&path, &[&foreign, &server.own_cookie()]);
+    assert_refused(&refused, 403);
+    // A form of another page.
+    let host = format!("Host: {}", server.host());
+    let line = format!("POST {path} HTTP/1.1");
+    let lines = [
+        line.as_str(),
+        &host,
+        "Origin: http://example.com",
+        &server.own_cookie(),
+    ];
+    assert_refused(&send(server.address(), &lines, b""), 403);
+    // An unknown one is refused in the same way, so nothing tells them apart.
+    let unknown = format!("/download/{}", "0".repeat(32));
+    let [known, unknown] = [&path, &unknown].map(|path| server.get(path, &[]));
+    assert_refused(&unknown, 401);
+    assert_eq!(known.body, unknown.body);
+
+    let answer = server.get(&path, &[&server.own_cookie()]);
+    assert_eq!((answer.status, answer.text()), (200, "[1]".to_owned()));
 }
 
 #[test]

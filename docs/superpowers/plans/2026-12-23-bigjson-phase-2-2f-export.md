@@ -34,6 +34,7 @@ Files: `crates/bigjson-core/src/save.rs`, new `src/save/records.rs`, new `tests/
 | `a_broken_member_of_a_document_stays_one_line` | a document with a text that is not UTF-8 | the bytes stay; one line |
 | `an_export_equals_its_source` (property) | random files, both formats, read back with serde_json | the same values in the same order; `records` + `skipped` is the number given |
 | `a_record_of_a_gigabyte_is_not_held` | a `ReadAt` that makes a record of 1 GiB, format JSON | written with less than 64 MiB held |
+| `an_exported_document_equals_its_source` (added, property) | random documents with white space of every kind, both formats | the same values in the same order |
 | `a_large_broken_record_leaves_no_trace` (added) | a list of a small record, a record of several MiB whose last byte is wrong, a small record; JSON | the two small ones, nothing of the large one between them; `skipped` 1 |
 | `a_record_without_an_end_is_a_fault` (added) | a `Matching` that gives a record with `text_end: None` | `Fault`; no file |
 
@@ -54,6 +55,9 @@ Files: `crates/bigjson-core/src/save.rs`, new `src/save/target.rs`, `tests/usage
 | `the_name_is_given_at_the_end` (added) | the `Matching` looks at the folder while it is asked | the target is not there, or still has its old bytes; one temporary file, which others cannot read when it is to replace a file |
 | `a_target_that_is_no_regular_file` (added, Unix) | a socket, `overwrite` true | `Write`; the socket is still there |
 | `a_link_is_replaced_and_not_followed` (added, Unix) | the target is a link to a file, `overwrite` true | the link is now the file; the other file as before |
+| `a_new_file_has_the_permission_bits_of_every_new_file` (added, Unix) | a new target | the bits of a file that the test makes itself |
+| `an_export_can_be_stopped_after_its_last_record` (added) | the signal is set with the last answer of the `Matching` | `Cancelled`; an empty folder |
+| `a_file_that_got_shorter_leaves_nothing` (added) | a record that ends behind the end of the file | `Changed`; an empty folder |
 | `a_panic_leaves_nothing` (added) | the `Matching` panics | the folder as before |
 | `a_full_disk_leaves_nothing` (added, in `src/save.rs`) | a file that takes some bytes and then says `StorageFull` or `QuotaExceeded`; one that says it at the flush to the disk | `NoSpace` with the target; the folder as before, also when an old file was to be replaced |
 | `a_file_system_without_hard_links` (added, in `src/save/target.rs`) | the step for such file systems; the same with a file that is there | the whole content under the name; `Exists`, and that file as before |
@@ -111,3 +115,6 @@ Further decisions:
 - **Links.** `resolve_new` gives the place where a link leads, so a replacement keeps the link, as Save does. `export` itself never follows a link at the target: one that is put there after the check is replaced, and nothing outside the root is written. A link to nothing inside the root counts as an existing file.
 - **The temporary file** is `.<name>.bigjson-<random>.tmp`, as for Save (spec, section 11). If it is to replace a file, only the user can read it until it gets the permission bits of the old one.
 - **The name of a download** is the part after the last `/` or `\`, without control characters; `download` when nothing is left.
+- **The temporary folder of downloads.** On Unix a file loses its name as soon as its download begins, so nothing is left however it ends. On Windows it is deleted when the download ends.
+- **A download that runs when the server stops** gets the time that every request gets, 0.7 seconds, and is then cut off. The browser sees it, because it knows the length.
+- **The log** (`--verbose`) names `/download/` without the id, which still works when a request was refused.
