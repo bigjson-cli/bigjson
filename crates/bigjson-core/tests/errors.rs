@@ -1,0 +1,91 @@
+//! The codes and the texts of errors.
+
+use std::collections::HashSet;
+use std::io;
+use std::path::PathBuf;
+
+use bigjson_core::error::{Error, ErrorCode};
+
+#[test]
+fn every_error_has_its_code_and_its_sentence() {
+    let path = || PathBuf::from("data/big.jsonl");
+    let cases = [
+        (
+            Error::NotFound { path: path() },
+            "not_found",
+            "No file at data/big.jsonl",
+        ),
+        (
+            Error::NoPermission { path: path() },
+            "no_permission",
+            "You may not read data/big.jsonl",
+        ),
+        (
+            Error::IsFolder { path: path() },
+            "is_folder",
+            "data/big.jsonl is a folder",
+        ),
+        (
+            Error::Encoding { found: "UTF-16" },
+            "encoding",
+            "This file is UTF-16. bigjson reads UTF-8 only.",
+        ),
+        (
+            Error::BadId {
+                place: "8421376".to_owned(),
+            },
+            "bad_id",
+            "There is no record or value at 8421376",
+        ),
+        (
+            Error::ContainerGone,
+            "container_gone",
+            "This list is no longer there",
+        ),
+        (
+            Error::TooLarge {
+                bytes: 20,
+                limit: 16,
+            },
+            "too_large",
+            "This has 20 bytes. The limit is 16 bytes.",
+        ),
+        (
+            Error::Changed,
+            "changed",
+            "The file changed since it was opened",
+        ),
+        (Error::Cancelled, "cancelled", "This was cancelled"),
+        (
+            Error::from(io::Error::other("the disk is gone")),
+            "read_failed",
+            "The file cannot be read: the disk is gone",
+        ),
+    ];
+    for (error, code, sentence) in cases {
+        assert_eq!(error.code().as_str(), code);
+        assert_eq!(error.to_string(), sentence);
+    }
+}
+
+#[test]
+fn the_codes_of_a_condition_are_spelled_as_in_the_spec() {
+    assert_eq!(ErrorCode::Filter.as_str(), "filter");
+    assert_eq!(ErrorCode::Regex.as_str(), "regex");
+}
+
+#[test]
+fn all_codes_are_listed_in_order_and_spelled_differently() {
+    for (at, code) in ErrorCode::ALL.into_iter().enumerate() {
+        assert_eq!(code as usize, at, "{code:?}");
+    }
+    assert_eq!(ErrorCode::ALL.last(), Some(&ErrorCode::Internal));
+    let spellings: HashSet<_> = ErrorCode::ALL.map(ErrorCode::as_str).into_iter().collect();
+    assert_eq!(spellings.len(), ErrorCode::ALL.len());
+}
+
+#[test]
+fn errors_can_be_sent_to_another_thread() {
+    fn sendable<T: Send + Sync + 'static>() {}
+    sendable::<Error>();
+}

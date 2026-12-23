@@ -7,11 +7,12 @@
 //! | Module | Does |
 //! |---|---|
 //! | [`limits`] | Holds every number of the design spec |
-//! | [`span`], [`truth`], [`kind`], [`cancel`], [`record`], [`path`] | The words that the other modules share |
+//! | [`span`], [`truth`], [`kind`], [`cancel`], [`record`], [`path`], [`error`] | The words that the other modules share |
 
 #![warn(missing_docs)]
 
 pub mod cancel;
+pub mod error;
 pub mod kind;
 pub mod limits;
 pub mod path;
