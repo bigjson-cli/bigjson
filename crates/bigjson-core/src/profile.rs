@@ -3,8 +3,7 @@
 //! suggestions" and "Object containers").
 //!
 //! The result is plain data. `cond` takes it for completions, and the server
-//! sends it to the UI. Suggested conditions are found in phase 2, package 2c,
-//! inferred schemas in phase 4.
+//! sends it to the UI. Inferred schemas come in phase 4.
 
 mod fields;
 mod members;
@@ -43,13 +42,18 @@ pub struct Profile {
     ///
     /// A file can hold any number of names and nest without end, so not every
     /// field of every file is listed. [`partly`](Self::partly) says that one is
-    /// missing; until package 2c it is always false.
+    /// missing.
     ///
     /// - At most 10,000 fields. When there are more, the less deep ones are
     ///   kept: a field takes the place of a deeper one, the deepest and latest
     ///   first, and from then on no field as deep as a dropped one is added.
     ///   Among fields of one depth, the ones seen first are listed. What is
     ///   listed was counted in the whole sample.
+    /// - The names of the record itself take at most 8,000 of these places as
+    ///   long as fields inside them want the others: a later name does not take
+    ///   the place of a deeper field, and a field inside another one takes the
+    ///   place of the latest name that has no fields inside it. A table with
+    ///   10,000 columns and nothing inside them keeps them all.
     /// - At most 1,000 fields with a name directly inside one field; the items
     ///   of an array do not count to these. The record itself has no such
     ///   limit.
@@ -67,7 +71,7 @@ pub struct Profile {
     /// found. While `provisional`, the members found so far.
     pub members: Option<Vec<Member>>,
     /// Conditions worth trying, by group in the order of [`SuggestionGroup`],
-    /// and inside a group in the order of `fields`. Empty until package 2c.
+    /// and inside a group in the order of `fields`.
     pub suggestions: Vec<Suggestion>,
     /// Fields were left out: see "Limits" at [`fields`](Self::fields).
     pub partly: bool,
@@ -279,6 +283,7 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
     };
     let mut suggestions = suggest::Suggestions::default();
     suggestions.records(tree.broken, taken.sampled, sizes);
+    let partly = tree.partly;
     let fields = tree.into_fields(cancel, &mut suggestions)?;
     Ok(Profile {
         sampled: taken.sampled,
@@ -287,7 +292,7 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
         fields,
         members,
         suggestions: suggestions.finish(taken.sampled, cancel)?,
-        partly: false,
+        partly,
     })
 }
 
@@ -592,8 +597,85 @@ mod tests {
         for columns in [3_001, 10_000] {
             let members: Vec<String> = (0..columns).map(|n| format!("\"c{n}\":1")).collect();
             let line = format!("{{{}}}\n", members.join(","));
-            assert_eq!(of_lines(&line).fields.len(), columns);
+            let profile = of_lines(&line);
+            assert_eq!(profile.fields.len(), columns);
+            assert!(!profile.partly);
         }
+    }
+
+    #[test]
+    fn ids_as_names_leave_room_for_nested_fields() {
+        let mut text = String::new();
+        for line in 0..20_000 {
+            writeln!(
+                text,
+                "{{\"id{line}\":1,\"user\":{{\"email\":\"a@example.com\"}},\"items\":[{{\"p\":1}}]}}"
+            )
+            .expect("it is written");
+        }
+        let profile = of_lines(&text);
+        assert_eq!(field(&profile, "user.email").presence, 1.0);
+        assert_eq!(field(&profile, "items[].p").presence, 1.0);
+        assert!(profile.fields.len() <= 10_000);
+        assert!(profile.partly);
+    }
+
+    #[test]
+    fn a_large_map_in_a_document_leaves_room_for_the_settings() {
+        let packages: Vec<String> = (0..12_000)
+            .map(|n| format!("\"pkg{n}\":{{\"version\":\"1.0.0\"}}"))
+            .collect();
+        let text = format!(
+            "{{\"settings\":{{\"ui\":{{\"theme\":\"dark\"}}}},\"packages\":{{{}}}}}",
+            packages.join(",")
+        );
+        let profile = of_document(&text);
+        let theme = field(&profile, "ui.theme");
+        // One of the two members has it: `settings`.
+        assert_eq!((theme.presence, theme.values[0].share), (0.5, 0.5));
+        assert!(profile.fields.len() <= 10_000);
+        assert!(profile.partly);
+    }
+
+    #[test]
+    fn nested_fields_that_come_late_get_their_places() {
+        let members: Vec<String> = (0..10_000).map(|n| format!("\"c{n}\":1")).collect();
+        let mut text = format!("{{{}}}\n", members.join(","));
+        text.push_str(&"{\"c0\":{\"x\":{\"y\":1}}}\n".repeat(3));
+        let profile = of_lines(&text);
+        assert_eq!(field(&profile, "c0.x.y").presence, 0.75);
+        assert_eq!(profile.fields.len(), 10_000);
+        assert!(profile.partly);
+
+        // The latest name is the one that gets a field inside: not it goes.
+        text.push_str("{\"c9997\":{\"z\":1}}\n");
+        let profile = of_lines(&text);
+        assert_eq!(field(&profile, "c9997.z").presence, 0.2);
+        assert_eq!(profile.fields.len(), 10_000);
+    }
+
+    #[test]
+    fn a_cut_list_says_so() {
+        let inside = |names: u32| {
+            let names: Vec<String> = (0..names).map(|n| format!("\"n{n}\":1")).collect();
+            of_lines(&format!("{{\"a\":{{{}}}}}\n", names.join(","))).partly
+        };
+        assert!(inside(1_001));
+        assert!(!inside(1_000));
+    }
+
+    #[test]
+    fn a_path_that_is_too_deep_or_too_long_is_said_to_be_left_out() {
+        let deep = |levels: usize| {
+            let line = format!("{{\"d\":{}{}}}\n", "[".repeat(levels), "]".repeat(levels));
+            of_lines(&line).partly
+        };
+        assert!(!deep(64));
+        assert!(deep(65));
+        let long = |length: usize| of_lines(&format!("{{\"{}\":1}}\n", "n".repeat(length))).partly;
+        assert!(!long(4_000));
+        assert!(long(5_000));
+        assert!(long(100_000));
     }
 
     #[test]

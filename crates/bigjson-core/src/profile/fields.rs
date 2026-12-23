@@ -26,6 +26,10 @@ use crate::span::Span;
 /// Most fields that are listed. When there are more, the less deep ones are
 /// kept: see [`Tree::make`].
 const FIELDS_MAX: usize = 10_000;
+/// Most places that the names of the record itself take while fields inside
+/// them want the others, so that records that are keyed by ids do not use up
+/// all the fields.
+const RECORD_NAMES_KEPT: usize = 8_000;
 /// Most fields with a name directly inside one field, so that one object that
 /// is keyed by ids does not use up all the fields. The record itself has no
 /// such limit: a table can have any number of columns up to all the fields.
@@ -210,6 +214,8 @@ pub(super) struct Tree {
     numbers_limit: u64,
     /// Records that are not valid JSON.
     pub(super) broken: u64,
+    /// A limit has left a field out.
+    pub(super) partly: bool,
 }
 
 impl Tree {
@@ -225,6 +231,7 @@ impl Tree {
             numbers_bytes: 0,
             numbers_limit: NUMBERS_MAX_BYTES,
             broken: 0,
+            partly: false,
         }
     }
 
@@ -322,6 +329,7 @@ impl Tree {
     fn named(&mut self, parent: usize, literal: &[u8]) -> Option<usize> {
         // An escape takes at most six bytes for one.
         if literal.len() as u64 > 6 * PATH_MAX_BYTES + 2 {
+            self.partly = true;
             return None;
         }
         self.member(parent, &decode_string(literal))
@@ -335,6 +343,7 @@ impl Tree {
         let named =
             self.nodes[parent].children.len() - usize::from(self.items.contains_key(&parent));
         if parent != RECORD && named >= NAMES_MAX {
+            self.partly = true;
             return None;
         }
         let step = FieldStep::Key(key.1.clone());
@@ -354,19 +363,36 @@ impl Tree {
 
     /// A new node, unless a limit does not allow it.
     ///
-    /// When all fields are taken, a new one takes the place of the deepest one,
-    /// if that one is deeper than it. So one deep or wide part of the records
-    /// never hides the fields above it, however late they are first seen. A
-    /// dropped field cannot come back, because nothing is made that deep from
-    /// then on: what is listed was counted from the first time it was seen.
+    /// When all fields are taken, a field inside another one takes the place
+    /// of a name of the record itself, as long as those have more than
+    /// [`RECORD_NAMES_KEPT`] places. Otherwise a new field takes the place of
+    /// the deepest one, if that one is deeper than it, which a name of the
+    /// record does not do when the names have their places already. So one
+    /// deep or wide part of the records never hides the fields above it,
+    /// however late they are first seen. A dropped field cannot come back,
+    /// because nothing is made that deep from then on, and no name of the
+    /// record once its names have their places: what is listed was counted from
+    /// the first time it was seen.
     fn make(&mut self, parent: usize, step: FieldStep, bytes: u64) -> Option<usize> {
         let depth = self.nodes[parent].depth + 1;
         let path_bytes = self.nodes[parent].path_bytes + bytes;
         if depth >= self.closed_depth || path_bytes > PATH_MAX_BYTES {
+            self.partly = true;
             return None;
         }
-        if self.nodes.len() - 1 - self.free.len() == FIELDS_MAX && !self.drop_deeper_than(depth) {
-            return None;
+        if self.nodes.len() - 1 - self.free.len() == FIELDS_MAX {
+            // Some field is left out: the new one, or the one that it replaces.
+            self.partly = true;
+            let made_room = if depth > 1 {
+                self.drop_record_name(parent) || self.drop_deeper_than(depth)
+            } else {
+                let is_name = !matches!(step, FieldStep::Each);
+                !(is_name && self.record_names() >= RECORD_NAMES_KEPT)
+                    && self.drop_deeper_than(depth)
+            };
+            if !made_room {
+                return None;
+            }
         }
         let new = Node::new(parent, Some(step), depth, path_bytes);
         let node = if let Some(node) = self.free.pop() {
@@ -395,6 +421,39 @@ impl Tree {
             return false;
         };
         self.closed_depth = self.closed_depth.min(deepest);
+        self.remove(node);
+        true
+    }
+
+    fn record_names(&self) -> usize {
+        self.nodes[RECORD].children.len() - usize::from(self.items.contains_key(&RECORD))
+    }
+
+    /// Drops the latest name of the record that has no fields inside it, if the
+    /// names have more places than they are promised. Never the field that
+    /// `parent` is inside of, which is about to get one.
+    fn drop_record_name(&mut self, parent: usize) -> bool {
+        if self.record_names() <= RECORD_NAMES_KEPT {
+            return false;
+        }
+        let mut around = parent;
+        while self.nodes[around].depth > 1 {
+            around = self.nodes[around].parent;
+        }
+        let latest = self.by_depth[1].iter().rposition(|&node| {
+            let found = &self.nodes[node];
+            node != around && found.children.is_empty() && found.step != Some(FieldStep::Each)
+        });
+        let Some(place) = latest else {
+            return false;
+        };
+        let node = self.by_depth[1].remove(place);
+        self.remove(node);
+        true
+    }
+
+    /// Takes a field out, which the caller has taken out of its depth.
+    fn remove(&mut self, node: usize) {
         self.drop_values(node);
         let dropped = std::mem::replace(&mut self.nodes[node], Node::new(RECORD, None, 0, 0));
         if let Some(kept) = &dropped.numbers {
@@ -413,7 +472,6 @@ impl Tree {
             }
         }
         self.free.push(node);
-        true
     }
 
     /// Counts one value of a field.
