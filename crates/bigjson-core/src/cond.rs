@@ -5,6 +5,13 @@
 //! (`docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md`) defines
 //! the language. Its section 14 wins over the others.
 
+#[allow(dead_code, reason = "the next steps of package 2a use it")]
+mod lexer;
+#[allow(dead_code, reason = "the next steps of package 2a use it")]
+mod number;
+#[allow(dead_code, reason = "the next steps of package 2a use it")]
+mod pattern;
+
 use crate::error::ErrorCode;
 use crate::kind::ContainerKind;
 use crate::path::FieldPath;
