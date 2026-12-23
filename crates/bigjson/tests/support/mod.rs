@@ -1,0 +1,15 @@
+//! What the tests of the server share.
+//!
+//! Each test file is a program of its own and uses only a part of this.
+#![allow(dead_code)]
+
+pub mod http;
+pub mod page;
+pub mod server;
+pub mod tab;
+
+use std::time::Duration;
+
+/// Longer than anything here takes on a slow machine. A test that waits for
+/// something that never comes fails then, instead of hanging.
+pub const PATIENCE: Duration = Duration::from_secs(20);

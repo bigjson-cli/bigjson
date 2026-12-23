@@ -1,0 +1,597 @@
+//! What the server has to say to a tab, and which of its requests have not
+//! ended.
+//!
+//! **A request ends once.** It stands in the table of the tab until somebody
+//! takes it out: its own work, a `cancel`, or the end of its view. Only that one
+//! sends its last message. What the others still have to say is dropped.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use axum::extract::ws::Utf8Bytes;
+use bigjson_core::cancel::Cancel;
+use bigjson_core::limits::MESSAGE_MAX_BYTES;
+use serde::Serialize;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
+
+use crate::failure::Failure;
+use crate::files::{lock, not_open};
+use crate::protocol::{
+    AnswerMessage, ErrorCode, ErrorReport, FileChange, FileChanged, FileId, ServerEvent, ViewId,
+};
+use crate::server::work::internal;
+
+/// Bytes that may wait for a slow tab before its next request is read or worked
+/// on. An answer that is being made is still added.
+const ROOM_BYTES: usize = 8 * 1024 * 1024;
+
+/// Requests of one tab that work at the same time, for each [`Kind`]. Those that
+/// wait for an index or a profile do not count.
+const WORKING_MAX: usize = 8;
+
+/// Requests of one tab that have not ended, the waiting ones included.
+const OPEN_MAX: usize = 256;
+
+/// What a request spends its time on. The kinds do not wait for each other: a
+/// drive that hangs, or a record of many gigabytes, must not hold up scrolling.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Kind {
+    Window,
+    /// A record, or the way to a container.
+    Record,
+    Folder,
+    Prefs,
+    Open,
+}
+
+/// One browser tab.
+pub(crate) struct Tab {
+    pub id: u64,
+    /// Whether it has had its answer to `hello`. Events are for a page that
+    /// knows what is open.
+    pub is_greeted: AtomicBool,
+    outbox: Mutex<Outbox>,
+    /// Something is in the outbox, or it was closed.
+    news: Notify,
+    /// Bytes that were put in and not sent.
+    waiting_bytes: watch::Sender<usize>,
+    calls: Mutex<Calls>,
+    /// One for each [`Kind`].
+    turns: [Arc<Semaphore>; 5],
+}
+
+#[derive(Default)]
+struct Outbox {
+    messages: VecDeque<Line>,
+    is_closed: bool,
+}
+
+/// A message in line.
+enum Line {
+    /// Always sent.
+    Fixed(Utf8Bytes),
+    /// Taken back when a newer one makes it useless.
+    Event(Event),
+}
+
+#[derive(Default)]
+struct Calls {
+    last: u64,
+    open: HashMap<u64, Arc<Call>>,
+}
+
+/// A request that was read.
+pub(crate) struct Call {
+    serial: u64,
+    /// The `id` that the page gave it.
+    id: u64,
+    /// What `cancel` can stop.
+    is_stoppable: bool,
+    /// For `view.window`: it ends with its view.
+    view: Mutex<Option<ViewId>>,
+    /// Set when nobody needs the work any more.
+    pub cancel: Cancel,
+    has_ended: watch::Sender<bool>,
+}
+
+impl Call {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The request ends with this view. The caller holds the hub, so that the
+    /// view cannot end in between.
+    pub fn end_with(&self, view: ViewId) {
+        *lock(&self.view) = Some(view);
+    }
+
+    /// Returns when the last message of the request was put in line.
+    pub async fn ended(&self) {
+        // The sender is in `self`, so this waits for the value only.
+        let _ = self.has_ended.subscribe().wait_for(|ended| *ended).await;
+    }
+}
+
+impl Tab {
+    pub fn new(id: u64) -> Self {
+        Self {
+            id,
+            is_greeted: AtomicBool::new(false),
+            outbox: Mutex::default(),
+            news: Notify::new(),
+            waiting_bytes: watch::Sender::new(0),
+            calls: Mutex::default(),
+            turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
+        }
+    }
+
+    // --------------------------------------------------------------- requests
+
+    /// Notes a request. `None` when there are too many: it was answered then.
+    pub fn begin(&self, id: u64, is_stoppable: bool) -> Option<Arc<Call>> {
+        let mut calls = lock(&self.calls);
+        if calls.open.len() >= OPEN_MAX {
+            drop(calls);
+            self.push_failure(
+                Some(id),
+                &Failure::new(
+                    ErrorCode::Internal,
+                    "Too many requests of this tab are waiting",
+                ),
+            );
+            return None;
+        }
+        calls.last += 1;
+        let call = Arc::new(Call {
+            serial: calls.last,
+            id,
+            is_stoppable,
+            view: Mutex::new(None),
+            cancel: Cancel::new(),
+            has_ended: watch::Sender::new(false),
+        });
+        calls.open.insert(call.serial, Arc::clone(&call));
+        Some(call)
+    }
+
+    /// Waits until one more request of this kind may work, and until the tab has
+    /// read enough of its answers.
+    pub async fn turn(&self, kind: Kind) -> Option<OwnedSemaphorePermit> {
+        // Nobody closes the semaphore.
+        let turn = Arc::clone(&self.turns[kind as usize])
+            .acquire_owned()
+            .await
+            .ok();
+        self.has_room().await;
+        turn
+    }
+
+    /// The last message of a request that went well. `false` when it has ended
+    /// already.
+    pub fn answer<T: Serialize>(&self, call: &Call, answer: &T) -> bool {
+        match written(call, answer) {
+            Ok(text) => self.end(call, text),
+            Err(failure) => self.fail(call, &failure),
+        }
+    }
+
+    /// A message after which more follow for the same request. `false` when it
+    /// has ended.
+    pub fn answer_in_part<T: Serialize>(&self, call: &Call, answer: &T) -> bool {
+        match written(call, answer) {
+            Ok(text) => self.add_part(call, text),
+            Err(failure) => {
+                self.fail(call, &failure);
+                false
+            }
+        }
+    }
+
+    /// The same for an event that belongs to a request, `view.records`.
+    pub fn event_of(&self, call: &Call, event: &ServerEvent, is_last: bool) -> bool {
+        let text = text_of(event);
+        if is_last {
+            self.end(call, text)
+        } else {
+            self.add_part(call, text)
+        }
+    }
+
+    /// The last message of a request that failed. `false` when it has ended
+    /// already.
+    pub fn fail(&self, call: &Call, failure: &Failure) -> bool {
+        self.end(call, failure_text(Some(call.id), failure))
+    }
+
+    fn end(&self, call: &Call, text: Utf8Bytes) -> bool {
+        let mut calls = lock(&self.calls);
+        let is_open = calls.open.remove(&call.serial).is_some();
+        if is_open {
+            // Under the lock, so that the messages of a request keep their order.
+            self.push(Line::Fixed(text));
+        }
+        drop(calls);
+        if is_open {
+            call.has_ended.send_replace(true);
+        }
+        is_open
+    }
+
+    fn add_part(&self, call: &Call, text: Utf8Bytes) -> bool {
+        let calls = lock(&self.calls);
+        let is_open = calls.open.contains_key(&call.serial);
+        if is_open {
+            self.push(Line::Fixed(text));
+        }
+        is_open
+    }
+
+    /// `cancel`: ends the request with this id, if it has not ended and can be
+    /// stopped.
+    pub fn stop(&self, id: u64) {
+        let failure = Failure::new(ErrorCode::Cancelled, "This was cancelled");
+        self.stop_all(&failure, |call| call.is_stoppable && call.id == id);
+    }
+
+    /// The view is gone, and with it the windows that wait for it.
+    pub fn end_view(&self, view: ViewId) {
+        self.stop_all(&not_open("list"), |call| *lock(&call.view) == Some(view));
+    }
+
+    fn stop_all(&self, failure: &Failure, which: impl Fn(&Call) -> bool) {
+        let calls: Vec<Arc<Call>> = {
+            let calls = lock(&self.calls);
+            let calls = calls.open.values().filter(|call| which(call));
+            calls.cloned().collect()
+        };
+        for call in calls {
+            call.cancel.cancel();
+            self.fail(&call, failure);
+        }
+    }
+
+    // ----------------------------------------------------------------- outbox
+
+    pub fn tell(&self, event: &Event) {
+        self.push(Line::Event(event.clone()));
+    }
+
+    pub fn push_failure(&self, re: Option<u64>, failure: &Failure) {
+        self.push(Line::Fixed(failure_text(re, failure)));
+    }
+
+    fn push(&self, line: Line) {
+        let mut outbox = lock(&self.outbox);
+        if outbox.is_closed {
+            return;
+        }
+        let line = match line {
+            Line::Event(event) => Line::Event(outbox.replace_with(event, &self.waiting_bytes)),
+            line @ Line::Fixed(_) => line,
+        };
+        self.waiting_bytes.send_modify(|bytes| *bytes += line.len());
+        outbox.messages.push_back(line);
+        drop(outbox);
+        self.news.notify_one();
+    }
+
+    /// The next message to send. `None` when the tab was closed.
+    pub async fn next(&self) -> Option<Utf8Bytes> {
+        loop {
+            {
+                let mut outbox = lock(&self.outbox);
+                if outbox.is_closed {
+                    return None;
+                }
+                if let Some(line) = outbox.messages.pop_front() {
+                    return Some(line.into_text());
+                }
+            }
+            self.news.notified().await;
+        }
+    }
+
+    /// Until this is called, the bytes of the message still count.
+    pub fn sent(&self, bytes: usize) {
+        self.waiting_bytes
+            .send_modify(|waiting| *waiting = waiting.saturating_sub(bytes));
+    }
+
+    pub fn unsent_bytes(&self) -> usize {
+        *self.waiting_bytes.borrow()
+    }
+
+    pub async fn has_room(&self) {
+        let mut bytes = self.waiting_bytes.subscribe();
+        let _ = bytes.wait_for(|bytes| *bytes < ROOM_BYTES).await;
+    }
+
+    /// Ends all requests. Nothing more is sent.
+    pub fn close(&self) {
+        {
+            let mut outbox = lock(&self.outbox);
+            outbox.is_closed = true;
+            outbox.messages.clear();
+        }
+        self.news.notify_one();
+        self.stop_all(&not_open("tab"), |_| true);
+        // Whoever waits for room finds out that its request has ended.
+        self.waiting_bytes.send_replace(0);
+    }
+}
+
+impl Line {
+    fn len(&self) -> usize {
+        match self {
+            Self::Fixed(text) => text.len(),
+            Self::Event(event) => event.text.len(),
+        }
+    }
+
+    fn into_text(self) -> Utf8Bytes {
+        match self {
+            Self::Fixed(text) => text,
+            Self::Event(event) => event.text,
+        }
+    }
+}
+
+impl Outbox {
+    /// Takes back the events in line that `event` replaces. So a tab that reads
+    /// nothing for hours has only the newest state in line.
+    fn replace_with(&mut self, mut event: Event, waiting_bytes: &watch::Sender<usize>) -> Event {
+        let mut freed = 0;
+        self.messages.retain(|line| {
+            let Line::Event(old) = line else { return true };
+            if !event.topic.replaces(&old.topic) {
+                return true;
+            }
+            freed += old.text.len();
+            event = event.after(old);
+            false
+        });
+        waiting_bytes.send_modify(|bytes| *bytes = bytes.saturating_sub(freed));
+        event
+    }
+}
+
+/// An event that is not tied to a request. Written once for all tabs.
+#[derive(Clone)]
+pub(crate) struct Event {
+    text: Utf8Bytes,
+    topic: Topic,
+}
+
+/// What an event is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Topic {
+    /// The index of a container, by the text of its path.
+    Index {
+        file: FileId,
+        container: String,
+        done: bool,
+    },
+    Profile {
+        file: FileId,
+        container: String,
+    },
+    Files,
+    Disk(FileChanged),
+    /// The same failure again says nothing new.
+    Error(ErrorReport),
+    Other,
+}
+
+impl Topic {
+    /// Whether nobody needs `old` any more once this one is sent.
+    fn replaces(&self, old: &Self) -> bool {
+        match (self, old) {
+            (
+                Self::Index {
+                    file,
+                    container,
+                    done,
+                },
+                Self::Index {
+                    file: old_file,
+                    container: old_container,
+                    done: old_done,
+                },
+            ) => {
+                file == old_file
+                    && container == old_container
+                    // The event with `done: true` is always sent.
+                    && (*done || !old_done)
+            }
+            (Self::Disk(new), Self::Disk(old)) => new.file == old.file,
+            (Self::Other, _) => false,
+            (new, old) => new == old,
+        }
+    }
+}
+
+impl Event {
+    pub fn new(event: ServerEvent) -> Self {
+        let container = |path| serde_json::to_string(path).unwrap_or_default();
+        let topic = match &event {
+            ServerEvent::IndexProgress(progress) => Topic::Index {
+                file: progress.file,
+                container: container(&progress.container),
+                done: progress.done,
+            },
+            ServerEvent::ProfileReady(ready) => Topic::Profile {
+                file: ready.file,
+                container: container(&ready.container),
+            },
+            ServerEvent::FilesUpdated(_) => Topic::Files,
+            ServerEvent::FileChanged(changed) => Topic::Disk(changed.clone()),
+            ServerEvent::Error(report) => Topic::Error(report.clone()),
+            _ => Topic::Other,
+        };
+        Self {
+            text: text_of(&event),
+            topic,
+        }
+    }
+
+    /// This event when `old`, which it replaces, was never sent: the records
+    /// that were added are those of both.
+    fn after(&self, old: &Self) -> Self {
+        if let (Topic::Disk(new), Topic::Disk(old)) = (&self.topic, &old.topic)
+            && new.what == FileChange::Grown
+            && old.what == FileChange::Grown
+        {
+            let added = new.added.zip(old.added).map(|(new, old)| new + old);
+            return Self::new(ServerEvent::FileChanged(FileChanged {
+                added,
+                ..new.clone()
+            }));
+        }
+        self.clone()
+    }
+}
+
+fn text_of<T: Serialize>(message: &T) -> Utf8Bytes {
+    // No message has a map with keys that are not texts, or anything else that
+    // cannot be written.
+    serde_json::to_string(message).unwrap_or_default().into()
+}
+
+fn failure_text(re: Option<u64>, failure: &Failure) -> Utf8Bytes {
+    text_of(&ServerEvent::Error(ErrorReport {
+        re,
+        code: failure.code,
+        message: failure.message.clone(),
+        view: None,
+        file: None,
+    }))
+}
+
+fn written<T: Serialize>(call: &Call, answer: &T) -> Result<Utf8Bytes, Failure> {
+    let message = AnswerMessage {
+        re: call.id,
+        answer,
+    };
+    let text = serde_json::to_string(&message).map_err(|_| internal())?;
+    if text.len() as u64 > MESSAGE_MAX_BYTES {
+        return Err(Failure::new(
+            ErrorCode::TooLarge,
+            format!(
+                "This needs a message of {} bytes. The limit is {MESSAGE_MAX_BYTES} bytes.",
+                text.len()
+            ),
+        ));
+    }
+    Ok(text.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::FutureExt;
+
+    use super::*;
+    use crate::protocol::{ContainerPath, FilesUpdated, IndexProgress};
+
+    fn progress(records: u64, done: bool) -> Event {
+        Event::new(ServerEvent::IndexProgress(IndexProgress {
+            file: FileId(1),
+            container: ContainerPath(Vec::new()),
+            bytes: records,
+            records,
+            done,
+        }))
+    }
+
+    fn grown(added: Option<u64>) -> Event {
+        Event::new(ServerEvent::FileChanged(FileChanged {
+            file: FileId(1),
+            what: FileChange::Grown,
+            added,
+            can_save_as: true,
+        }))
+    }
+
+    fn in_line(tab: &Tab) -> Vec<serde_json::Value> {
+        let outbox = lock(&tab.outbox);
+        let texts = outbox.messages.iter().map(|line| match line {
+            Line::Fixed(text) => text,
+            Line::Event(event) => &event.text,
+        });
+        texts
+            .map(|text| serde_json::from_str(text).expect("a message is JSON"))
+            .collect()
+    }
+
+    #[test]
+    fn a_newer_event_replaces_the_one_in_line() {
+        let tab = Tab::new(1);
+        for event in [
+            progress(1, false),
+            progress(2, false),
+            grown(Some(2)),
+            Event::new(ServerEvent::FilesUpdated(FilesUpdated { files: vec![] })),
+            progress(3, true),
+            Event::new(ServerEvent::FilesUpdated(FilesUpdated { files: vec![] })),
+            grown(Some(3)),
+            progress(4, false),
+        ] {
+            tab.tell(&event);
+        }
+        let lines = in_line(&tab);
+        let names: Vec<_> = lines.iter().map(|line| line["ev"].clone()).collect();
+        assert_eq!(
+            names,
+            [
+                "index.progress",
+                "files.updated",
+                "file.changed",
+                "index.progress"
+            ]
+        );
+        assert_eq!(
+            (&lines[0]["records"], &lines[0]["done"]),
+            (&3.into(), &true.into())
+        );
+        assert_eq!(lines[2]["added"], 5);
+        let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
+        assert_eq!(*tab.waiting_bytes.borrow(), bytes);
+
+        tab.tell(&grown(None));
+        assert_eq!(in_line(&tab)[3].get("added"), None);
+    }
+
+    #[tokio::test]
+    async fn a_kind_of_work_does_not_hold_up_the_others() {
+        let tab = Tab::new(1);
+        let mut hanging = Vec::new();
+        for _ in 0..WORKING_MAX {
+            hanging.push(tab.turn(Kind::Folder).await);
+        }
+        for kind in [Kind::Window, Kind::Record, Kind::Prefs, Kind::Open] {
+            let turn = tab.turn(kind).now_or_never();
+            assert!(turn.is_some(), "{kind:?}");
+        }
+        assert!(tab.turn(Kind::Folder).now_or_never().is_none());
+        hanging.pop();
+        assert!(tab.turn(Kind::Folder).now_or_never().is_some());
+    }
+
+    #[test]
+    fn a_request_ends_once() {
+        let tab = Tab::new(1);
+        let call = tab.begin(7, true).expect("there is room");
+        assert!(tab.answer_in_part(&call, &serde_json::json!({ "part": 1 })));
+        tab.stop(7);
+        assert!(call.cancel.is_cancelled());
+        assert!(!tab.answer_in_part(&call, &serde_json::json!({ "part": 2 })));
+        assert!(!tab.answer(&call, &serde_json::json!({ "part": 3 })));
+        tab.stop(7);
+        let lines = in_line(&tab);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            (&lines[1]["re"], &lines[1]["code"]),
+            (&7.into(), &"cancelled".into())
+        );
+    }
+}

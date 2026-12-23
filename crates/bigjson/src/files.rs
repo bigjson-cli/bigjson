@@ -1,1 +1,474 @@
-//! The open files, shared by all tabs. Written in phase 1, package 1d.
+//! The open files, shared by all tabs.
+//!
+//! One lock, the [`Hub`], holds the files, the tabs and the views. It is held
+//! for a few assignments and for putting messages in line, never while a file
+//! is read. What has to arrive in a fixed order, such as an answer before the
+//! events that follow from it, is put in line under one hold of it.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+
+use bigjson_core::cancel::Cancel;
+use bigjson_core::container::Container;
+use bigjson_core::doc::{Containers, detect_kind};
+use bigjson_core::error::{Error, ErrorCode as CoreCode};
+use bigjson_core::jsonl::{CacheEntry, Lines};
+use bigjson_core::kind;
+use bigjson_core::source::{SourceFile, first_record_offset};
+use tokio::runtime::Handle;
+
+pub(crate) mod convert;
+mod hub;
+mod profiles;
+mod track;
+mod watch;
+
+pub(crate) use hub::Hub;
+pub(crate) use track::{Track, Waiter};
+
+use crate::browse::{Access, shown_name, shown_path};
+use crate::failure::Failure;
+use crate::folders::Folders;
+use crate::protocol::{self, ErrorCode, FileId, FileKind, OpenFile};
+use crate::server::testing::Hooks;
+use crate::server::work::Work;
+use track::Pools;
+use watch::{Disk, Watcher};
+
+/// A lock is held only for a few assignments, so a panic of another thread
+/// leaves nothing half done behind it.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// All open files. Clones share them.
+#[derive(Clone)]
+pub struct Files {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    hub: Mutex<Hub>,
+    folders: Folders,
+    access: Access,
+    /// Whether indexes are kept between runs.
+    caches: bool,
+    pools: Pools,
+    pub work: Work,
+    hooks: Hooks,
+    /// The threads of the core start tasks here.
+    runtime: Handle,
+    watcher: Watcher,
+}
+
+/// An open file, as it was when it was opened or read again. After a reload
+/// there is another one with the same id.
+pub struct File {
+    id: FileId,
+    /// Canonical.
+    path: PathBuf,
+    name: String,
+    kind: FileKind,
+    /// `None` for a document.
+    lines: Option<Arc<Lines>>,
+    containers: Containers,
+    /// The container of the file itself.
+    root: Arc<Track>,
+    /// The containers inside it that somebody holds, by the text of their path.
+    inside: Mutex<HashMap<String, Weak<Track>>>,
+    disk: Mutex<Disk>,
+    /// How often the file has grown.
+    grown: AtomicU64,
+    /// What the pages were told. Changed only under the hub.
+    shown: Mutex<Shown>,
+    /// Whether the pages may hear about it.
+    is_started: AtomicBool,
+    is_closed: AtomicBool,
+    files: Weak<Shared>,
+}
+
+/// The facts of a file that change together with an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shown {
+    size: u64,
+    records: Option<u64>,
+}
+
+impl Files {
+    /// Has to be called inside a tokio runtime.
+    pub(crate) fn new(
+        folders: Folders,
+        access: Access,
+        caches: bool,
+        work: Work,
+        hooks: Hooks,
+    ) -> Self {
+        let runtime = Handle::current();
+        let shared = Arc::new_cyclic(|shared| Shared {
+            hub: Mutex::default(),
+            folders,
+            access,
+            caches,
+            pools: Pools::default(),
+            work,
+            watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
+            hooks,
+            runtime,
+        });
+        Self { shared }
+    }
+
+    pub(crate) fn hub(&self) -> MutexGuard<'_, Hub> {
+        lock(&self.shared.hub)
+    }
+
+    /// Opens a file, or returns the open one and ignores `kind`. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// `outside_root`, `not_found`, `no_permission`, `is_folder`, `encoding`,
+    /// `read_failed`, `changed`.
+    pub fn open(&self, path: &Path, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
+        let (file, is_new) = self.add(path, kind)?;
+        if is_new {
+            self.hub().tell_files();
+            self.start(&file);
+        }
+        Ok(file)
+    }
+
+    /// [`open`](Self::open) without its events and without starting the work on
+    /// the file: the caller answers its page first, and then calls
+    /// [`start`](Self::start) if the file is new.
+    pub(crate) fn add(
+        &self,
+        path: &Path,
+        kind: Option<FileKind>,
+    ) -> Result<(Arc<File>, bool), Failure> {
+        let path = self.shared.access.resolve(path)?;
+        let id = {
+            let mut hub = self.hub();
+            if let Some(file) = hub.file_at(&path) {
+                return Ok((file, false));
+            }
+            hub.new_file_id()
+        };
+        let file = self.read(id, &path, &path, kind)?;
+        let mut hub = self.hub();
+        // Another tab can have opened it meanwhile.
+        if let Some(file) = hub.file_at(&path) {
+            return Ok((file, false));
+        }
+        hub.add_file(Arc::clone(&file))?;
+        // Only a message to the watcher. Under the lock, so that it comes before
+        // the one of `close`.
+        self.shared.watcher.watch(&file.path);
+        drop(hub);
+        tracing::info!("Opened {:?}", file.path);
+        Ok((file, true))
+    }
+
+    /// Starts what runs beside an open file: its index and its profile. From now
+    /// on events about it are sent, also about changes on disk.
+    pub(crate) fn start(&self, file: &Arc<File>) {
+        file.is_started.store(true, Ordering::Release);
+        self.start_track(&file.root);
+    }
+
+    /// Starts the index and the profile of a container.
+    pub(crate) fn start_track(&self, track: &Track) {
+        track.job().start_index(self);
+        self.start_profile(track.job());
+    }
+
+    /// The open file with this id.
+    ///
+    /// # Errors
+    ///
+    /// `not_open`.
+    pub fn get(&self, id: FileId) -> Result<Arc<File>, Failure> {
+        self.hub().file(id)
+    }
+
+    /// Closes a file and ends all its views, in all tabs.
+    ///
+    /// # Errors
+    ///
+    /// `not_open`.
+    pub fn close(&self, id: FileId) -> Result<(), Failure> {
+        let mut hub = self.hub();
+        let gone = hub.remove_file(id)?;
+        hub.tell_files();
+        drop(hub);
+        self.closed(&gone.file);
+        Ok(())
+    }
+
+    /// To be called after a file was taken out of the hub, without its lock.
+    pub(crate) fn closed(&self, file: &File) {
+        self.shared.watcher.unwatch(&file.path);
+        tracing::info!("Closed {:?}", file.path);
+    }
+
+    /// Reads the file again under the same id and ends all its views. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// `not_open` and those of [`open`](Self::open). The old file then stays
+    /// open.
+    pub fn reload(&self, id: FileId, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
+        let file = self.read_again(id, kind)?;
+        let mut hub = self.hub();
+        let gone = hub.replace_file(Arc::clone(&file))?;
+        hub.tell_files();
+        drop(hub);
+        drop(gone);
+        self.start_again(&file);
+        Ok(file)
+    }
+
+    /// The new state of an open file, which is not in the hub yet. Blocks.
+    pub(crate) fn read_again(
+        &self,
+        id: FileId,
+        kind: Option<FileKind>,
+    ) -> Result<Arc<File>, Failure> {
+        let old = self.get(id)?;
+        // A link can lie there now, so where it leads is checked again.
+        let real = self.shared.access.resolve(&old.path)?;
+        self.read(id, &old.path, &real, Some(kind.unwrap_or(old.kind)))
+    }
+
+    /// As [`start`](Self::start), for a file whose folder is watched already.
+    pub(crate) fn start_again(&self, file: &Arc<File>) {
+        tracing::info!("Read {:?} again", file.path);
+        self.start(file);
+        // It can have changed since it was read.
+        self.check(file);
+    }
+
+    /// In the order in which they were opened.
+    #[must_use]
+    pub fn list(&self) -> Vec<OpenFile> {
+        self.hub().list()
+    }
+
+    pub(crate) fn paths(&self) -> Vec<PathBuf> {
+        let hub = self.hub();
+        hub.files().iter().map(|file| file.path.clone()).collect()
+    }
+
+    /// Failures of the start, for the first tab.
+    pub(crate) fn report_to_first_tab(&self, failures: impl Iterator<Item = Failure>) {
+        self.hub().startup.extend(failures);
+    }
+
+    /// Closes all files and ends all tabs. Nothing can be opened after it.
+    pub(crate) fn stop(&self) {
+        let gone = self.hub().stop();
+        self.shared.watcher.stop();
+        // Dropped without the lock: this can close files.
+        drop(gone);
+    }
+
+    /// Reads what has to be known before a file can be shown. `path` is where
+    /// the user sees it, `real` where it is.
+    fn read(
+        &self,
+        id: FileId,
+        path: &Path,
+        real: &Path,
+        kind: Option<FileKind>,
+    ) -> Result<Arc<File>, Failure> {
+        let source = SourceFile::open(real).map_err(failure_of_file)?;
+        let start = first_record_offset(&source)?;
+        let kind = detect_kind(&source, start, path, kind.map(to_core))?;
+        let identity = source.identity().clone();
+        let size = identity.size;
+        let source = Arc::new(source);
+        let containers = Containers::new();
+        let mut lines = None;
+        let container: Arc<dyn Container> = match kind {
+            kind::FileKind::Jsonl => {
+                let cache = self.shared.caches.then(|| CacheEntry {
+                    folder: self.shared.folders.index.clone(),
+                    file: path.to_owned(),
+                    identity,
+                });
+                let container = Arc::new(Lines::new(source.clone(), start, cache));
+                lines = Some(Arc::clone(&container));
+                container
+            }
+            kind::FileKind::Json => containers.document(source.clone(), start)?,
+        };
+        let progress = container.progress();
+        Ok(Arc::new_cyclic(|file| File {
+            id,
+            path: path.to_owned(),
+            name: shown_name(&self.shared.folders, path),
+            kind: match kind {
+                kind::FileKind::Jsonl => FileKind::Jsonl,
+                kind::FileKind::Json => FileKind::Json,
+            },
+            lines,
+            containers,
+            root: Track::root(file.clone(), id, container),
+            inside: Mutex::default(),
+            disk: Mutex::new(Disk::new(source)),
+            grown: AtomicU64::new(0),
+            shown: Mutex::new(Shown {
+                size,
+                // From the cache.
+                records: progress.done.then_some(progress.records),
+            }),
+            is_started: AtomicBool::new(false),
+            is_closed: AtomicBool::new(false),
+            files: Arc::downgrade(&self.shared),
+        }))
+    }
+}
+
+impl File {
+    #[must_use]
+    pub fn id(&self) -> FileId {
+        self.id
+    }
+
+    /// Canonical.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The container at a path. Its index is running or done. The same one for
+    /// all tabs, as long as someone holds it. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// `container_gone` for every path that cannot be opened; `read_failed`,
+    /// `changed`, `cancelled`.
+    pub fn container(
+        &self,
+        path: &protocol::ContainerPath,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn Container>, Failure> {
+        Ok(self.track(path, cancel)?)
+    }
+
+    pub(crate) fn track(
+        &self,
+        path: &protocol::ContainerPath,
+        cancel: &Cancel,
+    ) -> Result<Arc<Track>, Failure> {
+        if path.0.is_empty() {
+            return Ok(Arc::clone(&self.root));
+        }
+        let gone = || Failure::from(Error::ContainerGone);
+        let core_path = convert::container_path(path).ok_or_else(gone)?;
+        let key = track::key(path);
+        let grown = self.grown.load(Ordering::Acquire);
+        if let Some(track) = self.held(&key)
+            && track.is_checked_at(grown)
+        {
+            return Ok(track);
+        }
+        // Without a lock: this reads the file.
+        let root = self.root.job().container();
+        let container =
+            self.containers
+                .open(root, &core_path, cancel)
+                .map_err(|error| match error.code() {
+                    CoreCode::BadId => gone(),
+                    _ => error.into(),
+                })?;
+        let mut inside = lock(&self.inside);
+        if let Some(track) = inside.get(&key).and_then(Weak::upgrade)
+            && track.is_for(&container)
+        {
+            // The line that holds it did not go on when the file grew.
+            track.set_checked_at(grown);
+            return Ok(track);
+        }
+        inside.retain(|_, track| track.strong_count() > 0);
+        let track = Arc::new(Track::inside(
+            self.root.job().owner(),
+            self.id,
+            path.clone(),
+            container,
+            grown,
+        ));
+        inside.insert(key, Arc::downgrade(&track));
+        drop(inside);
+        // Closed meanwhile: `close` can have missed the new one.
+        if self.is_closed() {
+            track.job().cancel();
+        }
+        if let Some(shared) = self.files.upgrade() {
+            track.job().start_index(&Files { shared });
+        }
+        Ok(track)
+    }
+
+    fn held(&self, key: &str) -> Option<Arc<Track>> {
+        lock(&self.inside).get(key).and_then(Weak::upgrade)
+    }
+
+    /// The number of the latest change state. 0 in phase 1.
+    #[must_use]
+    pub fn rev(&self) -> u64 {
+        0
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.is_closed.load(Ordering::Acquire)
+    }
+
+    /// Ends the work on the file. What reads it at this moment stops soon.
+    fn close(&self) {
+        self.is_closed.store(true, Ordering::Release);
+        self.root.job().cancel();
+        for track in lock(&self.inside).values().filter_map(Weak::upgrade) {
+            track.job().cancel();
+        }
+    }
+
+    /// The caller holds the hub, so that no event comes in between.
+    pub(crate) fn info(&self) -> OpenFile {
+        let Shown { size, records } = *lock(&self.shown);
+        OpenFile {
+            id: self.id,
+            path: shown_path(&self.path),
+            name: self.name.clone(),
+            kind: self.kind,
+            size,
+            pending: 0,
+            records,
+        }
+    }
+}
+
+fn to_core(kind: FileKind) -> kind::FileKind {
+    match kind {
+        FileKind::Jsonl => kind::FileKind::Jsonl,
+        FileKind::Json => kind::FileKind::Json,
+    }
+}
+
+/// The message names the path, and it is written as the user knows it.
+fn failure_of_file(error: Error) -> Failure {
+    let shown = |path: PathBuf| PathBuf::from(shown_path(&path));
+    match error {
+        Error::NotFound { path } => Error::NotFound { path: shown(path) },
+        Error::NoPermission { path } => Error::NoPermission { path: shown(path) },
+        Error::IsFolder { path } => Error::IsFolder { path: shown(path) },
+        error => error,
+    }
+    .into()
+}
+
+/// For a request that names a file or a view that is not there.
+pub(crate) fn not_open(what: &str) -> Failure {
+    Failure::new(ErrorCode::NotOpen, format!("This {what} is not open"))
+}

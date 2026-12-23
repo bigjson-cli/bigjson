@@ -36,6 +36,9 @@ permissions:
 
 jobs:
   rust:
+    # The program holds the page, so the page is built first: once, on Linux,
+    # because that is the cheapest and the result is the same everywhere.
+    needs: web
     strategy:
       # A failure on one system does not stop the others: one run then shows
       # which systems are broken, and no second paid run is needed to find out.
@@ -59,16 +62,25 @@ jobs:
       # After the toolchain: the compiler version is part of the cache key.
       - uses: Swatinem/rust-cache@v2
 
+      - name: Fetch the page
+        uses: actions/download-artifact@v8
+        with:
+          name: page
+          path: web/dist
+
       - name: Format
         run: cargo fmt --all --check
 
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # This also fails when the generated TypeScript types in web/src/protocol/
+      # The variable makes the tests fail that need the page when it is missing.
+      # This step also fails when the generated TypeScript types in web/src/protocol/
       # are out of date (the test protocol_typescript).
       - name: Test
         run: cargo test --workspace
+        env:
+          BIGJSON_REQUIRE_PAGE: 1
 
   web:
     # The result does not depend on the system, so Linux, the cheapest, is enough.
@@ -91,3 +103,14 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: page
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Test the npm launcher
+        run: node --test "npm/test/*.test.mjs"
+        working-directory: .

@@ -1,0 +1,271 @@
+//! A browser tab: a small WebSocket client that keeps what it did not ask for.
+
+use std::collections::VecDeque;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::PATIENCE;
+use super::http::{connect, read_head};
+
+const TEXT: u8 = 1;
+const BINARY: u8 = 2;
+const CLOSE: u8 = 8;
+const PING: u8 = 9;
+
+pub struct Tab {
+    stream: TcpStream,
+    received: Vec<u8>,
+    last_id: u64,
+    /// Messages that were read and not asked for yet, in their order.
+    pub waiting: VecDeque<Value>,
+}
+
+impl Tab {
+    /// Asks for the upgrade with these headers beside those of the WebSocket.
+    pub fn upgrade(address: SocketAddr, lines: &[&str]) -> Result<Self, u16> {
+        let mut stream = connect(address);
+        let head = format!(
+            "GET /ws HTTP/1.1\r\n{}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+            lines.join("\r\n")
+        );
+        stream.write_all(head.as_bytes()).expect("the head is sent");
+        let (status, _) = read_head(&mut stream);
+        if status != 101 {
+            return Err(status);
+        }
+        Ok(Self {
+            stream,
+            received: Vec::new(),
+            last_id: 0,
+            waiting: VecDeque::new(),
+        })
+    }
+
+    // ------------------------------------------------------------------ sends
+
+    pub fn send_text(&mut self, text: &str) {
+        self.send_frame(TEXT, text.as_bytes());
+    }
+
+    pub fn send_binary(&mut self, bytes: &[u8]) {
+        self.send_frame(BINARY, bytes);
+    }
+
+    fn send_frame(&mut self, kind: u8, bytes: &[u8]) {
+        // A page has to mask what it sends. With zeros the bytes stay.
+        let mut frame = vec![0x80 | kind];
+        match bytes.len() {
+            length @ 0..126 => frame.push(0x80 | u8::try_from(length).expect("small")),
+            length @ 126..=0xffff => {
+                frame.push(0x80 | 126);
+                frame.extend(u16::try_from(length).expect("small").to_be_bytes());
+            }
+            length => {
+                frame.push(0x80 | 127);
+                frame.extend((length as u64).to_be_bytes());
+            }
+        }
+        frame.extend([0; 4]);
+        frame.extend(bytes);
+        self.stream.write_all(&frame).expect("the frame is sent");
+    }
+
+    /// Sends a request and gives its id.
+    pub fn send(&mut self, op: &str, fields: Value) -> u64 {
+        self.last_id += 1;
+        let mut message = fields;
+        message["id"] = self.last_id.into();
+        message["op"] = op.into();
+        self.send_text(&message.to_string());
+        self.last_id
+    }
+
+    // --------------------------------------------------------------- receives
+
+    /// The next message that `fits`. The others stay in line.
+    pub fn next_that(&mut self, what: &str, fits: impl Fn(&Value) -> bool) -> Value {
+        let until = Instant::now() + PATIENCE;
+        let mut seen = 0;
+        loop {
+            if let Some(at) = (seen..self.waiting.len()).find(|&at| fits(&self.waiting[at])) {
+                return self.waiting.remove(at).expect("it was just there");
+            }
+            seen = self.waiting.len();
+            let left = until.saturating_duration_since(Instant::now());
+            assert!(
+                self.read(left),
+                "no {what} came. In line: {:?}",
+                self.names()
+            );
+        }
+    }
+
+    /// The names of what is in line, for messages of a test that failed.
+    pub fn names(&self) -> Vec<String> {
+        let name = |message: &Value| match message.get("ev") {
+            Some(name) => format!("{name}"),
+            None => format!("answer {}", message["re"]),
+        };
+        self.waiting.iter().map(name).collect()
+    }
+
+    /// The answer to a request, or its error.
+    pub fn answer(&mut self, id: u64) -> Value {
+        self.next_that(&format!("answer to {id}"), |message| {
+            message["re"] == id && message["ev"] != "view.records"
+        })
+    }
+
+    pub fn event(&mut self, name: &str) -> Value {
+        self.next_that(name, |message| message["ev"] == name)
+    }
+
+    /// Sends a request and waits for its answer.
+    pub fn ask(&mut self, op: &str, fields: Value) -> Value {
+        let id = self.send(op, fields);
+        let answer = self.answer(id);
+        assert!(answer.get("ev").is_none(), "{op} failed: {answer}");
+        answer
+    }
+
+    /// Sends a request that has to fail, and gives the code of the error.
+    pub fn refused(&mut self, op: &str, fields: Value) -> String {
+        let id = self.send(op, fields);
+        let error = self.answer(id);
+        assert_eq!(error["ev"], "error", "{op} did not fail: {error}");
+        assert_ne!(error["message"], "", "an error says something");
+        error["code"].as_str().expect("a code").to_owned()
+    }
+
+    /// Reads whatever comes in this time.
+    pub fn listen(&mut self, time: Duration) {
+        let until = Instant::now() + time;
+        while self.read(until.saturating_duration_since(Instant::now())) {}
+    }
+
+    /// Whether the server has ended the connection.
+    pub fn is_closed(&mut self) -> bool {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            match self.frame(until.saturating_duration_since(Instant::now())) {
+                Ok(Some((CLOSE, _))) | Err(()) => return true,
+                Ok(Some(_)) => {}
+                Ok(None) => return false,
+            }
+        }
+    }
+
+    /// Reads one message into the line. `false` when none came in time.
+    fn read(&mut self, time: Duration) -> bool {
+        let until = Instant::now() + time;
+        loop {
+            match self.frame(until.saturating_duration_since(Instant::now())) {
+                Ok(Some((TEXT, bytes))) => {
+                    let message = serde_json::from_slice(&bytes).expect("a message is JSON");
+                    self.waiting.push_back(message);
+                    return true;
+                }
+                Ok(Some((PING, _))) => {}
+                Ok(Some((kind, _))) => panic!("a frame of the kind {kind}"),
+                Ok(None) => return false,
+                Err(()) => panic!("the server ended the connection"),
+            }
+        }
+    }
+
+    /// `None` when the time is over, an error when the connection has ended.
+    fn frame(&mut self, time: Duration) -> Result<Option<(u8, Vec<u8>)>, ()> {
+        let until = Instant::now() + time;
+        loop {
+            if let Some((kind, start, end)) = self.whole_frame() {
+                let bytes = self.received[start..end].to_vec();
+                self.received.drain(..end);
+                return Ok(Some((kind, bytes)));
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            self.stream
+                .set_read_timeout(Some(left))
+                .expect("a time limit can be set");
+            let mut buffer = vec![0; 1 << 16];
+            match self.stream.read(&mut buffer) {
+                Ok(0) => return Err(()),
+                Ok(count) => self.received.extend(&buffer[..count]),
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => return Err(()),
+            }
+        }
+    }
+
+    /// The kind of the first frame, and where its bytes start and end.
+    fn whole_frame(&self) -> Option<(u8, usize, usize)> {
+        let received = &self.received;
+        let (&first, &second) = (received.first()?, received.get(1)?);
+        assert_eq!(first & 0xf0, 0x80, "the server sends whole messages");
+        assert_eq!(second & 0x80, 0, "a server does not mask");
+        let (start, length) = match second {
+            126 => {
+                let bytes = received.get(2..4)?.try_into().expect("two bytes");
+                (4, u64::from(u16::from_be_bytes(bytes)))
+            }
+            127 => {
+                let bytes = received.get(2..10)?.try_into().expect("eight bytes");
+                (10, u64::from_be_bytes(bytes))
+            }
+            length => (2, u64::from(length)),
+        };
+        let end = start + usize::try_from(length).expect("it fits into memory");
+        (received.len() >= end).then_some((first & 0x0f, start, end))
+    }
+
+    // -------------------------------------------------------- common requests
+
+    pub fn open(&mut self, path: &str) -> Value {
+        self.ask("file.open", json!({ "path": path }))["file"].take()
+    }
+
+    /// Opens a view on the whole file.
+    pub fn view(&mut self, file: &Value) -> Value {
+        self.view_in(file, json!([]))
+    }
+
+    pub fn view_in(&mut self, file: &Value, container: Value) -> Value {
+        let fields = json!({ "file": file["id"], "container": container, "spec": null });
+        self.ask("view.open", fields)["view"].take()
+    }
+
+    pub fn window(&mut self, view: &Value, from: Value, dir: i32, count: u64) -> Value {
+        self.ask("view.window", window(view, from, dir, count))
+    }
+
+    /// The last `index.progress` of a file's own container.
+    pub fn indexed(&mut self, file: &Value) -> Value {
+        let id = file["id"].clone();
+        self.next_that("index.progress with done", move |message| {
+            message["ev"] == "index.progress"
+                && message["file"] == id
+                && message["container"] == json!([])
+                && message["done"] == true
+        })
+    }
+}
+
+/// The fields of a `view.window` whose first record is wanted, too.
+pub fn window(view: &Value, from: Value, dir: i32, count: u64) -> Value {
+    json!({
+        "view": view["id"], "from": from, "dir": dir, "count": count, "inclusive": true,
+    })
+}
+
+/// One field of all records of an answer.
+pub fn each(answer: &Value, field: &str) -> Vec<Value> {
+    let records = answer["records"].as_array().expect("a list of records");
+    records.iter().map(|record| record[field].clone()).collect()
+}

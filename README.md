@@ -25,6 +25,17 @@ In development. There is nothing to install yet.
 You need [rustup](https://rustup.rs) and Node 22.12 or later. `rustup toolchain install`
 installs the Rust version that `rust-toolchain.toml` pins.
 
+The program holds the page of `web/`, so build the page first and the program
+second:
+
+```sh
+(cd web && npm ci && npm run build)
+cargo build --release
+```
+
+Without the page the program still builds, and says so in the browser. Tests that
+need the page are then left out; with `BIGJSON_REQUIRE_PAGE=1` they fail instead.
+
 Rust checks, in the repository root:
 
 ```sh

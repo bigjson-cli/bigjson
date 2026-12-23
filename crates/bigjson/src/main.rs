@@ -1,5 +1,11 @@
-//! The `bigjson` program. Until phase 1 it only prints its version.
+//! The `bigjson` program.
 
-fn main() {
-    println!("bigjson {}", env!("CARGO_PKG_VERSION"));
+use std::process::ExitCode;
+
+use bigjson::cli::Options;
+use bigjson::server;
+use clap::Parser;
+
+fn main() -> ExitCode {
+    server::run(Options::parse())
 }

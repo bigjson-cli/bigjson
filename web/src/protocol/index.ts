@@ -482,7 +482,8 @@ as?: FileKind, };
 
 /**
  * `files.updated`: a file was opened, closed, reloaded, or saved under another
- * name. Sent to all tabs, because they share the open files. Phase 1.
+ * name, or the new part of a file that grew is indexed. Sent to all tabs, because
+ * they share the open files. Phase 1.
  */
 export type FilesUpdated = { 
 /**
@@ -779,7 +780,8 @@ export type OpenFile = { id: FileId,
  */
 path: string, 
 /**
- * The last part of the path, for display.
+ * For display: the last part of the path, or, for a copy, the name it was
+ * dropped with.
  */
 name: string, kind: FileKind, 
 /**

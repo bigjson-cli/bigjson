@@ -23,6 +23,7 @@ criterion = "0.8.2"
 directories = "6.0.0"
 futures-util = "0.3.34"
 getrandom = "0.4.4"
+if-addrs = "0.16.0"
 libm = { version = "0.2.16", default-features = false }
 memchr = "2.8.4"
 notify = "9.0.1"

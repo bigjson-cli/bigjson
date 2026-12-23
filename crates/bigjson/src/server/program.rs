@@ -1,0 +1,204 @@
+//! What the program does around the server: it prints, opens the browser, and
+//! ends on Ctrl+C.
+
+use std::fmt::Display;
+use std::io::{self, IsTerminal, Write};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+use super::{Running, StartError, start};
+use crate::cli::Options;
+use crate::folders::Folders;
+
+/// How long the runtime waits for its threads at the end. One that hangs in a
+/// network drive does not hold up the program.
+const END_TIME_MAX: Duration = Duration::from_millis(200);
+
+pub(super) fn run(mut options: Options) -> ExitCode {
+    if options.verbose {
+        log_to_terminal();
+    }
+    // The text of a panic can hold a part of a record, so only its place is
+    // printed.
+    std::panic::set_hook(Box::new(|panic| {
+        let place = panic.location().map(ToString::to_string);
+        let place = place.unwrap_or_else(|| "an unknown place".to_owned());
+        complain(format!("Something went wrong inside bigjson, at {place}."));
+    }));
+
+    let folders = match Folders::find() {
+        Ok(folders) => folders,
+        Err(failure) => return fail(&failure),
+    };
+    if options.clear_cache {
+        let cleared = folders.clear_cache();
+        if options.files.is_empty() {
+            return cleared.map_or_else(|failure| fail(&failure), |()| ExitCode::SUCCESS);
+        }
+        // The files can be opened all the same.
+        if let Err(failure) = cleared {
+            complain(failure);
+        }
+        options.clear_cache = false;
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build();
+    let runtime = match runtime {
+        Ok(runtime) => runtime,
+        Err(error) => return fail(&format!("bigjson cannot start: {error}")),
+    };
+    let code = runtime.block_on(serve(options, folders));
+    runtime.shutdown_timeout(END_TIME_MAX);
+    code
+}
+
+async fn serve(options: Options, folders: Folders) -> ExitCode {
+    // Listens before the first link is printed. From then on a signal never ends
+    // the program at once: without a terminal the npm launcher passes on an
+    // interrupt that the program has got already, and the second one must not
+    // cut off the clean end.
+    let mut interrupted = match Interrupts::listen() {
+        Ok(interrupts) => interrupts,
+        Err(error) => return fail(&format!("bigjson cannot start: {error}")),
+    };
+    let opens_browser = !options.no_open;
+    let is_open_host = options.host.is_some_and(|host| !host.is_loopback());
+    let started = tokio::select! {
+        started = start(options, folders) => started,
+        () = interrupted.next() => return ExitCode::SUCCESS,
+    };
+    let running = match started {
+        Ok(running) => running,
+        Err(error) => {
+            if let StartError::NoFileOpened(failures) = &error {
+                failures.iter().for_each(complain);
+            }
+            return fail(&error);
+        }
+    };
+    running.failures().iter().for_each(complain);
+    if is_open_host {
+        complain(
+            "Warning: anyone on the network who has the link can reach the files, \
+             and the connection is not encrypted.",
+        );
+    }
+    announce(&running, opens_browser);
+    interrupted.next().await;
+    running.stop().await;
+    ExitCode::SUCCESS
+}
+
+fn announce(running: &Running, opens_browser: bool) {
+    // Written by hand: a closed output is no reason to end.
+    let mut out = io::stdout().lock();
+    for url in running.urls() {
+        let _ = writeln!(out, "{url}");
+    }
+    if out.is_terminal() {
+        let _ = writeln!(out, "Press Ctrl+C to stop bigjson.");
+    }
+    let _ = out.flush();
+    drop(out);
+
+    let url = running.urls().first().filter(|_| opens_browser).cloned();
+    if let Some(url) = url {
+        // Starting a program can take a while. Nobody waits for it.
+        std::thread::spawn(move || {
+            if open::that_detached(&url).is_err() {
+                let _ = writeln!(io::stdout(), "Open this link in your browser: {url}");
+            }
+        });
+    }
+}
+
+/// Only what bigjson itself says. Other crates would log the messages that they
+/// carry, and with them records and the token.
+fn log_to_terminal() {
+    let lines = tracing_subscriber::fmt::layer()
+        .with_writer(io::stderr)
+        .with_ansi(io::stderr().is_terminal());
+    let own = Targets::new().with_target("bigjson", LevelFilter::DEBUG);
+    // Fails only when a log is there already.
+    let _ = tracing_subscriber::registry()
+        .with(lines)
+        .with(own)
+        .try_init();
+}
+
+fn fail(reason: &impl Display) -> ExitCode {
+    complain(reason);
+    ExitCode::from(1)
+}
+
+/// Prints a line about a problem. A file name can hold control characters, which
+/// could change what the terminal shows.
+fn complain(text: impl Display) {
+    let text: String = text
+        .to_string()
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                char::REPLACEMENT_CHARACTER
+            } else {
+                character
+            }
+        })
+        .collect();
+    let _ = writeln!(io::stderr(), "{text}");
+}
+
+/// Ctrl+C, and what else asks a program to end.
+struct Interrupts {
+    #[cfg(unix)]
+    signals: [tokio::signal::unix::Signal; 3],
+    #[cfg(windows)]
+    ctrl_c: tokio::signal::windows::CtrlC,
+    #[cfg(windows)]
+    ctrl_break: tokio::signal::windows::CtrlBreak,
+}
+
+impl Interrupts {
+    #[cfg(unix)]
+    fn listen() -> io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            signals: [
+                signal(SignalKind::interrupt())?,
+                signal(SignalKind::terminate())?,
+                signal(SignalKind::hangup())?,
+            ],
+        })
+    }
+
+    #[cfg(windows)]
+    fn listen() -> io::Result<Self> {
+        Ok(Self {
+            ctrl_c: tokio::signal::windows::ctrl_c()?,
+            ctrl_break: tokio::signal::windows::ctrl_break()?,
+        })
+    }
+
+    #[cfg(unix)]
+    async fn next(&mut self) {
+        let [interrupt, terminate, hangup] = &mut self.signals;
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+            _ = hangup.recv() => {}
+        }
+    }
+
+    #[cfg(windows)]
+    async fn next(&mut self) {
+        tokio::select! {
+            _ = self.ctrl_c.recv() => {}
+            _ = self.ctrl_break.recv() => {}
+        }
+    }
+}

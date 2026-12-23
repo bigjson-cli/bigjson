@@ -1,0 +1,445 @@
+//! What each request does.
+//!
+//! After the last message of a request nothing may be awaited: a request that
+//! can be stopped is dropped then.
+
+use std::panic::AssertUnwindSafe;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use axum::extract::ws::Utf8Bytes;
+use bigjson_core::cancel::Cancel;
+use bigjson_core::container::Container;
+use bigjson_core::limits::{
+    COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
+    RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
+};
+use futures_util::FutureExt;
+use serde::Serialize;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+
+use super::message::{self, LARGE_BYTES, Received, bad_request};
+use super::tab::{Call, Kind, Tab};
+use super::{records, windows};
+use crate::browse::shown_path;
+use crate::failure::Failure;
+use crate::files::convert::record_offset;
+use crate::files::{File, Track};
+use crate::prefs::Store;
+use crate::protocol::{
+    ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
+    FileReload, FsLocate, HelloAnswer, Limits, ProfileGet, ViewClose, ViewHint, ViewOpen,
+    ViewOpenAnswer,
+};
+use crate::server::work::internal;
+use crate::server::{App, remember};
+
+/// Bytes of requests of one tab that have not been worked off. This holds two of
+/// the largest messages.
+const INTAKE_BYTES: usize = 2 * MESSAGE_MAX_BYTES as usize;
+
+/// Takes the messages of one tab in their order.
+pub(super) struct Reader {
+    app: Arc<App>,
+    tab: Arc<Tab>,
+    intake: Arc<Semaphore>,
+    /// Closed when the last request about preferences has ended. They are worked
+    /// off one after the other, because the newest value has to win.
+    last_prefs: Option<oneshot::Receiver<()>>,
+}
+
+impl Reader {
+    pub fn new(app: Arc<App>, tab: Arc<Tab>) -> Self {
+        Self {
+            app,
+            tab,
+            intake: Arc::new(Semaphore::new(INTAKE_BYTES)),
+            last_prefs: None,
+        }
+    }
+
+    pub fn refuse_binary(&self) {
+        let failure = bad_request("it is not text");
+        self.tab.push_failure(None, &failure);
+    }
+
+    pub async fn receive(&mut self, text: Utf8Bytes) {
+        let bytes = u32::try_from(text.len().clamp(1, INTAKE_BYTES)).unwrap_or(u32::MAX);
+        let intake = Arc::clone(&self.intake);
+        // Nobody closes the semaphore.
+        let charge = intake.acquire_many_owned(bytes).await.ok();
+        let read_only = self.app.read_only;
+        let received = if text.len() > LARGE_BYTES {
+            let read = tokio::task::spawn_blocking(move || message::read(&text, read_only));
+            read.await.unwrap_or_else(|_| Received {
+                id: None,
+                op: String::new(),
+                request: Err(internal()),
+            })
+        } else {
+            message::read(&text, read_only)
+        };
+        match (received.id, received.request) {
+            (Some(id), Ok(request)) => self.start(id, received.op, request, charge),
+            (id, Err(failure)) => self.tab.push_failure(id, &failure),
+            // Not possible: a request that can be read has an id.
+            (None, Ok(_)) => self.tab.push_failure(None, &internal()),
+        }
+    }
+
+    fn start(
+        &mut self,
+        id: u64,
+        op: String,
+        request: ClientRequest,
+        charge: Option<OwnedSemaphorePermit>,
+    ) {
+        // Done here and at once: it must get through when all others wait.
+        if let ClientRequest::Cancel(cancel) = &request {
+            self.tab.stop(cancel.target);
+        }
+        let is_stoppable = matches!(
+            request,
+            ClientRequest::ViewWindow(_)
+                | ClientRequest::ViewOpen(_)
+                | ClientRequest::RecordGet(_)
+                | ClientRequest::ProfileGet(_)
+        );
+        let Some(call) = self.tab.begin(id, is_stoppable) else {
+            return;
+        };
+        let mut before = None;
+        let mut done = None;
+        if matches!(
+            request,
+            ClientRequest::PrefsGet(_) | ClientRequest::PrefsSet(_)
+        ) {
+            let (sender, receiver) = oneshot::channel::<()>();
+            before = self.last_prefs.replace(receiver);
+            done = Some(sender);
+        }
+        let context = Context {
+            app: Arc::clone(&self.app),
+            tab: Arc::clone(&self.tab),
+            call,
+        };
+        tokio::spawn(async move {
+            // Until the request has ended.
+            let _done = done;
+            let work = async {
+                if let Some(before) = before {
+                    // It is closed, not sent.
+                    let _ = before.await;
+                }
+                if let Some(hook) = &context.app.hooks.before_request {
+                    hook(&op);
+                }
+                context.work(request, charge).await
+            };
+            let work = AssertUnwindSafe(work).catch_unwind();
+            let outcome = if is_stoppable {
+                tokio::select! {
+                    outcome = work => outcome,
+                    () = context.call.ended() => return,
+                }
+            } else {
+                work.await
+            };
+            let failure = match outcome {
+                Ok(Ok(())) => return,
+                Ok(Err(failure)) => failure,
+                Err(_) => internal(),
+            };
+            tracing::debug!("{op}: {:?}", failure.code);
+            context.tab.fail(&context.call, &failure);
+        });
+    }
+}
+
+/// A request at work.
+pub(super) struct Context {
+    pub app: Arc<App>,
+    pub tab: Arc<Tab>,
+    pub call: Arc<Call>,
+}
+
+impl Context {
+    /// Answers the request, or gives the reason why it cannot be answered.
+    /// `charge` is given back when the message is no longer needed.
+    async fn work(
+        &self,
+        request: ClientRequest,
+        charge: Option<OwnedSemaphorePermit>,
+    ) -> Result<(), Failure> {
+        match request {
+            ClientRequest::Hello(_) => self.hello(),
+            ClientRequest::PrefsGet(_) => self.in_prefs(|store| Ok(store.prefs())).await,
+            ClientRequest::PrefsSet(change) => {
+                self.in_prefs(|store| store.set(change).map(|()| Empty {}))
+                    .await
+            }
+            ClientRequest::FsList(request) => {
+                self.in_folders(move |app| app.browser.list(&request)).await
+            }
+            ClientRequest::FsComplete(request) => {
+                self.in_folders(move |app| Ok(app.browser.complete(&request)))
+                    .await
+            }
+            ClientRequest::FsRecent(_) => {
+                self.in_folders(|app| Ok(app.browser.recent(&app.store.recent())))
+                    .await
+            }
+            ClientRequest::FsLocate(request) => self.locate(request).await,
+            ClientRequest::FileOpen(request) => self.open(request).await,
+            ClientRequest::FileClose(request) => self.close(&request),
+            ClientRequest::FileReload(request) => self.reload(request).await,
+            ClientRequest::ViewOpen(request) => self.open_view(request).await,
+            ClientRequest::ViewWindow(request) => windows::answer(self, request, charge).await,
+            ClientRequest::ViewHint(request) => self.hint(&request),
+            ClientRequest::ViewClose(request) => self.close_view(&request),
+            ClientRequest::RecordGet(request) => records::answer(self, request).await,
+            ClientRequest::ProfileGet(request) => self.profile(request, charge).await,
+            // Done when it was read.
+            ClientRequest::Cancel(_) => {
+                self.answer(&Empty {});
+                Ok(())
+            }
+            _ => Err(not_yet()),
+        }
+    }
+
+    pub fn answer<T: Serialize>(&self, answer: &T) -> bool {
+        self.tab.answer(&self.call, answer)
+    }
+
+    /// Answers with the result of a job that looks at folders.
+    async fn in_folders<T: Serialize + Send + 'static>(
+        &self,
+        job: impl FnOnce(&App) -> Result<T, Failure> + Send + 'static,
+    ) -> Result<(), Failure> {
+        let _turn = self.tab.turn(Kind::Folder).await;
+        let app = Arc::clone(&self.app);
+        let work = &self.app.work;
+        let result = work.run_in_time(&work.folders, move || {
+            if let Some(gate) = &app.hooks.folder_gate {
+                gate.wait(&Cancel::new());
+            }
+            job(&app)
+        });
+        let result = result.await??;
+        self.answer(&result);
+        Ok(())
+    }
+
+    /// The same for the preferences.
+    async fn in_prefs<T: Serialize + Send + 'static>(
+        &self,
+        job: impl FnOnce(&Store) -> Result<T, Failure> + Send + 'static,
+    ) -> Result<(), Failure> {
+        let _turn = self.tab.turn(Kind::Prefs).await;
+        let app = Arc::clone(&self.app);
+        let work = &self.app.work;
+        let result = work.run_in_time(&work.prefs, move || job(&app.store));
+        let result = result.await??;
+        self.answer(&result);
+        Ok(())
+    }
+
+    fn hello(&self) -> Result<(), Failure> {
+        let app = &self.app;
+        let mut hub = app.files.hub();
+        let roots = app.browser.access().roots();
+        self.answer(&HelloAnswer {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            run: app.run.clone(),
+            read_only: app.read_only,
+            roots: roots.iter().map(|root| shown_path(root)).collect(),
+            limits: limits(),
+            files: hub.list(),
+            open_dialog: app.open_dialog.clone(),
+        });
+        self.tab.is_greeted.store(true, Ordering::Release);
+        for failure in hub.startup.drain(..) {
+            self.tab.push_failure(None, &failure);
+        }
+        hub.tell_missed(&self.tab);
+        Ok(())
+    }
+
+    async fn locate(&self, request: FsLocate) -> Result<(), Failure> {
+        let _turn = self.tab.turn(Kind::Folder).await;
+        let app = Arc::clone(&self.app);
+        let work = &self.app.work;
+        let answer = work.run(&work.searches, move || {
+            let mut near = app.store.recent();
+            near.extend(app.files.paths());
+            app.browser.locate(&request, &near)
+        });
+        self.answer(&answer.await?);
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- files
+
+    async fn open(&self, request: FileOpen) -> Result<(), Failure> {
+        let _turn = self.tab.turn(Kind::Open).await;
+        let app = Arc::clone(&self.app);
+        let work = &self.app.work;
+        let opened = work.run(&work.opens, move || {
+            let (file, is_new) = app.files.add(Path::new(&request.path), request.kind)?;
+            remember(&app.store, file.path());
+            Ok::<_, Failure>((file, is_new))
+        });
+        let (file, is_new) = opened.await??;
+        let files = &self.app.files;
+        {
+            let hub = files.hub();
+            let file = file.info();
+            self.answer(&FileAnswer { file });
+            if is_new {
+                hub.tell_files();
+            }
+        }
+        if is_new {
+            files.start(&file);
+        }
+        Ok(())
+    }
+
+    fn close(&self, request: &FileClose) -> Result<(), Failure> {
+        let files = &self.app.files;
+        let gone = {
+            let mut hub = files.hub();
+            let gone = hub.remove_file(request.file)?;
+            self.answer(&Empty {});
+            hub.tell_files();
+            gone
+        };
+        files.closed(&gone.file);
+        Ok(())
+    }
+
+    async fn reload(&self, request: FileReload) -> Result<(), Failure> {
+        let _turn = self.tab.turn(Kind::Open).await;
+        let app = Arc::clone(&self.app);
+        let work = &self.app.work;
+        let read = work.run(&work.opens, move || {
+            app.files.read_again(request.file, request.kind)
+        });
+        let file = read.await??;
+        let files = &self.app.files;
+        let gone = {
+            let mut hub = files.hub();
+            let gone = hub.replace_file(Arc::clone(&file))?;
+            let file = file.info();
+            self.answer(&FileAnswer { file });
+            hub.tell_files();
+            gone
+        };
+        drop(gone);
+        files.start_again(&file);
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- views
+
+    /// The container that a request names.
+    pub async fn track(
+        &self,
+        file: FileId,
+        path: ContainerPath,
+    ) -> Result<(Arc<File>, Arc<Track>), Failure> {
+        let file = self.app.files.get(file)?;
+        let _turn = self.tab.turn(Kind::Record).await;
+        let work = &self.app.work;
+        let (of, cancel) = (Arc::clone(&file), self.call.cancel.clone());
+        let track = work.run(&work.records, move || of.track(&path, &cancel));
+        let track = track.await?;
+        self.note_change(&file, &track);
+        Ok((file, track?))
+    }
+
+    /// Looks at the disk when reading has shown that the file is another one.
+    pub fn note_change<T>(&self, file: &Arc<File>, result: &Result<T, Failure>) {
+        if let Err(failure) = result
+            && failure.code == ErrorCode::Changed
+        {
+            self.app.files.check(file);
+        }
+    }
+
+    async fn open_view(&self, request: ViewOpen) -> Result<(), Failure> {
+        if request.spec.is_some() {
+            return Err(not_yet());
+        }
+        let (file, track) = self.track(request.file, request.container).await?;
+        let files = &self.app.files;
+        {
+            let mut hub = files.hub();
+            let (view, shown) = hub.new_view(&self.tab, file, Arc::clone(&track))?;
+            if self.answer(&ViewOpenAnswer { view: shown }) {
+                hub.add_view(view);
+            }
+        }
+        files.start_track(&track);
+        Ok(())
+    }
+
+    /// `keep` is for Save, in phase 3.
+    fn hint(&self, request: &ViewHint) -> Result<(), Failure> {
+        let files = &self.app.files;
+        let view = files.hub().view(&self.tab, request.view)?;
+        if let Some(offset) = request.anchor.as_ref().and_then(record_offset) {
+            view.track.focus(offset);
+        }
+        if request.focus {
+            files.check(&view.file);
+        }
+        self.answer(&Empty {});
+        Ok(())
+    }
+
+    fn close_view(&self, request: &ViewClose) -> Result<(), Failure> {
+        let view = self.app.files.hub().remove_view(&self.tab, request.view)?;
+        self.answer(&Empty {});
+        // Without the lock of the hub: this can be the last use of a file.
+        drop(view);
+        Ok(())
+    }
+
+    async fn profile(
+        &self,
+        request: ProfileGet,
+        charge: Option<OwnedSemaphorePermit>,
+    ) -> Result<(), Failure> {
+        let (_file, track) = self.track(request.file, request.container).await?;
+        drop(charge);
+        let files = &self.app.files;
+        files.answer_profile(&self.tab, &self.call, &track);
+        // It is taken only as long as somebody holds the container.
+        self.call.ended().await;
+        Ok(())
+    }
+}
+
+/// For the requests of later phases.
+fn not_yet() -> Failure {
+    Failure::new(
+        ErrorCode::Internal,
+        "This version of bigjson cannot do this yet.",
+    )
+}
+
+fn limits() -> Limits {
+    Limits {
+        window_records: WINDOW_MAX_RECORDS as u64,
+        open_whole: WHOLE_TEXT_MAX_BYTES,
+        copy: COPY_MAX_BYTES,
+        raw_edit: RAW_EDIT_MAX_BYTES,
+        duplicate: DUPLICATE_MAX_BYTES,
+        keep_ids: KEPT_IDS_MAX as u64,
+        hash: IDENTITY_PART_BYTES,
+        message: MESSAGE_MAX_BYTES,
+    }
+}

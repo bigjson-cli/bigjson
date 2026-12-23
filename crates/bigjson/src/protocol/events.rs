@@ -137,7 +137,8 @@ pub struct ChangesUpdated {
 }
 
 /// `files.updated`: a file was opened, closed, reloaded, or saved under another
-/// name. Sent to all tabs, because they share the open files. Phase 1.
+/// name, or the new part of a file that grew is indexed. Sent to all tabs, because
+/// they share the open files. Phase 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct FilesUpdated {
     /// All open files, as in the answer to `hello`.
