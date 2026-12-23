@@ -119,9 +119,27 @@ Files: `core/benches/index.rs`, `core/Cargo.toml`, `Cargo.toml`, `Cargo.lock`.
 - [x] `index_lines` with criterion 0.8.2: 256 MiB of 300-byte lines in the system's folder for temporary files, on a rayon pool of all cores but one, throughput in bytes.
 - [x] Commit: `test: add a benchmark for the index`
 
+## Task 7: Fixes from the review
+
+Files: `core/src/jsonl.rs`, `core/src/jsonl/search.rs`, `core/src/jsonl/index.rs`, `core/src/jsonl/cache.rs`, `core/src/jsonl/index_tests.rs`, `core/src/jsonl/cache_tests.rs`.
+
+- [x] Tests:
+
+| Test | Input | Result |
+|---|---|---|
+| `a_number_in_a_file_that_was_changed_in_place_is_answered` | 100 indexed lines, overwritten without a newline, `Number(50)` on another thread | `Error::Changed` within 20 seconds, `progress` answers |
+| `the_last_line_is_found_while_the_file_grows` | one thread calls `grow` and `index` 3,199 times, four ask for the last line by number | no error, no panic, right starts and numbers, no end before its start |
+| `a_file_that_is_too_large_for_the_source_is_not_read` | a cache file with a right checksum, larger than any index of the file | it is deleted because of its length |
+| `the_largest_index_is_not_too_large` | a file of newlines only, four chunk sizes | the saved index is used |
+| `a_forged_start_of_the_first_line_is_noticed_at_once` | another start in the first chunk, right checksum, with and without a byte-order mark | `done` is `false`, the file is gone |
+| `a_forged_start_is_noticed_when_it_is_used` | every wrong start in the second chunk at which no line starts | `Number` is pending, `Record` has no number; `done` is `false`, the file is gone, a new index is right |
+| `a_forged_index_is_thrown_away_while_the_new_part_is_read` | the same, while `index` reads the new part of a grown file | the running `index` builds all of it anew |
+
+- [x] One commit for each of the four points, with the prefix `fix:`.
+
 ## Decisions left to the package
 
-- **Format of a cache file.** One binary file, all numbers little-endian: 8 bytes that name the format, a version number, the chunk size, the index step, the offset of the first record, the SHA-256 of the path, the identity; then for each chunk its number of line starts and the offset of every 64th of them, counted from the start of the chunk, in 4 bytes each; at the end the SHA-256 of everything before. A file with a wrong checksum, length, format or version is deleted. A sound file of another identity is not used, and the next complete index overwrites it.
+- **Format of a cache file.** One binary file, all numbers little-endian: 8 bytes that name the format, a version number, the chunk size, the index step, the offset of the first record, the SHA-256 of the path, the identity; then for each chunk its number of line starts and the offset of every 64th of them, counted from the start of the chunk, in 4 bytes each; at the end the SHA-256 of everything before. A file with a wrong checksum, length, format or version is deleted. A sound file of another identity is not used, and the next complete index overwrites it. A file that is larger than any index of the indexed file can be is deleted without reading it. A wrong start of the first line is noticed when the file is read; any other start at which no line starts, when it is used. The index is then thrown away, `progress` is no longer done, and the caller calls `index` again.
 - **Name of a cache file.** The SHA-256 of the canonical path in hexadecimal, then `.index`. So a file has one entry, and the cache only ever deletes names of this form.
 - **"Used longest ago".** The modification time of the cache file. It is set when the index is saved and each time it is taken over. An index that is larger than the whole cache is not saved.
 - **A long line over several chunks.** A record is counted in the chunk in which it starts; the other chunks that it covers count nothing. A chunk that covers the offsets `a` to `b` looks for newlines from `a − 1` to `b − 2`, so it finds exactly the lines that start in it and needs nothing from its neighbours. When a lookup meets a run of indexed chunks without a line start, it skips them without reading.
