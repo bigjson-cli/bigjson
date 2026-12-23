@@ -27,6 +27,7 @@ Files: `npm/launcher/bin/bigjson.js`, `npm/test/launcher.test.mjs`.
 | `passes arguments and output on` | `a "b c" --x` | the program gets the three arguments; its output is that of the launcher |
 | `returns the exit code` | a program that ends with 3 | 3 |
 | `passes signals on` (Unix) | an interrupt signal to the launcher | the program gets it; the launcher ends as the program does |
+| `one Ctrl+C is one interrupt, also with everything redirected` (Linux) | Ctrl+C at a terminal, all three streams redirected | the program gets one interrupt |
 | `ends by the signal that ended the program` (Unix) | a program that a signal ends | the launcher ends by the same signal |
 | `names the platforms when none fits` | no platform package | exit code 1; the five platforms and the issues address |
 
@@ -53,5 +54,5 @@ File: `.github/workflows/release.yml` with the jobs `ui`, `build` (five), `assem
 
 - **Main folder:** always `<out>/bigjson/`, also when the package name has a scope.
 - **How the launcher waits:** it starts the program without blocking, with the same input and output, and listens for signals. When the program ends, the launcher takes over its exit code, or ends itself with the same signal.
-- **Interrupt at a terminal:** Ctrl+C reaches the launcher and the program at once. When the input is a terminal, and on Windows, the launcher does not send it again, because a second interrupt means "quit with unsaved changes" (spec, section 13).
+- **Interrupt at a terminal:** Ctrl+C reaches the launcher and the program at once. When the launcher has a terminal (`/dev/tty` opens), and on Windows, the launcher does not send it again, because a second interrupt means "quit with unsaved changes" (spec, section 13).
 - **`musl-tools`:** tried without. The result is in the pull request; it can only be confirmed by a run of the workflow.

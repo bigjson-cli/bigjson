@@ -6,6 +6,7 @@
 "use strict";
 
 const { spawn } = require("node:child_process");
+const { closeSync, openSync } = require("node:fs");
 const { constants } = require("node:os");
 const path = require("node:path");
 
@@ -41,16 +42,27 @@ function program() {
 	);
 }
 
+// Whether this process has a terminal that could send it Ctrl+C. The standard
+// streams do not tell: all three can be redirected at a terminal.
+function atTerminal() {
+	try {
+		closeSync(openSync("/dev/tty"));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 const child = spawn(program(), process.argv.slice(2), { stdio: "inherit" });
 
 // The launcher stays until the program has ended, and passes signals on.
-// Ctrl+C is different: the system sends it to the program too, and a second
-// interrupt would mean "quit although there are unsaved changes". So it is
-// passed on only when it cannot have come from a terminal. On Windows,
-// `kill` ends a process at once, so nothing is passed on there.
+// Ctrl+C is different: the terminal sends it to the program too, and a second
+// interrupt would mean "quit although there are unsaved changes". So SIGINT is
+// passed on only without a terminal. On Windows, `kill` ends a process at
+// once, so nothing is passed on there.
 const listeners = ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => {
 	const listener = () => {
-		if (process.platform !== "win32" && !(signal === "SIGINT" && process.stdin.isTTY)) {
+		if (process.platform !== "win32" && !(signal === "SIGINT" && atTerminal())) {
 			child.kill(signal);
 		}
 	};

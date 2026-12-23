@@ -3,8 +3,8 @@
 // `bigjson.exe`: there it is a copy of Node that runs the script first.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -59,8 +59,9 @@ async function installed(t, script) {
 }
 
 // Runs the launcher to its end. `ready` is called once the program prints it.
-function run({ file, env }, args = [], ready = undefined) {
-	const child = spawn(process.execPath, [file, ...args], { env, stdio: "pipe", timeout: 20_000 });
+// `detached` starts it without the terminal that the tests may run in.
+function run({ file, env }, args = [], ready = undefined, detached = false) {
+	const child = spawn(process.execPath, [file, ...args], { env, stdio: "pipe", timeout: 20_000, detached });
 	const result = { stdout: "", stderr: "" };
 	child.stderr.on("data", (data) => {
 		result.stderr += data;
@@ -100,9 +101,48 @@ process.on("SIGINT", () => {
 process.stdout.write("ready\\n");
 setInterval(() => {}, 1000);
 `;
-	const result = await run(await installed(t, script), [], (child) => child.kill("SIGINT"));
+	const interrupt = (child) => child.kill("SIGINT");
+	const result = await run(await installed(t, script), [], interrupt, true);
 	assert.equal(result.stdout, "ready\ngot SIGINT\n");
 	assert.equal(result.code, 7);
+});
+
+// `script` of util-linux runs a command at a terminal of its own.
+const terminal = {
+	skip:
+		process.platform !== "linux" || spawnSync("script", ["--version"]).status !== 0
+			? "needs script of util-linux"
+			: false,
+};
+
+test("one Ctrl+C is one interrupt, also with everything redirected", terminal, async (t) => {
+	const script = `
+let count = 0;
+process.on("SIGINT", () => {
+	count += 1;
+	// Time for a second interrupt to arrive.
+	setTimeout(() => {
+		process.stdout.write("interrupts: " + count + "\\n");
+		process.exit(0);
+	}, 500);
+});
+process.stdout.write("ready\\n");
+setInterval(() => {}, 1000);
+`;
+	const { file, env } = await installed(t, script);
+	const log = path.join(path.dirname(path.dirname(file)), "log");
+	const command = `exec '${process.execPath}' '${file}' </dev/null >'${log}' 2>&1`;
+	const child = spawn("script", ["-qec", command, "/dev/null"], { env, stdio: "pipe", timeout: 20_000 });
+	child.stdout.resume();
+	const closed = new Promise((resolve) => child.on("close", resolve));
+	const written = () => readFile(log, "utf8").catch(() => "");
+	while (!(await written()).includes("ready") && child.exitCode === null) {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	// What a terminal gets from Ctrl+C.
+	child.stdin.write("\x03");
+	await closed;
+	assert.equal(await written(), "ready\ninterrupts: 1\n");
 });
 
 test("ends by the signal that ended the program", unix, async (t) => {

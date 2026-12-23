@@ -209,7 +209,10 @@ async function levelStart(main, work, registry, file) {
 		if (status !== 200 || !body.includes("<script")) {
 			throw new Error(`The link gave status ${status} and:\n${body}`);
 		}
-		// As Ctrl+C does. On Windows the processes are ended instead.
+		// An interrupt to every process that was started. This is not quite
+		// Ctrl+C: without a terminal the launcher also passes it on, so the
+		// program can get it twice. Here it only has to end. On Windows the
+		// processes are ended instead.
 		end(child, "SIGINT");
 		await Promise.race([
 			closed,
