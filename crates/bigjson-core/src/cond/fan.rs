@@ -8,6 +8,7 @@
 
 use std::iter;
 use std::marker::PhantomData;
+use std::rc::Rc;
 
 use super::lexer::Arithmetic;
 use super::number::Number;
@@ -50,7 +51,7 @@ impl<'a> Values<'a> {
             Self::Items { array, rest } => Box::new(Walk::<O>::new(array, rest)),
             Self::Changed(fan, change) => Box::new(fan.iter::<O>().map(change)),
             Self::Calculated(calculation) => {
-                Box::new(Results::<O>::new(calculation).map(calculated))
+                Box::new(Results::<O>::new(calculation, HELD).map(calculated))
             }
         }
     }
@@ -72,13 +73,22 @@ impl<'a> Values<'a> {
             (Self::One(left), right) => right.some::<O>(|right| test(left, right)),
             (left, Self::One(right)) => left.some::<O>(|left| test(left, right)),
             (left, right) => {
+                // The right side is only read again when it is longer than what
+                // is held of it.
+                let (short, mut first) = start_of(right.iter::<O>(), HELD);
                 let mut left = left.iter::<O>();
                 loop {
                     let held: Vec<_> = left.by_ref().take(HELD).collect();
                     if held.is_empty() {
                         return false;
                     }
-                    if right.some::<O>(|right| held.iter().any(|left| test(left, right))) {
+                    let passes = |right: &Val<'a>| held.iter().any(|left| test(left, right));
+                    let found = match (&short, first.take()) {
+                        (Some(short), _) => short.iter().any(passes),
+                        (None, Some(mut all)) => all.any(|right| passes(&right)),
+                        (None, None) => right.some::<O>(passes),
+                    };
+                    if found {
                         return true;
                     }
                 }
@@ -88,6 +98,22 @@ impl<'a> Values<'a> {
 
     fn numbers<O: Outside>(&self) -> Iter<'_, Option<Number>> {
         Box::new(self.iter::<O>().map(|value| as_number(&value)))
+    }
+}
+
+/// Reads the start of a fan: either all of it, when it has no more than `held`
+/// values, or an iterator that goes through all of it.
+fn start_of<'v, T: 'v>(
+    mut values: Iter<'v, T>,
+    held: usize,
+) -> (Option<Vec<T>>, Option<Iter<'v, T>>) {
+    let mut start: Vec<_> = values.by_ref().take(held).collect();
+    match values.next() {
+        None => (Some(start), None),
+        Some(next) => {
+            start.push(next);
+            (None, Some(Box::new(start.into_iter().chain(values))))
+        }
     }
 }
 
@@ -286,14 +312,26 @@ pub(super) fn calculation<'a>(
 ///
 /// Each fan that is being gone through holds some results of the part before it.
 /// All of them together hold at most [`HELD`], or one for each fan when there are
-/// more fans than that.
+/// more fans than that. As many values are held of the fans that have no more, so
+/// that these are read only once.
 struct Results<'v, 'a, O> {
     steps: &'v [Step<'a>],
     /// The fans being gone through, the last one on top.
     open: Vec<Open<'v>>,
+    /// What is known of each fan that was entered before.
+    known: Vec<Known>,
     /// The most results that one fan holds.
     held_each: usize,
     outside: PhantomData<O>,
+}
+
+#[derive(Clone)]
+enum Known {
+    Nothing,
+    /// All values of a short fan.
+    Short(Rc<[Option<Number>]>),
+    /// It has too many values to hold them.
+    Long,
 }
 
 struct Open<'v> {
@@ -317,12 +355,14 @@ impl Open<'_> {
 }
 
 impl<'v, 'a, O: Outside> Results<'v, 'a, O> {
-    fn new(calculation: &'v Calculation<'a>) -> Self {
+    /// `held` is [`HELD`], but for tests.
+    fn new(calculation: &'v Calculation<'a>, held: usize) -> Self {
         let steps = &calculation.fans[..];
         let mut results = Self {
             steps,
             open: Vec::new(),
-            held_each: (HELD / steps.len().max(1)).max(1),
+            known: vec![Known::Nothing; steps.len()],
+            held_each: (held / steps.len().max(1)).max(1),
             outside: PhantomData,
         };
         results.enter(vec![calculation.start]);
@@ -331,13 +371,39 @@ impl<'v, 'a, O: Outside> Results<'v, 'a, O> {
 
     /// Starts to go through the next fan.
     fn enter(&mut self, before: Vec<Option<Number>>) {
+        let level = self.open.len();
+        let fan = &self.steps[level].fan;
+        let values = match &self.known[level] {
+            Known::Short(values) => all_of(values.clone()),
+            Known::Long => fan.numbers::<O>(),
+            Known::Nothing => match start_of(fan.numbers::<O>(), self.held_each) {
+                (Some(short), _) if short.is_empty() => {
+                    // Without a value here there is no result at all.
+                    self.open.clear();
+                    return;
+                }
+                (Some(short), _) => {
+                    let short: Rc<[_]> = short.into();
+                    self.known[level] = Known::Short(short.clone());
+                    all_of(short)
+                }
+                (None, all) => {
+                    self.known[level] = Known::Long;
+                    all.unwrap_or_else(|| fan.numbers::<O>())
+                }
+            },
+        };
         self.open.push(Open {
             at: before.len(),
             before,
             value: None,
-            values: self.steps[self.open.len()].fan.numbers::<O>(),
+            values,
         });
     }
+}
+
+fn all_of<'v>(values: Rc<[Option<Number>]>) -> Iter<'v, Option<Number>> {
+    Box::new((0..values.len()).map(move |at| values[at]))
 }
 
 impl<O: Outside> Iterator for Results<'_, '_, O> {
@@ -367,27 +433,78 @@ impl<O: Outside> Iterator for Results<'_, '_, O> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
     use crate::cond::stand_in::StandIn;
+
+    const EACH: [FieldStep; 1] = [FieldStep::Each];
+
+    /// As in the product.
+    const HELD_HERE: usize = 1024;
 
     #[test]
     fn what_a_calculation_holds_does_not_grow_with_its_pairs() {
         let list = format!("[{}2]", "1,".repeat(4_999));
         let fan = || walk::<StandIn>(Val::Json(ValueKind::Array, list.as_bytes()), &EACH);
-        const EACH: [FieldStep; 1] = [FieldStep::Each];
         for fans in [2, 3, 50] {
             let others = (1..fans).map(|_| (Arithmetic::Add, fan().map(Val::read::<StandIn>)));
             let sum = calculation(fan().map(Val::read::<StandIn>), others);
             let Values::Calculated(sum) = sum else {
                 panic!("a fan");
             };
-            let mut results = Results::<StandIn>::new(&sum);
+            let mut results = Results::<StandIn>::new(&sum, HELD_HERE);
             for _ in 0..100_000 {
                 assert!(results.next().is_some());
-                let held: usize = results.open.iter().map(|open| open.before.capacity()).sum();
-                assert!(held <= 2 * HELD, "{held} with {fans} fans");
+                let before = results.open.iter().map(|open| open.before.capacity());
+                let known = results.known.iter().map(|known| match known {
+                    Known::Short(values) => values.len(),
+                    _ => 0,
+                });
+                let held: usize = before.chain(known).sum();
+                assert!(held <= 2 * HELD_HERE, "{held} with {fans} fans");
             }
         }
+    }
+
+    /// To read a fan again can mean to go through a whole record again.
+    #[test]
+    fn a_short_fan_is_read_once() {
+        thread_local! {
+            static READ: Cell<usize> = const { Cell::new(0) };
+        }
+        let list = |length: usize| format!("[{}1]", "1,".repeat(length - 1));
+        let (long, short, longer) = (list(20 * HELD), list(HELD), list(HELD + 1));
+        let fan = |list: &'static str| {
+            let array = Val::Json(ValueKind::Array, list.as_bytes());
+            walk::<StandIn>(array, &EACH).map(|value| {
+                READ.set(READ.get() + 1);
+                value.read::<StandIn>()
+            })
+        };
+        let leak = |list: String| -> &'static str { Box::leak(list.into_boxed_str()) };
+        let (long, short, longer) = (leak(long), leak(short), leak(longer));
+        let reads = |test: &dyn Fn()| {
+            READ.set(0);
+            test();
+            READ.get()
+        };
+
+        let pairs = |left, right| {
+            assert!(!fan(left).some_pair::<StandIn>(&fan(right), |_, _| false));
+        };
+        assert_eq!(reads(&|| pairs(long, short)), 21 * HELD);
+        assert_eq!(reads(&|| pairs(short, long)), 21 * HELD);
+        // A longer one is read once for each part of the other one.
+        let parts = 20 * (HELD + 1);
+        assert_eq!(reads(&|| pairs(long, longer)), 20 * HELD + parts);
+
+        let sum = |left, right| {
+            let sum = calculation(fan(left), [(Arithmetic::Add, fan(right))].into_iter());
+            assert!(!sum.some::<StandIn>(|_| false));
+        };
+        assert_eq!(reads(&|| sum(long, "[1]")), 20 * HELD + 1);
+        assert!(reads(&|| sum(long, "[]")) <= HELD);
     }
 
     #[test]
@@ -399,7 +516,6 @@ mod tests {
             format!("[{}]", numbers.join(","))
         };
         let lists = [numbers(1), numbers(100), numbers(10_000)];
-        const EACH: [FieldStep; 1] = [FieldStep::Each];
         let fan = |at: usize| {
             let array = Val::Json(ValueKind::Array, lists[at].as_bytes());
             walk::<StandIn>(array, &EACH).map(Val::read::<StandIn>)
