@@ -8,6 +8,7 @@ use super::pattern::COMPILED;
 use super::plain::{LINE, Sample, fixed_samples, samples};
 use super::stand_in::StandIn;
 use super::{Content, Subject, analyze, analyze_with, compile, facts, parse, program};
+use crate::cancel::Cancel;
 use crate::kind::ContainerKind;
 use crate::path::{FieldPath, FieldStep};
 use crate::profile::{Field, Profile, Scalar, SeenType, SeenValue};
@@ -22,7 +23,8 @@ fn check(sample: &Sample) -> Result<(), TestCaseError> {
         number: Some(LINE),
         key: None,
     };
-    let found = eval::test::<StandIn>(&program, &subject);
+    let found = eval::test::<StandIn>(&program, &subject, &Cancel::new());
+    let found = found.expect("it goes on").truth;
     let expected = sample.expected.map_or(Truth::Unknown, Truth::from);
     prop_assert_eq!(found, expected, "{} on {}", sample.condition, sample.record);
     Ok(())
@@ -135,7 +137,8 @@ fn odd_records() -> impl Strategy<Value = Vec<u8>> {
 /// What is the same for the real modules and for the stand-in.
 fn result<O: Outside>(condition: &str, subject: &Subject<'_>) -> Truth {
     let tree = parse::<O>(condition).unwrap_or_else(|error| panic!("{condition}: {error}"));
-    eval::test::<O>(&program::program::<O>(&tree), subject)
+    let found = eval::test::<O>(&program::program::<O>(&tree), subject, &Cancel::new());
+    found.expect("it goes on").truth
 }
 
 proptest! {

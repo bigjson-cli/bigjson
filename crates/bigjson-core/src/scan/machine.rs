@@ -191,6 +191,50 @@ impl Machine {
         }
     }
 
+    /// Leaves out the value of the member whose [`Step::Key`] was the last answer,
+    /// when that can be done at once: a text without an escape and only of ASCII,
+    /// a number or a word, whole in the piece and correct. Says whether it did.
+    /// If not, nothing has changed, and [`next`](Self::next) tells what is there.
+    ///
+    /// Most members of a record are not asked for, and most of them are such
+    /// values.
+    #[inline]
+    pub(crate) fn skip_plain_value(&mut self, piece: &[u8], base: u64) -> bool {
+        let from = usize::try_from(self.at - base).expect("the piece is in memory");
+        let Some([b':', rest @ ..]) = piece.get(from..) else {
+            return false;
+        };
+        let (space, rest) = match rest {
+            [b' ', rest @ ..] => (1, rest),
+            _ => (0, rest),
+        };
+        let length = match rest {
+            [b'"', text @ ..] => match plain_run(text) {
+                (length, true) if text.get(length) == Some(&b'"') => length + 2,
+                _ => return false,
+            },
+            [first, ..] => {
+                let length = match first {
+                    b't' if rest.starts_with(b"true") => 4,
+                    b'f' if rest.starts_with(b"false") => 5,
+                    b'n' if rest.starts_with(b"null") => 4,
+                    _ => match number_length(rest) {
+                        Some(length) => length,
+                        None => return false,
+                    },
+                };
+                match rest.get(length) {
+                    Some(&byte) if !belongs_to_word(byte) => length,
+                    _ => return false,
+                }
+            }
+            [] => return false,
+        };
+        self.at += (1 + space + length) as u64;
+        self.state = State::After;
+        true
+    }
+
     /// Everything outside strings, numbers and words.
     #[inline]
     fn structure(&mut self, input: Input<'_>, mut at: usize) -> Step {
@@ -416,6 +460,23 @@ fn starts_value(byte: u8) -> bool {
     )
 }
 
+/// The length of the number at the start.
+#[inline]
+fn number_length(text: &[u8]) -> Option<usize> {
+    let mut part = match text.first()? {
+        b'-' => Part::Minus,
+        b'0' => Part::Zero,
+        b'1'..=b'9' => Part::Whole,
+        _ => return None,
+    };
+    let mut length = 1;
+    while let Some(next) = text.get(length).and_then(|&byte| part.next(byte)) {
+        part = next;
+        length += 1;
+    }
+    part.is_whole().then_some(length)
+}
+
 /// Whether a byte straight after a number or a word reads as a part of it, so
 /// that `01` and `truex` are wrong words, and not a value with text after it.
 fn belongs_to_word(byte: u8) -> bool {
@@ -583,6 +644,82 @@ mod tests {
                 .unwrap_or(bytes.len());
             prop_assert_eq!(plain_run(&bytes), (length, bytes[..length].is_ascii()));
         }
+    }
+
+    /// All tokens but those of the values that can be left out.
+    fn rest_of(text: &[u8], skip: bool) -> Vec<Step> {
+        let mut machine = Machine::strict(0);
+        let mut steps = Vec::new();
+        let mut skipped = false;
+        loop {
+            let step = machine.next(text, 0, true);
+            if let Step::Key { .. } = step {
+                let mut copy = machine.clone();
+                skipped = copy.skip_plain_value(text, 0);
+                if skipped && skip {
+                    machine = copy;
+                    skipped = false;
+                }
+                steps.push(step);
+            } else if skipped {
+                // Its end gives nothing new either.
+                skipped = matches!(step, Step::Start { .. });
+                assert!(skipped || matches!(step, Step::End { .. }), "{step:?}");
+            } else {
+                steps.push(step);
+            }
+            if matches!(step, Step::Done | Step::Fault(_)) {
+                return steps;
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_that_is_left_out_is_whole_and_correct() {
+        let values = [
+            "1",
+            "-0.5e+7",
+            "01",
+            "-",
+            "1.",
+            "1e",
+            "1.5x",
+            "true",
+            "truex",
+            "tru",
+            "null",
+            "false",
+            "nul",
+            "\"a\"",
+            "\"a",
+            "\"\\n\"",
+            "\"\\q\"",
+            "\"é\"",
+            "\"\n\"",
+            "[1,{\"b\":2}]",
+            "{}",
+            "",
+            "\"\"",
+            "+1",
+            "é",
+            "\"a\"b",
+        ];
+        let mut left_out = 0;
+        for value in values {
+            for space in ["", " ", "  ", "\n"] {
+                for end in ["}", ",\"c\":3}", " }", "]", "", ",}"] {
+                    let text = format!("{{\"a\":{space}{value}{end}");
+                    let all = rest_of(text.as_bytes(), false);
+                    assert_eq!(rest_of(text.as_bytes(), true), all, "{text}");
+                    let mut machine = Machine::strict(0);
+                    machine.next(text.as_bytes(), 0, true);
+                    machine.next(text.as_bytes(), 0, true);
+                    left_out += usize::from(machine.skip_plain_value(text.as_bytes(), 0));
+                }
+            }
+        }
+        // At least 8 of the values, with no space or one, before 5 of the ends.
+        assert!(left_out >= 8 * 2 * 5, "{left_out}");
     }
 
     #[test]

@@ -5,51 +5,86 @@ use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use super::fan::{Values, as_number, calculated, calculation, walk};
+use super::fan::{Change, Values, as_number, calculated, calculation, walk};
 use super::lexer::{Arithmetic, Comparison};
 use super::number::Number;
-use super::outside::Outside;
-use super::program::{Items, Logic, Operand, Program, Scope, Test, TestKind};
+use super::outside::{Outside, PickedItems};
+use super::program::{Items, Logic, Operand, Program, Test, TestKind};
 use super::tree::{Function, Kind, Literal, TextTest};
 use super::value::{Val, compact, equal, is_unique, order};
-use super::{Content, MetaField, Subject};
+use super::watch::Watch;
+use super::{Content, MetaField, Subject, Tested};
+use crate::cancel::Cancel;
+use crate::error::Error;
 use crate::kind::ValueKind;
+use crate::path::PathStep;
 use crate::scan::Value;
 use crate::truth::Truth;
 
-/// Tests one record.
-pub(super) fn test<'a, O: Outside>(
+/// Up to so many picked values are held on the stack.
+const FEW: usize = 8;
+
+/// Tests one record. `Cancelled` when the signal was set before the end.
+pub(super) fn test<O: Outside>(
+    program: &Program<O::Picker>,
+    subject: &Subject<'_>,
+    cancel: &Cancel,
+) -> Result<Tested, Error> {
+    let tested = test_with::<O>(program, *subject, &Watch::new(cancel));
+    // What was left out because of the signal can have changed the result.
+    if cancel.is_cancelled() {
+        Err(Error::Cancelled)
+    } else {
+        Ok(tested)
+    }
+}
+
+fn test_with<'a, O: Outside>(
     program: &'a Program<O::Picker>,
-    subject: &Subject<'a>,
-) -> Truth {
-    let mut values = Vec::new();
-    let (text, bytes, valid) = match subject.content {
-        Content::TooLarge { bytes } => (None, bytes, false),
-        Content::Text(text) => {
-            let valid = if program.scope.paths.is_empty() {
-                !program.checks || O::is_json(text)
-            } else {
-                let mut found = Vec::new();
-                let valid = O::pick(&program.scope.picker, text, &mut found);
-                values.extend(found.into_iter().map(|value| picked(text, value)));
-                valid
-            };
-            (Some(text), text.len() as u64, valid)
-        }
+    subject: Subject<'a>,
+    watch: &'a Watch<'a>,
+) -> Tested {
+    let paths = &program.scope.paths;
+    let mut few = [None; FEW];
+    let mut many;
+    let found = if paths.len() <= FEW {
+        &mut few[..paths.len()]
+    } else {
+        many = vec![None; paths.len()];
+        &mut many[..]
     };
+    let (text, bytes) = match subject.content {
+        Content::TooLarge { bytes } => (None, bytes),
+        Content::Text(text) => (Some(text), text.len() as u64),
+    };
+    let valid = text.filter(|_| program.checks).map(|text| {
+        if paths.is_empty() {
+            O::is_json(text, watch)
+        } else {
+            O::pick(&program.scope.picker, text, found, watch)
+        }
+    });
     let record = Record {
         subject,
         text,
         bytes,
-        valid,
+        valid: valid.unwrap_or(false),
         readable: OnceCell::new(),
+        watch,
+    };
+    let start = Start {
+        paths,
+        found: Found::In(text.unwrap_or_default(), found),
+        item: None,
     };
     let place = Place {
         record: &record,
-        values: &values,
-        item: None,
+        start: &start,
     };
-    place.logic::<O>(&program.logic)
+    Tested {
+        truth: place.logic::<O>(&program.logic),
+        valid,
+    }
 }
 
 fn picked(text: &[u8], value: Option<Value>) -> Val<'_> {
@@ -59,17 +94,19 @@ fn picked(text: &[u8], value: Option<Value>) -> Val<'_> {
 }
 
 /// The record that is tested.
-struct Record<'r, 'a> {
-    subject: &'r Subject<'a>,
+struct Record<'a> {
+    subject: Subject<'a>,
     /// `None` when it is too large.
     text: Option<&'a [u8]>,
     bytes: u64,
+    /// False also when nothing asked for it.
     valid: bool,
     /// The text, with U+FFFD for what is not UTF-8. Made when it is needed.
     readable: OnceCell<Cow<'a, str>>,
+    watch: &'a Watch<'a>,
 }
 
-impl<'a> Record<'_, 'a> {
+impl<'a> Record<'a> {
     fn readable(&self) -> &Cow<'a, str> {
         let text = || String::from_utf8_lossy(self.text.unwrap_or_default());
         self.readable.get_or_init(text)
@@ -101,17 +138,52 @@ impl<'a> Record<'_, 'a> {
     }
 }
 
-/// Where a part of a condition is tested: at the record, or at an item.
+/// Where a part of a condition is tested. It is on the stack at each level of
+/// nesting, so it is small.
 #[derive(Clone, Copy)]
 struct Place<'r, 'a> {
-    record: &'r Record<'r, 'a>,
-    /// What was found for [`Scope::paths`].
-    values: &'r [Val<'a>],
+    record: &'r Record<'a>,
+    start: &'r Start<'r, 'a>,
+}
+
+/// Where paths start: at the record, or at an item.
+struct Start<'r, 'a> {
+    /// Those of [`Scope::paths`](super::program::Scope::paths).
+    paths: &'a [Vec<PathStep>],
+    found: Found<'r, 'a>,
     /// The item, inside `any`, `all` and `count`.
     item: Option<&'r Val<'a>>,
 }
 
+/// What the paths lead to.
+enum Found<'r, 'a> {
+    /// The places in this text, one for each path.
+    In(&'a [u8], &'r [Option<Value>]),
+    /// The item holds no other values, or no path has a step. So a path leads to
+    /// the item itself or to nothing.
+    Item,
+}
+
+impl<'a> Start<'_, 'a> {
+    /// What the path at this place leads to.
+    fn value(&self, path: usize) -> Val<'a> {
+        match (&self.found, self.item) {
+            (Found::In(text, found), _) => picked(text, found[path]),
+            (Found::Item, Some(item))
+                if self.paths[path].is_empty() || matches!(item, Val::NoNumber) =>
+            {
+                item.clone()
+            }
+            (Found::Item, _) => Val::Missing,
+        }
+    }
+}
+
 impl<'a> Place<'_, 'a> {
+    fn watch(self) -> &'a Watch<'a> {
+        self.record.watch
+    }
+
     fn logic<O: Outside>(self, logic: &'a Logic<O::Picker>) -> Truth {
         match logic {
             Logic::Test(test) => self.test::<O>(test),
@@ -139,6 +211,9 @@ impl<'a> Place<'_, 'a> {
     }
 
     fn test<O: Outside>(self, test: &'a Test<O::Picker>) -> Truth {
+        if !self.watch().go_on(1) {
+            return Truth::Unknown;
+        }
         // Of a record that is too large only its place and its size are known.
         let is_large = self.record.text.is_none();
         let unknown = test.uses.is_some_and(|uses| {
@@ -158,30 +233,34 @@ impl<'a> Place<'_, 'a> {
         match test {
             TestKind::Compare(comparison, left, right) => {
                 self.is_pair::<O>(left, right, |left, right| {
-                    compare::<O>(*comparison, left, right)
+                    compare::<O>(*comparison, left, right, self.watch())
                 })
             }
             TestKind::Text(test, left, right) => self.is_pair::<O>(left, right, |left, right| {
-                test_text::<O>(*test, left, right)
+                test_text::<O>(*test, left, right, self.watch())
             }),
             TestKind::In {
                 value,
                 negated,
                 list,
             } => self.is_in::<O>(value, *negated, list),
-            TestKind::Matches(value, regex) => self
-                .read::<O>(value)
-                .some::<O>(|value| matches!(value, Val::Text(text) if regex.is_match(text))),
+            TestKind::Matches(value, regex) => self.read::<O>(value).some::<O>(
+                self.watch(),
+                |value| matches!(value, Val::Text(text) if regex.is_match(text)),
+            ),
             TestKind::Is {
                 value,
                 negated,
                 kind,
-            } => self.operand::<O>(value).some::<O>(|value| {
-                !matches!(value, Val::NoNumber) && is_kind::<O>(value, *kind) != *negated
+            } => self.operand::<O>(value).some::<O>(self.watch(), |value| {
+                !matches!(value, Val::NoNumber)
+                    && is_kind::<O>(value, *kind, self.watch()) != *negated
             }),
             TestKind::Search(needle) => self.finds::<O>(needle),
             TestKind::SearchPattern(regex) => self.finds_pattern::<O>(regex),
-            TestKind::Bare(value) => self.operand::<O>(value).some::<O>(Val::is_true),
+            TestKind::Bare(value) => self
+                .operand::<O>(value)
+                .some::<O>(self.watch(), Val::is_true),
         }
     }
 
@@ -194,8 +273,9 @@ impl<'a> Place<'_, 'a> {
         // The right side can hold further tests. The left one is only read after
         // it, because reading can copy a text as large as the record.
         let (left, right) = (self.operand::<O>(left), self.operand::<O>(right));
-        let (left, right) = (left.map(Val::read::<O>), right.map(Val::read::<O>));
-        left.some_pair::<O>(&right, test)
+        let read = |values: Values<'a>| values.map(self.watch(), read::<O>);
+        let (left, right) = (read(left), read(right));
+        left.some_pair::<O>(&right, self.watch(), test)
     }
 
     fn is_in<O: Outside>(
@@ -204,21 +284,23 @@ impl<'a> Place<'_, 'a> {
         negated: bool,
         list: &'a [Literal],
     ) -> bool {
-        let value = self.read::<O>(value);
+        let (value, watch) = (self.read::<O>(value), self.watch());
         let listed = |value: &Val<'a>| {
-            list.iter()
-                .any(|literal| equal::<O>(value, &Val::literal(literal)))
+            let mut list = list.iter().map(Val::literal);
+            watch.go_on(list.len()) && list.any(|literal| equal::<O>(value, &literal, watch))
         };
         if negated {
             // No value may be in the list, and a test on "no number" is false.
-            !value.some::<O>(|value| matches!(value, Val::NoNumber) || listed(value))
+            !value.some::<O>(watch, |value| {
+                matches!(value, Val::NoNumber) || listed(value)
+            })
         } else {
-            value.some::<O>(listed)
+            value.some::<O>(watch, listed)
         }
     }
 
     fn finds<O: Outside>(self, needle: &memchr::memmem::Finder<'_>) -> bool {
-        match self.item {
+        match self.start.item {
             None => self.record.contains(needle),
             Some(item) => {
                 item_text::<O>(item).is_some_and(|text| needle.find(text.as_bytes()).is_some())
@@ -227,7 +309,7 @@ impl<'a> Place<'_, 'a> {
     }
 
     fn finds_pattern<O: Outside>(self, regex: &regex::Regex) -> bool {
-        match self.item {
+        match self.start.item {
             None => regex.is_match(self.record.readable()),
             Some(item) => item_text::<O>(item).is_some_and(|text| regex.is_match(&text)),
         }
@@ -235,7 +317,7 @@ impl<'a> Place<'_, 'a> {
 
     /// The value of an operand, read from its JSON.
     fn read<O: Outside>(self, operand: &'a Operand<O::Picker>) -> Values<'a> {
-        self.operand::<O>(operand).map(Val::read::<O>)
+        self.operand::<O>(operand).map(self.watch(), read::<O>)
     }
 
     fn operand<O: Outside>(self, operand: &'a Operand<O::Picker>) -> Values<'a> {
@@ -243,14 +325,16 @@ impl<'a> Place<'_, 'a> {
             Operand::Literal(literal) => Val::literal(literal),
             Operand::Missing => Val::Missing,
             Operand::Meta(field) => self.record.meta(*field),
-            Operand::Path { start, rest } => return walk::<O>(self.values[*start].clone(), rest),
+            Operand::Path { start, rest } => {
+                return walk::<O>(self.start.value(*start), rest, self.watch());
+            }
             Operand::Call(function, value) => return self.call::<O>(*function, value),
             Operand::Items(items) => self.items::<O>(items),
             Operand::Calculation(first, others) => return self.calculate::<O>(first, others),
             Operand::Negative(value) => {
-                return self
-                    .read::<O>(value)
-                    .map(|value| calculated(as_number(&value).and_then(Number::negative)));
+                return self.read::<O>(value).map(self.watch(), |value, _| {
+                    calculated(as_number(&value).and_then(Number::negative))
+                });
             }
             Operand::Logic(logic) => Val::Boolean(self.logic::<O>(logic).is_true()),
         })
@@ -278,108 +362,162 @@ impl<'a> Place<'_, 'a> {
     }
 
     fn call<O: Outside>(self, function: Function, value: &'a Operand<O::Picker>) -> Values<'a> {
-        let values = self.operand::<O>(value);
+        let (values, watch) = (self.operand::<O>(value), self.watch());
         let is_present = |value: &Val<'a>| !matches!(value, Val::Missing | Val::NoNumber);
         let is_there = |value: &Val<'a>| !matches!(value, Val::Missing);
         // "No number" goes through every function.
-        let change: fn(Val<'a>) -> Val<'a> = match function {
-            Function::Exists => return Values::One(Val::Boolean(values.some::<O>(is_present))),
-            Function::Missing => return Values::One(Val::Boolean(!values.some::<O>(is_there))),
-            Function::Len => |value| length::<O>(value),
-            Function::Type => |value| match value {
+        let change: Change<'a> = match function {
+            Function::Exists => {
+                return Values::One(Val::Boolean(values.some::<O>(watch, is_present)));
+            }
+            Function::Missing => {
+                return Values::One(Val::Boolean(!values.some::<O>(watch, is_there)));
+            }
+            Function::Len => |value, watch| length::<O>(value, watch),
+            Function::Type => |value, _| match value {
                 Val::NoNumber => value,
                 value => Val::Text(Cow::Borrowed(
                     value.kind().map_or("missing", ValueKind::name),
                 )),
             },
-            Function::Lower => |value| change_text::<O>(value, str::to_lowercase),
-            Function::Upper => |value| change_text::<O>(value, str::to_uppercase),
-            Function::Any | Function::All | Function::Count => |_| Val::Missing,
+            Function::Lower => |value, _| change_text::<O>(value, str::to_lowercase),
+            Function::Upper => |value, _| change_text::<O>(value, str::to_uppercase),
+            Function::Any | Function::All | Function::Count => |_, _| Val::Missing,
         };
-        values.map(change)
+        values.map(watch, change)
     }
 
     /// `any`, `all` and `count`.
     fn items<O: Outside>(self, items: &'a Items<O::Picker>) -> Val<'a> {
         match self.operand::<O>(&items.array) {
+            // The values of `path[*]` are the items of the array.
+            Values::One(Val::Json(ValueKind::Array, json))
+            | Values::Items {
+                array: Val::Json(ValueKind::Array, json),
+                rest: [],
+            } => self.test_array::<O>(items, json),
             Values::One(Val::NoNumber) => Val::NoNumber,
-            Values::One(array) => match (array.items::<O>(), items.function) {
-                (Some(values), _) => self.test_items::<O>(items, values),
-                (None, Function::Count) => Val::Missing,
-                (None, _) => Val::Boolean(false),
-            },
-            fan => self.test_items::<O>(items, fan.iter::<O>()),
+            Values::One(_) if items.function == Function::Count => Val::Missing,
+            Values::One(_) => Val::Boolean(false),
+            fan => self.test_fan::<O>(items, &fan),
         }
     }
 
-    fn test_items<O: Outside>(
+    /// Tests the items of an array while it is read, which happens once.
+    fn test_array<O: Outside>(self, items: &'a Items<O::Picker>, array: &'a [u8]) -> Val<'a> {
+        let mut found = Vec::new();
+        let mut values = O::items(&items.scope.picker, array, self.watch());
+        let mut tally = Tally::new(items.function);
+        while let Some(item) = values.next(&mut found) {
+            let item = picked(array, Some(item));
+            let passes = self.item::<O>(items, &item, Found::In(array, &found));
+            if tally.is_decided_by(passes) || !self.watch().go_on(1) {
+                break;
+            }
+        }
+        tally.result()
+    }
+
+    /// Tests the values of any other fan.
+    fn test_fan<O: Outside>(self, items: &'a Items<O::Picker>, fan: &Values<'a>) -> Val<'a> {
+        let paths = &items.scope.paths;
+        let is_deep = paths.iter().any(|path| !path.is_empty());
+        let mut found = Vec::new();
+        let mut tally = Tally::new(items.function);
+        for item in fan.iter::<O>(self.watch()) {
+            let places = match item {
+                Val::Json(ValueKind::Array | ValueKind::Object, json) if is_deep => {
+                    found.clear();
+                    found.resize(paths.len(), None);
+                    O::pick(&items.scope.picker, json, &mut found, self.watch());
+                    Found::In(json, &found)
+                }
+                _ => Found::Item,
+            };
+            let passes = self.item::<O>(items, &item, places);
+            if tally.is_decided_by(passes) || !self.watch().go_on(1) {
+                break;
+            }
+        }
+        tally.result()
+    }
+
+    fn item<O: Outside>(
         self,
         items: &'a Items<O::Picker>,
-        values: impl Iterator<Item = Val<'a>>,
-    ) -> Val<'a> {
-        let mut inner = Inner::default();
-        let mut count = 0;
-        for item in values {
-            inner.fill::<O>(&items.scope, &item);
-            let place = Place {
-                record: self.record,
-                values: &inner.values,
-                item: Some(&item),
-            };
-            let passes = place.logic::<O>(&items.condition).is_true();
-            match items.function {
-                Function::Count => count += u64::from(passes),
-                Function::All if !passes => return Val::Boolean(false),
-                Function::Any if passes => return Val::Boolean(true),
-                _ => {}
-            }
-        }
-        match items.function {
-            Function::Count => Val::Number(Number::count(count)),
-            function => Val::Boolean(function == Function::All),
-        }
+        item: &Val<'a>,
+        found: Found<'_, 'a>,
+    ) -> bool {
+        let start = Start {
+            paths: &items.scope.paths,
+            found,
+            item: Some(item),
+        };
+        let place = Place {
+            record: self.record,
+            start: &start,
+        };
+        place.logic::<O>(&items.condition).is_true()
     }
 }
 
-/// The values of a scope at one item. One is used for all items of an array.
-#[derive(Default)]
-struct Inner<'a> {
-    found: Vec<Option<Value>>,
-    values: Vec<Val<'a>>,
+/// What is known of `any`, `all` or `count` so far.
+struct Tally {
+    function: Function,
+    passed: u64,
+    failed: bool,
 }
 
-impl<'a> Inner<'a> {
-    fn fill<O: Outside>(&mut self, scope: &Scope<O::Picker>, item: &Val<'a>) {
-        self.values.clear();
-        let is_deep = scope.paths.iter().any(|path| !path.is_empty());
-        match item {
-            Val::Json(ValueKind::Array | ValueKind::Object, json) if is_deep => {
-                O::pick(&scope.picker, json, &mut self.found);
-                let found = self.found.drain(..);
-                self.values.extend(found.map(|value| picked(json, value)));
-            }
-            _ => self.values.extend(scope.paths.iter().map(|path| {
-                if path.is_empty() || matches!(item, Val::NoNumber) {
-                    item.clone()
-                } else {
-                    Val::Missing
-                }
-            })),
+impl Tally {
+    fn new(function: Function) -> Self {
+        Self {
+            function,
+            passed: 0,
+            failed: false,
+        }
+    }
+
+    /// Adds the result of an item, and says whether the other items matter no
+    /// more.
+    fn is_decided_by(&mut self, passes: bool) -> bool {
+        self.passed += u64::from(passes);
+        self.failed |= !passes;
+        match self.function {
+            Function::Any => passes,
+            Function::All => !passes,
+            _ => false,
+        }
+    }
+
+    fn result<'a>(&self) -> Val<'a> {
+        match self.function {
+            Function::Any => Val::Boolean(self.passed > 0),
+            Function::All => Val::Boolean(!self.failed),
+            _ => Val::Number(Number::count(self.passed)),
         }
     }
 }
 
 // ------------------------------------------------------- tests on single values
 
+fn read<'a, O: Outside>(value: Val<'a>, _: &'a Watch<'a>) -> Val<'a> {
+    value.read::<O>()
+}
+
 /// Both values have been read.
-fn compare<O: Outside>(comparison: Comparison, a: &Val<'_>, b: &Val<'_>) -> bool {
+fn compare<O: Outside>(
+    comparison: Comparison,
+    a: &Val<'_>,
+    b: &Val<'_>,
+    watch: &Watch<'_>,
+) -> bool {
     if matches!(a, Val::NoNumber) || matches!(b, Val::NoNumber) {
         return false;
     }
     let order = || order::<O>(a, b);
     match comparison {
-        Comparison::Equal => equal::<O>(a, b),
-        Comparison::NotEqual => !equal::<O>(a, b),
+        Comparison::Equal => equal::<O>(a, b, watch),
+        Comparison::NotEqual => !equal::<O>(a, b, watch),
         Comparison::Greater => order().is_some_and(Ordering::is_gt),
         Comparison::GreaterOrEqual => order().is_some_and(Ordering::is_ge),
         Comparison::Less => order().is_some_and(Ordering::is_lt),
@@ -388,11 +526,16 @@ fn compare<O: Outside>(comparison: Comparison, a: &Val<'_>, b: &Val<'_>) -> bool
 }
 
 /// Both values have been read.
-fn test_text<O: Outside>(test: TextTest, a: &Val<'_>, b: &Val<'_>) -> bool {
+fn test_text<'a, O: Outside>(
+    test: TextTest,
+    a: &Val<'a>,
+    b: &Val<'a>,
+    watch: &'a Watch<'a>,
+) -> bool {
     if test == TextTest::Contains
-        && let Some(mut items) = a.items::<O>()
+        && let Some(mut items) = a.items::<O>(watch)
     {
-        return items.any(|item| equal::<O>(&item.read::<O>(), b));
+        return items.any(|item| equal::<O>(&item.read::<O>(), b, watch));
     }
     let (Val::Text(a), Val::Text(b)) = (a, b) else {
         return false;
@@ -405,7 +548,7 @@ fn test_text<O: Outside>(test: TextTest, a: &Val<'_>, b: &Val<'_>) -> bool {
     }
 }
 
-fn is_kind<O: Outside>(value: &Val<'_>, kind: Kind) -> bool {
+fn is_kind<O: Outside>(value: &Val<'_>, kind: Kind, watch: &Watch<'_>) -> bool {
     let text = |test: &dyn Fn(&str) -> bool| match value.kind() {
         Some(ValueKind::String) => {
             matches!(value.clone().read::<O>(), Val::Text(text) if test(&text))
@@ -419,14 +562,14 @@ fn is_kind<O: Outside>(value: &Val<'_>, kind: Kind) -> bool {
                 && matches!(value.clone().read::<O>(), Val::Number(number) if number.is_whole())
         }
         Kind::Format(format) => text(&|text| O::has_format(format, text)),
-        Kind::Json => text(&|text| O::is_json(text.as_bytes())),
+        Kind::Json => text(&|text| O::is_json(text.as_bytes(), watch)),
         Kind::Empty => match value {
             Val::Json(ValueKind::Array | ValueKind::Object, json) => {
-                O::children(json).next().is_none()
+                O::children(json, watch).next().is_none()
             }
             _ => text(&str::is_empty),
         },
-        Kind::Unique => is_unique::<O>(value),
+        Kind::Unique => is_unique::<O>(value, watch),
     }
 }
 
@@ -438,12 +581,12 @@ fn change_text<O: Outside>(value: Val<'_>, change: fn(&str) -> String) -> Val<'_
     }
 }
 
-fn length<O: Outside>(value: Val<'_>) -> Val<'_> {
+fn length<'a, O: Outside>(value: Val<'a>, watch: &'a Watch<'a>) -> Val<'a> {
     let length = match value.read::<O>() {
         Val::Text(text) => text.chars().count(),
-        Val::Json(ValueKind::Array, json) => O::children(json).count(),
+        Val::Json(ValueKind::Array, json) => O::children(json, watch).count(),
         Val::Json(_, json) => {
-            let names = O::children(json).filter_map(|child| child.key);
+            let names = O::children(json, watch).filter_map(|child| child.key);
             // A name that occurs twice counts once.
             let names: HashSet<_> = names.map(|key| O::decode(&json[key.range()])).collect();
             names.len()
@@ -471,19 +614,28 @@ fn item_text<'t, O: Outside>(item: &'t Val<'_>) -> Option<Cow<'t, str>> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering as Memory};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
     use super::*;
+    use crate::cond::moment::DayExists;
     use crate::cond::outside::Core;
     use crate::cond::parse;
     use crate::cond::program::program;
     use crate::cond::stand_in::StandIn;
+    use crate::formats::Format;
+    use crate::scan::Child;
 
     /// The result with the real modules, which is that with the stand-in.
     fn test_subject(condition: &str, subject: &Subject<'_>) -> Truth {
         let tree = parse::<Core>(condition).unwrap_or_else(|error| panic!("{condition}: {error}"));
-        let found = test::<Core>(&program::<Core>(&tree), subject);
-        let expected = test::<StandIn>(&program::<StandIn>(&tree), subject);
+        let going = Cancel::new();
+        let found = test::<Core>(&program::<Core>(&tree), subject, &going).expect("it goes on");
+        let expected = test::<StandIn>(&program::<StandIn>(&tree), subject, &going);
+        let expected = expected.expect("it goes on");
         assert_eq!(found, expected, "{condition}: the stand-in differs");
-        found
+        found.truth
     }
 
     fn subject(text: &[u8]) -> Subject<'_> {
@@ -1001,6 +1153,108 @@ mod tests {
                 ),
                 None => assert!(parse::<StandIn>(condition).is_err(), "{condition}"),
             }
+        }
+    }
+
+    /// How long a test waits for a thread.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    static VALUES_READ: AtomicUsize = AtomicUsize::new(0);
+
+    /// The real modules, and a count of the texts and of the items that they
+    /// were asked for.
+    struct Counting;
+
+    impl Outside for Counting {
+        const DAY_EXISTS: DayExists = Core::DAY_EXISTS;
+
+        type Picker = <Core as Outside>::Picker;
+
+        fn picker(paths: &[Vec<PathStep>]) -> Self::Picker {
+            Core::picker(paths)
+        }
+
+        fn pick(
+            picker: &Self::Picker,
+            text: &[u8],
+            found: &mut [Option<Value>],
+            watch: &Watch<'_>,
+        ) -> bool {
+            Core::pick(picker, text, found, watch)
+        }
+
+        fn items<'a>(
+            picker: &'a Self::Picker,
+            array: &'a [u8],
+            watch: &'a Watch<'a>,
+        ) -> impl PickedItems + 'a {
+            Core::items(picker, array, watch)
+        }
+
+        fn is_json(text: &[u8], watch: &Watch<'_>) -> bool {
+            Core::is_json(text, watch)
+        }
+
+        fn children<'a>(text: &'a [u8], watch: &'a Watch<'a>) -> impl Iterator<Item = Child> + 'a {
+            Core::children(text, watch).inspect(|_| {
+                VALUES_READ.fetch_add(1, Memory::Relaxed);
+            })
+        }
+
+        fn decode(literal: &[u8]) -> Cow<'_, str> {
+            Core::decode(literal)
+        }
+
+        fn has_format(format: Format, text: &str) -> bool {
+            Core::has_format(format, text)
+        }
+    }
+
+    /// Each of these needs many minutes. The test sets the signal when more
+    /// values were read than one pass over the record gives, so the pairs are
+    /// being compared by then.
+    #[test]
+    fn a_test_can_be_stopped() {
+        const NUMBERS: usize = 200_000;
+        let list = |odd: usize| {
+            let numbers: Vec<_> = (0..NUMBERS).map(|at| (2 * at + odd).to_string()).collect();
+            format!("[{}]", numbers.join(","))
+        };
+        let record = format!(r#"{{"a":{},"b":{}}}"#, list(0), list(1));
+        for (condition, reads) in [
+            ("a[*] == b[*]", 3 * NUMBERS),
+            ("a[*] + b[*] == 0.5", 3 * NUMBERS),
+            ("any(a[*] + b[*], . == 0.5)", 3 * NUMBERS),
+            ("count(a[*] - b[*] - a[*], true) == 1", 3 * NUMBERS),
+            ("all(a[*] + b[*], . not in [0.5, \"x\"])", 3 * NUMBERS),
+        ] {
+            let tree = parse::<Core>(condition).expect("it compiles");
+            let (cancel, record) = (Cancel::new(), record.clone());
+            let (sender, receiver) = mpsc::channel();
+            VALUES_READ.store(0, Memory::Relaxed);
+            let signal = cancel.clone();
+            std::thread::spawn(move || {
+                let program = program::<Counting>(&tree);
+                let found = test::<Counting>(&program, &subject(record.as_bytes()), &cancel);
+                // Nobody listens any more when the test has failed.
+                let _ = sender.send(found);
+            });
+            let start = Instant::now();
+            while VALUES_READ.load(Memory::Relaxed) <= reads {
+                assert!(
+                    start.elapsed() < PATIENCE,
+                    "{condition}: no pairs are compared"
+                );
+                std::thread::yield_now();
+            }
+            assert!(receiver.try_recv().is_err(), "{condition}: it ended");
+            signal.cancel();
+            let found = receiver.recv_timeout(PATIENCE);
+            let found = found.unwrap_or_else(|_| panic!("{condition}: it does not stop"));
+            assert!(
+                matches!(found, Err(Error::Cancelled)),
+                "{condition}: {found:?}"
+            );
         }
     }
 }

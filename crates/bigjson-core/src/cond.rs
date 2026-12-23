@@ -24,8 +24,12 @@ mod property_tests;
 mod stand_in;
 mod tree;
 mod value;
+mod watch;
 
-use crate::error::ErrorCode;
+use std::sync::LazyLock;
+
+use crate::cancel::Cancel;
+use crate::error::{Error, ErrorCode};
 use crate::kind::ContainerKind;
 use crate::path::FieldPath;
 use crate::profile::Profile;
@@ -144,6 +148,16 @@ pub enum Highlight {
     },
 }
 
+/// The result of [`Condition::test_within`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tested {
+    /// The result of the condition.
+    pub truth: Truth,
+    /// Whether the text is one valid JSON value. `None` when the condition did
+    /// not need to know.
+    pub valid: Option<bool>,
+}
+
 /// A record to test.
 #[derive(Clone, Copy, Debug)]
 pub struct Subject<'a> {
@@ -201,6 +215,9 @@ fn parse<O: Outside>(text: &str) -> Result<tree::Tree, ConditionError> {
         .map_err(|mistake| mistake.into_error(text))
 }
 
+/// The signal of a test that nobody stops.
+static NEVER: LazyLock<Cancel> = LazyLock::new(Cancel::new);
+
 impl Condition {
     /// Tests one record. It never fails: a test that cannot be answered is
     /// [`Truth::Unknown`], by the rules of the Conditions reference, section 11.
@@ -211,7 +228,22 @@ impl Condition {
     /// condition reads neither a field nor `$valid`.
     #[must_use]
     pub fn test(&self, subject: &Subject<'_>) -> Truth {
-        eval::test::<Core>(&self.program, subject)
+        let tested = self.test_within(subject, &NEVER);
+        tested.expect("nothing sets the signal").truth
+    }
+
+    /// The same, and it can be stopped. It also tells whether the text is valid.
+    ///
+    /// The signal is asked at least once for every
+    /// [`CHUNK_BYTES`](crate::limits::CHUNK_BYTES) of the text that are read, and
+    /// for every 4,096 pairs of values that are compared.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`] when `cancel` is set, soon after that. It never fails
+    /// in another way.
+    pub fn test_within(&self, subject: &Subject<'_>, cancel: &Cancel) -> Result<Tested, Error> {
+        eval::test::<Core>(&self.program, subject, cancel)
     }
 
     /// What the condition looks at.

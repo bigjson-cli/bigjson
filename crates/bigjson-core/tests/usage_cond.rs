@@ -1,11 +1,12 @@
 //! How a caller uses `cond`: compile a condition, test records with it, and
 //! analyse a text while it is typed.
 
+use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{
-    Completion, CompletionKind, Condition, Content, Highlight, MetaField, Reads, Subject, TextSpan,
-    TokenKind, analyze, compile,
+    Completion, CompletionKind, Condition, Content, Highlight, MetaField, Reads, Subject, Tested,
+    TextSpan, TokenKind, analyze, compile,
 };
-use bigjson_core::error::ErrorCode;
+use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::kind::ContainerKind;
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, Scalar, SeenType, SeenValue};
@@ -53,6 +54,30 @@ fn test_records() {
         Truth::Unknown,
         "a broken record has no fields"
     );
+}
+
+#[test]
+fn a_test_says_whether_the_text_is_valid() {
+    let tested = |text: &str, record: &str| {
+        let tested = condition(text).test_within(&line(record), &Cancel::new());
+        tested.expect("nothing stops it")
+    };
+    let (whole, broken) = (r#"{"a":1}"#, r#"{"a":1"#);
+    let is = |truth, valid| Tested { truth, valid };
+    assert_eq!(tested("a = 1", whole), is(Truth::True, Some(true)));
+    assert_eq!(tested("a = 1", broken), is(Truth::Unknown, Some(false)));
+    assert_eq!(tested("$bytes > 1", whole), is(Truth::True, None));
+    assert_eq!(tested("$bytes > 1", broken), is(Truth::True, None));
+}
+
+#[test]
+fn stop_a_test() {
+    let cancel = Cancel::new();
+    let clone = cancel.clone();
+    assert!(condition("a").test_within(&line("{}"), &cancel).is_ok());
+    clone.cancel();
+    let stopped = condition("a").test_within(&line("{}"), &cancel);
+    assert!(matches!(stopped, Err(Error::Cancelled)), "{stopped:?}");
 }
 
 #[test]

@@ -13,6 +13,7 @@
 
 use std::borrow::Cow;
 
+use crate::cancel::Cancel;
 use crate::kind::ValueKind;
 use crate::path::PathStep;
 use crate::span::Span;
@@ -23,7 +24,7 @@ mod pick;
 pub(crate) mod text;
 
 use machine::{Machine, Step};
-use pick::Tree;
+use pick::{Reached, Tree, Walk, next_end};
 
 /// Why a text is not one valid JSON value. The text of each is the reason that
 /// the user sees beside a broken record.
@@ -95,20 +96,39 @@ pub struct Value {
 /// UTF-8 stands at the same place as another fault, it is
 /// [`JsonFault::NotUtf8`].
 pub fn validate(text: &[u8]) -> Result<Value, JsonError> {
+    validate_within(text, None).expect("nothing stops it")
+}
+
+/// The same, and it can be stopped: `None` when it was. The signal is asked once
+/// for every [`CHUNK_BYTES`](crate::limits::CHUNK_BYTES).
+pub(crate) fn validate_within(
+    text: &[u8],
+    cancel: Option<&Cancel>,
+) -> Option<Result<Value, JsonError>> {
+    let mut end = next_end(text, 0);
     let mut machine = Machine::strict(0);
     let mut value = Value {
         span: Span::default(),
         kind: ValueKind::Null,
     };
     loop {
-        match machine.next(text, 0, true) {
+        match machine.next(&text[..end], 0, end == text.len()) {
             Step::Start { at, kind, depth: 0 } => {
                 value.kind = kind;
                 value.span.start = at;
             }
             Step::End { at, depth: 0 } => value.span.end = at,
-            Step::Done => return Ok(value),
-            Step::Fault(error) => return Err(error),
+            Step::Key { .. } => {
+                machine.skip_plain_value(&text[..end], 0);
+            }
+            Step::More => {
+                if cancel.is_some_and(Cancel::is_cancelled) {
+                    return None;
+                }
+                end = next_end(text, end);
+            }
+            Step::Done => return Some(Ok(value)),
+            Step::Fault(error) => return Some(Err(error)),
             _ => {}
         }
     }
@@ -149,7 +169,82 @@ impl Picker {
     ///
     /// As [`validate`]. `found` is then empty.
     pub fn pick(&self, text: &[u8], found: &mut Vec<Option<Value>>) -> Result<(), JsonError> {
-        self.tree.pick(text, found)
+        found.clear();
+        found.resize(self.tree.paths(), None);
+        let result = self.read(text, found, None).expect("nothing stops it");
+        if result.is_err() {
+            found.clear();
+        }
+        result
+    }
+
+    /// The same, and it can be stopped: `None` when it was. The signal is asked
+    /// once for every [`CHUNK_BYTES`](crate::limits::CHUNK_BYTES). `found` has
+    /// one entry for each path, and nothing in it. After a fault or a stop it
+    /// may hold anything.
+    pub(crate) fn pick_within(
+        &self,
+        text: &[u8],
+        found: &mut [Option<Value>],
+        cancel: &Cancel,
+    ) -> Option<Result<(), JsonError>> {
+        self.read(text, found, Some(cancel))
+    }
+
+    fn read(
+        &self,
+        text: &[u8],
+        found: &mut [Option<Value>],
+        cancel: Option<&Cancel>,
+    ) -> Option<Result<(), JsonError>> {
+        let mut walk = Walk::value(text, cancel);
+        loop {
+            match walk.next(&self.tree, found) {
+                // What follows the value is read too.
+                Reached::Value(_) => {}
+                Reached::End => return Some(Ok(())),
+                Reached::Fault(error) => return Some(Err(error)),
+                Reached::Stopped => return None,
+            }
+        }
+    }
+
+    /// The items of the array in `text`, each with what the paths lead to in it.
+    /// The array is read once. It must be valid.
+    pub(crate) fn items<'a>(&'a self, text: &'a [u8], cancel: &'a Cancel) -> Items<'a> {
+        Items {
+            tree: &self.tree,
+            walk: Walk::items(text, Some(cancel)),
+            is_done: false,
+        }
+    }
+}
+
+/// The iterator of [`Picker::items`]. It keeps no list.
+pub(crate) struct Items<'a> {
+    tree: &'a Tree,
+    walk: Walk<'a>,
+    is_done: bool,
+}
+
+impl Items<'_> {
+    /// The next item. `found` gets one entry for each path. All spans count from
+    /// the start of the text. `None` after the last item, and when the signal is
+    /// set, which is asked as in [`Picker::pick_within`].
+    pub(crate) fn next(&mut self, found: &mut Vec<Option<Value>>) -> Option<Value> {
+        found.clear();
+        if self.is_done {
+            return None;
+        }
+        found.resize(self.tree.paths(), None);
+        match self.walk.next(self.tree, found) {
+            Reached::Value(item) => Some(item),
+            Reached::End | Reached::Fault(_) | Reached::Stopped => {
+                self.is_done = true;
+                found.clear();
+                None
+            }
+        }
     }
 }
 
@@ -172,10 +267,18 @@ pub struct Child {
 /// [`validate`] accepts there is never a fault.
 #[must_use]
 pub fn children(text: &[u8]) -> Children<'_> {
+    children_within(text, None)
+}
+
+/// The same, and it can be stopped: it then ends. The signal is asked once for
+/// every [`CHUNK_BYTES`](crate::limits::CHUNK_BYTES).
+pub(crate) fn children_within<'a>(text: &'a [u8], cancel: Option<&'a Cancel>) -> Children<'a> {
     Children {
         text,
         machine: Machine::strict(0),
         done: false,
+        end: next_end(text, 0),
+        cancel,
     }
 }
 
@@ -184,6 +287,9 @@ pub struct Children<'a> {
     text: &'a [u8],
     machine: Machine,
     done: bool,
+    /// The end of the piece that is being read.
+    end: usize,
+    cancel: Option<&'a Cancel>,
 }
 
 impl Iterator for Children<'_> {
@@ -196,8 +302,13 @@ impl Iterator for Children<'_> {
             kind: ValueKind::Null,
         };
         while !self.done {
-            match self.machine.next(self.text, 0, true) {
+            let is_last = self.end == self.text.len();
+            match self.machine.next(&self.text[..self.end], 0, is_last) {
                 Step::Key { span, depth: 1 } => key = Some(span),
+                Step::Key { .. } => {
+                    let piece = &self.text[..self.end];
+                    self.machine.skip_plain_value(piece, 0);
+                }
                 Step::Start { at, kind, depth: 1 } => {
                     value.kind = kind;
                     value.span.start = at;
@@ -205,6 +316,10 @@ impl Iterator for Children<'_> {
                 Step::End { at, depth: 1 } => {
                     value.span.end = at;
                     return Some(Ok(Child { key, value }));
+                }
+                Step::More => {
+                    self.done = self.cancel.is_some_and(Cancel::is_cancelled);
+                    self.end = next_end(self.text, self.end);
                 }
                 Step::Done => self.done = true,
                 Step::Fault(error) => {

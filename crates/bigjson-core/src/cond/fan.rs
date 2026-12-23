@@ -14,6 +14,7 @@ use super::lexer::Arithmetic;
 use super::number::Number;
 use super::outside::Outside;
 use super::value::Val;
+use super::watch::Watch;
 use crate::kind::ValueKind;
 use crate::path::FieldStep;
 
@@ -32,35 +33,48 @@ pub(super) enum Values<'a> {
         rest: &'a [FieldStep],
     },
     /// A fan, with a function applied to each value.
-    Changed(Box<Values<'a>>, fn(Val<'a>) -> Val<'a>),
+    Changed(Box<Values<'a>>, Change<'a>),
     Calculated(Calculation<'a>),
 }
+
+/// A function of one value. It gets the watch because it can scan a text.
+pub(super) type Change<'a> = fn(Val<'a>, &'a Watch<'a>) -> Val<'a>;
 
 type Iter<'v, T> = Box<dyn Iterator<Item = T> + 'v>;
 
 impl<'a> Values<'a> {
-    pub(super) fn map(self, change: fn(Val<'a>) -> Val<'a>) -> Self {
+    pub(super) fn map(self, watch: &'a Watch<'a>, change: Change<'a>) -> Self {
         match self {
-            Self::One(value) => Self::One(change(value)),
+            Self::One(value) => Self::One(change(value, watch)),
             fan => Self::Changed(Box::new(fan), change),
         }
     }
 
-    pub(super) fn iter<O: Outside>(&self) -> Iter<'_, Val<'a>> {
+    /// The values one after the other. They may end early when the signal is set.
+    pub(super) fn iter<O: Outside>(&self, watch: &'a Watch<'a>) -> Iter<'_, Val<'a>> {
         match self {
             Self::One(value) => Box::new(iter::once_with(|| value.clone())),
-            Self::Items { array, rest } => Box::new(Walk::<O>::new(array, rest)),
-            Self::Changed(fan, change) => Box::new(fan.iter::<O>().map(change)),
+            Self::Items { array, rest } => Box::new(Walk::<O>::new(array, rest, watch)),
+            Self::Changed(fan, change) => {
+                Box::new(fan.iter::<O>(watch).map(|value| change(value, watch)))
+            }
             Self::Calculated(calculation) => {
-                Box::new(Results::<O>::new(calculation, HELD).map(calculated))
+                Box::new(Results::<O>::new(calculation, HELD, watch).map(calculated))
             }
         }
     }
 
-    pub(super) fn some<O: Outside>(&self, test: impl Fn(&Val<'a>) -> bool) -> bool {
+    pub(super) fn some<O: Outside>(
+        &self,
+        watch: &'a Watch<'a>,
+        test: impl Fn(&Val<'a>) -> bool,
+    ) -> bool {
         match self {
             Self::One(value) => test(value),
-            fan => fan.iter::<O>().any(|value| test(&value)),
+            fan => {
+                let mut values = fan.iter::<O>(watch).take_while(|_| watch.go_on(1));
+                values.any(|value| test(&value))
+            }
         }
     }
 
@@ -68,26 +82,29 @@ impl<'a> Values<'a> {
     pub(super) fn some_pair<O: Outside>(
         &self,
         other: &Self,
+        watch: &'a Watch<'a>,
         test: impl Fn(&Val<'a>, &Val<'a>) -> bool,
     ) -> bool {
         match (self, other) {
-            (Self::One(left), right) => right.some::<O>(|right| test(left, right)),
-            (left, Self::One(right)) => left.some::<O>(|left| test(left, right)),
+            (Self::One(left), right) => right.some::<O>(watch, |right| test(left, right)),
+            (left, Self::One(right)) => left.some::<O>(watch, |left| test(left, right)),
             (left, right) => {
                 // The right side is only read again when it is longer than what
                 // is held of it.
-                let (short, mut first) = start_of(right.iter::<O>(), HELD);
-                let mut left = left.iter::<O>();
+                let (short, mut first) = start_of(right.iter::<O>(watch), HELD);
+                let mut left = left.iter::<O>(watch);
                 loop {
                     let held: Vec<_> = left.by_ref().take(HELD).collect();
-                    if held.is_empty() {
+                    if held.is_empty() || !watch.go_on(1) {
                         return false;
                     }
-                    let passes = |right: &Val<'a>| held.iter().any(|left| test(left, right));
+                    let passes = |right: &Val<'a>| {
+                        watch.go_on(held.len()) && held.iter().any(|left| test(left, right))
+                    };
                     let found = match (&short, first.take()) {
                         (Some(short), _) => short.iter().any(passes),
                         (None, Some(mut all)) => all.any(|right| passes(&right)),
-                        (None, None) => right.some::<O>(passes),
+                        (None, None) => right.some::<O>(watch, passes),
                     };
                     if found {
                         return true;
@@ -97,8 +114,8 @@ impl<'a> Values<'a> {
         }
     }
 
-    fn numbers<O: Outside>(&self) -> Iter<'_, Option<Number>> {
-        Box::new(self.iter::<O>().map(|value| as_number(&value)))
+    fn numbers<O: Outside>(&self, watch: &'a Watch<'a>) -> Iter<'_, Option<Number>> {
+        Box::new(self.iter::<O>(watch).map(|value| as_number(&value)))
     }
 }
 
@@ -132,8 +149,12 @@ pub(super) fn calculated<'a>(number: Option<Number>) -> Val<'a> {
 // ----------------------------------------------------------------------- paths
 
 /// Follows the steps that the picker does not know.
-pub(super) fn walk<'a, O: Outside>(start: Val<'a>, steps: &'a [FieldStep]) -> Values<'a> {
-    match follow::<O>(start, steps) {
+pub(super) fn walk<'a, O: Outside>(
+    start: Val<'a>,
+    steps: &'a [FieldStep],
+    watch: &'a Watch<'a>,
+) -> Values<'a> {
+    match follow::<O>(start, steps, watch) {
         (value, None) => Values::One(value),
         (array, Some(rest)) => Values::Items { array, rest },
     }
@@ -144,6 +165,7 @@ pub(super) fn walk<'a, O: Outside>(start: Val<'a>, steps: &'a [FieldStep]) -> Va
 fn follow<'a, 's, O: Outside>(
     mut value: Val<'a>,
     mut steps: &'s [FieldStep],
+    watch: &'a Watch<'a>,
 ) -> (Val<'a>, Option<&'s [FieldStep]>) {
     while let Some((step, rest)) = steps.split_first() {
         steps = rest;
@@ -152,7 +174,7 @@ fn follow<'a, 's, O: Outside>(
                 return (value, Some(rest));
             }
             FieldStep::Each => nothing(&value),
-            step => step_into::<O>(&value, step),
+            step => step_into::<O>(&value, step, watch),
         };
     }
     (value, None)
@@ -162,13 +184,15 @@ fn follow<'a, 's, O: Outside>(
 /// gone through.
 struct Walk<'a, O> {
     open: Vec<(Iter<'a, Val<'a>>, &'a [FieldStep])>,
+    watch: &'a Watch<'a>,
     outside: PhantomData<O>,
 }
 
 impl<'a, O: Outside> Walk<'a, O> {
-    fn new(array: &Val<'a>, rest: &'a [FieldStep]) -> Self {
+    fn new(array: &Val<'a>, rest: &'a [FieldStep], watch: &'a Watch<'a>) -> Self {
         let mut walk = Self {
             open: Vec::new(),
+            watch,
             outside: PhantomData,
         };
         walk.enter(array, rest);
@@ -176,7 +200,7 @@ impl<'a, O: Outside> Walk<'a, O> {
     }
 
     fn enter(&mut self, array: &Val<'a>, rest: &'a [FieldStep]) {
-        if let Some(items) = array.items::<O>() {
+        if let Some(items) = array.items::<O>(self.watch) {
             self.open.push((Box::new(items), rest));
         }
     }
@@ -192,7 +216,7 @@ impl<'a, O: Outside> Iterator for Walk<'a, O> {
                 self.open.pop();
                 continue;
             };
-            match follow::<O>(item, steps) {
+            match follow::<O>(item, steps, self.watch) {
                 (value, None) => return Some(value),
                 (array, Some(rest)) => self.enter(&array, rest),
             }
@@ -208,7 +232,7 @@ fn nothing<'a>(value: &Val<'a>) -> Val<'a> {
     }
 }
 
-fn step_into<'a, O: Outside>(value: &Val<'a>, step: &FieldStep) -> Val<'a> {
+fn step_into<'a, O: Outside>(value: &Val<'a>, step: &FieldStep, watch: &'a Watch<'a>) -> Val<'a> {
     let found = match (step, value) {
         (FieldStep::Key(name), Val::Json(ValueKind::Object, json)) => {
             let is_named = |key: &[u8]| {
@@ -217,7 +241,7 @@ fn step_into<'a, O: Outside>(value: &Val<'a>, step: &FieldStep) -> Val<'a> {
                 inner == name.as_bytes() && !inner.contains(&b'\\')
                     || inner.contains(&b'\\') && O::decode(key) == *name
             };
-            O::children(json)
+            O::children(json, watch)
                 .filter(|child| child.key.is_some_and(|key| is_named(&json[key.range()])))
                 .last()
                 .map(|child| Val::Json(child.value.kind, &json[child.value.span.range()]))
@@ -226,12 +250,12 @@ fn step_into<'a, O: Outside>(value: &Val<'a>, step: &FieldStep) -> Val<'a> {
             let from_start = match usize::try_from(*at) {
                 Ok(at) => Some(at),
                 // From the end. The items are counted, not kept.
-                Err(_) => array.items::<O>().and_then(|items| {
+                Err(_) => array.items::<O>(watch).and_then(|items| {
                     let from_end = usize::try_from(at.unsigned_abs()).ok()?;
                     items.count().checked_sub(from_end)
                 }),
             };
-            from_start.and_then(|at| array.items::<O>()?.nth(at))
+            from_start.and_then(|at| array.items::<O>(watch)?.nth(at))
         }
         _ => None,
     };
@@ -323,6 +347,7 @@ struct Results<'v, 'a, O> {
     known: Vec<Known>,
     /// The most results that one fan holds.
     held_each: usize,
+    watch: &'a Watch<'a>,
     outside: PhantomData<O>,
 }
 
@@ -357,13 +382,14 @@ impl Open<'_> {
 
 impl<'v, 'a, O: Outside> Results<'v, 'a, O> {
     /// `held` is [`HELD`], but for tests.
-    fn new(calculation: &'v Calculation<'a>, held: usize) -> Self {
+    fn new(calculation: &'v Calculation<'a>, held: usize, watch: &'a Watch<'a>) -> Self {
         let steps = &calculation.fans[..];
         let mut results = Self {
             steps,
             open: Vec::new(),
             known: vec![Known::Nothing; steps.len()],
             held_each: (held / steps.len().max(1)).max(1),
+            watch,
             outside: PhantomData,
         };
         results.enter(vec![calculation.start]);
@@ -376,8 +402,8 @@ impl<'v, 'a, O: Outside> Results<'v, 'a, O> {
         let fan = &self.steps[level].fan;
         let values = match &self.known[level] {
             Known::Short(values) => all_of(values.clone()),
-            Known::Long => fan.numbers::<O>(),
-            Known::Nothing => match start_of(fan.numbers::<O>(), self.held_each) {
+            Known::Long => fan.numbers::<O>(self.watch),
+            Known::Nothing => match start_of(fan.numbers::<O>(self.watch), self.held_each) {
                 (Some(short), _) if short.is_empty() => {
                     // Without a value here there is no result at all.
                     self.open.clear();
@@ -390,7 +416,7 @@ impl<'v, 'a, O: Outside> Results<'v, 'a, O> {
                 }
                 (None, all) => {
                     self.known[level] = Known::Long;
-                    all.unwrap_or_else(|| fan.numbers::<O>())
+                    all.unwrap_or_else(|| fan.numbers::<O>(self.watch))
                 }
             },
         };
@@ -412,6 +438,9 @@ impl<O: Outside> Iterator for Results<'_, '_, O> {
 
     fn next(&mut self) -> Option<Option<Number>> {
         loop {
+            if !self.watch.go_on(1) {
+                return None;
+            }
             let level = self.open.len().checked_sub(1)?;
             let (step, open) = (&self.steps[level], &mut self.open[level]);
             if level + 1 == self.steps.len() {
@@ -421,7 +450,7 @@ impl<O: Outside> Iterator for Results<'_, '_, O> {
                 self.open.pop();
                 continue;
             }
-            let results = iter::from_fn(|| open.next(step));
+            let results = iter::from_fn(|| open.next(step).filter(|_| self.watch.go_on(1)));
             let before: Vec<_> = results.take(self.held_each).collect();
             if before.is_empty() {
                 self.open.pop();
@@ -441,20 +470,29 @@ mod tests {
 
     const EACH: [FieldStep; 1] = [FieldStep::Each];
 
+    /// One that never stops, for as long as a test may need it.
+    fn watch() -> &'static Watch<'static> {
+        Box::leak(Box::new(Watch::new(Box::leak(Box::default()))))
+    }
+
+    fn read<'a>(value: Val<'a>, _: &'a Watch<'a>) -> Val<'a> {
+        value.read::<StandIn>()
+    }
+
     /// As in the product.
     const HELD_HERE: usize = 1024;
 
     #[test]
     fn what_a_calculation_holds_does_not_grow_with_its_pairs() {
         let list = format!("[{}2]", "1,".repeat(4_999));
-        let fan = || walk::<StandIn>(Val::Json(ValueKind::Array, list.as_bytes()), &EACH);
+        let fan = || walk::<StandIn>(Val::Json(ValueKind::Array, list.as_bytes()), &EACH, watch());
         for fans in [2, 3, 50] {
-            let others = (1..fans).map(|_| (Arithmetic::Add, fan().map(Val::read::<StandIn>)));
-            let sum = calculation(fan().map(Val::read::<StandIn>), others);
+            let others = (1..fans).map(|_| (Arithmetic::Add, fan().map(watch(), read)));
+            let sum = calculation(fan().map(watch(), read), others);
             let Values::Calculated(sum) = sum else {
                 panic!("a fan");
             };
-            let mut results = Results::<StandIn>::new(&sum, HELD_HERE);
+            let mut results = Results::<StandIn>::new(&sum, HELD_HERE, watch());
             for _ in 0..100_000 {
                 assert!(results.next().is_some());
                 let before = results.open.iter().map(|open| open.before.capacity());
@@ -478,7 +516,7 @@ mod tests {
         let (long, short, longer) = (list(20 * HELD), list(HELD), list(HELD + 1));
         let fan = |list: &'static str| {
             let array = Val::Json(ValueKind::Array, list.as_bytes());
-            walk::<StandIn>(array, &EACH).map(|value| {
+            walk::<StandIn>(array, &EACH, watch()).map(watch(), |value, _| {
                 READ.set(READ.get() + 1);
                 value.read::<StandIn>()
             })
@@ -492,7 +530,7 @@ mod tests {
         };
 
         let pairs = |left, right| {
-            assert!(!fan(left).some_pair::<StandIn>(&fan(right), |_, _| false));
+            assert!(!fan(left).some_pair::<StandIn>(&fan(right), watch(), |_, _| false));
         };
         assert_eq!(reads(&|| pairs(long, short)), 21 * HELD);
         assert_eq!(reads(&|| pairs(short, long)), 21 * HELD);
@@ -502,7 +540,7 @@ mod tests {
 
         let sum = |left, right| {
             let sum = calculation(fan(left), [(Arithmetic::Add, fan(right))].into_iter());
-            assert!(!sum.some::<StandIn>(|_| false));
+            assert!(!sum.some::<StandIn>(watch(), |_| false));
         };
         assert_eq!(reads(&|| sum(long, "[1]")), 20 * HELD + 1);
         assert!(reads(&|| sum(long, "[]")) <= HELD);
@@ -519,11 +557,11 @@ mod tests {
         let lists = [numbers(1), numbers(100), numbers(10_000)];
         let fan = |at: usize| {
             let array = Val::Json(ValueKind::Array, lists[at].as_bytes());
-            walk::<StandIn>(array, &EACH).map(Val::read::<StandIn>)
+            walk::<StandIn>(array, &EACH, watch()).map(watch(), read)
         };
         let others = [(Arithmetic::Add, fan(1)), (Arithmetic::Add, fan(2))];
         let sum = calculation(fan(0), others.into_iter());
-        let results = sum.numbers::<StandIn>();
+        let results = sum.numbers::<StandIn>(watch());
         let mut sums: Vec<_> = results.map(|sum| sum.map(Number::to_json)).collect();
         assert_eq!(sums.len(), 70 * 70 * 70);
         sums.sort();

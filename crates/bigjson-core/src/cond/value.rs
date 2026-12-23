@@ -9,6 +9,7 @@ use super::moment::moment;
 use super::number::Number;
 use super::outside::Outside;
 use super::tree::Literal;
+use super::watch::Watch;
 use crate::kind::ValueKind;
 
 /// One value. Values of the record are only read when a test needs them.
@@ -76,11 +77,14 @@ impl<'a> Val<'a> {
     }
 
     /// The items of an array, or nothing for any other value.
-    pub(super) fn items<O: Outside>(&self) -> Option<impl Iterator<Item = Val<'a>> + use<'a, O>> {
+    pub(super) fn items<O: Outside>(
+        &self,
+        watch: &'a Watch<'a>,
+    ) -> Option<impl Iterator<Item = Val<'a>> + use<'a, O>> {
         match self {
             Self::Json(ValueKind::Array, json) => {
                 let json = *json;
-                let items = O::children(json);
+                let items = O::children(json, watch);
                 Some(items.map(|item| Self::Json(item.value.kind, &json[item.value.span.range()])))
             }
             _ => None,
@@ -97,7 +101,7 @@ impl<'a> Val<'a> {
 }
 
 /// Whether two values are equal by `==`. Both have been [read](Val::read).
-pub(super) fn equal<O: Outside>(a: &Val<'_>, b: &Val<'_>) -> bool {
+pub(super) fn equal<O: Outside>(a: &Val<'_>, b: &Val<'_>, watch: &Watch<'_>) -> bool {
     match (a, b) {
         (Val::Moment(_), _) | (_, Val::Moment(_)) => {
             a.moment::<O>().is_some_and(|a| b.moment::<O>() == Some(a))
@@ -106,7 +110,7 @@ pub(super) fn equal<O: Outside>(a: &Val<'_>, b: &Val<'_>) -> bool {
         (Val::Number(a), Val::Number(b)) => a.equals(*b),
         (Val::Boolean(a), Val::Boolean(b)) => a == b,
         (Val::Null, Val::Null) => true,
-        (Val::Json(_, a), Val::Json(_, b)) => equal_json::<O>(a, b),
+        (Val::Json(_, a), Val::Json(_, b)) => equal_json::<O>(a, b, watch),
         _ => false,
     }
 }
@@ -144,15 +148,17 @@ enum Piece<'a> {
     Scalar(&'a [u8]),
 }
 
-/// The pieces of a valid JSON value, in the order of the text.
+/// The pieces of a valid JSON value, in the order of the text. They end early
+/// when the signal is set.
 struct Pieces<'a> {
     text: &'a [u8],
     at: usize,
+    watch: &'a Watch<'a>,
 }
 
 impl<'a> Pieces<'a> {
-    fn new(text: &'a [u8]) -> Self {
-        Self { text, at: 0 }
+    fn new(text: &'a [u8], watch: &'a Watch<'a>) -> Self {
+        Self { text, at: 0, watch }
     }
 
     /// Goes over white space, `,` and `:`, and says whether there was a `:`.
@@ -170,6 +176,9 @@ impl<'a> Iterator for Pieces<'a> {
     type Item = Piece<'a>;
 
     fn next(&mut self) -> Option<Piece<'a>> {
+        if !self.watch.go_on(1) {
+            return None;
+        }
         self.skip();
         let rest = &self.text[self.at..];
         let sign = match rest.first()? {
@@ -240,11 +249,11 @@ fn equal_scalars<O: Outside>(a: &[u8], b: &[u8]) -> bool {
 
 /// Whether two JSON texts say the same. Arrays are compared while they are read.
 /// Only objects are kept in memory, because their members have no order.
-fn equal_json<O: Outside>(a: &[u8], b: &[u8]) -> bool {
+fn equal_json<O: Outside>(a: &[u8], b: &[u8], watch: &Watch<'_>) -> bool {
     if a == b {
         return true;
     }
-    let (mut a, mut b) = (Pieces::new(a), Pieces::new(b));
+    let (mut a, mut b) = (Pieces::new(a, watch), Pieces::new(b, watch));
     loop {
         let equal = match (a.next(), b.next()) {
             (None, None) => return true,
@@ -381,8 +390,8 @@ fn equal_objects<O: Outside>(a: &Object<'_>, b: &Object<'_>) -> bool {
 }
 
 /// Whether no two items of an array are equal.
-pub(super) fn is_unique<O: Outside>(array: &Val<'_>) -> bool {
-    let Some(items) = array.items::<O>() else {
+pub(super) fn is_unique<O: Outside>(array: &Val<'_>, watch: &Watch<'_>) -> bool {
+    let Some(items) = array.items::<O>(watch) else {
         return false;
     };
     // Equal values have the same hash, so only items with the same hash are
@@ -395,14 +404,15 @@ pub(super) fn is_unique<O: Outside>(array: &Val<'_>) -> bool {
             continue;
         };
         let mut is_exact = true;
-        let hash = hash::<O>(json, &mut |number| {
+        let hash = hash::<O>(json, watch, &mut |number| {
             number.exact_key().unwrap_or_else(|| {
                 is_exact = false;
                 number.rounded_key()
             })
         });
         let alike = seen.entry(hash).or_default();
-        if alike.iter().any(|other| equal_json::<O>(json, other)) {
+        let mut others = alike.iter().take_while(|_| watch.go_on(1));
+        if others.any(|other| equal_json::<O>(json, other, watch)) {
             return false;
         }
         alike.push(json);
@@ -413,7 +423,7 @@ pub(super) fn is_unique<O: Outside>(array: &Val<'_>) -> bool {
     }
     // An item with a double that can equal several large integers can be equal to
     // an item with another hash. Such items are compared by the rounded values.
-    let hash = |at: usize| hash::<O>(all[at], &mut Number::rounded_key);
+    let hash = |at: usize| hash::<O>(all[at], watch, &mut Number::rounded_key);
     let mut doubles: HashMap<u64, Vec<usize>> = HashMap::new();
     for &at in &rounded {
         doubles.entry(hash(at)).or_default().push(at);
@@ -421,14 +431,15 @@ pub(super) fn is_unique<O: Outside>(array: &Val<'_>) -> bool {
     doubles.is_empty()
         || (0..all.len()).all(|at| {
             let alike = doubles.get(&hash(at)).map_or(&[][..], Vec::as_slice);
-            let mut others = alike.iter().filter(|&&other| other != at);
-            !others.any(|&other| equal_json::<O>(all[at], all[other]))
+            let others = alike.iter().take_while(|_| watch.go_on(1));
+            let mut others = others.filter(|&&other| other != at);
+            !others.any(|&other| equal_json::<O>(all[at], all[other], watch))
         })
 }
 
 /// A number that is the same for equal values, when `key` is the same for equal
 /// numbers.
-fn hash<O: Outside>(json: &[u8], key: &mut impl FnMut(Number) -> i128) -> u64 {
+fn hash<O: Outside>(json: &[u8], watch: &Watch<'_>, key: &mut impl FnMut(Number) -> i128) -> u64 {
     /// An array or object that is not closed yet.
     enum Open<'a> {
         Array(DefaultHasher),
@@ -436,7 +447,7 @@ fn hash<O: Outside>(json: &[u8], key: &mut impl FnMut(Number) -> i128) -> u64 {
     }
     let mut open = Vec::new();
     let mut keys = Vec::new();
-    for piece in Pieces::new(json) {
+    for piece in Pieces::new(json, watch) {
         let hash = match piece {
             Piece::Key(name) => {
                 keys.push(O::decode(name));

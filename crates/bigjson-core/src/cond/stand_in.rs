@@ -6,7 +6,8 @@ use std::borrow::Cow;
 use serde_json::value::RawValue;
 
 use super::moment::DayExists;
-use super::outside::Outside;
+use super::outside::{Outside, PickedItems};
+use super::watch::Watch;
 use crate::formats::Format;
 use crate::kind::ValueKind;
 use crate::path::PathStep;
@@ -24,23 +25,40 @@ impl Outside for StandIn {
         paths.to_vec()
     }
 
-    fn pick(picker: &Self::Picker, text: &[u8], found: &mut Vec<Option<Value>>) -> bool {
-        found.clear();
+    fn pick(
+        picker: &Self::Picker,
+        text: &[u8],
+        found: &mut [Option<Value>],
+        _: &Watch<'_>,
+    ) -> bool {
         let Some(whole) = whole(text) else {
             return false;
         };
-        found.extend(picker.iter().map(|path| {
-            path.iter()
-                .try_fold(whole, |value, step| step_into(text, value, step))
-        }));
+        for (path, found) in picker.iter().zip(found) {
+            *found = path
+                .iter()
+                .try_fold(whole, |value, step| step_into(text, value, step));
+        }
         true
     }
 
-    fn is_json(text: &[u8]) -> bool {
+    fn items<'a>(
+        picker: &'a Self::Picker,
+        array: &'a [u8],
+        _: &'a Watch<'a>,
+    ) -> impl PickedItems + 'a {
+        Items {
+            picker,
+            array,
+            children: children(array).into_iter(),
+        }
+    }
+
+    fn is_json(text: &[u8], _: &Watch<'_>) -> bool {
         whole(text).is_some()
     }
 
-    fn children(text: &[u8]) -> impl Iterator<Item = Child> {
+    fn children<'a>(text: &'a [u8], _: &'a Watch<'a>) -> impl Iterator<Item = Child> + 'a {
         children(text).into_iter()
     }
 
@@ -72,6 +90,24 @@ impl Outside for StandIn {
             (Format::Numeric, "1"),
         ];
         TABLE.contains(&(format, text))
+    }
+}
+
+struct Items<'a> {
+    picker: &'a [Vec<PathStep>],
+    array: &'a [u8],
+    children: std::vec::IntoIter<Child>,
+}
+
+impl PickedItems for Items<'_> {
+    fn next(&mut self, found: &mut Vec<Option<Value>>) -> Option<Value> {
+        found.clear();
+        let item = self.children.next()?.value;
+        found.extend(self.picker.iter().map(|path| {
+            path.iter()
+                .try_fold(item, |value, step| step_into(self.array, value, step))
+        }));
+        Some(item)
     }
 }
 
