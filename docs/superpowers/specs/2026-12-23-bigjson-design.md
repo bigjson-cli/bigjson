@@ -1,0 +1,1259 @@
+# bigjson: design
+
+Date: 2026-12-23. Status: Approved by the owner on 2026-12-23. Corrected the same day while phase 0 was planned; section 23 lists every correction.
+
+Companion documents:
+
+- [Conditions reference](2026-12-23-bigjson-conditions-reference.md): the filter language in full.
+- [UI reference](2026-12-23-bigjson-ui-reference.md): every screen, control, shortcut, colour and wording of the approved preview.
+
+## For the owner
+
+**What bigjson is**
+
+1. A tool that opens JSON and JSONL files of any size in your browser, on your own computer.
+2. You start it with `npx bigjson big.jsonl`, choose files in a dialog, or drop them on the page.
+3. Scrolling stays smooth anywhere in a file. You can filter records, check them against a JSON Schema, and edit them one at a time or in bulk.
+4. Nothing in a file changes until you press Save.
+5. Nothing leaves your computer: no accounts, no telemetry, no update check.
+
+**Decisions waiting for you.** Each default applies unless you say otherwise.
+
+| | Question | Default |
+|---|---|---|
+| a | npm names | `bigjson`, platform packages under `@bigjson`. Nobody has checked that they are free, and npm may refuse the plain name (from memory: `big-json` exists, and names that differ only by punctuation are refused). Fallback: a name under your npm scope, which still installs the command `bigjson`. |
+| b | Licence | MIT |
+| c | Platforms | macOS (Apple and Intel chips), Linux (x64 and arm64), Windows (x64) |
+| d | Will the GitHub repository be public by the first release? | No default; needed before the first release is published. If it stays private: each build minute costs 0.006 US dollars on Linux, 0.010 on Windows and 0.062 on macOS (checked on 2026-12-23), so pull requests are tested on Linux only ([section 18](#18-testing)); and npm does not support its "provenance" proof of where a package was built. A public repository pays nothing for builds. |
+
+**Limits of version 1** (approved)
+
+1. Save writes a new copy beside the file, then swaps it in. It needs free disk space equal to the size of the new file.
+2. Pending changes live in memory. They are lost if bigjson is killed or crashes. It warns before quitting, in the terminal and in the browser.
+3. No compressed files (`.gz`, `.zst`).
+4. Text must be UTF-8. UTF-16 and UTF-32 files are refused with a clear message.
+5. A single JSON document is read from its start on one processor core, and you cannot scroll past the part read so far. JSONL files have neither limit.
+
+Smaller limits are in [section 20](#20-limits).
+
+**What differs from the preview you approved** (full table in [section 15](#where-the-product-differs-from-the-preview))
+
+- Record numbers are estimates marked `≈` until a file is indexed.
+- The filter also works on the members of an object.
+- A bulk change waits for the complete count.
+- Bulk edit is also offered in Schema check.
+- Patterns follow Rust's rules (no look-around, no back-references), and filters can calculate.
+- Very large records open in parts.
+- Settings and filter history are kept between runs.
+- Percentages count bytes, not records.
+- A single JSON document cannot be scrolled past the part read so far.
+
+**Phases** (approved)
+
+| Release | You can |
+|---|---|
+| 0.1 Viewer | open, scroll, fold and zoom into files |
+| 0.2 Filter | filter, count, see suggestions, export matches |
+| 0.3 Editing | edit records singly and in bulk, undo, save |
+| 0.4 Schema check | find records that break or fit a schema |
+| 1.0 | rely on it: speed work, very large files, accessibility, documentation |
+
+**Changed since the first design talk**
+
+- Files are read piece by piece, not "memory-mapped". A memory map crashes the program when another program shortens the file, and on Windows it would block Save.
+- No SolidJS and no CodeMirror. The approved preview works without them, so it is carried over as it is, with fewer parts from outside.
+- The server analyses the filter text (colours, errors, completions), so the language is written once.
+
+**Changed after your approval:** corrections found while phase 0 was planned in detail. [Section 23](#23-changed-after-approval) lists each one.
+
+---
+
+The rest of this document is for implementers.
+
+## Words used here
+
+| Word | Meaning |
+|---|---|
+| record | One item of the list on screen: a line of a JSONL file, an item of an array, or a member of an object |
+| container | A list of records: a file, or any array or object inside it |
+| zoom | To make a container inside a record the one on screen |
+| fold | To close a record or a value to one line; unfold opens it |
+| anchor | The place on screen: a record, a line in it, and the pixels of that line already scrolled past |
+| window | A run of neighbouring visible records that the server sends to the UI |
+| spec | What a view shows: everything, a filter, or a schema check |
+| view | One container shown with one spec, for one browser tab |
+| chunk | A piece of a container that is indexed or tested as one job |
+| pass | Testing every record of a container against a spec |
+| overlay | The ordered list of pending changes, laid over the file when records are read |
+| frozen set | The records a bulk change applies to, fixed when the change is added |
+| identity | Size, modification time, and hashes of the start and end of a file |
+| stub | A closed stand-in for a large value: it shows size and number of children |
+
+KiB, MiB and GiB are powers of 1,024. "Broken" means: not one valid JSON value, or not valid UTF-8.
+
+"The preview" is always the approved UI preview in `design/mockup/`.
+
+**Decision** marks a detail that the design talk left open and this document settles.
+
+## 1. Purpose
+
+bigjson opens JSON and JSONL files of any size in a web UI on the user's own computer. Several files can be open at once. They are given on the command line, chosen in a file dialog, or dropped on the page. Records can be filtered by conditions, checked against a JSON Schema, and edited one at a time or in bulk. It is one Rust program, started with `npx bigjson` or installed with `npm install -g bigjson`.
+
+Not in version 1: use by several people or over the internet; compressed files; encodings other than UTF-8; a jq-compatible query language; a table view; plugins; languages other than English.
+
+## 2. Settled by the owner
+
+1. **Editing.** Single records: a value, a key, the whole record as JSON, insert, duplicate, delete, undo and redo. Bulk, on all records that match the current filter: set, remove or rename a field, delete the records. Export of the matching records. Changes are pending until Save.
+2. **Architecture.** A local Rust server. `npx bigjson` starts it and opens the browser. Files are read in place.
+3. **Filter.** A short typed language called Conditions. A Schema check mode, delivered after the filter.
+4. **Languages.** The UI is TypeScript; everything else is Rust.
+5. **Preview.** The UI preview in `design/mockup/` is approved. It is the reference for look, layout and behaviour.
+6. **Name.** The tool and its command are called `bigjson`.
+7. **Limits.** The five limits of version 1 on the first page.
+8. **Phases.** Delivery in phases, each a usable release (section 19).
+9. **Repository.** `nullseal/bigjson` on GitHub. It is private today.
+
+## 3. Waiting for the owner
+
+The open questions, a to d, and their defaults are in the table on the first page. Implementers work with the defaults. Question d has no default. Only publishing waits for it, and for the check of the npm names in question a. Package 1h (npm packages and release workflow) can be built before the answers: it keeps the package name in one place, and packing the packages needs no account.
+
+## 4. Parts
+
+```text
+ browser tab                          bigjson (one process)
++----------------------+   HTTP      +-------------------------------+
+| web/ (TypeScript)    |<------------| crates/bigjson                |
+|  panels, scroller    |  static,    |  command line, HTTP, WebSocket|
+|  window cache        |  up/download|  file browsing, embedded UI   |
+|  protocol client     |<----------->|  async (tokio)                |
++----------------------+  WebSocket  +---------------+---------------+
+                          JSON       blocking threads| rayon pool
+                                     +---------------v---------------+
+                                     | crates/bigjson-core           |
+                                     |  source  jsonl  scan  doc     |
+                                     |  cond  formats  profile       |
+                                     |  schema  pass  overlay  save  |
+                                     +---------------+---------------+
+                                                     | positioned reads
+                                                files on disk
+```
+
+| Part | Does | Used through | Depends on |
+|---|---|---|---|
+| `crates/bigjson-core` | Everything about files and records. No network, no async. | Rust functions, from `crates/bigjson` | no other part |
+| `crates/bigjson` | Command line, HTTP and WebSocket server, file browsing, preferences, embedded UI | The `bigjson` program; a library entry point for tests | `bigjson-core`, the built files of `web/` |
+| `web/` | The UI | A browser; talks only the protocol of section 12 | the generated protocol types |
+| `npm/` | Launcher and platform packages | `npx bigjson`, `npm install -g bigjson` | the built binaries |
+| `xtask/` | Developer commands: `gen` writes test files, `npm` assembles the npm packages | `cargo xtask <command>` | `bigjson-core` for `gen` only |
+
+The core runs on blocking threads. Passes run on a rayon pool of (cores − 1) threads, at least 1, so one core stays free for answers to the UI.
+
+Modules of `bigjson-core`:
+
+| Module | Does | Used by calling it for | Depends on |
+|---|---|---|---|
+| `limits` | Holds every number of this document | constants | none |
+| `span`, `truth`, `kind`, `cancel`, `record`, `path`, `error` | The words that the other modules share: byte spans, three-valued logic, kinds of files and values, the cancel signal, record ids, paths, errors with their codes | types | none, except `path`: `record` |
+| `source` | Reads bytes at an offset; takes and compares identities; refuses a file that is not UTF-8 and finds where the first record starts (steps 1 and 2 of opening, section 6) | "read n bytes at offset", "identity now", "where does the first record start" | `error`, `kind`, `span` |
+| `scan` | JSON scanner over bytes in memory. Its validation is also the kind `json` of the filter language. | validate a value; pick named fields with their byte spans; list the children of a container | `kind`, `path`, `span` |
+| `container` | The trait for a list of records. `jsonl` and `doc` implement it. | "which records are near this place", "how far is the index" | `cancel`, `error`, `kind`, `record`, `scan`, `source`, `span` |
+| `jsonl` | Line index and its cache | record number ↔ byte offset; neighbours of a record | `cancel`, `container`, `error`, `kind`, `source` |
+| `doc` | Decides the kind of a file (steps 3 to 5 of opening; step 4 needs the scanner). Containers inside a JSON value, zoom. The text of records for both kinds of file, and the outline of a large record. | the same questions as `jsonl`, for a container path; "draw this record", "read this value" | `cancel`, `container`, `error`, `kind`, `path`, `scan`, `source` |
+| `formats` | Format tests such as email or uuid | "is this text an email" | none |
+| `cond` | Conditions: lexer, parser, editor analysis, planner, evaluator | "compile this text", "does this record match" | `error`, `kind`, `path`, `truth`; `profile`, as plain data for completions |
+| `profile` | Sampling, field list, suggestions, schema inference | "profile this container", "infer a schema" | `cancel`, `container`, `error`, `formats`, `path` |
+| `schema` | Schema check | "compile this schema", "violations of this record" | `formats`, `scan` |
+| `overlay` | Pending changes, undo and redo, frozen sets | "this record as it looks now" | `scan` |
+| `pass` | Chunk order, match bitmap, counts, density | "start this pass", "next match from here" | `jsonl`, `doc`, `overlay`; the test on a record is handed in, so it does not depend on `cond` or `schema` |
+| `save` | Writer, swap, conflict check, export | "save", "save as", "export" | `source`, `jsonl`, `doc`, `overlay` |
+
+For the modules whose interfaces phase 0 fixes (all but the last four), the column "Depends on" lists what those interfaces use. The code behind them adds to it: `cond` will use `scan` and `formats`, and `profile` will use `scan`. Any module may use `limits`.
+
+Modules of `crates/bigjson`: `cli`, `server` (HTTP routes and access checks), `protocol` (message types), `session` (one per WebSocket: requests, views), `files` (the open files, shared by all tabs), `browse` (`fs.*`, drop, upload), `prefs`, `assets` (the embedded UI), `failure` (one error type for everything that is reported to a page), `folders` (where the cache, the copies and the preferences lie).
+
+Intended crates: clap, axum (with its WebSocket support), tokio, serde, serde_json (with raw values), rayon, memchr, roaring, regex, jsonschema, notify, rust-embed, directories, open, ts-rs, sha2, mimalloc (the musl allocator is slow with many threads; a benchmark must confirm this), proptest, criterion. Names and versions were checked on 2026-12-23. See section 22.
+
+Added for phase 1: `if-addrs` 0.16.0, used by `crates/bigjson` to list the computer's network addresses for `--host 0.0.0.0` and `--host ::`. Checked on 2026-12-23: it is the newest version, its licence is MIT OR BSD-3-Clause, and it builds with Rust 1.96.0 on macOS arm64. Linux and Windows are not checked.
+
+## 5. Records, containers, ids
+
+- A JSONL file is a container whose records are its lines. In a single JSON document the root value is a container: the records of an array are its items, the records of an object are its members.
+- **Decision:** a document whose root is neither an array nor an object is a container with that value as its only record.
+- **Lines.** Every line of a JSONL file is a record, also a blank or broken one. The record number is the line number, starting at 1. A final newline does not make one more record. `\r\n` line ends are accepted and kept.
+- **Zoom.** Any array or object inside a record can become the container on screen. The breadcrumb shows every level.
+- **Container path.** A list that leads from the file down to the container. `[]` is the file itself. Otherwise the first entry is a record id and the others are keys (text) and array positions (numbers, from 0): `["8421376", "items", 3]`. Keys mean the names in the opened file, before pending changes.
+- **Containers inside a container. Decision:** a record of a container that is not the file itself is named by its position or key, not by its id. The path of a value inside the record `r`, reached by `steps`, is:
+
+  | Container on screen | Path |
+  |---|---|
+  | the file, `[]` | `[r.id, ...steps]` |
+  | a list at `path` | `[...path, r.number - 1, ...steps]`; its numbers are exact, because it is indexed from its start |
+  | an object at `path` | `[...path, r.key, ...steps]` |
+
+  A member whose name is very long or not valid UTF-8 cannot always be reached this way: see [section 20](#20-limits).
+
+- **Record id.** The byte offset of the record's first byte in the file as it was opened. For a line that is the first byte of the line; for an array item, the first byte of the value; for an object member, the opening quote of its key. It is known anywhere in the file without an index, and does not change until Save.
+- **Ids of inserted records.** `<id>+<n>`: the id of the record it follows, plus a sequence number `n` counted per file. **Decision:** `<id>` is always a record of the file. A record inserted after another inserted record uses the same `<id>`, and the overlay keeps the order. A record inserted at the start is `start+<n>`. Ids travel as text and the UI never computes with them. Between two answers of the server, the order in the answer is the only order.
+- **Record number.** Exact once the index has reached the record. Until then the UI shows an estimate marked `≈`: byte offset divided by the average record size so far. An inserted record has no number until Save; the UI shows `new`.
+- **Scrollbar.** The server sends with every record its byte offset in the file as it was opened (`at`). The thumb position is that offset within the container's byte span; until the container's end is known, the end of the file is used. An inserted record has the offset of the record it follows, and 0 at the start. So the scrollbar works before indexing or counting ends, and a filter never moves it.
+- **Duplicate keys.** Both members are shown. A path always names the last one, as in the filter. **Decision:** inside a record, a member that a path does not name can be changed only by editing the whole record, which works up to 1 MiB. In a larger record it cannot be changed. In an object that is itself the container on screen, each member is a record with its own id and can be edited directly. In the UI, line keys get an occurrence number, because two lines would otherwise have the same key.
+- **Duplicate keys in a very large object. Decision:** in an object whose text is larger than 64 MiB, a path names the first member with that name. The text of an object is everything from `{` to `}`, both included. Finding the last one would mean reading the whole object before a zoom opens. No filter reads such an object, because a record above 64 MiB is not tested, so a path and a filter never disagree about a record that both can read. The rule depends only on the bytes of the file, never on how far an index is.
+- **What a path cannot reach.** A path can name only one of the members with a duplicated name, so opening a stub or zooming into the other one leads to the member that the path names.
+
+## 6. Reading
+
+### Bytes and identity
+
+Files are read with positioned reads on a handle opened for shared access (on Windows: shared for reading, writing and deleting). Identity = size, modification time, SHA-256 of the first 64 KiB, SHA-256 of the last 64 KiB. For a file shorter than 64 KiB both hashes cover the whole file.
+
+### Encoding and kind
+
+Order of steps when a file is opened:
+
+1. Look at the first 4 bytes. A UTF-16 or UTF-32 byte-order mark, or a zero byte among them, means the file is refused.
+2. A UTF-8 byte-order mark is skipped and kept. The first record starts after it.
+3. `--as` or the UI's choice decides the kind, if given.
+4. Otherwise the content decides. If the first line is one complete JSON value and something other than white space follows after the newline, the file is JSONL.
+5. Otherwise the extension decides. `.jsonl` and `.ndjson` (in any case) mean JSONL, anything else means a single document.
+
+**Decisions:**
+
+- If there is no newline in the first 64 MiB, step 5 applies. White space after the first line is looked at only within the first 64 MiB.
+- An empty file is JSONL with no records, unless `--as` or the UI's choice says otherwise. A file that holds only a byte-order mark counts as empty.
+- A zero byte among the first 4 bytes gives the message for UTF-16 or UTF-32 when the pattern of zero bytes fits one of them, otherwise "This file is not text".
+
+So a one-line `.jsonl` file is JSONL with one record, and a `.jsonl` file with a broken first line stays JSONL. Without such an extension, both are taken for a document. The UI offers "Reopen as JSONL" and "Reopen as JSON" in the file's menu ([UI reference](2026-12-23-bigjson-ui-reference.md), sections 3 and 8), and "Reopen as JSONL" also in the error row of a document.
+
+### JSONL index
+
+- The file is cut into chunks of 4 MiB. A record belongs to the chunk it starts in.
+- Per chunk bigjson keeps the number of line starts and the offset of every 64th of them.
+- Chunks are indexed in parallel, the chunk under the view first.
+- To find line N: binary search in the running totals of the chunks, then at most 63 newline searches.
+- Memory: about 125 MB per billion records.
+- When a pass reads a chunk that is not indexed yet, it indexes it from the same bytes.
+
+### Single JSON document
+
+- One sequential pass finds where each record of the container starts and keeps every 64th offset. Records appear as they are found. The first screen shows at once.
+- A container inside the document is indexed when it is zoomed into. During any pass, a nested container larger than 64 MiB is indexed in the same pass, so zooming into it does not read the file again.
+- **Decision:** a chunk of such a container is a run of whole 64-record blocks that together hold at least 4 MiB. Passes use these chunks in parallel, as soon as they are indexed.
+
+### Index cache
+
+For files of 256 MiB or more the index is saved in the user's cache folder, keyed by path and identity. It is reused when the identity matches. The cache is capped at 1 GiB, oldest out first. A damaged or unreadable cache file is deleted and the index is built again. `--no-cache` turns the cache off.
+
+### How much of a record is sent
+
+| Case | What the server sends |
+|---|---|
+| Record on one line | Its "one-line text": at most 4 KiB, cut between characters, with a mark that it was cut |
+| Opened, 1 MiB or smaller | The whole text |
+| Opened, larger | An outline: each nested value above 256 KiB is a stub with its size and number of children |
+| A stub is opened | The whole value if it is 1 MiB or smaller; otherwise the UI zooms into it |
+
+**Decisions:**
+
+- In the one-line text, white space outside strings is removed, so that a pretty-printed record fits one line. A broken record keeps its white space, with each line break shown as one space: it is not JSON, so nothing tells its strings from the rest.
+- An outline is itself at most 1 MiB. This counts its texts, not the stubs. If the record has too many small members, the outline is cut after a whole item or member, and its last line offers "Zoom in to see all".
+- Opening a record above 1 MiB as an outline reads the whole record once, because a stub needs its size and its number of children. For a very large record that takes time; it can be cancelled.
+- A text value above 256 KiB is a stub too. If it is above 1 MiB it cannot be zoomed into, so opening it shows its first 4 KiB, its size and "Copy value".
+- A record above 1 MiB is not checked for validity just to draw it, whatever the container: a line of a JSONL file, an item of an array, a member of an object. Its `valid` is `null` until it is opened or a pass has tested it.
+- A broken record above 1 MiB opens like a large text value: its first 4 KiB and its size.
+- Zooming in does not depend on the record being valid. An array or object inside a broken record can still become the container on screen when the text before it can be read; if it cannot, the answer is `container_gone`. The container is then read like a document: a syntax error inside it ends it, with the error row, and bytes that are not UTF-8 count as in a document ("Broken records" below).
+- A member name above 4 KiB is cut in a row and ends with `…`.
+- The size of a record can be unknown for a while. In `{"orders":[ … ]}` the member `orders` is on screen, and can be zoomed into, before the index has found its end.
+
+Text is shown exactly as written: number digits, key order, duplicate keys, escapes. The UI colours and folds the text itself and never turns a record into JavaScript values for display. Folding is described in the UI reference.
+
+### Broken records
+
+- A line that is not one valid JSON value, or not valid UTF-8, is shown as text with a reason. `$valid` is false for it. Bytes that are not UTF-8 are shown as `�`. A blank line is broken with the reason "empty line".
+- **Decision:** the reason is one of seven fixed texts: "empty line", "not valid UTF-8", "the value is not complete", "unexpected character", "escape that JSON does not allow", "control character in a string", "text after the end of the value".
+- In a single document a syntax error ends the container. The records before it are shown. Then one error row gives the byte offset, the reason and the next 200 bytes.
+- **Decision:** a byte that is not UTF-8 in a single document counts by its place:
+  - Inside a string of a record's text, it breaks only that record. The record is shown as broken with the reason "not valid UTF-8", and the container goes on, because the structure around the string can still be read. This is the same as for a line of a JSONL file.
+  - Outside strings, it is a syntax error like any other unexpected character: it ends the container, with the error row.
+  - In the name of a member of the container on screen, such bytes are shown as `�` and break nothing. The name is not part of the record's text, which is the member's value. The member is a valid record when its value is valid.
+
+### Changes on disk
+
+The file is watched. Its identity is also checked when the page gets the focus and before Save.
+
+| What happened | How bigjson knows | What it does |
+|---|---|---|
+| Grown by appending (JSONL) | Larger; the first 64 KiB and the 64 KiB before the old end are the same | Indexes the new part. A notice says how many records were added. The view does not move. The identity is updated. A running or finished pass goes on over the new part, so counts stay complete. |
+| Gone | No file at the path | A banner; Save as is offered |
+| Changed in any other way | The identity differs | A banner offers Reload. With pending changes, the banner says that they cannot be applied to the changed file, and offers "Export pending changes" (a JSON list) before Reload. |
+
+**Decisions:**
+
+- A document that grew counts as changed: text after its end makes it a different document.
+- When the new part of a grown file is indexed, the server sends three events, in this order: `index.progress` with `done: true`; `files.updated`, because `size` and `records` of the file changed; `file.changed` with `what: "grown"`. Until then `records` of the file keeps its old number. `added` is left out when the index was not complete before the file grew.
+- If the old file had no final newline, appended text can extend its last record. That record is read again. If it has pending changes, the file counts as changed.
+- An empty file that gets content has grown. A file below 4 bytes whose new start is refused, or has a new byte-order mark, has changed.
+- A file whose modification time alone differs counts as changed, because its middle may differ.
+- After a change in place the open handle reads the new bytes, so records on screen can be wrong. The banner says so and passes stop.
+
+## 7. Scrolling
+
+- The UI keeps an anchor: record id, line within the record, pixels scrolled past. There is no tall scrolling element. The header of `design/mockup/js/scroller.js` explains why.
+- The UI asks for windows: "the next N visible records from this id, in this direction". N is at most 200. **Decision:** an answer also holds at most 4 MiB of text, so it can have fewer than N records (section 12, "Rules for windows").
+- An answer can be partial and marked pending. The rest follows as an event when it is found.
+- When a window ends at a syntax error of a document, its answer carries the error row: offset, reason and the next 200 bytes.
+- The UI caches windows around the anchor and fetches ahead in the direction of scrolling. **Decision:** it asks when less than two screens of records are left on that side, and keeps at most 3,000 records.
+- Dragging the thumb asks for the window at a byte fraction of the container. The server takes the first record that starts at or after that place; past the last record start it takes the last record. The UI sends one such request at a time and always the newest.
+- Per file and container the UI remembers anchor, folds, filter and mode.
+
+```text
+UI                                      server
+ | view.window id=7 from X, dir 1 ------> |
+ | <------ re=7, 40 records, "pending"    | (finished chunks answer at once)
+ |  draws 40 rows and "searching…"        | tests the next chunks first
+ | <------ view.records re=7, 160 records |
+ |  draws the rest                        |
+```
+
+## 8. Conditions and the filter pass
+
+### The language
+
+The [Conditions reference](2026-12-23-bigjson-conditions-reference.md) defines it. Its section 15 lists every difference from the preview's implementation. The main ones:
+
+- Arithmetic on numbers: `+ - * / %`.
+- `$key`, the member name, in an object container.
+- Integers are exact in 64 bits.
+- Regular expressions use the syntax of the Rust `regex` crate, not JavaScript's: linear time, no look-around, no back-references.
+- Dates must exist in the calendar.
+- A `-` that touches a name is an error, so `user-agent` is never silently a subtraction.
+
+There is one implementation, in Rust. The lexer, parser and evaluator serve the pass. The analysis for the editor gives tokens for colouring, the error with its span, and completions that use the field profile. **Decision:** positions in filter text are counted in UTF-16 units, as JavaScript does. The column shown to the user is the position plus 1.
+
+### Testing one record
+
+The record is checked to be one valid JSON value, and the fields the condition names are picked out in the same pass. The whole record is never built in memory. If a key occurs twice, the last one counts.
+
+A record with pending changes is tested as it looks now. `$raw` is its current text and `$bytes` the size of that text. `$line` stays its number in the file. An inserted record has no number, so `$line` is missing for it.
+
+Broken records use three-valued logic, as in the preview:
+
+- A test that reads a field is "unknown".
+- `not unknown` is unknown. `unknown and false` is false. `unknown or true` is true.
+- A record matches only on true.
+- Tests on `$valid`, `$line`, `$bytes`, `$raw`, `$key` and text search work on broken records.
+
+**Decision:** a record above 64 MiB is not read by a filter or a schema check. For a filter only `$line`, `$bytes` and `$key` are known; every other test on it is "unknown", with the logic above. A schema check lists it under neither Violations nor Matches. The status bar says how many records had an unknown result for this reason: "2 records too large to test". Records above 16 MiB are tested one at a time, to keep memory low.
+
+### Speed-ups
+
+All are exact: they never change a result.
+
+- **Skipping unparsed.** When a condition can only be true if a given text occurs in the record, a record without that text and without any backslash is skipped. This is not done for a record with pending changes.
+- Only the named fields are read.
+- All cores but one work.
+- A pass stops when its filter is replaced.
+
+### The pass
+
+1. It works through the chunks, nearest to the anchor first. It re-orders when the user jumps.
+2. Per chunk it yields which records match, how many, and their density. The matches are a compressed bitmap of record numbers. **Decision:** numbers are counted within the chunk, so a chunk can finish before the ones ahead of it are indexed. Only a condition with `$line` waits for them.
+3. Density is counted in 1,024 equal parts of the container's bytes. It draws the marks on the scrollbar.
+4. Windows are answered from finished chunks. A window request moves the chunks it needs to the front.
+5. The count is shown as "so far" until every chunk is done.
+
+```text
+UI                                      server                     rayon pool
+ | view.open {filter} ------------------> | compile, start pass -----> |
+ | <------------------- re: view          |                            | chunks near
+ | view.window from the anchor ---------> | moves chunks to the front  | the anchor
+ | <------------------- records           | <------ bitmap, count ---- | first, then
+ | <------------------- view.count        | <------ bitmap, count ---- | the others
+ | view.hint {anchor} ------------------> | re-orders ---------------> |
+ | <------------------- view.count, done  | <------ last chunk ------- |
+```
+
+Memory is at most 1 bit per record for each kept result. The current result and up to 2 earlier ones of the same container are kept, within 256 MB (256,000,000 bytes) for all files together. **Decisions:** earlier results are dropped first, oldest first; results in use are always kept, even if they alone pass that size. An earlier result is reused only if no change was made since. Passes of several tabs take turns, chunk by chunk.
+
+There are no search or count limits. A search for the next match runs until it finds one or reaches the end of the file. It shows how many records were checked and can be cancelled. Cancelling a count stops the pass; windows then test only the chunks they need.
+
+### Field profile and suggestions
+
+- The server starts the profile of a file's own container when the file is opened. It starts the profile of a container inside the file when the first view on it is opened, or when it is first asked for.
+- A profile samples 200 evenly spaced places, 100 records at each. In JSONL a place is a byte offset, and its first record is the next one that starts there, so sampling needs no index. A place ends where the next one begins, and (**decision**) after 1 MiB.
+- **Small files. Decision:** a container under 64 MiB is indexed first. It is then read whole if it has 20,000 records or fewer, and sampled otherwise. A larger JSONL file is sampled at once.
+- **Large documents. Decision:** a place in a document needs the index. While a container of 64 MiB or more is still being indexed, the first sample is its first 20,000 records. The even sample replaces it when indexing ends.
+- From the sample it derives the field list (path, types, share of records that have it), value statistics, and suggested conditions: rare values, missing fields, type outliers, format outliers, numbers above the 95th percentile, nulls and empties, broken records, very large records (above the 99th percentile of sizes).
+- Every share from the sample is marked `≈`, with one exception: when the sample holds every record of the container (a small container read whole), the shares are exact and are not marked.
+- The profile is taken again after a bulk change, an undo of one, and Save.
+
+### Object containers
+
+The filter works on each member's value, and `$key` is its name. **Decision:** an object with 1,000 members or fewer also reports its members. A reported member is its record id, its name, the type of its value, and the number of items or members of that value (unknown while the index is inside it). The sidebar then lists them, and the strip offers "Zoom in", as in the preview. A larger object is profiled like a list.
+
+## 9. Schema check
+
+- A second mode of the same view. It shows the records that break, or fit, a JSON Schema. The reason is beside each record. It counts the records per kind of violation, and can narrow to one kind.
+- **The schema** is pasted by the user or inferred. Draft 2020-12. References to other files or to URLs are not followed, and the error says so. `$defs` inside the schema work. `format` is checked: the standard leaves that optional, bigjson does it and says so in the UI.
+- **Engine:** the `jsonschema` crate on fully parsed records, so it is slower than a filter. It uses the same pass machinery: chunks, bitmap, counts, cancel. `pattern` uses the same regular expressions as the filter.
+- **Formats.** `email`, `uuid`, `date-time`, `date` and `ipv4` exist in Conditions and in schemas. Both use one implementation, the module `formats`, as the Conditions reference defines them, so the two modes never disagree. Other formats use the `jsonschema` crate's own tests.
+- **A violation kind** is the place in the schema plus the keyword that failed, worded as in the preview: `user.email · format`. A broken record has one violation, of the kind `not valid JSON`.
+- **Decision:** at most 1,000 kinds are counted separately. The others are counted together as "other kinds".
+
+Inference from the field profile:
+
+| Rule | When |
+|---|---|
+| `type` | **Decision, as in the preview:** one type if at least 99% of the sampled values have it, otherwise all types seen |
+| `required` | The field is present in every sampled record (inside an object: in every sampled object there) |
+| `enum` | Text fields with at most 12 distinct sampled values |
+| `format` | At least 99% of the sampled values fit; only `email`, `uuid` and `date-time`, and not together with `enum` |
+
+## 10. Editing
+
+### The overlay
+
+Pending changes are an ordered list per file. The file is not touched until Save. A record looks like its bytes in the file plus the changes that target it, in order.
+
+| Kind | Effect |
+|---|---|
+| set a value | Replaces exactly the bytes of that value. Every other byte of the record stays. |
+| rename a key | Replaces exactly the bytes of the key. Refused if the object already has that name. |
+| replace the record | Raw edit: new text for the whole record |
+| insert | A new record after a given record, or at the start |
+| duplicate | An insert with the current text of a record |
+| delete | Marks the record deleted |
+| bulk change | An action applied to a frozen set |
+
+Rules:
+
+- **Nested containers.** A change belongs to the bytes it touches, not to the container it was made in. So an item edited in a zoomed list also looks edited from the record around it, and the other way round.
+- **Decision:** when a pending change replaces or deletes a value, a container inside that value closes. The UI goes to the nearest container that is still there. A value that exists only in memory (inserted, duplicated or replaced) cannot be zoomed into until Save.
+- **Object containers. Decision:** insert and duplicate are not offered, because a new member needs a name. Set, rename, raw edit, delete and bulk changes are.
+- **Sizes. Decision:** a raw edit is offered for records up to 1 MiB, a duplicate up to 16 MiB. Larger records can still be edited value by value.
+
+### Spacing of a raw edit
+
+A raw edit must be valid JSON to be accepted. Number digits and escapes stay as typed; only the spacing is rewritten:
+
+- In JSONL, one line. A space follows `:` and `,` if the first one outside a string in the old record had it. Otherwise compact.
+- In a pretty-printed document, indented like its neighbours.
+- An inserted record takes the spacing of the record before it, or after it at the start. In an empty container it is compact.
+
+The same applies to a new value that contains line breaks. If only the spacing of the text was changed, no change is recorded.
+
+### Bulk changes
+
+A bulk change is an action plus its frozen set: the records that matched the applied filter or schema check when the change was added, without the records marked deleted. It can be added only when the count is complete, because the frozen set is the finished result of the pass. Until then the button in the dialog is disabled and says "Still counting". The dialog shows the number of records and the first three before and after.
+
+| Action | On each record |
+|---|---|
+| set | Replaces the value. If the field is absent but the object around it exists, the member is added at its end. Otherwise the record stays as it is. |
+| remove | Removes the member. Array items are not removed by position. |
+| rename | Renames the member in place. Another member that already has the new name is removed. |
+| delete | Marks the record deleted |
+
+A path with `[]`, such as `items[].price`, applies to each item. An added member takes the spacing of the member before it. These rules are the preview's. Set, remove and rename leave broken records as they are; delete works on them.
+
+### Undo and redo
+
+**Decision, as in the preview:** undo and redo walk the states of the list, so "Revert" and "Discard all" can be undone too. A bulk change is one step. Reverting an insert also drops later edits to that record. Save empties both directions.
+
+### Rules approved in the preview
+
+1. The count and the bulk edits always follow current content.
+2. A record changed since the filter was last applied stays listed, with the badge `no longer matches`, until the filter is applied again or the changes are saved or discarded.
+3. A record marked deleted stays listed where it is, struck through, with Restore, until Save. It is not counted, bulk edits skip it, and it cannot be edited before it is restored. A record deleted by a bulk change is restored by reverting that change.
+4. One edit never restarts a count. Only the touched records are evaluated again; after a bulk change, only the records of its frozen set.
+
+### Who owns what
+
+Open files and their pending changes belong to the server and are shared by all browser tabs. What a tab looks at (container, filter, place) belongs to the tab. Closing a tab closes its views, not the files.
+
+With `--read-only` the UI has no editing controls, and the server refuses `change.*`, `save` and `save.as`. **Decision:** export is then offered only as a download, so that bigjson writes no file the user did not ask the browser for.
+
+## 11. Save
+
+### Order of steps
+
+1. Compare the file's identity with the known one. If it differs, refuse.
+2. Refuse if the file has more than one hard link or its folder does not accept a new file. A symbolic link is followed: the target is replaced and the link stays.
+3. Compare free space with the size of the new file. If it is short, refuse with both numbers. **Decision:** for bulk changes the size is an estimate from the number of records; if the disk fills up anyway, step 5 fails and the cleanup below applies.
+4. Create `.<name>.bigjson-<random>.tmp` in the folder of the file itself, with the permission bits of the original. When the path is a symbolic link, that is the folder of the link's target.
+5. Write the whole result. Untouched byte ranges are copied unchanged. The new index is produced and the anchors of open views are translated to the new ids at the same time.
+6. Flush the temporary file to disk.
+7. Compare the identity again. **Decision:** this second check catches a change made while writing.
+8. Close bigjson's own handles on the original. Requests that need the file wait.
+9. Rename the temporary file over the original. This is atomic on all three systems. On Unix, flush the folder entry.
+10. Open the new file, take its identity, empty the pending changes, start the passes of open views again.
+
+If anything fails before the rename, the original is untouched, the temporary file is removed and the pending changes stay. The same happens on `cancel`, which is accepted until step 8. If the rename is refused (on Windows, when another program holds the file), bigjson opens the original again, says why and offers Save as.
+
+While a save runs, the file can be read and scrolled, and changes to it are refused with "Wait until the save is done". Progress is reported in bytes.
+
+### What is kept
+
+| Kept | Not kept |
+|---|---|
+| Every byte of untouched records; line ends; a byte-order mark; permission bits | Owner, group, access-control lists, extended attributes |
+
+- A new record takes the line end of the record before it.
+- A file without a final newline stays that way, also when its last record is deleted or a record is added after it.
+- In a document, a deleted item takes one comma and the white space beside it with it. An inserted item takes the separator used between its neighbours.
+- In a document that ends in a syntax error, everything after the last good record is copied unchanged.
+
+### Save as and export
+
+- **Save as** writes to a path the user gives, with the same writer and no swap, then opens that file. **Decision:** the new file takes the place of the old one in the UI; the old one is closed without being changed. If the target exists, the UI asks before replacing it, and the replacement uses the temporary file and rename above.
+- **Save as after a change on disk. Decision:** it is offered only if bigjson's open handle still reads the original bytes, that is, if the file was deleted or replaced by another file. If it was changed in place, the original bytes are gone and a copy would be damaged. Then only "Export pending changes" and Reload are offered.
+- **Export** writes only the records that match the current filter or schema check, with pending changes applied and without records marked deleted. It goes to a path or a download, in one of two formats:
+  - **JSONL:** one record per line. A broken record is written as it is.
+  - **JSON array:** broken records are left out, because they would break the file. The dialog says before the export how many that will be; the result says how many it was. **Decision:** while that number is still being counted, the dialog says "Broken records are left out".
+
+## 12. Server and protocol
+
+### Start
+
+bigjson binds `127.0.0.1` on the first free port from 4190 up (**decision:** to 4289), or on `--port`. It prints `http://127.0.0.1:<port>/?t=<token>` and opens it in the default browser, unless `--no-open` is given.
+
+### Access
+
+- Each run has a random 128-bit token. `GET /?t=<token>` answers with the page itself and sets a cookie `bigjson_<port>` (HttpOnly, SameSite=Strict). A script file of the page then removes the token from the address bar with `history.replaceState`. The printed URL works for the whole run.
+- There is no redirect, for this reason: a `SameSite=Strict` cookie is not sent on a redirect that ends a navigation started from another site. A link clicked in a web-based terminal or chat would end on the 401 page.
+- **Decision:** `<port>` in the cookie's name is the port in the request's `Host`. Cookies are shared by all ports of a host name, so a forwarded server and a local one would otherwise overwrite each other's cookie.
+- Every WebSocket upgrade and every request needs the cookie, except static files and the link with the token. **Decision:** static files live under `/assets/`. `/` without the cookie answers 401 with a plain page: "Open the link that bigjson printed in the terminal."
+- `Host` is accepted when its name is `127.0.0.1`, `localhost` or `[::1]`, with any port, so that a forwarded port works. This is the defence against DNS rebinding: a foreign web page that makes its own name point to this computer still fails, because its name is none of these.
+- `Origin` must be `http://` plus the request's own `Host` value, for the WebSocket and for every request that is not GET.
+- Tokens are compared in constant time.
+- `--host <addr>` binds another address. bigjson prints a warning: anyone on the network with the token can reach the files, and the connection is not encrypted. Accepted `Host` names are then the three above and that address. **Decision:** with `0.0.0.0`, the IPv4 addresses of the computer's network interfaces are accepted beside the three, and one link is printed for each. With `::` it is their IPv6 addresses, without the link-local ones (`fe80::/10`), written in brackets. For any other `--host`, only the link with that address is printed.
+
+### File access
+
+By default any path the user can read. `--root <dir>` (repeatable) limits browsing, opening, saving and exporting to those folders. A path is made canonical first (links resolved), then checked. For a file that does not exist yet, its folder is checked. This also holds for files on the command line. bigjson's own folder of copies (section 14) is always allowed.
+
+### Page safety
+
+Files are untrusted. Record content is put into the page only as text nodes. Every response carries `X-Content-Type-Options: nosniff` and this header:
+
+```text
+Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
+  img-src 'self' data:; font-src 'self'; connect-src 'self' ws://<host>;
+  base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+```
+
+It is sent as one line. `<host>` is always the request's `Host` value, port included, after the check above. There is no inline script or style. The server writes the theme into the `data-theme` attribute of the page it serves. If no theme was chosen yet, a script file sets it from the system's preference.
+
+There is no telemetry, no update check and no outgoing connection of any kind.
+
+### Transport
+
+One WebSocket per browser tab carries JSON messages. A request has an `id`, its answer has `re` with that id, a server event has `ev`:
+
+```json
+{"id": 7, "op": "view.window", "view": 3, "from": {"id": "8421376"}, "dir": 1, "count": 200, "inclusive": true}
+{"re": 7, "rev": 12, "records": [], "end": "pending", "checked": 51200}
+{"ev": "view.count", "view": 3, "matched": 812, "checked": 90000, "total": null, "share": 0.09, "done": false, "skipped": 0, "broken": 0, "elapsed": 140, "ticks": [0, 0, …]}
+```
+
+`ticks` is shortened here: a real message has all 1,024 numbers.
+
+- A failed request is answered by the event `error` with its `re`. An `error` without `re` is not tied to a request.
+- **Decision:** a message is at most 40 MiB. This fits a valid 16 MiB record even if every character is a quote or a backslash, which doubles when encoded. A record whose encoded text would pass the limit is answered with `too_large`: a broken line full of control characters grows sixfold.
+- `rev` is the number of the file's latest change state. The UI drops windows that are older than the newest `rev` it knows.
+- Times are in milliseconds. Shares are between 0 and 1.
+- A field that may be `null` (`spec`, `anchor`, `after`) is still required.
+- Fields that a receiver does not know are ignored.
+
+HTTP serves only this:
+
+| Route | Purpose |
+|---|---|
+| `GET /?t=<token>` | The page; also sets the cookie. A wrong token gets the 401 page. |
+| `GET /` | The page; needs the cookie |
+| `GET /assets/*` | Static files of the UI |
+| `GET /ws` | The WebSocket, by upgrade. The page uses `ws://`, the host of the page and `/ws`. |
+| `POST /upload` | A dropped file; its name is in the header `X-File-Name`, percent-encoded. Success: status 200 and JSON `{"path": "<path of the copy>"}`. Failure: status 500 and JSON `{"code": "upload", "message": "…"}`. 401 and 403 are the plain pages. |
+| `GET /download/<id>` | An export. **Decision:** the id is random, works once and expires after 60 seconds. |
+
+Message types are defined once, as Rust types. The TypeScript types are generated from them with ts-rs and checked in: `cargo protocol-types` writes `web/src/protocol/index.ts`. A test in `cargo test` fails when that file is not what the Rust types give.
+
+The name in `X-File-Name` is used for display and for the extension only. The server chooses the stored name itself and never builds a path from the header. **Decision:** beside the copy it writes a small text file, `<stored name>.name`, that holds the name the file was dropped with: the decoded header, only the part after the last `/` or `\`, without control characters, at most 255 bytes, cut between characters.
+
+### Requests
+
+A field with `?` is optional. The last column is the phase that delivers the message.
+
+| Name | Fields | Answer | Phase |
+|---|---|---|---|
+| `hello` | | `version`, `run`, `readOnly`, `roots`, `limits`, `files`, `openDialog?` | 1 |
+| `prefs.get` | | all preferences | 1 |
+| `prefs.set` | `key`, `value` | empty | 1 |
+| `fs.list` | `path`, `all` | `path`, `parent`, `entries` (`name`, `kind`, `size`, `mtime`), `cut` | 1 |
+| `fs.complete` | `prefix` | `paths` (at most 20) | 1 |
+| `fs.recent` | | `files` (`path`, `name`, `size`, `mtime`) | 1 |
+| `fs.locate` | `name`, `size`, `mtime`, `head?`, `tail?` | `matches` (`path`), `sure` | 1 |
+| `file.open` | `path`, `as?` | `file` (`id`, `path`, `name`, `kind`, `size`, `pending`, `records`) | 1 |
+| `file.close` | `file` | empty | 1 |
+| `file.reload` | `file`, `as?` | `file` | 1 |
+| `view.open` | `file`, `container`, `spec` | `view` (`id`, `kind`: `list` or `object`, `records`, `start`, `end`) | 1; specs from 2 and 4 |
+| `view.window` | `view`, `from`, `dir`, `count`, `inclusive`, `whole?` | `records`, `end`, `checked`, `rev`, `syntaxError?` | 1 |
+| `view.hint` | `view`, `anchor`, `keep?`, `focus?` | empty | 1 |
+| `view.close` | `view` | empty | 1 |
+| `record.get` | `file`, `container`, `record`, `path?`, `full?` | `text`, or `outline`; `rev`, `bytes`, `cut?`, `valid`, `reason?` | 1 |
+| `profile.get` | `file`, `container` | `fields`, `members?` (`id`, `key`, `type`, `children`), `suggestions`, `sampled`, `whole` | 1; suggestions from 2 |
+| `analyze` | `file`, `container`, `text`, `cursor` | `tokens` (`start`, `end`, `type`), `error` (`start`, `end`, `message`), `completions` (`label`, `kind`, `detail`, `insert`, `from`, `to`) | 2 |
+| `export` | `view`, `format`: `jsonl` or `json`, `path?`, `overwrite?` | `records`, `skipped`, `path` or `download` | 2 |
+| `cancel` | `target` | empty | 1 |
+| `change.add` | `file`, `change` | `seq`, `id?` (of a new record) | 3 |
+| `change.undo`, `change.redo`, `change.discard` | `file` | empty | 3 |
+| `change.revert` | `file`, `seq` | empty | 3 |
+| `change.list` | `file` | `changes`, `undoable`, `redoable` | 3 |
+| `changes.export` | `file` | `download` | 3 |
+| `bulk.preview` | `view`, `action` | `count`, `complete`, `samples` (`id`, `number`, `before`, `after`) | 3 |
+| `save` | `file` | `file`, `identity`, `anchors` | 3 |
+| `save.as` | `file`, `path`, `overwrite?` | `file` | 3 |
+| `schema.infer` | `file`, `container` | `schema` (text) | 4 |
+
+Details:
+
+- **`cancel`.** Every message has its own `id`, so the request to stop is named in `target`. For a `view.window` it stops that search. For a `view.open` it stops the count. For a `record.get` it stops the reading. For `save`, `save.as` and `export` it stops the writing. The stopped request ends with the error `cancelled`; a stopped count ends with a `view.count` that has `cancelled: true`. A `cancel` of a request that has already ended gets an empty answer, not an error.
+- **`container`** in a request: if its path cannot be opened, the answer is `container_gone`, whatever is wrong with the path, also when the record id at its start does not exist. `bad_id` is only for a record or a value inside an open container.
+- **`view`** in a request: a view belongs to the tab that opened it. A request that names a view of another tab gets `not_open`.
+- **`file.open`** for a file that is already open answers with that file and ignores `as`. `file.reload` changes the kind.
+- **After `file.reload`** the file keeps its id. Its views are gone in every tab: a request to one gets `not_open`. `files.updated` follows. A page that gets `not_open` for the view on screen opens it again at the same fraction.
+- **`name`** of an open file and of a recent file is the last part of the path. For a copy (section 14) it is the text in its name file, if that is there and not empty.
+- **`profile.get`** answers with the profile that is there. If none is there yet, it waits for the first one. The page sends it when it shows a container, and again on `profile.ready` for the container on screen.
+- **`spec`** is `null`, or `{mode: "filter", text}`, or `{mode: "schema", schema, show: "violations" | "matches", kind?}`. `schema` is text. Opening a view is what "applying the filter" means: the server notes the change state, for rule 2 of section 10.
+- **`from`** is `{id}`, `{fraction}` or `{number}`. `{number}` serves "Go to"; if the index has not reached that record, the answer is pending ("Rules for windows" below). `dir` is 1 or -1. `inclusive` says whether the record named by `from` may be in the answer.
+- **`records`** are in file order in both directions. **`end`** is `null` (there may be more), `"end"` (nothing further that way) or `"pending"` (the rest follows as `view.records`).
+- **`syntaxError`** is `{offset, reason, context}`: the error row of a document. `context` is the text of the next 200 bytes. It is present when `end` is `"end"` in direction 1 and a syntax error ended the container.
+- **`view`.** `records` and `end` are `null` until known. With `done: true`, `bytes` of `index.progress` is the size of the container, so the `end` of the view is its `start` plus that.
+- **`whole`** in `view.window` asks for whole texts instead of one-line texts, for records up to 1 MiB. The UI uses it when records start open ("Expand all"). In the answer to `profile.get`, `whole` says that the sample holds every record, so its shares are exact.
+- **`members`.** `type` is the type of the member's value, and `children` its number of items or members (section 8, "Object containers").
+- **`record.get`.** The record's id is in `record`, because `id` is the number of the request. In the answer, `bytes` is the size of the whole record or value. `cut` says that `text` is only the start: of a text value above 1 MiB, or of a broken record too large to send. `valid` and `reason` are as in a window record; opening a large record is what checks it.
+- **`keep`** lists up to 1,000 record ids that the tab wants translated at the next Save, because the user folded them by hand. **`focus`** tells the server that the page got the focus, so it checks the file's identity.
+- **`full`** returns the whole text of a record or value up to 16 MiB, for copying.
+- **`skipped`** in the answer to `export` is the number of broken records left out of a JSON array. For JSONL it is 0.
+- **`outline`** is `{parts, cut}`. `parts` is a list of texts and stubs in order. A stub is `{path, kind: "array" | "object" | "string", bytes, children}`.
+- **`run`** is a random name for this run of the server. After a lost connection the UI uses it to see whether it reached the same run.
+- **`limits`** holds the limits that the UI must know: `windowRecords` (most records in a window), `openWhole` (largest record or value sent whole when opened), `copy`, `rawEdit` and `duplicate` (largest record for each), `keepIds` (most ids in `keep`), `hash` (how much of a file's start and end `head` and `tail` cover) and `message` (largest message). Sizes are in bytes.
+- **`openDialog`** is a folder given on the command line.
+- **`fs.locate`** without hashes answers `sure: false`, and the user confirms.
+- **`fs.list`** returns at most 10,000 entries and sets `cut` if there are more. With an empty `path` it lists the folder in which bigjson was started. `size` and `mtime` may be `null`, here and in `fs.recent`.
+- **`records`** of a file may be `null`: it is not known until the file is indexed.
+- **`anchors`** is a list of `{view, container, anchor, ids}`. `ids` maps the old ids of `keep` to new ones. `container` is `null` if it no longer exists.
+
+Rules for windows:
+
+- `checked` is 0 in a view without a spec.
+- Without a spec, `end` is `"end"` as soon as the last record that way is in the answer. The UI does not need a further, empty answer to learn it.
+- In a view with a spec, `end` is `null` as long as records that way are not tested: the server does not search further than `count` to find out. The next request then gets the answer, which can be empty with `"end"`.
+- A `count` above the limit is lowered without an error. 0 is allowed, and then gives no records and `end: null`.
+- A `{number}` below 1 leads to the first record, and one past the last record to the last.
+- A `view.window` with a `{number}` that is not indexed yet, or for a part of a document that is not read yet, is answered at once with no records and `end: "pending"`. The records follow as `view.records`. `cancel` ends it with the error `cancelled`.
+- A `{fraction}` below 0 counts as 0, and one above 1 as 1. The offset is the start of the container plus the fraction of its length, rounded down. The server takes the first record that starts at or after that offset; past the last record start it takes the last record.
+- `inclusive: false` leaves out the record that `from` leads to, also for a fraction or a number.
+- An answer holds at most 4 MiB, counted in bytes of the texts in it. The record that would take it above 4 MiB is left out. At least one record is always sent.
+
+A record in a window:
+
+| Field | Meaning |
+|---|---|
+| `id` | The record id |
+| `at` | The record's byte offset in the file as it was opened, for the scrollbar (section 5) |
+| `number` | The record number, or `null` |
+| `estimate` | An estimated number, when the exact one is not known yet |
+| `key` | The member name, in an object container |
+| `bytes` | Size of the record's text (of the value, for a member), or `null` while the index has not found its end |
+| `valid` | `true`, `false`, or `null` when not checked yet |
+| `reason` | Why it is broken, or the first schema violation |
+| `violations` | In a schema check: list of `{path, message}`, at most 20 |
+| `state` | `edited`, `inserted`, `deleted`, or absent |
+| `kept` | It no longer matches but is still listed |
+| `changed` | Paths that were changed |
+| `kinds` | Kinds of violation |
+| `text` | The one-line text, or the whole text with `whole` |
+| `cut` | The text was cut |
+
+A change in `change.add`. `path` in a single change is a list of keys and positions; in a bulk action it is path text such as `items[].price`, as in the Conditions reference.
+
+| `kind` | Fields |
+|---|---|
+| `set` | `container`, `id`, `path`, `text` |
+| `rename` | `container`, `id`, `path`, `to`; an empty `path` renames the member itself, in an object container |
+| `replace` | `container`, `id`, `text` |
+| `insert` | `container`, `after` (an id, or `null` for the start), `text` |
+| `duplicate` | `container`, `id` |
+| `delete` | `container`, `id` |
+| `bulk` | `view`, `action`: `{op: "set", path, text}`, `{op: "remove", path}`, `{op: "rename", path, to}` or `{op: "delete"}` |
+
+An entry in `change.list` has `seq`, `kind`, and what the Changes drawer shows: `container`, `id`, `number`, `path`, `before`, `after` (each cut after 400 characters), and for a bulk change `action`, `where` (the filter text, or the schema check) and `count`. For an inserted record, `number` is that of the record it follows.
+
+### Events
+
+| Name | Fields | Notes |
+|---|---|---|
+| `index.progress` | `file`, `container`, `bytes`, `records`, `done` | For the container of the file itself: to all tabs. For a container inside the file: to the tabs that have a view on it. At most 10 a second for each container; the event with `done: true` is always sent. |
+| `profile.ready` | `file`, `container` | When the first profile of a container is there: to every tab except those whose waiting `profile.get` this profile has just answered. Again, to all tabs, when a better profile replaces a provisional one. |
+| `view.count` | `view`, `matched`, `checked`, `total`, `share`, `done`, `cancelled?`, `skipped`, `broken`, `elapsed`, `ticks`, `kinds?` | at most 10 a second. `total` is `null` until known, `share` is the part of the bytes done, `ticks` has 1,024 numbers, `skipped` counts records too large to test. `broken` counts the matches that are broken records, for the export dialog. |
+| `view.records` | `view`, `re`, `records`, `end`, `checked`, `rev`, `syntaxError?` | late records of a pending window; they continue where the last answer stopped |
+| `changes.updated` | `file`, `count`, `rev`, `touched`, `undoable`, `redoable` | to all tabs. `touched` is a list of ids, or `null` for "any record". |
+| `files.updated` | `files` | to all tabs, when a file was opened, closed, reloaded or saved under another name, and when the new part of a file that grew is indexed (section 6, "Changes on disk"). `files` is the list of all open files, as in `hello`. If a request caused it, it comes after the answer to that request, and the asking tab gets it too. Phase 1. |
+| `file.changed` | `file`, `what`: `grown`, `changed` or `gone`; `added?`, `canSaveAs` | |
+| `save.progress` | `file`, `written`, `total`, `done`, `anchors?` | to all tabs. The last one has `done: true` and the tab's own `anchors`. |
+| `error` | `re?`, `code`, `message`, `view?`, `file?` | `message` is a sentence for the user. An `error` that answers a request carries `re` and neither `view` nor `file`. One that answers no request carries `view` or `file` when it is about one, and neither otherwise: a file from the command line that cannot be opened, preferences that cannot be read. These two are sent to the first tab only, right after its answer to `hello`. A message whose `id` cannot be read is answered with `bad_request` without `re`. |
+
+### Preferences
+
+The server stores preferences, history and recent files in the user's configuration folder, in one JSON file that only the user can read. They are not in the browser, because the port changes between runs, and with it the browser's storage.
+
+Stored: theme, wrap, colours, default depth, whether the suggestion strip is folded, recent files, and the filter history with its stars. The history is one list for all files, as in the preview. **Decisions:** 20 recent files; 200 filters, starred ones not counted. The file is read again before each write, and replaced by rename. If it cannot be read, bigjson uses defaults and says so once. The history list has "Clear history", which keeps starred filters.
+
+`prefs.set` takes these keys: `theme`, `wrap`, `colours`, `depth`, `stripFolded` and `history` (the whole list). Recent files come only from `fs.recent`.
+
+## 13. Command line
+
+`bigjson [OPTIONS] [FILES]...`
+
+| Option | Meaning |
+|---|---|
+| `-p, --port <PORT>` | Use this port |
+| `--host <ADDR>` | Bind this address instead of `127.0.0.1`; prints a warning |
+| `--no-open` | Do not open the browser |
+| `--read-only` | No editing and no saving |
+| `--root <DIR>` | Limit file access to this folder; repeatable |
+| `--as <json\|jsonl>` | Treat the given files as this kind |
+| `--no-cache` | Do not read or write the index cache |
+| `--clear-cache` | Empty the cache folder first |
+| `-v, --verbose` | Log what the server does to the terminal; never record content |
+| `-V, --version` | Print the version |
+| `-h, --help` | Print help |
+
+- A folder in place of a file opens the file dialog there. Without files the page shows its empty screen.
+- **Decisions:** a file that cannot be opened is reported in the terminal and on the page, and the others open. If none of the given files can be opened, bigjson exits with code 1. A wrong option exits with code 2. `--clear-cache` without files empties the cache and exits with code 0.
+- The server runs until Ctrl+C. With unsaved changes, the first Ctrl+C prints which files have pending changes and asks for a second Ctrl+C to quit. During a save, the first Ctrl+C says so; the second cancels the save, removes the temporary file and quits.
+- The page asks before closing while changes are pending.
+- **For tests:** when the environment variable `BIGJSON_DATA_DIR` is set, the cache, the copies and the preferences lie below that folder. It is not in `--help`.
+
+### Remote use
+
+To read a file on a server: run `bigjson --no-open <file>` there, forward the port with SSH, and open the printed link on your own computer, with the forwarded port in it. Everything about files then means the server's disks: paths, the Open dialog, and the search for a dropped file. A file dropped from your own computer is not found there, so it is offered as "Open a copy".
+
+## 14. Opening files
+
+1. **On the command line.**
+2. **In the Open dialog**, a file browser served by bigjson: a path field with completion, folders and files with size and date, recent files, several files at once. It shows JSON-like files by default (`.json`, `.jsonl`, `.ndjson`) and has an "All files" switch.
+3. **By dropping files on the page.**
+
+A browser never tells a page where a dropped file lives, so bigjson looks for it:
+
+1. The page sends the name, size, modification time and the SHA-256 of the first and last 64 KiB.
+2. Within 2 seconds the server looks in the folders of recent and open files; in the folder bigjson was started in, 4 levels deep; in Downloads, Desktop and Documents, 3 levels deep; and on macOS in the Spotlight index (`mdfind`), if present. With `--root`, only inside those folders.
+3. A file with the same name, size and time whose hashes match is opened in place. Several matches: the user picks one.
+4. No match: the dialog asks for the path, or offers "Open a copy". The page then uploads the file into bigjson's cache folder. The dialog says that edits change the copy and that Save as writes it elsewhere.
+
+**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache.
+
+The hashes need a secure context, which `127.0.0.1` is. With `--host` over plain HTTP the page cannot hash. The match is then by name, size and time only, and the user always confirms.
+
+Opening a file that is already open shows the open one.
+
+## 15. UI
+
+A TypeScript port of `design/mockup/`, module for module, with no UI framework. Strict TypeScript, Vite for building, Vitest for unit tests, Playwright for end-to-end tests. The [UI reference](2026-12-23-bigjson-ui-reference.md) says what each screen does.
+
+### Modules
+
+| Preview module (`design/mockup/js/`) | In the product |
+|---|---|
+| `app`, `bulk`, `completion`, `conditions`, `dom`, `drawers`, `editing`, `filterbar`, `format`, `help`, `layers`, `openfiles`, `pending`, `rowactions`, `schemapanel`, `scrollbar`, `sidebar`, `statusbar`, `suggestbar` | Carried over |
+| `scroller`, `lines`, `render`, `files`, `session` | Carried over with the changes below |
+| `data`, `view`, `worker`, `profile`, `schema`, `query`, `query-parse`, `query-complete`, `predicate`, `changes`, `recount`, `record`, `formats` | Replaced by the server. Small helpers that panels still need (writing a path, naming a type, wording a change) move to `paths` and `format`. |
+| New | `transport` (interface), `client` (protocol over WebSocket), `windows` (window cache), `jsontext` (record text → tokens and members, without building values), `paths` |
+
+Changes to carried-over modules:
+
+- **`scroller`:** its source answers from the window cache and says "pending" when a record is not there yet, which the scroller already handles. Everything that computes with ids or with the number of records (`#idAt`, `#updateBar`, `goTo(0)`, `goToEnd`) uses byte fractions and the server's order instead. The thumb's height is the visible bytes divided by the container's bytes.
+- **`lines`, `render`:** work on tokens of `jsontext`. They must accept a text that was cut. They build text nodes, not HTML strings.
+- **`files`, `session`:** hold only what belongs to the tab. Changes, counts and profiles come from the server.
+- Positions and sizes are set through `element.style`, never through a `style` attribute, which the page's security policy blocks. The preview uses the attribute in `render.js` and `editing.js`.
+
+The preview's simulated data layer is kept behind the `transport` interface as a demo transport, for UI tests and for development without the binary. It is not in the shipped bundle. It answers an `op` for which it has no handler with the code `internal` and a message that names the `op`, while the real server answers an unknown `op` with `bad_request`; the difference is intended, because it shows a developer that the demo lacks a handler.
+
+### Where the product differs from the preview
+
+| Subject | Preview | Product |
+|---|---|---|
+| Record numbers | Always exact | Estimates marked `≈` until indexed |
+| Search and count | Stop after 2,000,000 and 1,000,000 records | No such limits; each can be cancelled |
+| Object containers | Filter disabled | Filter works, with `$key`; members can be deleted and renamed |
+| Regular expressions | JavaScript's | Rust `regex` crate |
+| Conditions | No arithmetic; integers rounded above 2^53; days such as 31 February accepted by `is date` | Arithmetic; integers exact in 64 bits; dates must exist; a `-` touching a name is an error. Full list: Conditions reference, section 15 |
+| Bulk change | Can be added while counting, with a projected `≈` number; later applied by its condition | Waits for the complete count; applies to a frozen set |
+| Bulk change and the count | Counts everything again | Evaluates only the frozen set again |
+| Bulk edit in Schema check | Hidden | Offered, on the records the check shows |
+| Large records | Always whole | Open in parts, with stubs |
+| One-line text | At most 700 characters, 6,000 with Wrap | The same, but never more than the 4 KiB sent |
+| Record text | Rewritten from parsed values | Exactly as written in the file |
+| Drawing | HTML strings with escaping | Text nodes only |
+| Filter colours, errors, completions | In the page | From the server. New text stays uncoloured until the answer comes; answers to older text are dropped. |
+| Label "Preview · sample data" and "Preview only" notes | Shown | Gone |
+| Single JSON document | Can be scrolled anywhere | Not past its indexed part |
+| Percentages (thumb, "Go to 60%") | Share of records | Share of bytes |
+| Field sample | First 20,000 records plus 20,000 spread out | 200 places with 100 records each |
+| Shares from a sample that holds every record | Marked `≈` like all others | Exact, shown without `≈` |
+| Density marks | 400 parts | 1,024 parts |
+| Inferred `enum` | At most 8 distinct values of any type | At most 12 distinct texts |
+| Inferred `required` | Present in 99% of the sample | Present in all of the sample |
+| Schema keywords | A short list | All of draft 2020-12, without outside references |
+| Export | A toast, no file | A file at a path, or a download |
+| Breadcrumb and Backspace | One level; Backspace goes to the file | Every level; Backspace goes up one |
+| Menu for a file | None | A button `More` in the file's row in the sidebar, before its `×`. The menu has "Reopen as JSON" for a JSONL file and "Reopen as JSONL" for a document. |
+| Zoom | Only into marked lists | "Zoom in" in the More menu for any array or object that is not empty |
+| Rename a key, insert at the start | Not offered | "Rename key…" in the More menu; "Insert record above" on the first record |
+| Filter history, theme, wrap, colours, depth, folded suggestion strip | Lost on reload, except the theme, which the browser stores | All stored by the server and kept between runs; history has "Clear history" |
+| Drop, no match | "Copy it in instead" | "Open a copy" |
+| Keyboard | "Show more", "Unfold a record fully" and picking a value in a closed record need a pointer | Everything has a key or a menu entry; the UI reference, section 13, lists the gaps to close (phase 5 at the latest) |
+| Changes during a save | Insert, duplicate, delete, restore, bulk edit and revert still work | Every change to that file is refused until the save ends |
+| Messages of a dialog that closes at once ("Added to pending changes", the export result) | Never seen, because they close with the dialog | Shown after the dialog has closed |
+| Click on a field in Schema check | Writes into the hidden filter text | No effect on the filter |
+| Shortcuts dialog | Leaves out some shortcuts that work | Lists every shortcut of the UI reference, section 10 |
+| Double-click on a file in the Open dialog | Not certain to work: the row is rebuilt between the clicks | Opens the file; an end-to-end test covers it |
+
+### Other rules
+
+- **Browsers:** the current and the previous version of Chrome, Edge, Firefox and Safari.
+- **Accessibility:** everything reachable by keyboard (shortcuts are in the UI reference), roles as in the preview, text contrast at WCAG AA, reduced motion respected.
+- **Go to:** a record number (waits for the index when needed, with Cancel), a percentage, `first` or `last`.
+- **Copying** a record or value larger than 16 MiB is refused with a hint to export.
+- **Lost connection. Decision:** the page tries again once a second for 5 seconds. If it reaches the same `run`, it opens its views again and goes on. Otherwise it says that bigjson stopped and that pending changes are lost.
+- **Version. Decision:** if `hello` reports another version than the page was built for, the page reloads once.
+
+## 16. Distribution
+
+- **Packages.** `bigjson` holds a small Node launcher (`bin/bigjson.js`, Node 18 or later) and lists one package per platform in `optionalDependencies`: `@bigjson/darwin-arm64`, `@bigjson/darwin-x64`, `@bigjson/linux-x64`, `@bigjson/linux-arm64`, `@bigjson/win32-x64`. Each platform package declares `os` and `cpu` and holds only the binary. npm installs the one that fits.
+- **Name.** If the plain name `bigjson` cannot be had, the package is published under a scope and still installs the command `bigjson`. It is then started with `npx <scope>/bigjson`.
+- **Linux** binaries are static (musl), so they run on glibc and musl systems.
+- **Launcher.** It finds the platform package, runs the binary with the same arguments, input and output, passes signals on, and returns its exit code. If no platform package is there, it names the supported platforms and says how to report the gap.
+- **No install scripts** and no download at install time. It works offline from the npm cache and with scripts disabled.
+- **Versions.** All packages carry the same version. Semver, 0.x until the first stable release.
+- **Size target:** under 10 MB per compressed platform package.
+
+Release workflow (GitHub Actions, on a version tag):
+
+1. Build the UI once.
+2. Build the binary per target: macOS on macOS runners, so the linker signs the binaries ad hoc; Linux musl; Windows MSVC.
+3. Run the tests.
+4. Assemble the npm packages with `cargo xtask npm`.
+5. Publish the platform packages first, `bigjson` last. With npm provenance if the repository is public, otherwise without (question d on the first page).
+
+Publishing needs a secret that the owner sets up. Publishing is always the owner's decision: step 5 waits for approval in GitHub.
+
+## 17. Errors
+
+Messages are full sentences. Each says what happened and what the user can do. `code` is the value in the `error` event.
+
+| Situation | What the user sees | What bigjson does |
+|---|---|---|
+| File not found (`not_found`) | "No file at `<path>`" | Opens the other files |
+| No permission (`no_permission`) | "You may not read `<path>`" | The same |
+| A folder given as a file | The file dialog, at that folder | Command line only; `file.open` answers `is_folder` |
+| Not UTF-8 (`encoding`) | "This file is UTF-16. bigjson reads UTF-8 only.", or the same with "UTF-32" or "not text" | Refuses the file |
+| Broken record | The text of the line with the reason | Goes on; `$valid` is false |
+| Syntax error in a document | The records before it, then a row with offset, reason and the next 200 bytes; "Reopen as JSONL" | Ends the container there |
+| File changed on disk | A banner with Reload; with pending changes also "Export pending changes" | Stops passes; refuses Save |
+| File deleted on disk | A banner with Save as | Goes on reading from its open handle |
+| Record no longer there (`bad_id`) | Nothing; the UI asks again by fraction | Answers with the error |
+| Container replaced or deleted, or a container path that cannot be opened (`container_gone`) | The nearest container around it, and a short note | Closes the view, if there is one |
+| Filter does not parse (`filter`) | The message with its column, as in the preview; the last results stay, dimmed | Keeps the old view |
+| Unsupported regular expression (`regex`) | For example "Look-around such as (?=…) is not supported", with the column; wording in the Conditions reference | The same |
+| Schema does not parse (`schema`) | "Not valid JSON: …" or "Not a valid schema: …" in the drawer | Keeps the last good schema |
+| Schema with outside references (`schema_ref`) | "References to other files or URLs are not followed: `<reference>`" | The same |
+| Bulk change before the count is complete (`counting`) | "Still counting" on the disabled button | Refuses the change |
+| Record too large to edit, duplicate or copy (`too_large`) | The size, the limit, and a hint (edit single values; export) | Refuses the action |
+| Save: changed on disk (`changed`) | "The file changed since it was opened", with Reload, and Save as if the original bytes can still be read | Writes nothing |
+| Save: no space (`no_space`) | Needed and free space; Save as | Writes nothing |
+| Save: hard links, folder not writable (`cannot_replace`) | The reason; Save as | Writes nothing |
+| Save: held by another program (`locked`) | "Another program has this file open"; Save as | Removes the temporary file |
+| Save fails midway (`write_failed`) | The system's reason, and "Your file is unchanged and your changes are still pending" | Removes the temporary file |
+| Export or Save as: target exists (`exists`) | "`<name>` exists. Replace it?" | Waits for `overwrite` |
+| Upload fails (`upload`) | The reason, and the path field again | Deletes the partial copy |
+| Port taken (`--port`) | In the terminal: "Port `<n>` is in use. Choose another with --port." | Exits with code 1 |
+| No free port from 4190 to 4289 | The same hint | Exits with code 1 |
+| Browser cannot be opened | In the terminal: "Open this link in your browser", and the URL | Goes on |
+| Connection to the server lost | "bigjson stopped. Pending changes are lost." with the command to start it again | Section 15, lost connection |
+| Internal error in a pass (`internal`) | "Something went wrong while filtering", with Try again | Ends that view's pass; the server keeps running |
+| Wrong or missing token | A plain 401 page: "Open the link that bigjson printed in the terminal." | Refuses the request |
+| Wrong `Host` or `Origin` | A plain 403 page | Refuses the request |
+| Path outside `--root` (`outside_root`) | "`<path>` is outside the folders given with --root" | Refuses |
+| Change in read-only mode (`read_only`) | The controls are not there | Refuses |
+| Change while saving (`saving`) | "Wait until the save is done" | Refuses |
+| The system reports an error while a file is read, for example a disk that was removed (`read_failed`) | "The file cannot be read: …", with the system's reason | Ends the request; the server keeps running |
+| A request stopped with `cancel` (`cancelled`) | Nothing more: the user asked for it | Ends the request |
+| A message that cannot be read, an unknown `op`, or a field that is missing or of the wrong type (`bad_request`) | Nothing: it is a fault of the page, not of the user. The page logs it. | Answers with the error; without a readable `id` it has no `re` |
+| The file or view that a request names is not open, or not any more (`not_open`) | Nothing; the page opens the file or view again | Answers with the error |
+
+## 18. Testing
+
+**Core.** Unit tests per module, and property tests:
+
+- the scanner against serde_json on generated JSON
+- index lookups against a naive line split
+- a single-value edit leaves every other byte unchanged
+- Save against a simple in-memory model
+- the evaluator against a reference evaluation on parsed values
+- skipping records never changes a result
+- adjusted counts equal counts made from scratch
+
+**Conditions.** The cases file of the Conditions reference ([2026-12-23-bigjson-conditions-cases.json](2026-12-23-bigjson-conditions-cases.json)) is loaded by the Rust tests, so the engine matches the approved preview.
+
+**Server.** Tests start the server in-process on a free port and speak the protocol. Security tests: no token, wrong token, wrong `Host`, wrong `Origin`, a path outside the root (also through a link), changes in read-only mode.
+
+**UI.** Unit tests for the logic modules. End-to-end tests against the real binary on small fixture files, in Chromium, Firefox and WebKit. A fixture with HTML and script text in its keys and values must render as text.
+
+**Save safety.** A failure before the rename leaves the original intact (a test hook fails each step of section 11 in turn); conflict detection; hard links and symbolic links; permission bits; `\r\n` files; a file without a final newline.
+
+**Large files.** `cargo xtask gen` writes synthetic JSONL and JSON of a given size with deliberate oddities, by the recipe in `design/mockup/js/data.js`. Benchmarks cover index, pass and save. A manual or nightly job uses a 10 GB file and also checks the memory ceiling.
+
+**CI** on macOS, Linux and Windows: format, lint with warnings as errors, tests, generated types up to date. The scanner and the conditions parser are fuzzed in phase 5.
+
+- **When each system runs.** While the repository is private, a pull request runs the Rust checks on Linux only. A push to `main` or a manual run uses all three systems. The reason is cost: a macOS minute costs about ten times a Linux minute. In a public repository runs are free, and all three can run for every pull request.
+- **Changes to documents only** start no CI run, with one exception: the cases file of the Conditions reference. So these checks must not be made required in the branch settings: a pull request with documents only would wait for them for ever.
+- **Rust version.** Rust is pinned to 1.96.0 in `rust-toolchain.toml`, because the plans were compiled with it. Raising it is a change of its own.
+
+**Targets.** These are goals to measure against, not promises. Nothing has been measured yet.
+
+| What | Target |
+|---|---|
+| `file.open` to the first window, JSONL of any size | under 100 ms |
+| A jump with the scrollbar | under 200 ms |
+| A window while scrolling | within 30 ms |
+| Indexing | limited by the disk; at least 1 GB a second on an NVMe SSD |
+| A filter pass, condition on two fields | at least 300 MB a second per core |
+| Memory while filtering a 100 GB JSONL file, without the system's file cache | under 300 MB |
+
+## 19. Phases
+
+Each phase gets its own implementation plan. Phases 0 and 1 are planned first. The work packages of a phase touch different files and can be built at the same time, unless "Needs" names another package.
+
+### Phase 0: Foundations
+
+At its end: nothing for users yet. A contributor can build, test and generate test files on all three systems.
+
+| Package | Files | Needs |
+|---|---|---|
+| 0a Workspace, crate skeletons, interfaces between the modules of `bigjson-core`, `limits` | `Cargo.toml`, `crates/` | |
+| 0b Protocol types and TypeScript generation | `crates/bigjson/src/protocol*`, `web/src/protocol/` | 0a |
+| 0c `web/` skeleton, `transport` interface, demo transport | `web/` without `protocol/` | 0b |
+| 0d Test-file generator | `xtask/` | 0a |
+| 0e Conditions cases file, placed where the Rust tests load it | `crates/bigjson-core/tests/conditions/` | |
+| 0f CI, licence, README | `.github/`, `LICENSE`, `README.md` | |
+
+0c needs 0b because the `web/` skeleton imports the generated protocol types. The modules of `crates/bigjson` get their interfaces in phase 1.
+
+Acceptance:
+
+1. CI is green on macOS, Linux and Windows, checked on a run on `main`.
+2. Changing a protocol type without generating the TypeScript types makes CI fail.
+3. `cargo xtask gen` writes a 1 GB JSONL file whose number of records and of broken lines it prints.
+4. `web/` builds and its demo transport shows records.
+
+### Phase 1: Viewer (release 0.1), read-only
+
+At its end the user can start bigjson with `npx`, open files of any size in all three ways, scroll, fold, zoom, go to a place, see the field list, and switch theme, wrap and colours. There are no controls for filtering or editing.
+
+| Package | Files | Needs |
+|---|---|---|
+| 1a Bytes, identity, JSONL index, cache | core `source`, `jsonl` | |
+| 1b Scanner, documents, zoom | core `scan`, `doc` | |
+| 1c Formats and field profile | core `formats`, `profile` | 1b |
+| 1d Server, access control, WebSocket, open files, file watching | `crates/bigjson`: `server`, `session`, `files`, `assets` | 1a, 1b, 1e |
+| 1e Command line, file browsing, drop, upload, preferences | `crates/bigjson`: `cli`, `browse`, `prefs` | |
+| 1f UI: client, window cache, text model, scroller, rendering | `web/`: `client`, `windows`, `jsontext`, `lines`, `render`, `scroller`, `scrollbar` | |
+| 1g UI: top bar, sidebar, toolbar, status bar, Go to, Open dialog, drop, help | the other panels in `web/` | |
+| 1h npm packages, launcher, release workflow | `npm/`, `xtask` command `npm`, `.github/` release file | nothing to build it; only publishing waits for the answers to questions a and d |
+| 1i Joining: end-to-end tests with the real program in a browser, on generated files; the check of the five acceptance points | end-to-end tests in `web/` | all other packages of the phase |
+
+1f and 1g are built against the demo transport.
+
+The phase 1 plan refines this table in three places: 1f is built as two packages, 1f-1 (what belongs to the tab: client, window cache, files, session) and 1f-2 (the data view: text model, lines, rendering, scroller, scrollbar), and 1f-2 and 1g start after 1f-1 is merged; 1c waits for 1a as well as 1b, because its tests use JSONL lines; 1d waits for 1f-1 too, for its last check with the real page.
+
+1d needs 1e because the server calls the command-line options, the root checks and the preferences store that 1e writes. Once the program embeds the built UI (1d), the Rust job of CI needs `web/dist` before it compiles. The package that adds the embedding changes the workflow.
+
+Acceptance:
+
+1. A 10 GB JSONL file shows its first screen, and the thumb can be dragged to the end, while indexing still runs.
+2. In a document such as the preview's `orders.json` the user zooms into `orders` and back, and the place is kept.
+3. A dropped file from the Downloads folder is opened in place, not copied.
+4. All security tests of section 18 that apply pass.
+5. `npx` with the packed packages starts bigjson on each supported platform.
+
+### Phase 2: Filter (release 0.2)
+
+At its end the user can filter with completion, errors and history, see the count and where matches are, use suggestions, show a match in context, and export the matches.
+
+| Package | Files | Needs |
+|---|---|---|
+| 2a Conditions engine (can be built alongside phase 1) | core `cond` | 0a, 0e |
+| 2b The pass, windows under a filter | core `pass`; core `container` (going through chunks, handing back an index) and `cond` (the text that a record must hold); core `jsonl` and `doc`, which implement `Container`; `session` in `crates/bigjson` | 2a |
+| 2c Suggestions | core `profile` | |
+| 2d Filter bar, completion, history, cheat sheet, suggestion strip | `web/`: `filterbar`, `completion`, `suggestbar`, `conditions` | |
+| 2e Count, density marks, show in context | `web/`: `statusbar`, `scrollbar`, `rowactions` | |
+| 2f Export | core `save` (export part), `web/`: `bulk` (export dialog) | 2b |
+
+2a works against the interfaces of phase 0. The finished `scan` (1b) and `formats` (1c) are needed only for its last step, joining them.
+
+2b extends two traits of phase 0. `Container` gets the way a pass goes through the chunks and hands back an index that it made on the way. `Condition` gets the text that a record must hold to match. Phase 0 left both out, because nothing in phase 1 needs them.
+
+Acceptance:
+
+1. Every case of the Conditions cases file passes.
+2. While a count runs, scrolling stays within the target for windows.
+3. A filter with one match at the end of a 10 GB file finds it, shows progress and can be cancelled.
+4. The number of lines exported as JSONL equals the count. Exported as a JSON array, items plus records left out equal the count.
+
+### Phase 3: Editing (release 0.3)
+
+At its end the user can make every edit of section 10, undo and redo, review the changes, and save.
+
+| Package | Files | Needs |
+|---|---|---|
+| 3a Overlay and frozen sets | core `overlay` | |
+| 3b Writer, swap, conflict check, Save as | core `save` | 3a |
+| 3c Counts and windows with pending changes | core `pass` | 3a |
+| 3d Change and save messages, disk conflicts, quitting | `crates/bigjson`: `session`, `files`, `cli` | 3a |
+| 3e Editing in place, raw edit, insert, duplicate, delete, rename | `web/`: `editing`, `rowactions` | |
+| 3f Pending bar, Changes drawer, bulk dialogs, banners | `web/`: `pending`, `bulk` | |
+
+Acceptance:
+
+1. After changing one value and saving, every other byte of the file is the same.
+2. The four rules approved in the preview hold, also in a second tab.
+3. A bulk change on 1,000,000 records can be added, undone and saved.
+4. A failure at any step before the rename leaves the file unchanged and the changes pending.
+5. With `--read-only`, no message can change or save a file.
+
+### Phase 4: Schema check (release 0.4)
+
+At its end the user can check records against an inferred or pasted schema, see each reason, and narrow to one kind.
+
+| Package | Files | Needs |
+|---|---|---|
+| 4a Schema engine, violation kinds | core `schema` | |
+| 4b Inference | core `profile` | |
+| 4c Schema specs in views, counts per kind | core `pass`, `session` in `crates/bigjson` | 4a |
+| 4d Schema bar and drawer, reasons in rows | `web/`: `schemapanel`, `render` | |
+
+Acceptance:
+
+1. On generated files, for each oddity that an inferred schema can catch, the number of violations of that kind equals the number that the generator printed. These are `latency-as-text`, `bad-email` and broken lines. `missing-user-id` and `long-notes` are not flagged: a field that is absent in 1.2% of the records is not inferred as required, and a long text breaks no inferred rule.
+2. Kinds are worded as in the preview.
+3. A schema with an outside reference is refused, and no connection is opened.
+4. A bulk change on the records of one kind works.
+
+### Phase 5: Hardening (release 1.0)
+
+At its end the user can rely on bigjson for very large files.
+
+| Package | Files | Needs |
+|---|---|---|
+| 5a Benchmarks and speed work | core, `benches/` | |
+| 5b Fuzzing of scanner and conditions parser | `fuzz/` | |
+| 5c Large-file job with memory check | `.github/`, `xtask/` | |
+| 5d Accessibility pass | `web/` | |
+| 5e User documentation | `README.md`, `docs/` | |
+
+Acceptance:
+
+1. Each target of section 18 is measured, and the result is written down, met or not.
+2. The large-file job passes on a 10 GB file.
+3. Fuzzing runs for 1 hour per target without a crash.
+4. Every action can be done by keyboard, and contrast meets WCAG AA in both themes.
+
+### Open points for later phases
+
+| Phase | To settle |
+|---|---|
+| 2 | Which message carries the texts to mark in the records. The Conditions reference, section 9, says that compiling returns them; the core has `Condition::highlights`. |
+| 2 | The filter history is stored as one list through `prefs.set`, so two tabs can overwrite each other. |
+| 3 | An inserted record in `change.list` can be recognised only by the `+` in its id. |
+| 3 | The error code for renaming a key to a name that exists. |
+| 3 | Section 8 takes the profile again after a bulk change, an undo of one, and Save. No message tells the page that a new profile is there. |
+| 3 | `file.reload` drops the pending changes of the file. Nothing says yet that "Reopen as JSON" and "Reopen as JSONL" ask first, as closing a file does. |
+
+## 20. Limits
+
+| Limit | Detail |
+|---|---|
+| Save needs space for a whole new file | Approved limit 1 |
+| Pending changes live in memory only | Approved limit 2 |
+| No compressed files | Approved limit 3 |
+| UTF-8 only | Approved limit 4. A UTF-8 byte-order mark is accepted and kept. |
+| Single documents: indexed from the start, on one core, no scrolling past the indexed part | Approved limit 5 |
+| A raw edit rewrites the spacing of its record | Section 10 |
+| Ownership, access-control lists and extended attributes are not kept by Save | Only the permission bits are |
+| Files with several hard links, or in folders that accept no new file, cannot be saved in place | Save as works |
+| Save as is not possible after the file was changed in place | Section 11 |
+| Pending changes cannot be moved to a file that changed on disk | They can be exported as a list |
+| Opened whole up to 1 MiB; larger records open in parts | Section 6 |
+| Raw edit up to 1 MiB; duplicate and copy up to 16 MiB | Sections 10 and 15 |
+| Records above 64 MiB are not read by filters and schema checks | Only `$line`, `$bytes` and `$key` work on them. The number skipped is shown. |
+| Inserted, duplicated or replaced values cannot be zoomed into before Save | They open in place |
+| No inserting or duplicating in object containers | Edit the record around it |
+| A member whose name is not valid UTF-8 cannot always be reached by a path, wherever on the path it stands. In a container that is not the file itself, the same holds for a member whose name is longer than 4 KiB. | A path names a member by its name, and the page has only the name it was sent: with `�`, or cut. The request can end in `container_gone`. A record of the file's own container is not affected, because it is named by its id. |
+| Inside a record, a member with a duplicate key that a path does not name can be changed only by a raw edit, so not in a record above 1 MiB | Paths name the last one. In an object whose text is larger than 64 MiB, a path names the first member with that name. |
+| Bulk changes wait for the complete count | Section 10 |
+| Patterns: no look-around, no back-references | Section 8 |
+| Outside schema references are not followed | `$defs` work |
+| At most 1,000 violation kinds counted separately | Section 9 |
+| Export as a JSON array leaves broken records out | Their number is shown. Export as JSONL keeps them. |
+| Field list, suggestions and inferred schemas come from a sample | At most 20,000 records; marked `≈`, unless the sample holds every record |
+| The kind of a file can be guessed wrong if its JSONL has one line or a broken first line, and its name does not end in `.jsonl` or `.ndjson` | "Reopen as JSONL" or `--as` |
+| No encryption with `--host` | bigjson warns |
+| On a computer shared with other people, the link with its token can show in the list of running programs while the browser starts | `--no-open` avoids that |
+| Dropped files are matched by name, size and time only with `--host` | The user confirms |
+| Uploaded copies are deleted after 7 days | Section 14 |
+| The name that a copy was dropped with is kept up to 255 bytes | Section 12, "Transport". A longer name is cut between characters; this changes only the name shown. |
+| Folders with more than 10,000 entries are listed in part | The path field reaches the others |
+| English only; one user | Section 1 |
+
+## 21. Later
+
+Not in version 1:
+
+- a jq mode; a table view; compressed files
+- follow mode for growing files
+- a journal that keeps pending changes across a crash
+- saving without a full copy; parallel indexing of single documents
+- the conditions parser built to WebAssembly
+- reading from standard input
+- Homebrew and `cargo install`
+- time helpers and `keys()` in Conditions
+
+## 22. To verify at implementation time
+
+### Verified on 2026-12-23
+
+The checked versions are listed in the phase 0 index, `docs/superpowers/plans/2026-12-23-bigjson-phase-0-foundations.md`.
+
+- Names and current versions of the crates in section 4 and of the npm packages.
+- The interfaces that the plans use of ts-rs, axum, rust-embed, notify, directories and open.
+- `jsonschema` fetches outside references by default. Phase 4 must turn off its default features `resolve-http`, `resolve-file` and TLS.
+- GitHub Actions: the runner names for each target, and the price of a minute in a private repository. A macOS minute costs about ten times a Linux minute, a Windows minute less than twice.
+- npm: how trusted publishing is set up, and that provenance is not supported for a private source repository.
+- The colours of the preview, measured against WCAG AA (a contrast of 4.5 for text) with the values of `design/mockup/css/tokens.css`:
+  - On the main background every text colour reaches 4.5, except that of punctuation: 4.3 in the dark theme and 4.2 in the light one.
+  - On the highlight background (`--bg-active`: the active file, a pressed button, a hovered stub) the faint text has 3.6 in the dark theme and 3.9 in the light one. In the light theme three syntax colours are below 4.5 there: 4.1 for booleans, 3.9 for `null`, 3.3 for punctuation.
+  - So the accessibility pass of phase 5 (package 5d) has to change colours, which the preview does not have yet. Phase 1 carries the preview's colours over unchanged.
+
+### Still open
+
+These points come from memory or have not been tried. Check each before use, and write the result into the implementation plan.
+
+- The first run of the CI workflow on GitHub.
+- Linux and Windows: the Rust code of the plans was compiled and tested on macOS only.
+- That `jsonschema` can run with the linear-time `regex` engine.
+- The Windows call and flags for replacing a file, and its behaviour when another program holds the file open.
+- The Spotlight query for a file by name and size.
+- Whether `'self'` in `connect-src` covers WebSocket in every supported browser. If it does, the `ws://` entry can go.
+- That the `SameSite=Strict` cookie set by the answer to `/?t=...` is sent with the WebSocket request and on reload in every supported browser, also when the link was opened from another web page.
+- That the `jsonschema` crate lets a custom test replace a built-in format. If it does not, bigjson renames the five shared formats of section 9 to private names in its copy of the schema before compiling, and maps the messages back.
+- That the npm names of question a are free: that npm has a package `big-json`, and that it refuses a new name which differs from an existing one only by punctuation.
+
+## 23. Changed after approval
+
+The owner approved this document on 2026-12-23. The corrections below were found the same day, while phase 0 was planned in detail with compiled code.
+
+| Section | It said | It says now | Why |
+|---|---|---|---|
+| 4 | The module table had no shared modules | Rows for `span`, `truth`, `kind`, `cancel`, `record`, `path`, `error`, and for `container` | Several modules need the same words and the same trait |
+| 4 | `source` only reads bytes and handles identities | It also refuses files that are not UTF-8 and finds the first record | Steps 1 and 2 of opening had no owner |
+| 4 | `scan` makes the outline; nothing decides the kind of a file | `doc` makes the outline and the text of records, and decides the kind | A record can be larger than memory, and `scan` works on bytes in memory; step 4 needs the scanner |
+| 4 | Nothing about the filter kind `json` | It is the validation of `scan` | `formats` depends on no other module |
+| 4 | "Depends on" was planned | It follows the compiled interfaces | The two differed |
+| 5 | Thumb position = record id divided by file size | The server sends each record's offset as `at`, and the thumb uses that | The same section says that the UI never computes with ids |
+| 5, 20 | A path always names the last of two equal keys | In an object above 64 MiB it names the first; the other one cannot be opened or zoomed into by path | Finding the last one would mean reading the whole object before a zoom opens |
+| 6 | Nothing about `--as` on an empty file, a file with only a byte-order mark, or white space beyond 64 MiB | `--as` wins; such a file counts as empty; only the first 64 MiB are looked at | Gaps |
+| 6, 17 | A zero byte at the start refuses the file | The message names UTF-16 or UTF-32 only if the pattern fits, otherwise "not text" | The message would be wrong for other binary files |
+| 6 | White space outside strings is removed from one-line text | A broken record keeps it, with line breaks as spaces | It is not JSON, so nothing tells its strings from the rest |
+| 6, 12 | Nothing about opening a broken record above 1 MiB | It shows its first 4 KiB and its size | An outline needs a valid record |
+| 6 | An outline is at most 1 MiB | Only its texts count, and it is cut after a whole item or member | It was not said what counts |
+| 6 | Nothing about the cost of an outline | It reads the whole record once and can be cancelled | A stub needs its size and number of children |
+| 6 | Nothing about very long member names | Above 4 KiB they are cut and end with `…` | Gap |
+| 6, 12 | A record always has a size | The size can be unknown for a while (`bytes` is `null`) | A member can be on screen before its end is found |
+| 6 | One reason for broken records, "empty line" | Seven fixed reasons | Gap |
+| 6 | Nothing about empty and very small files that change | An empty file has grown; a file below 4 bytes with a refused start or a new byte-order mark has changed | Gap |
+| 7, 12 | No message carried the error row of a document | `syntaxError` in the answer to `view.window` and in `view.records` | Section 6 promises that row |
+| 8, 12, 20 | Every share from the sample is marked `≈` | Not when the sample holds every record (`whole` in `profile.get`) | Those shares are exact |
+| 8, 12 | Members are reported, without saying what a member is | Id, name, type, number of children | Gap |
+| 8 | 256 MB for kept results | The same, with 256,000,000 bytes beside it | It could be read as 256 MiB |
+| 12 | CI fails when the TypeScript types are out of date | `cargo protocol-types` writes them, and a test in `cargo test` fails | It says how it works |
+| 12 | The example of `view.count` left out required fields | It has all of them | The example contradicted the table |
+| 12 | `record.get` has a field `id` for the record | The field is `record` | `id` is the number of every request |
+| 12 | `record.get` answers with text or outline and `rev` | Also `bytes`, `cut?`, `valid`, `reason?` | Opening a large record is what checks it |
+| 12 | `limits` without its fields | They are named | Gap |
+| 12 | `records` and `end` of a view, without saying when they are known | `null` until known; `index.progress` gives the end | Gap |
+| 12 | No message told other tabs about opened and closed files | The event `files.updated` | Open files are shared by all tabs (section 10) |
+| 12 | Preference keys not named; no first folder for `fs.list` | Keys named; recent files only from `fs.recent`; an empty `path` is the start folder | Gaps |
+| 12 | No general rules on units, `null` and unknown fields | Three rules under "Transport" | Gaps |
+| 17 | No rows for `bad_request`, `not_open`, `read_failed`, `cancelled` | One row for each | These cases had no code, or no row |
+| 18, 19 | CI on all three systems | On pull requests Linux only while the repository is private; all three on `main` and by hand | A macOS minute costs about ten times a Linux minute |
+| 18 | No Rust version | Pinned to 1.96.0 | The plans were compiled with it |
+| 19 | 0c needs nothing; 0a fixes all interfaces | 0c needs 0b; 0a fixes those of `bigjson-core` | `web/` imports the generated types; the others come in phase 1 |
+| 19 | 1d needs 1a and 1b | It needs 1e too | The server calls what 1e writes |
+| 19 | No package joined the parts of phase 1 | Package 1i | Nobody checked the acceptance points with the real program |
+| 19 | Nothing about CI and the built UI | From 1d on, the Rust job needs `web/dist` first | The program embeds the UI |
+| 19 | Nothing about the traits that 2b needs | 2b extends `Container` and `Condition` | Nothing in phase 1 needs those parts |
+| 19 | Phase 4: violations equal all oddities of the generator | Only for the three that an inferred schema can catch | The other two break no inferred rule |
+| 19 | No list of open points | Four points, each with its phase | They must be settled later |
+| 4, 22 | Everything was from memory | What was verified on 2026-12-23 is apart from what is open | It was checked |
+| First page | Status: waiting for the owner's approval | Approved, and corrected the same day | The owner approved it |
+| First page, question d | macOS and Windows minutes count several times over, from memory | The checked prices, and what follows for pull requests. The question stays open. | They were checked |
+| First page, 3, 19 | Package 1h waits for questions a and d | Only publishing waits for them | Packing the packages needs no account, and the name is kept in one place |
+| 5, 20 | An earlier duplicate can only be changed by editing the whole record | The same for any member that a path does not name, up to 1 MiB; in a larger record it cannot be changed | In an object above 64 MiB a path names the first member, and a raw edit stops at 1 MiB |
+| 12 | `cancel` did not name `record.get` | It stops the reading | Section 6 says that opening a very large record can be cancelled |
+| 12 | Nothing about `null` for `records` of a file, or for `size` and `mtime` in `fs.list` and `fs.recent` | They may be `null` | They can be unknown |
+| 12 | Nothing about `number` of an inserted record in `change.list` | It is that of the record it follows | An inserted record has no number of its own |
+| 15 | No row about exact shares | They are shown without `≈`; the preview always shows it | Follows from the change in section 8 |
+| 18 | Nothing about changes to documents only | They start no CI run, except for the cases file; the checks must not be made required | A pull request with documents only would wait for ever |
+| 19 | 2b needs nothing and names only `pass` and `session` | It needs 2a and names `container` and `cond` | It adds to both, and 2a writes `cond` |
+| 5, 20 | The rule on editing duplicates did not say where it holds | It holds inside a record. In an object that is the container on screen, each member can be edited directly. | There each member is a record with its own id |
+| 6 | Nothing about a byte that is not UTF-8 in a document | Inside a string of a record's text it breaks only that record; in the name of a member of the container on screen it breaks nothing; outside strings it ends the container | Around a string the structure can still be read, and a member's name is not part of the record's text |
+| 19 | The files of 2b left out `jsonl` and `doc` | They are named | Both implement the trait that 2b extends |
+| 12 | Nothing about `checked` without a spec | It is 0 | Nothing is tested then |
+| 12 | Not said when `end` becomes `"end"` | Without a spec, as soon as the last record that way is in the answer. With a spec it is `null` as long as records that way are not tested. | It saves an empty answer; with a spec, finding out could mean testing the rest of the file |
+| 12 | Nothing about a `count` above the limit, or 0 | Lowered without an error; 0 gives no records and `end: null` | Gap |
+| 12 | Nothing about a `{number}` outside the container | It leads to the first or the last record | Gap |
+| 7, 12 | A fraction leads to "the next record start" | The offset is defined, with fractions below 0 and above 1; the record starts at or after it | "Next" left open whether a record exactly there counts |
+| 12 | `inclusive` spoke of the record named by `from` | It holds for a fraction and a number too | Gap |
+| 7, 12 | An answer is cut "after 4 MiB of text" | At most 4 MiB of texts, but always at least one record | It was not said whether the record that crosses the limit is sent |
+| 12, 17 | `container_gone` was for a container replaced or deleted | Also for a container path that cannot be opened; `bad_id` only inside an open container | The two codes overlapped |
+| 12 | Nothing about `as` for a file that is already open | It is ignored; `file.reload` changes the kind | Gap |
+| 12 | Nothing about the order of `files.updated` | After the answer, and to the asking tab too | Gap |
+| 12 | Nothing about `cancel` of a request that has ended | An empty answer, not an error | Gap |
+| 12 | Nothing about a request that names a view of another tab | `not_open` | A view belongs to its tab |
+| 12 | Not said when `error` has `view` or `file` | Only when it answers no request and is about a view or a file | Gap |
+| 15 | Nothing about an `op` that the demo transport lacks | `internal`, with the `op` in the message | It shows a developer that a handler is missing |
+| 8 | The tests that work on broken records left out `$key` | It is in the list | The Conditions reference has it, and a member of a document can be a broken record |
+| 6, 12 | A *line* above 1 MiB is not checked just to draw it | Any record above 1 MiB, whatever the container | The reason is the size, not the kind of container |
+| 6 | Nothing about zooming into a broken record | It works when the text before the array or object can be read; otherwise `container_gone` | A large record with one bad byte can still be read item by item |
+| 12 | No address for the WebSocket | `GET /ws` | Gap |
+| 12 | `POST /upload` answers with the path of the copy | The status and the JSON for success and for failure | The form was not given |
+| 12 | Not said how failures at the start reach the page | As `error` events to the first tab, right after its answer to `hello` | Gap |
+| 8, 12 | Profiles are taken "on open"; `profile.ready` is sent also when a better profile replaces the first | When each profile starts, when `profile.get` waits, and which tabs get `profile.ready` | Containers inside a file, and several tabs, were left out |
+| 6, 12 | `files.updated` had four causes; no order of events for a file that grew | Growth is the fifth cause; three events in a fixed order | `size` and `records` of the file change, and every tab shows them |
+| 12, 14 | The name of a dropped file is used for display, without saying how | It is kept in a small file beside the copy, and deleted with it | Otherwise a tab would show the name that the server chose |
+| 12 | `--host` with `0.0.0.0` or `::` accepts the addresses of all network interfaces | IPv4 addresses for the first, IPv6 without link-local ones for the second | bigjson listens on that family |
+| 12 | `index.progress`: at most 10 a second | Which tabs get it, the rate for each container, and that the last one is always sent | Gap |
+| 12 | Nothing about views after `file.reload` | They are gone in every tab, and the page opens the one on screen again | Gap |
+| 12 | A `{number}` "waits for the index" | The answer comes at once and is pending; the same for a part of a document that is not read yet | It was not said what is sent while it waits |
+| 5 | Nothing about the path of a record of a container inside the file | It is named by position or key, not by id | A path has a record id only at its start |
+| 4 | No modules `failure` and `folders` in `crates/bigjson` | They are listed | The phase 1 plan needs them |
+| 13 | No way for tests to move the cache, the copies and the preferences | The variable `BIGJSON_DATA_DIR` | Tests must not touch the user's own folders |
+| 19 | 1f is one package, and 1c needs only 1b | A sentence below the table: 1f is built in two parts, and 1c waits for 1a too | The phase 1 plan refines the table |
+| 22 | Nothing about the contrast of the preview's colours | The measured values, and that package 5d has to change colours | They were measured on 2026-12-23 |
+| 5, 20 | Nothing about paths to members with very long names or names that are not UTF-8 | A limit: a name that is not UTF-8 anywhere on a path, or a name above 4 KiB in a container that is not the file itself, can end in `container_gone` | A path names a member by its name, and the page knows only the name it was sent |
+| 19 | The open points did not name the profile taken again after a change | A fifth point, for phase 3 | No message announces the new profile |
+| 4 | `if-addrs` was not among the intended crates | It is, with what was checked | The standard library cannot list network addresses |
+| 19 | 1d waits for 1a, 1b and 1e | The sentence below the table adds 1f-1 | Its last check uses the real page |
+| 6, 15 | "Reopen as …" is in the file's menu, which was described nowhere | A button `More` in the file's row in the sidebar opens it; the UI reference describes it | The preview has no menu for a file |
+| 20 | The limits did not name the length of a copy's name | 255 bytes | The table gathers the limits of this document |
