@@ -5,6 +5,7 @@
 
 mod access;
 mod list;
+mod locate;
 mod paths;
 
 use std::fs;

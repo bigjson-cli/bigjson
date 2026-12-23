@@ -96,6 +96,11 @@ impl Access {
             || self.roots.iter().any(|root| real.starts_with(root))
     }
 
+    /// Whether something in this canonical folder may be used, at any depth.
+    pub(super) fn reaches_into(&self, real: &Path) -> bool {
+        self.allows(real) || self.roots.iter().any(|root| root.starts_with(real))
+    }
+
     /// Whether a path that cannot be resolved lies in an allowed folder.
     fn would_allow(&self, full: &Path) -> bool {
         self.roots.is_empty()
