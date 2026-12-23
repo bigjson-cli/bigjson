@@ -374,6 +374,8 @@ enum Topic {
     },
     Files,
     Disk(FileChanged),
+    /// The same failure again says nothing new.
+    Error(ErrorReport),
     Other,
 }
 
@@ -420,6 +422,7 @@ impl Event {
             },
             ServerEvent::FilesUpdated(_) => Topic::Files,
             ServerEvent::FileChanged(changed) => Topic::Disk(changed.clone()),
+            ServerEvent::Error(report) => Topic::Error(report.clone()),
             _ => Topic::Other,
         };
         Self {

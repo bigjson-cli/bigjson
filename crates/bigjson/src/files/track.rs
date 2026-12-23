@@ -22,8 +22,8 @@ use super::profiles::ProfileState;
 use super::{File, Files, Shown, lock, not_open};
 use crate::failure::Failure;
 use crate::protocol::{
-    ContainerPath, ErrorCode, FileChange, FileChanged, FileId, IndexProgress, ProfileReady,
-    ServerEvent,
+    ContainerPath, ErrorCode, ErrorReport, FileChange, FileChanged, FileId, IndexProgress,
+    ProfileReady, ServerEvent,
 };
 use crate::server::work::internal;
 use crate::session::tab::Event;
@@ -336,11 +336,32 @@ impl Job {
         }
     }
 
+    /// Tells the pages that show the container why its index has ended early.
+    /// Otherwise they would show an estimate for ever and not say why.
+    fn report_failure(&self, files: &Files, failure: &Failure) {
+        let event = Event::new(ServerEvent::Error(ErrorReport {
+            re: None,
+            code: failure.code,
+            message: failure.message.clone(),
+            view: None,
+            file: Some(self.file),
+        }));
+        let hub = files.hub();
+        if self.is_root() {
+            hub.tell_all(&event);
+        } else {
+            hub.tell_viewers(&event, self);
+        }
+    }
+
     /// Blocks. Runs on a thread that does nothing else.
     fn index_now(&self, files: &Files) -> Result<(), Failure> {
         let shared = &files.shared;
         if let Some(gate) = &shared.hooks.index_gate {
             gate.wait(&self.cancel);
+        }
+        if let Some(kind) = shared.hooks.index_failure {
+            return Err(Error::Read(kind.into()).into());
         }
         let run = || self.container.index(&self.cancel);
         // The pass over a document is sequential. It needs no pool, and there it
@@ -389,9 +410,10 @@ async fn index(files: Files, job: Arc<Job>) {
         && !job.cancel.is_cancelled()
     {
         tracing::warn!("The index of a file ended early: {failure}");
-        if let Some(file) = job.owner.upgrade()
-            && failure.code == ErrorCode::Changed
-        {
+        if failure.code != ErrorCode::Changed {
+            job.report_failure(&files, &failure);
+        } else if let Some(file) = job.owner.upgrade() {
+            // This tells it with `file.changed`.
             files.check(&file);
         }
     }

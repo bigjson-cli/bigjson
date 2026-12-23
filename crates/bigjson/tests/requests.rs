@@ -336,6 +336,42 @@ fn progress_ends_with_done() {
 }
 
 #[test]
+fn an_index_that_fails_is_reported() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        index_failure: Some(std::io::ErrorKind::TimedOut),
+        ..with_profile()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let path = server.write("a.jsonl", numbered_lines(10));
+    let (mut one, mut two) = (server.tab(), server.tab());
+    let file = one.open(&path);
+    let view = one.view(&file);
+    let last = window(&view, json!({ "number": 10 }), 1, 1);
+    let id = one.send("view.window", last);
+    assert_eq!(one.answer(id)["end"], "pending");
+    gate.open();
+    assert_eq!(one.answer(id)["code"], "read_failed");
+    for tab in [&mut one, &mut two] {
+        let error = tab.event("error");
+        assert_eq!(
+            (&error["code"], &error["file"]),
+            (&json!("read_failed"), &file["id"])
+        );
+        assert_eq!((error.get("re"), error.get("view")), (None, None));
+        let message = error["message"].as_str().expect("a message");
+        assert!(
+            message.starts_with("The file cannot be read: "),
+            "{message}"
+        );
+    }
+    // Lines are found without the index.
+    let answer = one.window(&view, json!({ "fraction": 0 }), 1, 1);
+    assert_eq!(each(&answer, "text"), ["{\"n\":1}"]);
+}
+
+#[test]
 fn progress_is_not_too_frequent() {
     let server = Place::new().start_with(&[], with_profile());
     let line = format!("{{\"text\":\"{}\"}}\n", "x".repeat(1_000));

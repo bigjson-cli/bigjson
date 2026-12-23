@@ -1,5 +1,6 @@
 //! What tests of the server can change. The program never uses it.
 
+use std::io::ErrorKind;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -21,6 +22,8 @@ pub type MakeProfile = dyn Fn(&dyn Container, &Cancel) -> Result<Profile, Error>
 pub struct Hooks {
     /// No index starts to read before this gate is open.
     pub index_gate: Option<Gate>,
+    /// Every index ends with this error of the system.
+    pub index_failure: Option<ErrorKind>,
     /// No request about folders looks at the disk before this gate is open: a
     /// drive that hangs.
     pub folder_gate: Option<Gate>,
