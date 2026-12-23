@@ -54,6 +54,7 @@ it('no file is open', async () => {
   expect($('empty').hidden).toBe(true);
   expect($('content').hidden).toBe(false);
   expect(document.body.classList.contains('no-file')).toBe(false);
+  expect(text('st-format')).toBe('JSONL');
 });
 
 it('a narrow window', async () => {

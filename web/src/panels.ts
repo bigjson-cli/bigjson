@@ -5,6 +5,7 @@ import { mountBanners } from './banner.ts';
 import { resetLayers, toast } from './layers.ts';
 import type { Session } from './session.ts';
 import { mountSidebar } from './sidebar.ts';
+import { mountStatusBar } from './statusbar.ts';
 import { mountTopbar } from './topbar.ts';
 import { mountViewbar } from './viewbar.ts';
 
@@ -22,5 +23,6 @@ export function mountPanels(session: Session): void {
   mountTopbar(session, signal);
   mountViewbar(session);
   mountSidebar(session);
+  mountStatusBar(session);
   mountBanners(session);
 }
