@@ -252,6 +252,21 @@ fn completion_shows_nothing_outside() {
 }
 
 #[test]
+fn completion_does_not_say_what_is_outside() {
+    let place = Place::new();
+    let root = place.folder("root");
+    place.file("root/a.json");
+    place.folder("out/folder");
+    place.file("out/file");
+    let browser = place.browser(&[root]);
+    for name in ["folder", "file", "no"] {
+        let prefix = format!("out/{name}/../../root/a");
+        assert!(complete(&browser, prefix).is_empty(), "{name}");
+    }
+    assert_eq!(complete(&browser, "root/a".to_owned()).len(), 1);
+}
+
+#[test]
 fn hidden_names_are_completed_when_asked_for() {
     let place = Place::new();
     place.folder(".x");

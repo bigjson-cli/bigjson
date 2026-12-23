@@ -92,17 +92,18 @@ impl Browser {
         let prefix = &request.prefix;
         let name_at = prefix.rfind(is_separator).map_or(0, |at| at + 1);
         let (typed, name) = prefix.split_at(name_at);
-        // What was typed stays as it is, so that the paths continue it.
-        let folder = if prefix.is_empty() {
-            self.first_folder().to_path_buf()
+        let typed = if prefix.is_empty() {
+            self.first_folder()
         } else {
-            self.folders.start.join(typed)
+            Path::new(typed)
         };
+        // What was typed stays as it is, so that the paths continue it.
+        let folder = self.folders.start.join(typed);
         let name = name.to_lowercase();
 
         let mut found: Vec<_> = self
             .access
-            .resolve(&folder)
+            .resolve(typed)
             .ok()
             .and_then(|real| self.entries(&real).ok())
             .into_iter()

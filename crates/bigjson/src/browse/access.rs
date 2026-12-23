@@ -1,7 +1,8 @@
 //! The check of paths against `--root`.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::{Component, Path, PathBuf};
 
 use super::paths::{not_a_folder, path_failure, shown_path};
 use crate::failure::Failure;
@@ -64,27 +65,87 @@ impl Access {
     ///
     /// # Errors
     ///
-    /// `outside_root`, also for a path outside that does not exist;
+    /// `outside_root`, also for a path outside that does not exist, and for one
+    /// that leaves the roots on its way and comes back;
     /// `not_found`; `no_permission`; `read_failed` when the system reports
     /// another error.
     pub fn resolve(&self, path: &Path) -> Result<PathBuf, Failure> {
-        let full = self.start.join(path);
-        let outside = || {
-            Failure::new(
+        let real = if self.roots.is_empty() {
+            fs::canonicalize(self.start.join(path)).map_err(Refusal::System)
+        } else {
+            self.walk(path)
+        };
+        real.map_err(|refusal| match refusal {
+            Refusal::System(error) => path_failure(path, error),
+            Refusal::Outside => Failure::new(
                 ErrorCode::OutsideRoot,
                 format!(
                     "{} is outside the folders given with --root",
                     shown_path(path)
                 ),
-            )
+            ),
+        })
+    }
+
+    /// Goes along a path step by step, for when there are roots. The system
+    /// alone would only tell where the path ends: `out/x/../../in/a.json` ends
+    /// in the root `in`, but only if there is a folder `out/x`, and that is not
+    /// to be told. So a step out of a root ends the way, and outside there is
+    /// no step up. A link from outside into a root is fine.
+    fn walk(&self, path: &Path) -> Result<PathBuf, Refusal> {
+        let full;
+        let from_start = path.is_relative() && !path.has_root();
+        // `place` is canonical after each step.
+        let (mut place, steps) = if from_start {
+            (self.start.clone(), path.components())
+        } else {
+            full = self.start.join(path);
+            (PathBuf::new(), full.components())
         };
-        match fs::canonicalize(&full) {
-            Ok(real) if self.allows(&real) => Ok(real),
-            Ok(_) => Err(outside()),
-            // The error would tell what exists outside, so it is given only for
-            // a place inside.
-            Err(_) if !self.would_allow(&full) => Err(outside()),
-            Err(error) => Err(path_failure(path, error)),
+        // Steps up from the start folder tell nothing: the folders around it
+        // are there.
+        let mut around_start = from_start;
+        for step in steps {
+            match step {
+                Component::CurDir => {}
+                Component::Prefix(_) | Component::RootDir => place.push(step),
+                Component::ParentDir if around_start => {
+                    place.pop();
+                }
+                Component::ParentDir => {
+                    if !place.is_dir() && self.allows(&place) {
+                        return Err(Refusal::System(io::ErrorKind::NotADirectory.into()));
+                    }
+                    place.pop();
+                    if !self.allows(&place) {
+                        return Err(Refusal::Outside);
+                    }
+                }
+                Component::Normal(name) => {
+                    around_start = false;
+                    let next = place.join(name);
+                    let real = fs::canonicalize(&next).map_err(|error| {
+                        // The error would tell what exists outside, so it is
+                        // given only for a place inside.
+                        if self.would_allow(&next) {
+                            Refusal::System(error)
+                        } else {
+                            Refusal::Outside
+                        }
+                    })?;
+                    if self.allows(&place) && !self.allows(&real) {
+                        return Err(Refusal::Outside);
+                    }
+                    place = real;
+                }
+            }
+        }
+        // For a path that is only a root of the system, such as `C:\`.
+        let place = fs::canonicalize(&place).map_err(|_| Refusal::Outside)?;
+        if self.allows(&place) {
+            Ok(place)
+        } else {
+            Err(Refusal::Outside)
         }
     }
 
@@ -103,9 +164,14 @@ impl Access {
 
     /// Whether a path that cannot be resolved lies in an allowed folder.
     fn would_allow(&self, full: &Path) -> bool {
-        self.roots.is_empty()
-            || nearest_folder(full, LINKS_MAX).is_some_and(|real| self.allows(&real))
+        nearest_folder(full, LINKS_MAX).is_some_and(|real| self.allows(&real))
     }
+}
+
+/// Why a path cannot be used.
+enum Refusal {
+    Outside,
+    System(io::Error),
 }
 
 /// The canonical path of the last part of `path` that can be resolved. A link

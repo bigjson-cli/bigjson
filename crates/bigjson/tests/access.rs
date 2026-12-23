@@ -176,6 +176,66 @@ fn a_missing_path_does_not_say_what_is_outside() {
 }
 
 #[test]
+fn a_way_through_the_outside_does_not_say_what_is_there() {
+    let place = Place::new();
+    fs::create_dir(place.at("out").join("folder")).expect("a folder");
+    let access = place.limited();
+    for name in ["folder", "a.json", "no"] {
+        let path = format!("out/{name}/../../in/a.json");
+        for path in [PathBuf::from(&path), PathBuf::from(format!("in/../{path}"))] {
+            assert_eq!(access.resolve(&path), outside(&path));
+        }
+    }
+    let path = Path::new("in/../in/a.json");
+    assert_eq!(access.resolve(path), outside(path));
+}
+
+#[test]
+fn dots_inside_a_root_are_allowed() {
+    let place = Place::new();
+    fs::create_dir(place.at("in").join("folder")).expect("a folder");
+    let access = place.limited();
+    let file = place.at("in").join("a.json");
+    assert_eq!(
+        access.resolve(Path::new("in/folder/../a.json")),
+        Ok(file.clone())
+    );
+    // As the system does: a file has no parent folder to go to.
+    let path = Path::new("in/a.json/../a.json");
+    assert_eq!(access.resolve(path), Err(not_found(path)));
+}
+
+#[test]
+fn dots_at_the_front_lead_from_the_start_folder_into_a_root() {
+    let place = Place::new();
+    let folders = Folders::under(&place.at("data"), &place.at("out"));
+    let access = Access::new(&["../in".into()], &folders).expect("the root is a folder");
+    assert_eq!(
+        access.resolve(Path::new("../in/a.json")),
+        Ok(place.at("in").join("a.json"))
+    );
+    for path in ["../in2/a.json", "../in2/no", "../in2/../in/a.json"] {
+        let path = Path::new(path);
+        assert_eq!(access.resolve(path), outside(path));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_way_through_a_link_that_leaves_is_refused() {
+    use std::os::unix::fs::symlink;
+
+    let place = Place::new();
+    symlink(place.at("out"), place.at("in/away")).expect("a link");
+    symlink(place.at("in/a.json"), place.at("out/back")).expect("a link");
+    let access = place.limited();
+    for path in ["in/away/back", "in/away/../in/a.json"] {
+        let path = place.at(path);
+        assert_eq!(access.resolve(&path), outside(&path));
+    }
+}
+
+#[test]
 fn a_missing_path_inside_is_not_found() {
     let place = Place::new();
     let access = place.limited();
