@@ -1,0 +1,120 @@
+// What the end-to-end tests share: a program of their own, the rows of the page,
+// and the check that the page reports no fault.
+//
+// Nothing here waits a fixed time. A test waits for what a frame shows, and where
+// it needs rows that have stopped moving, for two equal readings, each taken
+// after the next frames were drawn.
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import { type Program, type StartOptions, startProgram } from './program.ts';
+
+export { expect };
+
+interface Fixtures {
+  /** Starts a program with the test's own data folder. It is stopped after the test. */
+  run: (options?: Omit<StartOptions, 'data'>) => Promise<Program>;
+  /** Everything that the console and the security policy have told. */
+  said: string[];
+}
+
+export const test = base.extend<Fixtures>({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the names of the fixtures from here.
+  run: async ({}, use, testInfo) => {
+    const programs: Program[] = [];
+    await use(async (options = {}) => {
+      const program = await startProgram({ ...options, data: testInfo.outputPath('run') });
+      programs.push(program);
+      return program;
+    });
+    for (const program of programs) await program.stop();
+  },
+
+  said: [
+    async ({ page }, use) => {
+      const said: string[] = [];
+      const violations: string[] = [];
+      await page.exposeFunction('reportViolation', (what: string) => violations.push(what));
+      await page.addInitScript(() => {
+        document.addEventListener('securitypolicyviolation', (event) => {
+          const report = (window as unknown as { reportViolation(what: string): void }).reportViolation;
+          report(`${event.violatedDirective}: ${event.blockedURI}`);
+        });
+      });
+      page.on('console', (message) => said.push(`${message.type()}: ${message.text()}`));
+      page.on('pageerror', (error) => said.push(`error: ${error.message}`));
+      await use(said);
+      // Every page of every test.
+      expect(violations, 'violations of the security policy').toEqual([]);
+      expect(
+        said.filter((line) => line.startsWith('error: ') && !LOST_CONNECTION.test(line)),
+        'errors of the page',
+      ).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+/** A browser tells itself that the program that a test has ended is not there. */
+const LOST_CONNECTION = /WebSocket|ERR_CONNECTION|ERR_EMPTY_RESPONSE|establish a connection|connect to/i;
+
+/** The rows that are drawn, not the hidden ones that are only measured. */
+export const rows = (page: Page): Locator => page.locator('#viewport .flow .row');
+
+/** The first row whose record has this number. */
+export const record = (page: Page, number: string): Locator =>
+  rows(page).filter({ has: page.locator('.num', { hasText: new RegExp(`^${number}$`) }) });
+
+const nextFrames = (page: Page): Promise<void> =>
+  page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+
+/** The texts of the rows on screen, once they have stopped moving. */
+export async function screen(page: Page): Promise<string[]> {
+  const read = () =>
+    page.evaluate(() => {
+      const view = document.querySelector('#viewport');
+      if (!view) return [];
+      const box = view.getBoundingClientRect();
+      return [...view.querySelectorAll('.flow .row')]
+        .filter((row) => {
+          const at = row.getBoundingClientRect();
+          return at.bottom > box.top + 1 && at.top < box.bottom - 1;
+        })
+        .map((row) => row.textContent ?? '');
+    });
+  let before: string[] = [];
+  await expect(async () => {
+    await nextFrames(page);
+    const now = await read();
+    const isStill = now.length > 0 && JSON.stringify(now) === JSON.stringify(before);
+    before = now;
+    expect(isStill, 'the rows have stopped moving').toBe(true);
+  }).toPass();
+  return before;
+}
+
+/** Opens the link and waits for the first record. */
+export async function openPage(page: Page, program: Program): Promise<void> {
+  await page.goto(program.url);
+  await expect(record(page, '1')).toBeVisible();
+}
+
+/** The member `orders` of `orders.json`, opened on its own. */
+export async function zoomIntoOrders(page: Page): Promise<void> {
+  // A small list stands on one line with its name, a large one is a stub: the
+  // menu of the row leads into both. The click is on the number, which does nothing.
+  await rows(page).filter({ hasText: '"orders"' }).locator('.num').click();
+  await page
+    .getByRole('group', { name: 'Actions for this line' })
+    .getByRole('button', { name: 'More' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Zoom in' }).click();
+  await expect(page.locator('#crumbs button')).toHaveCount(2);
+  await expect(record(page, '1')).toBeVisible();
+}
+
+/** The wheel over the records. */
+export async function wheel(page: Page, pixels: number, times = 1): Promise<void> {
+  await page.locator('#viewport').hover();
+  for (let turn = 0; turn < times; turn++) await page.mouse.wheel(0, pixels);
+}

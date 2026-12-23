@@ -1,0 +1,117 @@
+// The ways to open a file, what is kept between runs, and the end of the program.
+import { existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, openPage, record, test } from './page.ts';
+import { generate } from './program.ts';
+
+const LINES = '{"from":"a file of the test"}\n{"second":2}\n';
+
+/** A folder of the test with one file in it, in which the program is started. */
+async function folder(path: string, name: string): Promise<{ cwd: string; file: string }> {
+  await mkdir(path, { recursive: true });
+  const file = join(path, name);
+  writeFileSync(file, LINES);
+  // A whole second, so that the page and the file system name the same time.
+  utimesSync(file, new Date('2026-05-04T10:00:00Z'), new Date('2026-05-04T10:00:00Z'));
+  return { cwd: path, file };
+}
+
+/** Drops a file on the page, as a browser does: its name, size, time and bytes, and no path. */
+async function drop(page: Page, name: string, content: string, modified: number): Promise<void> {
+  await page.evaluate(
+    ({ name, content, modified }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([content], name, { lastModified: modified }));
+      for (const type of ['dragenter', 'dragover', 'drop']) {
+        window.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+      }
+    },
+    { name, content, modified },
+  );
+}
+
+const copiesIn = (data: string): string[] => {
+  const copies = join(data, 'data', 'cache', 'copies');
+  return existsSync(copies) ? readdirSync(copies) : [];
+};
+
+test('opens by double click', async ({ page, run }, testInfo) => {
+  const { cwd } = await folder(testInfo.outputPath('files'), 'chosen.jsonl');
+  const program = await run({ cwd });
+  await page.goto(program.url);
+  await page.locator('#empty-open').click();
+  await page.getByRole('option', { name: /chosen\.jsonl/ }).dblclick();
+  await expect(record(page, '1')).toContainText('a file of the test');
+  await expect(page.locator('#file-name')).toHaveText('chosen.jsonl');
+  await expect(page.getByRole('dialog', { name: 'Open files' })).toHaveCount(0);
+});
+
+test('opens a dropped file', async ({ page, run }, testInfo) => {
+  const { cwd, file } = await folder(testInfo.outputPath('files'), 'dropped.jsonl');
+  const program = await run({ cwd });
+  await page.goto(program.url);
+  await expect(page.locator('#empty')).toBeVisible();
+  await drop(page, 'dropped.jsonl', LINES, statSync(file).mtimeMs);
+  await expect(record(page, '1')).toContainText('a file of the test');
+  await expect(page.locator('.top-path')).toContainText(join('files', 'dropped.jsonl'));
+  expect(copiesIn(testInfo.outputPath('run'))).toEqual([]);
+});
+
+test('offers a copy', async ({ page, run }, testInfo) => {
+  const program = await run();
+  await page.goto(program.url);
+  await expect(page.locator('#empty')).toBeVisible();
+  await drop(page, 'nowhere.jsonl', '{"only":"in the browser"}\n', Date.UTC(2026, 0, 2));
+  await page.getByRole('button', { name: /Open a copy/ }).click();
+  await expect(record(page, '1')).toContainText('in the browser');
+  await expect(page.locator('#file-name')).toHaveText('nowhere.jsonl');
+  // The copy and the file with its name.
+  expect(copiesIn(testInfo.outputPath('run'))).toHaveLength(2);
+});
+
+test('keeps the settings', async ({ page, run }, testInfo) => {
+  const path = generate('events.jsonl', { records: 2_000 });
+  const first = await run({ files: [path] });
+  await openPage(page, first);
+  const theme = await page.locator('html').getAttribute('data-theme');
+  const other = theme === 'dark' ? 'light' : 'dark';
+  const wrap = page.locator('#toggle-wrap');
+  const depth = page.locator('#depth button[data-depth="3"]');
+  await page.locator('#toggle-theme').click();
+  await wrap.click();
+  await depth.click();
+  await expect(wrap).toHaveAttribute('aria-pressed', 'true');
+
+  const stored = join(testInfo.outputPath('run'), 'data', 'config', 'bigjson.json');
+  await expect
+    .poll(() => (existsSync(stored) ? JSON.parse(readFileSync(stored, 'utf8')) : null))
+    .toMatchObject({ theme: other, wrap: true, depth: 3 });
+  await first.stop();
+
+  const second = await run({ files: [path] });
+  // The theme is in the page before any script runs: nothing flashes.
+  const response = await page.goto(second.url);
+  expect(await response?.text()).toContain(`<html lang="en" data-theme="${other}">`);
+  await expect(record(page, '1')).toBeVisible();
+  await expect(wrap).toHaveAttribute('aria-pressed', 'true');
+  await expect(depth).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', other);
+});
+
+test('says that it stopped', async ({ page, run }) => {
+  const program = await run({ files: [generate('events.jsonl', { records: 2_000 })] });
+  await openPage(page, program);
+  await program.stop();
+  const banner = page.locator('.banner.connection');
+  await expect(banner).toContainText('bigjson stopped.', { timeout: 7_000 });
+  await expect(banner).toContainText('npx bigjson ');
+});
+
+test('the default link opens', async ({ page, run }) => {
+  // The other tests take a port from the system. A user gets the first free one
+  // from 4190 on, and 4190 is a port that the Fetch standard tells browsers to refuse.
+  const program = await run({ files: [generate('events.jsonl', { records: 2_000 })], port: null });
+  await openPage(page, program);
+});
