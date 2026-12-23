@@ -8,8 +8,9 @@ use std::io::Write;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use bigjson::server::testing::Hooks;
 use serde_json::json;
-use support::http::{Answer, connect, write_head};
+use support::http::{Answer, connect, read_answer, write_head};
 use support::server::{Place, Server, is_empty};
 use support::tab::Tab;
 
@@ -245,6 +246,45 @@ fn an_upload_is_not_limited_to_2_mb() {
     wait_until("the copy begins", || files() > before);
     drop(stream);
     wait_until("the copy is deleted", || files() == before);
+}
+
+#[test]
+fn an_upload_that_sends_nothing_is_ended() {
+    let hooks = Hooks {
+        upload_pause_max: Some(Duration::from_millis(500)),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let copies = server.place.folders().copies;
+    let lines = [
+        "POST /upload HTTP/1.1".to_owned(),
+        format!("Host: {}", server.host()),
+        format!("Origin: http://{}", server.host()),
+        "Content-Length: 1000".to_owned(),
+        "X-File-Name: a.json".to_owned(),
+        server.own_cookie(),
+    ];
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    // More than the server copies at the same time. One byte each, then nothing.
+    let mut stalled: Vec<_> = (0..20)
+        .map(|_| {
+            let mut stream = connect(server.address());
+            write_head(&mut stream, &lines);
+            stream.write_all(b"1").expect("a byte is sent");
+            stream
+        })
+        .collect();
+    // One that sends has its turn all the same.
+    assert_eq!(server.upload("b.json", b"[1]").status, 200);
+    for stream in &mut stalled {
+        let answer = read_answer(stream);
+        assert_eq!(answer.status, 500);
+        let failure: serde_json::Value = serde_json::from_slice(&answer.body).expect("JSON");
+        assert_eq!(failure["code"], "upload");
+    }
+    // The copy of `b.json` and its name file.
+    let files = || fs::read_dir(&copies).expect("the folder").count();
+    wait_until("the other copies are deleted", || files() == 2);
 }
 
 fn wait_until(what: &str, is_so: impl Fn() -> bool) {

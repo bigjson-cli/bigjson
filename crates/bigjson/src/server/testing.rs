@@ -29,6 +29,8 @@ pub struct Hooks {
     /// A panic in it is a panic in the work of the request.
     pub before_request: Option<Arc<BeforeRequest>>,
     pub profile: Option<Arc<MakeProfile>>,
+    /// How long an upload may send nothing.
+    pub upload_pause_max: Option<Duration>,
 }
 
 /// Holds threads until it is opened.
