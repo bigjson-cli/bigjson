@@ -6,11 +6,11 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use super::fan::{Values, as_number, calculated, calculation, walk};
-use super::lexer::Comparison;
+use super::lexer::{Arithmetic, Comparison};
 use super::number::Number;
 use super::outside::Outside;
 use super::program::{Items, Logic, Operand, Program, Scope, Test, TestKind};
-use super::tree::{Function, Kind, TextTest};
+use super::tree::{Function, Kind, Literal, TextTest};
 use super::value::{Val, compact, equal, is_unique, order};
 use super::{Content, MetaField, Subject};
 use crate::kind::ValueKind;
@@ -151,34 +151,24 @@ impl<'a> Place<'_, 'a> {
         }
     }
 
+    /// Calls of `any`, `all` and `count` lead back here, up to the limit of
+    /// nesting. So each kind has a function of its own: together their values
+    /// would need much more of the stack for each level.
     fn known<O: Outside>(self, test: &'a TestKind<O::Picker>) -> bool {
         match test {
             TestKind::Compare(comparison, left, right) => {
-                let (left, right) = (self.read::<O>(left), self.read::<O>(right));
-                left.some_pair::<O>(&right, |left, right| compare::<O>(*comparison, left, right))
+                self.is_pair::<O>(left, right, |left, right| {
+                    compare::<O>(*comparison, left, right)
+                })
             }
+            TestKind::Text(test, left, right) => self.is_pair::<O>(left, right, |left, right| {
+                test_text::<O>(*test, left, right)
+            }),
             TestKind::In {
                 value,
                 negated,
                 list,
-            } => {
-                let value = self.read::<O>(value);
-                let listed = |value: &Val<'a>| {
-                    list.iter()
-                        .any(|literal| equal::<O>(value, &Val::literal(literal)))
-                };
-                if *negated {
-                    // No value may be in the list, and a test on "no number" is
-                    // false.
-                    !value.some::<O>(|value| matches!(value, Val::NoNumber) || listed(value))
-                } else {
-                    value.some::<O>(listed)
-                }
-            }
-            TestKind::Text(test, left, right) => {
-                let (left, right) = (self.read::<O>(left), self.read::<O>(right));
-                left.some_pair::<O>(&right, |left, right| test_text::<O>(*test, left, right))
-            }
+            } => self.is_in::<O>(value, *negated, list),
             TestKind::Matches(value, regex) => self
                 .read::<O>(value)
                 .some::<O>(|value| matches!(value, Val::Text(text) if regex.is_match(text))),
@@ -189,17 +179,54 @@ impl<'a> Place<'_, 'a> {
             } => self.operand::<O>(value).some::<O>(|value| {
                 !matches!(value, Val::NoNumber) && is_kind::<O>(value, *kind) != *negated
             }),
-            TestKind::Search(needle) => match self.item {
-                None => self.record.contains(needle),
-                Some(item) => {
-                    item_text::<O>(item).is_some_and(|text| needle.find(text.as_bytes()).is_some())
-                }
-            },
-            TestKind::SearchPattern(regex) => match self.item {
-                None => regex.is_match(self.record.readable()),
-                Some(item) => item_text::<O>(item).is_some_and(|text| regex.is_match(&text)),
-            },
+            TestKind::Search(needle) => self.finds::<O>(needle),
+            TestKind::SearchPattern(regex) => self.finds_pattern::<O>(regex),
             TestKind::Bare(value) => self.operand::<O>(value).some::<O>(Val::is_true),
+        }
+    }
+
+    fn is_pair<O: Outside>(
+        self,
+        left: &'a Operand<O::Picker>,
+        right: &'a Operand<O::Picker>,
+        test: impl Fn(&Val<'a>, &Val<'a>) -> bool,
+    ) -> bool {
+        let (left, right) = (self.read::<O>(left), self.read::<O>(right));
+        left.some_pair::<O>(&right, test)
+    }
+
+    fn is_in<O: Outside>(
+        self,
+        value: &'a Operand<O::Picker>,
+        negated: bool,
+        list: &'a [Literal],
+    ) -> bool {
+        let value = self.read::<O>(value);
+        let listed = |value: &Val<'a>| {
+            list.iter()
+                .any(|literal| equal::<O>(value, &Val::literal(literal)))
+        };
+        if negated {
+            // No value may be in the list, and a test on "no number" is false.
+            !value.some::<O>(|value| matches!(value, Val::NoNumber) || listed(value))
+        } else {
+            value.some::<O>(listed)
+        }
+    }
+
+    fn finds<O: Outside>(self, needle: &memchr::memmem::Finder<'_>) -> bool {
+        match self.item {
+            None => self.record.contains(needle),
+            Some(item) => {
+                item_text::<O>(item).is_some_and(|text| needle.find(text.as_bytes()).is_some())
+            }
+        }
+    }
+
+    fn finds_pattern<O: Outside>(self, regex: &regex::Regex) -> bool {
+        match self.item {
+            None => regex.is_match(self.record.readable()),
+            Some(item) => item_text::<O>(item).is_some_and(|text| regex.is_match(&text)),
         }
     }
 
@@ -216,11 +243,7 @@ impl<'a> Place<'_, 'a> {
             Operand::Path { start, rest } => return walk::<O>(self.values[*start].clone(), rest),
             Operand::Call(function, value) => return self.call::<O>(*function, value),
             Operand::Items(items) => self.items::<O>(items),
-            Operand::Calculation(first, others) => {
-                let others = others.iter();
-                let others = others.map(|(operator, other)| (*operator, self.read::<O>(other)));
-                return calculation(self.read::<O>(first), others);
-            }
+            Operand::Calculation(first, others) => return self.calculate::<O>(first, others),
             Operand::Negative(value) => {
                 return self
                     .read::<O>(value)
@@ -228,6 +251,21 @@ impl<'a> Place<'_, 'a> {
             }
             Operand::Logic(logic) => Val::Boolean(self.logic::<O>(logic).is_true()),
         })
+    }
+
+    /// The operands are read before anything is calculated, so that less is on
+    /// the stack while they are.
+    fn calculate<O: Outside>(
+        self,
+        first: &'a Operand<O::Picker>,
+        others: &'a [(Arithmetic, Operand<O::Picker>)],
+    ) -> Values<'a> {
+        let first = self.read::<O>(first);
+        let mut values = Vec::with_capacity(others.len());
+        for (operator, other) in others {
+            values.push((*operator, self.read::<O>(other)));
+        }
+        calculation(first, values.into_iter())
     }
 
     fn call<O: Outside>(self, function: Function, value: &'a Operand<O::Picker>) -> Values<'a> {
@@ -268,25 +306,28 @@ impl<'a> Place<'_, 'a> {
     fn test_items<O: Outside>(
         self,
         items: &'a Items<O::Picker>,
-        mut values: impl Iterator<Item = Val<'a>>,
+        values: impl Iterator<Item = Val<'a>>,
     ) -> Val<'a> {
         let mut inner = Inner::default();
-        let mut passes = |item: Val<'a>| {
+        let mut count = 0;
+        for item in values {
             inner.fill::<O>(&items.scope, &item);
             let place = Place {
                 record: self.record,
                 values: &inner.values,
                 item: Some(&item),
             };
-            place.logic::<O>(&items.condition).is_true()
-        };
-        match items.function {
-            Function::All => Val::Boolean(values.all(passes)),
-            Function::Count => {
-                let count = values.fold(0, |count, item| count + u64::from(passes(item)));
-                Val::Number(Number::count(count))
+            let passes = place.logic::<O>(&items.condition).is_true();
+            match items.function {
+                Function::Count => count += u64::from(passes),
+                Function::All if !passes => return Val::Boolean(false),
+                Function::Any if passes => return Val::Boolean(true),
+                _ => {}
             }
-            _ => Val::Boolean(values.any(passes)),
+        }
+        match items.function {
+            Function::Count => Val::Number(Number::count(count)),
+            function => Val::Boolean(function == Function::All),
         }
     }
 }

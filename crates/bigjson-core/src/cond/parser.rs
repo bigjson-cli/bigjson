@@ -148,6 +148,13 @@ impl<'a> Parser<'a> {
 
     fn test(&mut self) -> Parsed<Tree> {
         let value = self.operand()?;
+        // On its own, so that what it needs is not on the stack while the
+        // operand is read, which can be nested deeply.
+        self.test_of(value)
+    }
+
+    /// What follows the first operand of a test, or the operand alone.
+    fn test_of(&mut self, value: Tree) -> Parsed<Tree> {
         let keyword = match self.kind() {
             Some(Lexical::Compare(comparison)) => {
                 self.at += 1;
