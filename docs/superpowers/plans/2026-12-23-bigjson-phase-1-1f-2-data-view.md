@@ -73,3 +73,17 @@ Files: `src/dataview.ts`; `test/scroller.test.ts`. One test of 1f-1, `the page s
 - [x] `demo.html` in Chromium, with `delay` and `indexing`: `clickstream-2026.jsonl` scrolls, jumps and drags to its end; `orders.json` zooms into `orders` and back; Wrap, Colours, both themes
 - [x] The same page with a sample file made for the look: repeated names, HTML in names and values, broken lines, a record of 5 MB with stubs, 150,000 numbers in one list, 3,000 levels
 - [x] Each test was seen to fail with the code that it guards broken
+
+## Task 8: after the review
+
+Each test below was seen to fail before its fix, or with the code that it guards broken.
+
+- [x] **+** `a long run of blanks is read in one go`: 1 MiB of blanks in a broken line and in the error row
+- [x] **+** `a text that comes after a small scroll up does not move the rows`: the rows after a value are held only when it begins above the view; one that begins on screen grows downwards
+- [x] **+** `fast presses go on from line to line`, `a current line just below the view is off screen`: a key sees what the key before it did, also before the next frame
+- [x] **+** `the end of the indexed part can be asked for again`: only the moves of one drag are not asked twice
+- [x] **+** `the lines of records that are gone are freed`, `lines are kept for a number of records`, `lines are kept up to a total`: at most 1,000 records or 200,000 lines, and always the newest 100 records
+- [x] **+** `a stub that could not be read is tried again`; the same for a record that is a long text
+- [x] **+** `row elements are kept for a while`, `a button gives the focus to the view`, `nobody waits for the text of a record that was closed again`, `a place that is not shown any more draws nothing`
+- [x] `down and up again` is one test with exactly that name
+- [x] **+** `a line is found fast in a large and deep record`: only the keys of lines on the path are built
