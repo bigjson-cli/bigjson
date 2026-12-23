@@ -2,6 +2,9 @@
 
 use std::borrow::Cow;
 
+use crate::limits::ONE_LINE_MAX_BYTES;
+use crate::scan::{OneLine, Spacing};
+
 /// The text between the quotes of a JSON string.
 fn inside(literal: &[u8]) -> &[u8] {
     literal
@@ -70,4 +73,75 @@ fn code_unit(text: &[u8]) -> Option<u32> {
     digits.iter().try_fold(0, |number, &digit| {
         Some(number * 16 + char::from(digit).to_digit(16)?)
     })
+}
+
+/// Whether a name, as it is written between its quotes, stands for `name`.
+/// `literal` includes the quotes.
+pub(crate) fn is_name(literal: &[u8], name: &str) -> bool {
+    let written = inside(literal);
+    if written == name.as_bytes() {
+        return true;
+    }
+    // The shortest and the longest way to write a name: 6 bytes for one letter
+    // (`\u0061`), and 1 byte that is not UTF-8 for the 3 bytes of `�`.
+    if written.len() > 6 * name.len() || 3 * written.len() < name.len() {
+        return false;
+    }
+    let plain = !written.contains(&b'\\') && std::str::from_utf8(written).is_ok();
+    !plain && decode(written) == name
+}
+
+pub(super) fn one_line(text: &[u8], spacing: Spacing) -> OneLine {
+    let limit = usize::try_from(ONE_LINE_MAX_BYTES).expect("the limit is small");
+    let mut line = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut before = ' ';
+    let mut chunk_end = 0;
+    for chunk in text.utf8_chunks() {
+        let chunk_start = chunk_end;
+        let invalid_start = chunk_start + chunk.valid().len();
+        let characters = chunk
+            .valid()
+            .char_indices()
+            .map(move |(at, character)| (chunk_start + at, character));
+        let replaced =
+            (!chunk.invalid().is_empty()).then_some((invalid_start, char::REPLACEMENT_CHARACTER));
+        chunk_end = invalid_start + chunk.invalid().len();
+
+        for (at, character) in characters.chain(replaced) {
+            let after = std::mem::replace(&mut before, character);
+            if spacing == Spacing::Remove {
+                if !in_string && matches!(character, ' ' | '\t' | '\n' | '\r') {
+                    continue;
+                }
+                if escaped {
+                    escaped = false;
+                } else if character == '"' {
+                    in_string = !in_string;
+                } else {
+                    escaped = in_string && character == '\\';
+                }
+            }
+            let written = match character {
+                '\n' if after == '\r' => continue,
+                '\n' | '\r' => ' ',
+                other => other,
+            };
+            if line.len() + written.len_utf8() > limit {
+                let cut = text[at..].iter().any(|byte| !is_space(*byte));
+                return OneLine { text: line, cut };
+            }
+            line.push(written);
+        }
+    }
+    OneLine {
+        text: line,
+        cut: false,
+    }
+}
+
+/// White space of JSON.
+pub(crate) fn is_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
 }

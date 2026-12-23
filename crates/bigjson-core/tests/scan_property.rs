@@ -3,8 +3,13 @@
 mod generated;
 
 use bigjson_core::kind::ValueKind;
-use bigjson_core::scan::{JsonError, JsonFault, decode_string, validate};
-use generated::{deep_json, spaces};
+use bigjson_core::limits::ONE_LINE_MAX_BYTES;
+use bigjson_core::path::PathStep;
+use bigjson_core::scan::{
+    Child, JsonError, JsonFault, Picker, Spacing, Value, children, decode_string, one_line,
+    validate,
+};
+use generated::{Json, container, decoded, deep_json, json, spaces};
 use proptest::prelude::*;
 
 fn cases(cases: u32) -> ProptestConfig {
@@ -169,4 +174,209 @@ fn numbers_follow_the_standard() {
     assert_eq!(fault(b"[5.]"), (JsonFault::Unexpected, 3));
     assert_eq!(fault(b"+1"), (JsonFault::Unexpected, 0));
     assert_eq!(fault(b"0x1"), (JsonFault::Unexpected, 1));
+}
+
+fn key(name: &str) -> PathStep {
+    PathStep::Key(name.to_owned())
+}
+
+/// The value at a path, by the rules of `Picker`. `serde_json` too keeps the
+/// last of two members with the same name.
+fn at_path<'a>(value: &'a serde_json::Value, path: &[PathStep]) -> Option<&'a serde_json::Value> {
+    path.iter().try_fold(value, |value, step| match step {
+        PathStep::Key(name) => value.as_object()?.get(name),
+        PathStep::Position(position) => value.as_array()?.get(usize::try_from(*position).ok()?),
+    })
+}
+
+/// A path that follows the value where it can. `choices` decide which way.
+fn path_into(value: &Json, choices: &[(u8, bool)]) -> Vec<PathStep> {
+    let nothing = Json::Scalar("null".to_owned());
+    let mut value = value;
+    let mut path = Vec::new();
+    for &(choice, exists) in choices {
+        let choice = usize::from(choice);
+        match value {
+            Json::List(items) if exists && !items.is_empty() => {
+                let position = choice % items.len();
+                path.push(PathStep::Position(position as u64));
+                value = &items[position];
+            }
+            Json::Object(members) if exists && !members.is_empty() => {
+                let (name, inner) = &members[choice % members.len()];
+                path.push(key(&decoded(name)));
+                value = inner;
+            }
+            _ => {
+                path.push(if choice % 2 == 0 {
+                    PathStep::Position(choice as u64)
+                } else {
+                    key("a")
+                });
+                value = &nothing;
+            }
+        }
+    }
+    path
+}
+
+fn text_of(text: &str, value: Value) -> &str {
+    &text[value.span.range()]
+}
+
+proptest! {
+    #[test]
+    fn picking_equals_reading_the_value(
+        value in prop_oneof![container(), json()],
+        spaces in spaces(),
+        choices in prop::collection::vec(
+            prop::collection::vec((any::<u8>(), prop::bool::weighted(0.9)), 0..5),
+            0..=5,
+        ),
+    ) {
+        let text = value.spaced(&spaces);
+        let parsed = value.parsed();
+        let paths: Vec<_> = choices.iter().map(|choices| path_into(&value, choices)).collect();
+        let mut found = vec![None; 3];
+        Picker::new(&paths).pick(text.as_bytes(), &mut found).expect("it is valid");
+        prop_assert_eq!(found.len(), paths.len());
+        for (path, found) in paths.iter().zip(found) {
+            let found: Option<serde_json::Value> = found
+                .map(|value| serde_json::from_str(text_of(&text, value)).expect("it is valid"));
+            prop_assert_eq!(found.as_ref(), at_path(&parsed, path), "{:?}", path);
+        }
+    }
+
+    #[test]
+    fn children_cover_the_text(value in container(), spaces in spaces()) {
+        let text = value.spaced(&spaces);
+        let found: Vec<Child> = children(text.as_bytes())
+            .collect::<Result<_, _>>()
+            .expect("it is valid");
+        // Written without white space, each child is what the tree holds, and
+        // between two children nothing but white space, `,` and `:` is left.
+        let expected: Vec<(Option<&str>, &Json)> = match &value {
+            Json::List(items) => items.iter().map(|item| (None, item)).collect(),
+            Json::Object(members) => members
+                .iter()
+                .map(|(name, value)| (Some(name.as_str()), value))
+                .collect(),
+            Json::Scalar(_) => unreachable!("it is a container"),
+        };
+        prop_assert_eq!(found.len(), expected.len());
+        let mut between = String::new();
+        let mut end = 0;
+        for (child, (name, value)) in found.iter().zip(expected) {
+            prop_assert_eq!(child.key.map(|key| &text[key.range()]), name);
+            let written = text_of(&text, child.value);
+            prop_assert_eq!(validate(written.as_bytes()).map(|value| value.kind), Ok(child.value.kind));
+            prop_assert_eq!(
+                serde_json::from_str::<serde_json::Value>(written).expect("it is valid"),
+                value.parsed()
+            );
+            for span in child.key.into_iter().chain([child.value.span]) {
+                between.push_str(&text[end..span.range().start]);
+                end = span.range().end;
+            }
+        }
+        between.push_str(&text[end..]);
+        prop_assert!(between.chars().all(|c| "[]{},: \t\r\n".contains(c)), "{between}");
+    }
+
+    #[test]
+    fn one_line_equals_compact_json(value in json(), spaces in spaces()) {
+        let compact = value.compact();
+        prop_assume!(compact.len() as u64 <= ONE_LINE_MAX_BYTES);
+        let line = one_line(value.spaced(&spaces).as_bytes(), Spacing::Remove);
+        prop_assert_eq!(line.text, compact);
+        prop_assert!(!line.cut);
+    }
+
+    #[test]
+    fn a_one_line_text_never_breaks_the_rules(
+        bytes in prop::collection::vec(
+            prop_oneof![any::<u8>(), prop::sample::select(b"\"\\ \r\n\xc3".to_vec())],
+            0..6_000,
+        ),
+        remove in any::<bool>(),
+    ) {
+        let spacing = if remove { Spacing::Remove } else { Spacing::Keep };
+        let line = one_line(&bytes, spacing);
+        prop_assert!(line.text.len() as u64 <= ONE_LINE_MAX_BYTES);
+        prop_assert!(!line.text.contains(['\n', '\r']));
+        if !remove {
+            let whole = String::from_utf8_lossy(&bytes)
+                .replace("\r\n", " ")
+                .replace(['\n', '\r'], " ");
+            prop_assert!(whole.starts_with(&line.text));
+            let left_out = &whole[line.text.len()..];
+            prop_assert_eq!(line.cut, !left_out.trim_matches([' ', '\t']).is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_last_of_two_names_counts() {
+    let mut found = Vec::new();
+    let picker = Picker::new(&[vec![key("a"), key("b")], vec![key("a")]]);
+    let text = r#"{"a":{"b":1},"a":2}"#;
+    picker
+        .pick(text.as_bytes(), &mut found)
+        .expect("it is valid");
+    assert_eq!(found[0], None);
+    assert_eq!(found[1].map(|value| text_of(text, value)), Some("2"));
+}
+
+#[test]
+fn names_are_compared_decoded() {
+    let mut found = Vec::new();
+    let text = r#"{"\u0061":1}"#;
+    Picker::new(&[vec![key("a")]])
+        .pick(text.as_bytes(), &mut found)
+        .expect("it is valid");
+    assert_eq!(found[0].map(|value| text_of(text, value)), Some("1"));
+}
+
+#[test]
+fn children_end_with_the_fault() {
+    let mut children = children(b"[1, 2 x]");
+    let spans: Vec<_> = children
+        .by_ref()
+        .take(2)
+        .map(|child| child.expect("it comes before the fault").value.span.start)
+        .collect();
+    assert_eq!(spans, [1, 4]);
+    let error = JsonError {
+        fault: JsonFault::Unexpected,
+        offset: 6,
+    };
+    assert_eq!(children.next(), Some(Err(error)));
+    assert_eq!(children.next(), None);
+}
+
+#[test]
+fn a_value_without_children_is_checked_too() {
+    let faults = |text: &[u8]| {
+        children(text)
+            .map(|child| child.err().map(|error| error.fault))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(faults(b"5 x"), [Some(JsonFault::Trailing)]);
+    assert_eq!(faults(b"[1] x"), [None, Some(JsonFault::Trailing)]);
+    assert_eq!(faults(b""), [Some(JsonFault::Empty)]);
+}
+
+#[test]
+fn one_line_is_cut_between_characters() {
+    let text = format!("\"{}\"", "é".repeat(5_000));
+    let line = one_line(text.as_bytes(), Spacing::Remove);
+    assert!(line.text.len() as u64 <= ONE_LINE_MAX_BYTES);
+    assert!(text.starts_with(&line.text));
+    assert!(line.cut);
+    // White space that is left out at the end is no cut.
+    let full = "x".repeat(ONE_LINE_MAX_BYTES as usize);
+    for spacing in [Spacing::Remove, Spacing::Keep] {
+        assert!(!one_line(format!("{full} \n ").as_bytes(), spacing).cut);
+        assert!(one_line(format!("{full} \n x").as_bytes(), spacing).cut);
+    }
 }

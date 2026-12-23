@@ -2,6 +2,7 @@
 //! at any byte, so a text may be larger than memory.
 
 use crate::kind::ValueKind;
+use crate::scan::text::is_space;
 use crate::scan::{JsonError, JsonFault};
 use crate::span::Span;
 
@@ -161,7 +162,7 @@ impl Machine {
             let Some(&byte) = input.piece.get(at) else {
                 return self.piece_ends(input);
             };
-            if matches!(byte, b' ' | b'\n' | b'\r' | b'\t') {
+            if is_space(byte) {
                 at += 1;
                 continue;
             }

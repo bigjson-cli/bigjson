@@ -18,9 +18,11 @@ use crate::path::PathStep;
 use crate::span::Span;
 
 pub(crate) mod machine;
-mod text;
+mod pick;
+pub(crate) mod text;
 
 use machine::{Machine, Step};
+use pick::Tree;
 
 /// Why a text is not one valid JSON value. The text of each is the reason that
 /// the user sees beside a broken record.
@@ -119,7 +121,7 @@ pub fn validate(text: &[u8]) -> Result<Value, JsonError> {
 /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES), so the
 /// exception for large objects at [`PathStep::Key`] never applies here.
 pub struct Picker {
-    _private: (),
+    tree: Tree,
 }
 
 impl Picker {
@@ -127,8 +129,9 @@ impl Picker {
     /// The same path may occur twice, and one path may lead into another.
     #[must_use]
     pub fn new(paths: &[Vec<PathStep>]) -> Self {
-        let _ = paths;
-        todo!("package 1b")
+        Self {
+            tree: Tree::new(paths),
+        }
     }
 
     /// Checks `text` as [`validate`] does and puts one entry for each path into
@@ -145,8 +148,7 @@ impl Picker {
     ///
     /// As [`validate`]. `found` is then empty.
     pub fn pick(&self, text: &[u8], found: &mut Vec<Option<Value>>) -> Result<(), JsonError> {
-        let _ = (text, found);
-        todo!("package 1b")
+        self.tree.pick(text, found)
     }
 }
 
@@ -169,20 +171,49 @@ pub struct Child {
 /// [`validate`] accepts there is never a fault.
 #[must_use]
 pub fn children(text: &[u8]) -> Children<'_> {
-    let _ = text;
-    todo!("package 1b")
+    Children {
+        text,
+        machine: Machine::strict(0),
+        done: false,
+    }
 }
 
 /// The iterator of [`children`]. It reads the text as it goes and keeps no list.
 pub struct Children<'a> {
-    _text: &'a [u8],
+    text: &'a [u8],
+    machine: Machine,
+    done: bool,
 }
 
 impl Iterator for Children<'_> {
     type Item = Result<Child, JsonError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        todo!("package 1b")
+        let mut key = None;
+        let mut value = Value {
+            span: Span::default(),
+            kind: ValueKind::Null,
+        };
+        while !self.done {
+            match self.machine.next(self.text, 0, true) {
+                Step::Key { span, depth: 1 } => key = Some(span),
+                Step::Start { at, kind, depth: 1 } => {
+                    value.kind = kind;
+                    value.span.start = at;
+                }
+                Step::End { at, depth: 1 } => {
+                    value.span.end = at;
+                    return Some(Ok(Child { key, value }));
+                }
+                Step::Done => self.done = true,
+                Step::Fault(error) => {
+                    self.done = true;
+                    return Some(Err(error));
+                }
+                _ => {}
+            }
+        }
+        None
     }
 }
 
@@ -230,6 +261,5 @@ pub enum Spacing {
 /// bytes are.
 #[must_use]
 pub fn one_line(text: &[u8], spacing: Spacing) -> OneLine {
-    let _ = (text, spacing);
-    todo!("package 1b")
+    text::one_line(text, spacing)
 }

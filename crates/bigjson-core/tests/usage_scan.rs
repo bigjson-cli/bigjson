@@ -73,7 +73,6 @@ fn check_a_record() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn pick_fields_in_one_pass() {
     let key = |name: &str| PathStep::Key(name.to_owned());
     let picker = Picker::new(&[
@@ -98,7 +97,6 @@ fn pick_fields_in_one_pass() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn walk_through_the_children() {
     let members: Vec<_> = children(RECORD)
         .collect::<Result<_, _>>()
@@ -121,7 +119,6 @@ fn walk_through_the_children() {
 }
 
 #[test]
-#[ignore = "package 1b"]
 fn make_the_one_line_text() {
     let whole = |text: &str| OneLine {
         text: text.to_owned(),
