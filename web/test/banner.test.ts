@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The banners, and the message where there are no records.
 import { afterEach, expect, it, vi } from 'vitest';
-import { START_COMMAND } from '../src/banner.ts';
+import { quoted, START_COMMAND } from '../src/banner.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import { until } from './backend.ts';
@@ -48,13 +48,37 @@ it('the server stopped', async () => {
 });
 
 it('the start command quotes what a shell would read', async () => {
-  const nasty: SampleFile = { ...events, dir: '/data/', name: "it's $(x).jsonl" };
-  const { session } = await openPage({ samples: [events, nasty] });
+  const spaced: SampleFile = { ...events, dir: '/data/', name: 'a $(x).jsonl' };
+  const nasty: SampleFile = { ...events, dir: '/data/', name: "it's.jsonl" };
+  const { session } = await openPage({ samples: [events, spaced, nasty] });
   session.activate(session.files[1] as never);
   session.client.close();
   expect(banner('connection')?.querySelector('code')?.textContent).toBe(
-    `${START_COMMAND} '/data/it'\\''s $(x).jsonl' ${events.dir}${events.name}`,
+    `${START_COMMAND} '/data/a $(x).jsonl' ${events.dir}${events.name}`,
   );
+});
+
+// PowerShell reads these as quotes: U+2018 to U+201B as ', U+201C to U+201F as ".
+const QUOTES = ['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e', '\u201f'];
+
+it('a POSIX path that no shell can take out of its quotes is left out', () => {
+  expect(quoted('/var/log/a-b_c.json')).toBe('/var/log/a-b_c.json');
+  expect(quoted('/var/log/two words.json')).toBe("'/var/log/two words.json'");
+  // Bare, a shell would drop the backslash and name another file.
+  expect(quoted('/var/log/a\\b.json')).toBe("'/var/log/a\\b.json'");
+  for (const quote of ["'", ...QUOTES]) expect(quoted(`/tmp/a${quote}; id; .json`)).toBeNull();
+  for (const control of ['\n', '\r', '\t', '\u0007']) expect(quoted(`/tmp/a${control}b.json`)).toBeNull();
+});
+
+it('a Windows path goes between double quotes, or is left out', () => {
+  expect(quoted('C:\\data\\a.json')).toBe('C:\\data\\a.json');
+  expect(quoted('\\\\server\\share\\a.json')).toBe('\\\\server\\share\\a.json');
+  expect(quoted('C:\\my data\\a.json')).toBe('"C:\\my data\\a.json"');
+  expect(quoted("C:\\it's.json")).toBe('"C:\\it\'s.json"');
+  for (const bad of ['$', '`', '%', '!', '"', ...QUOTES, '\n']) {
+    expect(quoted(`C:\\d\\a${bad};calc;.json`)).toBeNull();
+    expect(quoted(`\\\\server\\share\\a${bad}b.json`)).toBeNull();
+  }
 });
 
 it('why there are no records', async () => {

@@ -40,14 +40,26 @@ function mountDiskBanner(session: Session): void {
   });
 }
 
-/** A path as one word of the command line; `null` when no quoting is safe. */
-function quoted(path: string): string | null {
-  if (/^[\p{L}\p{N}_./:\\-]+$/u.test(path)) return path;
+/** PowerShell reads each of these as a quote, so none of them may stand between quotes. */
+const CURLY = /[\u2018-\u201f]/;
+
+/**
+ * A path as one word of the command line; `null` when no quoting is safe. The
+ * command is pasted into a shell that the page does not know, and a file name can
+ * be hostile: what cannot be written safely everywhere is left out.
+ */
+export function quoted(path: string): string | null {
   if (/\p{Cc}/u.test(path)) return null;
-  // Windows: between double quotes its shells still read `$`, `` ` ``, `%` and `!`.
-  if (/^([A-Za-z]:\\|\\\\)/.test(path)) return /[$`%!"]/.test(path) ? null : `"${path}"`;
-  // Between single quotes a POSIX shell reads nothing.
-  return `'${path.replaceAll("'", "'\\''")}'`;
+  if (/^([A-Za-z]:\\|\\\\)/.test(path)) {
+    if (/^[\p{L}\p{N}_./:\\-]+$/u.test(path)) return path;
+    // Between double quotes the shells of Windows still read `$`, `` ` ``, `%` and `!`.
+    return /[$`%!"]/.test(path) || CURLY.test(path) ? null : `"${path}"`;
+  }
+  // No backslash here: bare, a POSIX shell would drop it.
+  if (/^[\p{L}\p{N}_./:-]+$/u.test(path)) return path;
+  // Between single quotes nothing is read. A quote in the name has no escape that
+  // a POSIX shell and PowerShell both know.
+  return path.includes("'") || CURLY.test(path) ? null : `'${path}'`;
 }
 
 /** The command that starts bigjson with the open files, the one on screen first. */
