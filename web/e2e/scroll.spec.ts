@@ -46,12 +46,15 @@ function lastStamp(path: string): string {
 
 /** Takes a file out of the page cache. Only Linux can be asked for that. */
 function dropFromMemory(path: string): void {
-  if (process.platform !== 'linux') return;
   const dd = [`of=${path}`, 'oflag=nocache', 'conv=notrunc,fdatasync', 'count=0', 'status=none'];
   execFileSync('dd', dd);
 }
 
 test('drags to the end while indexing', async ({ page, run }) => {
+  test.skip(
+    process.platform !== 'linux',
+    'Only Linux can drop a file from the page cache. Elsewhere the index is done before the drag.',
+  );
   test.setTimeout(400_000); // the file is made first
   const path = generate('events.jsonl', { size: '2GiB' });
   const stamp = lastStamp(path);
