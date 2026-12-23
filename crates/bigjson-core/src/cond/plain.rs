@@ -22,28 +22,47 @@ pub struct Sample {
 pub const LINE: u64 = 7;
 
 pub fn samples() -> impl Strategy<Value = Sample> {
-    (conditions(), records(), prop::bool::weighted(0.2)).prop_map(|(condition, value, broken)| {
-        let mut record = String::new();
-        value.write(&mut record, true);
-        if broken {
-            record.push(']');
-        }
-        let place = Place {
-            line: LINE,
-            bytes: record.len(),
-            valid: !broken,
-            record: &record,
-            value: Found::Value(value.clone()),
-            nested: false,
-        };
-        let mut text = String::new();
-        condition.write(&mut text);
-        Sample {
-            expected: condition.test(&place),
-            condition: text,
-            record,
-        }
-    })
+    (conditions(), records(), prop::bool::weighted(0.2))
+        .prop_map(|(condition, value, broken)| sample(&condition, &value, broken))
+}
+
+/// Cases that went wrong once.
+pub fn fixed_samples() -> Vec<Sample> {
+    // Small letters in a text that is a moment.
+    let text = Operand::Text("2026-12-15T07:00:00+07:00");
+    let lower = Operand::Call("lower", Box::new(text));
+    let date = Operand::Date(DATES[0].0, DATES[0].1);
+    let cases = [(
+        Condition::In(lower, false, vec![date]),
+        Json::Object(Vec::new()),
+    )];
+    let cases = cases.into_iter();
+    cases
+        .map(|(condition, record)| sample(&condition, &record, false))
+        .collect()
+}
+
+fn sample(condition: &Condition, value: &Json, broken: bool) -> Sample {
+    let mut record = String::new();
+    value.write(&mut record, true);
+    if broken {
+        record.push(']');
+    }
+    let place = Place {
+        line: LINE,
+        bytes: record.len(),
+        valid: !broken,
+        record: &record,
+        value: Found::Value(value.clone()),
+        nested: false,
+    };
+    let mut text = String::new();
+    condition.write(&mut text);
+    Sample {
+        expected: condition.test(&place),
+        condition: text,
+        record,
+    }
 }
 
 // --------------------------------------------------------------------- records
@@ -739,7 +758,10 @@ fn moment_of(value: &Found) -> Option<i64> {
         return Some(*moment);
     }
     let text = text_of(value)?;
-    TEXTS.iter().find(|(other, _)| *other == text)?.1
+    let named = TEXTS
+        .iter()
+        .find(|(other, _)| other.eq_ignore_ascii_case(text));
+    named?.1
 }
 
 fn call(name: &str, value: &Found) -> Found {

@@ -4,7 +4,7 @@ use proptest::prelude::*;
 
 use super::eval;
 use super::pattern::COMPILED;
-use super::plain::{LINE, samples};
+use super::plain::{LINE, Sample, fixed_samples, samples};
 use super::stand_in::StandIn;
 use super::{Content, Subject, analyze_with, facts, parse, program};
 use crate::kind::ContainerKind;
@@ -12,22 +12,34 @@ use crate::path::{FieldPath, FieldStep};
 use crate::profile::{Field, Profile, Scalar, SeenType, SeenValue};
 use crate::truth::Truth;
 
+fn check(sample: &Sample) -> Result<(), TestCaseError> {
+    let tree = parse::<StandIn>(&sample.condition);
+    prop_assert!(tree.is_ok(), "{}: {:?}", sample.condition, tree.err());
+    let program = program::program::<StandIn>(&tree.expect("it compiles"));
+    let subject = Subject {
+        content: Content::Text(sample.record.as_bytes()),
+        number: Some(LINE),
+        key: None,
+    };
+    let found = eval::test::<StandIn>(&program, &subject);
+    let expected = sample.expected.map_or(Truth::Unknown, Truth::from);
+    prop_assert_eq!(found, expected, "{} on {}", sample.condition, sample.record);
+    Ok(())
+}
+
+#[test]
+fn the_fixed_samples_equal_a_plain_evaluation() {
+    for sample in fixed_samples() {
+        check(&sample).unwrap_or_else(|error| panic!("{error}"));
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2_000))]
 
     #[test]
     fn equals_a_plain_evaluation(sample in samples()) {
-        let tree = parse::<StandIn>(&sample.condition);
-        prop_assert!(tree.is_ok(), "{}: {:?}", sample.condition, tree.err());
-        let program = program::program::<StandIn>(&tree.expect("it compiles"));
-        let subject = Subject {
-            content: Content::Text(sample.record.as_bytes()),
-            number: Some(LINE),
-            key: None,
-        };
-        let found = eval::test::<StandIn>(&program, &subject);
-        let expected = sample.expected.map_or(Truth::Unknown, Truth::from);
-        prop_assert_eq!(found, expected);
+        check(&sample)?;
     }
 }
 
