@@ -713,7 +713,9 @@ An entry in `change.list` has `seq`, `kind`, and what the Changes drawer shows: 
 
 The server stores preferences, history and recent files in the user's configuration folder, in one JSON file that only the user can read. They are not in the browser, because the port changes between runs, and with it the browser's storage.
 
-Stored: theme, wrap, colours, default depth, whether the suggestion strip is folded, recent files, and the filter history with its stars. The history is one list for all files, as in the preview. **Decisions:** 20 recent files; 200 filters, starred ones not counted. The file is read again before each write, and replaced by rename. If it cannot be read, bigjson uses defaults and says so once. The history list has "Clear history", which keeps starred filters.
+Stored: theme, wrap, colours, default depth, whether the suggestion strip is folded, recent files, and the filter history with its stars. The history is one list for all files, as in the preview. **Decisions:** 20 recent files; 200 filters, starred ones not counted. The file is read again before each write, and replaced by rename. If it cannot be read, bigjson uses defaults and says so once.
+
+The history changes in steps, so that two tabs do not overwrite each other's filters. A used filter comes first; if it was there already, it moves and keeps its star, and the oldest ones without a star are dropped when there are too many. A star is set or taken away without moving the filter; for a text that is not in the list this does nothing. "Clear history" drops every filter without a star.
 
 `prefs.set` takes these keys: `theme`, `wrap`, `colours`, `depth`, `stripFolded`, and for the history `historyUse` (the text of a filter), `historyStar` (`{text, starred}`) and `historyClear` (`{}`). Recent files come only from `fs.recent`.
 
@@ -1267,3 +1269,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 4, 8 | Passes run on a rayon pool; `roaring` is among the intended crates | They run on threads of their own, as many as before; `roaring` is not in the list | The result of a chunk is small enough for a form of our own, and a pass waits, takes turns and re-orders its chunks, which a pool does not do |
 | 4, 8, 9 | The matches are a compressed bitmap; nothing about the old chunks of a file that grew | For each chunk a list of positions or one bit for each record, whichever is smaller; which old chunks are tested again | For the small chunks of a pass a compressed bitmap can take more; the records of these chunks can have changed |
 | 12 | `prefs.set` stores the whole `history`; `view.open` and `profile.get` without `highlights` and `partly`; few rules for views with a filter | Three keys for the history; the two fields; rules for `analyze`, for opening a filter, for its windows, its count and its export, and for a pass that is stopped, has a fault or meets a changed file | The core had the texts to mark, and no message carried them; the page and the server need the same rules |
+| 12 | The history is stored as one list | It changes in steps: a used filter, a star, "Clear history" | Two tabs could overwrite each other |
