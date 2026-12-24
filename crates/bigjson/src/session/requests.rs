@@ -27,7 +27,7 @@ use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
 use crate::files::convert::record_offset;
-use crate::files::{Ended, File, Hub, ReadAgain, Track, View};
+use crate::files::{Ended, File, Files, Hub, ReadAgain, Track, View};
 use crate::protocol::{
     ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
     FileReload, FsLocate, HelloAnswer, Limits, Prefs, PrefsSet, ProfileGet, ViewClose, ViewHint,
@@ -373,7 +373,8 @@ impl Context {
         let read = work.run(&work.opens, move || {
             app.files.read_again(request.file, request.kind, &cancel)
         });
-        let ReadAgain { file, moved } = read.await??;
+        let read: ReadAgain = read.await??;
+        let file = Arc::clone(&read.file);
         let files = &self.app.files;
         let gone = {
             let mut hub = files.hub();
@@ -383,7 +384,7 @@ impl Context {
             hub.tell_files();
             gone
         };
-        files.remember_again(&file, kind, &moved);
+        Files::remember_again(&read, kind);
         files.let_go_of_file(gone);
         files.start_again(&file);
         Ok(())

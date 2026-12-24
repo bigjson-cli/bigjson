@@ -14,14 +14,18 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
+use bigjson_core::doc::detect_kind;
 use bigjson_core::error::{Error, ErrorCode as CoreCode};
 use bigjson_core::jsonl::Kept;
-use bigjson_core::limits::{SESSION_FILES_MAX, SESSION_WRITE_DELAY};
+use bigjson_core::limits::{
+    ENCODING_PROBE_BYTES, KIND_PROBE_BYTES, SESSION_FILES_MAX, SESSION_WRITE_DELAY,
+};
 use bigjson_core::path;
 use bigjson_core::saved::IndexFolder;
-use bigjson_core::source::{DiskState, Identity, SourceFile, compare};
+use bigjson_core::source::{DiskState, Identity, ReadAt, SourceFile, compare, first_record_offset};
+use bigjson_core::span::Span;
 
-use super::{File, Files, Hub, Reading, convert, lock};
+use super::{File, Files, Hub, ReadAgain, Reading, convert, lock};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::folders::canonical;
@@ -85,9 +89,50 @@ pub(crate) struct Moved {
     since: Since,
     /// Those that were looked for by their names. `None`: gone.
     found: Vec<(ContainerPath, Option<ContainerPath>)>,
+    /// The names of those that could not be looked for to the end. Their places go.
+    lost: Vec<String>,
+    /// Some may be in another place, and were left where they are.
+    is_unsure: bool,
+}
+
+/// Looking for lists by their names. It has to end when this signal is set.
+struct Search {
+    /// Also set when it has taken too long. The search goes on without the rest then.
+    signal: Cancel,
+    /// Set when nobody needs the files any more. Nothing may be concluded then.
+    ends: Vec<Cancel>,
+}
+
+impl Search {
+    fn has_ended(&self) -> bool {
+        self.ends.iter().any(Cancel::is_cancelled)
+    }
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.signal.cancel();
+    }
+}
+
+/// Where a file that is being opened belongs in the session.
+pub(super) struct Place {
+    pub seat: Arc<Seat>,
+    /// What the session knows of it, if it does.
+    pub known: Option<SavedFile>,
 }
 
 impl Moved {
+    /// Everything is where it was.
+    pub(super) fn nothing() -> Self {
+        Self {
+            since: Since::Same,
+            found: Vec::new(),
+            lost: Vec::new(),
+            is_unsure: false,
+        }
+    }
+
     fn of(&self, container: &ContainerPath) -> Option<ContainerPath> {
         if container.0.is_empty() {
             return Some(container.clone());
@@ -257,7 +302,7 @@ impl Files {
             place.copied().unwrap_or(usize::MAX)
         });
 
-        let too_late = self.after_a_while(current);
+        let search = self.search(current, None);
         let outcomes: Vec<OnceLock<Outcome>> = wanted.iter().map(|_| OnceLock::new()).collect();
         let (next, is_full) = (AtomicUsize::new(0), AtomicBool::new(false));
         let spare = SpareHandles::take(&self.shared.hooks);
@@ -266,7 +311,7 @@ impl Files {
                 let outcome = if is_full.load(Ordering::SeqCst) {
                     Outcome::Failed(no_handles())
                 } else {
-                    self.open_one(current, &state, &wanted[at], &too_late)
+                    self.open_one(current, &state, &wanted[at], &search)
                 };
                 let outcome = match outcome {
                     Outcome::Failed(_) if spare.are_needed() => {
@@ -285,38 +330,117 @@ impl Files {
             }
             open_next();
         });
-        too_late.cancel();
+        drop(search);
         drop(spare);
         let outcomes = outcomes.into_iter().map(OnceLock::into_inner);
         let outcomes = outcomes.map(|outcome| outcome.unwrap_or(Outcome::Stopped));
         self.take_in(current, wanted.into_iter().zip(outcomes).collect())
     }
 
-    /// A signal that is set when looking for lists has taken too long, or when the
-    /// session is let go. The caller sets it when it is done.
-    fn after_a_while(&self, current: &Current) -> Cancel {
-        let signal = Cancel::new();
-        let (at_end, stopping) = (signal.clone(), current.stopping().clone());
+    /// Begins to look for lists. It ends with the session, and with the request.
+    fn search(&self, current: &Current, request: Option<&Cancel>) -> Search {
+        let ends = [Some(current.stopping()), request];
+        let search = Search {
+            signal: Cancel::new(),
+            ends: ends.into_iter().flatten().cloned().collect(),
+        };
+        let (at_end, ends) = (search.signal.clone(), search.ends.clone());
+        let most = self.shared.hooks.find_time_max.unwrap_or(FIND_TIME_MAX);
         self.shared.runtime.spawn(async move {
             const STEP: Duration = Duration::from_millis(100);
-            let until = tokio::time::Instant::now() + FIND_TIME_MAX;
+            let until = tokio::time::Instant::now() + most;
             while tokio::time::Instant::now() < until
-                && !stopping.is_cancelled()
+                && !ends.iter().any(Cancel::is_cancelled)
                 && !at_end.is_cancelled()
             {
                 tokio::time::sleep(STEP).await;
             }
             at_end.cancel();
         });
-        signal
+        search
+    }
+
+    /// Where the containers of a file are now that the session knows. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// `cancelled`: the session was let go, or the request has ended. Then nothing is
+    /// known, and nothing may be changed.
+    pub(super) fn moved(
+        &self,
+        current: &Current,
+        file: &File,
+        since: Since,
+        request: Option<&Cancel>,
+    ) -> Result<Moved, Failure> {
+        let state = current.locked().state();
+        self.look_for(file, &state, since, &self.search(current, request))
+    }
+
+    fn look_for(
+        &self,
+        file: &File,
+        state: &State,
+        since: Since,
+        search: &Search,
+    ) -> Result<Moved, Failure> {
+        let mut moved = Moved {
+            since,
+            ..Moved::nothing()
+        };
+        let key = file.key();
+        let root = file.root.job().container();
+        for named in &state.named {
+            if since == Since::Same || !file.has_names() || Some(&named.file) != key.as_ref() {
+                continue;
+            }
+            if let Some(gate) = &self.shared.hooks.find_gate {
+                gate.wait(&search.signal);
+            }
+            let found = file.containers.find(root, &named.names, &search.signal);
+            let new = match found {
+                Ok(path) => Some(shown_container(path)),
+                Err(_) if search.has_ended() => break,
+                Err(error) if error.code() == CoreCode::ContainerGone => None,
+                Err(_) if since == Since::Changed => {
+                    moved.lost.push(named.names.join("."));
+                    None
+                }
+                // It may still be where it was.
+                Err(_) => {
+                    moved.is_unsure = true;
+                    Some(named.container.clone())
+                }
+            };
+            moved.found.push((named.container.clone(), new));
+        }
+        if search.has_ended() {
+            return Err(Error::Cancelled.into());
+        }
+        Ok(moved)
+    }
+
+    /// The state has the places of a file that was accepted. What is kept of the file
+    /// follows when that is on the disk.
+    fn keep_later(current: &Current, file: &Arc<File>, moved: &Moved) {
+        for name in &moved.lost {
+            current.say(&format!(
+                "The list {name} in {} was not found in time, so its place is not restored.",
+                file.name
+            ));
+        }
+        // Without its state on the disk, the next start looks for the lists again.
+        if file.is_unkept() && !moved.is_unsure {
+            current.is_to_be_kept(file);
+        }
     }
 
     fn open_one(
         &self,
-        current: &Current,
+        current: &Arc<Current>,
         state: &State,
         wanted: &Wanted,
-        too_late: &Cancel,
+        search: &Search,
     ) -> Outcome {
         let Wanted { file, to, is_asked } = wanted;
         // Not even looked at. A path alone can make Windows log in to another computer.
@@ -368,14 +492,17 @@ impl Files {
             path: &real,
             real: &real,
             kind: file.kind,
-            seat: Some(Seat::new(file.key.clone(), file.origin == Origin::Pipe)),
+            session: Some((
+                Arc::clone(current),
+                Seat::new(file.key.clone(), file.origin == Origin::Pipe),
+            )),
             is_anew: false,
         };
         match self.read(reading, current.stopping()) {
-            Ok((file, since)) => {
-                let moved = file.moved(state, since, too_late);
-                Outcome::Read(Arrival { file, moved })
-            }
+            Ok((file, since)) => match self.look_for(&file, state, since, search) {
+                Ok(moved) => Outcome::Read(Arrival { file, moved }),
+                Err(_) => Outcome::Stopped,
+            },
             Err(_) if current.stopping().is_cancelled() => Outcome::Stopped,
             Err(failure) => Outcome::Failed(failure),
         }
@@ -458,16 +585,22 @@ impl Files {
         if !twice.is_empty() {
             current.take_out(&twice);
         }
-        current.is_due_in(SESSION_WRITE_DELAY);
 
         let (mut new, mut late) = (Vec::new(), Vec::new());
         let mut hub = self.hub();
-        for (_, Arrival { file, .. }) in arrivals {
+        // Another tab can have opened one of them meanwhile, and closed it again. It
+        // leaves the state before it leaves the hub.
+        let state = current.locked().state();
+        let known: HashSet<&FileKey> = state.files.iter().map(|file| &file.key).collect();
+        for (_, Arrival { file, moved }) in arrivals {
             // Opened by another request meanwhile, mostly with the same key.
             if let Some(open) = hub.file_at(&file.path) {
                 late.extend(file.key().filter(|key| open.key().as_ref() != Some(key)));
-            } else if hub.add_file(Arc::clone(&file)).is_ok() {
+            } else if file.key().is_some_and(|key| known.contains(&key))
+                && hub.add_file(Arc::clone(&file)).is_ok()
+            {
                 self.shared.watcher.watch(&file.path);
+                Self::keep_later(current, &file, &moved);
                 new.push(file);
             }
         }
@@ -475,6 +608,7 @@ impl Files {
         if !late.is_empty() {
             current.take_out(&late);
         }
+        current.is_due_in(SESSION_WRITE_DELAY);
         for file in &new {
             tracing::info!("Opened {:?}", file.path);
         }
@@ -482,39 +616,37 @@ impl Files {
     }
 
     /// The seat for a file that is being opened: that of the entry at its path, or a new
-    /// one. Also the kind that the session knows. `None` without a session, and when it
-    /// cannot remember the file.
-    pub(super) fn seat_at(
-        &self,
-        path: &Path,
-        origin: &Origin,
-    ) -> Option<(Arc<Seat>, Option<FileKind>)> {
-        let current = self.current()?;
+    /// one. `None` when the session cannot remember the file.
+    pub(super) fn place_at(current: &Current, path: &Path, origin: &Origin) -> Option<Place> {
         let place = current.place_of(path);
         let files = current.locked().state().files;
-        if let Some(file) = files.iter().find(|file| file.place == place) {
-            let is_piped = file.origin == Origin::Pipe;
-            return Some((Seat::new(file.key.clone(), is_piped), file.kind));
+        let count = files.len();
+        if let Some(file) = files.into_iter().find(|file| file.place == place) {
+            return Some(Place {
+                seat: Seat::new(file.key.clone(), file.origin == Origin::Pipe),
+                known: Some(file),
+            });
         }
-        if path.to_str().is_none() || files.len() >= SESSION_FILES_MAX {
+        if path.to_str().is_none() || count >= SESSION_FILES_MAX {
             return None;
         }
         let key = FileKey::random().ok()?;
-        Some((Seat::new(key, *origin == Origin::Pipe), None))
+        Some(Place {
+            seat: Seat::new(key, *origin == Origin::Pipe),
+            known: None,
+        })
     }
 
     /// Puts a file that was just opened into the session. The user is told when the
-    /// session cannot remember it. Blocks.
+    /// session cannot remember it. `moved` is about a file that it knows.
     pub(super) fn remember(
         &self,
+        current: &Current,
         file: &Arc<File>,
         kind: Option<FileKind>,
         origin: Origin,
-        since: Since,
+        moved: Moved,
     ) {
-        let Some(current) = self.current() else {
-            return;
-        };
         let seat = file.seat();
         let key = match &seat {
             Some(seat) => seat.key.clone(),
@@ -538,16 +670,6 @@ impl Files {
             let seat = seat.as_ref();
             seat.is_some_and(|seat| seat.has_left.load(Ordering::Acquire))
         };
-        let state = current.locked().state();
-        let is_known = state.files.iter().any(|known| known.key == key);
-        let moved = if is_known {
-            let too_late = self.after_a_while(&current);
-            let moved = file.moved(&state, since, &too_late);
-            too_late.cancel();
-            moved
-        } else {
-            file.moved(&state, Since::Same, &Cancel::new())
-        };
         let arrival = Arrival {
             file: Arc::clone(file),
             moved,
@@ -558,11 +680,11 @@ impl Files {
                 return;
             }
             if state.files.iter().any(|known| known.key == key) {
-                settle(state, &current, &new, &arrival);
+                settle(state, current, &new, &arrival);
                 for known in state.files.iter_mut().filter(|known| known.key == key) {
                     known.kind = new.kind.or(known.kind);
                 }
-                tidy_names(state, &current);
+                tidy_names(state, current);
             } else {
                 state.files.push(new);
             }
@@ -572,14 +694,20 @@ impl Files {
         if !state.files.iter().any(|known| known.key == key) {
             *lock(&file.session) = None;
         }
+        Self::keep_later(current, file, &arrival.moved);
         current.is_due_in(SESSION_WRITE_DELAY);
         current.tell_refused(self);
     }
 
     /// A file of the session was read again: where its containers are now, and the kind
-    /// if the user gave one. `since` is what [`read`](Self::read) said. Blocks.
-    pub(crate) fn remember_again(&self, file: &File, kind: Option<FileKind>, moved: &Moved) {
-        let (Some(current), Some(seat)) = (self.current(), file.seat()) else {
+    /// if the user gave one.
+    pub(crate) fn remember_again(read: &ReadAgain, kind: Option<FileKind>) {
+        let ReadAgain {
+            file,
+            moved,
+            session,
+        } = read;
+        let (Some(current), Some(seat)) = (session, file.seat()) else {
             return;
         };
         current.locked().change(|state| {
@@ -588,9 +716,28 @@ impl Files {
             for known in state.files.iter_mut().filter(|it| it.key == seat.key) {
                 known.kind = kind.or(known.kind);
             }
-            tidy_names(state, &current);
+            tidy_names(state, current);
         });
+        Self::keep_later(current, file, moved);
         current.is_due_in(SESSION_WRITE_DELAY);
+    }
+
+    /// A file could not be read again and stays open as it was. When its indexes went on
+    /// the way, they are kept anew.
+    pub(super) fn is_still_open(current: &Current, file: &Arc<File>) {
+        if let Some(key) = file.key()
+            && current.folder_of(&key).identity().is_none()
+        {
+            file.is_unkept.store(true, Ordering::Release);
+            current.is_to_be_kept(file);
+            current.is_due_in(SESSION_WRITE_DELAY);
+        }
+    }
+
+    /// The path of a file when it is open here.
+    pub(crate) fn open_at(&self, path: &Path) -> Option<PathBuf> {
+        let real = self.shared.access.resolve(path).ok()?;
+        self.hub().file_at(&real).map(|_| real)
     }
 
     /// Takes a file out of the session, because it is being closed. Its indexes, and its
@@ -620,6 +767,10 @@ impl Files {
             Err(failure) if failure.code == ErrorCode::OutsideRoot => full,
             Err(_) => canonical(&full),
         };
+        // It is open all the same, whatever has failed.
+        if self.hub().file_at(&path).is_some() {
+            return Added::Known;
+        }
         let place = current.place_of(&path);
         let known = current.locked().state().files;
         if let Some(file) = known.into_iter().find(|file| file.place == place) {
@@ -713,39 +864,50 @@ impl File {
         self.containers.names_of(root, &path, cancel).ok()?
     }
 
-    /// Where the containers are now that the session knows. Blocks.
-    pub(super) fn moved(&self, state: &State, since: Since, cancel: &Cancel) -> Moved {
-        let key = self.key();
-        let named = state.named.iter();
-        let named = named.filter(|named| {
-            since != Since::Same && self.has_names() && Some(&named.file) == key.as_ref()
-        });
-        let root = self.root.job().container();
-        let found = named.map(|named| {
-            let found = self.containers.find(root, &named.names, cancel);
-            let new = match found {
-                Ok(path) => Some(shown_container(path)),
-                Err(error)
-                    if since == Since::Changed || error.code() == CoreCode::ContainerGone =>
-                {
-                    None
-                }
-                // It may still be where it was.
-                Err(_) => Some(named.container.clone()),
-            };
-            (named.container.clone(), new)
-        });
-        Moved {
-            since,
-            found: found.collect(),
+    /// Whether nothing is kept of it yet, because its places in the state are older than
+    /// the file.
+    pub(super) fn is_unkept(&self) -> bool {
+        self.is_unkept.load(Ordering::Acquire)
+    }
+
+    /// The places in the state on the disk are those of this file. From now on its state
+    /// and its indexes are kept. Blocks.
+    pub(crate) fn keep_from_now(&self, current: &Current) {
+        let Some(seat) = self.seat() else { return };
+        if seat.has_left.load(Ordering::Acquire) {
+            return;
         }
+        let folder = current.folder_of(&seat.key);
+        if let Some(session) = &mut *lock(&self.session) {
+            session.folder = Some(folder.clone());
+        }
+        loop {
+            let identity = self.identity();
+            if let Err(error) = folder.set_identity(&identity) {
+                tracing::warn!("The state of a file is not kept in its session: {error}");
+                return;
+            }
+            let (folder, kept) = (folder.clone(), identity.clone());
+            match &self.lines {
+                Some(lines) => lines.keep_in(Kept::Session {
+                    folder,
+                    identity: kept,
+                }),
+                None => self.containers.keep_in(folder, kept),
+            }
+            // It can have grown meanwhile.
+            if self.identity() == identity {
+                break;
+            }
+        }
+        self.is_unkept.store(false, Ordering::Release);
     }
 
     /// Saves the index of a file that has grown: while it grows, that is done only from
     /// time to time. With the same folder as before, so that the numbers of the runs in
     /// it stay.
     fn save_growth(&self) {
-        if self.grown.load(Ordering::Acquire) == 0 {
+        if self.grown.load(Ordering::Acquire) == 0 || self.is_unkept() {
             return;
         }
         if let (Some(lines), Some(folder)) = (&self.lines, self.index_folder()) {
@@ -757,7 +919,9 @@ impl File {
 
 /// Compares a file that was just opened with what its folder of indexes was made from.
 /// Gives the source to go on with, the state from which it has grown, and the folder,
-/// which is a new and empty one when nothing in it fits.
+/// which is a new and empty one when nothing in it fits. `true` at the end: its state is
+/// not written down yet. The state of the session names places in the file as it was, so
+/// after a crash the next start must not take them for places in this one.
 pub(super) fn match_with_folder(
     current: &Current,
     seat: &Seat,
@@ -765,31 +929,79 @@ pub(super) fn match_with_folder(
     kind: bigjson_core::kind::FileKind,
     path: &Path,
     is_anew: bool,
-) -> Result<(SourceFile, Option<Identity>, Option<IndexFolder>, Since), Failure> {
+    is_detected: bool,
+) -> Result<Matched, Failure> {
     let folder = current.folder_of(&seat.key);
     let known = folder.identity().filter(|_| !is_anew);
     let since = match &known {
         // The file that is open here, and not one that was compared before.
         Some(known) if known == source.identity() => {
-            return Ok((source, None, Some(folder), Since::Same));
+            return Ok(Matched {
+                source,
+                before: None,
+                folder: Some(folder),
+                since: Since::Same,
+                is_unkept: false,
+            });
         }
         Some(known) => {
-            if let DiskState::Grown(now) = compare(path, known, kind)? {
-                return Ok((now, Some(known.clone()), Some(folder), Since::Same));
+            match compare(path, known, kind)? {
+                // A document of one line can become lines.
+                DiskState::Grown(now)
+                    if !is_detected || kind_before(&now, known, path)? == kind =>
+                {
+                    return Ok(Matched {
+                        source: now,
+                        before: Some(known.clone()),
+                        folder: Some(folder),
+                        since: Since::Same,
+                        is_unkept: false,
+                    });
+                }
+                _ => Since::Changed,
             }
-            Since::Changed
         }
         None => Since::Unknown,
     };
     let folder = current.new_folder_of(&seat.key);
     // So that the next start can tell whether the file is the same, also when it is too
     // small for an index.
-    if let Some(folder) = &folder
+    let state = current.locked().state();
+    let is_unkept = state.files.iter().any(|file| file.key == seat.key);
+    if !is_unkept
+        && let Some(folder) = &folder
         && let Err(error) = folder.set_identity(source.identity())
     {
         tracing::warn!("The state of a file is not kept in its session: {error}");
     }
-    Ok((source, None, folder, since))
+    Ok(Matched {
+        source,
+        before: None,
+        folder,
+        since,
+        is_unkept,
+    })
+}
+
+/// What [`match_with_folder`] has found.
+pub(super) struct Matched {
+    pub source: SourceFile,
+    pub before: Option<Identity>,
+    pub folder: Option<IndexFolder>,
+    pub since: Since,
+    pub is_unkept: bool,
+}
+
+/// The kind that a file had before it grew.
+fn kind_before(
+    now: &SourceFile,
+    known: &Identity,
+    path: &Path,
+) -> Result<bigjson_core::kind::FileKind, Failure> {
+    let part = known.size.min(KIND_PROBE_BYTES + ENCODING_PROBE_BYTES);
+    let head = now.read_span(Span::new(0, part))?;
+    let start = first_record_offset(&head)?;
+    Ok(detect_kind(&head, start, path, None)?)
 }
 
 /// Notes that an entry of the state is open now, and where.
@@ -1001,7 +1213,7 @@ mod tests {
         };
         let (notices, _) = tokio::sync::mpsc::unbounded_channel();
         let locked = locked.expect("a session");
-        let current = Arc::new(Current::new(locked, None, &hooks, notices));
+        let current = Arc::new(Current::new(locked, None, None, &hooks, notices));
         let files = Files::new(folders, access, true, Work::new(), hooks);
         files.restore(&current);
         files
@@ -1089,6 +1301,9 @@ mod tests {
         std::fs::write(&path, "1234567\n\n".repeat(200_000)).expect("a file");
         let new = files.reload(file.id(), None).expect("it is read again");
         wait_indexed(&new);
+        // Its state follows that of the session.
+        assert_eq!(new.index_folder().expect("a folder").identity(), None);
+        files.current().expect("a session").write();
         let now = new.index_folder().expect("a folder");
         assert_eq!(now.identity(), Some(new.identity()));
         assert_eq!((old.identity(), old.believes(run, 1)), (None, false));
@@ -1118,7 +1333,8 @@ mod tests {
         let file = files.open(&path, None).expect("it opens");
         assert_eq!(entries(&files), 1);
         files.forget(&file);
-        files.remember(&file, None, Origin::Named, Since::Same);
+        let current = files.current().expect("a session");
+        files.remember(&current, &file, None, Origin::Named, Moved::nothing());
         assert_eq!(entries(&files), 0);
         files.close(file.id()).expect("it is open");
         // A look at the disk that was begun before finds that it has grown.
@@ -1127,6 +1343,64 @@ mod tests {
         let now = SourceFile::open(&path).expect("the file");
         files.grow(&file, now);
         assert_eq!(file.identity().size, size);
+        files.stop();
+    }
+
+    /// While a missing file is mended, another tab opens it and closes it again.
+    #[test]
+    fn a_file_that_has_left_the_session_is_not_mended() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = write_lines(&folder);
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let current = files.current().expect("a session");
+        let why = Failure::new(ErrorCode::NotFound, "It is gone");
+        files.add_missing(&current, &path, None, Origin::Named, why);
+        let state = current.locked().state();
+        let wanted = Wanted {
+            file: state.files[0].clone(),
+            to: None,
+            is_asked: true,
+        };
+        let search = files.search(&current, None);
+        let outcome = files.open_one(&current, &state, &wanted, &search);
+        assert!(matches!(outcome, Outcome::Read(_)));
+        let file = files.open(&path, None).expect("it opens");
+        files.close(file.id()).expect("it is open");
+        let new = files.take_in(&current, vec![(wanted, outcome)]);
+        assert_eq!((new.len(), files.list().len(), entries(&files)), (0, 0, 0));
+        // One that is open is not missing, whatever is said of it.
+        files.open(&path, None).expect("it opens");
+        let why = Failure::new(ErrorCode::ReadFailed, "There is no handle");
+        files.add_missing(&current, &path, None, Origin::Named, why);
+        assert_eq!(current.open_session().missing, []);
+        files.stop();
+    }
+
+    /// A document of one line that gets a second one is a file of lines.
+    #[test]
+    fn a_document_that_became_lines_has_changed() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.json");
+        std::fs::write(&path, "{\"a\":1}\n").expect("a file");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let file = files.open(&path, None).expect("it opens");
+        let run = file.index_folder().expect("a folder");
+        let run = run.stamp().expect("the state is saved");
+        drop(file);
+        files.stop();
+        let text = std::fs::read_to_string(&path).expect("a file");
+        std::fs::write(&path, format!("{text}{text}")).expect("a file");
+        let files = with_session(&folder);
+        let file = files.open(&path, None).expect("it is open");
+        assert_eq!(file.info().kind, FileKind::Jsonl);
+        files.current().expect("a session").write();
+        let folder = file.index_folder().expect("a folder");
+        assert_eq!(folder.identity(), Some(file.identity()));
+        assert!(!folder.believes(run, 1), "the old numbers still count");
         files.stop();
     }
 

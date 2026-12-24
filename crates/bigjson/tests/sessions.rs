@@ -231,6 +231,47 @@ fn too_few_handles_leave_files_out() {
     });
 }
 
+/// The same command again, when the system gives fewer handles than the session needs.
+#[test]
+fn a_file_that_is_open_is_not_left_out() {
+    let place = Place::new();
+    let names: Vec<String> = (0..40).map(|number| format!("{number:02}.json")).collect();
+    for name in &names {
+        place.write(name, "[1]");
+    }
+    // The last one of the line is on the screen.
+    let files = names.iter().map(String::as_str);
+    let args: Vec<&str> = SESSION.into_iter().chain(files).collect();
+    let server = place.start(&args);
+    let mut tab = server.tab();
+    let path = |name: &String| shown_path(&server.path(name));
+    let seen: Vec<Value> = names[35..]
+        .iter()
+        .map(|name| place_in(&path(name), &json!([]), 0.5))
+        .collect();
+    save(&mut tab, &path(&names[36]), &seen);
+    drop(tab);
+    let hooks = Hooks {
+        handles: Some(Handles::new(20)),
+        ..Hooks::default()
+    };
+    let server = server.stop().start_with(&args, hooks);
+    let hello = server.greeted_tab().1;
+    let (is_open, left_out) = (open(&hello), missing(&hello["session"]));
+    assert_eq!((is_open.len(), left_out.len()), (20, 20));
+    for (name, _) in &left_out {
+        assert!(!is_open.contains(name), "{name} is open and missing");
+    }
+    let last = shown_path(&server.path("39.json"));
+    assert_eq!(view_of(&hello)["active"], last);
+    let failures = server.running().failures();
+    let said = failures
+        .iter()
+        .find(|said| said.message.contains("left out"));
+    let said = &said.expect("a sentence").message;
+    assert!(said.contains("so 20 of them were"), "{said}");
+}
+
 #[test]
 fn a_list_in_a_changed_document_is_found_by_name() {
     let place = Place::new();
@@ -285,6 +326,229 @@ fn a_list_in_a_changed_document_is_found_by_name() {
     let server = place.start(&SESSION);
     let places = view_of(&server.greeted_tab().1)["places"].clone();
     assert_eq!(places, json!([place_in(&path, &json!([]), 0.0)]));
+}
+
+/// The text of a document, with a longer first member in `later`.
+fn with_orders(later: bool) -> String {
+    let first = if later { "[1,2,3,4,5,6,7,8]" } else { "1" };
+    format!("{{\"meta\":{first},\"orders\":[1,2]}}")
+}
+
+/// The container of `orders`, by the offset of its member.
+fn orders_in(text: &str) -> Value {
+    json!([text.find("\"orders\"").expect("it is there").to_string()])
+}
+
+/// A session with a place in `orders` of a document, which has changed since.
+fn with_a_changed_document() -> (Place, String) {
+    let place = Place::new();
+    let path = place.write("a.json", with_orders(false));
+    let server = place.start(&["--session", "a", "a.json"]);
+    indexed(&server);
+    let mut tab = server.tab();
+    let inside = place_in(&path, &orders_in(&with_orders(false)), 0.5);
+    save(&mut tab, &path, &[inside]);
+    drop(tab);
+    let place = server.stop();
+    assert_eq!(state(&place)["named"][0]["names"], json!(["orders"]));
+    fs::write(&path, with_orders(true)).expect("it is written");
+    (place, path)
+}
+
+/// Hooks with a gate that holds the search for lists.
+fn searching() -> (Hooks, Gate, OpenAtEnd) {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        find_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    (hooks, gate.clone(), OpenAtEnd(gate))
+}
+
+fn found_again(place: Place) -> bool {
+    let server = place.start(&SESSION);
+    let hello = server.greeted_tab().1;
+    let container = &view_of(&hello)["places"][0]["container"];
+    *container == orders_in(&with_orders(true))
+}
+
+/// The end of the server, or of the tab, while a list is looked for says nothing about
+/// the list.
+#[test]
+fn a_search_that_is_cut_off_loses_no_place() {
+    for op in ["session.mend", "file.open", "file.reload"] {
+        for by_the_tab in [false, true] {
+            let (place, path) = with_a_changed_document();
+            let is_reload = op == "file.reload";
+            let away = place.path("away");
+            if is_reload {
+                fs::write(&path, with_orders(false)).expect("it is written");
+            } else {
+                fs::rename(&path, &away).expect("another name");
+            }
+            let (hooks, gate, _open) = searching();
+            if is_reload {
+                // The start looks for it, because the time of the file is another one.
+                gate.open();
+            }
+            let server = place.start_with(&SESSION, hooks);
+            gate.close();
+            let (mut tab, hello) = server.greeted_tab();
+            if is_reload {
+                fs::write(&path, with_orders(true)).expect("it is written");
+            } else {
+                fs::rename(&away, &path).expect("its name");
+            }
+            let fields = match op {
+                "session.mend" => mend(&[&path], "open"),
+                "file.open" => json!({ "path": path }),
+                _ => json!({ "file": hello["files"][0]["id"] }),
+            };
+            tab.send(op, fields);
+            wait_until("the search", || gate.waiting() == 1);
+            if by_the_tab {
+                drop(tab);
+                // Mending goes on without its tab.
+                if op == "session.mend" {
+                    gate.open();
+                }
+                wait_until("its end", || gate.waiting() == 0);
+            }
+            let place = server.stop();
+            assert_eq!(
+                state(&place)["named"][0]["names"],
+                json!(["orders"]),
+                "{op}"
+            );
+            assert!(found_again(place), "{op}, by the tab: {by_the_tab}");
+        }
+    }
+}
+
+fn copy_all(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("a folder");
+    for entry in fs::read_dir(from).expect("the folder").flatten() {
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_all(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).expect("it is copied");
+        }
+    }
+}
+
+/// What lies on the disk while lists are looked for is what a crash leaves. The state of
+/// the file must not be there before the state of the session.
+#[test]
+fn a_crash_during_the_search_loses_no_place() {
+    let (place, _) = with_a_changed_document();
+    let folder = only(&place);
+    let (hooks, gate, _open) = searching();
+    let start = std::thread::spawn(move || place.start_with(&SESSION, hooks));
+    wait_until("the search", || gate.waiting() == 1);
+    let crashed = tempfile::tempdir().expect("a temporary folder");
+    copy_all(&folder, crashed.path());
+    gate.open();
+    let place = start.join().expect("it starts").stop();
+    fs::remove_dir_all(&folder).expect("the session");
+    copy_all(crashed.path(), &folder);
+    assert!(found_again(place));
+}
+
+/// The same between the reading and the writing.
+#[test]
+fn the_state_of_a_file_follows_that_of_the_session() {
+    let place = Place::new();
+    let path = place.write("a.json", with_orders(false));
+    let (server, clock) = with_clock(place, &["a.json"], Hooks::default());
+    indexed(&server);
+    let (mut tab, hello) = server.greeted_tab();
+    let inside = place_in(&path, &orders_in(&with_orders(false)), 0.5);
+    save(&mut tab, &path, &[inside]);
+    turn(&clock, SESSION_VIEW_INTERVAL);
+    let folder = only(&server.place);
+    let share = || state_in(&folder)["view"]["places"][0]["container"].clone();
+    wait_until("the place", || share() == orders_in(&with_orders(false)));
+    let identity = index_folders(&folder)[0].join("identity");
+    assert!(identity.exists());
+    fs::write(&path, with_orders(true)).expect("it is written");
+    tab.ask("file.reload", json!({ "file": hello["files"][0]["id"] }));
+    // In memory it is moved, and on the disk neither of the two is new.
+    let hello = tab.ask("hello", json!({}));
+    let now = orders_in(&with_orders(true));
+    assert_eq!(view_of(&hello)["places"][0]["container"], now);
+    assert_eq!(share(), orders_in(&with_orders(false)));
+    assert!(!identity.exists(), "a crash now would keep the old place");
+    turn(&clock, SESSION_WRITE_DELAY);
+    wait_until("the state of the file", || identity.exists());
+    assert_eq!(share(), now);
+}
+
+/// The indexes of a file that had changed are kept, too, only later.
+#[test]
+fn a_changed_file_is_indexed_only_once() {
+    let place = Place::new();
+    let lines = place.write("a.jsonl", numbered_lines(200_000));
+    let document = |last: u32| format!("{{\"orders\":[{}{last}]}}", "12345678,".repeat(300_000));
+    let json = place.write("b.json", document(1));
+    let place = place.start(&["--session", "a", "a.jsonl", "b.json"]).stop();
+    fs::write(&json, document(22)).expect("it is written");
+    fs::write(&lines, format!("0\n{}", numbered_lines(200_000))).expect("it is written");
+    let server = place.start(&SESSION);
+    indexed(&server);
+    let (hooks, _, _open) = held();
+    let server = server.stop().start_with(&SESSION, hooks);
+    let hello = server.greeted_tab().1;
+    assert_eq!(hello["files"][0]["records"], 200_001);
+    assert_eq!(hello["files"][1]["records"], 1);
+}
+
+#[test]
+fn a_list_that_is_not_found_in_time_is_told() {
+    let (place, path) = with_a_changed_document();
+    let (hooks, _gate, _open) = searching();
+    let hooks = Hooks {
+        find_time_max: Some(MOMENT),
+        ..hooks
+    };
+    let mut server = place.start_with(&SESSION, hooks);
+    let hello = server.greeted_tab().1;
+    assert_eq!(open(&hello), ["a.json"]);
+    assert_eq!(view_of(&hello)["places"], json!([]));
+    assert_eq!(view_of(&hello)["active"], path);
+    let said = server.notice();
+    assert!(
+        said.starts_with("The list orders in a.json was not found"),
+        "{said}"
+    );
+}
+
+/// What was kept of a file was made from another way to read it.
+#[test]
+fn another_kind_takes_nothing_over() {
+    let place = Place::new();
+    // One line that is a document, and two that are lines.
+    let path = place.write("a.json", "{\"a\":1}\n");
+    let server = place.start(&["--session", "a", "a.json"]);
+    let place = server.stop();
+    let identity = || {
+        let folder = &index_folders(&only(&place))[0];
+        fs::read(folder.join("identity")).expect("the state of the file")
+    };
+    assert_eq!(state(&place)["files"][0].get("kind"), None);
+    let first = identity();
+    fs::rename(&path, place.path("away")).expect("another name");
+    let (server, clock) = with_clock(place, &[], Hooks::default());
+    fs::rename(server.path("away"), &path).expect("its name");
+    let mut tab = server.tab();
+    let folder = index_folders(&only(&server.place))[0].join("identity");
+    assert_eq!(fs::read(&folder).expect("it is there"), first);
+    let file = tab.ask("file.open", json!({ "path": path, "as": "jsonl" }));
+    assert_eq!(file["file"]["kind"], "jsonl");
+    // Dropped at once, and written anew with the session.
+    assert!(!folder.exists());
+    turn(&clock, SESSION_WRITE_DELAY);
+    wait_until("the state of the file", || folder.exists());
 }
 
 #[test]
@@ -1114,6 +1378,29 @@ fn the_end_writes() {
         let state = support::session::state(&place);
         assert_eq!(state["view"]["places"][0]["fraction"], share, "{signal}");
     }
+}
+
+/// A disk that hangs does not hold up the end for ever.
+#[test]
+fn a_disk_that_hangs_does_not_stop_the_end() {
+    let place = Place::new();
+    let path = place.write("a.json", "[1]");
+    let gate = Gate::new();
+    gate.open();
+    let hooks = Hooks {
+        disk_gate: Some(gate.clone()),
+        session_end_max: Some(MOMENT),
+        ..Hooks::default()
+    };
+    let (mut server, _clock) = with_clock(place, &["a.json"], hooks);
+    // Dropped before the server, whose runtime waits for its threads.
+    let _open = OpenAtEnd(gate.clone());
+    gate.close();
+    let mut tab = server.tab();
+    save(&mut tab, &path, &[place_in(&path, &json!([]), 0.5)]);
+    let told = server.stop_running();
+    assert_eq!(told.len(), 1);
+    assert!(told[0].starts_with("The disk does not answer"), "{told:?}");
 }
 
 /// What has the name of the new state keeps it from being written, for every user.

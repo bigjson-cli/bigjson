@@ -187,7 +187,7 @@ fn complain(text: impl Display) {
 fn printable(text: &str) -> String {
     let acts = |character: char| {
         character.is_control()
-            || matches!(character, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || matches!(character, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     };
     let shown = text.chars().map(|character| {
         if acts(character) {

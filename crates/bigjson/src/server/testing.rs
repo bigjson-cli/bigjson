@@ -64,6 +64,15 @@ pub struct Hooks {
     /// The state of the session was written, and what it does not name any more is not
     /// deleted before this gate is open.
     pub written_gate: Option<Gate>,
+    /// The state of the session is not written before this gate is open: a disk that
+    /// hangs.
+    pub disk_gate: Option<Gate>,
+    /// No list is looked for by its names before this gate is open.
+    pub find_gate: Option<Gate>,
+    /// How long lists are looked for.
+    pub find_time_max: Option<Duration>,
+    /// How long the end waits for the session to be written.
+    pub session_end_max: Option<Duration>,
     /// bigjson ends between the writing of a session and the deleting of what it does
     /// not name any more: nothing is deleted.
     pub no_deleting: bool,

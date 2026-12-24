@@ -437,7 +437,12 @@ fn sessions_are_listed() {
     assert!(!place.folders().sessions.exists());
 
     let sessions = place.folders().sessions;
-    let paths = ["/x/a\u{1b}[2J.json", "/x/\u{202e}b.json", "/x/c", "/x/d"];
+    let paths = [
+        "/x/a\u{1b}[2J.json",
+        "/x/\u{202e}b\u{61c}.json",
+        "/x/c",
+        "/x/d",
+    ];
     let mut first = state_of("first", &paths);
     first["usedAt"] = 5.into();
     forge(&sessions, "first-12345678", &first);
@@ -453,7 +458,7 @@ fn sessions_are_listed() {
     );
     let out = list();
     let lines: Vec<&str> = out.lines().collect();
-    let start = "first  4 files (a\u{fffd}[2J.json, \u{fffd}b.json, c, …)  ";
+    let start = "first  4 files (a\u{fffd}[2J.json, \u{fffd}b\u{fffd}.json, c, …)  ";
     assert!(lines[0].starts_with(start), "{out}");
     assert!(lines[0].ends_with(" days ago"), "{out}");
     assert!(lines[1].starts_with("second  1 file (e.json)  "), "{out}");

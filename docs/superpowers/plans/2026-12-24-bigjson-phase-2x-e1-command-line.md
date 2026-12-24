@@ -133,3 +133,29 @@ By hand: a file of 2 GiB (6.3 million records) in the memory of the system, 4 vi
 | Without a session, index from the cache | 49 to 65 ms | at once |
 | A new session | 102 ms | after 196 ms |
 | The session opened again | 50, 51 and 64 ms | at once |
+
+## After the review
+
+| Test | Input | Result |
+|---|---|---|
+| `a_file_that_is_open_is_not_left_out` | the same command again with handles for 20 of 40 files | no file is open and missing; the last one is on the screen; 20 are left out |
+| `a_search_that_is_cut_off_loses_no_place` | `session.mend`, `file.open` and `file.reload`, held in the search by a gate; the end of the server, and of the tab | the state is as before; the next start finds the list |
+| `a_crash_during_the_search_loses_no_place` | what lies on the disk while the start is held in the search | the next start finds the list |
+| `the_state_of_a_file_follows_that_of_the_session` | `file.reload` of a changed document, by the clock of the test | no `identity` until the moved place is on the disk |
+| `a_changed_file_is_indexed_only_once` | changed lines and a changed document, two starts | the second one knows the records |
+| `a_list_that_is_not_found_in_time_is_told` | a search that is held, and no time for it | a sentence in the terminal; the file is open |
+| `another_kind_takes_nothing_over` | a missing file without a stored kind, opened with `as` | its old state goes at once |
+| `a_document_that_became_lines_has_changed` (`src/files/restore.rs`) | a document of one line gets a second one | the numbers of its runs do not count |
+| `a_file_that_has_left_the_session_is_not_mended` (`src/files/restore.rs`) | another tab opens and closes the file while it is mended; an open file that is said to be missing | it is not open; it is not missing |
+| `a_disk_that_hangs_does_not_stop_the_end` | a writing that is held by a gate | the end comes, with a sentence |
+| `not_every_folder_is_a_project` (`src/session/saved.rs`) | the home folder, folders around it, the data folder, the root of a drive | no project |
+| `sessions_are_listed` | also U+061C | replaced |
+
+**Decisions**
+
+- **The state of a file follows that of the session.** When the session knows a file already and it is not the same any more, its `identity` and its indexes are kept only after the state with its new places is on the disk. Until then `File::index_folder` gives a folder without an identity, so `stamp` fails there. A file that is new in the session has its identity at once.
+- **A search that is cut off** by the end of the session or of the request changes nothing in the state.
+- **A list that was not found in 10 seconds** loses its place, and the terminal says so. The names are not kept for the next start: the place would have to keep an id of the old file, which can lead to another list, and the next `session.save` of the page would replace it.
+- **When nothing was known of the old state** and the search took too long, the places stay, and the identity is not written: the next start looks again.
+- **The end waits 10 seconds for the disk**, as long as for exports.
+- **Without a project** (spec 14a) links that came later are not looked at: in a session of this user nothing is held then.

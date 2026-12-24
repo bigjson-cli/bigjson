@@ -103,11 +103,20 @@ impl Server {
         std::mem::replace(&mut self.place, Place::new())
     }
 
-    /// Ends the server as the program does, and leaves its runtime running.
-    pub fn stop_running(&mut self) {
-        if let Some(running) = self.running.take() {
-            self.runtime.block_on(running.stop());
-        }
+    /// Ends the server as the program does, and leaves its runtime running. Gives what
+    /// it says in the terminal.
+    pub fn stop_running(&mut self) -> Vec<String> {
+        let running = self.running.take();
+        let told = running.map(|running| self.runtime.block_on(running.stop()));
+        let told = told.into_iter().flatten();
+        told.map(|failure| failure.message).collect()
+    }
+
+    /// The next sentence for the terminal after the start.
+    pub fn notice(&mut self) -> String {
+        let running = self.running.as_mut().expect("it runs");
+        let notice = async { tokio::time::timeout(PATIENCE, running.notice()).await };
+        self.runtime.block_on(notice).expect("a sentence in time")
     }
 
     pub fn running(&self) -> &Running {

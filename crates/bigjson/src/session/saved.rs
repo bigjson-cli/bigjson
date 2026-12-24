@@ -24,7 +24,7 @@ use super::tab::Kind;
 use crate::browse::{remove_copy, shown_path};
 use crate::failure::Failure;
 use crate::files::{File, Files, lock};
-use crate::folders::{is_real_folder, name_file};
+use crate::folders::{canonical, is_real_folder, name_file};
 use crate::pipe::Notices;
 use crate::prefs;
 use crate::protocol::{
@@ -40,6 +40,7 @@ pub(crate) struct Current {
     locked: Arc<Locked>,
     /// The folder of sessions, when it was given with `--session-dir`.
     given: Option<PathBuf>,
+    project: Option<PathBuf>,
     /// Its folder for copies. `None` when there can be none.
     copies: Option<PathBuf>,
     /// The files that are not open, and why.
@@ -64,7 +65,10 @@ pub(crate) struct Current {
     writes: AtomicU64,
     /// What a state on the disk may still name.
     doomed: Mutex<Vec<Doomed>>,
+    /// Files whose places are newer than the state on the disk.
+    unkept: Mutex<HashMap<FileKey, Weak<File>>>,
     written_gate: Option<Gate>,
+    disk_gate: Option<Gate>,
     no_deleting: bool,
     has_started: AtomicBool,
     notices: Notices,
@@ -101,14 +105,22 @@ impl Timer {
 }
 
 impl Current {
-    /// `given` is the folder of `--session-dir`, canonical.
-    pub fn new(locked: Locked, given: Option<PathBuf>, hooks: &Hooks, notices: Notices) -> Self {
+    /// `given` is the folder of `--session-dir`, canonical. `project` is what
+    /// [`project_around`] says of it.
+    pub fn new(
+        locked: Locked,
+        given: Option<PathBuf>,
+        project: Option<PathBuf>,
+        hooks: &Hooks,
+        notices: Notices,
+    ) -> Self {
         let copies = locked.copies().inspect_err(|failure| {
             tracing::warn!("There is no place for copies: {failure}");
         });
         Self {
             locked: Arc::new(locked),
             given,
+            project,
             copies: copies.ok(),
             missing: Mutex::default(),
             is_untold: AtomicBool::new(false),
@@ -124,6 +136,8 @@ impl Current {
             writing: Mutex::new(false),
             writes: AtomicU64::new(0),
             doomed: Mutex::default(),
+            unkept: Mutex::default(),
+            disk_gate: hooks.disk_gate.clone(),
             written_gate: hooks.written_gate.clone(),
             no_deleting: hooks.no_deleting,
             has_started: AtomicBool::new(false),
@@ -144,9 +158,23 @@ impl Current {
         self.copies.as_deref()
     }
 
-    /// The folder around the one of `--session-dir`: the project.
+    /// The folder around the one of `--session-dir`, when it is a project.
     pub fn project(&self) -> Option<&Path> {
-        self.given.as_deref().and_then(Path::parent)
+        self.project.as_deref()
+    }
+
+    /// The places of this file are in the state now. As soon as that is on the disk, the
+    /// file's own state and its indexes are kept.
+    pub fn is_to_be_kept(&self, file: &Arc<File>) {
+        if let Some(key) = file.key() {
+            lock(&self.unkept).insert(key, Arc::downgrade(file));
+        }
+    }
+
+    /// Says something in the terminal.
+    pub fn say(&self, text: &str) {
+        // Nobody listens when the program ends.
+        let _ = self.notices.send(text.to_owned());
     }
 
     // --------------------------------------------------------------- its files
@@ -463,11 +491,18 @@ impl Current {
         self.due.send_replace(None);
         // Everything in it was taken out of the state before this.
         let doomed = std::mem::take(&mut *lock(&self.doomed));
+        let unkept = std::mem::take(&mut *lock(&self.unkept));
+        if let Some(gate) = &self.disk_gate {
+            gate.wait(&Cancel::new());
+        }
         let written = self.locked.write();
         let mut told = self.locked.refused();
         match written {
             Ok(()) => {
                 *has_failed = false;
+                for file in unkept.values().filter_map(Weak::upgrade) {
+                    file.keep_from_now(self);
+                }
                 if let Some(gate) = &self.written_gate {
                     gate.wait(&self.stopping);
                 }
@@ -477,6 +512,12 @@ impl Current {
             }
             Err(failure) => {
                 lock(&self.doomed).extend(doomed);
+                let mut later = lock(&self.unkept);
+                for (key, file) in unkept {
+                    // One that was read again since then counts.
+                    later.entry(key).or_insert(file);
+                }
+                drop(later);
                 if !std::mem::replace(&mut *has_failed, true) {
                     told.push(failure);
                 }
@@ -532,8 +573,7 @@ impl Current {
     /// Tells the user what came up later, on the page and in the terminal.
     pub fn tell(&self, files: &Files, failures: &[Failure]) {
         for failure in failures {
-            // Nobody listens when the program ends.
-            let _ = self.notices.send(failure.message.clone());
+            self.say(&failure.message);
         }
         for failure in in_short(failures, "") {
             files.report(failure);
@@ -582,6 +622,21 @@ impl Current {
             let _ = work.run(&work.prefs, write).await;
         }
     }
+}
+
+/// The project of a folder of sessions that was given: the folder around it. There is none
+/// when that is the home folder, the root of a drive or a folder around the home folder,
+/// or when it has to do with what bigjson keeps (design spec, section 14a, "What is
+/// trusted"). `given` is canonical.
+pub(crate) fn project_around(given: &Path, home: Option<&Path>, data: &Path) -> Option<PathBuf> {
+    let around = given.parent()?;
+    let home = home.map(canonical);
+    let data = canonical(data);
+    let is_project = around.parent().is_some()
+        && !home.is_some_and(|home| home.starts_with(around))
+        && !data.starts_with(around)
+        && !around.starts_with(&data);
+    is_project.then(|| around.to_owned())
 }
 
 /// Drops the names of containers that are neither in the view nor indexed.
@@ -729,4 +784,35 @@ pub(super) async fn mend(context: &Context, request: SessionMend) -> Result<(), 
         files.start(file);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn not_every_folder_is_a_project() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let root = fs::canonicalize(folder.path()).expect("the folder");
+        let (home, data) = (root.join("home/me"), root.join("home/me/.data/bigjson"));
+        fs::create_dir_all(&data).expect("the folders");
+        let project = |given: &Path| project_around(given, Some(&home), &data);
+        for given in ["home/me/shop/sessions", "srv/shop/sessions"] {
+            let given = root.join(given);
+            assert_eq!(project(&given).as_deref(), given.parent());
+        }
+        for given in [
+            "home/me/sessions",
+            "home/sessions",
+            "sessions",
+            "home/me/.data/sessions",
+            "home/me/.data/bigjson/sessions",
+            "home/me/.data/bigjson/x/sessions",
+        ] {
+            assert_eq!(project(&root.join(given)), None, "{given}");
+        }
+        let drive = root.ancestors().last().expect("the root");
+        assert_eq!(project_around(&drive.join("sessions"), None, &data), None);
+        assert_eq!(project_around(drive, None, &data), None);
+    }
 }

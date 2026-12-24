@@ -17,6 +17,7 @@ use bigjson_core::limits::{
     FIRST_PORT, LAST_PORT, PIPE_START_WAIT, RESERVED_HANDLES, SOURCE_FILES_MAX,
     SOURCE_FILES_UNASKED_MAX, START_FAILURES_TOLD,
 };
+use directories::UserDirs;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -51,7 +52,7 @@ use crate::pipe::{self, DeletedAtEnd, Notices};
 use crate::prefs::Store;
 use crate::protocol::{ErrorCode, FileKind, HistoryEntry, SessionInfo, SessionState};
 use crate::saved_sessions::{Locked, SavedSessions, State, same_name};
-use crate::session::saved::Current;
+use crate::session::saved::{Current, project_around};
 use crate::sources::{self, Step, TooMany};
 
 /// How long each step of [`Running::stop`] waits for what does not end by
@@ -62,6 +63,9 @@ const STOP_TIME_MAX: Duration = Duration::from_millis(700);
 /// its last bytes to the disk ends only then, and until it has ended its
 /// unfinished file is still there.
 const EXPORT_STOP_TIME_MAX: Duration = Duration::from_secs(10);
+
+/// How long it waits for the session to be written. On a disk that hangs that never ends.
+const SESSION_END_TIME_MAX: Duration = Duration::from_secs(10);
 
 /// What all requests share.
 pub(crate) struct App {
@@ -152,7 +156,7 @@ pub async fn start_with(
     let (token, run, listener, address) = match bound.await {
         Ok(bound) => bound,
         Err(error) => {
-            prepared.files.stop();
+            stop_files(&prepared.files, &hooks).await;
             return Err(error);
         }
     };
@@ -236,7 +240,7 @@ impl Running {
     /// what to say in the terminal: that the session could not be written.
     pub async fn stop(mut self) -> Vec<Failure> {
         self.stop.send_replace(true);
-        let told = self.app.files.stop();
+        let told = stop_files(&self.app.files, &self.app.hooks).await;
         self.app.downloads.stop();
         if tokio::time::timeout(STOP_TIME_MAX, &mut self.server)
             .await
@@ -255,6 +259,21 @@ impl Drop for Running {
         self.stop.send_replace(true);
         self.app.files.stop();
         self.app.downloads.stop();
+    }
+}
+
+/// Closes the files and writes the session, on a thread that may hang.
+async fn stop_files(files: &Files, hooks: &Hooks) -> Vec<Failure> {
+    let files = files.clone();
+    let stopped = tokio::task::spawn_blocking(move || files.stop());
+    let most = hooks.session_end_max.unwrap_or(SESSION_END_TIME_MAX);
+    match tokio::time::timeout(most, stopped).await {
+        Ok(told) => told.unwrap_or_else(|_| vec![work::internal()]),
+        Err(_) => vec![Failure::new(
+            ErrorCode::WriteFailed,
+            "The disk does not answer, so bigjson ends without waiting for it. The last \
+             changes of the session may be missing.",
+        )],
     }
 }
 
@@ -354,13 +373,19 @@ fn prepare(
     let session = options.session.as_deref();
     let session = session.map(|name| open_session(&sessions, name, &store));
     let session = session.transpose().map_err(StartError::Other)?;
+    let data = folders.data.clone();
     let files = Files::new(folders, access, !options.no_cache, work, hooks.clone());
     let mut said = Vec::new();
     let current = session.map(|(locked, notes)| {
         said = notes;
         let given = options.session_dir.as_ref();
         let given = given.map(|_| sessions.folder().to_owned());
-        let current = Arc::new(Current::new(locked, given, &hooks, pipe.notices.clone()));
+        let home = UserDirs::new().map(|user| user.home_dir().to_owned());
+        let project = given
+            .as_deref()
+            .and_then(|given: &Path| project_around(given, home.as_deref(), &data));
+        let notices = pipe.notices.clone();
+        let current = Arc::new(Current::new(locked, given, project, &hooks, notices));
         restore(&current, &steps, &files, &mut said);
         current
     });
@@ -615,6 +640,12 @@ fn open_all(
             Step::Open {
                 path, kind, origin, ..
             } if left_out > 0 => {
+                // The session can have opened it already.
+                if let Some(open) = files.open_at(&path) {
+                    is_any_open = true;
+                    last = Some(open);
+                    continue;
+                }
                 left_out += 1;
                 if current.is_some() {
                     not_opened(&path, kind, origin, no_handles(), &mut failures);

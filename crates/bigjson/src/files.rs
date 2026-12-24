@@ -48,7 +48,7 @@ use crate::server::work::Work;
 use crate::session::saved::{Current, name_beside};
 use conditions::Conditions;
 use passes::PassLinks;
-use restore::{InSession, Seat, Since, match_with_folder};
+use restore::{InSession, Matched, Seat, Since, match_with_folder};
 use track::Pools;
 use watch::{Disk, Watcher};
 
@@ -151,6 +151,8 @@ pub struct File {
     is_closed: AtomicBool,
     /// What binds it to the open session. `None` without one.
     session: Mutex<Option<InSession>>,
+    /// See [`File::is_unkept`].
+    is_unkept: AtomicBool,
     /// Only in a test that counts them.
     _handle: Option<FileHandle>,
     files: Weak<Shared>,
@@ -164,8 +166,8 @@ struct Reading<'a> {
     /// Where it is.
     real: &'a Path,
     kind: Option<FileKind>,
-    /// Its place in the open session.
-    seat: Option<Arc<Seat>>,
+    /// The open session, and its place there.
+    session: Option<(Arc<Current>, Arc<Seat>)>,
     /// What is kept of it is of no use: it is read in another way now.
     is_anew: bool,
 }
@@ -175,6 +177,8 @@ pub(crate) struct ReadAgain {
     pub file: Arc<File>,
     /// Where the containers are now that the session knows.
     pub moved: Moved,
+    /// The session that was open then.
+    pub session: Option<Arc<Current>>,
 }
 
 /// All open files, for a task that must not keep them.
@@ -310,17 +314,28 @@ impl Files {
             }
             hub.new_file_id()
         };
-        let seat = self.seat_at(&path, &origin);
-        let (seat, known) = seat.map_or((None, None), |(seat, kind)| (Some(seat), kind));
+        // Once for all steps: they are about one session.
+        let current = self.current();
+        let place = current
+            .as_ref()
+            .and_then(|current| Self::place_at(current, &path, &origin));
+        let known = place.as_ref().and_then(|place| place.known.as_ref());
+        let is_known = known.is_some();
+        let known_kind = known.and_then(|known| known.kind);
         let reading = Reading {
             id,
             path: &path,
             real: &path,
-            kind: kind.or(known),
-            seat,
-            is_anew: kind.is_some() && known.is_some() && kind != known,
+            kind: kind.or(known_kind),
+            session: current.clone().zip(place.map(|place| place.seat)),
+            is_anew: is_known && kind.is_some() && kind != known_kind,
         };
         let (file, since) = self.read(reading, cancel)?;
+        // Before it is open: when this is stopped, nothing has changed.
+        let moved = match &current {
+            Some(current) if is_known => self.moved(current, &file, since, Some(cancel))?,
+            _ => Moved::nothing(),
+        };
         let mut hub = self.hub();
         // Another tab can have opened it meanwhile.
         if let Some(file) = hub.file_at(&path) {
@@ -332,7 +347,9 @@ impl Files {
         self.shared.watcher.watch(&file.path);
         drop(hub);
         tracing::info!("Opened {:?}", file.path);
-        self.remember(&file, kind, origin, since);
+        if let Some(current) = &current {
+            self.remember(current, &file, kind, origin, moved);
+        }
         Ok((file, true))
     }
 
@@ -406,12 +423,13 @@ impl Files {
     /// `not_open` and those of [`open`](Self::open). The old file then stays
     /// open.
     pub fn reload(&self, id: FileId, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
-        let ReadAgain { file, moved } = self.read_again(id, kind, &Cancel::new())?;
+        let read = self.read_again(id, kind, &Cancel::new())?;
+        let file = Arc::clone(&read.file);
         let mut hub = self.hub();
         let gone = hub.replace_file(Arc::clone(&file))?;
         hub.tell_files();
         drop(hub);
-        self.remember_again(&file, kind, &moved);
+        Self::remember_again(&read, kind);
         self.let_go_of_file(gone);
         self.start_again(&file);
         Ok(file)
@@ -429,18 +447,35 @@ impl Files {
         // A link can lie there now, so where it leads is checked again.
         let real = self.shared.access.resolve(&old.path)?;
         let kind = kind.unwrap_or(old.kind);
+        let session = self.current();
         let reading = Reading {
             id,
             path: &old.path,
             real: &real,
             kind: Some(kind),
-            seat: old.seat(),
+            session: session.clone().zip(old.seat()),
             is_anew: kind != old.kind,
         };
-        let (file, since) = self.read(reading, cancel)?;
-        let state = self.saved().map(|session| session.state());
-        let moved = file.moved(&state.unwrap_or_default(), since, cancel);
-        Ok(ReadAgain { file, moved })
+        let read = self.read(reading, cancel).and_then(|(file, since)| {
+            let moved = match &session {
+                Some(current) => self.moved(current, &file, since, Some(cancel))?,
+                None => Moved::nothing(),
+            };
+            Ok((file, moved))
+        });
+        match read {
+            Ok((file, moved)) => Ok(ReadAgain {
+                file,
+                moved,
+                session,
+            }),
+            Err(failure) => {
+                if let Some(current) = &session {
+                    Self::is_still_open(current, &old);
+                }
+                Err(failure)
+            }
+        }
     }
 
     /// As [`start`](Self::start), for a file whose folder is watched already.
@@ -582,9 +617,10 @@ impl Files {
             path,
             real,
             kind,
-            seat,
+            session,
             is_anew,
         } = reading;
+        let is_detected = kind.is_none();
         let handle = match &self.shared.hooks.handles {
             Some(handles) => Some(handles.take().ok_or_else(no_handles)?),
             None => None,
@@ -602,20 +638,29 @@ impl Files {
             return Err(Error::Cancelled.into());
         }
         // Everything that fails early has done so: from here on, old indexes can go.
-        let current = self.current();
-        let (source, before, session, since) = match current.zip(seat) {
+        let mut is_unkept = false;
+        let (source, before, session, since) = match session {
             None => (source, None, None, Since::Same),
             Some((current, seat)) => {
                 let _still = self.shared.own_copy.hold(path);
-                let (source, before, folder, since) =
-                    match_with_folder(&current, &seat, source, kind, real, is_anew)?;
+                let found =
+                    match_with_folder(&current, &seat, source, kind, real, is_anew, is_detected)?;
+                is_unkept = found.is_unkept;
+                let Matched {
+                    source,
+                    before,
+                    folder,
+                    since,
+                    ..
+                } = found;
                 (source, before, Some(InSession { seat, folder }), since)
             }
         };
         let identity = source.identity().clone();
         let size = identity.size;
         let source = Arc::new(source);
-        let folder = session.as_ref().and_then(|it| it.folder.clone());
+        let folder = session.as_ref().filter(|_| !is_unkept);
+        let folder = folder.and_then(|it| it.folder.clone());
         let containers = match &folder {
             Some(folder) if kind == kind::FileKind::Json => {
                 Containers::saved_in(folder.clone(), identity.clone())
@@ -681,6 +726,7 @@ impl Files {
             is_started: AtomicBool::new(false),
             is_closed: AtomicBool::new(false),
             session: Mutex::new(session),
+            is_unkept: AtomicBool::new(is_unkept),
             _handle: handle,
             files: Arc::downgrade(&self.shared),
         });
