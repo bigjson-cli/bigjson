@@ -5,13 +5,14 @@ mod support;
 use std::fs::{self, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bigjson::server::testing::{COLLECT_TIME, Gate, Hooks};
-use bigjson_core::profile::Profile;
+use bigjson_core::profile::{Profile, profile};
 use serde_json::{Value, json};
-use support::server::{Place, Server, numbered_lines};
+use support::server::{OpenAtEnd, Place, Server, numbered_lines};
 use support::tab::{Tab, each};
 
 /// Long enough for a change to be noticed, and for a second event about it.
@@ -252,6 +253,132 @@ fn many_changes_are_reported_once() {
     // and one more look comes after the last line.
     let most = took.as_nanos() / COLLECT_TIME.as_nanos() + 2;
     assert!(events <= most, "{events} events for changes in {took:?}");
+}
+
+/// Hooks that take the real profile and note how many records there were. Two
+/// profiles at once are a fault.
+fn counting(gate: Option<Gate>) -> (Hooks, Arc<Mutex<Vec<u64>>>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::clone(&seen);
+    let at_work = AtomicUsize::new(0);
+    let hooks = Hooks {
+        profile: Some(Arc::new(move |container, cancel| {
+            let records = container.progress().records;
+            let others = at_work.fetch_add(1, Ordering::SeqCst);
+            // A note that no file has the records for.
+            let note = if others == 0 { records } else { u64::MAX };
+            calls.lock().expect("no test failed").push(note);
+            if let Some(gate) = &gate {
+                gate.wait(cancel);
+            }
+            let result = profile(container, cancel);
+            at_work.fetch_sub(1, Ordering::SeqCst);
+            result
+        })),
+        ..Hooks::default()
+    };
+    (hooks, seen)
+}
+
+fn listed(tab: &mut Tab, records: u64) {
+    tab.next_that("files.updated", |message| {
+        is(message, "files.updated") && message["files"][0]["records"] == records
+    });
+}
+
+#[test]
+fn the_profile_follows_a_growing_file() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", numbered_lines(10));
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let file = tab.open(&path);
+    let whole = json!({ "file": file["id"], "container": [] });
+    for tab in [&mut tab, &mut other] {
+        tab.event("profile.ready");
+    }
+    let paths = |answer: &Value| -> Vec<Value> {
+        let fields = answer["fields"].as_array().expect("a list");
+        fields.iter().map(|field| field["path"].clone()).collect()
+    };
+    let before = tab.ask("profile.get", whole.clone());
+    assert_eq!(
+        (paths(&before), &before["sampled"]),
+        (vec![json!("n")], &json!(10))
+    );
+    append(&server.path("a.jsonl"), &"{\"new\":1}\n".repeat(10));
+    for tab in [&mut tab, &mut other] {
+        // The lines can be seen in two parts, and then there are two profiles.
+        loop {
+            tab.event("profile.ready");
+            let after = tab.ask("profile.get", whole.clone());
+            if after["sampled"] == 20 {
+                assert_eq!(paths(&after), ["n", "new"]);
+                assert_eq!(after["whole"], true);
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_little_growth_keeps_the_profile() {
+    let (hooks, seen) = counting(None);
+    let server = Place::new().start_with(&[], hooks);
+    let path = server.write("a.jsonl", numbered_lines(2_000));
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let file = tab.open(&path);
+    other.event("profile.ready");
+    append(&server.path("a.jsonl"), "{\"n\":1}\n");
+    listed(&mut other, 2_001);
+    let calls = || seen.lock().expect("no test failed").clone();
+    assert_eq!(calls(), [2_000]);
+    // The profile stays, but it no longer holds every record.
+    let whole = json!({ "file": file["id"], "container": [] });
+    let answer = tab.ask("profile.get", whole);
+    assert_eq!(
+        (&answer["sampled"], &answer["whole"]),
+        (&json!(2_000), &json!(false))
+    );
+    // One that was taken for the one line would stand between these two.
+    let many = 2_000;
+    append(&server.path("a.jsonl"), &numbered_lines(many));
+    listed(&mut other, 2_001 + many);
+    other.event("profile.ready");
+    let calls = calls();
+    assert_eq!(calls[0], 2_000);
+    assert!(calls[1] > 2_001, "{calls:?}");
+}
+
+#[test]
+fn a_file_that_grows_during_its_profile() {
+    let gate = Gate::new();
+    let (hooks, seen) = counting(Some(gate.clone()));
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let path = server.write("a.jsonl", numbered_lines(10));
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let calls = || seen.lock().expect("no test failed").clone();
+    let until = Instant::now() + support::PATIENCE;
+    while calls().is_empty() {
+        assert!(Instant::now() < until, "no profile is taken");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    append(&server.path("a.jsonl"), &numbered_lines(10));
+    listed(&mut tab, 20);
+    // Its answer waits until everything about the growth is done.
+    tab.ask("hello", json!({}));
+    assert_eq!(calls(), [10]);
+    gate.open();
+    // A tab that has not read the first event gets only the second one.
+    let whole = json!({ "file": file["id"], "container": [] });
+    loop {
+        tab.event("profile.ready");
+        if tab.ask("profile.get", whole.clone())["sampled"] == 20 {
+            break;
+        }
+    }
+    assert_eq!(calls(), [10, 20]);
 }
 
 #[test]

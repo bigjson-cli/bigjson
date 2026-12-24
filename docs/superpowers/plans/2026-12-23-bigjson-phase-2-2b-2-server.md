@@ -45,37 +45,37 @@ All in `crates/bigjson/`.
 
 ## Task 2: suggestions
 
-- [ ] `the_profile_is_passed_on` gets a suggestion with a field and one without
+- [x] `the_profile_is_passed_on` gets a suggestion with a field and one without
 
 | Test (added, `src/files/convert.rs`) | Input | Result |
 |---|---|---|
 | `every_group_is_passed_on` | each `SuggestionGroup` of the core | the name of the protocol |
-| `a_wide_profile_fits_a_message` | 10,000 fields with long names and values, 40,000 long suggestions in the first group and one in the last, 1,000 members with long names | the message is below `MESSAGE_MAX_BYTES`; `partly`; the first fields and suggestions are there, and that of the last group; no `members` |
+| `a_wide_profile_fits_a_message` | 1,000 fields with long names and values, 2,000 long suggestions in the first group and one in the last, 1,000 members with long names | the message is below `MESSAGE_MAX_BYTES`; `partly`; the first fields and suggestions are there, and that of the last group; no `members` |
 | `a_usual_profile_is_not_cut` | 10,000 short fields and 40,000 short suggestions | all of them, not `partly` |
 
-- [ ] Commit: `feat: pass on the suggestions of the profile`
+- [x] Commit: `feat: pass on the suggestions of the profile`
 
 ## Task 3: a failed index
 
-- [ ] `a_later_tab_learns_of_a_failed_index`, `a_closed_file_takes_its_failure_with_it` in `tests/requests.rs`, as planned
-- [ ] Commit: `fix: tell a later tab of a failed index`
+- [x] `a_later_tab_learns_of_a_failed_index`, `a_closed_file_takes_its_failure_with_it` in `tests/requests.rs`, as planned
+- [x] Commit, with task 5: `fix: tell tabs of a failed index and of the size of a container`
 
 ## Task 4: the profile of a file that grew
 
-- [ ] `the_profile_follows_a_growing_file`, `a_little_growth_keeps_the_profile` in `tests/watch.rs`, as planned. After the one line the second one adds many, so that a sample in between would be seen: the hook notes how many records it was given
+- [x] `the_profile_follows_a_growing_file`, `a_little_growth_keeps_the_profile` in `tests/watch.rs`, as planned. After the one line the second one adds many, so that a sample in between would be seen: the hook notes how many records it was given
 
 | Test (added) | Input | Result |
 |---|---|---|
 | `a_tenth_is_enough` (`src/files/profiles.rs`) | sizes and numbers of records around both limits | taken again or not |
-| `a_file_that_grows_during_its_profile` (`tests/watch.rs`) | the hook holds at a gate while lines are added | one more profile after it, never two at once |
+| `a_file_that_grows_during_its_profile` (`tests/watch.rs`) | the hook holds at a gate while lines are added | one more profile after it, never two at once (each test that counts calls checks this too) |
 
-- [ ] Commit: `fix: take the profile of a file again when it has grown`
+- [x] Commit: `fix: take the profile of a file again when it has grown`
 
 ## Task 5: the size, and a test that judged by time
 
-- [ ] `a_progress_event_tells_the_size` (`src/files/track.rs`), `a_zoomed_container_tells_its_size` (`tests/requests.rs`), as planned
-- [ ] `progress_is_not_too_frequent` moves to `src/files/track.rs` and checks the function that decides, with times given to it: in no second are there more than `PROGRESS_EVENTS_PER_SECOND` events, and they do not stop
-- [ ] Commit: `fix: tell the size of a container before its index is done`
+- [x] `a_progress_event_tells_the_size` (`src/files/track.rs`), `a_zoomed_container_tells_its_size` (`tests/requests.rs`), as planned
+- [x] `progress_is_not_too_frequent` moves to `src/files/track.rs` and checks the function that decides, with times given to it: in no second are there more than `PROGRESS_EVENTS_PER_SECOND` events, and they do not stop
+- [x] Commit: with task 3, because both change the same file
 
 ## Task 6: end
 

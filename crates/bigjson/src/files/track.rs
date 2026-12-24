@@ -390,6 +390,7 @@ impl Job {
                     .map(|before| progress.records.saturating_sub(before)),
                 can_save_as: true,
             })));
+            files.follow_growth(file.root.job());
         }
     }
 
