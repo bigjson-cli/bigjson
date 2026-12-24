@@ -1087,7 +1087,7 @@ Acceptance:
 |---|---|
 | 3 | An inserted record in `change.list` can be recognised only by the `+` in its id. |
 | 3 | The error code for renaming a key to a name that exists. |
-| 3 | Section 8 takes the profile again after a bulk change, an undo of one, and Save. No message tells the page that a new profile is there. |
+| 3 | Section 8 takes the profile again after a bulk change, an undo of one, and Save. `profile.ready` tells the page of a new profile after the file has grown; nothing says yet that it also does so in these three cases. |
 | 3 | `file.reload` drops the pending changes of the file. Nothing says yet that "Reopen as JSON" and "Reopen as JSONL" ask first, as closing a file does. |
 
 ## 20. Limits
@@ -1282,3 +1282,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 20 | No limits for the regular expressions, the length of a filter, the size of the history and the number of fields | 100 regular expressions; 1 MiB for a filter, 4 MiB for the history; 10,000 fields, 1,000 names in one field, 64 steps and 4 KiB for a path | Each regular expression takes memory; the history must fit in one message; a file can have any number of names |
 | 8 | A kept result takes at most 1 bit per record | That holds for the matches; the density and the fixed data of the chunks have a bound of their own | A container with few large records has more fixed data than matches |
 | 8, 12 | All shares are exact when the sample holds every record; nothing about estimated numbers | The median, the 95th percentile and the suggestion that rests on it can still be estimates; `estimated?` tells it | With very many numbers only a part of them is kept |
+| 19 | No message tells the page that a new profile is there | `profile.ready` does after growth; open are a bulk change, an undo of one, and Save | Phase 2 takes the profile again after growth |
