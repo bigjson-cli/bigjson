@@ -16,9 +16,13 @@ import type {
 import type { Op, ServerMessage } from '../transport.ts';
 import { type Container, layOut } from './containers.ts';
 import { SAMPLE_FILES, type SampleFile } from './data.ts';
+import type { Condition } from './evaluate.ts';
 import { type Call, type Handler, type Handlers, Refusal } from './handler.ts';
 import { Index, type IndexingOptions } from './indexing.ts';
 import { DRAW_CHECK_BYTES } from './limits.ts';
+import { type Count, type Filtering, Pace } from './passes.ts';
+
+export { Stepper } from './passes.ts';
 
 const handlers = collect(import.meta.glob<Handlers>('./handlers/*.ts', { eager: true, import: 'default' }));
 
@@ -49,6 +53,11 @@ export interface DemoView {
   file: DemoFile;
   path: ContainerPath;
   container: Container;
+  /** The `id` of the `view.open`: `cancel` names it to stop the count. */
+  openedBy: number;
+  /** `null`: all records are shown. */
+  filter: Condition | null;
+  count: Count | null;
 }
 
 export interface DemoOptions {
@@ -61,6 +70,11 @@ export interface DemoOptions {
   delay?: (message: RequestMessage) => number;
   /** Files are indexed in this many steps, `every` milliseconds apart. Absent: at once. */
   indexing?: IndexingOptions;
+  /**
+   * Passes test so many records at a time, `every` milliseconds apart; with `step`
+   * they go on when the test calls it. Absent: a filter is counted at once.
+   */
+  filtering?: Filtering;
 }
 
 export class DemoServer {
@@ -69,6 +83,8 @@ export class DemoServer {
   readonly tabs = new Set<DemoTab>();
   readonly samples: readonly SampleFile[];
   readonly delay: (message: RequestMessage) => number;
+  /** How fast filters are tested. */
+  readonly pace: Pace;
   readonly #indexing: IndexingOptions | undefined;
   readonly #indexes = new WeakMap<Container, Index>();
   readonly #files = new Map<FileId, DemoFile>();
@@ -80,6 +96,7 @@ export class DemoServer {
     this.delay = options.delay ?? (() => 0);
     this.samples = options.samples ?? SAMPLE_FILES;
     this.#indexing = options.indexing;
+    this.pace = new Pace(options.filtering);
     for (const { dir, name } of this.samples) this.openFile(dir + name);
   }
 
@@ -119,12 +136,17 @@ export class DemoServer {
     if (!index) {
       const isFile = container === file.root;
       // What is small is indexed before anybody could see it.
+      // The end of a container inside the file is known when the file is read that far.
+      const isEndKnown = () => isFile || this.index(file, [], file.root).reached >= container.end;
       const inSteps = isFile || container.end - container.start > DRAW_CHECK_BYTES;
       index = new Index(container, inSteps ? this.#indexing : undefined, ({ bytes, records, done }) => {
         if (isFile && done) file.info = { ...file.info, records };
         for (const tab of this.tabs) {
           if (!isFile && ![...tab.views.values()].some((view) => view.container === container)) continue;
-          tab.send({ ev: 'index.progress', file: file.info.id, container: path, bytes, records, done });
+          tab.send({
+            ...{ ev: 'index.progress', file: file.info.id, container: path, bytes, records, done },
+            ...(isEndKnown() && { size: container.end - container.start }),
+          });
         }
       });
       this.#indexes.set(container, index);
@@ -181,6 +203,8 @@ export class DemoTab {
       setTimeout(() => this.send({ ev: 'error', ...error }));
       return;
     }
+    // Only the newest text in the input matters.
+    if (message.op === 'analyze') for (const id of [...this.#running.keys()]) this.stop(id, ['analyze']);
     const stop = new AbortController();
     this.#running.set(message.id, { op: message.op, stop });
     void this.#work(message, stop.signal).finally(() => this.#running.delete(message.id));
@@ -235,7 +259,10 @@ export class DemoTab {
 }
 
 function report(error: unknown, op: string): ErrorReport {
-  if (error instanceof Refusal) return { code: error.code, message: error.message };
+  if (error instanceof Refusal) {
+    const { code, message, span } = error;
+    return { code, message, ...(span && { span }) };
+  }
   return { code: 'internal', message: `The demo server failed on \`${op}\`: ${error}` };
 }
 

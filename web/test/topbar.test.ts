@@ -47,7 +47,9 @@ it('no file is open', async () => {
   expect(empty).toContain('Open files…');
   expect(empty).toContain(`or run: ${START_COMMAND} big.jsonl`);
   expect($('fields').childElementCount).toBe(0);
-  expect(document.querySelector('.statusbar')?.textContent?.trim()).toBe('');
+  // The group of the count is hidden, and has a button.
+  const groups = [...document.querySelectorAll<HTMLElement>('.statusbar > :not([hidden])')];
+  expect(groups.map(({ textContent }) => textContent.trim()).join('')).toBe('');
 
   await session.openFiles([events.dir + events.name]);
   await until(() => Boolean(session.place?.windows), 'the view');

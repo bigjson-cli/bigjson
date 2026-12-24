@@ -64,7 +64,6 @@ it('the profile of a list', async () => {
   const { ask } = connect();
   const profile = await ask('profile.get', { file: 1, container: [] });
   expect(profile.whole).toBe(false);
-  expect(profile.suggestions).toEqual([]);
   expect(profile.members).toBeUndefined();
   const email = profile.fields.find(({ path }) => path === 'user.email');
   expect(email).toMatchObject({ format: { name: 'email' }, presence: 1, inArray: false });

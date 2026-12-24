@@ -17,6 +17,18 @@ export const LIMITS: Limits = {
   message: 40 * MIB, // MESSAGE_MAX_BYTES
 };
 
+/** Parts of a container in which matches are counted: DENSITY_PARTS. */
+export const DENSITY_PARTS = 1_024;
+
+/** Most events of one kind in a second: PROGRESS_EVENTS_PER_SECOND. */
+export const PROGRESS_EVENTS_PER_SECOND = 10;
+
+/** Filters that the history keeps, starred ones not counted: FILTER_HISTORY_MAX. */
+export const FILTER_HISTORY_MAX = 200;
+
+/** Longest text of a filter. The plan of phase 2 fixes it, "Protocol". */
+export const FILTER_BYTES = MIB;
+
 /** Longest one-line text: ONE_LINE_MAX_BYTES. */
 export const ONE_LINE_BYTES = 4 * KIB;
 

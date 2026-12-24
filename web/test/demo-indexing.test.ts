@@ -159,3 +159,15 @@ it('without the option nothing changes', async () => {
   await pass(1_000);
   expect(tab.events).toEqual([]);
 });
+
+it('an index tells its size', async () => {
+  await pass(11);
+  const id = (await now(ask(await open(2), {}))).records[2]?.id ?? '';
+  const orders = await open(2, [id]);
+  await pass(60);
+  const bytes = progress(2, [id]).at(-1)?.bytes;
+  // The end of `orders` is known when the file is read that far, one step before its own index.
+  expect(progress(2, [id]).map(({ size }) => size)).toEqual([undefined, undefined, bytes, bytes]);
+  expect(orders.end).toBeNull();
+  expect(new Set(progress(2).map(({ size }) => size))).toEqual(new Set([progress(2).at(-1)?.bytes]));
+});

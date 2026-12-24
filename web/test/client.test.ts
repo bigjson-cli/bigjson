@@ -142,6 +142,35 @@ it('an abort sends cancel', async () => {
   expect(connection.sent).toHaveLength(3);
 });
 
+it('an error keeps its span', async () => {
+  const { client, connection } = opened();
+  const answer = client.openView({ file: 1, container: [], spec: { mode: 'filter', text: 'a ==' } });
+  const refused = expect(answer).rejects.toMatchObject({ code: 'filter', span: { start: 4, end: 4 } });
+  const re = connection.sent[1]?.id;
+  connection.receive({ ev: 'error', re, code: 'filter', message: 'No.', span: { start: 4, end: 4 } });
+  await refused;
+  const other = client.request('fs.recent', {}).catch((error: RequestError) => error);
+  connection.receive({ ev: 'error', re: connection.sent[2]?.id, code: 'internal', message: 'No.' });
+  expect(await other).toMatchObject({ code: 'internal', span: undefined });
+});
+
+it('a count can be stopped as long as the connection lives', async () => {
+  const { client, connection } = opened();
+  const answer = client.openView({ file: 1, container: [], spec: null });
+  const target = connection.sent[1]?.id;
+  connection.receive({ re: target, view: { id: 9, kind: 'list', records: 1, start: 0, end: 5 } });
+  const { view, stopCount } = await answer;
+  expect(view).toMatchObject({ id: 9 });
+  stopCount();
+  expect(connection.sent.at(-1)).toEqual({ id: expect.any(Number), op: 'cancel', target });
+  connection.close(); // the view is gone with it
+  stopCount();
+  vi.advanceTimersByTime(1_000);
+  newest().welcome();
+  stopCount();
+  expect(newest().ops).toEqual(['hello']);
+});
+
 describe('windows', () => {
   /** Asks for a window and notes what comes. */
   function ask() {

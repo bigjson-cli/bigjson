@@ -4,6 +4,10 @@
 //
 // All records in the cache are one stretch without a gap. A jump that lands
 // elsewhere starts a new stretch.
+//
+// Under a filter only the records that match are here. The server may then search
+// for long: an answer without records is `pending` until something is found, or
+// `end` when every record that way was tested.
 import type { Client, RequestError, WindowPart } from './client.ts';
 import { keyOf } from './folds.ts';
 import { UI_PREFETCH_SCREENS, UI_WINDOW_CACHE_RECORDS } from './limits.ts';
@@ -96,6 +100,7 @@ export class Windows {
   readonly #container: ContainerPath;
   readonly #limits: Limits;
   readonly #size: number;
+  readonly #isFiltered: boolean;
   /** The view is closed, or its connection is gone and the view with it. */
   #isOver = false;
   readonly #running = new Set<Running>();
@@ -127,7 +132,10 @@ export class Windows {
   readonly #changeListeners = new Set<() => void>();
   readonly #failureListeners = new Set<(error: RequestError) => void>();
 
-  /** @param last  the place where the container was left, if it was open before */
+  /**
+   * @param last        the place where the container was left, if it was open before
+   * @param isFiltered  the view has a filter: not every record of the container is in it
+   */
   constructor(
     client: Client,
     file: FileId,
@@ -135,6 +143,7 @@ export class Windows {
     view: View,
     limits: Limits,
     last: LastPlace = { fraction: 0, size: 0 },
+    isFiltered = false,
   ) {
     this.#client = client;
     this.#file = file;
@@ -143,6 +152,7 @@ export class Windows {
     this.#limits = limits;
     this.#size = last.size;
     this.#fraction = last.fraction;
+    this.#isFiltered = isFiltered;
     this.#unsubscribe = [
       client.on('index.progress', (event) => this.#indexed(event)),
       client.onState((state) => {
@@ -195,10 +205,15 @@ export class Windows {
   /**
    * Looks for a record. Only one search runs. A new one replaces one that waits;
    * one with a fraction that is on its way is finished first, and then only the
-   * newest is sent. `found` gets `null` when the container has no records.
+   * newest is sent. `found` gets `null` when the container has no records, or none
+   * that match; when that is known already, it is called before this returns.
    */
   seek(from: WindowFrom, dir: Direction, found: (record: ViewRecord | null) => void): void {
     if (this.#isOver) return;
+    if (this.#hasNoMatch) {
+      found(null);
+      return;
+    }
     this.#unblock();
     const wish = { from, dir, found };
     const search = this.#search;
@@ -209,6 +224,12 @@ export class Windows {
     }
     search?.stop();
     this.#start(wish);
+  }
+
+  /** Every record was tested, and none matches. The container itself may still grow. */
+  get #hasNoMatch(): boolean {
+    const isAllTested = this.#edges[1].ended && this.#edges[-1].ended;
+    return this.#isFiltered && isAllTested && this.#records.length === 0 && !this.#search;
   }
 
   /** Ends the running search, with `cancel` if it was sent. */
@@ -284,6 +305,9 @@ export class Windows {
       } else {
         search.stop();
       }
+      // Nothing was found the way that was asked for, so there is nothing beyond this one.
+      const outermost = dir === 1 ? this.#records[0] : this.#records.at(-1);
+      if (isOtherWay && outermost?.id === found.id) this.#edges[dir === 1 ? -1 : 1].ended = true;
       this.#cursor = found.id;
       this.#fraction = this.#fractionOf(found);
       this.#trim();
@@ -616,7 +640,13 @@ export class Windows {
   #readEndAgain(): void {
     const last = this.#records.at(-1);
     const edge = this.#edges[1];
-    if (!last || !edge.ended) return;
+    if (!edge.ended) return;
+    if (this.#isFiltered) {
+      // The next match may be far away: it is searched for when somebody asks for it.
+      edge.ended = false;
+      return;
+    }
+    if (!last) return;
     edge.ended = false;
     this.#ask({ id: last.id }, 1, this.#limits.windowRecords, true, {
       part: ({ records, end }) => {

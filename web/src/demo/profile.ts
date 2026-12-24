@@ -1,8 +1,17 @@
 // The field profile of a sample container, as `profile.get` answers it: a small
 // stand-in for `crates/bigjson-core/src/profile.rs`.
 import { pathText } from '../paths.ts';
-import type { Field, Member, ProfileGetAnswer, TypeShare, ValueType } from '../protocol/index.ts';
+import type {
+  Field,
+  Member,
+  ProfileGetAnswer,
+  Suggestion,
+  SuggestionGroup,
+  TypeShare,
+  ValueType,
+} from '../protocol/index.ts';
 import type { Container, DemoRecord } from './containers.ts';
+import { FORMATS } from './evaluate.ts';
 
 /** A list with at most so many records is read whole. Otherwise so many places … */
 const PLACES = 20;
@@ -15,13 +24,8 @@ const FORMAT_SHARE = 0.9;
 /** An object with more members than this is profiled like a list: LISTED_MEMBERS_MAX. */
 export const LISTED_MEMBERS_MAX = 1_000;
 
-const FORMATS: Record<string, RegExp> = {
-  email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
-  uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-  'date-time': /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/,
-  url: /^https?:\/\/\S+$/,
-  int: /^-?\d+$/,
-};
+/** Those that a profile looks for. */
+const PROFILE_FORMATS = ['email', 'uuid', 'date-time', 'url', 'int'];
 
 /** The step of a path that stands for every item of an array. */
 const ITEMS = Symbol('[]');
@@ -35,6 +39,8 @@ class Node {
   distinct: Map<string, number> | null = new Map();
   readonly numbers: number[] = [];
   strings = 0;
+  /** Empty texts, arrays and objects. */
+  empty = 0;
   readonly formats = new Map<string, number>();
 
   child(name: Name): Node {
@@ -50,6 +56,8 @@ class Node {
     this.seen += 1;
     const type = typeOf(value);
     this.types.set(type, (this.types.get(type) ?? 0) + 1);
+    if (value === '' || (typeof value === 'object' && value && Object.keys(value).length === 0))
+      this.empty += 1;
     if (type === 'object') {
       for (const [key, inside] of Object.entries(value as object)) this.child(key).add(inside);
     } else if (type === 'array') {
@@ -63,8 +71,8 @@ class Node {
     if (typeof value === 'number') this.numbers.push(value);
     if (typeof value === 'string') {
       this.strings += 1;
-      for (const [name, pattern] of Object.entries(FORMATS)) {
-        if (pattern.test(value)) this.formats.set(name, (this.formats.get(name) ?? 0) + 1);
+      for (const name of PROFILE_FORMATS) {
+        if (FORMATS[name]?.(value)) this.formats.set(name, (this.formats.get(name) ?? 0) + 1);
       }
     }
     if (!this.distinct) return;
@@ -90,18 +98,22 @@ function positions(count: number): number[] {
   );
 }
 
+function treeOf(records: DemoRecord[]): Node {
+  const root = new Node();
+  for (const { valid, text } of records) {
+    // A broken record has no value, and of a very large one only the start is here.
+    if (valid === true) root.add(JSON.parse(text));
+  }
+  return root;
+}
+
 /** @param count  how many records of the container are known so far */
 export function profileList(container: Container, count: number): ProfileGetAnswer {
-  const root = new Node();
-  const sample = positions(count);
-  for (const position of sample) {
-    const record = container.record(position);
-    // A broken record has no value, and of a very large one only the start is here.
-    if (record.valid === true) root.add(JSON.parse(record.text));
-  }
+  const sample = positions(count).map((position) => container.record(position));
+  const root = treeOf(sample);
   return {
     fields: fieldsOf(root, [], Math.max(1, root.seen)),
-    suggestions: [],
+    suggestions: suggestionsOf(root, sample),
     sampled: sample.length,
     whole: sample.length === container.count,
   };
@@ -109,10 +121,11 @@ export function profileList(container: Container, count: number): ProfileGetAnsw
 
 /** An object with few members: they are reported one by one. */
 export function profileObject(container: Container): ProfileGetAnswer {
+  const records = Array.from({ length: container.count }, (_, i) => container.record(i));
   return {
     fields: [],
-    members: Array.from({ length: container.count }, (_, i) => memberOf(container.record(i))),
-    suggestions: [],
+    members: records.map(memberOf),
+    suggestions: suggestionsOf(treeOf(records), records),
     sampled: container.count,
     whole: true,
   };
@@ -180,4 +193,87 @@ function typeShares(node: Node): TypeShare[] {
     counts.delete('integer');
   }
   return [...counts].sort((a, b) => b[1] - a[1]).map(([type, count]) => ({ type, share: count / node.seen }));
+}
+
+// ------------------------------------------------------------- suggestions
+// The rules of `profile.js` of the approved preview (UI reference, section 5).
+
+const GROUPS = [
+  'values',
+  'missing',
+  'types',
+  'formats',
+  'numbers',
+  'empties',
+  'broken',
+  'large',
+] satisfies SuggestionGroup[];
+const VALUES_PER_FIELD = 4;
+/** In more records than this share, and in less than the rest, a field counts as missing in some. */
+const RARE = 0.005;
+
+/** The conditions worth trying, by group. A share is that of the sampled records that match. */
+function suggestionsOf(root: Node, sample: DemoRecord[]): Suggestion[] {
+  const found: Suggestion[] = [];
+  const add = (group: SuggestionGroup, text: string, matches: number, field: string | null) => {
+    if (matches > 0) found.push({ group, text, share: matches / sample.length, field });
+  };
+  suggestInside(root, [], root.seen, add);
+  add('broken', '$valid == false', sample.filter(({ valid }) => valid === false).length, null);
+  if (sample.length > 100) {
+    const sizes = sample.map(({ bytes }) => bytes).toSorted((a, b) => a - b);
+    const limit = sizes[Math.floor(0.99 * sizes.length)] ?? 0;
+    add('large', `$bytes > ${limit}`, sizes.filter((size) => size > limit).length, null);
+  }
+  return GROUPS.flatMap((group) => found.filter((suggestion) => suggestion.group === group));
+}
+
+type Add = (group: SuggestionGroup, text: string, matches: number, field: string) => void;
+
+/** Fields inside arrays get none. */
+function suggestInside(node: Node, names: Name[], records: number, add: Add): void {
+  for (const [name, child] of node.children) {
+    if (name === ITEMS) continue;
+    const path = [...names, name];
+    const field = pathOf(path);
+    suggestFor(child, name, field, records, (group, text, matches) => add(group, text, matches, field));
+    suggestInside(child, path, records, add);
+  }
+}
+
+function suggestFor(
+  node: Node,
+  name: string,
+  path: string,
+  records: number,
+  add: (group: SuggestionGroup, text: string, matches: number) => void,
+): void {
+  const { distinct, seen, strings, empty, numbers } = node;
+  if (distinct && distinct.size > 1 && distinct.size <= TOP_VALUES) {
+    const rarestFirst = [...distinct]
+      .filter(([value]) => value !== 'null' && value !== '""' && value.length <= 60)
+      .toSorted((a, b) => a[1] - b[1]);
+    for (const [value, count] of rarestFirst.slice(0, VALUES_PER_FIELD))
+      add('values', `${path} == ${value}`, count);
+  }
+  const presence = seen / records;
+  if (presence > RARE && presence < 1 - RARE) add('missing', `missing(${path})`, records - seen);
+  const [, ...others] = typeShares(node).filter(({ type }) => type !== 'null');
+  for (const { type, share } of others) {
+    add('types', `${path} is ${type === 'integer' ? 'number' : type}`, Math.round(share * seen));
+  }
+  const [best] = [...node.formats].toSorted((a, b) => b[1] - a[1]);
+  if (best && others.length === 0 && best[1] >= FORMAT_SHARE * strings && best[1] < strings) {
+    add('formats', `not (${path} is ${best[0]})`, records - best[1]);
+  }
+  if (numbers.length > 0 && distinct === null && !/(^|_)id$/.test(name)) {
+    const sorted = numbers.toSorted((a, b) => a - b);
+    const p95 = sorted[Math.floor(0.95 * sorted.length)] ?? 0;
+    add('numbers', `${path} > ${p95}`, numbers.filter((n) => n > p95).length);
+    add('numbers', `${path} == 0`, numbers.filter((n) => n === 0).length);
+    add('numbers', `${path} < 0`, numbers.filter((n) => n < 0).length);
+  }
+  add('empties', `${path} == null`, node.types.get('null') ?? 0);
+  if (node.types.has('array')) add('empties', `len(${path}) == 0`, empty);
+  else if (strings > 0) add('empties', `${path} == ""`, empty);
 }

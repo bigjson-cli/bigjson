@@ -10,6 +10,8 @@ import type {
   ErrorCode,
   HelloAnswer,
   RequestMessage,
+  TextRange,
+  View,
   ViewRecord,
   ViewWindowAnswer,
   WindowEnd,
@@ -19,11 +21,14 @@ import type { EventName, EventOf, Fields, Op, ServerMessage, Transport } from '.
 export class RequestError extends Error {
   /** `disconnected`: the connection was lost before the answer came. */
   readonly code: ErrorCode | 'disconnected';
+  /** With `filter` and `regex`: what to underline in the text that was sent. */
+  readonly span?: TextRange;
 
-  constructor(code: ErrorCode | 'disconnected', message: string) {
+  constructor(code: ErrorCode | 'disconnected', message: string, span?: TextRange) {
     super(message);
     this.name = 'RequestError';
     this.code = code;
+    if (span) this.span = span;
   }
 }
 
@@ -55,6 +60,8 @@ export interface Client {
    * refused with `disconnected`; only one from before the first `hello` waits.
    */
   request<O extends Op>(op: O, fields: Fields<O>, signal?: AbortSignal): Promise<Answers[O]>;
+  /** Like `request('view.open')`; `stopCount` works as long as the view is open. */
+  openView(fields: Fields<'view.open'>): Promise<{ view: View; stopCount(): void }>;
   /**
    * `view.window` with its late records. `failed` ends it. The returned function
    * cancels it; no call comes after that.
@@ -155,6 +162,23 @@ class ProtocolClient implements Client {
     });
   }
 
+  openView(fields: Fields<'view.open'>): Promise<{ view: View; stopCount(): void }> {
+    const transport = this.#transport;
+    return new Promise((resolve, reject) => {
+      const target = this.#send('view.open', fields, {
+        answer: (message) => {
+          const { view } = message as unknown as Answers['view.open'];
+          // With its connection the view is gone, and its count.
+          const stopCount = () => {
+            if (this.#transport === transport) this.#sendCancel(target);
+          };
+          resolve({ view, stopCount });
+        },
+        failed: reject,
+      });
+    });
+  }
+
   window(fields: Fields<'view.window'>, on: WindowListener): () => void {
     const id = this.#send('view.window', fields, {
       // `#receive` reads both kinds of parts in the order in which they come.
@@ -207,7 +231,10 @@ class ProtocolClient implements Client {
 
   /** Forgets a request, and tells the server unless it has answered. */
   #cancel(target: number): void {
-    if (!this.#waiting.delete(target)) return;
+    if (this.#waiting.delete(target)) this.#sendCancel(target);
+  }
+
+  #sendCancel(target: number): void {
     // While it connects again, nothing that was asked for has reached the server.
     if (this.state === 'reconnecting' || !this.#transport || this.#transport.state === 'closed') return;
     this.#lastId += 1;
@@ -232,7 +259,7 @@ class ProtocolClient implements Client {
       // The user cannot do anything about it: it is a fault of the page.
       if (message.code === 'bad_request') console.error(`bigjson: ${message.message}`);
       if (message.re !== undefined) {
-        this.#fail(message.re, new RequestError(message.code, message.message));
+        this.#fail(message.re, new RequestError(message.code, message.message, message.span));
         return;
       }
     }

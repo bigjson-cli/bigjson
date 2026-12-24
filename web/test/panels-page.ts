@@ -41,6 +41,7 @@ export async function openPage(
     nothing: null,
     lineAt: () => null,
     elementOf: () => null,
+    flash: () => {},
     ...view,
   };
   session.attach(full);

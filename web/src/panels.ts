@@ -2,7 +2,9 @@
 // Each module fills its own elements and calls the session; they do not know
 // one another, except for what is passed here.
 import { mountBanners } from './banner.ts';
+import { mountExport } from './bulk.ts';
 import { mountDrop } from './drop.ts';
+import { mountFilterBar } from './filterbar.ts';
 import { mountHelp } from './help.ts';
 import { resetLayers, toast } from './layers.ts';
 import { mountOpenFiles } from './openfiles.ts';
@@ -10,6 +12,7 @@ import { mountRowActions } from './rowactions.ts';
 import type { Session } from './session.ts';
 import { mountSidebar } from './sidebar.ts';
 import { mountStatusBar } from './statusbar.ts';
+import { mountSuggestBar } from './suggestbar.ts';
 import { mountTopbar } from './topbar.ts';
 import { mountViewbar } from './viewbar.ts';
 
@@ -26,6 +29,9 @@ export function mountPanels(session: Session): void {
   });
   mountTopbar(session, signal);
   mountViewbar(session);
+  mountFilterBar(session, signal);
+  mountSuggestBar(session);
+  mountExport(session);
   mountSidebar(session);
   const { goTo } = mountStatusBar(session);
   const { open: openFiles } = mountOpenFiles(session);

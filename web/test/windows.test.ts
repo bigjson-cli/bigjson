@@ -3,7 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from '../src/client.ts';
 import type { SampleFile, SampleRecord } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
-import type { ContainerPath, RecordId, ViewRecord, WindowFrom } from '../src/protocol/index.ts';
+import type {
+  ContainerPath,
+  RecordId,
+  RequestMessage,
+  ViewRecord,
+  WindowEnd,
+  WindowFrom,
+} from '../src/protocol/index.ts';
 import { Windows } from '../src/windows.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
@@ -157,6 +164,7 @@ it('records of a fetch that was replaced are dropped', async () => {
       return client.hello;
     },
     request: (op, fields, signal) => client.request(op, fields, signal),
+    openView: (fields) => client.openView(fields),
     window: (fields, on) => {
       client.window(fields, on);
       return nothing;
@@ -631,4 +639,170 @@ it('a closed view asks for nothing more', async () => {
   windows.close();
   await new Promise((resolve) => setTimeout(resolve, 250));
   expect(backend.sent).toHaveLength(count);
+});
+
+describe('under a filter', () => {
+  /** 1,000 lines `{"n":0}` to `{"n":999}`, and a view of those for which `filter` is true. */
+  async function openFiltered(filter: string, options: DemoOptions = {}) {
+    const lines = Array.from({ length: 1_000 }, (_, n) => ({
+      text: `{"n":${n}}`.padEnd(12),
+      valid: true as const,
+    }));
+    const opened = await open({ samples: [sampleOf(lines)], ...options });
+    const { backend, windows: plain } = opened;
+    const [client] = clients.slice(-1) as [Client];
+    const limits = client.hello?.limits;
+    if (!limits) throw new Error('no limits');
+    const filtered = async (text: string) => {
+      const spec = { mode: 'filter', text } as const;
+      const { view } = await client.request('view.open', { file: 1, container: [], spec });
+      const last = { fraction: 0, size: backend.server.file(1).info.size };
+      return new Windows(client, 1, [], view, limits, last, true);
+    };
+    const windows = await filtered(filter);
+    const failed = vi.fn();
+    windows.onFailure(failed);
+    await settle();
+    backend.sent.length = 0;
+    const idOf = (n: number) => backend.server.file(1).root.record(n).id;
+    const seek = async (from: WindowFrom, dir: 1 | -1 = 1): Promise<ViewRecord | null> => {
+      let found: ViewRecord | null | undefined;
+      windows.seek(from, dir, (record) => {
+        found = record;
+      });
+      await until(() => found !== undefined, 'the end of the search');
+      return found ?? null;
+    };
+    const next = async (n: number, dir: 1 | -1) => {
+      await until(() => windows.next(idOf(n), dir) !== 'pending', 'a neighbour');
+      return windows.next(idOf(n), dir);
+    };
+    return { backend, plain, windows, filtered, failed, idOf, seek, next };
+  }
+
+  const answered = (records: ViewRecord[], end: WindowEnd | null, checked: number) => ({
+    ...{ records, end, checked, rev: 0 },
+  });
+  const isWindow = ({ op }: RequestMessage) => op === 'view.window';
+
+  it('a filtered view goes on after a null end', async () => {
+    // 250 matches: more than one window holds.
+    const { backend, idOf, seek, next } = await openFiltered('n < 250');
+    expect((await seek({ fraction: 0 }))?.id).toBe(idOf(0));
+    expect(backend.count('view.window')).toBe(1);
+    expect(await next(199, 1)).toMatchObject({ id: idOf(200) });
+    expect(backend.requests('view.window')[1]).toMatchObject({ from: { id: idOf(199) }, inclusive: false });
+    expect(await next(249, 1)).toBe('end');
+  });
+
+  it('an empty pending answer keeps the search', async () => {
+    const { backend, windows, idOf } = await openFiltered('n == 900');
+    const { root } = backend.server.file(1);
+    const { at, bytes, text } = root.record(900);
+    const match: ViewRecord = { id: idOf(900), at, bytes, text, number: 901, valid: true };
+    backend.reply = (message) => (isWindow(message) ? answered([], 'pending', 100) : undefined);
+    const found = vi.fn();
+    const seen: number[] = [];
+    windows.onChange(() => seen.push(windows.checked));
+    windows.seek({ fraction: 0 }, 1, found);
+    await until(() => windows.checked === 100, 'the first answer');
+    const { id: re } = backend.requests('view.window')[0] as { id: number };
+    const push = (records: ViewRecord[], end: WindowEnd, checked: number) =>
+      backend.push({ ev: 'view.records', view: windows.view.id, re, ...answered(records, end, checked) });
+    for (const checked of [200, 300, 400]) push([], 'pending', checked);
+    expect(windows.seeking).toBe(true);
+    expect(seen).toEqual([100, 200, 300, 400]);
+    expect(found).not.toHaveBeenCalled();
+    push([match], 'end', 1_000);
+    expect(found.mock.calls).toEqual([[match]]);
+    expect([windows.seeking, windows.next(match.id, 1)]).toEqual([false, 'end']);
+    expect(backend.count('view.window')).toBe(1);
+  });
+
+  it('a search tries the other way', async () => {
+    const { backend, windows, idOf, seek } = await openFiltered('n == 100 or n == 300');
+    expect(await seek({ id: idOf(500) })).toMatchObject({ id: idOf(300) });
+    expect(backend.requests('view.window').map(({ dir }) => dir)).toEqual([1, -1]);
+    // The way down has been searched already.
+    expect(windows.next(idOf(300), 1)).toBe('end');
+    expect(windows.next(idOf(300), -1)).toMatchObject({ id: idOf(100) });
+    expect(backend.count('view.window')).toBe(2);
+  });
+
+  it('nothing either way is said once', async () => {
+    const { backend, windows, idOf, failed } = await openFiltered('n > 5000');
+    const found = vi.fn();
+    // As the data view does: it looks again with every change, because the container has records.
+    let changes = 0;
+    windows.onChange(() => {
+      changes += 1;
+      if (changes < 20 && !windows.seeking) windows.seek({ fraction: 0 }, 1, found);
+    });
+    windows.seek({ id: idOf(500) }, 1, found);
+    await until(() => found.mock.calls.length > 0, 'the end of the search');
+    await settle();
+    expect(new Set(found.mock.calls.map(([record]) => record))).toEqual(new Set([null]));
+    expect(backend.requests('view.window').map(({ dir }) => dir)).toEqual([1, -1]);
+    expect(windows.seeking).toBe(false);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('a new view leaves the old one alone', async () => {
+    const { backend, windows, filtered, idOf, seek } = await openFiltered('n < 250');
+    await seek({ fraction: 0 });
+    backend.reply = (message) => (isWindow(message) ? 'hold' : undefined);
+    expect(windows.next(idOf(199), 1)).toBe('pending'); // on its way
+    const changed = vi.fn();
+    windows.onChange(changed);
+
+    const newer = await filtered('n >= 100');
+    const found = vi.fn();
+    newer.onChange(changed);
+    windows.close();
+    backend.release();
+    await settle();
+    expect(changed).not.toHaveBeenCalled();
+    expect([windows.record(idOf(200)), newer.record(idOf(200))]).toEqual([null, null]);
+    newer.seek({ id: idOf(0) }, 1, found);
+    await until(() => found.mock.calls.length > 0, 'the newer view');
+    expect(found.mock.calls[0]?.[0]).toMatchObject({ id: idOf(100) });
+    expect(windows.record(idOf(299))).toBeNull();
+  });
+
+  describe('a file that grew is searched again', () => {
+    const grow = (backend: TestBackend) => {
+      const { size } = backend.server.file(1).info;
+      const text = '{"n":2000}';
+      const added: ViewRecord = { id: `${size}`, at: size, number: 1_001, bytes: 10, valid: true, text };
+      const facts = { bytes: size + 11, records: 1_001, done: true };
+      return { added, tell: () => backend.push({ ev: 'index.progress', file: 1, container: [], ...facts }) };
+    };
+
+    it('when nothing had matched', async () => {
+      const { backend, seek } = await openFiltered('n > 1500');
+      expect(await seek({ fraction: 0 })).toBeNull();
+      const { added, tell } = grow(backend);
+      backend.reply = (message) => (isWindow(message) ? answered([added], 'end', 1_001) : undefined);
+      tell();
+      expect(await seek({ fraction: 0 })).toEqual(added);
+    });
+
+    it('beyond the last match', async () => {
+      const { backend, windows, idOf, seek, next } = await openFiltered('n == 5 or n > 1500');
+      expect(await seek({ fraction: 0 })).toMatchObject({ id: idOf(5) });
+      expect(await next(5, 1)).toBe('end');
+      const { added, tell } = grow(backend);
+      // Not at once: the product tests the new part first.
+      backend.reply = (message) => (isWindow(message) ? answered([], 'pending', 0) : undefined);
+      backend.sent.length = 0;
+      tell();
+      expect(windows.next(idOf(5), 1)).toBe('pending');
+      await until(() => backend.count('view.window') > 0, 'the request');
+      const { id: re } = backend.requests('view.window')[0] as { id: number };
+      await settle();
+      backend.push({ ev: 'view.records', view: windows.view.id, re, ...answered([added], 'end', 1) });
+      expect(windows.next(idOf(5), 1)).toEqual(added);
+      expect(windows.next(added.id, 1)).toBe('end');
+    });
+  });
 });
