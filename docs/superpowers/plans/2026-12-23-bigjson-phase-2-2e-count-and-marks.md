@@ -40,12 +40,12 @@ Commit: `feat: mark what the filter looks for`
 
 Files: `src/{dataview,scroller}.ts`, `src/styles/{data,panels}.css`; `test/states.test.ts` (new).
 
-- [ ] `a note says how far the search is`: `searching… N records checked`, below, above, and above old rows while the first match is looked for; the number grows
-- [ ] `a slow search dims the rows after 150 ms`; `a refused text dims the rows until the next key`
-- [ ] `nothing matches`: `No record matches the filter`, `Clear the filter`; **+** `an empty file is not a filter without a match`
-- [ ] `a finished count with nothing needs no search`: no `view.window` is sent, or the one that runs is stopped
-- [ ] `a fault offers to try again`; `rows stay while a new view opens`
-- [ ] **+** `records that come above leave the top row where it is`; `the place stays while the count grows`; `a filter keeps the place, and so does removing it`
+- [x] `a note says how far the search is`: `searching… N records checked`, below, above, and above old rows while the first match is looked for; the number grows
+- [x] `a slow search dims the rows after 150 ms`; `a refused text dims the rows until the next key`
+- [x] `nothing matches`: `No record matches the filter`, `Clear the filter`; **+** `an empty file is not a filter without a match`
+- [x] `a finished count with nothing needs no search`: no `view.window` is sent, or the one that runs is stopped
+- [x] `a fault offers to try again`; `rows stay while a new view opens`
+- [x] **+** `records that come above leave the top row where it is`; `the place stays while the count grows`; `a filter keeps the place, and so does removing it`
 
 Commit: `feat: say how a search goes`
 

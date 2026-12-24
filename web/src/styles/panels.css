@@ -160,6 +160,7 @@
 .nothing {
   position: absolute;
   inset: 0 14px 0 0;
+  z-index: 2; /* over the note above the rows */
   display: grid;
   place-content: center;
   justify-items: center;

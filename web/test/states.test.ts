@@ -1,0 +1,298 @@
+// @vitest-environment happy-dom
+// What the view says and does while a filter works: searches, refusals, nothing
+// found, faults, and that the place stays. The view has 20 lines.
+import { readFile } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SampleFile } from '../src/demo/data.ts';
+import { type DemoOptions, Stepper } from '../src/demo/server.ts';
+import type { ViewCount } from '../src/protocol/index.ts';
+import { failure, type TestBackend, until } from './backend.ts';
+import { settle } from './connect.ts';
+import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
+
+const open: Shown[] = [];
+beforeEach(giveSizes);
+afterEach(() => {
+  for (const { client } of open.splice(0)) client.close();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** Lines with the numbers from 0 in `n`. */
+const numbered = (count: number): SampleFile =>
+  fileOf(Array.from({ length: count }, (_, n) => `{"n":${n},"even":${n % 2 === 0}}`));
+
+async function show(
+  sample: SampleFile = numbered(1_000),
+  options: DemoOptions = {},
+  prepare?: (backend: TestBackend) => void,
+) {
+  const shown = await showView({ samples: [sample], ...options }, {}, prepare);
+  open.push(shown);
+  await drawn(shown);
+  const { host, session, backend } = shown;
+  const flow = host.querySelector('.flow') as HTMLElement;
+  /** What stands in the place of the records, with its button. */
+  const message = () => host.querySelector<HTMLElement>('.nothing:not([hidden])');
+  return {
+    ...shown,
+    flow,
+    message,
+    said: () => message()?.querySelector('span')?.textContent ?? null,
+    press: async (name: string) => {
+      const button = message()?.querySelector('button');
+      expect(button?.textContent).toBe(name);
+      button?.click();
+      await settle();
+    },
+    isDim: () => flow.classList.contains('waiting'),
+    count: (facts: Partial<ViewCount>) => {
+      const view = session.place?.windows?.view.id;
+      const start = { matched: 0, checked: 0, total: null, share: 0, done: false };
+      const rest = { skipped: 0, broken: 0, elapsed: 1, ticks: [] };
+      backend.push({ ev: 'view.count', view, ...start, ...rest, ...facts });
+    },
+    /** The numbers with the place of each on the screen. */
+    places: () => shown.numbers().map((number, index) => [number, shown.y(shown.line(index))]),
+  };
+}
+/** The passes test 100 records with each step. */
+const stepped = async (sample?: SampleFile) => {
+  const step = new Stepper();
+  const shown = await show(sample, { filtering: { records: 100, step } });
+  /** Lets them go on, and waits until the page has heard of it. */
+  const next = async () => {
+    step.next();
+    await settle();
+  };
+  return { ...shown, next };
+};
+
+describe('a search', () => {
+  it('a note says how far the search is', async () => {
+    const { session, notes, next, numbers, wheel, flow } = await stepped(numbered(2_000));
+    // Below: the first match is there at once, the next one is far.
+    await session.setFilter('n == 5 or n == 1950');
+    await until(() => numbers().join() === '6', 'the first match');
+    await until(() => notes().length > 0, 'the note');
+    const before = notes();
+    expect(before).toEqual([expect.stringMatching(/^searching… [\d,]+ records checked$/)]);
+    await next();
+    expect(notes()).not.toEqual(before);
+    expect(flow.querySelector('.edge-note')?.textContent).toBe(notes()[0]); // below the rows
+    while (numbers().length < 2) await next();
+    await next();
+    expect(notes()).toEqual([]);
+
+    // Above: from the last match upwards.
+    session.goTo('last');
+    await settle();
+    await session.setFilter('n == 3 or n > 1900');
+    await until(() => numbers().includes('1,951'), 'the matches');
+    session.goTo('last');
+    await until(() => numbers().at(-1) === '2,000', 'the end');
+    wheel(-200 * LINE);
+    await until(
+      () => notes().some((note) => /^searching… [\d,]+ records checked$/.test(note)),
+      'the note above',
+    );
+    const head = document.querySelector('.edge-note.head');
+    expect(head?.textContent).toMatch(/^searching…/);
+    expect(numbers()[0]).toBe('1,902');
+  });
+
+  it('a slow search dims the rows after 150 ms', async () => {
+    const { session, isDim, view, numbers, notes, next } = await stepped();
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+    const applied = session.setFilter('n == 950');
+    await vi.advanceTimersByTimeAsync(140);
+    expect(await applied).toBe(true);
+    expect(isDim()).toBe(false);
+    expect(numbers()[0]).toBe('1'); // the rows of before
+    await vi.advanceTimersByTimeAsync(30);
+    expect([isDim(), view.waiting]).toEqual([true, true]);
+    // Over the old rows, so that they do not move.
+    expect(notes()).toEqual(['searching… 100 records checked']);
+    vi.useRealTimers();
+    await next();
+    expect(notes()).toEqual(['searching… 200 records checked']);
+    while (numbers()[0] !== '951') await next();
+    expect([isDim(), view.waiting]).toEqual([false, false]);
+  });
+
+  it('rows stay while a new view opens', async () => {
+    const { session, backend, texts, places } = await show();
+    session.goTo({ number: 300 });
+    await until(() => places()[0]?.[0] === '300', 'the jump');
+    const before = places();
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const applied = session.setFilter('even == true');
+    await settle();
+    expect(places()).toEqual(before);
+    backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    const held = texts();
+    backend.release();
+    backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    expect(await applied).toBe(true);
+    expect(texts()).toEqual(held); // and while its first records are looked for
+    backend.release();
+    await until(() => places()[0]?.[0] === '301', 'the first match');
+  });
+});
+
+it('a refused text dims the rows until the next key', async () => {
+  const { session, host, numbers, view } = await show();
+  const isStale = () => host.classList.contains('stale');
+  expect(await session.setFilter('n ==')).toBe(false);
+  expect(isStale()).toBe(true);
+  expect(view.waiting).toBe(false); // the rows are right, and can be used
+  expect(numbers()[0]).toBe('1');
+  session.draftFilter('n == ');
+  expect(isStale()).toBe(false);
+  const css = await readFile('src/styles/data.css', 'utf8');
+  expect(css).toMatch(/\.viewport\.stale \.flow \{\s*opacity: 0\.6;/);
+});
+
+describe('when nothing is there', () => {
+  it('nothing matches', async () => {
+    const { session, said, press, view, rows, numbers, backend } = await show();
+    session.goTo({ number: 500 });
+    await until(() => numbers()[0] === '500', 'the jump');
+    await session.setFilter('n < 0');
+    await until(() => said() !== null, 'the message');
+    await settle();
+    expect(said()).toBe('No record matches the filter');
+    expect(rows()).toEqual([]);
+    expect(view.nothing).toBeNull(); // the container is not empty
+    const asked = backend.count('view.window');
+    await settle();
+    expect(backend.count('view.window')).toBe(asked);
+    await press('Clear the filter');
+    await until(() => numbers()[0] === '500', 'the place of before');
+    expect(session.place).toMatchObject({ filter: null, draft: '' });
+    expect(said()).toBeNull();
+  });
+
+  it('an empty file is not a filter without a match', async () => {
+    const empty: SampleFile = { ...fileOf(['1']), kind: 'json', content: [{ key: 'a', value: '[]' }] };
+    const { session, view, line, said } = await show(empty);
+    session.zoomIn(line(0));
+    await until(() => view.nothing === 'empty', 'the empty list');
+    await session.setFilter('n < 0');
+    await settle();
+    expect(view.nothing).toBe('empty');
+    expect(said()).toBeNull();
+  });
+
+  it('a finished count with nothing needs no search', async () => {
+    const { session, count, said, backend, numbers } = await stepped();
+    // It ends while the first match is looked for.
+    await session.setFilter('n < 0');
+    await settle();
+    expect(session.place?.windows?.seeking).toBe(true);
+    count({ checked: 1_000, total: 1_000, share: 1, done: true });
+    await settle();
+    expect(said()).toBe('No record matches the filter');
+    expect(session.place?.windows?.seeking).toBe(false);
+    expect(backend.count('cancel')).toBe(1);
+    // It is known before anything is looked for.
+    const asked = backend.count('view.window');
+    session.goTo('last');
+    session.goTo({ number: 7 });
+    await settle();
+    expect(backend.count('view.window')).toBe(asked);
+    expect(said()).toBe('No record matches the filter');
+    // The file grew, and now there is something.
+    backend.reply = ({ op }) =>
+      op === 'view.window' ? { records: [record], end: 'end', checked: 1, rev: 0 } : undefined;
+    const { id, at, text } = backend.server.file(1).root.record(999);
+    const record = { id, at, text, number: 1_000, bytes: text.length, valid: true };
+    count({ matched: 1, checked: 1_001, total: 1_001, share: 1, done: true });
+    await until(() => numbers()[0] === '1,000', 'the new match');
+    expect(said()).toBeNull();
+  });
+});
+
+it('a fault offers to try again', async () => {
+  const { session, backend, said, press, view, numbers } = await show();
+  await session.setFilter('even == true');
+  await until(() => numbers()[1] === '3', 'the matches');
+  const id = session.place?.windows?.view.id;
+  backend.push({ ...failure('internal', 'Something went wrong while filtering'), view: id });
+  expect(said()).toBe('Something went wrong while filtering');
+  expect(view.waiting).toBe(true); // no keys and no actions for the rows behind it
+  await press('Try again');
+  await until(() => said() === null, 'the new view');
+  expect(session.place?.windows?.view.id).not.toBe(id);
+  expect(numbers()[1]).toBe('3');
+  expect(view.waiting).toBe(false);
+  // Without a filter it cannot be shown any more.
+  backend.push({ ...failure('internal'), view: session.place?.windows?.view.id });
+  expect(said()).not.toBeNull();
+  await session.setFilter('');
+  expect(said()).toBeNull();
+});
+
+describe('the place stays', () => {
+  it('records that come above leave the top row where it is', async () => {
+    const { session, places, next, numbers, wheel, notes } = await stepped();
+    session.goTo({ number: 951 });
+    await until(() => numbers()[0] === '951', 'the jump');
+    await session.setFilter('n < 100 or n >= 950');
+    await until(() => numbers()[0] === '951', 'the first match');
+    await until(() => numbers().length > 20, 'the matches');
+    wheel(5);
+    await settle();
+    const before = places();
+    expect(before[0]).toEqual(['951', -5]);
+    // The last 100 matches above are found by a search that takes nine steps.
+    session.place?.windows?.next(session.place.anchor?.id ?? '', -1);
+    await until(() => notes().length === 0, 'a view without a note');
+    for (let i = 0; i < 12; i++) {
+      await next();
+      expect(places()).toEqual(before);
+    }
+    expect(session.place?.windows?.next(session.place.anchor?.id ?? '', -1)).toMatchObject({ number: 100 });
+    wheel(-LINE);
+    await settle();
+    expect(numbers().slice(0, 2)).toEqual(['100', '951']);
+  });
+
+  it('the place stays while the count grows', async () => {
+    const { session, places, next, numbers, wheel, count } = await stepped();
+    await session.setFilter('even == true');
+    session.goTo({ number: 101 });
+    await until(() => numbers()[0] === '101', 'the jump');
+    while (numbers().length < 21) await next();
+    wheel(7);
+    await settle();
+    const before = places();
+    for (let step = 1; step <= 5; step++) {
+      count({ matched: 50 * step, checked: 100 * step, share: step / 10 });
+      await next();
+      expect(places()).toEqual(before);
+    }
+  });
+
+  it('a filter keeps the place, and so does removing it', async () => {
+    const { session, places, numbers, line, anchor } = await show();
+    session.goTo({ number: 401 });
+    await until(() => numbers()[0] === '401', 'the jump');
+    session.toggleFold(line(0));
+    await settle();
+    session.view.update(() => {});
+    const top = () => [places()[0], { ...anchor() }];
+    const before = top();
+    const tops: unknown[] = [];
+    session.on('frame', () => tops.push(places()[0]));
+    await session.setFilter('even == true');
+    await until(() => numbers().includes('403') && !numbers().includes('402'), 'the matches');
+    expect(top()).toEqual(before);
+    await session.setFilter('');
+    await until(() => numbers().includes('402'), 'all records');
+    await settle();
+    expect(top()).toEqual(before);
+    expect(new Set(tops.map((place) => JSON.stringify(place)))).toEqual(new Set([JSON.stringify(before[0])]));
+  });
+});

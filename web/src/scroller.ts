@@ -254,6 +254,18 @@ export class Scroller {
     this.#clear();
   }
 
+  /** It is known that no record is left: nothing is looked for any more. */
+  none(): void {
+    if (!this.#source) return;
+    const isSearching = this.#search !== null;
+    this.#search = null;
+    this.#anchor = null;
+    this.#wheel = 0;
+    this.#nothing = 'empty';
+    if (isSearching) this.#source.stopSeek();
+    this.schedule();
+  }
+
   setWrap(wrap: boolean): void {
     if (wrap === this.#wrap) return;
     this.#wrap = wrap;
@@ -535,14 +547,14 @@ export class Scroller {
     this.#wait();
   }
 
-  /** While a search runs, the rows get dim after a while. */
+  /** While a search runs, the rows get dim after a while, and a note over them says how it goes. */
   #wait(): void {
     if (!this.#search) return;
     if (performance.now() - this.#search.since < PATIENCE) {
       this.#wakeAfter(this.#search.since);
       return;
     }
-    if (this.#layout.rows.length === 0) this.#note(this.#tailEl, true);
+    this.#note(this.#layout.rows.length === 0 ? this.#tailEl : this.#headEl, true);
     if (this.#isDim) return;
     this.#setDim(true);
     this.#on.frame();

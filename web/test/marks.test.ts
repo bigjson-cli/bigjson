@@ -217,6 +217,8 @@ describe('patterns on the page', () => {
     first.answer('a', job);
     expect(marked()).toEqual([]); // the rows show other records now
     expect(first.jobs.at(-1)?.text).toBe('"a149 b"'); // nobody waits for the rows between
+    first.answer('a', job); // once more, while another text is tried
+    expect(marked()).toEqual([]);
     first.answer('a');
     expect(marked()).toEqual(['a']);
 

@@ -1,5 +1,9 @@
 /* biome-ignore-all lint/style/noDescendingSpecificity: the rules stand part by part, as in the preview; parts that never meet cannot overrule each other. */
 /* Rows of data and the scrollbar. */
+/* The text in the filter was refused: these are the rows of the filter before it. */
+.viewport.stale .flow {
+  opacity: 0.6;
+}
 .viewport .flow.waiting {
   opacity: 0.35;
   pointer-events: none;

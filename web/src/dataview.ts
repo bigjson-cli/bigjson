@@ -1,6 +1,7 @@
 // The records on screen: joins the window cache, the folds and the scroller, and
 // handles the keys and clicks of the rows.
 
+import { h } from './dom.ts';
 import type { LineRef, Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
 import { buildLines, errorLine, type Line } from './lines.ts';
@@ -182,6 +183,10 @@ class Rows implements Source {
   }
 
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
+    if (this.hasNoMatch) {
+      found(null);
+      return;
+    }
     this.windows.seek(from, dir, (record) => {
       this.changed(); // the cache is new, and `found` reads it before `onChange` comes
       found(record?.id ?? (this.windows.syntaxError ? NO_RECORD : null));
@@ -197,7 +202,13 @@ class Rows implements Source {
   }
 
   get isEmpty(): boolean {
-    return !this.windows.view.records;
+    return !this.windows.view.records || this.hasNoMatch;
+  }
+
+  /** Every record was counted, and none matches. */
+  get hasNoMatch(): boolean {
+    const { count } = this.#place;
+    return count?.done === true && count.matched === 0;
   }
 
   look(top: RecordId, bottom: RecordId, dir: Direction): void {
@@ -211,9 +222,9 @@ class Rows implements Source {
   }
 
   get note(): string {
-    if (this.isPartly) return 'reading the file…';
     const { checked } = this.windows;
-    return checked > 0 ? `searching… ${formatCount(checked)} records checked` : 'searching…';
+    if (checked > 0) return `searching… ${formatCount(checked)} records checked`;
+    return this.isPartly ? 'reading the file…' : 'searching…';
   }
 
   digits(ids: ReadonlySet<RecordId>): number {
@@ -285,6 +296,39 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   const topRecord = () => (scroller.anchor && rows?.windows.record(scroller.anchor.id)) ?? null;
 
+  // ------------------------------------------------- in place of the records
+
+  const said = h('span');
+  const remedy = h('button.btn', { type: 'button' });
+  const message = h('div.nothing', { role: 'status', hidden: true }, said, remedy);
+
+  /** The container has records, but none of them matches. That it has none at all, `banner.ts` says. */
+  const hasNoMatch = () =>
+    scroller.nothing === 'empty' && Boolean(place?.filter) && rows?.windows.view.records !== 0;
+
+  function tellState(): void {
+    if (session.place?.isBroken) {
+      tellInstead('Something went wrong while filtering', 'Try again', () => session.tryAgain());
+    } else if (place === session.place && hasNoMatch()) {
+      tellInstead('No record matches the filter', 'Clear the filter', () => session.setFilter(''));
+    } else if (!message.hidden) {
+      const hadFocus = message.contains(document.activeElement);
+      message.hidden = true;
+      if (hadFocus) host.focus();
+    }
+  }
+
+  function tellInstead(text: string, action: string, run: () => void): void {
+    said.textContent = text;
+    remedy.textContent = action;
+    remedy.onclick = run;
+    message.hidden = false;
+    if (!message.isConnected) host.append(message);
+  }
+
+  /** The rows are out of date, or something stands over them. */
+  const isOff = () => scroller.waiting || !message.hidden;
+
   // ---------------------------------------------------------------- showing
 
   function show(next: Place): void {
@@ -323,7 +367,17 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     applyLook();
     scroller.recolour(); // the theme may be another one
   });
-  session.on('count place', () => scroller.setTicks(session.place?.count?.ticks ?? null));
+  session.on('count place', () => {
+    scroller.setTicks(session.place?.count?.ticks ?? null);
+    if (!rows || place !== session.place || place?.windows !== rows.windows) return;
+    if (rows.hasNoMatch) {
+      if (scroller.nothing === null) scroller.none();
+    } else if (scroller.nothing === 'empty' && place.count?.matched) {
+      scroller.changed(); // the file grew, and now there is a match
+    }
+  });
+  session.on('frame filter count place', tellState);
+  session.on('filter place', () => host.classList.toggle('stale', Boolean(session.place?.refused)));
   session.on('place', () => {
     if (session.place) return;
     stopListening(); // the last file was closed
@@ -425,7 +479,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   host.addEventListener('click', (event) => {
     const target = event.target as Element;
-    const line = scroller.waiting ? null : scroller.lineAt(target);
+    const line = isOff() ? null : scroller.lineAt(target);
     if (!line) return;
     const action = target.closest<HTMLElement>('[data-act]')?.dataset.act;
     if (action) {
@@ -454,10 +508,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   /** For the current line, unless the rows are out of date. */
   const ofCurrent = (run: (line: Line) => void) => () => {
-    if (scroller.current && !scroller.waiting) run(scroller.current);
+    if (scroller.current && !isOff()) run(scroller.current);
   };
   const toNeighbour = (dir: Direction) => () => {
-    if (!scroller.waiting) scroller.selectNeighbour(dir);
+    if (!isOff()) scroller.selectNeighbour(dir);
   };
   const keys: Record<string, (event: KeyboardEvent) => void> = {
     ArrowDown: toNeighbour(1),
@@ -489,10 +543,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return record && { record, fraction: scroller.fraction };
     },
     get waiting() {
-      return scroller.waiting;
+      return isOff();
     },
     get nothing() {
-      return scroller.nothing;
+      return hasNoMatch() ? null : scroller.nothing;
     },
     lineAt(element) {
       const line = scroller.lineAt(element);
