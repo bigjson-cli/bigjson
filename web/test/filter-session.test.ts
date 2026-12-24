@@ -586,6 +586,32 @@ describe('a filter that got lost says so', () => {
     expect(session.place).toMatchObject(LEFT);
   });
 
+  it('and a filter that was to be removed is told as that', async () => {
+    const { session, client, backend, file } = await held();
+    const NOT_REMOVED = 'The filter was not removed';
+    backend.reply = (message) => (message.op === 'view.open' ? 'hold' : undefined);
+    const lost = session.setFilter(' ');
+    await session.reload(file(0));
+    backend.release();
+    expect(await lost).toBe(false);
+    expect(session.notice).toBe(
+      `${NOT_REMOVED}, because the records were opened again. Press Enter to remove it.`,
+    );
+    expect(session.place).toMatchObject({ filter: { text: 'odd == true' }, isDraft: true, refused: null });
+    await until(() => Boolean(session.place?.windows), 'the view');
+    backend.lose();
+    expect(client.state).toBe('reconnecting');
+    expect(await session.setFilter('')).toBe(false);
+    expect(session.notice).toBe(`${NOT_REMOVED}: the connection to bigjson was lost.`);
+  });
+
+  it('but not when there was none to remove', async () => {
+    const { session, backend } = await show();
+    backend.lose();
+    await session.setFilter('');
+    expect(session.notice).toBeNull();
+  });
+
   it('but not when a newer one took its place', async () => {
     const { session, backend, hold, notices } = await held();
     const older = hold();

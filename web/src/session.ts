@@ -83,9 +83,12 @@ const FOCUS_PAUSE = 1_000;
 
 const COPY_REFUSED = 'The browser did not allow copying';
 const PART_GONE = 'This part of the file is gone.';
-const FILTER_DISCONNECTED = 'The filter was not applied: the connection to bigjson was lost.';
-const FILTER_DROPPED =
-  'The filter was not applied, because the records were opened again. Press Enter to apply it.';
+/** Why a filter was not applied, or not removed. */
+const filterLost = (isConnected: boolean, isRemoval: boolean): string => {
+  const what = `The filter was not ${isRemoval ? 'removed' : 'applied'}`;
+  if (!isConnected) return `${what}: the connection to bigjson was lost.`;
+  return `${what}, because the records were opened again. Press Enter to ${isRemoval ? 'remove' : 'apply'} it.`;
+};
 
 const nothing = () => {};
 const asError = (error: unknown): RequestError =>
@@ -713,7 +716,7 @@ export class Session {
     if (isWhole && wanted === (place.filter?.text ?? '')) {
       place.opening = null; // a view that is on its way is not wanted any more
     } else if (!(await this.#open(place, wanted))) {
-      if (this.#wishes.get(place) === wish) this.#tellLost(place);
+      if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted);
       return false;
     }
     if (wanted) {
@@ -730,10 +733,11 @@ export class Session {
   }
 
   /** The newest filter of a place was not applied, and neither the filter nor the server is the reason. */
-  #tellLost(place: TabPlace): void {
+  #tellLost(place: TabPlace, wanted: string): void {
     // Without its file, or its container, there is nothing to filter.
     if (!this.#files.some((file) => file.places.includes(place))) return;
-    this.tell(this.client.state === 'open' ? FILTER_DROPPED : FILTER_DISCONNECTED);
+    if (!wanted && !place.filter) return; // there was none to remove
+    this.tell(filterLost(this.client.state === 'open', !wanted));
   }
 
   /** `setFilter`, or with `add` the applied filter `and` this text (see `combine`). */
