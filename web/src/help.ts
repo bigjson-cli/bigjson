@@ -6,6 +6,18 @@ import type { Session } from './session.ts';
 
 const shortcuts = (): [string, [string, string][]][] => [
   [
+    'Filter',
+    [
+      ['/', 'Focus the filter'],
+      ['Enter', 'Apply the filter'],
+      ['Tab', 'Accept a completion'],
+      ['↓', 'Open completion'],
+      ['Ctrl Space', 'Open completion'],
+      ['↑ ↓ Enter', 'Move in the completion list, accept'],
+      ['Esc', 'Back to the applied filter'],
+    ],
+  ],
+  [
     'Move',
     [
       ['↑ ↓', 'Previous, next line'],
@@ -28,6 +40,7 @@ const shortcuts = (): [string, [string, string][]][] => [
     [
       [keyLabel('O'), 'Open files'],
       ['?', 'This list'],
+      ['Shift click', 'Add a condition with "and"'],
       ['Esc', 'Close a menu, dialog or card'],
       ['↑ ↓ Home End', 'Move in a menu or the file list'],
       ['→ ←', 'Into the card of a field and back'],

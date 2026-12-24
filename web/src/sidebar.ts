@@ -1,16 +1,22 @@
 // The sidebar: the open files, the fields of the container on screen, and the
 // card with the details of a field.
+import { cut } from './completion.ts';
 import { $, h, icon } from './dom.ts';
-import type { FileTab } from './files.ts';
+import type { FileTab, Place } from './files.ts';
+import { applyFilter, insertPath } from './filterbar.ts';
 import { formatBytes, formatCount, formatNumber, formatPercent, formatShare } from './format.ts';
-import { openMenu } from './layers.ts';
-import type { Field, Member, ValueType } from './protocol/index.ts';
+import { arrowKeys, openMenu } from './layers.ts';
+import type { Field, Member, Suggestion, ValueType } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import { shareWriter, totalOf } from './suggestbar.ts';
 
 const CARD_DELAY = 350; // ms of rest on a field before its card opens
 const CARD_DELAY_AGAIN = 80; // the same, when a card is open already
 const CARD_LEAVE = 200; // ms to get from the field to its card
 const CARD_VALUES = 6;
+const CARD_CONDITIONS = 4;
+/** So much of a condition is shown. */
+const SHOWN = 200;
 
 const BADGES: Record<ValueType, string> = {
   string: 'str',
@@ -155,8 +161,11 @@ function mountFields(session: Session): void {
       : (profile?.fields ?? []).filter((field) => matches(field.path)).map((field) => fieldRow(field));
     count.textContent = profile ? String(entries.length) : '';
     list.replaceChildren(...items);
-    if (items.length > 0 || !place) return;
-    list.append(h('li.side-note', {}, profile ? 'No matching field' : 'Reading a sample…'));
+    if (!place) return;
+    if (items.length === 0) {
+      list.append(h('li.side-note', {}, profile ? 'No matching field' : 'Reading a sample…'));
+    }
+    if (profile?.partly) list.append(h('li.side-note', {}, 'Only a part of the fields is listed.'));
   }
 
   function row(name: string, badge: string, share: string, onclick: () => void): HTMLButtonElement {
@@ -180,7 +189,7 @@ function mountFields(session: Session): void {
     const exact = session.place?.profile?.whole ?? false;
     let share = '';
     if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
-    const button: HTMLButtonElement = row(field.path, badge, share, () => card.openNow(button, field));
+    const button = row(field.path, badge, share, () => insertPath(field.path));
     card.follow(button, field);
     return h('li', {}, button);
   }
@@ -211,7 +220,7 @@ function fieldCard(session: Session) {
     const el = h(
       'div.popover.field-card',
       { role: 'dialog', 'aria-label': `About ${field.path}`, tabIndex: -1 },
-      ...content(field, session.place?.profile?.whole ?? false),
+      ...content(session, field, close),
     );
     el.addEventListener('pointerenter', () => clearTimeout(timer));
     el.addEventListener('pointerleave', leave);
@@ -226,6 +235,7 @@ function fieldCard(session: Session) {
       button.focus();
       close();
     });
+    arrowKeys(el);
     shown = el;
     document.body.append(el);
     const at = button.getBoundingClientRect();
@@ -243,6 +253,9 @@ function fieldCard(session: Session) {
     button.addEventListener('pointerleave', leave);
     button.addEventListener('focus', enter);
     button.addEventListener('blur', (event) => {
+      // A click puts the path into the input and takes the focus there; a pointer
+      // that rests on the field still gets its card.
+      if (button.matches(':hover')) return;
       if (!shown?.contains(event.relatedTarget as Node | null)) leave();
     });
     button.addEventListener('keydown', (event) => {
@@ -254,27 +267,53 @@ function fieldCard(session: Session) {
     });
   }
 
-  return { close, follow, openNow };
+  return { close, follow };
 }
 
-/** What the card says. `exact`: the sample holds every record. */
-function content(field: Field, exact: boolean): HTMLElement[] {
+/** Up to four suggestions of the field, and whether it is there when there are fewer than two. */
+function conditionsOf({ path, inArray }: Field, suggestions: readonly Suggestion[]) {
+  const found: (Suggestion | string)[] = suggestions
+    .filter((each) => each.field === path && each.group !== 'values')
+    .slice(0, CARD_CONDITIONS);
+  if (found.length < 2) found.push(inArray ? `${path} is not null` : `exists(${path})`, `missing(${path})`);
+  return found;
+}
+
+/** What the card says. */
+function content(session: Session, field: Field, close: () => void): HTMLElement[] {
+  const place = session.place as Place;
+  const { profile } = place;
+  const exact = profile?.whole ?? false;
   const share = (value: number) => (exact ? formatPercent(value) : formatShare(value));
   const fact = (label: string, value: string) =>
     h('div.fact', {}, h('span', {}, label), h('span.mono', {}, value));
   const section = (title: string, parts: HTMLElement[]) =>
     parts.length > 0 ? [h('section', {}, h('h3', {}, title), ...parts)] : [];
+  const example = (text: string, of: string) =>
+    h(
+      'button.example',
+      {
+        type: 'button',
+        onclick: (event: MouseEvent) => {
+          close();
+          void applyFilter(session, text, event.shiftKey);
+        },
+      },
+      h('code', {}, cut(text, SHOWN)),
+      h('span', {}, of),
+    );
 
   const { numbers, format } = field;
+  const about = numbers?.estimated ? '≈' : '';
   const facts: HTMLElement[] = numbers
     ? (
         [
-          ['minimum', numbers.min],
-          ['median', numbers.median],
-          ['p95', numbers.p95],
-          ['maximum', numbers.max],
+          ['minimum', '', numbers.min],
+          ['median', about, numbers.median],
+          ['p95', about, numbers.p95],
+          ['maximum', '', numbers.max],
         ] as const
-      ).map(([label, value]) => fact(label, formatNumber(value)))
+      ).map(([label, sign, value]) => fact(label, sign + formatNumber(value)))
     : [];
   if (format) {
     const strings = field.types.find(({ type }) => type === 'string')?.share ?? 0;
@@ -284,9 +323,11 @@ function content(field: Field, exact: boolean): HTMLElement[] {
   }
   const values = field.top
     .slice(0, CARD_VALUES)
-    .map(({ value, share: of }) =>
-      h('div.example', {}, h('code', {}, `${field.path} == ${value}`), h('span', {}, share(of))),
-    );
+    .map(({ value, share: of }) => example(`${field.path} == ${value}`, share(of)));
+  const write = profile ? shareWriter(profile, totalOf(place)) : null;
+  const conditions = conditionsOf(field, profile?.suggestions ?? []).map((each) =>
+    typeof each === 'string' ? example(each, '') : example(each.text, write?.(each) ?? ''),
+  );
   return [
     h('h2.mono', {}, field.path),
     ...section(
@@ -295,5 +336,6 @@ function content(field: Field, exact: boolean): HTMLElement[] {
     ),
     ...section('In numbers', facts),
     ...section('Top values', values),
+    ...section('Conditions', conditions),
   ];
 }

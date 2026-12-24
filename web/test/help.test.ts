@@ -26,6 +26,14 @@ it('the shortcuts dialog lists what works', async () => {
   ]);
   expect(keys).toEqual(
     expect.arrayContaining([
+      ['/', 'Focus the filter'],
+      ['Enter', 'Apply the filter'],
+      ['Tab', 'Accept a completion'],
+      ['↓', 'Open completion'],
+      ['Ctrl Space', 'Open completion'],
+      ['↑ ↓ Enter', 'Move in the completion list, accept'],
+      ['Esc', 'Back to the applied filter'],
+      ['Shift click', 'Add a condition with "and"'],
       ['↑ ↓', 'Previous, next line'],
       ['Space', 'Page down (Shift: up)'],
       ['PgUp PgDn', 'Page up, down'],
@@ -41,9 +49,9 @@ it('the shortcuts dialog lists what works', async () => {
       ['→ ←', 'Into the card of a field and back'],
     ]),
   );
-  expect(keys).toHaveLength(13);
+  expect(keys).toHaveLength(21);
   const all = help()?.textContent ?? '';
-  for (const later of ['filter', 'Filter', 'Save', 'Undo', 'Redo', 'Edit', 'completion', '"and"']) {
+  for (const later of ['Save', 'Undo', 'Redo', 'Edit']) {
     expect(all).not.toContain(later);
   }
 });

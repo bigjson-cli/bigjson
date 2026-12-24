@@ -142,6 +142,8 @@
 
 /* -------------------------------------------------------------- completion */
 .completion {
+  /* Above the card of a field, which a click on the field leaves open beside it. */
+  z-index: 41;
   width: 420px;
   max-height: 222px;
   padding: 6px;
