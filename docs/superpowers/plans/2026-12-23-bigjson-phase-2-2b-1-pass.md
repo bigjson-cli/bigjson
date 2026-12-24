@@ -20,7 +20,7 @@ All in `crates/bigjson-core/`.
 | `src/pass/matches.rs` (new) | The result of a chunk | 4 |
 | `src/pass.rs`, `src/pass/{chunk,search,state}.rs` (new) | The pass | 5 |
 | `src/pass/density.rs` (new) | The density | 6 |
-| `src/pass/tests.rs`, `src/pass/property_tests.rs` (new) | Tests with small chunks and gates | 5, 6, 7 |
+| `src/pass/{tests,test_support,property_tests}.rs` (new) | Tests with small chunks and gates | 5, 6, 7 |
 | `tests/usage_pass.rs`, `tests/pass_property.rs`, `tests/pass_support/mod.rs` (new) | How a caller uses it; against a plain filter | 5, 7 |
 | `tests/{interfaces,container,doc_property}.rs`, `src/lib.rs` | What threads share; the table of modules | 1, 3, 5 |
 | `benches/pass.rs` (new), `Cargo.toml` | The benchmark | 8 |
@@ -66,27 +66,28 @@ All in `crates/bigjson-core/`.
 
 ## Task 5: The pass
 
-- [ ] `tests/usage_pass.rs`: `count_the_matches`, `find_the_matches_around_a_place`, `go_through_all_matches`.
-- [ ] `src/pass/tests.rs`: the tests of the plan's second table, each under its name.
-- [ ] Added: `a_long_last_line_that_goes_on_is_tested_again`: the last line starts some chunks before the end and has no line end; the file grows.
-- [ ] Added: `a_chunk_in_work_while_the_file_grows_is_tested_again`.
-- [ ] Added: `a_test_that_fails_ends_the_pass`, `a_test_that_panics_ends_the_pass`, `a_file_that_became_shorter_ends_the_pass`, `opening_again_after_a_fault_starts_anew`.
-- [ ] Added: `a_dropped_search_does_not_repeat_its_chunk`, `an_export_goes_on_without_its_view`, `searches_take_turns`, `a_record_that_cannot_match_is_never_a_match`.
-- [ ] `tests/interfaces.rs`: `Passes`, `Filtered`, `dyn RecordTest` are `Send + Sync`; `Search` and `InOrder` are `Send`.
-- [ ] Commit.
+- [x] `tests/usage_pass.rs`: `count_the_matches`, `find_the_matches_around_a_place`, `go_through_all_matches`.
+- [x] `src/pass/tests.rs`: the tests of the plan's second table, each under its name.
+- [x] Added: `a_long_last_line_that_goes_on_is_tested_again`: the last line starts some chunks before the end and has no line end; the file grows.
+- [x] Added: `a_chunk_in_work_while_the_file_grows_is_tested_again`.
+- [x] Added: `a_test_that_fails_ends_the_pass`, `a_test_that_panics_ends_the_pass`, `a_file_that_became_shorter_ends_the_pass`, `opening_again_after_a_fault_starts_anew`.
+- [x] Added: `a_dropped_search_does_not_repeat_its_chunk`, `an_export_goes_on_without_its_view`, `searches_take_turns`, `a_record_that_cannot_match_is_never_a_match`.
+- [x] Added: `a_line_condition_needs_no_other_index`, `a_kept_result_holds_no_file_open`, `the_result_that_was_used_last_stays`, `a_kept_result_grows_with_its_file`, `a_search_goes_on_into_the_new_part`, `a_place_in_a_chunk_divides_what_was_checked`, `a_document_waits_for_its_index`, `the_end_of_an_index_is_news`, `an_empty_file_is_done`, `numbers_of_matches_become_exact`, `an_export_can_be_stopped`, `an_unknown_result_is_no_match`, `a_chunk_that_ends_after_the_failure_does_not_count`, `a_failure_stops_the_other_threads`.
+- [x] `tests/interfaces.rs`: `Passes`, `Filtered`, `dyn RecordTest` are `Send + Sync`; `Search` and `InOrder` are `Send`.
+- [x] Commit.
 
 ## Task 6: Density
 
-- [ ] `density_is_of_the_bytes`: matches only in the second half of the bytes; the first 512 numbers are 0.
-- [ ] `density_keeps_its_sum` (property): random files, random growth.
-- [ ] Added: `a_coarse_grid_stays_near` (property): every match is drawn at most one part from its own.
-- [ ] Commit.
+- [x] `density_is_of_the_bytes`: matches only in the second half of the bytes; the first 512 numbers are 0.
+- [x] `density_keeps_its_sum` (property): random files, random growth.
+- [x] Added: `a_coarse_grid_stays_near` (property): every match is drawn in its own part or in the one before it. `few_matches_are_drawn_where_they_are`, `many_matches_take_little_memory`.
+- [x] Commit.
 
 ## Task 7: Against a plain filter
 
-- [ ] `a_pass_equals_a_plain_filter` (`tests/pass_property.rs`): random files of lines and documents, conditions of the cases file, random calls of `focus`, `search`, `stop_counting`, `grown`, 1 to 4 threads.
-- [ ] Added: `a_pass_over_small_chunks_equals_a_plain_filter` (`src/pass/property_tests.rs`): the same with chunks of a few bytes, so that borders fall into records, strings, escapes and characters; the result read back position by position.
-- [ ] Commit.
+- [x] `a_pass_equals_a_plain_filter` (`tests/pass_property.rs`): random files of lines and documents, conditions of the cases file, random calls of `focus`, `search`, `stop_counting`, `grown`, 1 to 4 threads.
+- [x] Added: `a_pass_over_small_chunks_equals_a_plain_filter` (`src/pass/property_tests.rs`): the same with chunks of a few bytes, so that borders fall into records, strings, escapes and characters; the result read back position by position.
+- [x] Commit.
 
 ## Task 8: Measure
 
@@ -99,7 +100,7 @@ All in `crates/bigjson-core/`.
 
 ## Decisions left to the package
 
-- **The fine grid of the density.** Each chunk keeps, for each cell of a grid that holds a match, the offset of the first match there and how many there are. Cells are equal parts of the file whose size is a power of two. They start small; when a pass has more than 16,384 entries, its cells double and entries of one cell become one. So the grid needs no end of the container, and its cells are always at most a sixteenth of one of the 1,024 parts. The first match of a cell is always drawn where it is.
+- **The fine grid of the density.** Each chunk keeps, for each cell of a grid that holds a match, the offset of the first match there and how many there are. Cells are equal parts of the file whose size is a power of two. They start small; when a pass has more than 16,384 entries, its cells double and entries of one cell become one. So the grid needs no end of the container, and a cell is always at most an eighth of one of the 1,024 parts. The first match of a cell is always drawn where it is.
 - **How a wish names its chunk.** By a chunk number and a position in it, both of which stay when the file grows. As long as the container does not know the chunk, by the offset. A search wishes for the next chunk in its direction that is not tested, until the tested ones hold as many matches as the last call asked for. Several threads can work for one search, on neighbouring chunks.
 - **Which wish goes first.** The search for which the fewest chunks were tested so far, and of those the oldest. With "the oldest" alone, a long search or an export in one tab would let the windows of all others wait until it ends.
 - **How `broken` is found.** When the test did not need to know, the text of a match is checked. A match above 64 MiB is not read, so it never counts as broken.

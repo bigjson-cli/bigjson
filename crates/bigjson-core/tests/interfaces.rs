@@ -9,7 +9,9 @@ use bigjson_core::container::{Chunk, Container, Walk};
 use bigjson_core::doc::Containers;
 use bigjson_core::error::Error;
 use bigjson_core::jsonl::Lines;
+use bigjson_core::pass::{Filtered, InOrder, Passes, RecordTest, Search};
 use bigjson_core::profile::Profile;
+use bigjson_core::save::Matching;
 use bigjson_core::scan::Picker;
 use bigjson_core::source::{ReadAt, SourceFile};
 
@@ -21,20 +23,32 @@ fn what_threads_share_can_be_shared() {
     shared::<Condition>();
     shared::<Containers>();
     shared::<Error>();
+    shared::<Filtered>();
     shared::<Lines>();
+    shared::<Passes>();
     shared::<Picker>();
     shared::<Profile>();
     shared::<SourceFile>();
     shared::<Walk<'static>>();
     shared::<dyn Container>();
     shared::<dyn ReadAt>();
+    shared::<dyn RecordTest>();
+}
+
+#[test]
+fn what_one_thread_uses_can_go_to_another() {
+    fn sent<T: Send + 'static>() {}
+    sent::<InOrder>();
+    sent::<Search>();
 }
 
 #[test]
 fn files_and_lines_implement_their_traits() {
     fn source<T: ReadAt>() {}
     fn container<T: Container>() {}
+    fn matching<T: Matching>() {}
     source::<SourceFile>();
     source::<Vec<u8>>();
     container::<Lines>();
+    matching::<InOrder>();
 }

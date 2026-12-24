@@ -162,6 +162,22 @@ impl Lines {
         Self::with_sizes(bytes, start, cache, Sizes::default())
     }
 
+    /// With small chunks and reads, so that few bytes cross many borders.
+    #[cfg(test)]
+    pub(crate) fn with_chunks(
+        bytes: Arc<dyn ReadAt>,
+        start: u64,
+        chunk_bytes: u64,
+        read_bytes: u64,
+    ) -> Self {
+        let sizes = Sizes {
+            chunk_bytes,
+            read_bytes,
+            ..Sizes::default()
+        };
+        Self::with_sizes(bytes, start, None, sizes)
+    }
+
     fn with_sizes(
         bytes: Arc<dyn ReadAt>,
         start: u64,

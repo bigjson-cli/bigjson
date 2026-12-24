@@ -23,7 +23,7 @@ mod marks;
 mod pass;
 mod show;
 mod stream;
-mod value;
+pub(crate) mod value;
 
 use locate::Search;
 use value::{List, Registry, Shape};

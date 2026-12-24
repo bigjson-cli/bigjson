@@ -1,6 +1,394 @@
 //! The pass: tests every record of a container, chunk by chunk, and keeps which
 //! records match, how many, and where they lie (design spec, section 8, "The
-//! pass"). Its interface is defined in phase 2, package 2b.
+//! pass").
+//!
+//! The program makes one [`Passes`] and gives it some threads of its own, which
+//! call [`Passes::work`]. For a filter it calls [`Passes::open`] and holds the
+//! [`Filtered`] as long as the filter is on screen. Then it asks: how many match so
+//! far ([`Filtered::count`]), which ones are next ([`Search::next`]), and all of
+//! them ([`Filtered::in_order`]). Nothing here is pushed to the caller except
+//! [`News`], which says no more than that asking is worth it.
+//!
+//! What a record is tested for is not known here: see [`RecordTest`].
 
-#[cfg(test)]
+mod chunk;
+mod density;
 mod matches;
+#[cfg(test)]
+mod property_tests;
+mod search;
+mod state;
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod tests;
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use self::density::{Density, draw};
+use self::state::{Next, Pass, State};
+use crate::cancel::Cancel;
+use crate::container::{Container, Direction};
+use crate::error::Error;
+use crate::limits::KEPT_RESULTS_MAX_BYTES;
+use crate::truth::Truth;
+
+pub use self::search::{InOrder, Search};
+
+/// Nobody tells a pass that the index of its container has moved, so a thread
+/// that waits for that looks this often.
+const CONTAINER_CHECK_INTERVAL: Duration = Duration::from_millis(20);
+
+/// Called when `count`, `failure` or a waiting search may have a new answer. It is
+/// called often, from any thread of the pass and without a lock held, and by
+/// [`Passes::grown`] and [`Passes::forget`] on the thread of their caller. It only
+/// notes that there is something to ask, and returns at once.
+///
+/// It can still be called once shortly after its [`Filtered`] was dropped.
+pub type News = Arc<dyn Fn() + Send + Sync>;
+
+/// What a pass asks about each record: a condition now, a schema check in phase 4.
+/// The caller makes it; `pass` does not know what it looks for.
+///
+/// The same record always gets the same answer. The pass believes the test: it
+/// checks neither that [`cannot_match`](Self::cannot_match) is right nor that
+/// [`needs_number`](Self::needs_number) is.
+pub trait RecordTest: Send + Sync {
+    /// Tests one record. It is a match when the truth is [`Truth::True`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`], soon after `cancel` is set. Any other error ends the
+    /// pass.
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error>;
+
+    /// Whether a record with this text surely does not match, found without
+    /// reading it as JSON. `false` says nothing. After `true` the record is not
+    /// tested, and it is no match.
+    fn cannot_match(&self, _text: &[u8]) -> bool {
+        false
+    }
+
+    /// Whether the result depends on the number of the record. A chunk then waits
+    /// until its first number is known. This is all that a pass has to know about
+    /// what the test reads. It is asked once, when the pass is opened.
+    fn needs_number(&self) -> bool;
+}
+
+/// A record to test.
+#[derive(Clone, Copy, Debug)]
+pub struct Candidate<'a> {
+    /// `None` above
+    /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES): it was
+    /// not read.
+    pub text: Option<&'a [u8]>,
+    /// The size of its text.
+    pub bytes: u64,
+    /// Its exact number. `None` when it is not known.
+    pub number: Option<u64>,
+    /// The name of a member, with its escapes decoded. Also `None` when the name
+    /// is so long, above 16 MiB, that the member was not read.
+    pub key: Option<&'a str>,
+}
+
+/// The answer of a [`RecordTest`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    /// The result. A record without a text whose result is unknown counts as too
+    /// large to test.
+    pub truth: Truth,
+    /// Whether the text is one valid JSON value. `None` when the test did not need
+    /// to know.
+    pub valid: Option<bool>,
+}
+
+/// All passes of the program.
+pub struct Passes {
+    /// Never held while the file is read, a record is tested or [`News`] is
+    /// called.
+    state: Mutex<State>,
+    /// There may be something to test.
+    work: Condvar,
+    /// A search that waits may have a new answer.
+    answers: Condvar,
+    /// Held while a large record is in memory.
+    alone: Mutex<()>,
+    /// Kept results are dropped when all results together take more.
+    max_bytes: u64,
+}
+
+impl Passes {
+    /// No passes, and no thread that works for them.
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Self::with_limit(KEPT_RESULTS_MAX_BYTES)
+    }
+
+    fn with_limit(max_bytes: u64) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::default(),
+            work: Condvar::new(),
+            answers: Condvar::new(),
+            alone: Mutex::new(()),
+            max_bytes,
+        })
+    }
+
+    /// The state is sound after a panic of another thread: no code that is not of
+    /// this module runs between two changes that belong together.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wake(&self) {
+        self.work.notify_all();
+        self.answers.notify_all();
+    }
+
+    /// Tests chunks until [`stop`](Self::stop) is called. The program calls it on
+    /// threads of its own, each with the stack that its tests need.
+    ///
+    /// A panic in a test, or while the file is read, ends the pass that it belongs
+    /// to with [`Error::Fault`], and nothing else.
+    pub fn work(&self) {
+        let mut state = self.state();
+        while !state.is_stopped {
+            let (next, news) = state.next();
+            if !news.is_empty() {
+                // Asked again afterwards, so nothing gets lost here but time.
+                drop(state);
+                self.answers.notify_all();
+                tell(&news);
+                state = self.state();
+            }
+            let job = match next {
+                Next::Test(job) => job,
+                Next::Nothing { .. } if !news.is_empty() => continue,
+                Next::Nothing { asks_again: true } => {
+                    let waited = self.work.wait_timeout(state, CONTAINER_CHECK_INTERVAL);
+                    state = waited.unwrap_or_else(PoisonError::into_inner).0;
+                    continue;
+                }
+                Next::Nothing { asks_again: false } => {
+                    let waited = self.work.wait(state);
+                    state = waited.unwrap_or_else(PoisonError::into_inner);
+                    continue;
+                }
+            };
+            drop(state);
+            let result = catch_unwind(AssertUnwindSafe(|| job.run(&self.alone)));
+            let result = result.unwrap_or(Err(Error::Fault));
+            let mut done = self.state();
+            let news = done.commit(&job, result);
+            let gone = done.clean(self.max_bytes);
+            drop(done);
+            self.wake();
+            tell(&news);
+            // These can be the last ones to hold a container or a test.
+            drop((gone, job));
+            state = self.state();
+        }
+    }
+
+    /// Ends every [`work`](Self::work), soon and for good.
+    ///
+    /// Results stay and can be asked for. What waits for more, as
+    /// [`InOrder`] does, ends with [`Error::Cancelled`].
+    pub fn stop(&self) {
+        self.state().stop();
+        self.wake();
+    }
+
+    /// Starts a pass, or goes on with one for the same container, `name` and `rev`
+    /// that runs or was kept; `test` is then dropped. So two tests with the same
+    /// name must give the same results. `focus` is the offset of the place on
+    /// screen. `container` is the same `Arc` each time.
+    ///
+    /// A pass that has failed is not gone on with. So opening again after a fault
+    /// is a new attempt.
+    ///
+    /// The caller runs [`index`](Container::index) on the container beside the
+    /// pass: a container in a document has no chunks without it.
+    pub fn open(
+        self: &Arc<Self>,
+        container: &Arc<dyn Container>,
+        name: &str,
+        test: Arc<dyn RecordTest>,
+        rev: u64,
+        focus: u64,
+        news: News,
+    ) -> Filtered {
+        let mut state = self.state();
+        let (pass, hold) = state.open(container, name, test, rev, focus, news);
+        let gone = state.drop_older(container, rev);
+        drop(state);
+        self.wake();
+        drop(gone);
+        Filtered {
+            passes: Arc::clone(self),
+            container: Arc::clone(container),
+            pass,
+            hold,
+        }
+    }
+
+    /// After [`Lines::grow`](crate::jsonl::Lines::grow): tests the chunks again
+    /// that have other records now, and then the new ones.
+    ///
+    /// Such are the last old chunk, when it was not full, and the one in which the
+    /// last old record starts, when that had no line end.
+    pub fn grown(&self, container: &Arc<dyn Container>) {
+        let news = self.state().grown(container);
+        self.wake();
+        tell(&news);
+    }
+
+    /// Drops what is kept of a container and ends its passes with
+    /// [`Error::Changed`].
+    pub fn forget(&self, container: &Arc<dyn Container>) {
+        let (gone, news) = self.state().forget(container);
+        self.wake();
+        tell(&news);
+        drop(gone);
+    }
+
+    /// The bytes that the results of all passes take, those in use included.
+    pub fn kept_bytes(&self) -> u64 {
+        self.state().bytes()
+    }
+}
+
+/// Calls each of them. A panic in one does not end the thread.
+fn tell(news: &[News]) {
+    for news in news {
+        let _ = catch_unwind(AssertUnwindSafe(|| news()));
+    }
+}
+
+/// The hold of one view on a pass. When the last hold is dropped, the pass stops
+/// and becomes a kept result.
+///
+/// A [`Search`] or an [`InOrder`] that is still there lets the pass go on for what
+/// it needs, and for no more.
+pub struct Filtered {
+    passes: Arc<Passes>,
+    container: Arc<dyn Container>,
+    pass: u64,
+    hold: u64,
+}
+
+impl Filtered {
+    /// The user looks at this offset now: the chunks near it go first.
+    pub fn focus(&self, offset: u64) {
+        self.with(|pass| pass.focus(offset));
+    }
+
+    /// This hold needs no count any more. The pass then tests only wishes, unless
+    /// another hold still counts.
+    pub fn stop_counting(&self) {
+        self.with(|pass| pass.stop_counting(self.hold));
+    }
+
+    /// What is known so far.
+    pub fn count(&self) -> Count {
+        let extent = self.container.extent().span;
+        let progress = self.container.progress();
+        self.with(|pass| {
+            pass.refresh(&*self.container);
+            let tally = pass.tally;
+            let done = pass.is_done();
+            let total = if progress.done {
+                Some(progress.records)
+            } else {
+                done.then_some(tally.checked)
+            };
+            let share = if done {
+                1.0
+            } else {
+                // File sizes are below 2^53, so this is exact.
+                (tally.covered as f64 / extent.len().max(1) as f64).min(1.0)
+            };
+            Count {
+                matched: tally.matched,
+                checked: tally.checked,
+                total,
+                share,
+                done,
+                too_large: tally.too_large,
+                broken: tally.broken,
+                elapsed: pass.worked(),
+                density: draw(pass.densities().flat_map(Density::spots), extent),
+            }
+        })
+    }
+
+    /// Why the pass ended early. The same answer each time. Of an error of the
+    /// system, its kind and its text are kept.
+    pub fn failure(&self) -> Option<Error> {
+        self.with(|pass| pass.failure())
+    }
+
+    /// Looks for matching records from the record on that starts at or after
+    /// `from` ([`Direction::Forward`]), or at or before it
+    /// ([`Direction::Backward`]). `inclusive: false` leaves out a record that
+    /// starts exactly there.
+    pub fn search(&self, from: u64, direction: Direction, inclusive: bool) -> Search {
+        Search::new(self, from, direction, inclusive, 1)
+    }
+
+    /// All matches from the start of the container.
+    pub fn in_order(&self) -> InOrder {
+        InOrder::new(self)
+    }
+
+    fn with<T>(&self, action: impl FnOnce(&mut Pass) -> T) -> T {
+        let mut state = self.passes.state();
+        let pass = state.passes.get_mut(&self.pass);
+        action(pass.expect("a pass stays as long as it is held"))
+    }
+}
+
+impl Drop for Filtered {
+    fn drop(&mut self) {
+        leave(&self.passes, self.pass, self.hold);
+    }
+}
+
+/// Ends a hold or a search.
+fn leave(passes: &Passes, pass: u64, hold_or_wish: u64) {
+    let gone = passes.state().leave(pass, hold_or_wish, passes.max_bytes);
+    // The other passes may have more threads now.
+    passes.wake();
+    drop(gone);
+}
+
+/// How far a pass is, and what it has found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Count {
+    /// Records that match.
+    pub matched: u64,
+    /// Records that were tested.
+    pub checked: u64,
+    /// The number of records of the container, as soon as it is known.
+    pub total: Option<u64>,
+    /// The part of the container's bytes that is done, from 0 to 1.
+    pub share: f64,
+    /// Whether every record was tested. After the file has grown it is `false`
+    /// again.
+    pub done: bool,
+    /// Records above
+    /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES) with an
+    /// unknown result.
+    pub too_large: u64,
+    /// Matches that are broken records. One above that size is not read, so it
+    /// does not count here.
+    pub broken: u64,
+    /// The time in which the pass worked, without its pauses.
+    pub elapsed: Duration,
+    /// How many matches start in each of
+    /// [`DENSITY_PARTS`](crate::limits::DENSITY_PARTS) equal parts of the
+    /// container's bytes. Their sum is `matched`.
+    pub density: Vec<u64>,
+}
