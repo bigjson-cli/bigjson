@@ -3,6 +3,7 @@
 
 mod support;
 
+use std::fs::OpenOptions;
 use std::sync::Arc;
 
 use bigjson::server::testing::{Gate, Hooks};
@@ -200,6 +201,30 @@ fn a_container_that_is_not_there() {
     let mut nowhere = fields(&file, "a", 1);
     nowhere["container"] = json!(["0", "nothing"]);
     assert_eq!(tab.refused("analyze", nowhere), "container_gone");
+}
+
+/// Nobody watches the file: the request itself finds out.
+#[test]
+fn a_file_that_was_cut_off_is_looked_at() {
+    let (server, mut tab, file) = with_lines(Hooks {
+        no_watcher: true,
+        ..Hooks::default()
+    });
+    // Nothing else reads the file any more, and finds out in place of it.
+    tab.indexed(&file);
+    tab.ask(
+        "profile.get",
+        json!({ "file": file["id"], "container": [] }),
+    );
+    let shorter = OpenOptions::new().write(true).open(server.path("a.jsonl"));
+    let shorter = shorter.expect("the file is there");
+    shorter.set_len(5).expect("it is cut off");
+    drop(shorter);
+    let second = LINES.find('\n').expect("two lines") + 1;
+    let mut inside = fields(&file, "a", 1);
+    inside["container"] = json!([second.to_string()]);
+    assert_eq!(tab.refused("analyze", inside), "changed");
+    assert_eq!(tab.event("file.changed")["what"], "changed");
 }
 
 /// What a person who types fast sends, and what an attacker sends.

@@ -399,6 +399,10 @@ impl Job {
     fn report_failure(&self, files: &Files, failure: &Failure) {
         let event = self.failure_event(failure);
         let hub = files.hub();
+        // Closed meanwhile.
+        if self.cancel.is_cancelled() {
+            return;
+        }
         {
             let mut run = lock(&self.index);
             // Not when the index was started again meanwhile.
@@ -782,5 +786,199 @@ mod tests {
         }
         // And they do not stop.
         assert!(told.len() >= 50, "{}", told.len());
+    }
+
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// The open files of nobody but this test, with one file in them.
+    fn files() -> (Files, Arc<File>, tempfile::TempDir) {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let folders = crate::folders::Folders::under(&folder.path().join("data"), folder.path());
+        let access = crate::browse::Access::new(&[], &folders).expect("no roots");
+        let hooks = crate::server::testing::Hooks {
+            no_watcher: true,
+            ..Default::default()
+        };
+        let work = crate::server::work::Work::new();
+        let files = Files::new(folders, access, false, work, hooks);
+        let file = files.open(&path, None).expect("it opens");
+        (files, file, folder)
+    }
+
+    /// Is further each time that it is asked. Its first index can fail; one that
+    /// does not is done after so many questions.
+    struct Slow {
+        fails: std::sync::atomic::AtomicBool,
+        asked: AtomicU64,
+        questions: u64,
+    }
+
+    impl Slow {
+        fn new(fails: bool, questions: u64) -> Self {
+            Self {
+                fails: fails.into(),
+                asked: AtomicU64::new(0),
+                questions,
+            }
+        }
+    }
+
+    impl Container for Slow {
+        fn progress(&self) -> Progress {
+            let asked = self.asked.fetch_add(1, Ordering::SeqCst);
+            Progress {
+                bytes: asked,
+                records: asked,
+                done: asked >= self.questions && !self.fails.load(Ordering::SeqCst),
+                reach: 0,
+            }
+        }
+
+        fn index(&self, cancel: &Cancel) -> Result<(), Error> {
+            if self.fails.swap(false, Ordering::SeqCst) {
+                self.asked.store(0, Ordering::SeqCst);
+                return Err(Error::Read(std::io::ErrorKind::TimedOut.into()));
+            }
+            while self.asked.load(Ordering::SeqCst) < self.questions && !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(())
+        }
+
+        fn kind(&self) -> ContainerKind {
+            ContainerKind::List
+        }
+
+        fn bytes(&self) -> Arc<dyn ReadAt> {
+            Arc::new(Vec::new())
+        }
+
+        fn extent(&self) -> Extent {
+            Chunked.extent()
+        }
+
+        fn syntax_error(&self) -> Option<SyntaxError> {
+            None
+        }
+
+        fn focus(&self, _offset: u64) {}
+
+        fn records(&self, _query: &Query, _cancel: &Cancel) -> Result<Found, Error> {
+            Err(Error::Changed)
+        }
+
+        fn chunks(&self) -> Chunks {
+            Chunked.chunks()
+        }
+
+        fn chunk(&self, index: u64) -> Option<Chunk> {
+            Chunked.chunk(index)
+        }
+
+        fn chunk_at(&self, offset: u64) -> Option<u64> {
+            Chunked.chunk_at(offset)
+        }
+
+        fn walk(
+            &self,
+            chunk: &Chunk,
+            how: Walk<'_>,
+            each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+        ) -> Result<u32, Error> {
+            Chunked.walk(chunk, how, each)
+        }
+
+        fn pick(
+            &self,
+            chunk: &Chunk,
+            positions: &[u32],
+            cancel: &Cancel,
+        ) -> Result<Vec<Record>, Error> {
+            Chunked.pick(chunk, positions, cancel)
+        }
+    }
+
+    /// The events are counted against the time that has passed, so a slow machine
+    /// only makes them fewer.
+    #[test]
+    fn a_running_index_keeps_the_pace() {
+        let runtime = crate::server::testing::runtime().expect("a runtime");
+        runtime.block_on(async {
+            let (files, file, _folder) = files();
+            let tab = files.hub().add_tab().expect("it runs");
+            tab.is_greeted.store(true, Ordering::Release);
+            // Another id, so that the events of the file itself are not counted.
+            let slow = Arc::new(Slow::new(false, 80));
+            let track = Track::root(Arc::downgrade(&file), FileId(77), slow);
+            let begun = Instant::now();
+            track.job().start_index(&files);
+            let mut events = 0;
+            loop {
+                let text = tokio::time::timeout(PATIENCE, tab.next()).await;
+                let text = text.expect("no event came").expect("the tab is open");
+                let event: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+                if event["ev"] != "index.progress" || event["file"] != 77 {
+                    continue;
+                }
+                if event["done"] == true {
+                    break;
+                }
+                events += 1;
+            }
+            let most = begun.elapsed().as_millis() / EVENT_INTERVAL.as_millis();
+            assert!(events >= 1, "it is silent");
+            assert!(events <= most, "{events} events, and {most} are allowed");
+            files.stop();
+        });
+    }
+
+    #[test]
+    fn an_index_that_is_started_again_forgets_its_failure() {
+        let runtime = crate::server::testing::runtime().expect("a runtime");
+        runtime.block_on(async {
+            let (files, file, _folder) = files();
+            let slow = Arc::new(Slow::new(true, 40));
+            let track = Track::root(Arc::downgrade(&file), FileId(77), slow);
+            let wait = || async {
+                let mut waiter = Waiter::new(&track);
+                let result = waiter.wait_until_done(&files);
+                let result = tokio::time::timeout(PATIENCE, result).await;
+                result.expect("the index does not end")
+            };
+            let failure = wait().await.expect_err("the first index fails");
+            assert_eq!(failure.code, ErrorCode::ReadFailed);
+            // The second one is told of news before its end.
+            assert_eq!(wait().await, Ok(()));
+            files.stop();
+        });
+    }
+
+    /// A tab whose `hello` comes between the failure and the news of it gets the
+    /// news with the others, and not twice.
+    #[test]
+    fn a_failure_is_missed_only_when_it_was_told() {
+        let runtime = crate::server::testing::runtime().expect("a runtime");
+        runtime.block_on(async {
+            let (files, file, _folder) = files();
+            let track = Track::root(Arc::downgrade(&file), FileId(77), Arc::new(Chunked));
+            let job = track.job();
+            let failure = Failure::new(ErrorCode::ReadFailed, "The file cannot be read");
+            lock(&job.index).failure = Some(failure.clone());
+            assert!(job.missed_failure().is_none());
+            job.report_failure(&files, &failure);
+            assert!(job.missed_failure().is_some());
+            // The news of a failure that an index has forgotten meanwhile.
+            lock(&job.index).failure = None;
+            job.report_failure(&files, &failure);
+            assert!(job.missed_failure().is_none());
+            // The file was closed before the news of its failure.
+            lock(&job.index).failure = Some(failure.clone());
+            job.cancel();
+            job.report_failure(&files, &failure);
+            assert!(job.missed_failure().is_none());
+            files.stop();
+        });
     }
 }
