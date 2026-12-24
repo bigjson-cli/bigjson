@@ -112,8 +112,12 @@ fn no_folder_of_copies_is_no_error() {
     assert_eq!(folders.remove_old_copies(SystemTime::now()), 0);
 }
 
-/// The user has put a link in the place of one of bigjson's own folders, or of
-/// a folder around it. What lies behind it is the user's.
+/// The user has put a link in the place of one of the three folders in the
+/// cache. What lies behind it is the user's.
+///
+/// A cache folder that is a link as a whole is another thing: it is followed,
+/// because that is how a user moves the cache to another disk. The three folders
+/// in it are then bigjson's as before.
 #[cfg(unix)]
 mod links {
     use std::os::unix::fs::symlink;
