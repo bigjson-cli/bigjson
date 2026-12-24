@@ -17,6 +17,22 @@ pub(crate) const TOO_LONG: usize = 2;
 /// Text `n` has the number `n + FIRST_TEXT`.
 pub(crate) const FIRST_TEXT: usize = 3;
 
+/// What a test can say of the records with a certain number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Outcome {
+    True = 1,
+    False = 2,
+    /// One of the two.
+    Either = 3,
+}
+
+impl From<bool> for Outcome {
+    fn from(result: bool) -> Self {
+        if result { Self::True } else { Self::False }
+    }
+}
+
 /// The number of each record, in as few bytes as hold the largest one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Numbers {
@@ -189,6 +205,58 @@ impl Column {
     /// The different texts, in the order of their numbers.
     pub(crate) fn texts(&self) -> impl ExactSizeIterator<Item = &[u8]> {
         (0..self.ends.len()).map(|at| text_at(&self.texts, &self.ends, at))
+    }
+
+    /// Whether it was made of so many records.
+    pub(crate) fn is_for(&self, records: u32) -> bool {
+        self.records() == records as usize
+    }
+
+    fn records(&self) -> usize {
+        match &self.numbers {
+            Numbers::InOrder => self.ends.len(),
+            Numbers::One(numbers) => numbers.len(),
+            Numbers::Two(numbers) => numbers.len(),
+            Numbers::Four(numbers) => numbers.len(),
+        }
+    }
+
+    /// The number of a record.
+    pub(crate) fn number(&self, record: usize) -> usize {
+        match &self.numbers {
+            Numbers::InOrder => record + FIRST_TEXT,
+            Numbers::One(numbers) => numbers[record].into(),
+            Numbers::Two(numbers) => numbers[record].into(),
+            Numbers::Four(numbers) => numbers[record] as usize,
+        }
+    }
+
+    /// The text at a place in [`texts`](Self::texts).
+    pub(crate) fn text(&self, at: usize) -> &[u8] {
+        text_at(&self.texts, &self.ends, at)
+    }
+
+    /// The records whose outcome can be true, and those for which it can be false.
+    /// `outcomes` has one entry for each number.
+    pub(crate) fn spread(&self, outcomes: &[Outcome]) -> (Vec<u64>, Vec<u64>) {
+        fn words<T: Copy>(numbers: &[T], outcome: impl Fn(T) -> Outcome) -> (Vec<u64>, Vec<u64>) {
+            let word = |numbers: &[T]| {
+                let (mut yes, mut no) = (0, 0);
+                for (at, &number) in numbers.iter().enumerate() {
+                    let outcome = outcome(number) as u64;
+                    yes |= (outcome & 1) << at;
+                    no |= (outcome >> 1) << at;
+                }
+                (yes, no)
+            };
+            numbers.chunks(64).map(word).unzip()
+        }
+        match &self.numbers {
+            Numbers::InOrder => words(&outcomes[FIRST_TEXT..], |outcome| outcome),
+            Numbers::One(numbers) => words(numbers, |number| outcomes[usize::from(number)]),
+            Numbers::Two(numbers) => words(numbers, |number| outcomes[usize::from(number)]),
+            Numbers::Four(numbers) => words(numbers, |number| outcomes[number as usize]),
+        }
     }
 
     /// For [`read`](Self::read).

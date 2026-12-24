@@ -56,6 +56,26 @@ impl Records {
         self.starts.is_empty()
     }
 
+    /// Where each record starts.
+    pub(crate) fn starts(&self) -> &[u64] {
+        &self.starts
+    }
+
+    /// The size of the text of each record.
+    pub(crate) fn sizes(&self) -> &[u64] {
+        &self.sizes
+    }
+
+    /// Bit `n % 64` of word `n / 64` is set when record `n` is one valid JSON value.
+    pub(crate) fn valid(&self) -> &[u64] {
+        &self.valid
+    }
+
+    /// The same for the records that are not. One in neither was not read.
+    pub(crate) fn broken(&self) -> &[u64] {
+        &self.broken
+    }
+
     /// Where the last record ends. `None` when no file is so large.
     fn end(&self) -> Option<u64> {
         match (self.starts.last(), self.sizes.last()) {
@@ -80,7 +100,7 @@ impl Records {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(32 + 4 * self.starts.len());
         bytes.extend(self.len().to_le_bytes());
-        let ends = self.starts.iter().zip(&self.sizes);
+        let ends = self.starts().iter().zip(self.sizes());
         let ends = ends.map(|(start, size)| start.wrapping_add(*size));
         let ends = std::iter::once(self.start).chain(ends);
         let gaps = self.starts.iter().zip(ends);

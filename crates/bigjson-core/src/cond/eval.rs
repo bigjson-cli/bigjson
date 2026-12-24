@@ -100,6 +100,53 @@ fn finish<'a, O: Outside>(
     }
 }
 
+/// A record of which only what one test reads is known.
+pub(super) struct Known<'r, 'a> {
+    /// Those of [`Scope::paths`](super::program::Scope::paths).
+    pub(super) paths: &'a [Vec<PathStep>],
+    /// What each of them leads to.
+    pub(super) values: &'r [Val<'a>],
+    pub(super) valid: bool,
+    pub(super) bytes: u64,
+    pub(super) number: Option<u64>,
+}
+
+/// Tests one part of a condition on such a record. The caller sees to it that the
+/// part reads neither the text of the record nor its key, and no path when the record
+/// is not valid. `None` when the signal was set.
+pub(super) fn test_known<'a, O: Outside>(
+    test: &'a Test<O::Picker>,
+    known: &Known<'_, 'a>,
+    watch: &'a Watch<'a>,
+) -> Option<bool> {
+    let record = Record {
+        subject: Subject {
+            content: Content::Text(&[]),
+            number: known.number,
+            key: None,
+        },
+        text: Some(&[]),
+        bytes: known.bytes,
+        valid: known.valid,
+        readable: OnceCell::new(),
+        watch,
+    };
+    let start = Start {
+        paths: known.paths,
+        found: Found::Values(known.values),
+        item: None,
+    };
+    let place = Place {
+        record: &record,
+        start: &start,
+    };
+    match place.test::<O>(test) {
+        Truth::True => Some(true),
+        Truth::False => Some(false),
+        Truth::Unknown => None,
+    }
+}
+
 fn picked(text: &[u8], value: Option<Value>) -> Val<'_> {
     value.map_or(Val::Missing, |value| {
         Val::Json(value.kind, &text[value.span.range()])
@@ -180,6 +227,8 @@ struct Start<'r, 'a> {
 enum Found<'r, 'a> {
     /// The places in this text, one for each path.
     In(&'a [u8], &'r [Option<Value>]),
+    /// The values themselves, one for each path.
+    Values(&'r [Val<'a>]),
     /// The item holds no other values, or no path has a step. So a path leads to
     /// the item itself or to nothing.
     Item,
@@ -190,6 +239,7 @@ impl<'a> Start<'_, 'a> {
     fn value(&self, path: usize) -> Val<'a> {
         match (&self.found, self.item) {
             (Found::In(text, found), _) => picked(text, found[path]),
+            (Found::Values(values), _) => values[path].clone(),
             (Found::Item, Some(item))
                 if self.paths[path].is_empty() || matches!(item, Val::NoNumber) =>
             {

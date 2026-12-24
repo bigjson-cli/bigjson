@@ -7,6 +7,7 @@
 use super::moment::moment;
 use super::number::Number;
 use super::outside::{Core, Outside};
+use super::tree::Literal;
 use crate::kind::ValueKind;
 
 /// What is known of a value of the file.
@@ -51,6 +52,18 @@ fn with_key(key: u64) -> Figures {
         key: Some(key),
         ..Figures::default()
     }
+}
+
+/// The key of the values that are equal to a literal. `None` for a date: it is equal
+/// to texts that are written in many ways.
+pub(super) fn key_of(literal: &Literal) -> Option<u64> {
+    Some(match literal {
+        Literal::String(text) => key_of_text(text),
+        Literal::Number(number) => key_of_number(*number),
+        Literal::Boolean(value) => key_of_boolean(*value),
+        Literal::Null => key_of_null(),
+        Literal::Moment(_) => return None,
+    })
 }
 
 fn key_of_text(text: &str) -> u64 {

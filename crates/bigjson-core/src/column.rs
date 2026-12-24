@@ -15,6 +15,7 @@ mod values;
 use std::hash::RandomState;
 
 use values::Numbers;
+pub(crate) use values::{FIRST_TEXT, MISSING, Outcome, TOO_LONG, UNKNOWN, kind_of};
 
 /// What the records of a chunk are, without their content.
 #[derive(Clone, Debug, PartialEq, Eq)]

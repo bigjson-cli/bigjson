@@ -62,7 +62,7 @@ The tests `what_an_index_serves`, `what_no_index_serves`, `a_part_is_enough`, `t
 |---|---|---|
 | `the_longest_field_wins` (added) | `user.id == 1` with `user`, `user.id`, `user.i` in any order | `user.id` alone |
 
-Commit: `feat: find the indexes that serve a condition`
+Commit: together with task 4, because a plan that nobody reads is dead code to the compiler.
 
 ## Task 4: deciding
 
@@ -74,6 +74,7 @@ The eleven tests of the phase plan by their names, with its inputs and results: 
 |---|---|---|
 | `sets_join_as_the_tables_say` (added) | every pair of sets of results under `and`, `or`, `not` | the results of all pairs of their members |
 | `a_plan_of_another_condition_is_a_fault` (added) | a plan of `a == 1 and b == 1` for `a == 1` | `Error::Fault`, no panic |
+| `a_condition_as_deep_as_the_limit_is_decided` (added) | conditions nested up to 200 levels, on half of `STACK_BYTES` | decided |
 | `a_column_of_another_chunk_is_not_used` (added) | a column with fewer records than the chunk | the records are open |
 
 Commit: `feat: decide a condition from columns`

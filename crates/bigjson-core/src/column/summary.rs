@@ -92,14 +92,12 @@ impl Summary {
 
     /// Whether a value with this key may be there. `false` is sure for the values
     /// that were kept.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no condition asks yet"))]
     pub(crate) fn may_hold(&self, key: u64) -> bool {
         !self.filter.is_empty()
             && places(key, self.filter.len()).all(|(word, bit)| self.filter[word] & bit != 0)
     }
 
     /// Whether there are kept values and all are of this type.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no condition asks yet"))]
     pub(crate) fn has_only(&self, kind: ValueKind) -> bool {
         self.kinds == bit(kind)
     }

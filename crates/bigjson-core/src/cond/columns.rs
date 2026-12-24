@@ -1,15 +1,34 @@
 //! Conditions on the columns of a field index (design spec, section 8a, "How a filter
-//! uses it"). So far no condition is answered from them.
+//! uses it").
+//!
+//! There is no second implementation of any operator: a test runs on the values that
+//! a column holds, as it runs on those of a record. What is added here is which
+//! records it need not run for.
 
-use super::{Condition, ConditionError, TextSpan};
+#[cfg(test)]
+mod chunks;
+mod decide;
+mod known;
+mod plan;
+mod sets;
+#[cfg(test)]
+mod tests;
+
+use super::outside::Core;
+use super::tree::Tree;
+use super::{Condition, ConditionError, TextSpan, parse};
 use crate::cancel::Cancel;
 use crate::column::{Column, Records, Summary};
 use crate::error::Error;
 use crate::path::FieldPath;
+use plan::{Part, Served};
 
 /// Which of the indexed fields serve a condition.
 pub struct Plan {
     fields: Vec<usize>,
+    /// What serves each path of the program. `None`: no field does.
+    paths: Vec<Option<Served>>,
+    logic: Part,
 }
 
 impl Plan {
@@ -58,39 +77,43 @@ impl Condition {
     /// `None` when these fields do not help: no test of the condition can be
     /// answered from them.
     #[must_use]
-    pub fn plan(&self, _fields: &[FieldPath]) -> Option<Plan> {
-        None
+    pub fn plan(&self, fields: &[FieldPath]) -> Option<Plan> {
+        plan::plan(&self.program, fields)
     }
 
-    /// What the columns of a chunk say about its records.
+    /// What the columns of a chunk say about its records. `plan` is that of this
+    /// condition.
     ///
     /// # Errors
     ///
     /// Those of `columns`, and [`Error::Cancelled`] soon after `cancel` is set.
+    /// [`Error::Fault`] when the plan was made for a condition of another form.
     pub fn on_columns(
         &self,
-        _plan: &Plan,
-        _columns: &dyn ChunkColumns,
-        _cancel: &Cancel,
+        plan: &Plan,
+        columns: &dyn ChunkColumns,
+        cancel: &Cancel,
     ) -> Result<Decided, Error> {
-        // There is no plan yet, so nobody can ask.
-        Err(Error::Fault)
+        decide::decide(&self.program, plan, columns, cancel)
     }
 }
 
 /// Reads the path of a field as the field list writes it: `user.id`, `items[].price`,
-/// `."user-agent"`. So far no path is read.
+/// `."user-agent"`.
 ///
 /// # Errors
 ///
 /// As the Conditions reference, section 12.2, says for a lone path: "Expected a field
 /// path such as user.email", for the whole text.
 pub fn field_path(text: &str) -> Result<FieldPath, ConditionError> {
-    Err(ConditionError::Syntax {
-        message: "Expected a field path such as user.email".to_owned(),
-        span: TextSpan {
-            start: 0,
-            end: text.encode_utf16().count(),
-        },
-    })
+    match parse::<Core>(text) {
+        Ok(Tree::Path(steps)) => Ok(FieldPath(steps)),
+        _ => Err(ConditionError::Syntax {
+            message: "Expected a field path such as user.email".to_owned(),
+            span: TextSpan {
+                start: 0,
+                end: text.encode_utf16().count(),
+            },
+        }),
+    }
 }
