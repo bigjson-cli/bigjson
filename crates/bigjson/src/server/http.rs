@@ -19,10 +19,12 @@ use bigjson_core::limits::MESSAGE_MAX_BYTES;
 
 use super::App;
 use super::access::{Host, has_cookie, is_own_origin, token_of_link};
+use super::download::download;
 use super::upload::upload;
 use crate::{assets, session};
 
 const ASSETS: &str = "/assets/";
+const DOWNLOAD: &str = "/download/";
 
 const NO_TOKEN: &str = "Open the link that bigjson printed in the terminal.";
 const REFUSED: &str = "This request does not come from the page of bigjson, so it is refused.";
@@ -40,12 +42,19 @@ pub(super) async fn answer(State(app): State<Arc<App>>, request: Request) -> Res
         },
         None => plain(StatusCode::FORBIDDEN, REFUSED),
     };
-    // Never the query: it can hold the token. Quoted, because anybody can send
+    // Never the query: it can hold the token. Nor the id of a download, which
+    // still works when the request was refused. Quoted, because anybody can send
     // a path with control characters.
+    let path = parts.uri.path();
+    let path = if path.starts_with(DOWNLOAD) {
+        DOWNLOAD
+    } else {
+        path
+    };
     tracing::debug!(
         "{} {:?}: {}",
         parts.method,
-        parts.uri.path(),
+        path,
         response.status().as_u16()
     );
     add_safety_headers(response.headers_mut(), host.as_ref());
@@ -90,7 +99,10 @@ async fn route(app: &Arc<App>, host: &Host, parts: &mut Parts, body: Body) -> Re
         (false, "/upload") if parts.method == Method::POST => {
             upload(app, &parts.headers, body).await
         }
-        (_, "/" | "/ws" | "/upload") => {
+        (true, path) if path.starts_with(DOWNLOAD) => download(app, &path[DOWNLOAD.len()..])
+            .await
+            .unwrap_or_else(not_found),
+        (_, path) if matches!(path, "/" | "/ws" | "/upload") || path.starts_with(DOWNLOAD) => {
             plain(StatusCode::METHOD_NOT_ALLOWED, "This is not possible here.")
         }
         _ => not_found(),

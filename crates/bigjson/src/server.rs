@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 
 mod access;
 mod addresses;
+mod download;
 mod http;
 mod program;
 #[doc(hidden)]
@@ -27,6 +28,7 @@ mod upload;
 pub(crate) mod work;
 
 use access::{Hosts, Token};
+use download::Downloads;
 use testing::Hooks;
 use work::Work;
 
@@ -54,6 +56,7 @@ pub(crate) struct App {
     pub browser: Browser,
     pub store: Store,
     pub files: Files,
+    pub downloads: Downloads,
     pub work: Work,
     pub hooks: Hooks,
     /// Becomes true, or is closed, when the server stops.
@@ -140,6 +143,7 @@ pub async fn start_with(
         browser: prepared.browser,
         store: prepared.store,
         files: prepared.files,
+        downloads: prepared.downloads,
         work,
         hooks,
         stop: stopping,
@@ -192,6 +196,7 @@ impl Running {
     pub async fn stop(mut self) {
         self.stop.send_replace(true);
         self.app.files.stop();
+        self.app.downloads.stop();
         if tokio::time::timeout(STOP_TIME_MAX, &mut self.server)
             .await
             .is_err()
@@ -206,6 +211,7 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.stop.send_replace(true);
         self.app.files.stop();
+        self.app.downloads.stop();
     }
 }
 
@@ -238,6 +244,7 @@ struct Prepared {
     browser: Browser,
     store: Store,
     files: Files,
+    downloads: Downloads,
     failures: Vec<Failure>,
 }
 
@@ -256,6 +263,10 @@ fn prepare(
     }
     let old = folders.remove_old_copies(SystemTime::now());
     tracing::debug!("Deleted {old} old copies");
+    // Beside the copies, and not among them: those stay for days, and every
+    // `--root` allows them.
+    let downloads = Downloads::new(folders.copies.with_file_name("downloads"));
+    downloads.remove_old(SystemTime::now());
     let access = Access::new(&options.root, &folders).map_err(StartError::Other)?;
     let (store, prefs_failure) = Store::open(&folders.config);
     let browser = Browser::new(folders.clone(), access.clone());
@@ -291,6 +302,7 @@ fn prepare(
         browser,
         store,
         files,
+        downloads,
         failures,
     })
 }

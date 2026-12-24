@@ -3,6 +3,7 @@
 use bigjson_core::cond::ConditionError;
 use bigjson_core::error::{Error, ErrorCode};
 
+use crate::browse::shown_path;
 use crate::protocol::{self, TextRange};
 
 /// Why something did not work, ready to be sent as the event `error`.
@@ -28,9 +29,20 @@ impl Failure {
 }
 
 /// Keeps the message of the core and maps its code. Every code of
-/// [`ErrorCode::ALL`] has the protocol code of the same name.
+/// [`ErrorCode::ALL`] has the protocol code of the same name. The path of a file
+/// that was to be written is the full one, so it is shown as users know it.
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
+        let error = match error {
+            Error::NoSpace { path } => Error::NoSpace {
+                path: shown_path(&path).into(),
+            },
+            Error::Write { path, reason } => Error::Write {
+                path: shown_path(&path).into(),
+                reason,
+            },
+            error => error,
+        };
         Self::new(from_core(error.code()), error.to_string())
     }
 }
@@ -63,6 +75,9 @@ fn from_core(code: ErrorCode) -> protocol::ErrorCode {
         ErrorCode::Changed => protocol::ErrorCode::Changed,
         ErrorCode::Cancelled => protocol::ErrorCode::Cancelled,
         ErrorCode::ReadFailed => protocol::ErrorCode::ReadFailed,
+        ErrorCode::Exists => protocol::ErrorCode::Exists,
+        ErrorCode::NoSpace => protocol::ErrorCode::NoSpace,
+        ErrorCode::WriteFailed => protocol::ErrorCode::WriteFailed,
         ErrorCode::Internal => protocol::ErrorCode::Internal,
     }
 }
@@ -90,6 +105,30 @@ mod tests {
         assert_eq!(failure.message, "No file at a.jsonl");
         assert_eq!(failure.to_string(), failure.message);
         assert_eq!(failure.span, None);
+    }
+
+    #[test]
+    fn a_path_that_cannot_be_written_is_shown_as_the_user_knows_it() {
+        let (path, shown) = if cfg!(windows) {
+            (r"\\?\C:\data\a.json", r"C:\data\a.json")
+        } else {
+            ("/data/a.json", "/data/a.json")
+        };
+        let failure = Failure::from(Error::Write {
+            path: path.into(),
+            reason: std::io::Error::other("the disk is gone"),
+        });
+        assert_eq!(failure.code, protocol::ErrorCode::WriteFailed);
+        assert_eq!(
+            failure.message,
+            format!("{shown} cannot be written: the disk is gone")
+        );
+        let failure = Failure::from(Error::NoSpace { path: path.into() });
+        assert_eq!(failure.code, protocol::ErrorCode::NoSpace);
+        assert_eq!(
+            failure.message,
+            format!("There is not enough space for {shown}")
+        );
     }
 
     #[test]

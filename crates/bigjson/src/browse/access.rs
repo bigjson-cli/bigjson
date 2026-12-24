@@ -1,5 +1,6 @@
 //! The check of paths against `--root`.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -76,26 +77,62 @@ impl Access {
     /// `no_permission`; `read_failed` when the system reports
     /// another error.
     pub fn resolve(&self, path: &Path) -> Result<PathBuf, Failure> {
-        // Said without a look at the disk, so it tells nothing about it. The
-        // path is not repeated in the message: it can fill megabytes.
-        if path.as_os_str().len() > PATH_MAX_BYTES {
-            return Err(Failure::new(ErrorCode::NotFound, "The path is too long"));
+        check_length(path)?;
+        self.real(path).map_err(|refusal| match refusal {
+            Refusal::System(error) => path_failure(path, error),
+            Refusal::Outside => outside(path),
+        })
+    }
+
+    /// The full path of a file that is to be written: its folder is resolved as
+    /// by [`resolve`](Self::resolve), and the last step is a plain name. The
+    /// file may be there or not, and nothing is made.
+    ///
+    /// A link leads to the file that it names, so that writing replaces the
+    /// file and not the link. A link to nothing is given as it is: to a writer
+    /// it is something that exists. Write exactly the path that this returns,
+    /// and follow no link there: one can have been made a moment later.
+    ///
+    /// # Errors
+    ///
+    /// `outside_root`, also when a link there leads outside, whether or not
+    /// something is there; `not_found` when the path has no name at its end, is
+    /// too long, or its folder does not exist; `no_permission`; `read_failed`
+    /// when the system reports another error about the folder.
+    pub fn resolve_new(&self, path: &Path) -> Result<PathBuf, Failure> {
+        check_length(path)?;
+        let (Some(folder), Some(name)) = (path.parent(), plain_name(path)) else {
+            return Err(Failure::new(
+                ErrorCode::NotFound,
+                "The path does not end with the name of a file",
+            ));
+        };
+        let real = self.real(folder).map_err(|refusal| match refusal {
+            Refusal::Outside => outside(path),
+            Refusal::System(error) => match path_failure(folder, error) {
+                failure if failure.code == ErrorCode::NotFound => not_a_folder(folder),
+                failure => failure,
+            },
+        })?;
+        if !real.is_dir() {
+            return Err(not_a_folder(folder));
         }
-        let real = if self.roots.is_empty() {
+        let new = real.join(name);
+        match fs::canonicalize(&new) {
+            Ok(file) if self.allows(&file) => Ok(file),
+            // Nothing is there, or a link whose end cannot be found.
+            Err(_) if self.roots.is_empty() || self.would_allow(&new) => Ok(new),
+            _ => Err(outside(path)),
+        }
+    }
+
+    /// The canonical path of something that exists and may be used.
+    fn real(&self, path: &Path) -> Result<PathBuf, Refusal> {
+        if self.roots.is_empty() {
             fs::canonicalize(self.start.join(path)).map_err(Refusal::System)
         } else {
             self.walk(path)
-        };
-        real.map_err(|refusal| match refusal {
-            Refusal::System(error) => path_failure(path, error),
-            Refusal::Outside => Failure::new(
-                ErrorCode::OutsideRoot,
-                format!(
-                    "{} is outside the folders given with --root",
-                    shown_path(path)
-                ),
-            ),
-        })
+        }
     }
 
     /// Goes along a path step by step, for when there are roots. The system
@@ -177,6 +214,38 @@ impl Access {
     fn would_allow(&self, full: &Path) -> bool {
         nearest_folder(full, LINKS_MAX).is_some_and(|real| self.allows(&real))
     }
+}
+
+/// Said without a look at the disk, so it tells nothing about it. The path is
+/// not repeated in the message: it can fill megabytes.
+fn check_length(path: &Path) -> Result<(), Failure> {
+    if path.as_os_str().len() > PATH_MAX_BYTES {
+        return Err(Failure::new(ErrorCode::NotFound, "The path is too long"));
+    }
+    Ok(())
+}
+
+fn outside(path: &Path) -> Failure {
+    Failure::new(
+        ErrorCode::OutsideRoot,
+        format!(
+            "{} is outside the folders given with --root",
+            shown_path(path)
+        ),
+    )
+}
+
+/// The last step of a path, when it is the name of a file. [`Path::file_name`]
+/// alone would give `in` for `in/` and `in/.`.
+fn plain_name(path: &Path) -> Option<&OsStr> {
+    let name = path.file_name()?;
+    let whole = path.as_os_str().as_encoded_bytes();
+    let bytes = name.as_encoded_bytes();
+    let is_wrong = |byte: &u8| {
+        // On Windows `a:b` is a second content of the file `a`.
+        *byte == 0 || (cfg!(windows) && *byte == b':')
+    };
+    (whole.ends_with(bytes) && !bytes.iter().any(is_wrong)).then_some(name)
 }
 
 /// Why a path cannot be used.
