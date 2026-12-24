@@ -312,7 +312,7 @@ fn a_file_that_is_gone_is_missing() {
     let hello = server.greeted_tab().1;
     assert_eq!(open(&hello), ["d.json"]);
     let row = |name: &str, why: &str| (name.to_owned(), why.to_owned());
-    let mut wanted = vec![
+    let wanted = vec![
         row("a.json", "not_found"),
         row("b.json", "is_folder"),
         row("c.json", "encoding"),
@@ -325,6 +325,7 @@ fn a_file_that_is_gone_is_missing() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let mut wanted = wanted;
         let place = server.stop();
         let path = place.path("d.json");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("the bits");
