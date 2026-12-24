@@ -652,7 +652,7 @@ All toast texts are in section 11. A toast raised while a dialog is open is plac
 - Head `Files` with the number of open files.
 - Row: name; info `FORMAT · N records · SIZE` or `FORMAT · indexing N%`. A billion or more is written `1.2 billion`. The record figure is the file's own, not changed by pending edits.
 - A 6px yellow dot (tooltip `Has pending changes`) marks a file with pending changes.
-- **The file's menu [product]**: opened by `More` in the file's row in the sidebar. For a JSONL file it has `Reopen as JSON`, for a document `Reopen as JSONL`. The entry reloads the file as the other kind (`file.reload` with `as`). The menu behaves like every other menu (section 3, "Popovers and menus"): `↑` `↓` move, `Esc` closes it and gives the focus back to the button. In phase 1 it has this one entry; later phases may add to it. Phase 2x adds `Indexes…` (section 16).
+- **The file's menu [product]**: opened by `More` in the file's row in the sidebar. For a JSONL file it has `Reopen as JSON`, for a document `Reopen as JSONL`. The entry reloads the file as the other kind (`file.reload` with `as`). The menu behaves like every other menu (section 3, "Popovers and menus"): `↑` `↓` move, `Esc` closes it and gives the focus back to the button. In phase 1 it has this one entry; later phases may add to it. Phase 2x adds `Indexes…` as its last entry, after a divider: it makes the file active and opens the panel of section 16 for the file itself.
 - **Close**: with no pending changes, at once. Otherwise: title `Close FILE?`, text `Its N pending change(s) will be lost. The file on disk stays as it is.`, buttons `Cancel`, `Close without saving`. Closing the active file activates the file now at that position (or the last). Closing drops all state of the file.
 
 ### Open files dialog
@@ -983,7 +983,7 @@ In the top bar, after the wordmark and before the divider.
 | Dialog | Content | Buttons |
 |---|---|---|
 | `New session` | `Name`; when files are open, two choices: `Keep the N open files` (chosen) and `Start empty` | `Cancel`, `Create` |
-| `Save as session` | `Name`, with the name of the active file without its extension, selected; `Remembers the open files, their filters and places.` | `Cancel`, `Save` |
+| `Save as session` | `Name`, with the name of the active file without its extension, selected; `Remembers the open files, their filters and places.` While copies are being copied: `Copying N files…`. When data still comes through a pipe: `Data is still coming through the pipe. Save without it?` with `Save without it` | `Cancel`, `Save` |
 | `Rename session` | `Name`, selected | `Cancel`, `Rename` |
 | `Duplicate session` | `Name`, with `NAME copy`; `Indexes are built again when it is opened.` | `Cancel`, `Duplicate` |
 | `Delete NAME?` | `This deletes the session, its filters, indexes and copies (SIZE). Your files stay as they are.` When it has copies of a pipe: `It also deletes N copies of data that came through a pipe. There is no other copy.` | `Cancel`, `Delete` (destructive) |
@@ -1019,7 +1019,7 @@ They stay in the file list, below the open ones, in the muted colour. They canno
 
 - The second line has the reason: `not found` · `may not be read` · `outside the folders of --root` · `not opened: somebody else made this session` · otherwise the message. The tooltip has the full path.
 - A click, `Enter`, or `More` opens a menu: `Try again` (or `Open` for one that was not opened on sight), `Find it…` (the Open dialog, which picks one file), divider, `Take out of the session`.
-- When files were not opened on sight, a banner above the data view: `This session was made by somebody else. N files were not opened.` with `Show them` (a dialog with their full paths) and `Open them all`.
+- When files were not opened on sight, a banner above the data view: `This session was made by somebody else. N files were not opened.` with `Show them` (a dialog with their full paths) and `Open them all`. Files inside the project are open already (design document, section 14a, "What is trusted").
 - With all files missing, the content shows `None of the files of this session could be opened`, with the list in the sidebar.
 
 ### The empty screen
@@ -1053,7 +1053,7 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 |  events.jsonl                                       |
 |                                                     |
 |  RECORDS                                            |
-|  Where each record starts                       ... |
+|  Where each record starts                           |
 |  ready · 185 kB · today, 14:02                      |
 |                                                     |
 |  FIELDS                                     2 of 16 |
@@ -1069,6 +1069,7 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 |  when the file is larger than your memory. Filters  |
 |  that search the whole record do not use it.        |
 |-----------------------------------------------------|
+|  [ Rebuild all… ]                                   |
 |  41 MB of 50 GB used                     Storage…   |
 +-----------------------------------------------------+
 ```
@@ -1080,7 +1081,8 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 | `stopped` | `stopped at N% · SIZE. The built part is used.` |
 | `failed` | the message in the danger colour, for example `There is not enough space for the index` |
 
-- `More` on a field: `Rebuild`, `Stop` (only while it builds), divider, `Delete` (danger, without a question: it can be built again). On the records: `Rebuild` only.
+- `More` on a field: `Stop` (only while it builds), `Go on` (only when it is stopped or has failed), divider, `Delete` (danger, without a question: it can be built again).
+- `Rebuild all…`, only with a session, reads the file again and builds all its indexes anew. It asks first: title `Rebuild the indexes of FILE?`, text `bigjson reads the whole file again. Do this when the file was changed and its records or counts look wrong.`, buttons `Cancel`, `Rebuild`. The place on the screen stays, as after a reload.
 - Adding: an input with the field names of the profile, those of the applied filter first. `Enter` or `Add`. For a field inside a list, a note below the input: `items is indexed: items[].price is a part of it.` Several can be added one after the other.
 - After a delete the focus goes to the next row, or to the input.
 - Why nothing can be added, in the place of the input:
@@ -1144,7 +1146,7 @@ They stand in the shortcuts dialog under `General`, after `Open files`. Every ot
 
 **Narrow windows.** At 900px and less the session button shows only its icon (`i-layers`) and the arrow; its label for screen readers stays the full text. At 380px every dialog is as wide as the window minus 32px, the rows of `Sessions` and `Storage` put their figures on a second line, and the drawer `Indexes` covers the content.
 
-**Words that are not above**: `Session` (label of the button for screen readers: `Session: NAME`, `Session: none`) · `Save as session…` · `New session…` · `All sessions…` · `Leave the session` · `Opening NAME…` · `The session cannot be saved: REASON` (toast, once) · `The session NAME is open in another bigjson.` · `The session NAME cannot be read: REASON` · `Session NAME was saved` · `Renamed to NAME` · `Deleted NAME` · `Index this field` · `Indexed` · `Rebuild` · `Take out of the session`.
+**Words that are not above**: `Session` (label of the button for screen readers: `Session: NAME`, `Session: none`) · `Save as session…` · `New session…` · `All sessions…` · `Leave the session` · `Opening NAME…` · `The session cannot be saved: REASON` (toast, once) · `The session NAME is open in another bigjson.` · `The session NAME cannot be read: REASON` · `Session NAME was saved` · `Renamed to NAME` · `Deleted NAME` · `Index this field` · `Indexed` · `Go on` · `Rebuild all…` · `Take out of the session`.
 
 **Roles**
 
