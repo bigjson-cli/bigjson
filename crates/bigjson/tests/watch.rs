@@ -350,6 +350,37 @@ fn a_little_growth_keeps_the_profile() {
     assert!(calls[1] > 2_001, "{calls:?}");
 }
 
+/// A sample of large records is short too, but then the file is not small.
+#[test]
+fn a_short_sample_is_not_a_small_file() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let hooks = Hooks {
+        profile: Some(Arc::new(move |_, _| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok(Profile {
+                sampled: 300,
+                whole: false,
+                ..Profile::default()
+            })
+        })),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let path = server.write("a.jsonl", numbered_lines(1_000));
+    let mut tab = server.tab();
+    tab.open(&path);
+    tab.event("profile.ready");
+    append(&server.path("a.jsonl"), "{\"n\":1}\n");
+    listed(&mut tab, 1_001);
+    // A tenth more is a reason. A sample for the one line would come before it.
+    append(&server.path("a.jsonl"), &numbered_lines(200));
+    listed(&mut tab, 1_201);
+    tab.event("profile.ready");
+    tab.ask("hello", json!({}));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
 #[test]
 fn a_file_that_grows_during_its_profile() {
     let gate = Gate::new();

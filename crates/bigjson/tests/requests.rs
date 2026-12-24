@@ -11,7 +11,8 @@ use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
     RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
 };
-use bigjson_core::profile::Profile;
+use bigjson_core::path::{FieldPath, FieldStep};
+use bigjson_core::profile::{Field, Profile, SeenType};
 use serde_json::{Value, json};
 use support::server::{OpenAtEnd, Place, Server, numbered_lines};
 use support::tab::{Tab, each, window};
@@ -402,11 +403,9 @@ fn a_later_tab_learns_of_a_failed_index() {
     let mut later = server.silent_tab();
     let id = later.send("hello", json!({}));
     assert_eq!(later.event("error"), error);
-    assert_eq!(later.names(), [format!("answer {id}")]);
-    // Once.
-    later.answer(id);
-    later.ask("prefs.get", json!({}));
-    assert!(later.waiting.is_empty(), "{:?}", later.names());
+    // Not that it comes once: whoever needs the index starts it again, as the
+    // profile does, and then it can fail again.
+    assert_eq!(later.names()[0], format!("answer {id}"));
 }
 
 #[test]
@@ -747,6 +746,95 @@ fn what_waits_for_a_slow_tab_is_bounded() {
     for id in later {
         assert_eq!(tab.answer(id).get("ev"), None);
     }
+}
+
+/// All that wait for the first profile are told at once.
+#[test]
+fn waiting_profiles_leave_room_for_each_other() {
+    const REQUESTS: usize = 10;
+    let gate = Gate::new();
+    let held = gate.clone();
+    let field = |number: usize| Field {
+        path: FieldPath(vec![FieldStep::Key(format!(
+            "{number}{}",
+            "x".repeat(4_000)
+        ))]),
+        presence: 1.0,
+        types: vec![(SeenType::Null, 1.0)],
+        values: Vec::new(),
+        numbers: None,
+        format: None,
+    };
+    let long = Profile {
+        fields: (0..2_500).map(field).collect(),
+        ..Profile::default()
+    };
+    let hooks = Hooks {
+        profile: Some(Arc::new(move |_, cancel| {
+            held.wait(cancel);
+            Ok(long.clone())
+        })),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let path = server.write("a.jsonl", numbered_lines(3));
+    let (mut slow, mut quick) = (server.tab(), server.tab());
+    let file = slow.open(&path);
+    let view = quick.view(&file);
+    let fields = json!({ "file": file["id"], "container": [] });
+    let ids: Vec<u64> = (0..REQUESTS)
+        .map(|_| slow.send("profile.get", fields.clone()))
+        .collect();
+    let until = Instant::now() + support::PATIENCE;
+    while waiting_for_profiles(server.running()) < REQUESTS {
+        assert!(Instant::now() < until, "the requests do not wait");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    gate.open();
+    let now = settled(&server);
+    // What was there when the last one began, and that one.
+    let most = ROOM_BYTES + 2_500 * 4_200;
+    assert!(now.unsent_bytes <= most, "{now:?}");
+    // Nobody else waits for the slow tab.
+    let answer = quick.ask("profile.get", fields);
+    assert_eq!(answer["fields"].as_array().map(Vec::len), Some(2_500));
+    quick.window(&view, json!({ "number": 1 }), 1, 1);
+    for id in ids {
+        assert_eq!(slow.answer(id).get("ev"), None);
+    }
+}
+
+#[test]
+fn a_stopped_profile_does_not_wait() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let hooks = Hooks {
+        profile: Some(Arc::new(move |_, cancel| {
+            held.wait(cancel);
+            Ok(profile(1, false))
+        })),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let path = server.write("a.jsonl", numbered_lines(3));
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let id = tab.send(
+        "profile.get",
+        json!({ "file": file["id"], "container": [] }),
+    );
+    tab.send("cancel", json!({ "target": id }));
+    assert_eq!(tab.answer(id)["code"], "cancelled");
+    let until = Instant::now() + support::PATIENCE;
+    while waiting_for_profiles(server.running()) > 0 {
+        assert!(Instant::now() < until, "it still waits");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    gate.open();
+    // It gets no answer, so it hears of the profile.
+    tab.event("profile.ready");
 }
 
 #[test]

@@ -42,6 +42,8 @@ pub(crate) struct Work {
     /// Searches for a dropped file. Each has many threads of its own.
     pub searches: Arc<Semaphore>,
     pub profiles: Arc<Semaphore>,
+    /// Writing long answers. It reads nothing, so no drive holds it up.
+    pub answers: Arc<Semaphore>,
     /// Indexes of containers inside a value. A file has its own thread always.
     pub inner_indexes: Arc<Semaphore>,
     /// Reading the text of conditions: one place for each of the [`READERS`]. To
@@ -68,6 +70,7 @@ impl Work {
             uploads: limit(16),
             searches: limit(2),
             profiles: limit(2),
+            answers: limit(16),
             inner_indexes: limit(32),
             conditions: limit(READERS),
             readers: Readers::start(),
