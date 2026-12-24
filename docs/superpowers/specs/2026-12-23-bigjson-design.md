@@ -595,7 +595,7 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `fs.complete` | `prefix` | `paths` (at most 20) | 1 |
 | `fs.recent` | | `files` (`path`, `name`, `size`, `mtime`) | 1 |
 | `fs.locate` | `name`, `size`, `mtime`, `head?`, `tail?` | `matches` (`path`), `sure` | 1 |
-| `file.open` | `path`, `as?` | `file` (`id`, `path`, `name`, `kind`, `size`, `pending`, `records`) | 1 |
+| `file.open` | `path`, `as?` | `file` (`id`, `path`, `name`, `kind`, `size`, `pending`, `records`, `input?`) | 1 |
 | `file.close` | `file` | empty | 1 |
 | `file.reload` | `file`, `as?` | `file` | 1 |
 | `view.open` | `file`, `container`, `spec` | `view` (`id`, `kind`: `list` or `object`, `records`, `start`, `end`, `highlights?`) | 1; specs from 2 and 4 |
@@ -646,6 +646,7 @@ Details:
 - **`run`** is a random name for this run of the server. After a lost connection the UI uses it to see whether it reached the same run.
 - **`limits`** holds the limits that the UI must know: `windowRecords` (most records in a window), `openWhole` (largest record or value sent whole when opened), `copy`, `rawEdit` and `duplicate` (largest record for each), `keepIds` (most ids in `keep`), `hash` (how much of a file's start and end `head` and `tail` cover) and `message` (largest message). Sizes are in bytes.
 - **`openDialog`** is a folder given on the command line.
+- **`input`** of a file is there only for the copy of standard input (section 14): `"arriving"` while more can come, then `"ended"`.
 - **`fs.locate`** without hashes answers `sure: false`, and the user confirms.
 - **`fs.list`** returns at most 10,000 entries and sets `cut` if there are more. With an empty `path` it lists the folder in which bigjson was started. `size` and `mtime` may be `null`, here and in `fs.recent`.
 - **`records`** of a file may be `null`: it is not known until the file is indexed.
@@ -709,7 +710,7 @@ An entry in `change.list` has `seq`, `kind`, and what the Changes drawer shows: 
 | `view.count` | `view`, `matched`, `checked`, `total`, `share`, `done`, `cancelled?`, `skipped`, `broken`, `elapsed`, `ticks`, `kinds?` | The first one follows the answer to `view.open` at once, also when it says 0. Then at most 10 a second for each view; the last one, with `done: true` or `cancelled: true`, is always sent. After the file has grown, the events go on with `done: false` and end with `done: true` again. `total` is the number of records of the container, and `null` until its index is done, `share` is the part of the bytes done, `ticks` has 1,024 numbers, `skipped` counts records too large to test. `broken` counts the matches that are broken records, for the export dialog. |
 | `view.records` | `view`, `re`, `records`, `end`, `checked`, `rev`, `syntaxError?` | late records of a pending window; they continue where the last answer stopped |
 | `changes.updated` | `file`, `count`, `rev`, `touched`, `undoable`, `redoable` | to all tabs. `touched` is a list of ids, or `null` for "any record". |
-| `files.updated` | `files` | to all tabs, when a file was opened, closed, reloaded or saved under another name, and when the new part of a file that grew is indexed (section 6, "Changes on disk"). `files` is the list of all open files, as in `hello`. If a request caused it, it comes after the answer to that request, and the asking tab gets it too. Phase 1. |
+| `files.updated` | `files` | to all tabs, when a file was opened, closed, reloaded or saved under another name, when the new part of a file that grew is indexed (section 6, "Changes on disk"), and when standard input has ended. `files` is the list of all open files, as in `hello`. If a request caused it, it comes after the answer to that request, and the asking tab gets it too. Phase 1. |
 | `file.changed` | `file`, `what`: `grown`, `changed` or `gone`; `added?`, `canSaveAs` | A pass that stops because the file changed sends no `error` of its own. |
 | `save.progress` | `file`, `written`, `total`, `done`, `anchors?` | to all tabs. The last one has `done: true` and the tab's own `anchors`. |
 | `error` | `re?`, `code`, `message`, `view?`, `file?`, `span?` | `message` is a sentence for the user. `span` (`start`, `end`) is the part of the filter text to underline, only with the codes `filter` and `regex`. An `error` that answers a request carries `re` and neither `view` nor `file`. One that answers no request carries `view` or `file` when it is about one, and neither otherwise: a file from the command line that cannot be opened, preferences that cannot be read. These two are sent to the first tab only, right after its answer to `hello`. Of the files that cannot be opened, the first tab hears of at most 3 and of the number of the others; the terminal names all. A fault of standard input that shows later goes to all tabs (section 14). A message whose `id` cannot be read is answered with `bad_request` without `re`. |
@@ -827,12 +828,12 @@ Opening a file that is already open shows the open one.
   Only a first line of up to 4 MiB is looked at like this. After a longer one the kind is decided at the end, by steps 4 and 5 of section 6. An input without anything but white space is JSONL.
 - **A document opens when all of it is here**, because one that grows is another document each time.
 - **Waiting.** bigjson waits up to one second for the input to open, so that a short one is there when the page comes. After that it starts without it, says so in the terminal, and the file appears on the page by itself.
-- **The end** of the input is nothing special: the file no longer grows. A program that was killed and one that has finished look the same from here. A last line without a line end is a record like any other.
+- **The end** of the input changes only `input` of the file (section 12), and the file no longer grows. A program that was killed and one that has finished look the same from here. A last line without a line end is a record like any other.
 - **Memory.** The input is read in parts of 64 KiB, and each is written before the next one is read. If the disk is slower than the other program, that one waits.
 - **Not UTF-8.** Input that starts like UTF-16, UTF-32 or something that is not text is refused as a file is, and its copy is deleted.
 - **A fault** while reading or writing, such as a full disk, ends the reading. A message in the terminal and on the page gives the reason. What arrived until then stays open. The other program then waits, or fails, with its next write.
 - **Nothing piped in.** If standard input is a terminal, bigjson says so and exits with code 2. It never waits for typing.
-- **Closing** the file on the page does not end the reading.
+- **Closing. Decision:** closing the file on the page ends the reading and deletes the copy at once. What was piped in cannot be opened again, so the page asks first, also when the input has ended: title `Close stdin?`, buttons `Cancel` and `Close and delete`. The other program then waits with its next write until bigjson ends, or fails if it ends itself.
 - **Ctrl+C** in a terminal reaches both programs, so it ends bigjson too.
 - **`--read-only`** forbids changes to files that the user named. The copy is bigjson's own, so it is written all the same.
 - **`--no-cache`** turns off saved indexes. The copy is needed, so it is written all the same. Its index is never saved, with or without this option.
@@ -905,6 +906,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 
 - **Browsers:** the current and the previous version of Chrome, Edge, Firefox and Safari.
 - **Accessibility:** everything reachable by keyboard (shortcuts are in the UI reference), roles as in the preview, text contrast at WCAG AA, reduced motion respected.
+- **The list of open files. Decision:** files that came from the command line, in whatever way, are closed and joined by others like any file. The menu of a file has `Close the others`. With more than 20 open files, `Find a file` above the list shows those whose name contains a text, without regard to case; the number of files stays the total. While it holds a text, `Close N files` closes the files that are listed. The list scrolls to the file that becomes active. Closing changes nothing on the disk, so only standard input is asked about (section 14).
 - **Go to:** a record number (waits for the index when needed, with Cancel), a percentage, `first` or `last`.
 - **Copying** a record or value larger than 16 MiB is refused with a hint to export.
 - **Lost connection. Decision:** the page tries again once a second for 5 seconds. If it reaches the same `run`, it opens its views again and goes on. Otherwise it says that bigjson stopped and that pending changes are lost.
@@ -1206,6 +1208,7 @@ Acceptance:
 | Uploaded copies are deleted after 7 days | Section 14 |
 | The copy of standard input is deleted when bigjson ends | Section 14 |
 | Standard input that is a JSON document opens only when all of it is here | Section 14 |
+| Closing standard input on the page does not end the other program | It waits with its next write. bigjson cannot close its standard input without code that this project forbids. |
 | A pipe that never ends fills the disk | The reading then ends with a message |
 | More than 100 files from a manifest, folders and a list need `--yes`; more than 500 are refused | Measured on 2026-12-24 on Linux with 4 cores and files of 20 lines: 500 files took 0.2 seconds, 20 MB of memory and 513 handles; 1,000 files 1.3 seconds, 31 MB and 1,013 handles; 10,000 files 34 seconds, and then the server did not answer in time |
 | A manifest or a list of paths has at most 4 MiB | Section 13 |
@@ -1377,3 +1380,5 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 6 | A notice for each growth of a file | One at once, then one every 10 seconds with the sum | A file that grows all the time would fill the page with messages |
 | 19 | Nothing about Save on a copy that goes at the end | An open point for phase 3 | Save comes with phase 3 |
 | 15 | Nothing about many open files | The list of files and the message that bigjson stopped have a largest height | With 500 files there was no field left on the screen |
+| 12, 14, 15 | Nothing about closing standard input; `file` has no field that tells it from others | `input?` of a file; closing it ends the reading and deletes the copy, after a question | On 2026-12-24 the owner asked that files can also be added and removed on the page; what was piped cannot be opened again |
+| 15, 20 | Nothing about finding or closing files among many | `Find a file` above 20 files, `Close N files`, `Close the others` | The same wish: a folder can bring hundreds of files |
