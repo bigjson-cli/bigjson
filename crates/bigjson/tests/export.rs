@@ -340,6 +340,29 @@ fn a_failed_export_shows_no_path_of_ours() {
     assert!(!message.contains(&data), "{message}");
 }
 
+/// The file disappears while it is written.
+#[cfg(unix)]
+#[test]
+fn a_download_that_breaks_off_shows_no_path_of_ours() {
+    let (gate, server, mut tab, file, _opened) = held(4);
+    let view = tab.filter(&file, "n > 0");
+    let id = tab.send("export", json!({ "view": view["id"], "format": "jsonl" }));
+    let downloads = server.place.folders().downloads();
+    wait_until("the export", || names_or_none(&downloads) == 1);
+    fs::remove_file(downloads.join(&names(&downloads)[0])).expect("it is deleted");
+    gate.open();
+    let error = tab.answer(id);
+    assert_eq!(error["code"], "write_failed", "{error}");
+    let message = error["message"].as_str().expect("a sentence");
+    assert!(
+        message.starts_with("The download cannot be written: "),
+        "{message}"
+    );
+    let data = server.place.data().to_string_lossy().into_owned();
+    assert!(!message.contains(&data), "{message}");
+    assert!(is_empty(&downloads));
+}
+
 #[test]
 fn an_export_without_a_filter_has_every_record() {
     let (server, mut tab, file) = opened("a.jsonl", mixed_lines(), hooks());

@@ -172,6 +172,9 @@ mod tests {
     use bigjson_core::truth::Truth;
 
     use super::*;
+    use crate::browse::Access;
+    use crate::files::Files;
+    use crate::folders::Folders;
     use crate::protocol::FileId;
     use crate::server::testing::runtime;
     use crate::server::use_the_stack;
@@ -243,6 +246,33 @@ mod tests {
             // One that comes too late finds nobody who works, and nothing hangs.
             drop(open(&pass_threads, &track));
             assert_eq!(work.busy(), 0);
+        });
+    }
+
+    /// The end of the server waits for them, and somebody can still hold the
+    /// files then.
+    #[test]
+    fn the_threads_end_with_the_files() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let hooks = Hooks {
+                no_watcher: true,
+                ..Hooks::default()
+            };
+            let work = Work::new();
+            let files = Files::new(folders, access, false, work.clone(), hooks);
+            let file = files.open(&path, None).expect("it opens");
+            let filtered = open(files.passes(), &file.root);
+            assert!(work.busy() >= threads());
+            files.stop();
+            work.idle(PATIENCE).await;
+            assert_eq!(work.busy(), 0);
+            drop((filtered, file, files));
         });
     }
 }

@@ -106,8 +106,8 @@ struct IndexRun {
     is_running: bool,
     /// Why the last run ended early.
     failure: Option<Failure>,
-    /// The same, and it stays when the index is started again, until one gets to
-    /// its end: the passes that it has ended are asked for the reason later.
+    /// The same, and it stays when the index is started again, because the passes
+    /// that it has ended are asked for the reason later.
     ended_passes: Option<Failure>,
     /// The pages were told of `failure`. Set only under the hub: a tab hears of
     /// it with the others, or after its `hello`.
@@ -181,7 +181,8 @@ impl Track {
 
     /// Why a pass, or a question about it, has failed. When the index ended
     /// early, that is the reason, and the pass itself only knows that it was
-    /// given up.
+    /// given up, with [`Error::Changed`]. The file can have changed all the same,
+    /// so the caller looks at the disk after that error.
     pub(crate) fn failure_of_pass(&self, error: Error) -> Failure {
         let of_index = match error {
             Error::Changed => lock(&self.job.index).ended_passes.clone(),
@@ -510,7 +511,9 @@ async fn index(files: Files, job: Arc<Job>) {
             Err(failure) => Some(failure),
         };
         run.is_running = false;
-        run.ended_passes = run.failure.clone();
+        if run.failure.is_some() {
+            run.ended_passes = run.failure.clone();
+        }
         break;
     }
     if job.container.progress().done {

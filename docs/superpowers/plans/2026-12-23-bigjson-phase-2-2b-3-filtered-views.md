@@ -30,6 +30,7 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 | Test (added) | Input | Result |
 |---|---|---|
 | `the_threads_come_with_the_first_filter` (`src/files/passes.rs`) | the threads of a server before a pass is opened, after two, and after the end | none; all cores but the spare ones, once; all have ended |
+| `the_threads_end_with_the_files` (`src/files/passes.rs`) | the files are stopped while a filter is held | all threads end |
 | `a_thread_of_a_pass_has_the_stack_of_conditions` (`src/files/passes.rs`) | a test that uses three quarters of `STACK_BYTES` | it ends |
 | `a_gate_lets_so_many_through` (`src/server/testing.rs`) | three threads, one chunk is let through, then a signal is set, then all | one is counted; the stopped one is not; the rest |
 
@@ -42,7 +43,7 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 |---|---|---|
 | `a_long_text_does_not_wait_for_a_thread` (`src/server/work.rs`) | both places for conditions are taken; a text above 1 MiB | `filter` at once: the length is checked first |
 | `blank_is_what_the_language_calls_blank` (`src/session/filter.rs`) | texts of white space of every kind; the same with a letter | blank exactly when `cond::analyze` finds no token and no error |
-| `a_view_that_is_stopped_while_it_opens_is_not_there` (`src/session/requests.rs` or `tests/filter.rs`) | `cancel` of a `view.open` whose condition waits for a thread | one `cancelled`; no pass is in use |
+| `a_view_that_is_stopped_while_it_opens_is_not_there` (`tests/filter.rs`) | `cancel` of a `view.open` whose condition waits for a thread | one `cancelled`; no pass is in use |
 | `a_failed_index_ends_the_passes` (`tests/filter.rs`) | a document whose index fails | windows and the view fail with `read_failed`; nothing waits |
 
 
@@ -76,7 +77,10 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 
 | Test (added) | Input | Result |
 |---|---|---|
-| `an_export_without_a_filter_has_every_record` | lines; a document whose index is held | all records, after the index |
+| `an_export_without_a_filter_has_every_record` | lines; an empty file | the same bytes; nothing |
+| `an_export_of_a_document_waits_for_its_index` | a document whose index is held; two exports, one of which is stopped | nothing is written before the index is done; then all records of the other |
+| `a_download_that_breaks_off_shows_no_path_of_ours` (Unix) | the unfinished file is deleted by somebody else | `write_failed` without a path |
+| `a_large_export_is_complete` | matches of 128 KiB in many chunks | the bytes that were asked for |
 | `few_exports_run_at_once` | more exports than the limit, the gate shut | the others wait and can be stopped; all end when the gate opens |
 | `an_export_goes_on_when_its_view_is_closed` | `view.close`, then the gate opens | the file is complete |
 | `an_export_ends_with_its_file` | `file.close` while the gate is shut | `not_open`; no file is left |
@@ -84,7 +88,7 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 | `a_file_that_is_opened_meanwhile_is_not_replaced` | the target is opened while the export runs | `write_failed`; the file as before |
 | `a_failed_export_shows_no_path_of_ours` | the folder for downloads is a file | `write_failed` without a path |
 
-- [x] Commit: `feat: export the records of a view`
+- [x] Commit, with task 6, because both change what a request ends with: `feat: export the records of a view, and stop reading a document that nobody waits for`
 
 ## Task 6: what is left
 
@@ -95,7 +99,6 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 | `opening_a_document_can_be_stopped` (`src/files.rs`) | a file with 16 MiB of blanks before its value, a signal that is set | `cancelled` |
 | `closing_ends_a_file_that_is_being_opened` (`tests/requests.rs`) | a tab goes while its `file.open` is held; a file is closed while its `file.reload` is held | the work ends; the reload fails with `not_open` |
 
-- [x] Commit: `fix: stop reading a document that nobody waits for`
 
 ## Task 7: measure and end
 
@@ -104,7 +107,7 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 
 ## Decisions left to the package
 
-- **Whether the index pauses while a pass runs.** Decided by the measurement in task 7; it is written here then.
+- **The index does not pause while a pass runs.** Measured over 2 GiB with windows one after the other during the count: beside the index the middle window took 1.8 ms and the 99th percentile 4 to 6 ms, with the index held back 1.8 ms and 3 to 5 ms, on four cores and on two. The count took 1.3 seconds both times. So the simpler way stays.
 - **How many exports run at once:** 2 for all tabs, downloads included. Each reads and writes as fast as the disk allows, so more would only take turns. The others wait and can be stopped.
 
 Further decisions:
@@ -115,6 +118,7 @@ Further decisions:
 - **How often a count is looked at.** As the index: after 2 ms at first and then less often, up to every 50 ms. So a small file is counted at once, and a pass that ends 700 chunks a second is not asked 700 times.
 - **After a change on disk** the passes of the file end once, when the change is first told. A filter that is opened after that works on what the open handle reads.
 - **A fault of a pass** is told with `view` and its own code. `changed` is told by `file.changed` alone.
+- **Ctrl+C during an export** waits for its end, up to 10 seconds and not 0.7: one that is bringing its last bytes to the disk cannot be stopped there, and its unfinished file would stay.
 - **An export ends** with `cancel`, with its tab, with its file and with the server, but not with its view: the pass goes on for it. One that is stopped after the file got its name is too late, and the file stays.
 - **An open file as the target** is looked for before the export and once more after its last record, because it can take minutes.
 - **An export or a search that waits while the file grows** can differ from a new one in one record: the old last line, when it had no line end.

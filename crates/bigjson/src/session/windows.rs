@@ -171,11 +171,17 @@ async fn ask<T: Send + 'static>(
     let track = Arc::clone(&view.track);
     let work = &context.app.work;
     let answer = work.run(&work.windows, move || question(&track)).await?;
-    let answer = answer.map_err(|error| view.track.failure_of_pass(error));
     // The question can have shown that the index does not fit.
     view.track.job().keep_indexing(&context.app.files);
-    context.note_change(&view.file, &answer);
-    answer
+    answer.map_err(|error| {
+        if matches!(error, Error::Changed) {
+            context.app.files.check(&view.file);
+        }
+        match view.filter {
+            Some(_) => view.track.failure_of_pass(error),
+            None => error.into(),
+        }
+    })
 }
 
 /// A window of a view with a filter: first the record at which the search starts,

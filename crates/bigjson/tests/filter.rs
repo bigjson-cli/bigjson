@@ -10,7 +10,8 @@ use std::time::Instant;
 
 use bigjson::server::testing::{Gate, Hooks, Load, PassGate, load};
 use bigjson_core::limits::{
-    CHUNK_BYTES, DENSITY_PARTS, MIB, PROGRESS_EVENTS_PER_SECOND, TESTED_RECORD_MAX_BYTES,
+    CHUNK_BYTES, DENSITY_PARTS, MIB, PASS_SPARE_CORES, PROGRESS_EVENTS_PER_SECOND,
+    TESTED_RECORD_MAX_BYTES,
 };
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
@@ -27,7 +28,7 @@ const LINES: u64 = LINES_PER_CHUNK as u64;
 /// anybody can wish for another one.
 fn pass_threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    cores.saturating_sub(1).max(1)
+    cores.saturating_sub(PASS_SPARE_CORES).max(1)
 }
 
 fn without_profile(hooks: Hooks) -> Hooks {

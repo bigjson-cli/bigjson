@@ -426,9 +426,11 @@ fn look_at_count(files: &Files, tab: &Tab, view: &View, pace: &mut Pace) -> Look
 /// Tells why a pass has ended early. When the file has changed, `file.changed`
 /// says it to all tabs, and nothing more follows.
 fn tell_failure(files: &Files, tab: &Tab, view: &View, filter: &Filter, error: Error) {
+    if matches!(error, Error::Changed) {
+        files.check(&view.file);
+    }
     let failure = view.track.failure_of_pass(error);
     if failure.code == ErrorCode::Changed {
-        files.check(&view.file);
         return;
     }
     let event = Event::new(ServerEvent::Error(ErrorReport {

@@ -329,6 +329,9 @@ impl Files {
         let mut lines = None;
         let container: Arc<dyn Container> = match kind {
             kind::FileKind::Jsonl => {
+                if cancel.is_cancelled() {
+                    return Err(Error::Cancelled.into());
+                }
                 let cache = self.shared.caches.then(|| CacheEntry {
                     folder: self.shared.folders.index.clone(),
                     file: path.to_owned(),
@@ -341,10 +344,6 @@ impl Files {
             // It can begin with any amount of white space.
             kind::FileKind::Json => containers.document_until(source.clone(), start, cancel)?,
         };
-        // Nobody waits for it any more.
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled.into());
-        }
         let progress = container.progress();
         Ok(Arc::new_cyclic(|file| File {
             id,
