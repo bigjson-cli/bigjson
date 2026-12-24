@@ -767,6 +767,12 @@ fn a_refused_file_leaves_no_names() {
             named(1, "/data/a"),
             named(2, format!("/{}", "b".repeat(500))),
         ];
+        for file in &mut state.files {
+            file.indexed = vec![IndexedFields {
+                container: inside(&["0"]),
+                fields: vec!["a".to_owned()],
+            }];
+        }
         state.named = [1, 2]
             .map(|number| NamedContainer {
                 file: key(number),
@@ -780,6 +786,96 @@ fn a_refused_file_leaves_no_names() {
     let state = locked.state();
     assert_eq!((state.files.len(), state.named.len()), (1, 1));
     assert_eq!(state.named[0].file, key(1));
+}
+
+/// The whole state is not written out for each file.
+#[test]
+fn many_files_are_dropped_together() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let files = (0..500).map(|number| named(number, format!("/data/{number:03}")));
+    let content = Content::new(
+        State {
+            name: "a".to_owned(),
+            ..with_files(files)
+        },
+        0,
+    );
+    let copies = place.root.join("copies");
+    let context = sessions.context(&copies);
+    let all = content
+        .fitted(context, u64::MAX)
+        .expect("it fits")
+        .line
+        .len();
+    let fitted = content.fitted(context, all as u64 / 2).expect("some fit");
+    let left = fitted.content.state.files.len();
+    assert_eq!(left + fitted.refused.len(), 500);
+    assert!((240..=250).contains(&left), "{left}");
+    assert_eq!(fitted.content.state.files[left - 1].key, key(left - 1));
+    assert!(fitted.rounds <= 3, "{} rounds", fitted.rounds);
+}
+
+/// The names of a container go with its place, before any file does.
+#[test]
+fn a_dropped_place_leaves_no_names() {
+    let mut place = Place::new();
+    place.settings.state_max = 1_500;
+    let sessions = place.of_user();
+    let locked = sessions
+        .create("a", with_files([named(1, "/data/a")]))
+        .expect("a session");
+    let container = |number: usize| inside(&["0", &format!("{number}{}", "c".repeat(100))]);
+    locked.change(|state| {
+        let names = |number| NamedContainer {
+            file: key(1),
+            container: container(number),
+            names: vec!["n".repeat(100)],
+        };
+        state.named = (0..10).map(names).collect();
+        state.view.places = (0..9)
+            .map(|number| SessionPlace {
+                container: container(number),
+                ..place_in(Path::new("/data/a"))
+            })
+            .collect();
+        state.files[0].indexed = vec![IndexedFields {
+            container: container(9),
+            fields: vec!["a".to_owned()],
+        }];
+    });
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(locked.refused(), []);
+    let state = locked.state();
+    assert_eq!(state.files.len(), 1);
+    let left = state.view.places.len();
+    assert!(left < 9, "{left}");
+    let named: Vec<_> = state
+        .named
+        .iter()
+        .map(|named| named.container.clone())
+        .collect();
+    let expected: Vec<_> = (0..left).chain([9]).map(container).collect();
+    assert_eq!(named, expected);
+}
+
+#[test]
+fn too_many_values_are_the_reason() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let mut long = named(2, "/data/long");
+    let steps = vec![PathStep::Position(0); content::VALUES_MAX];
+    long.indexed = vec![IndexedFields {
+        container: ContainerPath(steps),
+        fields: vec!["a".to_owned()],
+    }];
+    let state = with_files([named(1, "/data/a"), long]);
+    let locked = sessions.create("a", state).expect("a session");
+    let refused = locked.refused();
+    assert_eq!(refused.len(), 1);
+    let message = &refused[0].message;
+    assert!(message.ends_with("500000 values"), "{message}");
+    assert_eq!(locked.state().files.len(), 1);
 }
 
 /// Of a state that names more things than any of bigjson, nothing is taken apart, and
@@ -1107,6 +1203,11 @@ fn what_cannot_be_read_is_not_written_over() {
         ("no JSON".to_owned(), ""),
         (String::new(), ""),
         ("[1]\n".to_owned(), ""),
+        // The reason quotes the text.
+        (
+            format!("\"{}\"", "\\u001b[2J".repeat(10_000)),
+            "invalid type",
+        ),
         (
             newer.to_string(),
             "it was made by a newer version of bigjson",

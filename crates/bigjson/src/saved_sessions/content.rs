@@ -32,9 +32,10 @@ const FORMAT: u64 = 1;
 /// The line with the seal, with both line ends.
 const SEAL_LINE_BYTES: usize = r#"{"seal":""}"#.len() + 64 + 2;
 
-/// The most values that a state holds: texts, numbers, lists and objects. The largest
-/// one that bigjson makes has far fewer. Each takes room in memory, however short it is
-/// in the file.
+/// The most values that a state holds: texts, numbers, lists and objects. Each takes
+/// room in memory, however short it is in the file. 500 files with 20 places and 20
+/// entries of `named` each, and 200 filters, have about 193,000 when the containers lie
+/// 2 steps deep, and about 433,000 with 10 steps.
 pub(super) const VALUES_MAX: usize = 500_000;
 
 /// The longest reason for a state that cannot be used.
@@ -56,6 +57,28 @@ pub(super) struct Fitted {
     pub content: Content,
     /// Why files were left out.
     pub refused: Vec<Failure>,
+    /// How often the whole state was written out for it.
+    pub rounds: usize,
+}
+
+/// What a state has too much.
+struct Over {
+    bytes: usize,
+    values: usize,
+}
+
+impl Over {
+    fn is_none(&self) -> bool {
+        self.bytes == 0 && self.values == 0
+    }
+
+    /// An entry of a list goes. It need not be exact: what is left is looked at again.
+    fn drop_entry(&mut self, entry: &impl Serialize) {
+        let text = serde_json::to_string(entry).unwrap_or_default();
+        // With its comma, which `values` counts already.
+        self.bytes = self.bytes.saturating_sub(text.len() + 1);
+        self.values = self.values.saturating_sub(values(&text));
+    }
 }
 
 impl Fitted {
@@ -82,6 +105,19 @@ pub(super) struct Damaged {
     pub name: Option<String>,
     pub used_at: Option<i64>,
     pub reason: String,
+}
+
+impl Damaged {
+    /// `reason` can quote what somebody else wrote.
+    pub fn new(reason: &str) -> Self {
+        let reason = reason.chars().take(REASON_MAX_CHARS);
+        Self {
+            reason: reason
+                .map(|letter| if letter.is_control() { ' ' } else { letter })
+                .collect(),
+            ..Self::default()
+        }
+    }
 }
 
 /// How a state names files: seen from the folder of its session.
@@ -284,10 +320,7 @@ impl Content {
                 }
                 Entry::read(line)
             });
-        let mut entry = entry.map_err(|reason| Damaged {
-            reason,
-            ..Damaged::default()
-        })?;
+        let mut entry = entry.map_err(|reason| Damaged::new(&reason))?;
         // For a state that is of no use: which session it is.
         let name = entry.peek::<String>("name");
         let name = name.and_then(|name| checked_name(&name).ok());
@@ -300,12 +333,7 @@ impl Content {
         read.map_err(|reason| Damaged {
             name,
             used_at,
-            // It can quote what somebody else wrote.
-            reason: reason
-                .chars()
-                .take(REASON_MAX_CHARS)
-                .map(|letter| if letter.is_control() { ' ' } else { letter })
-                .collect(),
+            ..Damaged::new(&reason)
         })
     }
 
@@ -442,16 +470,17 @@ impl Content {
         let mut refused = Vec::new();
         let mut content = self.clone();
         let entries = |state: &State| state.history.len() + state.view.places.len();
+        let mut rounds = 0;
         loop {
+            rounds += 1;
             let line = content.line(context).map_err(|error| not_saved(&error))?;
             let bytes = line.len() + SEAL_LINE_BYTES;
-            let mut over = bytes.saturating_sub(max);
             let values = str::from_utf8(&line).map_or(0, values);
-            if values > VALUES_MAX {
-                // About the bytes of those that are too many.
-                over = over.max(bytes / values * (values - VALUES_MAX)).max(1);
-            }
-            if over == 0 {
+            let mut over = Over {
+                bytes: bytes.saturating_sub(max),
+                values: values.saturating_sub(VALUES_MAX),
+            };
+            if over.is_none() {
                 let dropped = entries(&self.state) - entries(&content.state);
                 if dropped > 0 {
                     tracing::warn!(
@@ -463,24 +492,36 @@ impl Content {
                     line,
                     content,
                     refused,
+                    rounds,
                 });
             }
+            let room = if over.bytes > 0 {
+                format!("{} MiB", max as u64 / MIB)
+            } else {
+                format!("{VALUES_MAX} values")
+            };
             let state = &mut content.state;
-            let before = entries(state);
+            let before = entries(state) + state.named.len();
             drop_oldest(&mut state.history, &mut over, |entry| !entry.starred);
             drop_oldest(&mut state.view.places, &mut over, |_| true);
-            if entries(state) < before {
+            drop_names(state, context);
+            if entries(state) + state.named.len() < before {
                 continue;
             }
-            let Some(file) = state.files.pop() else {
+            if state.files.is_empty() {
                 return Err(not_saved(&"its filters with a star take too much room"));
-            };
-            state.named.retain(|named| named.file != file.key);
-            refused.push(not_remembered(
-                ErrorCode::TooLarge,
-                &file,
-                &format!("a session has room for {} MiB", max as u64 / MIB),
-            ));
+            }
+            while !over.is_none()
+                && let Some(file) = state.files.pop()
+            {
+                over.drop_entry(&file_entry(&file, context, &content.unknown));
+                refused.push(not_remembered(
+                    ErrorCode::TooLarge,
+                    &file,
+                    &format!("a session has room for {room}"),
+                ));
+            }
+            drop_names(state, context);
         }
     }
 
@@ -778,18 +819,39 @@ fn cut(state: &mut State) {
     state.named.retain(|named| keys.contains(&named.file));
 }
 
-/// Drops entries from the end, until they make up for `over` bytes.
-fn drop_oldest<T: Serialize>(entries: &mut Vec<T>, over: &mut usize, may: impl Fn(&T) -> bool) {
+/// Drops the names of containers that are neither in the view nor indexed any more.
+fn drop_names(state: &mut State, context: Context) {
+    let mut used = HashSet::new();
+    let mut keys = HashMap::new();
+    for file in &state.files {
+        let shown = match &file.place {
+            FilePlace::Path(path) => shown_path(path),
+            FilePlace::Copy(name) => context.shown_copy(name),
+        };
+        keys.insert(shown, &file.key);
+        let indexed = file.indexed.iter();
+        used.extend(indexed.map(|indexed| (&file.key, &indexed.container)));
+    }
+    for place in &state.view.places {
+        if let Some(&key) = keys.get(&place.file) {
+            used.insert((key, &place.container));
+        }
+    }
+    state
+        .named
+        .retain(|named| used.contains(&(&named.file, &named.container)));
+}
+
+/// Drops entries from the end, until there is not too much any more.
+fn drop_oldest<T: Serialize>(entries: &mut Vec<T>, over: &mut Over, may: impl Fn(&T) -> bool) {
     let mut stays: Vec<_> = entries
         .iter()
         .rev()
         .map(|entry| {
-            if *over == 0 || !may(entry) {
+            if over.is_none() || !may(entry) {
                 return true;
             }
-            // With the comma. It need not be exact: what is left is looked at again.
-            let bytes = serde_json::to_vec(entry).map_or(0, |text| text.len()) + 1;
-            *over = over.saturating_sub(bytes);
+            over.drop_entry(entry);
             false
         })
         .collect();

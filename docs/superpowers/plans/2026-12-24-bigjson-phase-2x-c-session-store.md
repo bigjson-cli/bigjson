@@ -150,9 +150,9 @@ Mended test-first: each test below failed on the code before, unless it says oth
 | `a_change_that_panics_is_none` | a panic in the closure of `change` | the state as before |
 | `what_was_refused_is_told_at_the_end` | nobody asks `refused` | a line in the log |
 | `without_a_project_all_files_are_held` | also: a folder around, and one inside the data folder | held |
-| `a_project_keeps_values_out_of_git` | also: `open` without a `.gitignore`, and with an empty one | it is made |
+| `a_project_keeps_values_out_of_git` | also: `open` without a `.gitignore`; an empty one, with `open` and `create` | it is made; it stays empty |
 | `what_a_crash_left_of_the_secret_goes` (`tests/folders.rs`) | an empty `key`; `key.<32 hex>` and names beside it | a new secret; only that one goes |
-| `a_name_is_given_without_hard_links` (`src/folders.rs`) | the way without second names; a name with content, an empty one, an empty one that is locked | given; refused; given; refused |
+| `a_name_is_given_without_hard_links` (`src/folders.rs`) | the way without second names; a name with content, an empty one; for the secret: an empty one, and one that is locked | given; refused twice; given, refused |
 
 **Decisions**
 
@@ -160,4 +160,15 @@ Mended test-first: each test below failed on the code before, unless it says oth
 - A field that stands twice in an object is damage.
 - No project is also a folder around the data folder, and one inside it.
 - A new session has its `lock` from the start.
-- An empty `key` or `.gitignore` counts as not there: the way without hard links can leave one. While it is being replaced it is locked.
+- An empty `key` counts as not there: the way without hard links can leave one. While it is being replaced it is locked. An empty `.gitignore` is the user's and stays.
+- When a state is full, entries of `named` whose container is neither in the view nor indexed go before any file does.
+
+Second pass:
+
+| Test | Input | Result |
+|---|---|---|
+| `a_secret_in_use_is_never_replaced` (`src/folders.rs`; fails with the old order) | without hard links: a second process makes the secret while the first one has only the empty name | the secret of the second one stays |
+| `what_cannot_be_read_is_not_written_over` | also: one long text instead of an object | a short reason without control characters |
+| `many_files_are_dropped_together` | 500 files, room for half of them | about 245 stay; the state is written out 3 times at most |
+| `a_dropped_place_leaves_no_names` | 9 places and an indexed container, each with an entry in `named`, and too little room | only the entries of what is left; no file is dropped |
+| `too_many_values_are_the_reason` | a file whose container has 500,000 steps | left out, and the reason names the values |

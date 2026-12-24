@@ -597,6 +597,9 @@ impl SavedSessions {
         let lock = self.lock(id, &folder, Share::Alone)?;
         // Again: whoever had the lock can have changed or deleted it.
         let (content, is_own) = self.load(id, &secret)?;
+        if let Err(error) = self.mend_ignored() {
+            tracing::warn!("The values in the sessions are not kept out of Git: {error}");
+        }
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         // Where there are no locks, only this tells it.
         // One that was let go can still be held by who looks at it.
@@ -604,9 +607,6 @@ impl SavedSessions {
         if here.is_some_and(|here| here.is_open()) {
             drop(open);
             return Err(self.busy(id));
-        }
-        if let Err(error) = self.mend_ignored() {
-            tracing::warn!("The values in the sessions are not kept out of Git: {error}");
         }
         let locked = Locked::new(Opened {
             id: id.clone(),
@@ -744,14 +744,12 @@ impl SavedSessions {
         disk.remove_file(&file)
     }
 
-    /// Whether nothing has the name of the `.gitignore`. An empty one is what a crash can
-    /// have left.
+    /// Whether nothing has the name of the `.gitignore`. An empty one, or a link, is the
+    /// user's.
     fn has_values_open_to_git(&self) -> bool {
         self.place.is_given()
-            && match fs::symlink_metadata(self.folder().join(IGNORE_FILE)) {
-                Ok(facts) => facts.is_file() && facts.len() == 0,
-                Err(error) => error.kind() == io::ErrorKind::NotFound,
-            }
+            && fs::symlink_metadata(self.folder().join(IGNORE_FILE))
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
     }
 
     /// For sessions that came without a `.gitignore`.

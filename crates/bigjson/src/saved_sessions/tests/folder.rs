@@ -171,7 +171,7 @@ fn a_project_keeps_values_out_of_git() {
         assert!(!end.exists());
     }
 
-    // A shared project that came without one, or with what a crash left of it.
+    // A shared project that came without one. An empty one is the user's.
     let sessions = place.in_project();
     let made = sessions.find("a").expect("a list").expect("a session");
     for is_empty in [false, true] {
@@ -180,8 +180,10 @@ fn a_project_keeps_values_out_of_git() {
             fs::write(ignored(&sessions), "").expect("a file");
         }
         open(&sessions, &made);
+        let other = make(&sessions, "other", State::default());
+        sessions.delete(&other).expect("it is deleted");
         let left = fs::read_to_string(ignored(&sessions)).ok();
-        assert_eq!(left.as_deref(), Some(text));
+        assert_eq!(left.as_deref(), Some(if is_empty { "" } else { text }));
         assert_eq!(names_in(sessions.folder()), [".gitignore", &made.0]);
     }
 
