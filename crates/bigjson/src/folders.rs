@@ -195,7 +195,7 @@ impl Folders {
                 file.write_all(&secret)?;
                 file.sync_all()
             })
-            .and_then(|()| name_if_free(&new, path));
+            .and_then(|()| name_if_empty(&new, path));
         let _ = fs::remove_file(&new);
         match named {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
@@ -389,7 +389,7 @@ fn read_secret(path: &Path) -> io::Result<Option<[u8; SECRET_BYTES]>> {
         if let Ok(secret) = <[u8; SECRET_BYTES]>::try_from(secret.as_slice()) {
             return Ok(Some(secret));
         }
-        // See `name_if_free`: where a file has only one name, it is empty for a
+        // See `name_with`: where a file has only one name, it is empty for a
         // moment.
         if !secret.is_empty() {
             return Ok(None);
@@ -402,46 +402,49 @@ fn read_secret(path: &Path) -> io::Result<Option<[u8; SECRET_BYTES]>> {
 }
 
 /// Gives a complete file another name in the same folder, which must be free. What
-/// has the name, also a link that leads to nothing, is never replaced, but for an empty
-/// file: a crash has left it. The first name may stay.
+/// has the name, also an empty file or a link that leads to nothing, is never replaced.
+/// The first name may stay.
 pub(crate) fn name_if_free(file: &Path, name: &Path) -> io::Result<()> {
-    name_with(file, name, |file, name| fs::hard_link(file, name))
+    name_with(file, name, |file, name| fs::hard_link(file, name), || ())
 }
 
-/// `link` is for tests.
+/// The same, but an empty file with the name is replaced: a crash has left it.
+fn name_if_empty(file: &Path, name: &Path) -> io::Result<()> {
+    match name_if_free(file, name) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            replace_empty(file, name, error)
+        }
+        named => named,
+    }
+}
+
+/// `link`, and `reserved`, which is called when the name is taken and still empty, are
+/// for tests.
 fn name_with(
     file: &Path,
     name: &Path,
     link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    reserved: impl FnOnce(),
 ) -> io::Result<()> {
     match link(file, name) {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            replace_empty(file, name, error)?;
-        }
-        Err(_) => {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
             // The file system may know no second names. Then an empty file takes the
-            // name, which is refused when it is taken, and is replaced at once. It is
-            // locked, so that nobody takes it for one that a crash has left.
-            let taken = match create_private_file(name) {
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    return replace_empty(file, name, error);
-                }
-                taken => taken?,
-            };
-            let _ = taken.try_lock();
-            fs::rename(file, name).inspect_err(|_| {
-                let _ = fs::remove_file(name);
-            })?;
+            // name, which is refused when it is taken, and is replaced at once.
+            drop(create_private_file(name)?);
+            reserved();
+            // Another process can have taken it for one that a crash has left.
+            replace_empty(file, name, io::ErrorKind::AlreadyExists.into())
         }
-        Ok(()) => {}
+        named => {
+            named?;
+            sync_folder_of(name);
+            Ok(())
+        }
     }
-    if let Some(folder) = name.parent() {
-        sync_folder(folder);
-    }
-    Ok(())
 }
 
-/// Replaces an empty file that nobody is about to replace. Else gives `taken`.
+/// Replaces an empty file. Gives `taken` when it is not empty, or when another process is
+/// replacing it. When it cannot be replaced, it is deleted.
 fn replace_empty(file: &Path, name: &Path, taken: io::Error) -> io::Result<()> {
     let is_empty =
         || fs::symlink_metadata(name).is_ok_and(|facts| facts.is_file() && facts.len() == 0);
@@ -449,11 +452,24 @@ fn replace_empty(file: &Path, name: &Path, taken: io::Error) -> io::Result<()> {
         return Err(taken);
     }
     let old = OpenOptions::new().write(true).open(name)?;
-    // Of several that find it, one after the other gets the lock, and looks again.
+    // Of several that find it, one after the other gets the lock, and looks again: the
+    // name then leads to another file, which has a content.
     if matches!(old.try_lock(), Err(TryLockError::WouldBlock)) || !is_empty() {
         return Err(taken);
     }
-    fs::rename(file, name)
+    fs::rename(file, name).inspect_err(|_| {
+        if is_empty() {
+            let _ = fs::remove_file(name);
+        }
+    })?;
+    sync_folder_of(name);
+    Ok(())
+}
+
+fn sync_folder_of(name: &Path) {
+    if let Some(folder) = name.parent() {
+        sync_folder(folder);
+    }
 }
 
 /// Brings new names in a folder to the disk. Not every file system can do this, and
@@ -546,16 +562,21 @@ mod tests {
         let give = || {
             fs::write(&file, "new").expect("a file");
             let refuse = |_: &Path, _: &Path| Err(io::ErrorKind::Unsupported.into());
-            name_with(&file, &name, refuse).map_err(|error| error.kind())
+            name_with(&file, &name, refuse, || ()).map_err(|error| error.kind())
         };
         let content = || fs::read_to_string(&name).expect("it is there");
         assert_eq!(give(), Ok(()));
         assert_eq!((content().as_str(), file.exists()), ("new", false));
 
-        // What is there stays, unless a crash has left it empty.
-        fs::write(&name, "old").expect("a file");
-        assert_eq!(give(), Err(io::ErrorKind::AlreadyExists));
-        assert_eq!(content(), "old");
+        // What is there stays, also when it is empty.
+        for old in ["old", ""] {
+            fs::write(&name, old).expect("a file");
+            assert_eq!(give(), Err(io::ErrorKind::AlreadyExists));
+            assert_eq!(content(), old);
+        }
+        // For the secret, an empty one is what a crash has left, unless somebody is just
+        // replacing it.
+        let give = || name_if_empty(&file, &name).map_err(|error| error.kind());
         let empty = File::create(&name).expect("a file");
         empty.lock().expect("a lock");
         assert_eq!(give(), Err(io::ErrorKind::AlreadyExists));
@@ -563,6 +584,37 @@ mod tests {
         drop(empty);
         assert_eq!(give(), Ok(()));
         assert_eq!(content(), "new");
+    }
+
+    /// One process has taken the name of the secret and waits. Another takes the empty
+    /// file for a leftover, and uses a secret of its own.
+    #[test]
+    fn a_secret_in_use_is_never_replaced() {
+        // Also when the first one's file is still there, because nobody has cleaned up.
+        for is_kept in [false, true] {
+            let place = tempfile::tempdir().expect("a temporary folder");
+            let folders = Folders::under(place.path(), place.path());
+            let key = place.path().join(SECRET_FILE);
+            let first = if is_kept {
+                "slow".to_owned()
+            } else {
+                format!("{SECRET_FILE}.{}", "a".repeat(32))
+            };
+            let slow = place.path().join(first);
+            fs::write(&slow, [7; SECRET_BYTES]).expect("a file");
+            let content = || {
+                let seal = folders.seal().map(|seal| seal.of(b"content"));
+                seal.expect("a secret")
+            };
+            let mut used = None;
+            let refuse = |_: &Path, _: &Path| Err(io::ErrorKind::Unsupported.into());
+            let named = name_with(&slow, &key, refuse, || used = Some(content()));
+            let named = named.map_err(|error| error.kind());
+            assert_eq!(named, Err(io::ErrorKind::AlreadyExists));
+            assert_eq!(slow.exists(), is_kept);
+            assert!(key.exists());
+            assert_eq!(Some(content()), used);
+        }
     }
 
     #[test]
