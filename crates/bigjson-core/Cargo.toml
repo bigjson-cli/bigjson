@@ -45,3 +45,7 @@ harness = false
 [[bench]]
 name = "columns"
 harness = false
+
+[[bench]]
+name = "fields"
+harness = false
