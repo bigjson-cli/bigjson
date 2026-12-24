@@ -3,7 +3,8 @@
 import type { ClientState } from './client.ts';
 import { $, h } from './dom.ts';
 import { plural } from './format.ts';
-import type { FileId } from './protocol/index.ts';
+import { openDialog } from './layers.ts';
+import type { FileId, MendHow } from './protocol/index.ts';
 import type { Session } from './session.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
@@ -14,6 +15,7 @@ const GROWTH_PAUSE = 10_000;
 
 export function mountBanners(session: Session): void {
   mountDiskBanner(session);
+  mountHeldBanner(session);
   mountConnectionBanner(session);
   mountNothing(session);
 }
@@ -70,8 +72,81 @@ function mountDiskBanner(session: Session): void {
   }
 }
 
+/** The files that a request to mend is out for. */
+const mending = new WeakMap<Session, Set<string>>();
+
+/**
+ * Mends files, each with one request at a time, from wherever it is asked: those that
+ * one is out for are left out. `false`: that left nothing to send.
+ */
+export async function mendOnce(
+  session: Session,
+  paths: readonly string[],
+  how: MendHow,
+  path?: string,
+): Promise<boolean> {
+  const out = mending.get(session) ?? new Set();
+  mending.set(session, out);
+  const free = paths.filter((each) => !out.has(each));
+  if (free.length === 0) return false;
+  for (const each of free) out.add(each);
+  try {
+    await session.mendFiles(free, how, path);
+    return true;
+  } finally {
+    for (const each of free) out.delete(each);
+  }
+}
+
+/**
+ * Files of a session that somebody else made are not opened on sight. The banner
+ * stands above the records, or on the empty screen when there are none.
+ */
+function mountHeldBanner(session: Session): void {
+  const text = h('span');
+  const show = h('button.btn', { type: 'button', onclick: showThem }, 'Show them');
+  const openAll = h('button.btn', { type: 'button', onclick: () => void open() }, 'Open them all');
+  const banner = h('div.banner.held', { role: 'status', hidden: true }, text, show, openAll);
+
+  const held = () => session.saved?.missing.filter(({ why }) => why === 'held').map(({ path }) => path) ?? [];
+
+  function showThem(): void {
+    openDialog({
+      title: 'Files that were not opened',
+      body: h('ul.paths', {}, ...held().map((path) => h('li', {}, path))),
+      actions: [{ label: 'Close', primary: true }],
+    });
+  }
+
+  async function open(): Promise<void> {
+    openAll.disabled = true;
+    try {
+      await mendOnce(session, held(), 'open');
+    } catch (error) {
+      session.tell((error as Error).message);
+    }
+    openAll.disabled = false;
+  }
+
+  function update(): void {
+    const { length } = held();
+    banner.hidden = length === 0;
+    if (length === 0) return;
+    text.textContent = `This session was made by somebody else. ${plural(length, 'file')} ${
+      length === 1 ? 'was' : 'were'
+    } not opened.`;
+    const place = session.files.length > 0 ? $('viewport') : $('empty').firstElementChild;
+    if (place && banner.nextElementSibling !== place) place.before(banner);
+  }
+
+  session.on('session files', update);
+}
+
 /** PowerShell reads each of these as a quote, so none of them may stand between quotes. */
 const CURLY = /[\u2018-\u201f]/;
+
+/** A mark of the direction of writing can make a command look like another one. */
+const DIRECTION = /[\u202a-\u202e\u2066-\u2069]/;
 
 /**
  * A path as one word of the command line; `null` when no quoting is safe. The
@@ -79,7 +154,7 @@ const CURLY = /[\u2018-\u201f]/;
  * be hostile: what cannot be written safely everywhere is left out.
  */
 export function quoted(path: string): string | null {
-  if (/\p{Cc}/u.test(path)) return null;
+  if (/\p{Cc}/u.test(path) || DIRECTION.test(path)) return null;
   if (/^([A-Za-z]:\\|\\\\)/.test(path)) {
     if (/^[\p{L}\p{N}_./:\\-]+$/u.test(path)) return path;
     // Between double quotes the shells of Windows still read `$`, `` ` ``, `%` and `!`.
@@ -92,9 +167,29 @@ export function quoted(path: string): string | null {
   return path.includes("'") || CURLY.test(path) ? null : `'${path}'`;
 }
 
-/** The command that starts bigjson with the open files, the one on screen first. */
-function startCommand(session: Session): string {
-  const { active, files } = session;
+/**
+ * The name of a session as a word of the command line, or `null`: bare when only
+ * plain characters are in it, else between double quotes, which every shell reads.
+ */
+function quotedName(name: string): string | null {
+  if (DIRECTION.test(name)) return null;
+  if (/^[\p{L}\p{N}_./:-]+$/u.test(name)) return name;
+  return /[\p{Cc}$`%!"\\]/u.test(name) || CURLY.test(name) ? null : `"${name}"`;
+}
+
+/**
+ * The command that starts bigjson again: with the session, or else with the open
+ * files, the one on screen first. `null` when the session cannot be written safely.
+ */
+export function startCommand(session: Pick<Session, 'active' | 'files' | 'saved'>): string | null {
+  const { active, files, saved } = session;
+  if (saved) {
+    const name = quotedName(saved.name);
+    const folder = saved.folder === undefined ? undefined : quoted(saved.folder);
+    if (name === null || folder === null) return null;
+    const dir = folder === undefined ? [] : [`--session-dir=${folder}`];
+    return [START_COMMAND, ...dir, `--session=${name}`].join(' ');
+  }
   const paths = [...(active ? [active] : []), ...files.filter((file) => file !== active)]
     // The copy of standard input is gone when bigjson has ended.
     .filter((file) => file.info.input === undefined)
@@ -111,9 +206,12 @@ function mountConnectionBanner(session: Session): void {
     banner.hidden = state !== 'reconnecting' && state !== 'stopped';
     if (state === 'reconnecting') banner.replaceChildren('Connecting again…');
     else if (state === 'stopped') {
+      const command = startCommand(session);
       banner.replaceChildren(
         h('strong', {}, 'bigjson stopped.'),
-        h('span', {}, 'Start it again: ', h('code', {}, startCommand(session))),
+        command === null
+          ? h('span', {}, 'Start it again with this session.')
+          : h('span', {}, 'Start it again: ', h('code', {}, command)),
       );
     } else banner.replaceChildren();
   }

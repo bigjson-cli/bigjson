@@ -43,13 +43,15 @@ it('the shortcuts dialog lists what works', async () => {
       ['→ ←', 'Unfold, fold'],
       ['Alt click', 'Unfold a record fully'],
       ['Ctrl O', 'Open files'],
+      ['Shift S', 'All sessions'],
+      ['I', 'Indexes of the container on screen'],
       ['?', 'This list'],
       ['Esc', 'Close a menu, dialog or card'],
       ['↑ ↓ Home End', 'Move in a menu or the file list'],
       ['→ ←', 'Into the card of a field and back'],
     ]),
   );
-  expect(keys).toHaveLength(21);
+  expect(keys).toHaveLength(23);
   const all = help()?.textContent ?? '';
   for (const later of ['Save', 'Undo', 'Redo', 'Edit']) {
     expect(all).not.toContain(later);
@@ -107,4 +109,45 @@ it('global keys', async () => {
   for (const name of ['g', 'Backspace']) expect(key(name)).toBe(false);
   expect(key('o', { ctrlKey: true })).toBe(false);
   expect([goTo(), browser(), up.mock.calls.length]).toEqual([null, null, 0]);
+});
+
+it('the keys of sessions and indexes', async () => {
+  const { session } = await openPage({ samples: [orders] });
+  const key = (name: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
+    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const sessions = () => document.querySelector('dialog[aria-label="Sessions"]');
+
+  // Without Shift, `s` is not taken; `I` and `i` both are, with a file.
+  expect(key('s')).toBe(false);
+  expect(key('S')).toBe(false);
+  expect(key('i')).toBe(true);
+  expect(key('I', { shiftKey: true })).toBe(true);
+  for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+    expect(key('i', more)).toBe(false);
+    expect(key('S', { shiftKey: true, ...more })).toBe(false);
+  }
+
+  const field = h('input');
+  document.body.append(field);
+  expect(key('S', { shiftKey: true }, field)).toBe(false);
+  expect(key('i', {}, field)).toBe(false);
+  expect(sessions()).toBeNull();
+
+  // With Caps Lock, `Shift S` gives a small letter.
+  expect(key('s', { shiftKey: true })).toBe(true);
+  closeAll();
+  expect(key('S', { shiftKey: true })).toBe(true);
+  expect(sessions()).not.toBeNull();
+  // Not while a dialog is open.
+  expect(key('S', { shiftKey: true })).toBe(false);
+  expect(key('i')).toBe(false);
+  expect(document.querySelectorAll('dialog')).toHaveLength(1);
+  closeAll();
+
+  await session.close(session.files[0] as never);
+  expect(key('i')).toBe(false);
+  expect(key('S', { shiftKey: true })).toBe(true);
 });

@@ -12,6 +12,14 @@ const COMPLETIONS = 20;
 /** How many recent files the dialog shows. */
 const RECENT = 4;
 
+/** One file is picked for something else than opening it. Rejects with the reason it cannot be. */
+type Choose = (path: string) => Promise<void>;
+
+/** The Open dialog that picks one file, from the folder of `from` on. */
+export function pickFile(session: Session, from: string, choose: Choose): void {
+  showBrowser(session, () => {}, { from: parentOf(from), choose });
+}
+
 export interface OpenFiles {
   /** Shows the Open dialog. */
   open(): void;
@@ -76,7 +84,7 @@ export function mountOpenFiles(session: Session): OpenFiles {
 const ABSOLUTE = /^(?:\/|[a-z]:[\\/]|\\\\)/i;
 
 /** One showing of the dialog. It starts fresh every time. */
-function showBrowser(session: Session, closed: () => void): void {
+function showBrowser(session: Session, closed: () => void, pick?: { from: string; choose: Choose }): void {
   const { client } = session;
   const chosen = new Set<string>();
   /** The folder that is listed; empty before the first answer. */
@@ -143,6 +151,12 @@ function showBrowser(session: Session, closed: () => void): void {
     button.textContent = chosen.size > 1 ? `Open ${chosen.size} files` : 'Open file';
   }
 
+  /** Selects a file; when one is picked, it takes the place of the other. */
+  function add(path: string): void {
+    if (pick) chosen.clear();
+    chosen.add(path);
+  }
+
   /** A row is changed in place, so that a double click reaches it. */
   function mark(row: Element, path: string): void {
     const isChosen = chosen.has(path);
@@ -180,12 +194,11 @@ function showBrowser(session: Session, closed: () => void): void {
     );
     row.dataset.file = entry.name;
     row.onclick = () => {
-      if (!chosen.delete(path)) chosen.add(path);
-      mark(row, path);
-      showButton();
+      if (!chosen.delete(path)) add(path);
+      markAll();
     };
     row.ondblclick = () => {
-      chosen.add(path);
+      add(path);
       openChosen();
     };
     mark(row, path);
@@ -260,7 +273,7 @@ function showBrowser(session: Session, closed: () => void): void {
     }
     if (entry?.kind === 'folder') await load(join(folder, name));
     if (entry?.kind !== 'file') return;
-    chosen.add(join(folder, name));
+    add(join(folder, name));
     markAll();
   }
 
@@ -282,6 +295,20 @@ function showBrowser(session: Session, closed: () => void): void {
     isOpening = true;
     showButton();
     tell([]);
+    if (pick) {
+      const [path = ''] = chosen;
+      try {
+        await pick.choose(path);
+        dialog.close();
+      } catch (failure) {
+        const message = failure instanceof RequestError ? failure.message : String(failure);
+        if (isClosed) session.tell(message);
+        else tell([message]);
+      }
+      isOpening = false;
+      if (!isClosed) showButton();
+      return;
+    }
     const errors = (await session.openFiles([...chosen])).filter(
       // A fault of the page is not told to the user.
       ({ error: { code } }) => code !== 'bad_request',
@@ -310,7 +337,7 @@ function showBrowser(session: Session, closed: () => void): void {
       ...files.slice(0, RECENT).map((file) => {
         const select = async () => {
           chosen.clear();
-          chosen.add(file.path);
+          add(file.path);
           await show(parentOf(file.path));
           markAll();
         };
@@ -377,6 +404,11 @@ function showBrowser(session: Session, closed: () => void): void {
   });
   showButton();
   input.focus();
-  show(session.openDialog ?? '');
+  if (pick) {
+    // The folder of the file can be gone with it: then where the command line starts.
+    void show(pick.from).then(() => {
+      if (folder === '' && !isClosed) void show(session.openDialog ?? '');
+    });
+  } else void show(session.openDialog ?? '');
   listRecent();
 }

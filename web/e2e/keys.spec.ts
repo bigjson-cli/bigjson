@@ -35,6 +35,8 @@ const LISTED = [
   '→ ←',
   /click$/,
   /O$/,
+  'Shift S',
+  'I',
   '?',
   'Shift click',
   'Esc',
@@ -76,6 +78,20 @@ test('every shortcut', async ({ page, run }) => {
     await press('ArrowDown');
     await expect(files.nth(1)).toBeFocused();
     await press('Escape');
+  });
+
+  await test.step('Shift S shows all sessions, Esc closes', async () => {
+    await press('Shift+S');
+    await expect(dialog('Sessions')).toBeVisible();
+    await press('Escape');
+    await expect(dialog('Sessions')).toHaveCount(0);
+  });
+
+  await test.step('I opens the indexes, and closes them', async () => {
+    await press('i');
+    await expect(page.locator('#drawer')).toBeVisible();
+    await press('i');
+    await expect(page.locator('#drawer')).toBeHidden();
   });
 
   await zoomIntoOrders(page);

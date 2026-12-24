@@ -1,13 +1,18 @@
 // The sidebar: the open files, the fields of the container on screen, and the
 // card with the details of a field.
+import { mendOnce } from './banner.ts';
+import { RequestError } from './client.ts';
 import { cut } from './completion.ts';
 import { $, h, icon } from './dom.ts';
 import type { FileTab, Place } from './files.ts';
 import { applyFilter, insertPath } from './filterbar.ts';
 import { formatBytes, formatCount, formatNumber, formatPercent, formatShare, plural } from './format.ts';
+import { buildingText, indexEntry } from './indexpanel.ts';
 import { arrowKeys, type MenuItem, openDialog, openMenu } from './layers.ts';
-import type { Field, Member, Suggestion, ValueType } from './protocol/index.ts';
+import { pickFile } from './openfiles.ts';
+import type { Field, Member, MendHow, MissingFile, Suggestion, ValueType } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import { isCopy } from './sessionspanel.ts';
 import { shareWriter, totalOf } from './suggestbar.ts';
 
 const CARD_DELAY = 350; // ms of rest on a field before its card opens
@@ -37,8 +42,8 @@ const shortCount = (count: number): string =>
 
 export type SidebarActions = { openIndexes(): void };
 
-export function mountSidebar(session: Session, _to: SidebarActions): void {
-  mountFiles(session);
+export function mountSidebar(session: Session, to: SidebarActions): void {
+  mountFiles(session, to);
   mountFields(session);
 }
 
@@ -53,36 +58,122 @@ interface FileRow {
   close: HTMLButtonElement;
 }
 
-/** What was piped in is lost when its file is closed, so that is asked first. Others are only closed. */
+/** `2 files`, `1 file`: the plural of `index` has its own form. */
+const indexesOf = (count: number): string => plural(count, 'index', 'indexes');
+
+/**
+ * What the question says about the indexes on fields that go with the files. Only
+ * files that are in a session have any.
+ */
+function indexSentence(files: readonly FileTab[], indexed: readonly FileTab[]): string {
+  const size = formatBytes(indexed.reduce((sum, { info }) => sum + (info.indexes ?? 0), 0));
+  if (files.length === 1) return `Its indexes (${size}) are deleted.`;
+  return `The indexes of ${formatCount(indexed.length)} of them (${size}) are deleted.`;
+}
+
+/**
+ * One question before files are closed that lose something: what was piped in cannot
+ * be opened again, and indexes on fields are deleted. Others are only closed.
+ */
 function closeFiles(session: Session, files: readonly FileTab[]): void {
-  const input = files.find(({ info }) => info.input !== undefined);
-  if (!input) {
+  const piped = files.filter(({ info }) => info.input !== undefined);
+  const indexed = session.saved ? files.filter(({ info }) => info.indexes !== undefined) : [];
+  if (piped.length === 0 && indexed.length === 0) {
     void session.closeAll(files);
     return;
   }
-  const { name } = input.info;
-  const others = files.length - 1;
-  const stops = input.info.input === 'arriving' ? 'bigjson stops reading standard input. ' : '';
+  const ask = (title: string, texts: HTMLElement[], label: string) =>
+    openDialog({
+      title,
+      body: h('div.form', {}, ...texts),
+      actions: [{ label: 'Cancel' }, { label, primary: true, run: () => void session.closeAll(files) }],
+    });
+  const say = (text: string) => h('p', {}, text);
+  const only = files.length === 1 ? files[0] : undefined;
+
+  if (piped.length === 0) {
+    const first = say('');
+    const after =
+      only && isCopy(only.info)
+        ? 'The copy is deleted too. The file that you dropped stays as it is.'
+        : 'The file stays as it is.';
+    const write = (what: string) => {
+      first.textContent = `${what} (${formatBytes(only?.info.indexes ?? 0)}) ${what.endsWith('indexes') ? 'are' : 'is'} deleted. ${after}`;
+    };
+    if (!only) {
+      ask(
+        `Take ${plural(files.length, 'file')} out of the session?`,
+        [say(`${indexSentence(files, indexed)} The files stay as they are.`)],
+        'Take out',
+      );
+      return;
+    }
+    write('Its indexes');
+    const dialog = ask(`Take ${only.info.name} out of the session?`, [first], 'Take out');
+    // The list of files has their size only. Of a list of lines, the server tells the number.
+    if (only.info.kind !== 'jsonl') return;
+    session.client.request('index.list', { file: only.info.id, container: [] }).then(
+      ({ fields }) => {
+        if (!dialog.el.isConnected || fields.length === 0) return;
+        write(fields.length === 1 ? 'Its index' : `Its ${indexesOf(fields.length)}`);
+      },
+      () => {},
+    );
+    return;
+  }
+
+  const stops = piped.some(({ info }) => info.input === 'arriving');
+  const others = files.length - piped.length;
+  const sentences = indexed.length > 0 ? [say(indexSentence(files, indexed))] : [];
   const stay =
     others === 1
       ? 'The other file stays on the disk as it is.'
       : 'The other files stay on the disk as they are.';
-  openDialog({
-    title: others === 0 ? `Close ${name}?` : `Close ${name} and ${plural(others, 'other file')}?`,
-    body: h(
-      'div',
-      {},
-      h('p', {}, `${stops}The copy of ${name} is deleted. What was piped in cannot be opened again.`),
-      others === 0 ? null : h('p', {}, stay),
-    ),
-    actions: [
-      { label: 'Cancel' },
-      { label: 'Close and delete', primary: true, run: () => void session.closeAll(files) },
+  if (piped.length === 1) {
+    const { name } = (piped[0] as FileTab).info;
+    const stopped = stops ? 'bigjson stops reading standard input. ' : '';
+    ask(
+      others === 0 ? `Close ${name}?` : `Close ${name} and ${plural(others, 'other file')}?`,
+      [
+        say(`${stopped}The copy of ${name} is deleted. What was piped in cannot be opened again.`),
+        ...(others === 0 ? [] : [say(stay)]),
+        ...sentences,
+      ],
+      'Close and delete',
+    );
+    return;
+  }
+  const piped_ = `Close ${formatCount(piped.length)} files that were piped in`;
+  ask(
+    others === 0 ? `${piped_}?` : `${piped_} and ${plural(others, 'other file')}?`,
+    [
+      ...(stops ? [say('bigjson stops reading standard input.')] : []),
+      say('Their copies are deleted. What was piped in cannot be opened again.'),
+      ...sentences,
     ],
-  });
+    'Close and delete',
+  );
 }
 
-function mountFiles(session: Session): void {
+/** Why a file of the session is not open, as the second line of its row says it. */
+function reasonOf({ why, message }: MissingFile): string {
+  if (why === 'held') return 'not opened: somebody else made this session';
+  if (why === 'not_found') return 'not found';
+  if (why === 'no_permission') return 'may not be read';
+  if (why === 'outside_root') return 'outside the folders of --root';
+  return message;
+}
+
+interface MissingRow {
+  item: HTMLLIElement;
+  open: HTMLButtonElement;
+  name: HTMLElement;
+  reason: HTMLElement;
+  more: HTMLButtonElement;
+  file: MissingFile;
+}
+
+function mountFiles(session: Session, to: SidebarActions): void {
   const list = $('files');
   const search = $('file-search') as HTMLInputElement;
   const closeListed = $('close-listed') as HTMLButtonElement;
@@ -90,6 +181,46 @@ function mountFiles(session: Session): void {
   let shown: FileTab | null = null;
   const count = $('file-count');
   const rows = new Map<FileTab, FileRow>();
+  /** The rows of the files of the session that are not open, by their path. */
+  const gone = new Map<string, MissingRow>();
+  const tryMend = (path: string, how: MendHow) => {
+    mendOnce(session, [path], how).catch((error: Error) => session.tell(error.message));
+  };
+
+  /** `Find it…` has picked a file. The picker stays with the reason when nothing is sent. */
+  async function move(from: string, to: string): Promise<void> {
+    if (await mendOnce(session, [from], 'move', to)) return;
+    throw new RequestError('busy', 'bigjson is still opening this file. Try again in a moment.');
+  }
+
+  function showMenu(row: MissingRow, anchor: HTMLElement): void {
+    const { path, why } = row.file;
+    openMenu(
+      anchor,
+      [
+        { label: why === 'held' ? 'Open' : 'Try again', run: () => tryMend(path, 'open') },
+        { label: 'Find it…', run: () => pickFile(session, path, (found) => move(path, found)) },
+        '-',
+        { label: 'Take out of the session', run: () => tryMend(path, 'remove') },
+      ],
+      { label: row.file.name },
+    );
+  }
+
+  function makeMissing(file: MissingFile): MissingRow {
+    const name = h('span.name');
+    const reason = h('span.reason');
+    const open = h('button.missing-open', { type: 'button', 'aria-haspopup': 'menu' }, name, reason);
+    const more = h(
+      'button.icon-btn.row-button.more',
+      { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' },
+      icon('more'),
+    );
+    const row: MissingRow = { item: h('li.file.missing', {}, open, more), open, name, reason, more, file };
+    open.onclick = () => showMenu(row, open);
+    more.onclick = () => showMenu(row, more);
+    return row;
+  }
 
   function makeRow(file: FileTab): FileRow {
     const name = h('span');
@@ -118,6 +249,17 @@ function mountFiles(session: Session): void {
       if (others.length > 0) {
         items.push('-', { label: 'Close the others', run: () => closeFiles(session, others) });
       }
+      items.push('-', {
+        label: 'Indexes…',
+        run: () => {
+          session.activate(file);
+          if (session.place && session.place.path.length > 0) session.zoomTo([]);
+          // The panel closes when its key is pressed again, but never for a choice of a
+          // menu: it knows one by the focus on the button of that menu.
+          more.focus();
+          to.openIndexes();
+        },
+      });
       openMenu(more, items, { align: 'right', label: 'More' });
     };
     const close = h(
@@ -130,10 +272,22 @@ function mountFiles(session: Session): void {
 
   function showFiles(): void {
     const { files } = session;
-    count.textContent = String(files.length);
+    const missing = session.saved?.missing ?? [];
+    count.textContent = String(files.length + missing.length);
     const before = listedItems();
     /** The place in the list of the row that had the focus and is gone. */
     let focused = -1;
+    /** The path of a missing file whose row had the focus and is gone. */
+    let lost: string | null = null;
+    for (const [path, row] of gone) {
+      if (missing.some((file) => file.path === path)) continue;
+      if (row.item.contains(document.activeElement)) {
+        focused = before.indexOf(row.item);
+        lost = path;
+      }
+      row.item.remove();
+      gone.delete(path);
+    }
     for (const [file, row] of rows) {
       if (files.includes(file)) continue;
       if (row.item.contains(document.activeElement)) focused = before.indexOf(row.item);
@@ -146,6 +300,16 @@ function mountFiles(session: Session): void {
       rows.set(file, row);
       if (list.children[index] !== row.item) list.insertBefore(row.item, list.children[index] ?? null);
     });
+    missing.forEach((file, index) => {
+      const row = gone.get(file.path) ?? makeMissing(file);
+      gone.set(file.path, row);
+      row.file = file;
+      row.name.textContent = file.name;
+      row.reason.textContent = reasonOf(file);
+      row.open.title = file.path;
+      const at = files.length + index;
+      if (list.children[at] !== row.item) list.insertBefore(row.item, list.children[at] ?? null);
+    });
     showStates();
     showListed();
     const { active } = session;
@@ -154,26 +318,26 @@ function mountFiles(session: Session): void {
       if (active) rows.get(active)?.item.scrollIntoView?.({ block: 'nearest' });
     }
     if (focused < 0) return;
+    const listed = listedItems();
+    // What was missing and is open now has the focus; else the next one that is listed.
+    const found = lost === null ? undefined : files.find(({ info }) => info.path === lost);
     // The empty screen is shown already: the top bar listens first.
-    if (!active) {
+    if (!active && !found && listed.length === 0) {
       $('empty-open').focus();
       return;
     }
     // A search can hide the active file. Then the next one that it has found, or
     // the last one.
-    const listed = listedItems();
-    const own = rows.get(active)?.item;
+    const own = active && lost === null ? rows.get(active)?.item : found && rows.get(found)?.item;
     const next = own && listed.includes(own) ? own : (listed[focused] ?? listed.at(-1));
-    (next?.querySelector<HTMLElement>('.open') ?? search).focus();
+    (next?.querySelector<HTMLElement>('.open, .missing-open') ?? search).focus();
   }
 
   const listedItems = () =>
     [...list.querySelectorAll<HTMLElement>('li.file')].filter(({ hidden }) => !hidden);
 
-  const matching = (): readonly FileTab[] => {
-    const wanted = search.value.trim().toLowerCase();
-    return session.files.filter(({ info }) => info.name.toLowerCase().includes(wanted));
-  };
+  const isWanted = (name: string) => name.toLowerCase().includes(search.value.trim().toLowerCase());
+  const matching = (): readonly FileTab[] => session.files.filter(({ info }) => isWanted(info.name));
 
   function showListed(): void {
     const { files } = session;
@@ -181,7 +345,12 @@ function mountFiles(session: Session): void {
     if (search.hidden) search.value = '';
     const listed = new Set(matching());
     for (const [file, { item }] of rows) item.hidden = !listed.has(file);
-    if (listed.size > 0 || files.length === 0) noMatch.remove();
+    let found = 0;
+    for (const { item, file } of gone.values()) {
+      item.hidden = !(search.hidden || isWanted(file.name));
+      if (!item.hidden) found += 1;
+    }
+    if (listed.size > 0 || found > 0 || files.length === 0) noMatch.remove();
     else list.append(noMatch);
     const hadFocus = document.activeElement === closeListed;
     closeListed.hidden = search.value.trim() === '' || listed.size === 0;
@@ -202,19 +371,23 @@ function mountFiles(session: Session): void {
       row.open.title = info.path;
       row.name.textContent = info.name;
       row.close.setAttribute('aria-label', `Close ${info.name}`);
-      row.bar.style.width = indexed < 1 ? `${Math.floor(indexed * 100)}%` : '0';
+      // The index of the records comes first; then those of the fields.
+      const building = indexed < 1 ? null : buildingText(session, file);
+      const share =
+        indexed < 1 ? Math.floor(indexed * 100) : Number(/(\d+)%$/.exec(building ?? '')?.[1] ?? 0);
+      row.bar.style.width = share > 0 ? `${share}%` : '0';
       const state =
         indexed < 1
-          ? `indexing ${Math.floor(indexed * 100)}%`
-          : `${shortCount(found)} records · ${formatBytes(info.size)}`;
+          ? `indexing ${share}%`
+          : (building ?? `${shortCount(found)} records · ${formatBytes(info.size)}`);
       row.info.textContent = `${info.kind.toUpperCase()} · ${state}`;
     }
   }
 
   search.oninput = showListed;
   closeListed.onclick = () => closeFiles(session, matching());
-  session.on('files', showFiles);
-  session.on('index', showStates);
+  session.on('files session', showFiles);
+  session.on('index indexes', showStates);
 }
 
 // ------------------------------------------------------------------ fields
@@ -283,6 +456,8 @@ function mountFields(session: Session): void {
 /** The card beside a field. It opens after a rest, and closes after a moment away. */
 function fieldCard(session: Session) {
   let shown: HTMLElement | null = null;
+  /** The field of the card that is shown. */
+  let of: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const close = () => {
@@ -318,6 +493,7 @@ function fieldCard(session: Session) {
     });
     arrowKeys(el);
     shown = el;
+    of = field.path;
     document.body.append(el);
     const at = button.getBoundingClientRect();
     // In a narrow window there is no room beside the sidebar: the card lies over the field.
@@ -348,6 +524,23 @@ function fieldCard(session: Session) {
     });
   }
 
+  // The indexes can change while the card is open. Only their line is drawn again, and
+  // only when it says something else: a button that has the focus keeps it.
+  session.on('indexes session', () => {
+    if (!shown || !of) return;
+    const line = shown.querySelector<HTMLElement>('.card-index');
+    const next = indexLine(session, of);
+    if (line?.outerHTML === next?.outerHTML) return;
+    const hadFocus = line?.contains(document.activeElement);
+    if (!line) shown.append(next as HTMLElement);
+    else if (next) line.replaceWith(next);
+    else line.remove();
+    if (!hadFocus) return;
+    (next?.matches('button') ? next : shown).focus();
+    // The browser has told that the focus left the card, which would close it.
+    clearTimeout(timer);
+  });
+
   return { close, follow };
 }
 
@@ -358,6 +551,13 @@ function conditionsOf({ path, inArray }: Field, suggestions: readonly Suggestion
     .slice(0, CARD_CONDITIONS);
   if (found.length < 2) found.push(inArray ? `${path} is not null` : `exists(${path})`, `missing(${path})`);
   return found;
+}
+
+/** What the card says about the index of its field. `null`: nothing, and no element. */
+function indexLine(session: Session, path: string): HTMLElement | null {
+  const entry = indexEntry(session, path);
+  entry?.classList.add('card-index');
+  return entry;
 }
 
 /** What the card says. */
@@ -420,5 +620,6 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
     ...section('In numbers', facts),
     ...section('Top values', values),
     ...section('Conditions', conditions),
+    ...[indexLine(session, field.path)].filter((line) => line !== null),
   ];
 }

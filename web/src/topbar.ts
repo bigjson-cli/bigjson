@@ -1,15 +1,96 @@
 // The top bar, the title of the tab, the empty screen, and whether the sidebar
 // is open.
 import { START_COMMAND } from './banner.ts';
-import { $, keyLabel } from './dom.ts';
+import { $, h, keyLabel } from './dom.ts';
+import { plural } from './format.ts';
+import type { SessionInfo } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import { lastUsed, STATES, switchTo } from './sessionspanel.ts';
+
+/** The empty screen offers so many sessions, the ones used last. */
+const GO_ON = 5;
 
 /** Below this width the sidebar lies over the records. */
 export const NARROW = '(max-width: 900px)';
 
 export type TopbarActions = { openSessions(): void };
 
-export function mountTopbar(session: Session, _to: TopbarActions, signal: AbortSignal): void {
+/**
+ * The list on the empty screen: the sessions to go on with. Without a session, and
+ * only while the screen is shown.
+ */
+function mountGoOn(session: Session, to: TopbarActions): void {
+  const empty = $('empty');
+  const big = empty.querySelector('.big') as HTMLElement;
+  const bigText = big.textContent;
+  const goOn = $('go-on');
+  const all = h('button', { type: 'button', onclick: () => to.openSessions() }, 'All sessions…');
+  const rows = new Map<string, HTMLButtonElement>();
+  let asked = 0;
+
+  function row({ id }: SessionInfo): HTMLButtonElement {
+    const known = rows.get(id);
+    if (known) return known;
+    const made = h('button', { type: 'button' }, h('span.name'), h('span.count'), h('span.used'));
+    rows.set(id, made);
+    return made;
+  }
+
+  function show(sessions: readonly SessionInfo[]): void {
+    const some = sessions.slice(0, GO_ON);
+    goOn.hidden = some.length === 0;
+    if (some.length === 0) {
+      goOn.replaceChildren();
+      return;
+    }
+    const buttons = some.map((info) => {
+      const button = row(info);
+      const [name, count, used] = button.children as unknown as [HTMLElement, HTMLElement, HTMLElement];
+      name.textContent = info.name;
+      count.textContent = plural(info.files, 'file');
+      used.textContent = lastUsed(info.usedAt);
+      button.disabled = info.state === 'elsewhere' || info.state === 'damaged';
+      button.title = STATES[info.state] === '' ? info.name : `${info.name}: ${STATES[info.state]}`;
+      button.onclick = () => void switchTo(session, info);
+      return button;
+    });
+    const wanted = [h('h2', {}, 'Go on with'), ...buttons, all];
+    // Rows are changed, never made again, so that the focus stays on one.
+    wanted.forEach((each, index) => {
+      const at = goOn.children[index];
+      if (index === 0 && at?.tagName === 'H2') return;
+      if (at !== each) goOn.insertBefore(each, at ?? null);
+    });
+    while (goOn.children.length > wanted.length) goOn.lastElementChild?.remove();
+  }
+
+  async function refresh(): Promise<void> {
+    const { saved, files, client } = session;
+    // The line that says what this is: it depends on the session.
+    big.textContent = !saved
+      ? bigText
+      : saved.missing.length > 0
+        ? 'None of the files of this session could be opened'
+        : `${saved.name} has no files yet`;
+    if (saved || files.length > 0 || empty.hidden || client.state !== 'open') {
+      asked += 1;
+      goOn.hidden = true;
+      return;
+    }
+    asked += 1;
+    const own = asked;
+    const sessions = await session.sessions().then(
+      (answer) => answer.sessions,
+      () => [],
+    );
+    if (own === asked) show(sessions);
+  }
+
+  // After the one that shows the empty screen.
+  session.on('files session connection look', () => void refresh());
+}
+
+export function mountTopbar(session: Session, to: TopbarActions, signal: AbortSignal): void {
   const main = $('main');
   const content = $('content');
   const empty = $('empty');
@@ -52,4 +133,5 @@ export function mountTopbar(session: Session, _to: TopbarActions, signal: AbortS
   $('open-key').textContent = keyLabel('O');
   $('empty-command').textContent = `${START_COMMAND} big.jsonl`;
   session.on('files look place', showFile);
+  mountGoOn(session, to);
 }
