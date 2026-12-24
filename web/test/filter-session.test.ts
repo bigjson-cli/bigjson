@@ -234,6 +234,58 @@ describe('a count', () => {
   });
 });
 
+describe('a newer filter on its way is not thrown away', () => {
+  /** `odd == true` is applied, and the answer to the next filter is held back. */
+  const holding = async (samples?: SampleFile[]) => {
+    const step = new Stepper();
+    const shown = await show(samples, { filtering: { records: 100, step } });
+    await shown.session.setFilter('odd == true');
+    await settle();
+    const hold = () => {
+      shown.backend.reply = (message) => (message.op === 'view.open' ? 'hold' : undefined);
+      return shown.session.setFilter('n > 5');
+    };
+    return { ...shown, hold };
+  };
+
+  it('when the user comes back to a stopped count', async () => {
+    const { session, backend, file, filters, hold, numbers } = await holding([
+      numbered(500),
+      numbered(10, 'other.jsonl'),
+    ]);
+    session.stopCount();
+    await until(() => session.place?.count?.cancelled === true, 'the stop');
+    session.activate(file(1));
+    await until(() => Boolean(session.place?.windows), 'the other file');
+    session.activate(file(0));
+    await until(() => session.place?.count?.cancelled === undefined, 'the new count');
+    session.stopCount();
+    await until(() => session.place?.count?.cancelled === true, 'the second stop');
+
+    const newer = hold();
+    session.activate(file(1));
+    session.activate(file(0));
+    await until(() => numbers()[0] === '2', 'the records of before');
+    backend.release();
+    expect(await newer).toBe(true);
+    expect(session.place?.filter?.text).toBe('n > 5');
+    await until(() => numbers()[0] === '7', 'the newer filter');
+    expect(filters().at(-1)).toBe('n > 5');
+  });
+
+  it('by "Try again" after a fault', async () => {
+    const { session, backend, filters, hold } = await holding();
+    backend.push({ ...failure('internal'), view: viewOf(session.place as Place) });
+    expect(session.place?.isBroken).toBe(true);
+    const newer = hold();
+    session.tryAgain();
+    backend.release();
+    expect(await newer).toBe(true);
+    expect(session.place).toMatchObject({ filter: { text: 'n > 5' }, isBroken: false });
+    expect(filters()).toEqual(['odd == true', 'n > 5']);
+  });
+});
+
 it('add joins with parentheses', async () => {
   const { session, history, filters } = await show();
   await session.setFilter('n == 1 or n == 2');
@@ -289,6 +341,22 @@ describe('show in context', () => {
     await drawn(shown);
     expect(y(target)).toBe(5 * LINE);
     expect(shown.numbers()[0]).toBe('4');
+  });
+
+  it('what is typed meanwhile stays', async () => {
+    const shown = await show();
+    const { session, backend, line } = shown;
+    await session.setFilter('odd == true');
+    await drawn(shown);
+    session.draftFilter('odd == tru');
+    backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    const shownInContext = session.showInContext(line(3));
+    await until(() => backend.requests('view.open').at(-1)?.spec === null, 'the new view');
+    await settle();
+    session.draftFilter('n > 5');
+    backend.release();
+    await shownInContext;
+    expect(session.place).toMatchObject({ filter: null, draft: 'n > 5', isDraft: true });
   });
 
   it('a record that is gone leads to its place', async () => {
@@ -471,6 +539,80 @@ it('what is typed while a filter is applied stays', async () => {
   expect(session.place).toMatchObject({ draft: 'n > 55', filter: { text: 'n > 5' }, isDraft: true });
 });
 
+describe('a filter that got lost says so', () => {
+  const LOST = 'The filter was not applied: the connection to bigjson was lost.';
+  const AGAIN = 'The filter was not applied, because the records were opened again. Press Enter to apply it.';
+  const held = async () => {
+    const shown = await show();
+    await shown.session.setFilter('odd == true');
+    await settle();
+    shown.topics.length = 0;
+    const hold = () => {
+      shown.backend.reply = (message) => (message.op === 'view.open' ? 'hold' : undefined);
+      return shown.session.setFilter('n > 5');
+    };
+    return { ...shown, hold, notices: () => shown.topics.filter((topic) => topic === 'notice').length };
+  };
+  /** The text still stands in the input, and is no mistake of the user. */
+  const LEFT = { filter: { text: 'odd == true' }, draft: 'n > 5', isDraft: true, refused: null };
+
+  it('while the connection is away', async () => {
+    const { session, client, backend, notices } = await held();
+    backend.lose();
+    expect(client.state).toBe('reconnecting');
+    expect(await session.setFilter('n > 5')).toBe(false);
+    expect([session.notice, notices()]).toEqual([LOST, 1]);
+    expect(session.place).toMatchObject(LEFT);
+  });
+
+  it('when the connection breaks before the answer', async () => {
+    const { session, backend, hold, notices } = await held();
+    const lost = hold();
+    backend.lose();
+    expect(await lost).toBe(false);
+    expect([session.notice, notices()]).toEqual([LOST, 1]);
+    expect(session.place).toMatchObject(LEFT);
+  });
+
+  it('when the file is reloaded before the answer', async () => {
+    const { session, backend, hold, notices, file } = await held();
+    const lost = hold();
+    const reloaded = session.reload(file(0));
+    await reloaded;
+    backend.release();
+    expect(await lost).toBe(false);
+    await until(() => Boolean(session.place?.windows), 'the view of before');
+    expect([session.notice, notices()]).toEqual([AGAIN, 1]);
+    expect(session.place).toMatchObject(LEFT);
+  });
+
+  it('but not when a newer one took its place', async () => {
+    const { session, backend, hold, notices } = await held();
+    const older = hold();
+    backend.reply = () => undefined;
+    expect(await session.setFilter('n > 7')).toBe(true);
+    const again = hold();
+    expect(await session.setFilter('n > 7')).toBe(true); // that of the view on screen
+    const third = hold();
+    backend.reply = () => undefined;
+    await session.showInContext({ id: '0', key: '[]', path: [], kind: 'compact' });
+    backend.release();
+    expect([await older, await again, await third]).toEqual([false, false, false]);
+    expect(notices()).toBe(0);
+  });
+
+  it('nor when it was refused, or its file was closed', async () => {
+    const { session, backend, hold, notices, file } = await held();
+    expect(await session.setFilter('n >')).toBe(false);
+    const lost = hold();
+    const closed = session.close(file(0));
+    await closed;
+    backend.release();
+    expect(await lost).toBe(false);
+    expect(notices()).toBe(0);
+  });
+});
+
 it('a filter that cannot be opened for another reason is told', async () => {
   const { session, backend } = await show();
   const windows = session.place?.windows;
@@ -516,6 +658,36 @@ it('the analysis of an older text is null', async () => {
   backend.reply = ({ op }) => (op === 'analyze' ? failure('internal') : undefined);
   expect(await session.analyze('n', 1)).toBeNull();
   expect(session.notice).toBeNull();
+});
+
+it('a full history is told once, and is no fault of the filter', async () => {
+  const { session, backend, topics } = await show();
+  const FULL = 'The filter history is full. Remove a starred filter first.';
+  const notices = () => topics.filter((topic) => topic === 'notice').length;
+  const refuse = (code: 'filter' | 'internal', message: string) => {
+    backend.reply = (sent) => (sent.op === 'prefs.set' ? failure(code, message) : undefined);
+  };
+  refuse('filter', FULL);
+  expect(await session.setFilter('n > 5')).toBe(true);
+  await until(() => notices() > 0, 'the notice');
+  expect(session.notice).toBe(FULL);
+  expect(session.place).toMatchObject({ filter: { text: 'n > 5' }, refused: null, isBroken: false });
+  await session.setFilter('n > 6');
+  await settle();
+  expect(notices()).toBe(1);
+  // There was room in between, so it is news again.
+  backend.reply = () => undefined;
+  await session.clearHistory();
+  refuse('filter', FULL);
+  await session.setFilter('n > 7');
+  await until(() => notices() === 2, 'the notice');
+  // That a setting cannot be stored was never told for a filter.
+  backend.reply = () => undefined;
+  await session.clearHistory();
+  refuse('internal', 'The setting could not be stored');
+  await session.setFilter('n > 8');
+  await settle();
+  expect(notices()).toBe(2);
 });
 
 it('the history is asked for each time', async () => {

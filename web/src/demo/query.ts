@@ -1,7 +1,43 @@
 // The conditions of the demo server, part 1: text -> tokens -> tree, and what the
 // editor offers. A port of `query-parse.js` and `query-complete.js` of the approved
-// preview. It knows the language of the preview, not all of the product's: no
-// arithmetic, no `$key`, regular expressions of the browser.
+// preview. It knows the language of the preview, not all of the product's.
+//
+// Where it differs from the engine, `crates/bigjson-core/src/cond/`. The numbers are
+// those of the Conditions reference, section 15; 20 is not there, because the demo has
+// the engine's limit of 200 levels.
+//
+//  1. No arithmetic: `+ - * / %` and the unary minus are errors.
+//  2. A `-` before a digit is a part of the number, so `a -1` is an error.
+//  3. A `/` after a value starts a pattern, and does not divide.
+//  4. A hyphen that touches a name or a number (`user-agent`, `2026-12-1`) has a general
+//     message, not the one that tells how to write it.
+//  5. Parentheses give true or false: `(a) == 5` is false when `a` is 5.
+//  6. Integers above 2^53 are compared as doubles.
+//  7. `is integer` judges the number after rounding: `9007199254740992.5` is one, `1e400` is not.
+//  8. Texts are ordered by UTF-16 units, not by code points.
+//  9. No `$key`: it is an error, and not offered.
+// 10. The message for an unknown `$` name lists four names, without `$key`.
+// 11. Patterns have the syntax of the browser, with look-around and back-references.
+// 12. The flags are `i m s u v d`; `g` and `y` are ignored, and `x` is an error.
+// 13. In patterns a character is a UTF-16 unit, and `\d` and `\w` are ASCII.
+// 14. There is one message for every wrong pattern.
+// 15. A pattern or a date without quotes that is used as a value is an object or a
+//     boolean, not missing.
+// 16. A text search in an item that is missing makes the whole condition false.
+// 17. The text of an item is that of `JSON.stringify`: `1.0` is `1`, and names that look
+//     like numbers come first.
+// 18. `$raw` and `$bytes` are those of the made-up file. That agrees with the engine.
+// 19. Half a surrogate pair stays as it is, and is not read as U+FFFD.
+// 21. A date may have a day that its month has not: it runs on into the next month.
+// 22. So does a text that is compared with a date.
+// 23. `is date` and `is date-time` accept 31 days in every month, and any zone.
+// 24. `is ipv4` accepts `01.2.3.4`.
+// 25. There are no inserted records, so `$line` is never missing.
+// 26. A record of which the demo has only the start counts as too large to test. That is
+//     every list above 1 MiB in a document; for the engine it is a record above 64 MiB.
+//
+// Beside that list: more than 100 patterns are not refused, and in an object container
+// completion knows no fields.
 import { formatPercent, formatShare } from '../format.ts';
 import type {
   Completion,
@@ -12,6 +48,7 @@ import type {
   TokenKind,
   ValueType,
 } from '../protocol/index.ts';
+import { CONDITION_DEPTH } from './limits.ts';
 
 const KINDS = (
   'string number integer boolean null array object ' +
@@ -274,6 +311,7 @@ class Parser {
   readonly #text: string;
   readonly #tokens: Lexeme[];
   #at = 0;
+  #depth = 0;
 
   constructor(text: string) {
     this.#text = text;
@@ -321,6 +359,15 @@ class Parser {
     if (!this.#take('punct', value)) this.#fail(`Missing "${value}"`);
   }
 
+  /** Reads what stands one level deeper. `token` is what opens the level. */
+  #inside<T>(token: Lexeme, read: () => T): T {
+    if (this.#depth === CONDITION_DEPTH) this.#fail('This condition is nested too deeply', token);
+    this.#depth += 1;
+    const found = read();
+    this.#depth -= 1;
+    return found;
+  }
+
   #failLeftover(tree: Node): never {
     const token = this.#token as Lexeme;
     const found = this.#source(token);
@@ -353,7 +400,8 @@ class Parser {
   }
 
   #not(): Node {
-    return this.#take('keyword', 'not') ? { type: 'not', item: this.#not() } : this.#test();
+    const token = this.#take('keyword', 'not');
+    return token ? { type: 'not', item: this.#inside(token, () => this.#not()) } : this.#test();
   }
 
   #test(): Node {
@@ -436,8 +484,9 @@ class Parser {
       return { type: 'meta', name: String(token.value).slice(1) as MetaName };
     }
     if (token?.type === 'field' || token?.type === 'dot') return { type: 'path', steps: this.#path() };
-    if (this.#take('punct', '(')) {
-      const item = this.#or();
+    const open = this.#take('punct', '(');
+    if (open) {
+      const item = this.#inside(open, () => this.#or());
       this.#expect(')');
       return { type: 'group', item };
     }
@@ -457,10 +506,11 @@ class Parser {
     const wanted = FUNCTIONS[name].args;
     this.#expect('(');
     const args: Node[] = [];
-    if (!this.#is('punct', ')')) {
+    this.#inside(token, () => {
+      if (this.#is('punct', ')')) return;
       do args.push(this.#or());
       while (this.#take('punct', ','));
-    }
+    });
     this.#expect(')');
     if (args.length !== wanted.length)
       this.#fail(`"${name}" is written ${name}(${wanted.join(', ')})`, token);

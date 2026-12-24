@@ -22,12 +22,28 @@ describe('combine', () => {
     // A quote in a pattern opens no text.
     ['m matches /"/ or b == "x"', 'c', '(m matches /"/ or b == "x") and c'],
     ['m matches /"/', 'c', 'm matches /"/ and c'],
+    // Not a condition, so nobody can tell: the parentheses do no harm.
+    ['a == "x or y', 'c', '(a == "x or y) and c'],
+    ['a / 2 == "x" or b', 'c', '(a / 2 == "x" or b) and c'],
     ['', 'a or b', 'a or b'],
     ['a or b', ' ', 'a or b'],
     [' a ', ' b ', 'a and b'],
   ])('%s and %s', (applied, text, both) => {
     expect(combine(applied, text)).toBe(both);
   });
+});
+
+it('combine takes no longer for quotes that never close', () => {
+  // A pattern of quotes, a text of them, and a text that is not closed. Going back to
+  // each quote takes seconds for the first size already, and a minute for the second.
+  for (const size of [128 * 1024, 1024 * 1024]) {
+    const quotes = '\\"'.repeat(size / 2);
+    for (const applied of [`m matches /"${quotes}/`, `m == "${quotes}"`, `m == "${quotes}`, `'${quotes}`]) {
+      const start = performance.now();
+      expect(combine(applied, 'a or b')).toBe(`${applied} and (a or b)`);
+      expect(performance.now() - start).toBeLessThan(500);
+    }
+  }
 });
 
 const text = (json: string): Picked => ({ is: 'text', text: json });

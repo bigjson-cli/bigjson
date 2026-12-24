@@ -787,22 +787,96 @@ describe('under a filter', () => {
       expect(await seek({ fraction: 0 })).toEqual(added);
     });
 
-    it('beyond the last match', async () => {
-      const { backend, windows, idOf, seek, next } = await openFiltered('n == 5 or n > 1500');
-      expect(await seek({ fraction: 0 })).toMatchObject({ id: idOf(5) });
-      expect(await next(5, 1)).toBe('end');
+    /** The last match is on screen when the file grows. Says what the server answers then. */
+    async function growAfterLast(filter = 'n == 3 or n > 998') {
+      const opened = await openFiltered(filter);
+      const { backend, windows, idOf, seek, next } = opened;
+      const last = (await seek({ fraction: 1 }, -1)) as ViewRecord;
+      expect(last.id).toBe(idOf(999));
+      expect(await next(999, 1)).toBe('end');
       const { added, tell } = grow(backend);
-      // Not at once: the product tests the new part first.
       backend.reply = (message) => (isWindow(message) ? answered([], 'pending', 0) : undefined);
       backend.sent.length = 0;
+      const push = (records: ViewRecord[], end: WindowEnd | null) => {
+        const { id: re } = backend.requests('view.window').at(-1) as { id: number };
+        backend.push({ ev: 'view.records', view: windows.view.id, re, ...answered(records, end, 1) });
+      };
+      return { ...opened, last, added, tell, push };
+    }
+    const longer = (record: ViewRecord): ViewRecord => ({ ...record, text: '{"n":999,"more":1}', bytes: 18 });
+
+    it('beyond the last match', async () => {
+      const { backend, windows, last, added, tell, push } = await growAfterLast();
       tell();
-      expect(windows.next(idOf(5), 1)).toBe('pending');
-      await until(() => backend.count('view.window') > 0, 'the request');
-      const { id: re } = backend.requests('view.window')[0] as { id: number };
+      expect(backend.requests('view.window')).toMatchObject([
+        { from: { id: last.id }, dir: 1, inclusive: true },
+      ]);
       await settle();
-      backend.push({ ev: 'view.records', view: windows.view.id, re, ...answered([added], 'end', 1) });
-      expect(windows.next(idOf(5), 1)).toEqual(added);
+      expect(windows.next(last.id, 1)).toBe('pending');
+      expect(windows.record(last.id)).toEqual(last); // until the server has read it
+      push([last, added], 'end');
+      expect(windows.next(last.id, 1)).toEqual(added);
       expect(windows.next(added.id, 1)).toBe('end');
+      expect(backend.count('view.window')).toBe(1);
+    });
+
+    it('and its last line may have become longer', async () => {
+      const { backend, windows, last, added, tell, push } = await growAfterLast();
+      windows.opened(last.id, ['n']);
+      await until(() => windows.opened(last.id, ['n']).state === 'text', 'the old text');
+      const changed = vi.fn();
+      windows.onChange(changed);
+      tell();
+      await settle();
+      push([longer(last)], 'pending');
+      expect(windows.record(last.id)?.text).toBe('{"n":999,"more":1}');
+      expect(changed).toHaveBeenCalled();
+      expect(windows.opened(last.id, ['n']).state).toBe('pending'); // read again
+      push([added], 'end');
+      expect(windows.next(last.id, 1)).toEqual(added);
+      expect(backend.count('view.window')).toBe(1);
+    });
+
+    it('and its last line may not match any more', async () => {
+      const { windows, idOf, last, added, tell, push, next } = await growAfterLast();
+      expect(await next(999, -1)).toMatchObject({ id: idOf(3) });
+      tell();
+      await settle();
+      push([], 'pending');
+      expect(windows.record(last.id)).toEqual(last); // nothing is known yet
+      push([added], 'end');
+      expect(windows.record(last.id)).toBeNull();
+      expect(windows.next(idOf(3), 1)).toEqual(added);
+      expect(windows.next(added.id, -1)).toMatchObject({ id: idOf(3) });
+      expect(windows.next(added.id, 1)).toBe('end');
+    });
+
+    it('and the only match may be gone', async () => {
+      const { backend, windows, last, tell, push, seek } = await growAfterLast('n == 999');
+      const changed = vi.fn();
+      windows.onChange(changed);
+      tell();
+      await settle();
+      changed.mockClear();
+      push([], 'end');
+      expect(windows.record(last.id)).toBeNull();
+      expect(changed).toHaveBeenCalled(); // the data view looks again
+      backend.reply = (message) => (isWindow(message) ? answered([], 'end', 1_001) : undefined);
+      expect(await seek({ fraction: 1 })).toBeNull();
+    });
+
+    it('and it may grow again before the answer', async () => {
+      const { backend, windows, last, tell, push } = await growAfterLast();
+      tell();
+      await settle();
+      const { size } = backend.server.file(1).info;
+      const facts = { bytes: size + 20, records: 1_002, done: true };
+      backend.push({ ev: 'index.progress', file: 1, container: [], ...facts });
+      expect(backend.count('view.window')).toBe(2);
+      expect(backend.count('cancel')).toBe(1);
+      await settle();
+      push([longer(last)], 'end');
+      expect(windows.record(last.id)?.text).toBe('{"n":999,"more":1}');
     });
   });
 });

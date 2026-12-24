@@ -110,6 +110,8 @@ export class Windows {
   #records: ViewRecord[] = [];
   #positions = new Map<RecordId, number>();
   readonly #edges: Record<Direction, Edge> = { 1: noEdge(), [-1]: noEdge() };
+  /** The fetch that reads the last match again, after the file grew. */
+  #rereading: Running | null = null;
   #syntaxError: DocumentError | null = null;
 
   #search: Search | null = null;
@@ -640,14 +642,14 @@ export class Windows {
   #readEndAgain(): void {
     const last = this.#records.at(-1);
     const edge = this.#edges[1];
-    if (!edge.ended) return;
+    const isReading = edge.fetch !== null && edge.fetch === this.#rereading;
+    if (!edge.ended && !isReading) return;
+    edge.ended = false;
+    if (!last) return;
     if (this.#isFiltered) {
-      // The next match may be far away: it is searched for when somebody asks for it.
-      edge.ended = false;
+      this.#readLastAgain(last);
       return;
     }
-    if (!last) return;
-    edge.ended = false;
     this.#ask({ id: last.id }, 1, this.#limits.windowRecords, true, {
       part: ({ records, end }) => {
         if (!records[0] || !this.#positions.has(records[0].id)) return;
@@ -658,6 +660,42 @@ export class Windows {
       },
       failed: (error) => this.#rereadFailed(error),
     });
+  }
+
+  /**
+   * Searches from the last match on, itself included: its line may have become longer,
+   * and then it may not match any more. The next match can be far away, so the answer
+   * may come in parts.
+   */
+  #readLastAgain(last: ViewRecord): void {
+    const edge = this.#edges[1];
+    edge.fetch?.stop(); // it began before the file grew
+    let isRead = false;
+    const fetch = this.#ask({ id: last.id }, 1, this.#limits.windowRecords, true, {
+      part: (part) => {
+        if (edge.fetch !== fetch) return;
+        // Records come in file order. So the first one tells whether the last match still is one.
+        if (!isRead && (part.records.length > 0 || part.end !== 'pending')) {
+          isRead = true;
+          this.#takeLast(last.id, part.records);
+        }
+        // Without any record left the search is over, and the next `seek` begins anew.
+        if (edge.fetch === fetch) this.#extend(1, fetch, part);
+        else this.#changed();
+      },
+      failed: (error) => this.#fetchFailed(1, fetch, error),
+    });
+    edge.fetch = fetch;
+    this.#rereading = fetch;
+  }
+
+  /** Puts what was read in the place of the last match. Without it there, the record is gone. */
+  #takeLast(id: RecordId, read: ViewRecord[]): void {
+    this.#forgetOpened(id);
+    this.#checks.delete(id);
+    const others = this.#records.filter((record) => record.id !== id);
+    this.#setRecords([...others, ...read.map((record) => this.#withCheck(record))]);
+    this.#checkComplete(read);
   }
 
   #rereadFailed(error: RequestError): void {

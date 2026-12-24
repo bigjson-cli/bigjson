@@ -57,6 +57,18 @@ Files: `src/{layout,panels}.ts`, `index.html`, `demo.html`; `src/{filterbar,sugg
 
 Commit: `feat: add the elements of the filter bar`
 
+## Task 5: after the review
+
+Branch `claude/p2-2w-races`. One commit for each point; each test was seen to fail first.
+
+- [x] `test/filter-session.test.ts`: `a newer filter on its way is not thrown away`, when the user comes back to a stopped count, and by "Try again" after a fault
+- [x] `test/windows.test.ts`: `a file that grew is searched again`: the last match is read again; it may have become longer, or not match any more
+- [x] `test/filter-session.test.ts`: `what is typed meanwhile stays`, while a record is shown in context
+- [x] `test/conditions.test.ts`: `combine takes no longer for quotes that never close`, 128 KiB and 1 MiB
+- [x] `test/filter-session.test.ts`: `a filter that got lost says so`: no connection, or the file was reloaded. A notice tells it; the text stays as a draft without a refusal
+- [x] `a full history is told once, and is no fault of the filter`; in the demo `the history has room for 4 MiB of text`
+- [x] `test/demo-query.test.ts`: `two hundred levels`, as in the engine
+
 ## At the end
 
 - [x] The page of the demo in Chromium, both themes, 1280 px and 380 px, with a filter applied through the session; no message in the console
