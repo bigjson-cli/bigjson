@@ -1,1 +1,158 @@
-/* The filter bar and the suggestion strip. Package 2d writes the rules. */
+/* The filter bar, the suggestion strip and what floats above them, as in the
+   preview. Package 2d. */
+
+.no-file :is(.filterbar, .suggest) {
+  display: none;
+}
+
+/* -------------------------------------------------------------- filter bar */
+.filterbar {
+  position: relative;
+  flex: none;
+  min-height: 44px;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.filterbar .btn {
+  height: 28px;
+}
+.query {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding-right: 1px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg-input);
+}
+.query:focus-within {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+}
+.query.invalid {
+  border-color: var(--danger);
+}
+.query .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.query-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+/* The input and its coloured copy must lay out their text the same way. */
+.query-input,
+.query-mirror {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  font: 13px / 26px var(--font-data);
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  white-space: pre;
+}
+.query-input {
+  width: 100%;
+  outline: 0;
+  background: none;
+  color: transparent;
+  caret-color: var(--text);
+}
+.query-input.plain {
+  color: var(--text);
+}
+.query-input::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+.query-input::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: transparent;
+}
+.query-input.plain::selection {
+  color: var(--text);
+}
+.query-mirror {
+  inset: 0 auto 0 0;
+  pointer-events: none;
+}
+.t-field,
+.t-dot,
+.t-func {
+  color: var(--syn-key);
+}
+.t-string,
+.t-regex {
+  color: var(--syn-string);
+}
+.t-number,
+.t-date,
+.t-meta,
+.t-kind {
+  color: var(--syn-number);
+}
+.t-bool,
+.t-keyword {
+  color: var(--syn-bool);
+}
+.t-null {
+  color: var(--syn-null);
+  font-style: italic;
+}
+.t-op,
+.t-punct {
+  color: var(--text-muted);
+}
+.wrong {
+  text-decoration: underline wavy var(--danger) 1px;
+  text-underline-offset: 3px;
+}
+.summary {
+  flex: none;
+  padding: 0 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.filter-error {
+  margin-top: 5px;
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+/* The records on screen are not those of the text. */
+.viewport.stale .flow {
+  opacity: 0.6;
+}
+
+/* -------------------------------------------------------------- completion */
+.completion {
+  width: 420px;
+  max-height: 222px;
+  padding: 6px;
+  scrollbar-width: thin;
+}
+.completion .item {
+  height: 26px;
+}
+.completion .kind {
+  flex: none;
+  width: 34px;
+  color: var(--text-faint);
+  font-size: 11px;
+}

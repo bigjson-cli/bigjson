@@ -1,0 +1,299 @@
+// @vitest-environment happy-dom
+// The filter input: colours, errors, the summary, the keys, the history and the
+// cheat sheet.
+import { afterEach, expect, it, vi } from 'vitest';
+import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import { Stepper } from '../src/demo/server.ts';
+import { $ } from '../src/dom.ts';
+import type { RequestMessage } from '../src/protocol/index.ts';
+import { until } from './backend.ts';
+import { settle } from './connect.ts';
+import { closePages, openPage, press, text } from './panels-page.ts';
+import { fileOf } from './view.ts';
+
+const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
+
+afterEach(closePages);
+
+const input = () => $('query') as HTMLInputElement;
+const mirror = () => $('query-mirror');
+const pieces = () => [...mirror().children].map((span) => [span.textContent, span.className]);
+const message = () => ($('filter-error').hidden ? '' : text('filter-error'));
+const isRed = () => $('query-box').classList.contains('invalid');
+const wrong = () => [...mirror().querySelectorAll('.wrong')].map((span) => span.textContent).join('');
+
+/** Types a text as a user does: the whole input at once, the caret at its end. */
+function type(value: string): void {
+  const field = input();
+  field.focus();
+  field.value = value;
+  field.setSelectionRange(value.length, value.length);
+  field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+}
+
+/** Until the colours of the text in the input have come. */
+const coloured = () => until(() => mirror().querySelector('[class*="t-"]') !== null, 'the colours');
+
+const page = (samples: SampleFile[] = [events], options = {}) => openPage({ samples, ...options });
+
+it('colours come with the answer', async () => {
+  const { backend } = await page();
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('a == 1');
+  expect(pieces()).toEqual([['a == 1', '']]);
+  await until(() => backend.count('analyze') === 1, 'the request');
+  expect(pieces()).toEqual([['a == 1', '']]);
+  backend.release();
+  await coloured();
+  expect(pieces()).toEqual([
+    ['a', 't-field'],
+    [' ', ''],
+    ['==', 't-op'],
+    [' ', ''],
+    ['1', 't-number'],
+  ]);
+  expect(mirror().textContent).toBe(input().value);
+});
+
+it('an answer to older text is dropped', async () => {
+  const { backend } = await page();
+  const answers: (() => void)[] = [];
+  backend.reply = (request: RequestMessage) => {
+    if (request.op !== 'analyze') return undefined;
+    const length = request.text.length;
+    answers.push(() =>
+      backend.push({
+        re: request.id,
+        tokens: [{ start: 0, end: length, type: request.text === 'old' ? 'string' : 'number' }],
+        error: null,
+        completions: [],
+      }),
+    );
+    return 'hold';
+  };
+  type('old');
+  await until(() => answers.length === 1, 'the first request');
+  type('newer');
+  await until(() => answers.length === 2, 'the second request');
+  answers[1]?.();
+  await coloured();
+  answers[0]?.();
+  await settle();
+  expect(pieces()).toEqual([['newer', 't-number']]);
+});
+
+/** Few records, so that a count ends soon. */
+const few = () =>
+  fileOf(Array.from({ length: 100 }, (_, n) => JSON.stringify({ level: n % 2 ? 'error' : 'info' })));
+
+it('enter applies', async () => {
+  const { session } = await page([few()]);
+  const setFilter = vi.spyOn(session, 'setFilter');
+  type('level == "error"');
+  await until(() => text('filter-summary') === 'Enter to apply', 'the draft');
+  press('Enter', input());
+  expect(setFilter).toHaveBeenCalledExactlyOnceWith('level == "error"');
+  await until(() => /match · /.test(text('filter-summary')), 'the count');
+  expect(session.place?.filter?.text).toBe('level == "error"');
+});
+
+it('an error in the middle is told at once', async () => {
+  await page();
+  type('a === 1');
+  await until(() => message() !== '', 'the message');
+  const column = Number(/ \(column (\d+)\)$/.exec(message())?.[1]);
+  // The third `=` is the wrong one.
+  expect(column).toBe('a === 1'.indexOf('=') + 3);
+  expect(isRed()).toBe(true);
+  expect(wrong()).toBe('=');
+});
+
+it('an unfinished text has patience', async () => {
+  const { backend } = await page();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const turns = async () => {
+    for (let turn = 0; turn < 40; turn++) await vi.advanceTimersByTimeAsync(0);
+  };
+  type('level ==');
+  await vi.advanceTimersByTimeAsync(50);
+  await turns();
+  // The underline is there at once, the message waits.
+  expect(wrong()).toBe('==');
+  expect(message()).toBe('');
+  expect(isRed()).toBe(false);
+  // The completion list is open: the message waits again, also after 800 ms.
+  expect(input().getAttribute('aria-expanded')).toBe('true');
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(message()).toBe('');
+  press('Escape', input());
+  expect(input().getAttribute('aria-expanded')).toBe('false');
+  await vi.advanceTimersByTimeAsync(800);
+  expect(message()).toMatch(/ \(column 9\)$/);
+  expect(isRed()).toBe(true);
+  expect(backend.count('analyze')).toBeGreaterThan(0);
+});
+
+it('leaving or enter ends the patience', async () => {
+  await page();
+  type('level ==');
+  await until(() => wrong() === '==', 'the underline');
+  expect(message()).toBe('');
+  input().blur();
+  expect(message()).toMatch(/ \(column 9\)$/);
+
+  type('status ==');
+  await until(() => wrong() === '==' && mirror().textContent === 'status ==', 'the underline');
+  press('Escape', input());
+  press('Enter', input());
+  await until(() => message().endsWith('(column 10)'), 'the message');
+});
+
+it('escape goes back in three steps', async () => {
+  const { session } = await page();
+  type('level == "warn"');
+  press('Enter', input());
+  await until(() => session.place?.filter !== null, 'the filter');
+  type('level == "warn" and ');
+  await until(() => input().getAttribute('aria-expanded') === 'true', 'the list');
+  press('Escape', input());
+  expect(input().getAttribute('aria-expanded')).toBe('false');
+  expect(input().value).toBe('level == "warn" and ');
+  press('Escape', input());
+  expect(input().value).toBe('level == "warn"');
+  expect(input().getAttribute('aria-expanded')).toBe('false');
+  expect(session.place?.draft).toBe('level == "warn"');
+  press('Escape', input());
+  expect(document.activeElement).toBe($('viewport'));
+});
+
+it('clear empties and removes', async () => {
+  const { session } = await page();
+  const clear = $('filter-clear');
+  expect(clear.hidden).toBe(true);
+  type('level == "warn"');
+  expect(clear.hidden).toBe(false);
+  press('Enter', input());
+  await until(() => session.place?.filter !== null, 'the filter');
+  type('');
+  // No text, but a filter: there is something to clear.
+  expect(clear.hidden).toBe(false);
+  type('level');
+  clear.click();
+  expect(input().value).toBe('');
+  await until(() => session.place?.filter === null, 'the records');
+  expect(clear.hidden).toBe(true);
+  expect(text('filter-summary')).toBe('');
+});
+
+it('the summary', async () => {
+  const stepper = new Stepper();
+  const sample = fileOf(Array.from({ length: 4_000 }, (_, n) => JSON.stringify({ n, odd: n % 2 === 1 })));
+  const { session } = await page([sample], { filtering: { records: 1_000, step: stepper } });
+  type('odd == true');
+  press('Enter', input());
+  await until(() => text('filter-summary') === '0 so far', 'the first count');
+  stepper.next();
+  await until(() => text('filter-summary') === '500 so far', 'the second count');
+  session.stopCount();
+  await until(() => text('filter-summary') === '', 'the stopped count');
+  session.tryAgain();
+  await until(() => {
+    stepper.next();
+    return text('filter-summary') === '2,000 match · 50%';
+  }, 'the last count');
+});
+
+it('a slash focuses the filter', async () => {
+  await page();
+  input().value = 'level';
+  const key = (target: EventTarget) => {
+    const event = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(document.activeElement).not.toBe(input());
+  expect(key(document.body)).toBe(true);
+  expect(document.activeElement).toBe(input());
+  expect([input().selectionStart, input().selectionEnd]).toEqual([0, 5]);
+  // In the input it is a character like any other.
+  expect(key(input())).toBe(false);
+});
+
+it('the bar works in an object container', async () => {
+  await page([events]);
+  const placeholder = input().placeholder;
+  expect(placeholder).toBe('Filter records, e.g. level == "error" and latency_ms > 500');
+  closePages();
+  const { session } = await page([orders]);
+  expect(session.place?.windows?.view.kind).toBe('object');
+  expect(input().placeholder).toBe(placeholder);
+  for (const id of ['query', 'filter-history', 'filter-help']) {
+    expect(($(id) as HTMLInputElement).disabled).toBe(false);
+  }
+});
+
+it('the text of a filter is text', async () => {
+  await page();
+  const dangerous = '"<img src=x onerror=alert(1)>"';
+  type(dangerous);
+  await coloured();
+  expect(mirror().textContent).toBe(dangerous);
+  expect(document.querySelector('img')).toBeNull();
+  press('Enter', input());
+  await settle();
+  expect(document.querySelector('img')).toBeNull();
+});
+
+it('a refusal of another kind is shown', async () => {
+  const { backend, session } = await page();
+  const refusal = 'This version of bigjson cannot do this yet.';
+  backend.reply = ({ op }) =>
+    op === 'view.open' ? { ev: 'error', code: 'internal', message: refusal } : undefined;
+  type('level == "warn"');
+  press('Enter', input());
+  await until(() => message() === refusal, 'the refusal');
+  expect(isRed()).toBe(true);
+  expect(input().value).toBe('level == "warn"');
+  expect(text('filter-summary')).toBe('Enter to apply');
+  expect($('viewport').classList.contains('stale')).toBe(true);
+  expect(session.place?.filter).toBeNull();
+  type('level == "warn" ');
+  expect(message()).toBe('');
+  expect(isRed()).toBe(false);
+  expect($('viewport').classList.contains('stale')).toBe(false);
+});
+
+it('a text that was not applied stays', async () => {
+  const { backend, session } = await page();
+  type('level == "warn"');
+  backend.lose();
+  press('Enter', input());
+  await settle();
+  expect(input().value).toBe('level == "warn"');
+  expect(text('filter-summary')).toBe('Enter to apply');
+  expect(session.place?.filter).toBeNull();
+});
+
+it('a very long text is not coloured', async () => {
+  const { backend, session } = await page();
+  const long = `message == "${'x'.repeat(1_000_000)}"`;
+  type(long);
+  await settle();
+  expect(backend.count('analyze')).toBe(0);
+  expect(mirror().textContent).toBe('');
+  expect(input().classList.contains('plain')).toBe(true);
+  press('Enter', input());
+  await until(() => session.place?.filter?.text === long, 'the filter');
+  type('a');
+  expect(input().classList.contains('plain')).toBe(false);
+});
+
+it('enter belongs to the input method', async () => {
+  const { session } = await page();
+  const setFilter = vi.spyOn(session, 'setFilter');
+  type('level');
+  input().dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }),
+  );
+  expect(setFilter).not.toHaveBeenCalled();
+});

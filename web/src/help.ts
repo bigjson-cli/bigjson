@@ -63,6 +63,12 @@ export interface Actions {
   goTo(): void;
 }
 
+function focusFilter(): void {
+  const input = $('query') as HTMLInputElement;
+  input.focus();
+  input.select();
+}
+
 export function mountHelp(session: Session, actions: Actions, signal: AbortSignal): void {
   $('show-help').onclick = openHelp;
 
@@ -73,6 +79,7 @@ export function mountHelp(session: Session, actions: Actions, signal: AbortSigna
     }
     if (event.altKey || isTyping(event.target)) return null;
     if (event.key === '?') return openHelp;
+    if (event.key === '/') return session.active ? focusFilter : null;
     if (event.key === 'g' || event.key === 'G') return session.active ? actions.goTo : null;
     const isZoomed = (session.place?.path.length ?? 0) > 0;
     return event.key === 'Backspace' && isZoomed ? () => session.up() : null;
