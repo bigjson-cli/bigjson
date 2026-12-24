@@ -3,7 +3,7 @@ import type { HistoryEntry, Prefs, PrefsSet } from '../../protocol/index.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import { FILTER_BYTES, FILTER_HISTORY_BYTES, FILTER_HISTORY_MAX } from '../limits.ts';
 import type { DemoServer } from '../server.ts';
-import { utf8Length } from '../text.ts';
+import { isBlank, utf8Length } from '../text.ts';
 
 const stored = new WeakMap<DemoServer, Prefs>();
 
@@ -33,7 +33,7 @@ function withoutOldest(history: HistoryEntry[]): HistoryEntry[] {
 }
 
 function used(history: HistoryEntry[], text: string): HistoryEntry[] {
-  if (!text.trim()) return history; // no filter at all
+  if (isBlank(text)) return history; // no filter at all
   if (utf8Length(text) > FILTER_BYTES) throw new Refusal('filter', 'This filter is too long');
   const known = history.find((entry) => entry.text === text);
   if (!known?.starred && bytesWithStar(history) + utf8Length(text) > FILTER_HISTORY_BYTES) {

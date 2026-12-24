@@ -7,6 +7,9 @@ const decoder = new TextDecoder();
 /** Size of a text in UTF-8 bytes. */
 export const utf8Length = (text: string): number => encoder.encode(text).length;
 
+/** `text.trim().is_empty()` in Rust. JavaScript's `trim` has other white space. */
+export const isBlank = (text: string): boolean => /^\p{White_Space}*$/u.test(text);
+
 /** The start of a text, at most `max` bytes long, cut between characters. */
 export function cutToBytes(text: string, max: number): string {
   if (text.length * 3 <= max) return text;

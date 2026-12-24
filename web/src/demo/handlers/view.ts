@@ -16,7 +16,7 @@ import { DRAW_CHECK_BYTES, FILTER_BYTES, LIMITS, WINDOW_TEXT_BYTES } from '../li
 import { Count, matches, type Pace } from '../passes.ts';
 import { QueryError } from '../query.ts';
 import type { DemoView } from '../server.ts';
-import { utf8Length } from '../text.ts';
+import { isBlank, utf8Length } from '../text.ts';
 
 export default {
   'view.open': ({ file: fileId, container: path, spec }, { id: openedBy, server, tab, afterAnswer }) => {
@@ -83,7 +83,7 @@ function filterOf(spec: ViewSpec | null): Condition | null {
   if (spec === null) return null;
   if (spec.mode !== 'filter') throw new Refusal('internal', 'This version of bigjson cannot do this yet.');
   if (utf8Length(spec.text) > FILTER_BYTES) throw new Refusal('filter', 'This filter is too long');
-  if (!spec.text.trim()) return null;
+  if (isBlank(spec.text)) return null;
   try {
     return compile(spec.text);
   } catch (error) {

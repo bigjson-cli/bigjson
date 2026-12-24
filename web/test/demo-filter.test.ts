@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { compile } from '../src/demo/evaluate.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
+import { isBlank } from '../src/demo/text.ts';
 import type {
   ServerEvent,
   View,
@@ -217,6 +218,29 @@ it('an empty filter is none', async () => {
   expect(await windowOf(tab, view)).toMatchObject({ end: 'end', checked: 0 });
   await settle();
   expect(tab.events).toEqual([]);
+});
+
+it('what is blank is what the program calls blank', async () => {
+  // `White_Space` of Unicode, as `char::is_whitespace` in Rust. JavaScript's `trim` takes
+  // U+FEFF too, and leaves U+0085.
+  const RUST = [0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0x20, 9, 10, 11, 12, 13];
+  for (let code = 0x2000; code <= 0x200a; code++) RUST.push(code);
+  const all = Array.from({ length: 0x110000 }, (_, code) => code);
+  const isBlankHere = (code: number) => isBlank(String.fromCodePoint(code));
+  expect(all.filter(isBlankHere)).toEqual(RUST.toSorted((a, b) => a - b));
+
+  const tab = connect(new DemoServer({ samples: [numbered(10)] }));
+  const either = [...RUST, ...all.filter((code) => String.fromCodePoint(code).trim() === '')];
+  for (const code of new Set(either)) {
+    const text = String.fromCodePoint(code).repeat(2);
+    await tab.ask('prefs.set', { key: 'historyClear', value: {} });
+    await tab.ask('prefs.set', { key: 'historyUse', value: text });
+    const { history } = await tab.ask('prefs.get', {});
+    expect([code, history.length]).toEqual([code, RUST.includes(code) ? 0 : 1]);
+    const opened = openView(tab, text);
+    if (RUST.includes(code)) expect(await opened).toMatchObject({ records: 10 });
+    else await expect(opened).rejects.toMatchObject({ code: 'filter' });
+  }
 });
 
 it('the last count has the whole', async () => {
