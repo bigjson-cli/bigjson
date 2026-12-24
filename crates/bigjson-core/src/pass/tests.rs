@@ -785,6 +785,8 @@ fn all_in_order(filtered: &Filtered) -> mpsc::Receiver<Result<Vec<u64>, Error>> 
                 Err(error) => break Err(error),
             }
         };
+        // It keeps the pass in use, and whoever gets the result may ask for that.
+        drop(matches);
         send.send(ended)
     });
     result
