@@ -444,6 +444,8 @@ fn a_name_that_windows_cannot_have_is_refused() {
     );
     for name in [
         "CON",
+        "CONIN$",
+        "conout$.json",
         "con",
         "PRN",
         "Aux",
@@ -466,7 +468,8 @@ fn a_name_that_windows_cannot_have_is_refused() {
         }
     }
     for name in [
-        "CONSOLE", "con1", "a.con", "COM", "COM0", "COM10", "lpt.json", "nul_", ".nul", " a", ".a",
+        "CONSOLE", "CONIN", "CONIN$1", "con1", "a.con", "COM", "COM0", "COM10", "lpt.json", "nul_",
+        ".nul", " a", ".a",
     ] {
         for new in access(name) {
             assert_eq!(new, Ok(place.at("in").join(name)), "{name:?}");

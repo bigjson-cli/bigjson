@@ -264,7 +264,11 @@ fn is_device(name: &str) -> bool {
         let mut rest = name.strip_prefix(kind).unwrap_or_default().chars();
         matches!(rest.next(), Some('1'..='9' | '¹' | '²' | '³')) && rest.next().is_none()
     };
-    matches!(name.as_str(), "CON" | "PRN" | "AUX" | "NUL") || has_number("COM") || has_number("LPT")
+    matches!(
+        name.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || has_number("COM")
+        || has_number("LPT")
 }
 
 /// Why a path cannot be used.
