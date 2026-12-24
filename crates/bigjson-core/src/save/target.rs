@@ -77,7 +77,10 @@ impl<'a> Target<'a> {
                 std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             }
             match options.open(&path) {
-                Ok(file) => return Ok((file, Temporary(path))),
+                Ok(file) => {
+                    let own = Own::of(&file, &path)?;
+                    return Ok((file, Temporary { path, own }));
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
@@ -85,46 +88,46 @@ impl<'a> Target<'a> {
         Err(io::ErrorKind::AlreadyExists.into())
     }
 
-    /// Gives the complete file the name of the target. It is closed already:
-    /// Windows gives no open file another name.
-    pub fn finish(&self, temporary: Temporary) -> Result<(), Error> {
-        self.keep_bits(&temporary.0)
-            .and_then(|()| {
-                if self.overwrite {
-                    fs::rename(&temporary.0, self.path)
-                } else {
-                    name_new(&temporary.0, self.path)
-                }
-            })
-            .map_err(|error| {
-                // Only without `overwrite` does the system say this.
-                if error.kind() == io::ErrorKind::AlreadyExists {
-                    exists(self.path)
-                } else {
-                    not_written(self.path, error)
-                }
-            })?;
+    /// Gives the complete file, which has `size` bytes, the name of the target.
+    /// It is closed already: Windows may give no open file another name.
+    ///
+    /// Others can have a right to write to the folder. So the temporary name is
+    /// not trusted: what has it now must still be the file that was written.
+    pub fn finish(&self, temporary: Temporary, size: u64) -> Result<(), Error> {
+        let Temporary { path, own } = &temporary;
+        self.name(path, own, size).map_err(|error| {
+            // Only without `overwrite` does the system say this.
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                exists(self.path)
+            } else {
+                not_written(self.path, error)
+            }
+        })?;
         drop(temporary);
         self.sync_folder();
         Ok(())
     }
 
-    /// Gives the new file the permission bits of the old one. Not those with
-    /// which a program runs as another user: this is a new content.
-    #[cfg(unix)]
-    fn keep_bits(&self, temporary: &Path) -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-
-        let Some(old) = &self.old else { return Ok(()) };
-        let bits = old.permissions().mode() & 0o777;
-        fs::set_permissions(temporary, fs::Permissions::from_mode(bits))
-    }
-
-    #[cfg(not(unix))]
-    fn keep_bits(&self, _temporary: &Path) -> io::Result<()> {
-        // Windows has no such bits, and rights come from the folder.
-        let _ = &self.old;
-        Ok(())
+    fn name(&self, temporary: &Path, own: &Own, size: u64) -> io::Result<()> {
+        let taken = || io::Error::other("another file took the place of the new one");
+        if !own.is_at(temporary, Some(size)) {
+            return Err(taken());
+        }
+        if let Some(old) = &self.old {
+            own.take_bits_of(old)?;
+        }
+        if self.overwrite {
+            fs::rename(temporary, self.path)?;
+        } else {
+            name_new(temporary, self.path)?;
+        }
+        // It can have been changed after the first look. That cannot be undone,
+        // but it must not be called a success.
+        if own.is_at(self.path, Some(size)) {
+            Ok(())
+        } else {
+            Err(taken())
+        }
     }
 
     /// Brings the new name to the disk. Not every file system can do this, and
@@ -144,11 +147,86 @@ impl<'a> Target<'a> {
 
 /// The temporary file. Dropped, it is deleted; once it has another name, nothing
 /// is there to delete.
-pub(super) struct Temporary(PathBuf);
+pub(super) struct Temporary {
+    path: PathBuf,
+    own: Own,
+}
 
 impl Drop for Temporary {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if self.own.is_at(&self.path, None) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Tells a file that was made here from any other that has its name later.
+///
+/// On Unix this is the file itself, still open: as long as it is, no other file
+/// can get its number. Windows tells the number of a file only to `unsafe` code
+/// or unstable parts of the standard library, and an open file may not get
+/// another name everywhere. There it is the time at which the file was made. A
+/// new file under a name that has just become free can get the same time, so
+/// this and the size find an accident, and not every attack. What guards the
+/// file on Windows are the rights of its folder.
+struct Own {
+    #[cfg(unix)]
+    file: File,
+    #[cfg(not(unix))]
+    created: Option<std::time::SystemTime>,
+}
+
+impl Own {
+    /// For a file that was made at `path` just now. When this fails, for example
+    /// because too many files are open, it is deleted.
+    fn of(file: &File, path: &Path) -> io::Result<Self> {
+        #[cfg(unix)]
+        let own = file.try_clone().map(|file| Self { file });
+        #[cfg(not(unix))]
+        let own = file.metadata().map(|facts| Self {
+            created: facts.created().ok(),
+        });
+        own.inspect_err(|_| {
+            let _ = fs::remove_file(path);
+        })
+    }
+
+    /// Whether the path leads to this file, and not through a link. With `size`,
+    /// also whether it has that many bytes.
+    fn is_at(&self, path: &Path, size: Option<u64>) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|facts| {
+            facts.is_file() && size.is_none_or(|size| size == facts.len()) && self.is_same(&facts)
+        })
+    }
+
+    #[cfg(unix)]
+    fn is_same(&self, facts: &Metadata) -> bool {
+        use std::os::unix::fs::MetadataExt;
+
+        let own = self.file.metadata();
+        own.is_ok_and(|own| (own.dev(), own.ino()) == (facts.dev(), facts.ino()))
+    }
+
+    #[cfg(not(unix))]
+    fn is_same(&self, facts: &Metadata) -> bool {
+        facts.created().ok() == self.created
+    }
+
+    /// Gives the file the permission bits of the one that it replaces, through
+    /// the open file: a path could lead to another one by now. Not the bits with
+    /// which a program runs as another user, because this is a new content.
+    #[cfg(unix)]
+    fn take_bits_of(&self, old: &Metadata) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let bits = old.permissions().mode() & 0o777;
+        self.file.set_permissions(fs::Permissions::from_mode(bits))
+    }
+
+    /// Windows has no such bits: the rights come from the folder.
+    #[cfg(not(unix))]
+    fn take_bits_of(&self, _old: &Metadata) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -170,9 +248,9 @@ fn name_new(temporary: &Path, target: &Path) -> io::Result<()> {
 /// refused when it is taken, and is then replaced at once. So nobody ever finds
 /// a part of the content under the name.
 fn name_reserved(temporary: &Path, target: &Path) -> io::Result<()> {
-    File::create_new(target)?;
+    let reserved = Own::of(&File::create_new(target)?, target)?;
     let renamed = fs::rename(temporary, target);
-    if renamed.is_err() {
+    if renamed.is_err() && reserved.is_at(target, Some(0)) {
         let _ = fs::remove_file(target);
     }
     renamed

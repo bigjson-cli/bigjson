@@ -641,6 +641,69 @@ fn a_link_is_replaced_and_not_followed() {
     assert_eq!(folder.names(), ["file", "link", "nowhere"]);
 }
 
+/// Somebody else who may write to the folder puts something of theirs in the
+/// place of the temporary file.
+#[cfg(unix)]
+#[test]
+fn a_file_in_the_place_of_the_temporary_one_is_not_taken() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let mode = |path: &Path| {
+        fs::metadata(path)
+            .expect("it is there")
+            .permissions()
+            .mode()
+    };
+    for overwrite in [false, true] {
+        for is_link in [false, true] {
+            let [folder, elsewhere] = [(); 2].map(|()| Folder::new());
+            let [target, secret] = [folder.at("a.jsonl"), elsewhere.at("secret")];
+            fs::write(&secret, "secret").expect("a file");
+            fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).expect("a mode");
+            if overwrite {
+                fs::write(&target, "old").expect("a file");
+                fs::set_permissions(&target, fs::Permissions::from_mode(0o666)).expect("a mode");
+            }
+            let mut planted = None;
+            let result = export_five(&target, overwrite, &Cancel::new(), |asked| {
+                if asked == 2 {
+                    let mut names = folder.names();
+                    names.retain(|name| name.ends_with(".tmp"));
+                    let temporary = folder.at(&names[0]);
+                    fs::remove_file(&temporary).expect("it goes");
+                    if is_link {
+                        symlink(&secret, &temporary).expect("a link");
+                    } else {
+                        fs::write(&temporary, "planted").expect("a file");
+                    }
+                    planted = Some(temporary);
+                }
+                Ok(())
+            });
+            assert_not_written(&result, &target);
+            assert_eq!(mode(&secret) & 0o7777, 0o600);
+            assert_eq!(read_text(&secret), "secret");
+            if overwrite {
+                assert!(
+                    fs::symlink_metadata(&target)
+                        .expect("it is there")
+                        .is_file()
+                );
+                assert_eq!(read_text(&target), "old");
+                assert_eq!(mode(&target) & 0o7777, 0o666);
+            } else {
+                assert!(fs::symlink_metadata(&target).is_err());
+            }
+            // It is not ours, so it is not deleted.
+            let planted = planted.expect("it was planted");
+            assert_eq!(
+                read_text(&planted),
+                if is_link { "secret" } else { "planted" }
+            );
+        }
+    }
+}
+
 #[test]
 fn a_panic_leaves_nothing() {
     let folder = Folder::new();
