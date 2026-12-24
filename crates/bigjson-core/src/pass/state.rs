@@ -82,7 +82,7 @@ enum Slot {
 }
 
 /// The sums over all chunks that are done.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Tally {
     pub(super) matched: u64,
     pub(super) checked: u64,
@@ -564,6 +564,22 @@ impl Pass {
         })
     }
 
+    /// Whether the sums are those of the chunks.
+    #[cfg(test)]
+    pub(super) fn is_sound(&self) -> bool {
+        let done = self.slots.iter().filter_map(|slot| match slot {
+            Slot::Done(checked) => Some(checked),
+            Slot::Open(_) | Slot::Running(_) => None,
+        });
+        let mut tally = Tally::default();
+        done.for_each(|checked| tally.add(checked));
+        let spots: usize = self.densities().map(|density| density.spots().len()).sum();
+        let is_open = |index: &u64| matches!(self.slots[in_memory(*index)], Slot::Open(_));
+        (tally, spots) == (self.tally, self.spots)
+            && self.open.iter().all(is_open)
+            && self.open.len() + self.running as usize + tally.done == self.slots.len()
+    }
+
     /// The records and the matches of each chunk that is done.
     #[cfg(test)]
     pub(super) fn results(&self) -> impl Iterator<Item = (u32, &Matches)> {
@@ -672,21 +688,29 @@ impl Pass {
     /// nobody has tested or works on, as long as those before it do not hold
     /// enough matches.
     fn wished_chunk(&self, wish: &Wish, ready: u64) -> Option<u64> {
-        let cursor = wish.cursor?;
-        let mut index = cursor.chunk;
-        let mut found = 0;
-        while found < wish.wanted {
-            match self.slots.get(in_memory(index))? {
-                Slot::Open(_) => return (index < ready).then_some(index),
-                Slot::Running(_) => {}
-                Slot::Done(checked) => {
-                    let bound = cursor.bound.filter(|_| index == cursor.chunk);
-                    found += wish.count_matches(&checked.matches, bound);
-                }
+        let cursor = wish.cursor.filter(|_| wish.wanted > 0)?;
+        let open = match wish.direction {
+            Direction::Forward => self.open.range(cursor.chunk..).next(),
+            Direction::Backward => self.open.range(..=cursor.chunk).next_back(),
+        };
+        let open = *open.filter(|&&open| open < ready)?;
+        // A file can have very many chunks, so nothing is added up in vain.
+        if wish.wanted == usize::MAX {
+            return Some(open);
+        }
+        let (mut index, mut found) = (cursor.chunk, 0);
+        while index != open && found < wish.wanted {
+            if let Some(Slot::Done(checked)) = self.slots.get(in_memory(index)) {
+                found += match cursor.bound {
+                    Some(bound) if index == cursor.chunk => {
+                        wish.count_matches(&checked.matches, bound)
+                    }
+                    _ => in_memory(u64::from(checked.matched)),
+                };
             }
             index = wish.after(index)?;
         }
-        None
+        (found < wish.wanted).then_some(open)
     }
 
     pub(super) fn wish(&mut self, id: u64, wish: Wish, container: &dyn Container) {
@@ -714,7 +738,7 @@ impl Pass {
         let Some(bound) = cursor.bound else {
             return Here::Unplaced(checked.records);
         };
-        let left = wish.count_matches(&checked.matches, Some(bound));
+        let left = wish.count_matches(&checked.matches, bound);
         let matches = match wish.direction {
             Direction::Forward => checked.matches.from(bound),
             Direction::Backward => checked.matches.before(bound),
@@ -767,12 +791,11 @@ impl Wish {
         }
     }
 
-    /// How many matches of a chunk it can find. Without a bound: all.
-    fn count_matches(&self, matches: &Matches, bound: Option<u32>) -> usize {
-        match (bound, self.direction) {
-            (None, _) => matches.count_before(u32::MAX),
-            (Some(bound), Direction::Forward) => matches.count_from(bound),
-            (Some(bound), Direction::Backward) => matches.count_before(bound),
+    /// How many matches of a chunk lie from a place on in its direction.
+    fn count_matches(&self, matches: &Matches, bound: u32) -> usize {
+        match self.direction {
+            Direction::Forward => matches.count_from(bound),
+            Direction::Backward => matches.count_before(bound),
         }
     }
 

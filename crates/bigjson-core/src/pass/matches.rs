@@ -186,9 +186,10 @@ mod tests {
             prop_assert!(matches.bytes() <= u64::from(records) / 8 + 1);
             let whole = matches.bytes() + size_of::<Matches>() as u64;
             prop_assert!(whole <= u64::from(records) / 8 + 32);
-            if chosen.is_empty() || chosen.len() == records as usize {
-                prop_assert_eq!(matches.bytes(), 0);
-            }
+            // The smaller one of the two forms.
+            let smaller = (4 * chosen.len()).min(records.div_ceil(8) as usize) as u64;
+            let is_simple = chosen.is_empty() || chosen.len() == records as usize;
+            prop_assert_eq!(matches.bytes(), if is_simple { 0 } else { smaller });
         }
 
         #[test]

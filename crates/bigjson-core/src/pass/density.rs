@@ -114,7 +114,7 @@ mod tests {
         #[test]
         fn a_coarse_grid_stays_near(
             gaps in prop::collection::vec(1..400_u64, 1..40_000),
-            chunk in 1..200_000_u64,
+            chunk in prop_oneof![1..200_000_u64, Just(u64::MAX / 4)],
         ) {
             // As a pass does it, with a chunk after the other.
             let mut chunks: Vec<Density> = Vec::new();

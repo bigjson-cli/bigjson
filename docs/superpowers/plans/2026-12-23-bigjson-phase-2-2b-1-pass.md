@@ -72,7 +72,7 @@ All in `crates/bigjson-core/`.
 - [x] Added: `a_chunk_in_work_while_the_file_grows_is_tested_again`.
 - [x] Added: `a_test_that_fails_ends_the_pass`, `a_test_that_panics_ends_the_pass`, `a_file_that_became_shorter_ends_the_pass`, `opening_again_after_a_fault_starts_anew`.
 - [x] Added: `a_dropped_search_does_not_repeat_its_chunk`, `an_export_goes_on_without_its_view`, `searches_take_turns`, `a_record_that_cannot_match_is_never_a_match`.
-- [x] Added: `a_line_condition_needs_no_other_index`, `a_kept_result_holds_no_file_open`, `the_result_that_was_used_last_stays`, `a_kept_result_grows_with_its_file`, `a_search_goes_on_into_the_new_part`, `a_place_in_a_chunk_divides_what_was_checked`, `a_document_waits_for_its_index`, `the_end_of_an_index_is_news`, `an_empty_file_is_done`, `numbers_of_matches_become_exact`, `an_export_can_be_stopped`, `an_unknown_result_is_no_match`, `a_chunk_that_ends_after_the_failure_does_not_count`, `a_failure_stops_the_other_threads`.
+- [x] Added: `a_line_condition_needs_no_other_index`, `a_kept_result_holds_no_file_open`, `the_result_that_was_used_last_stays`, `a_kept_result_grows_with_its_file`, `a_search_goes_on_into_the_new_part`, `a_place_in_a_chunk_divides_what_was_checked`, `a_document_waits_for_its_index`, `the_end_of_an_index_is_news`, `an_empty_file_is_done`, `numbers_of_matches_become_exact`, `an_export_can_be_stopped`, `an_unknown_result_is_no_match`, `a_chunk_that_ends_after_the_failure_does_not_count`, `a_failure_stops_the_other_threads`, `threads_work_together_for_a_search`, `only_the_time_of_work_counts`.
 - [x] `tests/interfaces.rs`: `Passes`, `Filtered`, `dyn RecordTest` are `Send + Sync`; `Search` and `InOrder` are `Send`.
 - [x] Commit.
 
@@ -91,8 +91,8 @@ All in `crates/bigjson-core/`.
 
 ## Task 8: Measure
 
-- [ ] `benches/pass.rs`: the table of the plan, the conditions of `benches/cond.rs`, 1, 2 and 4 threads, and the highest resident memory.
-- [ ] Commit.
+- [x] `benches/pass.rs`: the table of the plan, the conditions of `benches/cond.rs`, 1, 2 and 4 threads, and the highest resident memory.
+- [x] Commit.
 
 ## Task 9: End
 

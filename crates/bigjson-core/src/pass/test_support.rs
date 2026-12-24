@@ -95,6 +95,8 @@ pub(super) struct Spy<C: ?Sized> {
     pub(super) name: &'static str,
     pub(super) walks: Arc<Mutex<Vec<(&'static str, u64)>>>,
     pub(super) gate: Gate,
+    /// How often it was asked for its chunks.
+    pub(super) asked: AtomicUsize,
     pub(super) inner: Arc<C>,
 }
 
@@ -104,6 +106,7 @@ impl<C: Container + ?Sized + 'static> Spy<C> {
             name,
             walks: Arc::default(),
             gate,
+            asked: AtomicUsize::new(0),
             inner,
         })
     }
@@ -150,6 +153,7 @@ impl<C: Container + ?Sized> Container for Spy<C> {
     }
 
     fn chunks(&self) -> Chunks {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         self.inner.chunks()
     }
 

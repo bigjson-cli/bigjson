@@ -4,6 +4,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use proptest::prelude::*;
 
@@ -282,6 +283,7 @@ fn passes_take_turns() {
         name: "other",
         walks: Arc::clone(&one.walks),
         gate: Gate::open(),
+        asked: AtomicUsize::new(0),
         inner: lines(numbered(10, |_| true)),
     });
     let first = open(&passes, &one, "x", starts_with_x());
@@ -304,6 +306,7 @@ fn searches_take_turns() {
         name: "other",
         walks: Arc::clone(&one.walks),
         gate: Gate::open(),
+        asked: AtomicUsize::new(0),
         inner: lines(numbered(10, |_| false)),
     });
     let first = open(&passes, &one, "x", starts_with_x());
@@ -1155,18 +1158,52 @@ fn an_export_goes_on_without_its_view() {
 #[test]
 fn an_export_can_be_stopped() {
     let passes = Passes::new();
-    let file = lines(numbered(10, |_| true));
+    let file = Spy::new("file", lines(numbered(10, |_| true)), Gate::open());
     let filtered = open(&passes, &file, "x", starts_with_x());
     let mut matches = filtered.in_order();
     let cancel = Cancel::new();
     let signal = cancel.clone();
+    let before = file.asked.load(Ordering::SeqCst);
     // Nobody works, so it waits until it is stopped.
     let (send, ended) = mpsc::channel();
     thread::spawn(move || send.send(matches.next(&signal).map(|_| ())));
-    assert!(ended.try_recv().is_err());
+    // It has looked once. After that it asks the signal only while it waits.
+    wait_for("the search", || file.asked.load(Ordering::SeqCst) > before);
     cancel.cancel();
     let ended = ended.recv_timeout(PATIENCE).expect("it ends");
     assert_eq!(ended.expect_err("it stops").code(), ErrorCode::Cancelled);
+}
+
+#[test]
+fn threads_work_together_for_a_search() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| false)), Gate::shut());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    filtered.stop_counting();
+    let _search = filtered.search(6 * CHUNK, Direction::Backward, true);
+    let _workers = workers(&passes, 3);
+    wait_for("three chunks", || file.gate.waiting() == 3);
+    let mut walked = file.walked();
+    walked.sort_unstable();
+    assert_eq!(walked, [4, 5, 6]);
+    file.gate.let_through(usize::MAX);
+}
+
+#[test]
+fn only_the_time_of_work_counts() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(2, |_| true)), Gate::shut());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    assert_eq!(filtered.count().elapsed, Duration::ZERO);
+    let _workers = workers(&passes, 1);
+    wait_for("the first chunk", || file.gate.waiting() == 1);
+    let first = filtered.count().elapsed;
+    wait_for("time to pass", || filtered.count().elapsed > first);
+    file.gate.let_through(usize::MAX);
+    let elapsed = wait_until_done(&filtered).elapsed;
+    assert!(elapsed > first);
+    another_pass_runs(&passes);
+    assert_eq!(filtered.count().elapsed, elapsed);
 }
 
 #[test]
@@ -1352,7 +1389,9 @@ proptest! {
             // Also while it runs.
             let count = filtered.count();
             prop_assert_eq!(count.density.iter().sum::<u64>(), count.matched);
+            prop_assert!(passes.state().passes.values().all(super::state::Pass::is_sound));
             let count = wait_until_done(&filtered);
+            prop_assert!(passes.state().passes.values().all(super::state::Pass::is_sound));
             prop_assert_eq!(count.density.iter().sum::<u64>(), count.matched);
             prop_assert_eq!(same_but_time(fresh(&text[..cut]), &count), count);
         }
