@@ -355,7 +355,7 @@ proptest! {
     fn whole_chunks_never_change_a_pass(
         file in prop_oneof![lines_file(), document_file()],
         condition in prop::sample::select(conditions()),
-        chunk_bytes in 1..2_000_u64,
+        chunk_bytes in prop_oneof![1..200_u64, 1..20_000_u64],
         read_bytes in 1..150_u64,
         threads in 1..=4_usize,
         seed in any::<u64>(),

@@ -64,9 +64,10 @@ impl Checked {
     }
 }
 
-/// So many open records of a chunk are found and read one by one. With more of them
-/// the chunk is walked. See the table in the task list of package 2x-b.
-const PICKED_MAX: u32 = 16;
+/// Up to so many open records of a chunk are found and read one by one. With more of
+/// them the chunk is walked. Measured: up to here a walk is faster only for large
+/// items of a list, and beyond it there is little left to win for lines.
+const PICKED_MAX: u32 = 64;
 
 /// How much of a record is read before the signal is asked again.
 const PIECE_BYTES: usize = 1 << 20;
@@ -126,6 +127,9 @@ impl Job {
         let mut last_end = None;
         let records = self.container.walk(&self.chunk, how, &mut |walked| {
             last_end = walked.record.text_end;
+            if self.is_passed_over(walked.text)? {
+                return Ok(());
+            }
             match self.ask(&walked.record, walked.key.as_deref(), walked.text)? {
                 Said::No => {}
                 Said::Match { is_broken } => {
@@ -139,17 +143,23 @@ impl Job {
         Ok(self.checked(records, findings, is_open_ended.then_some(end), false))
     }
 
-    /// Tests one record.
-    #[inline]
-    fn ask(&self, record: &Record, key: Option<&str>, text: Option<&[u8]>) -> Result<Said, Error> {
+    /// Whether a record need not be tested, because its text shows that it does not
+    /// match. In many passes this is all that is done for most records, so it stands
+    /// apart from [`ask`](Self::ask).
+    #[inline(always)]
+    fn is_passed_over(&self, text: Option<&[u8]>) -> Result<bool, Error> {
         // Also here, because a test can be slow and ignore the signal, and one read
         // can hold very many records.
         if self.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        if text.is_some_and(|text| self.test.cannot_match(text)) {
-            return Ok(Said::No);
-        }
+        Ok(text.is_some_and(|text| self.test.cannot_match(text)))
+    }
+
+    /// Tests one record that is not passed over. Inlined, because a call for each
+    /// record costs a pass with many matches about 3 in 100.
+    #[inline(always)]
+    fn ask(&self, record: &Record, key: Option<&str>, text: Option<&[u8]>) -> Result<Said, Error> {
         let candidate = Candidate {
             text,
             bytes: record.text().map_or(0, Span::len),
@@ -264,7 +274,7 @@ impl Job {
             return Ok(());
         }
         let records = self.container.walk(&self.chunk, how, &mut |walked| {
-            if has_bit(&answered.open, walked.position) {
+            if has_bit(&answered.open, walked.position) && !self.is_passed_over(walked.text)? {
                 let said = self.ask(&walked.record, walked.key.as_deref(), walked.text)?;
                 each(walked.position, walked.record.start, said);
             }
@@ -288,6 +298,9 @@ impl Job {
     ) -> Result<Said, Error> {
         let span = record.text().ok_or(Error::Changed)?;
         if span.len() > TESTED_RECORD_MAX_BYTES {
+            if self.is_passed_over(None)? {
+                return Ok(Said::No);
+            }
             return self.ask(record, None, None);
         }
         let is_large = span.len() > TESTED_ALONE_ABOVE_BYTES;
@@ -303,7 +316,11 @@ impl Job {
             }
             at += piece.len() as u64;
         }
-        let said = self.ask(record, None, Some(buffer));
+        let said = if self.is_passed_over(Some(buffer))? {
+            Ok(Said::No)
+        } else {
+            self.ask(record, None, Some(buffer))
+        };
         if is_large {
             // The memory goes before others may take as much.
             *buffer = Vec::new();

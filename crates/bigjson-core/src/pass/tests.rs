@@ -2306,8 +2306,10 @@ fn open_records_are_tested() {
             "{length} bytes at {offset} were read"
         );
     }
-    assert_eq!(run("sixteen", (0..16).map(|at| at * 30).collect()).0, 16);
     assert_eq!(run("seventeen", (0..17).map(|at| at * 30).collect()).0, 17);
+    // Up to 64 they are read one by one, and more in a walk.
+    assert_eq!(run("sixty-four", (0..64).map(|at| at * 7).collect()).0, 64);
+    assert_eq!(run("sixty-five", (0..65).map(|at| at * 7).collect()).0, 65);
     assert_eq!(run("all", (0..512).collect()).0, 512);
     assert_eq!(run("none", vec![]), (0, vec![]));
 }
@@ -2316,7 +2318,7 @@ fn open_records_are_tested() {
 fn large_open_records_are_tested() {
     // The records are above the limits for one at a time and for reading at all.
     let long = |mib: u64| "y".repeat(usize::try_from(mib * MIB).expect("it is in memory"));
-    let small = "{\"a\":1}\n".repeat(30);
+    let small = "{\"a\":1}\n".repeat(50);
     let text = format!(
         "{small}{{\"a\":1,\"b\":\"{}\"}}\n{{\"a\":1,\"b\":\"{}\"}}\n{small}",
         long(17),
@@ -2329,7 +2331,7 @@ fn large_open_records_are_tested() {
     ));
     let passes = Passes::new();
     let _workers = workers(&passes, 1);
-    for (condition, matched, too_large) in [("a == 1", 61, 1), ("$bytes > 100", 2, 0)] {
+    for (condition, matched, too_large) in [("a == 1", 101, 1), ("$bytes > 100", 2, 0)] {
         let held = Arc::new(Mutex::new(Vec::new()));
         let test = ByCondition::of(condition);
         let (asks, seen) = (ByCondition::of(condition), Arc::clone(&held));
@@ -2345,7 +2347,7 @@ fn large_open_records_are_tested() {
                 asks.test(record, cancel)
             })
         };
-        for (name, first) in [("few", 28), ("all", 0)] {
+        for (name, first) in [("few", 48), ("all", 0)] {
             let calls = Arc::clone(&test);
             let whole = ByChunk::new(Arc::clone(&watching), move |container, chunk, how| {
                 let is_open = |position| position >= first;
@@ -2356,7 +2358,7 @@ fn large_open_records_are_tested() {
             let count = wait_until_done(&filtered);
             assert_eq!(
                 (count.matched, count.too_large, count.checked, count.broken),
-                (matched, too_large, 62, 0),
+                (matched, too_large, 102, 0),
                 "{condition}, {name}"
             );
             assert_eq!(*lock(&held), [(17, true, true), (65, false, false)]);
@@ -2426,13 +2428,14 @@ fn a_chunk_that_is_answered_wrongly_long_is_a_fault() {
             answered.records += 1;
             answered.starts.push(1_279);
             // More than are read one by one.
-            answered.open[0] = u64::MAX << 1 & !answered.matches[0];
+            answered.matches = vec![1, 0];
+            answered.open = vec![u64::MAX << 1, (1 << 17) - 1];
         }),
         ("only a record too many", |answered| {
             answered.records += 1;
             answered.matches.fill(0);
             answered.starts.clear();
-            answered.open[0] = u64::MAX;
+            answered.open = vec![u64::MAX, (1 << 17) - 1];
         }),
     ];
     // Two chunks of 80 lines of 8 bytes.
@@ -2593,6 +2596,9 @@ fn an_answer_can_be_stopped() {
         let test = {
             let (began, stopped) = (Arc::clone(&began), Arc::clone(&stopped));
             ByChunk::new(starts_with_x(), move |container, chunk, how| {
+                if chunk.index == 0 {
+                    return Ok(None);
+                }
                 began.fetch_add(1, Ordering::SeqCst);
                 wait_for("the signal", || how.cancel.is_cancelled());
                 stopped.fetch_add(1, Ordering::SeqCst);
@@ -2609,15 +2615,18 @@ fn an_answer_can_be_stopped() {
         };
         let filtered = open(&passes, &file, "x", test);
         let _workers = workers(&passes, 1);
-        wait_for("the first chunk", || began.load(Ordering::SeqCst) == 1);
+        wait_for("the second chunk", || began.load(Ordering::SeqCst) == 1);
         drop(filtered);
         another_pass_runs(&passes);
         assert_eq!(
             (began.load(Ordering::SeqCst), stopped.load(Ordering::SeqCst)),
             (1, 1)
         );
-        // Nothing counts, so nothing is kept.
-        assert_eq!(passes.state().passes.len(), 1);
+        // Only the first chunk counts.
+        let state = passes.state();
+        let kept = state.passes.values().next().expect("it is kept");
+        assert_eq!(kept.tally.checked, 8);
+        drop(state);
     }
 }
 
