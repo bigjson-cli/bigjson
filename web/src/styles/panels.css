@@ -144,6 +144,18 @@
   color: var(--text-faint);
 }
 
+/* --------------------------------------------------------------- the count */
+.filterbar {
+  position: relative;
+}
+.count-progress {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: var(--accent);
+}
+
 /* --------------------------------------------- where the records would be */
 .nothing {
   position: absolute;

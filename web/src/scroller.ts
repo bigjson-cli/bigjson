@@ -684,9 +684,31 @@ export class Scroller {
     const isAtEnd = tail === 'end' && bottom <= this.#height + 0.5;
     const isAll = isAtEnd && first.index === 0 && first.y === 0 && source.next(first.id, -1) === 'end';
     const top = source.fraction(first.id, first.index / first.lines.length);
-    const end = isAtEnd ? 1 : source.fraction(last.id, (last.index + 1) / last.lines.length);
     this.#fraction = isAll ? 0 : isAtEnd ? 1 : top;
-    this.#bar.update(this.#fraction, end - top, isAll);
+    this.#bar.update(this.#fraction, this.#shareOnScreen(rows.slice(0, rows.indexOf(last) + 1)), isAll);
+  }
+
+  /** The bytes of the records on screen, as a part of all. What a filter hides between them does not count. */
+  #shareOnScreen(rows: readonly Row[]): number {
+    const source = this.#source as Source;
+    let share = 0;
+    rows.forEach((row, index) => {
+      if (rows[index - 1]?.id === row.id) return;
+      const last = rows.findLast(({ id }) => id === row.id) as Row;
+      const count = row.lines.length;
+      share += source.fraction(row.id, (last.index + 1) / count) - source.fraction(row.id, row.index / count);
+    });
+    return share;
+  }
+
+  /** The matches in each part of the container, for the scrollbar. No row is drawn for it. */
+  setTicks(ticks: readonly number[] | null): void {
+    this.#bar.setTicks(ticks);
+  }
+
+  /** The colours of the page are others now. */
+  recolour(): void {
+    this.#bar.drawTicks();
   }
 
   // -------------------------------------------------------- the current line

@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 // The scrollbar, alone and with the data view. The track is 440 pixels high.
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import { Stepper } from '../src/demo/server.ts';
 import type { ViewRecord } from '../src/protocol/index.ts';
 import { Scrollbar } from '../src/scrollbar.ts';
 import { until } from './backend.ts';
@@ -227,4 +228,114 @@ it('the track pages', async () => {
   press(5);
   await settle();
   expect(shown.numbers()[0]).toBe('499,981');
+});
+
+/** What was painted on the canvas since it was cleared last: the opacity of each row of pixels. */
+function paintings() {
+  const rows = new Map<number, number>();
+  const pen = {
+    globalAlpha: 1,
+    fillStyle: '',
+    clearRect: () => rows.clear(),
+    fillRect: (_x: number, y: number, _width: number, height: number) => {
+      for (let row = y; row < y + height; row++) {
+        if (rows.has(row)) throw new Error(`Row ${row} is painted twice.`);
+        rows.set(row, pen.globalAlpha);
+      }
+    },
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(pen as never);
+  return { rows, pen };
+}
+
+describe('the marks', () => {
+  const make = () => {
+    const track = document.createElement('div');
+    document.body.replaceChildren(track);
+    const bar = new Scrollbar(track, { seek: vi.fn(), page: vi.fn(), release: vi.fn(), tip: () => '' });
+    bar.update(0, 0.1, false);
+    return { bar, canvas: track.querySelector('canvas') as HTMLCanvasElement };
+  };
+
+  it('marks on the scrollbar', () => {
+    const { rows } = paintings();
+    const { bar } = make();
+    bar.setTicks([0, 1, 100, 0]); // each is 110 pixels high
+    expect(rows.get(0)).toBeUndefined();
+    expect(rows.get(109)).toBeUndefined();
+    expect(rows.get(110)).toBe(0.12);
+    expect(rows.get(219)).toBe(0.12);
+    expect(rows.get(220)).toBe(0.55);
+    expect(rows.get(330)).toBeUndefined();
+    // More parts than pixels: one that has something is seen, and nothing adds up.
+    const ticks = Array<number>(1_024).fill(0);
+    Object.assign(ticks, { 0: 50, 1: 100, 512: 1 });
+    bar.setTicks(ticks);
+    expect([...rows]).toEqual([
+      [0, 0.55],
+      [220, 0.12],
+    ]);
+  });
+
+  it('the marks fit the height and the theme', () => {
+    const { rows, pen } = paintings();
+    const { bar, canvas } = make();
+    expect(canvas.hidden).toBe(true);
+    bar.setTicks([1, 0]);
+    expect([canvas.hidden, canvas.height, rows.size]).toEqual([false, HEIGHT, HEIGHT / 2]);
+    canvas.style.color = 'red';
+    bar.drawTicks();
+    expect(pen.fillStyle).toBe('red');
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(100);
+    bar.update(0, 0.1, false);
+    expect([canvas.height, rows.size]).toEqual([100, 50]);
+    bar.setTicks(null);
+    expect(canvas.hidden).toBe(true);
+  });
+});
+
+/** `count` records of one size. Every fourth has `"hit":1`. */
+const sparse = (count: number) =>
+  fileOf(Array.from({ length: count }, (_, n) => `{"hit":${n % 4 === 0 ? 1 : 0},"n":${10_000 + n}}`));
+
+it('a filter does not move the thumb', async () => {
+  const shown = await show({ samples: [sparse(250)] });
+  shown.session.goTo({ number: 101 });
+  await settle();
+  const before = shown.thumb();
+  const fraction = shown.view.top?.fraction;
+  expect(fraction).toBeCloseTo(0.4, 2);
+  await shown.session.setFilter('hit == 1');
+  await until(() => shown.numbers()[1] === '105', 'the matches');
+  await settle();
+  expect(shown.numbers()[0]).toBe('101');
+  expect(shown.view.top?.fraction).toBe(fraction);
+  expect(before.height).toBeGreaterThan(28);
+  // The records on screen now lie far apart, but there are no more of them.
+  expect(shown.thumb().height).toBeCloseTo(before.height, 0);
+  expect(shown.thumb().top).toBeCloseTo(before.top, 0);
+});
+
+it('a count draws no row', async () => {
+  const { rows: painted } = paintings();
+  const filtering = { records: 1, step: new Stepper() };
+  const shown = await show({ samples: [sparse(100)], filtering });
+  const { session, backend } = shown;
+  await session.setFilter('hit == 1');
+  await until(() => shown.numbers()[0] === '1', 'the first match');
+  // The next one is searched for until the test ends. After this note nothing is left to draw.
+  await until(() => shown.notes().length > 0, 'the note');
+  const frame = vi.fn();
+  session.on('frame', frame);
+  const view = session.place?.windows?.view.id;
+  for (let checked = 1; checked <= 10; checked++) {
+    const facts = { matched: 1, checked, total: 100, share: 0.1, skipped: 0, broken: 0, elapsed: 1 };
+    backend.push({ ev: 'view.count', view, ...facts, done: false, ticks: [0, 0, checked, 0] });
+    await settle();
+  }
+  expect(painted.get(220)).toBe(0.55);
+  expect(frame).not.toHaveBeenCalled();
+  await session.setFilter('');
+  await settle();
+  expect((shown.host.querySelector('canvas') as HTMLElement).hidden).toBe(true);
 });

@@ -3,8 +3,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { layOut } from '../src/demo/containers.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import type { ViewRecord } from '../src/protocol/index.ts';
+import type { ViewCount, ViewRecord } from '../src/protocol/index.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget } from '../src/session.ts';
 import { until } from './backend.ts';
@@ -145,4 +146,70 @@ it('a reload forgets the count of a zoomed container', async () => {
   await session.reload(session.files[0] as never);
   await until(() => Boolean(session.place?.windows) && session.place?.windows !== old, 'the new view');
   expect([text('st-records'), text('st-index')]).toEqual(['', 'indexing']);
+});
+
+/** A page with a filter whose count is told by the test. */
+async function counting() {
+  // The passes of the demo never go on by themselves.
+  const filtering = { records: 1, step: new Stepper() };
+  const { backend, session } = await openPage({ samples: [events], filtering });
+  await session.setFilter('level == "error"');
+  const facts = { matched: 0, checked: 0, total: null, share: 0, done: false, skipped: 0, broken: 0 };
+  const tell = (count: Partial<ViewCount>) => {
+    const view = session.place?.windows?.view.id;
+    backend.push({ ev: 'view.count', view, elapsed: 0, ticks: [], ...facts, ...count });
+    return text('st-count');
+  };
+  return { backend, session, tell };
+}
+const DONE = { matched: 1_234, checked: 102_833, total: 102_833, share: 1, done: true, elapsed: 3_100 };
+
+it('the status bar counts', async () => {
+  const { backend, session, tell } = await counting();
+  const isRunning = () => !$('st-cancel').hidden;
+  expect(tell({ share: 0.4099, matched: 500, checked: 40_000 })).toBe('counting… 40%');
+  expect([$('st-filter').hidden, isRunning()]).toEqual([false, true]);
+  $('st-cancel').click();
+  await until(() => session.place?.count?.cancelled === true, 'the stop');
+  expect(backend.count('cancel')).toBe(1);
+  expect(tell({ share: 0.4, matched: 500, checked: 40_000, cancelled: true })).toBe(
+    'counting stopped at 40%',
+  );
+  expect(isRunning()).toBe(false);
+  expect(tell(DONE)).toBe('1,234 match · 1.2% · counted in 3.1 s');
+  expect(isRunning()).toBe(false);
+  await session.setFilter('');
+  expect($('st-filter').hidden).toBe(true);
+});
+
+it('records too large are told', async () => {
+  const { tell } = await counting();
+  expect(tell({ ...DONE, skipped: 2 })).toBe(
+    '1,234 match · 1.2% · counted in 3.1 s · 2 records too large to test',
+  );
+  expect(tell({ ...DONE, skipped: 1 })).toMatch(/ · 1 record too large to test$/);
+  expect(tell(DONE)).not.toContain('too large');
+});
+
+it('a rare match is not nothing', async () => {
+  const { tell } = await counting();
+  const rare = { ...DONE, checked: 1_000_000, total: 1_000_000 };
+  expect(tell({ ...rare, matched: 1 })).toMatch(/^1 match · <0\.01% · /);
+  expect(tell({ ...rare, matched: 0 })).toMatch(/^0 match · 0% · /);
+});
+
+it('the line under the bar shows the progress', async () => {
+  const { session, tell } = await counting();
+  const line = $('count-progress');
+  tell({ share: 0.4 });
+  expect([line.hidden, line.style.width]).toEqual([false, '40%']);
+  tell({ share: 0.4, cancelled: true });
+  expect(line.hidden).toBe(true);
+  tell({ share: 0.9 });
+  expect([line.hidden, line.style.width]).toEqual([false, '90%']);
+  tell(DONE);
+  expect(line.hidden).toBe(true);
+  tell({ share: 0.9 });
+  await session.setFilter('');
+  expect(line.hidden).toBe(true);
 });

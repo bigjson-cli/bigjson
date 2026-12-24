@@ -10,14 +10,14 @@ All paths are below `web/`. Work is test-first: the tests of a task, see them fa
 
 Files: `src/{statusbar,scrollbar,scroller,dataview}.ts`, `src/styles/{data,panels}.css`; `test/{statusbar,scrollbar}.test.ts`.
 
-- [ ] `the status bar counts`: `counting… 40%` with `Cancel`; `counting stopped at 40%`; `1,234 match · 1.2% · counted in 3.1 s`
-- [ ] `records too large are told`: `skipped` 2 and 1, at the end of the text
-- [ ] `a rare match is not nothing`: 1 of 1,000,000 is `<0.01%`
-- [ ] `the line under the bar shows the progress`: `#count-progress` is as wide as `share`, and gone at the end
-- [ ] `marks on the scrollbar`: `ticks` 0, 1, 100: no mark, 0.12, 0.55
-- [ ] **+** `the marks fit the height and the theme`: drawn again when the track has another height or the theme changes; gone without a count
-- [ ] `a filter does not move the thumb`: the same fraction, also the same height of the thumb when the records are of one size
-- [ ] **+** `a count draws no row`: ten counts, and no frame of the rows
+- [x] `the status bar counts`: `counting… 40%` with `Cancel`; `counting stopped at 40%`; `1,234 match · 1.2% · counted in 3.1 s`
+- [x] `records too large are told`: `skipped` 2 and 1, at the end of the text
+- [x] `a rare match is not nothing`: 1 of 1,000,000 is `<0.01%`
+- [x] `the line under the bar shows the progress`: `#count-progress` is as wide as `share`, and gone at the end
+- [x] `marks on the scrollbar`: `ticks` 0, 1, 100: no mark, 0.12, 0.55
+- [x] **+** `the marks fit the height and the theme`: drawn again when the track has another height or the theme changes; gone without a count
+- [x] `a filter does not move the thumb`: the same fraction, also the same height of the thumb when the records are of one size
+- [x] **+** `a count draws no row`: ten counts, and no frame of the rows
 
 Commit: `feat: show the count and where the matches are`
 

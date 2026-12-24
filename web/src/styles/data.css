@@ -236,6 +236,14 @@
 .track.off .thumb {
   visibility: hidden;
 }
+/* Where the matches are. The colour is read by scrollbar.ts. */
+.track canvas {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 3px;
+  color: var(--accent);
+}
 .thumb {
   position: absolute;
   inset: 0 2px auto;

@@ -1,8 +1,14 @@
 // The scrollbar. It speaks in fractions of the container (0 to 1) and knows
-// nothing about records; the data view decides what a fraction means.
+// nothing about records; the data view decides what a fraction means. Behind the
+// thumb it marks the parts in which the filter has found something.
 import { h } from './dom.ts';
 
 const MIN_THUMB = 28; // pixels
+const MARK_WIDTH = 3; // pixels, as in data.css
+/** The opacity of the part with the most matches … */
+const STRONGEST_MARK = 0.55;
+/** … and of one with hardly any: a single match must be seen. */
+const FAINTEST_MARK = 0.12;
 
 export interface ScrollbarEvents {
   /** The thumb was dragged to this fraction. */
@@ -16,18 +22,23 @@ export interface ScrollbarEvents {
 
 export class Scrollbar {
   readonly #track: HTMLElement;
+  /** Not one element for each mark: the thumb moves over them with every frame. */
+  readonly #marks = h('canvas', { hidden: true, 'aria-hidden': 'true' });
   readonly #thumb = h('div.thumb');
   readonly #tip = h('div.thumb-tip', { hidden: true });
   readonly #on: ScrollbarEvents;
   #fraction = 0;
   #thumbHeight = MIN_THUMB;
+  #ticks: readonly number[] | null = null;
+  /** The height for which the marks were painted. */
+  #marksHeight = 0;
   /** From the top of the thumb to the pointer, while it is dragged. */
   #grip: number | null = null;
 
   constructor(track: HTMLElement, on: ScrollbarEvents) {
     this.#track = track;
     this.#on = on;
-    track.append(this.#thumb, this.#tip);
+    track.append(this.#marks, this.#thumb, this.#tip);
     track.addEventListener('pointerdown', (event) => this.#press(event));
     track.addEventListener('pointermove', (event) => this.#move(event));
     track.addEventListener('pointerup', () => this.#release());
@@ -45,6 +56,39 @@ export class Scrollbar {
     // A dragged thumb belongs to the pointer, not to the record that was found.
     if (this.#grip === null) this.#fraction = Math.min(1, Math.max(0, fraction));
     this.#paint();
+    if (height !== this.#marksHeight) this.drawTicks();
+  }
+
+  /** The number of matches in each of the equal parts of the container; `null` without a filter. */
+  setTicks(ticks: readonly number[] | null): void {
+    if (ticks === this.#ticks) return;
+    this.#ticks = ticks;
+    this.drawTicks();
+  }
+
+  /** Paints the marks. To be called again when the theme has changed. */
+  drawTicks(): void {
+    const canvas = this.#marks;
+    const ticks = this.#ticks;
+    canvas.hidden = ticks === null;
+    const height = this.#track.clientHeight;
+    this.#marksHeight = height;
+    if (!ticks || height === 0) return;
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = Math.round(MARK_WIDTH * ratio);
+    canvas.height = Math.round(height * ratio);
+    canvas.style.height = `${height}px`;
+    const pen = canvas.getContext('2d');
+    if (!pen) return;
+    pen.clearRect(0, 0, canvas.width, canvas.height);
+    pen.fillStyle = getComputedStyle(canvas).color;
+    const most = ticks.reduce((a, b) => Math.max(a, b), 0);
+    marksOf(ticks, canvas.height).forEach((count, y) => {
+      if (count === 0) return;
+      // A share of the fullest part, so that an even spread is a calm band.
+      pen.globalAlpha = Math.max(FAINTEST_MARK, (STRONGEST_MARK * count) / most);
+      pen.fillRect(0, y, canvas.width, 1);
+    });
   }
 
   /** The pixels that the thumb can move. */
@@ -92,4 +136,16 @@ export class Scrollbar {
     this.#track.classList.remove('dragging');
     this.#on.release();
   }
+}
+
+/** The matches for each row of pixels. Where parts share a row, the fullest one counts. */
+function marksOf(ticks: readonly number[], height: number): number[] {
+  const rows = new Array<number>(height).fill(0);
+  ticks.forEach((count, part) => {
+    if (count === 0) return;
+    const from = Math.floor((part / ticks.length) * height);
+    const to = Math.max(from + 1, Math.floor(((part + 1) / ticks.length) * height));
+    for (let y = from; y < to; y++) rows[y] = Math.max(rows[y] ?? 0, count);
+  });
+  return rows;
 }

@@ -1,7 +1,8 @@
 // The status bar, and "Go to".
 import { $, h } from './dom.ts';
-import { formatBytes, formatCount, formatPercent, plural } from './format.ts';
+import { formatBytes, formatCount, formatPercent, formatSeconds, plural } from './format.ts';
 import { closePopover, openPopover, togglePopover } from './layers.ts';
+import type { ViewCount } from './protocol/index.ts';
 import type { GoTarget, Session } from './session.ts';
 
 export interface StatusBar {
@@ -24,12 +25,31 @@ export function parseTarget(input: string): GoTarget | null {
   return { number: Math.min(Number(number), Number.MAX_SAFE_INTEGER) };
 }
 
+/** How far a count is, or what it has found. */
+function describe({ matched, checked, share, done, cancelled, elapsed, skipped }: ViewCount): string {
+  const facts: string[] = [];
+  if (cancelled) facts.push(`counting stopped at ${formatPercent(share, 0)}`);
+  else if (!done) facts.push(`counting… ${Math.floor(share * 100)}%`);
+  else {
+    const part = formatPercent(matched / Math.max(1, checked), 2).replace(/(\.\d)0%$/, '$1%');
+    facts.push(`${formatCount(matched)} match`, part);
+    facts.push(`counted in ${formatSeconds(elapsed)}`);
+  }
+  if (skipped > 0) facts.push(`${plural(skipped, 'record')} too large to test`);
+  return facts.join(' · ');
+}
+
 export function mountStatusBar(session: Session): StatusBar {
   const format = $('st-format');
   const records = $('st-records');
   const size = $('st-size');
   const index = $('st-index');
   const position = $('st-position') as HTMLButtonElement;
+
+  const filter = $('st-filter');
+  const count = $('st-count');
+  const stop = $('st-cancel');
+  const progress = $('count-progress');
 
   const waitingText = h('span');
   const cancel = h('button', { type: 'button', onclick: () => session.stopGoing() }, 'Cancel');
@@ -53,8 +73,8 @@ export function mountStatusBar(session: Session): StatusBar {
     const info = active?.info;
     format.textContent = info?.kind.toUpperCase() ?? '';
     size.textContent = info ? formatBytes(info.size) : '';
-    const count = total();
-    records.textContent = count === null ? '' : plural(count, isObject() ? 'member' : 'record');
+    const known = total();
+    records.textContent = known === null ? '' : plural(known, isObject() ? 'member' : 'record');
     if (!active || !place) index.textContent = '';
     else if (place.path.length === 0) {
       index.textContent = active.indexed < 1 ? `indexing ${Math.floor(active.indexed * 100)}%` : 'indexed';
@@ -83,6 +103,16 @@ export function mountStatusBar(session: Session): StatusBar {
     waiting.replaceChildren(...(going ? [waitingText, cancel] : []));
   }
 
+  function showCount(): void {
+    const facts = session.place?.count ?? null;
+    const isRunning = facts !== null && !facts.done && !facts.cancelled;
+    filter.hidden = !facts;
+    stop.hidden = !isRunning;
+    count.textContent = facts ? describe(facts) : '';
+    progress.hidden = !isRunning;
+    progress.style.width = isRunning ? `${100 * facts.share}%` : '0';
+  }
+
   function openGoTo(): void {
     const input = h('input.text-input', {
       placeholder: '1204331, 60%, first or last',
@@ -90,8 +120,8 @@ export function mountStatusBar(session: Session): StatusBar {
       autocomplete: 'off',
       spellcheck: false,
     });
-    const count = total();
-    const limit = count === null ? '' : ` up to ${formatCount(count)}`;
+    const known = total();
+    const limit = known === null ? '' : ` up to ${formatCount(known)}`;
     const note = h('p.form-note', {}, `A record number${limit}, a percentage, first or last`);
     const form = h(
       'form.goto',
@@ -119,7 +149,9 @@ export function mountStatusBar(session: Session): StatusBar {
     if (session.active) togglePopover(position, openGoTo);
   };
   position.onclick = goTo;
+  stop.onclick = () => session.stopCount();
   session.on('files index place', showFacts);
+  session.on('count place files', showCount);
   session.on('frame place files', showPosition);
   session.on('going', showGoing);
   return { goTo };

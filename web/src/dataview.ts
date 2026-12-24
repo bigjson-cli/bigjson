@@ -301,7 +301,11 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     scroller.setWrap(wrap);
   }
 
-  session.on('look', applyLook);
+  session.on('look', () => {
+    applyLook();
+    scroller.recolour(); // the theme may be another one
+  });
+  session.on('count place', () => scroller.setTicks(session.place?.count?.ticks ?? null));
   session.on('place', () => {
     if (session.place) return;
     stopListening(); // the last file was closed
