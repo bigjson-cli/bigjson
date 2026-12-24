@@ -8,7 +8,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
@@ -37,7 +38,8 @@ pub(crate) use watch::COLLECT_TIME;
 use crate::browse::{Access, shown_name, shown_path};
 use crate::failure::Failure;
 use crate::folders::Folders;
-use crate::protocol::{self, ErrorCode, FileId, FileKind, OpenFile};
+use crate::pipe::Place;
+use crate::protocol::{self, ErrorCode, FileId, FileKind, InputState, OpenFile};
 use crate::server::testing::Hooks;
 use crate::server::work::Work;
 use conditions::Conditions;
@@ -50,6 +52,9 @@ use watch::{Disk, Watcher};
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// How long closed files are collected before the pages are told.
+const LIST_PAUSE: Duration = Duration::from_millis(20);
 
 /// All open files. Clones share them.
 #[derive(Clone)]
@@ -72,6 +77,44 @@ struct Shared {
     /// The threads of the core start tasks here.
     runtime: Handle,
     watcher: Watcher,
+    own_copy: OwnCopy,
+    /// A task is about to tell the list of files.
+    is_list_due: AtomicBool,
+}
+
+/// The one file that bigjson itself writes while it is open: the copy of
+/// standard input.
+#[derive(Default)]
+struct OwnCopy {
+    path: OnceLock<PathBuf>,
+    /// Its end is the end of the reading, and the copy is deleted.
+    place: OnceLock<Place>,
+    is_complete: AtomicBool,
+    /// Held while a part is written, and while the file is compared. The system
+    /// changes size and time one after the other, and between the two the file
+    /// looks as if it had changed in another way than by growing.
+    turn: Mutex<()>,
+}
+
+impl OwnCopy {
+    fn is_at(&self, path: &Path) -> bool {
+        self.path.get().is_some_and(|own| own == path)
+    }
+
+    /// Keeps the file at `path` as it is, if it is this one.
+    fn hold(&self, path: &Path) -> Option<MutexGuard<'_, ()>> {
+        self.is_at(path).then(|| lock(&self.turn))
+    }
+
+    fn state(&self, path: &Path) -> Option<InputState> {
+        self.is_at(path).then(|| {
+            if self.is_complete.load(Ordering::Acquire) {
+                InputState::Ended
+            } else {
+                InputState::Arriving
+            }
+        })
+    }
 }
 
 /// An open file, as it was when it was opened or read again. After a reload
@@ -138,6 +181,8 @@ impl Files {
             watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
             hooks,
             runtime,
+            own_copy: OwnCopy::default(),
+            is_list_due: AtomicBool::new(false),
         });
         let files = Arc::downgrade(&shared);
         shared.runtime.spawn(passes::tidy(files, links));
@@ -244,6 +289,13 @@ impl Files {
     pub(crate) fn closed(&self, gone: hub::Gone) {
         self.shared.watcher.unwatch(&gone.file.path);
         tracing::info!("Closed {:?}", gone.file.path);
+        let own = &self.shared.own_copy;
+        if own.is_at(&gone.file.path)
+            && let Some(place) = own.place.get().cloned()
+        {
+            // Deleting a large file can take a while.
+            self.shared.runtime.spawn_blocking(move || place.end());
+        }
         self.let_go_of_file(gone);
     }
 
@@ -321,6 +373,69 @@ impl Files {
         hub.files().iter().map(|file| file.path.clone()).collect()
     }
 
+    /// Names the file that bigjson itself is going to write. There is one at
+    /// most, and it is not open yet. When it is closed, `place` ends.
+    pub(crate) fn set_own_copy(&self, path: &Path, place: Place) {
+        let own = &self.shared.own_copy;
+        let is_first = own.place.set(place).is_ok() && own.path.set(path.to_owned()).is_ok();
+        debug_assert!(is_first, "standard input is read once");
+    }
+
+    /// Nothing more is written into it.
+    pub(crate) fn own_copy_is_complete(&self) {
+        let own = &self.shared.own_copy;
+        let hub = self.hub();
+        own.is_complete.store(true, Ordering::Release);
+        if own
+            .path
+            .get()
+            .is_some_and(|path| hub.file_at(path).is_some())
+        {
+            hub.tell_files();
+        }
+    }
+
+    /// Writes a part of the file that was named with
+    /// [`set_own_copy`](Self::set_own_copy), and has the open file looked at.
+    /// The system may report the writes to an open file late or not at all.
+    pub(crate) fn write_own_copy<T>(&self, path: &Path, write: impl FnOnce() -> T) -> T {
+        let written = {
+            let _turn = self.shared.own_copy.hold(path);
+            write()
+        };
+        let file = self.hub().file_at(path);
+        if let Some(file) = file {
+            self.shared.watcher.mark(&file);
+        }
+        written
+    }
+
+    /// Tells all pages which files are open, a moment later and once for all calls
+    /// that come until then. When many files are closed, the whole list would
+    /// otherwise go out for each of them. Whether this call is the first of them.
+    pub(crate) fn tell_files_soon(&self) -> bool {
+        if self.shared.is_list_due.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let shared = Arc::downgrade(&self.shared);
+        self.shared.runtime.spawn(async move {
+            tokio::time::sleep(LIST_PAUSE).await;
+            if let Some(shared) = shared.upgrade() {
+                let hub = lock(&shared.hub);
+                // A file that is closed after this is told by the next task.
+                shared.is_list_due.store(false, Ordering::Release);
+                hub.tell_files();
+            }
+        });
+        true
+    }
+
+    /// Tells the pages of a failure that no request has caused. Without a page
+    /// the next one learns of it.
+    pub(crate) fn report(&self, failure: Failure) {
+        self.hub().tell_failure(failure);
+    }
+
     /// Failures of the start, for the first tab.
     pub(crate) fn report_to_first_tab(&self, failures: impl Iterator<Item = Failure>) {
         self.hub().startup.extend(failures);
@@ -348,7 +463,10 @@ impl Files {
         if let Some(gate) = &self.shared.hooks.open_gate {
             gate.wait(cancel);
         }
-        let source = SourceFile::open(real).map_err(failure_of_file)?;
+        let source = {
+            let _still = self.shared.own_copy.hold(path);
+            SourceFile::open(real).map_err(failure_of_file)?
+        };
         let start = first_record_offset(&source)?;
         let kind = detect_kind(&source, start, path, kind.map(to_core))?;
         let identity = source.identity().clone();
@@ -361,7 +479,9 @@ impl Files {
                 if cancel.is_cancelled() {
                     return Err(Error::Cancelled.into());
                 }
-                let cache = self.shared.caches.then(|| CacheEntry {
+                // The copy goes when bigjson ends.
+                let is_kept = self.shared.caches && !self.shared.own_copy.is_at(path);
+                let cache = is_kept.then(|| CacheEntry {
                     folder: self.shared.folders.index.clone(),
                     file: path.to_owned(),
                     identity,
@@ -528,6 +648,10 @@ impl File {
             size,
             pending: 0,
             records,
+            input: self
+                .files
+                .upgrade()
+                .and_then(|files| files.own_copy.state(&self.path)),
         }
     }
 }
@@ -562,6 +686,37 @@ mod tests {
 
     use super::*;
     use crate::server::testing::runtime;
+
+    #[test]
+    fn the_list_is_told_once_for_many_closes() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let folders = Folders::under(folder.path(), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let files = Files::new(folders, access, false, Work::new(), Hooks::default());
+        let hub = files.hub();
+        // Nothing is told as long as the hub is held.
+        let first = [(); 3].map(|()| files.tell_files_soon());
+        assert_eq!(first, [true, false, false]);
+        drop(hub);
+        let tab = files.hub().add_tab().expect("it runs");
+        tab.is_greeted.store(true, Ordering::Release);
+        files.tell_files_soon();
+        let told = async { tokio::time::timeout(Duration::from_secs(20), tab.next()).await };
+        let told = runtime.block_on(told).expect("no list came");
+        assert!(told.expect("the tab is open").contains("files.updated"));
+        // The next close is told again.
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while !files.tell_files_soon() {
+            assert!(
+                std::time::Instant::now() < until,
+                "no list is told any more"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        files.stop();
+    }
 
     #[test]
     fn opening_a_document_can_be_stopped() {

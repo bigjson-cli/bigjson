@@ -207,6 +207,18 @@ impl Hub {
             .for_each(|tab| tab.tell(event));
     }
 
+    /// To all tabs, or to the next one when there is none.
+    pub(super) fn tell_failure(&mut self, failure: Failure) {
+        let mut is_told = false;
+        for tab in self.listening() {
+            tab.push_failure(None, &failure);
+            is_told = true;
+        }
+        if !is_told {
+            self.startup.push(failure);
+        }
+    }
+
     /// `files.updated`.
     pub fn tell_files(&self) {
         let files = self.list();

@@ -1,7 +1,7 @@
 //! Where bigjson keeps its own files, and where it looks for files.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -17,6 +17,9 @@ const DATA_DIR_VARIABLE: &str = "BIGJSON_DATA_DIR";
 
 /// The name file of a copy has the name of the copy and this extension.
 pub(crate) const NAME_FILE_EXTENSION: &str = "name";
+
+/// The lock file of a copy has the name of the copy and this extension.
+pub(crate) const LOCK_FILE_EXTENSION: &str = "lock";
 
 /// Where bigjson keeps its own files, and where it looks for files.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,7 +104,8 @@ impl Folders {
 
     /// Empties `index`, `copies` and [`downloads`](Self::downloads). A folder
     /// that is not there is no error. One that is a link is left as it is: what
-    /// lies behind it need not be bigjson's.
+    /// lies behind it need not be bigjson's. A copy of standard input stays while
+    /// the bigjson that made it runs.
     ///
     /// # Errors
     ///
@@ -110,9 +114,9 @@ impl Folders {
     pub fn clear_cache(&self) -> Result<(), Failure> {
         // All run, also when the first one fails.
         let results = [
-            empty(&self.index),
-            empty(&self.named_copies()),
-            empty(&self.downloads()),
+            empty(&self.index, |_| false),
+            empty(&self.named_copies(), is_in_use),
+            empty(&self.downloads(), |_| false),
         ];
         results
             .into_iter()
@@ -177,8 +181,9 @@ impl Folders {
 
     /// Deletes copies that are [`UPLOADED_COPY_MAX_AGE`] old or older at `now`,
     /// each together with its name file. Returns how many copies; name files
-    /// are not counted. A copy that cannot be deleted is skipped. Nothing is
-    /// deleted when the folder is a link.
+    /// are not counted. A copy that cannot be deleted is skipped, and so is one
+    /// that another bigjson still writes. Nothing is deleted when the folder is a
+    /// link.
     pub fn remove_old_copies(&self, now: SystemTime) -> usize {
         let Some(Ok(entries)) = self.own_copies().map(fs::read_dir) else {
             return 0;
@@ -193,16 +198,17 @@ impl Folders {
                             .is_ok_and(|age| age >= UPLOADED_COPY_MAX_AGE)
                     })
             });
-            if !is_old {
+            if !is_old || is_in_use(&path) {
                 continue;
             }
-            if path.extension() == Some(OsStr::new(NAME_FILE_EXTENSION)) {
+            if is_beside_a_copy(&path) {
                 // It goes with its copy. Without one, nothing else deletes it.
                 if !path.with_extension("").exists() {
                     let _ = fs::remove_file(&path);
                 }
             } else if fs::remove_file(&path).is_ok() {
                 let _ = fs::remove_file(name_file(&path));
+                let _ = fs::remove_file(lock_file(&path));
                 removed += 1;
             }
         }
@@ -212,10 +218,40 @@ impl Folders {
 
 /// The file beside a copy that holds the name it was dropped with.
 pub(crate) fn name_file(copy: &Path) -> PathBuf {
+    beside(copy, NAME_FILE_EXTENSION)
+}
+
+/// The file beside the copy of standard input that its bigjson keeps locked. The
+/// system gives the lock back when that program ends, in whatever way. The copy
+/// itself is not locked: on Windows nobody could read it then.
+pub(crate) fn lock_file(copy: &Path) -> PathBuf {
+    beside(copy, LOCK_FILE_EXTENSION)
+}
+
+fn beside(copy: &Path, extension: &str) -> PathBuf {
     let mut path = copy.as_os_str().to_owned();
     path.push(".");
-    path.push(NAME_FILE_EXTENSION);
+    path.push(extension);
     path.into()
+}
+
+/// Whether this is the name file or the lock file of a copy.
+fn is_beside_a_copy(path: &Path) -> bool {
+    [NAME_FILE_EXTENSION, LOCK_FILE_EXTENSION]
+        .iter()
+        .any(|extension| path.extension() == Some(OsStr::new(extension)))
+}
+
+/// Whether a bigjson still writes this copy, or the one that this file lies
+/// beside.
+fn is_in_use(path: &Path) -> bool {
+    let copy = if is_beside_a_copy(path) {
+        path.with_extension("")
+    } else {
+        path.to_owned()
+    };
+    let lock = OpenOptions::new().write(true).open(lock_file(&copy));
+    lock.is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
 /// Makes a folder and those around it that are missing. On Unix only the user
@@ -273,8 +309,8 @@ fn is_something_else(folder: &Path) -> bool {
 }
 
 /// Deletes what is in a folder. Goes on after a failure and gives the first one.
-/// The folder itself must not be a link.
-fn empty(folder: &Path) -> io::Result<()> {
+/// The folder itself must not be a link. What `stays` is left there.
+fn empty(folder: &Path, stays: impl Fn(&Path) -> bool) -> io::Result<()> {
     if is_something_else(folder) {
         return Err(io::Error::other(format!(
             "{} is not a folder but a link or a file, so it is left as it is",
@@ -288,6 +324,9 @@ fn empty(folder: &Path) -> io::Result<()> {
     let mut result = Ok(());
     for entry in entries {
         let deleted = entry.and_then(|entry| {
+            if stays(&entry.path()) {
+                return Ok(());
+            }
             // The type of the entry itself: a link is deleted, not followed.
             if entry.file_type()?.is_dir() {
                 fs::remove_dir_all(entry.path())

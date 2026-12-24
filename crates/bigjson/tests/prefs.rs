@@ -540,6 +540,26 @@ fn twenty_recent_files() {
     assert_eq!(store.prefs(), defaults());
 }
 
+/// As if they were opened one after the other.
+#[test]
+fn many_recent_files_at_once() {
+    let folder = folder();
+    let store = open(folder.path());
+    let path = |number: usize| folder.path().join(format!("{number}.json"));
+    for number in 0..3 {
+        assert_eq!(store.add_recent(&path(number)), Ok(()));
+    }
+    let added = [path(1), path(7), path(8), path(7)];
+    let result = store.add_all_recent(added.iter().map(PathBuf::as_path));
+    assert_eq!(result, Ok(()));
+    assert_eq!(store.recent(), [7, 8, 1, 2, 0].map(path));
+    let many: Vec<PathBuf> = (10..40).map(path).collect();
+    let result = store.add_all_recent(many.iter().map(PathBuf::as_path));
+    assert_eq!(result, Ok(()));
+    let newest: Vec<PathBuf> = (20..40).rev().map(path).collect();
+    assert_eq!(store.recent(), newest);
+}
+
 #[cfg(unix)]
 #[test]
 fn only_the_user_can_read_the_file() {

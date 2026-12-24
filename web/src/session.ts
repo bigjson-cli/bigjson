@@ -76,6 +76,8 @@ export interface DataView {
   flash(id: RecordId): void;
 }
 
+/** So many files are closed at once. The server takes 256 requests of a tab at a time. */
+const CLOSED_TOGETHER = 100;
 /** So many containers keep their view on the server and their records here. */
 const OPEN_VIEWS = 4;
 /** The page becoming visible and getting the focus are one event within this many milliseconds. */
@@ -325,18 +327,36 @@ export class Session {
     });
   }
 
-  async close(file: FileTab): Promise<void> {
-    const { id } = file.info;
+  close(file: FileTab): Promise<void> {
+    return this.closeAll([file]);
+  }
+
+  /** One that cannot be closed is told, and the others go on. */
+  async closeAll(files: readonly FileTab[]): Promise<void> {
+    // Otherwise one that is about to be closed could become active and be read.
+    const stays = this.#files.find((file) => !files.includes(file));
+    if (files.length > 1 && stays && this.#active && files.includes(this.#active)) this.activate(stays);
+    for (let at = 0; at < files.length; at += CLOSED_TOGETHER) {
+      // Together, so that the server tells the list of files once for all of them.
+      const some = files.slice(at, at + CLOSED_TOGETHER);
+      const closed = await Promise.all(some.map((file) => this.#closeOne(file.info.id)));
+      const gone = new Set(some.filter((_, index) => closed[index]).map((file) => file.info.id));
+      this.#takeFiles(this.#files.map(({ info }) => info).filter(({ id }) => !gone.has(id)));
+    }
+  }
+
+  /** Whether the file is not open any more. */
+  async #closeOne(id: FileId): Promise<boolean> {
     try {
       await this.client.request('file.close', { file: id });
     } catch (error) {
       const refused = asError(error);
       if (refused.code !== 'not_open') {
         this.#tellError(refused);
-        return;
+        return false;
       }
     }
-    this.#takeFiles(this.#files.map(({ info }) => info).filter((info) => info.id !== id));
+    return true;
   }
 
   async reload(file: FileTab, as?: FileKind): Promise<void> {

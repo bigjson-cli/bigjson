@@ -30,10 +30,40 @@ it('the banner of a changed file', async () => {
   expect(banner('disk')).toBeNull();
   expect(session.notice).toBe('5 records were added.');
   expect(document.querySelector('.toast')?.textContent).toBe('5 records were added.');
-  changed('grown', { added: 1 });
-  expect(session.notice).toBe('1 record was added.');
-  changed('grown');
-  expect(session.notice).toBe('Records were added.');
+});
+
+/** The server tells of a file that grows all the time up to five times a second. */
+it('a file that goes on growing is told in sums', async () => {
+  const [, , users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
+  const { backend, session } = await openPage({ samples: [events, users] });
+  const told: string[] = [];
+  session.on('notice', () => told.push(session.notice ?? ''));
+  const grown = (file: number, more: object) =>
+    backend.push({ ev: 'file.changed', file, what: 'grown', canSaveAs: true, ...more });
+  vi.useFakeTimers();
+  try {
+    for (let time = 0; time < 100; time++) grown(1, { added: 20 });
+    grown(2, { added: 1 });
+    expect(told).toEqual(['20 records were added.', 'users.jsonl: 1 record was added.']);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(told.slice(2)).toEqual(['1,980 records were added.']);
+    // The number is not always known.
+    grown(1, {});
+    grown(1, { added: 5 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(told.slice(3)).toEqual(['Records were added.']);
+    // After a pause in which nothing came, the next one is told at once.
+    await vi.advanceTimersByTimeAsync(10_000);
+    grown(1, { added: 1 });
+    expect(told.slice(4)).toEqual(['1 record was added.']);
+    // A file that was closed meanwhile is not named any more.
+    grown(1, { added: 7 });
+    backend.push({ ev: 'files.updated', files: [] });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(told).toHaveLength(5);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('the server stopped', async () => {
@@ -56,6 +86,16 @@ it('the start command quotes what a shell would read', async () => {
   expect(banner('connection')?.querySelector('code')?.textContent).toBe(
     `${START_COMMAND} '/data/a $(x).jsonl' ${events.dir}${events.name}`,
   );
+});
+
+it('the start command leaves out what was piped in', async () => {
+  const { backend, session } = await openPage({
+    samples: [events, { ...events, dir: '/data/', name: 'b.jsonl' }],
+  });
+  const files = session.files.map(({ info }, n) => (n === 0 ? { ...info, input: 'ended' } : info));
+  backend.push({ ev: 'files.updated', files });
+  session.client.close();
+  expect(banner('connection')?.querySelector('code')?.textContent).toBe(`${START_COMMAND} /data/b.jsonl`);
 });
 
 // PowerShell reads these as quotes: U+2018 to U+201B as ', U+201C to U+201F as ".

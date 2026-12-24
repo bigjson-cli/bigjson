@@ -10,7 +10,8 @@ use percent_encoding::percent_decode_str;
 use super::Browser;
 use crate::failure::Failure;
 use crate::folders::{
-    NAME_FILE_EXTENSION, create_private_file, create_private_folder, name_file, random_name,
+    LOCK_FILE_EXTENSION, NAME_FILE_EXTENSION, create_private_file, create_private_folder,
+    lock_file, name_file, random_name,
 };
 use crate::protocol::ErrorCode;
 
@@ -44,13 +45,9 @@ impl Browser {
             Failure::new(ErrorCode::Upload, "The name of the file cannot be read")
         })?;
         let name = last_part(&name);
-        // Looked at each time: a link can have been put there since the start.
-        let copies = self.folders.own_copies().ok_or_else(|| {
-            failure(&io::Error::other(
-                "the folder for copies is a link or a file, so it is left alone",
-            ))
-        })?;
-        let (path, file) = create(copies, extension(&name)).map_err(|error| failure(&error))?;
+        let (path, file) = self
+            .create_copy(extension(&name))
+            .map_err(|error| failure(&error))?;
         Ok(Upload {
             path,
             name: name[..name.floor_char_boundary(COPY_NAME_MAX_BYTES)].to_owned(),
@@ -58,6 +55,52 @@ impl Browser {
             failed: None,
         })
     }
+
+    /// A new copy that is shown as `name` from the start, and not only when it
+    /// is complete. Its path is canonical. Whoever makes it also deletes it.
+    ///
+    /// Until the lock is dropped, no other bigjson deletes the copy.
+    pub(crate) fn begin_named_copy(&self, name: &str) -> io::Result<NamedCopy> {
+        let path = new_place(self.copies()?, None)?;
+        let begin = || {
+            // First, so that the copy is never there without it.
+            let lock = create_private_file(&lock_file(&path))?;
+            // Some network drives know no locks. The copy is needed all the same.
+            let _ = lock.try_lock();
+            let file = create_private_file(&path)?;
+            create_private_file(&name_file(&path))?.write_all(name.as_bytes())?;
+            let path = fs::canonicalize(&path)?;
+            Ok(NamedCopy { path, file, lock })
+        };
+        begin().inspect_err(|_| remove_copy(&path))
+    }
+
+    fn create_copy(&self, extension: Option<String>) -> io::Result<(PathBuf, File)> {
+        let path = new_place(self.copies()?, extension)?;
+        let file = create_private_file(&path)?;
+        Ok((path, file))
+    }
+
+    fn copies(&self) -> io::Result<&Path> {
+        // Looked at each time: a link can have been put there since the start.
+        self.folders.own_copies().ok_or_else(|| {
+            io::Error::other("the folder for copies is a link or a file, so it is left alone")
+        })
+    }
+}
+
+/// A copy with its name file and its lock file.
+pub(crate) struct NamedCopy {
+    pub path: PathBuf,
+    pub file: File,
+    pub lock: File,
+}
+
+/// Deletes a copy together with the files beside it.
+pub(crate) fn remove_copy(path: &Path) {
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(name_file(path));
+    let _ = fs::remove_file(lock_file(path));
 }
 
 impl Upload {
@@ -106,8 +149,7 @@ impl Drop for Upload {
         if let Some(file) = self.file.take() {
             // Closed first: Windows deletes no open file.
             drop(file);
-            let _ = fs::remove_file(&self.path);
-            let _ = fs::remove_file(name_file(&self.path));
+            remove_copy(&self.path);
         }
     }
 }
@@ -143,18 +185,19 @@ fn last_part(name: &str) -> String {
 }
 
 /// The extension for the stored name, in lower case. It tells the kind of the
-/// file. The one of a name file is left out, so that a copy never looks like
-/// one.
+/// file. Those of the files beside a copy are left out, so that a copy never
+/// looks like one.
 fn extension(name: &str) -> Option<String> {
     let (_, extension) = name.rsplit_once('.')?;
     let extension = extension.to_ascii_lowercase();
     let fits = (1..=EXTENSION_MAX_LETTERS).contains(&extension.len())
         && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        && extension != NAME_FILE_EXTENSION;
+        && ![NAME_FILE_EXTENSION, LOCK_FILE_EXTENSION].contains(&extension.as_str());
     fits.then_some(extension)
 }
 
-fn create(copies: &Path, extension: Option<String>) -> io::Result<(PathBuf, File)> {
+/// A path in the folder of copies where nothing is yet. The folder is made.
+fn new_place(copies: &Path, extension: Option<String>) -> io::Result<PathBuf> {
     create_private_folder(copies)?;
     // Also when the folder was made with other bits before.
     #[cfg(unix)]
@@ -164,9 +207,7 @@ fn create(copies: &Path, extension: Option<String>) -> io::Result<(PathBuf, File
         name.push('.');
         name.push_str(&extension);
     }
-    let path = copies.join(name);
-    let file = create_private_file(&path)?;
-    Ok((path, file))
+    Ok(copies.join(name))
 }
 
 #[cfg(test)]

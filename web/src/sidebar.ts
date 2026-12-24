@@ -4,8 +4,8 @@ import { cut } from './completion.ts';
 import { $, h, icon } from './dom.ts';
 import type { FileTab, Place } from './files.ts';
 import { applyFilter, insertPath } from './filterbar.ts';
-import { formatBytes, formatCount, formatNumber, formatPercent, formatShare } from './format.ts';
-import { arrowKeys, openMenu } from './layers.ts';
+import { formatBytes, formatCount, formatNumber, formatPercent, formatShare, plural } from './format.ts';
+import { arrowKeys, type MenuItem, openDialog, openMenu } from './layers.ts';
 import type { Field, Member, Suggestion, ValueType } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { shareWriter, totalOf } from './suggestbar.ts';
@@ -17,6 +17,9 @@ const CARD_VALUES = 6;
 const CARD_CONDITIONS = 4;
 /** So much of a condition is shown. */
 const SHOWN = 200;
+
+/** With more open files than this, they can be found by name. */
+const FILES_WITHOUT_SEARCH = 20;
 
 const BADGES: Record<ValueType, string> = {
   string: 'str',
@@ -48,8 +51,41 @@ interface FileRow {
   close: HTMLButtonElement;
 }
 
+/** What was piped in is lost when its file is closed, so that is asked first. Others are only closed. */
+function closeFiles(session: Session, files: readonly FileTab[]): void {
+  const input = files.find(({ info }) => info.input !== undefined);
+  if (!input) {
+    void session.closeAll(files);
+    return;
+  }
+  const { name } = input.info;
+  const others = files.length - 1;
+  const stops = input.info.input === 'arriving' ? 'bigjson stops reading standard input. ' : '';
+  const stay =
+    others === 1
+      ? 'The other file stays on the disk as it is.'
+      : 'The other files stay on the disk as they are.';
+  openDialog({
+    title: others === 0 ? `Close ${name}?` : `Close ${name} and ${plural(others, 'other file')}?`,
+    body: h(
+      'div',
+      {},
+      h('p', {}, `${stops}The copy of ${name} is deleted. What was piped in cannot be opened again.`),
+      others === 0 ? null : h('p', {}, stay),
+    ),
+    actions: [
+      { label: 'Cancel' },
+      { label: 'Close and delete', primary: true, run: () => void session.closeAll(files) },
+    ],
+  });
+}
+
 function mountFiles(session: Session): void {
   const list = $('files');
+  const search = $('file-search') as HTMLInputElement;
+  const closeListed = $('close-listed') as HTMLButtonElement;
+  const noMatch = h('li.side-note', {}, 'No matching file');
+  let shown: FileTab | null = null;
   const count = $('file-count');
   const rows = new Map<FileTab, FileRow>();
 
@@ -70,20 +106,21 @@ function mountFiles(session: Session): void {
     );
     more.onclick = () => {
       const isLines = file.info.kind === 'jsonl';
-      openMenu(
-        more,
-        [
-          {
-            label: isLines ? 'Reopen as JSON' : 'Reopen as JSONL',
-            run: () => session.reload(file, isLines ? 'json' : 'jsonl'),
-          },
-        ],
-        { align: 'right', label: 'More' },
-      );
+      const items: (MenuItem | '-')[] = [
+        {
+          label: isLines ? 'Reopen as JSON' : 'Reopen as JSONL',
+          run: () => session.reload(file, isLines ? 'json' : 'jsonl'),
+        },
+      ];
+      const others = session.files.filter((other) => other !== file);
+      if (others.length > 0) {
+        items.push('-', { label: 'Close the others', run: () => closeFiles(session, others) });
+      }
+      openMenu(more, items, { align: 'right', label: 'More' });
     };
     const close = h(
       'button.icon-btn.row-button.close',
-      { type: 'button', title: 'Close', onclick: () => session.close(file) },
+      { type: 'button', title: 'Close', onclick: () => closeFiles(session, [file]) },
       icon('close'),
     );
     return { item: h('li.file', {}, open, bar, more, close), open, name, info, bar, close };
@@ -92,10 +129,12 @@ function mountFiles(session: Session): void {
   function showFiles(): void {
     const { files } = session;
     count.textContent = String(files.length);
-    let hadFocus = false;
+    const before = listedItems();
+    /** The place in the list of the row that had the focus and is gone. */
+    let focused = -1;
     for (const [file, row] of rows) {
       if (files.includes(file)) continue;
-      hadFocus ||= row.item.contains(document.activeElement);
+      if (row.item.contains(document.activeElement)) focused = before.indexOf(row.item);
       row.item.remove();
       rows.delete(file);
     }
@@ -106,10 +145,48 @@ function mountFiles(session: Session): void {
       if (list.children[index] !== row.item) list.insertBefore(row.item, list.children[index] ?? null);
     });
     showStates();
-    if (!hadFocus) return;
+    showListed();
+    const { active } = session;
+    if (active !== shown) {
+      shown = active;
+      if (active) rows.get(active)?.item.scrollIntoView?.({ block: 'nearest' });
+    }
+    if (focused < 0) return;
     // The empty screen is shown already: the top bar listens first.
-    if (session.active) rows.get(session.active)?.open.focus();
-    else $('empty-open').focus();
+    if (!active) {
+      $('empty-open').focus();
+      return;
+    }
+    // A search can hide the active file. Then the next one that it has found, or
+    // the last one.
+    const listed = listedItems();
+    const own = rows.get(active)?.item;
+    const next = own && listed.includes(own) ? own : (listed[focused] ?? listed.at(-1));
+    (next?.querySelector<HTMLElement>('.open') ?? search).focus();
+  }
+
+  const listedItems = () =>
+    [...list.querySelectorAll<HTMLElement>('li.file')].filter(({ hidden }) => !hidden);
+
+  const matching = (): readonly FileTab[] => {
+    const wanted = search.value.trim().toLowerCase();
+    return session.files.filter(({ info }) => info.name.toLowerCase().includes(wanted));
+  };
+
+  function showListed(): void {
+    const { files } = session;
+    search.hidden = files.length <= FILES_WITHOUT_SEARCH;
+    if (search.hidden) search.value = '';
+    const listed = new Set(matching());
+    for (const [file, { item }] of rows) item.hidden = !listed.has(file);
+    if (listed.size > 0 || files.length === 0) noMatch.remove();
+    else list.append(noMatch);
+    const hadFocus = document.activeElement === closeListed;
+    closeListed.hidden = search.value.trim() === '' || listed.size === 0;
+    closeListed.textContent = `Close ${plural(listed.size, 'file')}`;
+    if (!hadFocus || !closeListed.hidden) return;
+    if (search.hidden) rows.get(session.active ?? (files[0] as FileTab))?.open.focus();
+    else search.focus();
   }
 
   function showStates(): void {
@@ -132,6 +209,8 @@ function mountFiles(session: Session): void {
     }
   }
 
+  search.oninput = showListed;
+  closeListed.onclick = () => closeFiles(session, matching());
   session.on('files', showFiles);
   session.on('index', showStates);
 }

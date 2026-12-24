@@ -173,15 +173,33 @@ impl Store {
     ///
     /// As [`Store::set`].
     pub fn add_recent(&self, file: &Path) -> Result<(), Failure> {
-        let Some(file) = file.to_str() else {
+        self.add_all_recent([file])
+    }
+
+    /// [`add_recent`](Self::add_recent) for one file after the other, with the
+    /// last one first at the end. The file is written once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::set`].
+    pub fn add_all_recent<'a>(
+        &self,
+        files: impl IntoIterator<Item = &'a Path>,
+    ) -> Result<(), Failure> {
+        let mut files: Vec<&str> = files.into_iter().filter_map(Path::to_str).collect();
+        if files.is_empty() {
             return Ok(());
-        };
+        }
+        files.reverse();
         self.change(RECENT, |content| {
-            let others = recent(content).into_iter().filter(|other| other != file);
-            std::iter::once(file.to_owned())
-                .chain(others)
-                .take(RECENT_FILES_MAX)
-                .collect()
+            let before = recent(content);
+            let mut all: Vec<&str> = Vec::new();
+            for file in files.into_iter().chain(before.iter().map(String::as_str)) {
+                if all.len() < RECENT_FILES_MAX && !all.contains(&file) {
+                    all.push(file);
+                }
+            }
+            all.into()
         })
     }
 

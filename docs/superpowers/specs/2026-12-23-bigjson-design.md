@@ -64,7 +64,7 @@ Smaller limits are in [section 20](#20-limits).
 - No SolidJS and no CodeMirror. The approved preview works without them, so it is carried over as it is, with fewer parts from outside.
 - The server analyses the filter text (colours, errors, completions), so the language is written once.
 
-**Changed after your approval:** corrections found while phase 0 was planned in detail, and while phases 1 and 2 were planned and built. [Section 23](#23-changed-after-approval) lists each one.
+**Changed after your approval:** corrections found while phase 0 was planned in detail, and while phases 1 and 2 were planned and built. On 2026-12-24 the owner added more ways to give files on the command line ([section 13](#13-command-line)). [Section 23](#23-changed-after-approval) lists each one.
 
 ---
 
@@ -97,7 +97,7 @@ KiB, MiB and GiB are powers of 1,024. "Broken" means: not one valid JSON value, 
 
 ## 1. Purpose
 
-bigjson opens JSON and JSONL files of any size in a web UI on the user's own computer. Several files can be open at once. They are given on the command line, chosen in a file dialog, or dropped on the page. Records can be filtered by conditions, checked against a JSON Schema, and edited one at a time or in bulk. It is one Rust program, started with `npx bigjson` or installed with `npm install -g bigjson`.
+bigjson opens JSON and JSONL files of any size in a web UI on the user's own computer. Several files can be open at once. They are given on the command line, piped in, chosen in a file dialog, or dropped on the page. Records can be filtered by conditions, checked against a JSON Schema, and edited one at a time or in bulk. It is one Rust program, started with `npx bigjson` or installed with `npm install -g bigjson`.
 
 Not in version 1: use by several people or over the internet; compressed files; encodings other than UTF-8; a jq-compatible query language; a table view; plugins; languages other than English.
 
@@ -169,7 +169,7 @@ Modules of `bigjson-core`:
 
 For the modules whose interfaces phase 0 fixes (all but the last four), the column "Depends on" lists what those interfaces use. The code behind them adds to it: `cond` will use `scan` and `formats`, and `profile` will use `scan`. Any module may use `limits`.
 
-Modules of `crates/bigjson`: `cli`, `server` (HTTP routes and access checks), `protocol` (message types), `session` (one per WebSocket: requests, views), `files` (the open files, shared by all tabs), `browse` (`fs.*`, drop, upload), `prefs`, `assets` (the embedded UI), `failure` (one error type for everything that is reported to a page), `folders` (where the cache, the copies and the preferences lie).
+Modules of `crates/bigjson`: `cli`, `server` (HTTP routes and access checks), `protocol` (message types), `session` (one per WebSocket: requests, views), `files` (the open files, shared by all tabs), `browse` (`fs.*`, drop, upload), `prefs`, `assets` (the embedded UI), `failure` (one error type for everything that is reported to a page), `folders` (where the cache, the copies and the preferences lie), `sources` (which files a manifest, a folder or a list of paths names), `pipe` (the copy of standard input).
 
 Intended crates: clap, axum (with its WebSocket support), tokio, serde, serde_json (with raw values), rayon, memchr, regex, jsonschema, notify, rust-embed, directories, open, ts-rs, sha2, mimalloc (the musl allocator is slow with many threads; a benchmark must confirm this), proptest, criterion. Names and versions were checked on 2026-12-23. See section 22.
 
@@ -284,7 +284,7 @@ The file is watched. Its identity is also checked when the page gets the focus a
 
 | What happened | How bigjson knows | What it does |
 |---|---|---|
-| Grown by appending (JSONL) | Larger; the first 64 KiB and the 64 KiB before the old end are the same | Indexes the new part. A notice says how many records were added. The view does not move. The identity is updated. A running or finished pass goes on over the new part, so counts stay complete. |
+| Grown by appending (JSONL) | Larger; the first 64 KiB and the 64 KiB before the old end are the same | Indexes the new part. A notice says how many records were added; while the file goes on growing, one every 10 seconds gives the sum. The view does not move. The identity is updated. A running or finished pass goes on over the new part, so counts stay complete. |
 | Gone | No file at the path | A banner; Save as is offered |
 | Changed in any other way | The identity differs | A banner offers Reload. With pending changes, the banner says that they cannot be applied to the changed file, and offers "Export pending changes" (a JSON list) before Reload. |
 
@@ -532,7 +532,7 @@ bigjson binds `127.0.0.1` on the first free port from 4190 up (**decision:** to 
 
 ### File access
 
-By default any path the user can read. `--root <dir>` (repeatable) limits browsing, opening, saving and exporting to those folders. A path is made canonical first (links resolved), then checked. For a file that does not exist yet, its folder is checked. This also holds for files on the command line. bigjson's own folder of copies (section 14) is always allowed.
+By default any path the user can read. `--root <dir>` (repeatable) limits browsing, opening, saving and exporting to those folders. A path is made canonical first (links resolved), then checked. For a file that does not exist yet, its folder is checked. This also holds for files on the command line, for a manifest and a folder given there, and for every path that a manifest, a folder or standard input names (section 13). bigjson's own folder of copies (section 14) is always allowed.
 
 ### Page safety
 
@@ -595,7 +595,7 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `fs.complete` | `prefix` | `paths` (at most 20) | 1 |
 | `fs.recent` | | `files` (`path`, `name`, `size`, `mtime`) | 1 |
 | `fs.locate` | `name`, `size`, `mtime`, `head?`, `tail?` | `matches` (`path`), `sure` | 1 |
-| `file.open` | `path`, `as?` | `file` (`id`, `path`, `name`, `kind`, `size`, `pending`, `records`) | 1 |
+| `file.open` | `path`, `as?` | `file` (`id`, `path`, `name`, `kind`, `size`, `pending`, `records`, `input?`) | 1 |
 | `file.close` | `file` | empty | 1 |
 | `file.reload` | `file`, `as?` | `file` | 1 |
 | `view.open` | `file`, `container`, `spec` | `view` (`id`, `kind`: `list` or `object`, `records`, `start`, `end`, `highlights?`) | 1; specs from 2 and 4 |
@@ -646,6 +646,7 @@ Details:
 - **`run`** is a random name for this run of the server. After a lost connection the UI uses it to see whether it reached the same run.
 - **`limits`** holds the limits that the UI must know: `windowRecords` (most records in a window), `openWhole` (largest record or value sent whole when opened), `copy`, `rawEdit` and `duplicate` (largest record for each), `keepIds` (most ids in `keep`), `hash` (how much of a file's start and end `head` and `tail` cover) and `message` (largest message). Sizes are in bytes.
 - **`openDialog`** is a folder given on the command line.
+- **`input`** of a file is there only for the copy of standard input (section 14): `"arriving"` while more can come, then `"ended"`.
 - **`fs.locate`** without hashes answers `sure: false`, and the user confirms.
 - **`fs.list`** returns at most 10,000 entries and sets `cut` if there are more. With an empty `path` it lists the folder in which bigjson was started. `size` and `mtime` may be `null`, here and in `fs.recent`.
 - **`records`** of a file may be `null`: it is not known until the file is indexed.
@@ -709,10 +710,10 @@ An entry in `change.list` has `seq`, `kind`, and what the Changes drawer shows: 
 | `view.count` | `view`, `matched`, `checked`, `total`, `share`, `done`, `cancelled?`, `skipped`, `broken`, `elapsed`, `ticks`, `kinds?` | The first one follows the answer to `view.open` at once, also when it says 0. Then at most 10 a second for each view; the last one, with `done: true` or `cancelled: true`, is always sent. After the file has grown, the events go on with `done: false` and end with `done: true` again. `total` is the number of records of the container, and `null` until its index is done, `share` is the part of the bytes done, `ticks` has 1,024 numbers, `skipped` counts records too large to test. `broken` counts the matches that are broken records, for the export dialog. |
 | `view.records` | `view`, `re`, `records`, `end`, `checked`, `rev`, `syntaxError?` | late records of a pending window; they continue where the last answer stopped |
 | `changes.updated` | `file`, `count`, `rev`, `touched`, `undoable`, `redoable` | to all tabs. `touched` is a list of ids, or `null` for "any record". |
-| `files.updated` | `files` | to all tabs, when a file was opened, closed, reloaded or saved under another name, and when the new part of a file that grew is indexed (section 6, "Changes on disk"). `files` is the list of all open files, as in `hello`. If a request caused it, it comes after the answer to that request, and the asking tab gets it too. Phase 1. |
+| `files.updated` | `files` | to all tabs, when a file was opened, closed, reloaded or saved under another name (closes that come within 20 milliseconds are told together), when the new part of a file that grew is indexed (section 6, "Changes on disk"), and when standard input has ended. `files` is the list of all open files, as in `hello`. If a request caused it, it comes after the answer to that request, and the asking tab gets it too. Phase 1. |
 | `file.changed` | `file`, `what`: `grown`, `changed` or `gone`; `added?`, `canSaveAs` | A pass that stops because the file changed sends no `error` of its own. |
 | `save.progress` | `file`, `written`, `total`, `done`, `anchors?` | to all tabs. The last one has `done: true` and the tab's own `anchors`. |
-| `error` | `re?`, `code`, `message`, `view?`, `file?`, `span?` | `message` is a sentence for the user. `span` (`start`, `end`) is the part of the filter text to underline, only with the codes `filter` and `regex`. An `error` that answers a request carries `re` and neither `view` nor `file`. One that answers no request carries `view` or `file` when it is about one, and neither otherwise: a file from the command line that cannot be opened, preferences that cannot be read. These two are sent to the first tab only, right after its answer to `hello`. A message whose `id` cannot be read is answered with `bad_request` without `re`. |
+| `error` | `re?`, `code`, `message`, `view?`, `file?`, `span?` | `message` is a sentence for the user. `span` (`start`, `end`) is the part of the filter text to underline, only with the codes `filter` and `regex`. An `error` that answers a request carries `re` and neither `view` nor `file`. One that answers no request carries `view` or `file` when it is about one, and neither otherwise: a file from the command line that cannot be opened, preferences that cannot be read. These two are sent to the first tab only, right after its answer to `hello`. Of the files that cannot be opened, the first tab hears of at most 3 and of the number of the others; the terminal names all. A fault of standard input that shows later goes to all tabs (section 14). A message whose `id` cannot be read is answered with `bad_request` without `re`. |
 
 ### Preferences
 
@@ -736,6 +737,11 @@ The history changes in steps, so that two tabs do not overwrite each other's fil
 | `--read-only` | No editing and no saving |
 | `--root <DIR>` | Limit file access to this folder; repeatable |
 | `--as <json\|jsonl>` | Treat the given files as this kind |
+| `--from-file <MANIFEST>` | Open the files that this JSON array of paths names; repeatable |
+| `--from-dir <DIR>` | Open the JSON and JSONL files in this folder; repeatable |
+| `--recursive` | With `--from-dir`: also those in its subfolders |
+| `--from-pipe[=<WHAT>]` | Read standard input. `data`, also when nothing is said: JSON or JSONL to show. `paths`: a list of files to open, one path on each line. `paths0`: the same with a zero byte after each path |
+| `--yes` | Open more than 100 files without asking |
 | `--no-cache` | Do not read or write the index cache |
 | `--clear-cache` | Empty the cache folder first |
 | `-v, --verbose` | Log what the server does to the terminal; never record content |
@@ -744,9 +750,43 @@ The history changes in steps, so that two tabs do not overwrite each other's fil
 
 - A folder in place of a file opens the file dialog there. Without files the page shows its empty screen.
 - **Decisions:** a file that cannot be opened is reported in the terminal and on the page, and the others open. If none of the given files can be opened, bigjson exits with code 1. A wrong option exits with code 2. `--clear-cache` without files empties the cache and exits with code 0.
+- With files given in any of the ways of "Several files at once" below, `--clear-cache` empties the cache first and then opens them.
 - The server runs until Ctrl+C. With unsaved changes, the first Ctrl+C prints which files have pending changes and asks for a second Ctrl+C to quit. During a save, the first Ctrl+C says so; the second cancels the save, removes the temporary file and quits.
 - The page asks before closing while changes are pending.
 - **For tests:** when the environment variable `BIGJSON_DATA_DIR` is set, the cache, the copies and the preferences lie below that folder. It is not in `--help`.
+
+### Several files at once
+
+Files can be given as plain arguments, in a manifest, by a folder, and through standard input. All of these can be given together, and all but `--from-pipe` more than once.
+
+```text
+bigjson a.json b.jsonl
+bigjson --from-file manifest.json
+bigjson --from-dir logs --recursive
+kubectl logs my-pod | bigjson --from-pipe
+find . -name '*.json' -print0 | bigjson --from-pipe=paths0
+```
+
+- **Order. Decision:** the files open in the order of the command line, whatever way each was given; those of a manifest or a list in its order. A file that is named twice, also under two names, opens once, at its first place.
+- **Standard input** can be read only once, so `--from-pipe` given twice is a wrong option, whatever it is to read. The word after `=` has to be joined to the option: in `--from-pipe paths`, `paths` is a file.
+- **Manifest.** A JSON array. An entry is a path as text, or an object `{"path": "…", "as": "json" | "jsonl"}`, where `as` can be left out. Relative paths count from the folder of the manifest, as it was named. The manifest is UTF-8; a byte-order mark is accepted. **Decisions:** an object with any other name in it is refused, because a misspelled `as` would otherwise do nothing. One wrong entry refuses the whole manifest, and the message says which entry it is.
+- **Folder.** The files that the Open dialog shows as JSON-like (section 14), by name in the order of the dialog. With `--recursive`, the files of a folder come before those of its subfolders. **Decisions:** links to folders are not followed, so there are no loops; subfolders whose name starts with a dot, and those named `node_modules`, are left out. A folder that is itself given with `--from-dir` is read whatever its name is. A subfolder that cannot be read is reported, and the others are read.
+- **List of paths** (`paths`, `paths0`). Relative paths count from the folder in which bigjson was started. A line ends with `\n` or `\r\n`. Blank lines are left out. There are no comments: `#` can start a file name. The whole list is read before the page opens. On Linux and macOS a path can be any bytes, on Windows it has to be UTF-8.
+- **Kind.** `--as` holds for all given files, those of a manifest, a folder and standard input included. The `as` of an entry in a manifest wins for that entry.
+- **A folder in a manifest or a list** is reported as a file that cannot be opened. Only a plain argument opens the dialog.
+- **Faults.** A manifest, a folder or a list that cannot be used is treated as a file that cannot be opened: it is reported in the terminal and on the page, and the others open. This holds for a manifest that is missing, too large, not JSON, no array or has a wrong entry; for a folder that is missing, is no folder, cannot be read or holds no JSON-like file; and for an empty manifest or list. If nothing at all can be opened, bigjson exits with code 1.
+- **100 files. Decision:** if a manifest, folders and a list together name more than 100 files, bigjson opens nothing, says that `--yes` is needed, and exits with code 2. Plain arguments do not count: whoever writes them, or lets the shell fill them in, has them in front of their eyes, and they work as before.
+- **500 files. Decision:** more than 500 files from these sources are refused with code 2, also with `--yes`. Every open file keeps a handle, because a file that is deleted has to stay readable (section 17), and Linux usually allows a program 1,024 of them. Section 20 has the measurements. Looking through folders stops as soon as there are more than 500 files.
+- **Handles.** While it opens the files of the command line, bigjson keeps 64 handles back for its own work. If the system gives no more, the remaining files are not opened, one message says how many, and the server runs with the others. macOS usually allows 256 handles, so there this happens before 500 files.
+- **Size.** A manifest or a list of paths has at most 4 MiB.
+
+| Exit code | When |
+|---|---|
+| 0 | bigjson was ended with Ctrl+C or by the system, or `--clear-cache` was given alone |
+| 1 | None of the given files can be opened, or the server cannot start |
+| 2 | A wrong option; more than 100 files without `--yes`, or more than 500; `--from-pipe` without anything piped in |
+
+What `--from-pipe` does with data is in section 14, "Standard input".
 
 ### Remote use
 
@@ -754,7 +794,7 @@ To read a file on a server: run `bigjson --no-open <file>` there, forward the po
 
 ## 14. Opening files
 
-1. **On the command line.**
+1. **On the command line** (section 13).
 2. **In the Open dialog**, a file browser served by bigjson: a path field with completion, folders and files with size and date, recent files, several files at once. It shows JSON-like files by default (`.json`, `.jsonl`, `.ndjson`) and has an "All files" switch.
 3. **By dropping files on the page.**
 
@@ -765,11 +805,41 @@ A browser never tells a page where a dropped file lives, so bigjson looks for it
 3. A file with the same name, size and time whose hashes match is opened in place. Several matches: the user picks one.
 4. No match: the dialog asks for the path, or offers "Open a copy". The page then uploads the file into bigjson's cache folder. The dialog says that edits change the copy and that Save as writes it elsewhere.
 
-**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache.
+**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache. The copy of standard input goes earlier: see below.
 
 The hashes need a secure context, which `127.0.0.1` is. With `--host` over plain HTTP the page cannot hash. The match is then by name, size and time only, and the user always confirms.
 
 Opening a file that is already open shows the open one.
+
+### Standard input
+
+`--from-pipe` shows what another program writes, for example `kubectl logs -f my-pod | bigjson --from-pipe`. The data can be larger than memory and it can go on for hours, so bigjson writes it to a copy in its cache folder as it arrives, beside the copies of dropped files, and opens that. The name on the page is `stdin`. Everything else works on it as on any file: edits change the copy, and Save as writes it elsewhere.
+
+- **It grows** as a file on disk does (section 6, "Changes on disk"): the records that are there can be used, and new ones follow. The writer tells the watcher of each part, because macOS and Windows may report the writes to an open file late. While bigjson compares the file with its identity it writes nothing, so that size and time fit together.
+- **Kind. Decision:** `--as` decides, if given. Otherwise the first line that is not blank does, as soon as it can:
+
+  | The first line that is not blank | Kind | Opens |
+  |---|---|---|
+  | starts with another character than `{` or `[` | JSONL | at once |
+  | cannot be the start of a JSON value, such as `[INFO] ready` | JSONL | when the line is complete |
+  | is one complete JSON value | JSONL if anything but white space follows; a document if nothing does | when something follows, or at the end |
+  | is the start of a longer value | document | at the end |
+
+  Only a first line of up to 4 MiB is looked at like this. After a longer one the kind is decided at the end, by steps 4 and 5 of section 6. An input without anything but white space is JSONL.
+- **A document opens when all of it is here**, because one that grows is another document each time.
+- **Waiting.** bigjson waits up to one second for the input to open, so that a short one is there when the page comes. After that it starts without it, says so in the terminal, and the file appears on the page by itself.
+- **The end** of the input changes only `input` of the file (section 12), and the file no longer grows. A program that was killed and one that has finished look the same from here. A last line without a line end is a record like any other.
+- **Memory.** The input is read in parts of 64 KiB, and each is written before the next one is read. If the disk is slower than the other program, that one waits.
+- **Not UTF-8.** Input that starts like UTF-16, UTF-32 or something that is not text is refused as a file is, and its copy is deleted.
+- **A fault** while reading or writing, such as a full disk, ends the reading. A message in the terminal and on the page gives the reason. What arrived until then stays open. The other program then waits, or fails, with its next write.
+- **Nothing piped in.** If standard input is a terminal, bigjson says so and exits with code 2. It never waits for typing.
+- **Closing. Decision:** closing the file on the page ends the reading and deletes the copy at once. What was piped in cannot be opened again, so the page asks first, also when the input has ended: title `Close stdin?`, buttons `Cancel` and `Close and delete`. If other files are closed with it, the question says so and how many ([UI reference](2026-12-23-bigjson-ui-reference.md), section 8). The other program then waits with its next write until bigjson ends, or fails if it ends itself.
+- **Ctrl+C** in a terminal reaches both programs, so it ends bigjson too.
+- **`--read-only`** forbids changes to files that the user named. The copy is bigjson's own, so it is written all the same.
+- **`--no-cache`** turns off saved indexes. The copy is needed, so it is written all the same. Its index is never saved, with or without this option.
+- **Deletion. Decision:** the copy is deleted when bigjson ends, also by Ctrl+C, unlike the copies of dropped files. What is piped is often a log, with private data in it and gigabytes long, and nobody expects a pipe to leave it on the disk; and it can usually be made again. `--help` says so. The same holds for the other ways to ask a program to end: a closed terminal, SIGTERM, and Ctrl+\\ on Linux and macOS. If bigjson is killed or crashes, the copy stays, and goes after 7 days or with `--clear-cache`, as the others do.
+- **Another bigjson** never deletes a copy that is in use, neither when it is old nor with `--clear-cache`. **Decision:** beside the copy lies `<stored name>.lock`, which bigjson keeps locked as long as it has the copy. The system gives the lock back when the program ends, in whatever way, so it is sure and needs no clock. The copy itself is not locked, because on Windows it could then not be read. On a network drive that knows no locks, the rule does not hold.
+- **Recent files** do not name the copy.
 
 ## 15. UI
 
@@ -829,6 +899,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 | Keyboard | "Show more", "Unfold a record fully" and picking a value in a closed record need a pointer | Everything has a key or a menu entry; the UI reference, section 13, lists the gaps to close (phase 5 at the latest) |
 | Changes during a save | Insert, duplicate, delete, restore, bulk edit and revert still work | Every change to that file is refused until the save ends |
 | Messages of a dialog that closes at once ("Added to pending changes", the export result) | Never seen, because they close with the dialog | Shown after the dialog has closed |
+| Many open files | The list of files pushes the fields out of the sidebar | The list takes at most 45% of the sidebar and scrolls. The message that bigjson stopped, which names all files, takes at most 40% of the window and scrolls. |
 | Click on a field in Schema check | Writes into the hidden filter text | No effect on the filter |
 | Shortcuts dialog | Leaves out some shortcuts that work | Lists every shortcut of the UI reference, section 10 |
 | Double-click on a file in the Open dialog | Not certain to work: the row is rebuilt between the clicks | Opens the file; an end-to-end test covers it |
@@ -837,6 +908,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 
 - **Browsers:** the current and the previous version of Chrome, Edge, Firefox and Safari.
 - **Accessibility:** everything reachable by keyboard (shortcuts are in the UI reference), roles as in the preview, text contrast at WCAG AA, reduced motion respected.
+- **The list of open files** ([UI reference](2026-12-23-bigjson-ui-reference.md), section 8). **Decision:** files that came from the command line, in whatever way, are closed and joined by others like any file. The menu of a file has `Close the others`. With more than 20 open files, `Find a file` above the list shows those whose name contains a text, without regard to case; the number of files stays the total. While it holds a text, `Close N files` closes the files that are listed. The list scrolls to the file that becomes active. Closing changes nothing on the disk, so only standard input is asked about (section 14).
 - **Go to:** a record number (waits for the index when needed, with Cancel), a percentage, `first` or `last`.
 - **Copying** a record or value larger than 16 MiB is refused with a hint to export.
 - **Lost connection. Decision:** the page tries again once a second for 5 seconds. If it reaches the same `run`, it opens its views again and goes on. Otherwise it says that bigjson stopped and that pending changes are lost.
@@ -872,6 +944,13 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | No permission (`no_permission`) | "You may not read `<path>`" | The same |
 | A folder given as a file | The file dialog, at that folder | Command line only; `file.open` answers `is_folder` |
 | Not UTF-8 (`encoding`) | "This file is UTF-16. bigjson reads UTF-8 only.", or the same with "UTF-32" or "not text" | Refuses the file |
+| A manifest that cannot be used (`read_failed`; `not_found` and the like as for a file) | "`<path>` is not a manifest: …", with the reason: the place of the JSON error, "it is not an array", "entry 3 must be …", "it names no files", or the limit of 4 MiB | Opens the other files |
+| `--from-dir` on something that is no folder, or without a JSON-like file in it (`not_found`) | "`<path>` is not a folder"; "No JSON or JSONL files in `<path>`" | The same |
+| A list of paths that cannot be used (`read_failed`) | "Standard input is not a list of paths: …", with the reason | The same |
+| More than 100 files without `--yes`; more than 500 | In the terminal: how many there are, and what to do | Exits with code 2 |
+| No more file handles while the files of the command line are opened (`read_failed`) | How many files were not opened, and that the system's limit for open files is the reason | Goes on with those that are open |
+| `--from-pipe` with a terminal as standard input | In the terminal: "Nothing is piped into bigjson. …", with an example | Exits with code 2 |
+| Standard input cannot be read any further (`read_failed`), or its copy cannot be written (`no_space`, `write_failed`) | The reason, and that what came until then stays open | Ends the reading |
 | Broken record | The text of the line with the reason | Goes on; `$valid` is false |
 | Syntax error in a document | The records before it, then a row with offset, reason and the next 200 bytes; "Reopen as JSONL" | Ends the container there |
 | File changed on disk | A banner with Reload; with pending changes also "Export pending changes" | Stops passes; refuses Save |
@@ -1090,6 +1169,7 @@ Acceptance:
 | 3 | An inserted record in `change.list` can be recognised only by the `+` in its id. |
 | 3 | The error code for renaming a key to a name that exists. |
 | 3 | Section 8 takes the profile again after a bulk change, an undo of one, and Save. `profile.ready` tells the page of a new profile after the file has grown; nothing says yet that it also does so in these three cases. |
+| 3 | The copy of standard input is deleted when bigjson ends, so Save on it keeps nothing. To settle: whether Save leads to Save as there, and whether the question before quitting names such a copy when it was changed and saved. |
 | 3 | `file.reload` drops the pending changes of the file. Nothing says yet that "Reopen as JSON" and "Reopen as JSONL" ask first, as closing a file does. |
 
 ## 20. Limits
@@ -1128,6 +1208,12 @@ Acceptance:
 | On a computer shared with other people, the link with its token can show in the list of running programs while the browser starts | `--no-open` avoids that |
 | Dropped files are matched by name, size and time only with `--host` | The user confirms |
 | Uploaded copies are deleted after 7 days | Section 14 |
+| The copy of standard input is deleted when bigjson ends | Section 14 |
+| Standard input that is a JSON document opens only when all of it is here | Section 14 |
+| Closing standard input on the page does not end the other program | It waits with its next write. bigjson cannot close its standard input without code that this project forbids. |
+| A pipe that never ends fills the disk | The reading then ends with a message |
+| More than 100 files from a manifest, folders and a list need `--yes`; more than 500 are refused | Measured on 2026-12-24 on Linux with 4 cores and files of 20 lines: 500 files took 0.2 seconds, 20 MB of memory and 513 handles; 1,000 files 1.3 seconds, 31 MB and 1,013 handles; 10,000 files 34 seconds, and then the server did not answer in time |
+| A manifest or a list of paths has at most 4 MiB | Section 13 |
 | The name that a copy was dropped with is kept up to 255 bytes | Section 12, "Transport". A longer name is cut between characters; this changes only the name shown. |
 | Folders with more than 10,000 entries are listed in part | The path field reaches the others |
 | English only; one user | Section 1 |
@@ -1141,7 +1227,6 @@ Not in version 1:
 - a journal that keeps pending changes across a crash
 - saving without a full copy; parallel indexing of single documents
 - the conditions parser built to WebAssembly
-- reading from standard input
 - Homebrew and `cargo install`
 - time helpers and `keys()` in Conditions
 
@@ -1288,3 +1373,17 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | First page, 23 | All corrections come from planning phase 0 | They come from phases 0, 1 and 2 | The table has rows from all three |
 | Conditions reference, 14.5, 14.6 | No error for too many regular expressions or a very long filter | Both, with their messages | The limits of section 20 need them |
 | 4 | `regex-automata` was not among the intended crates | It is | `regex` cannot be stopped during a search, and a search in a long text can take hours |
+| 13, 17, 20 | Files are given as plain arguments only | Also with `--from-file`, `--from-dir`, `--recursive` and `--from-pipe=paths`; `--yes` above 100 files, and none above 500; a table of exit codes | The owner asked for these ways on 2026-12-24; every open file takes a handle, and the system has a limit |
+| 14, 17, 20, 21 | Reading from standard input comes later | `--from-pipe` writes it to a copy that is opened and grows | The owner asked for it |
+| 14 | Copies are deleted after 7 days | The copy of standard input goes when bigjson ends | It is often a log with private data, and nobody expects it on the disk |
+| 12 | Files of the command line that cannot be opened are told to the first tab one by one | At most 3 and the number of the others; a fault of standard input that shows later goes to all tabs | A list can name hundreds of missing files, and the page shows one message after the other |
+| 12 | `--root` holds for files on the command line | Also for a manifest, a folder and what they name | The new ways must not lead around it |
+| 4 | No modules `sources` and `pipe` in `crates/bigjson` | They are listed | The new ways need them |
+| 6 | A notice for each growth of a file | One at once, then one every 10 seconds with the sum | A file that grows all the time would fill the page with messages |
+| 19 | Nothing about Save on a copy that goes at the end | An open point for phase 3 | Save comes with phase 3 |
+| 15 | Nothing about many open files | The list of files and the message that bigjson stopped have a largest height | With 500 files there was no field left on the screen |
+| 12, 14, 15 | Nothing about closing standard input; `file` has no field that tells it from others | `input?` of a file; closing it ends the reading and deletes the copy, after a question | On 2026-12-24 the owner asked that files can also be added and removed on the page; what was piped cannot be opened again |
+| 15, 20 | Nothing about finding or closing files among many | `Find a file` above 20 files, `Close N files`, `Close the others` | The same wish: a folder can bring hundreds of files |
+| 14 | `--clear-cache` and the start of bigjson delete every copy, or every old one | Not the copy of standard input that another bigjson still has, told by a lock file | The other one would go on filling a deleted file, and its page would show nothing new |
+| 12 | `files.updated` follows each close at once | Closes within 20 milliseconds are told together | With 500 files the whole list went out 499 times |
+| UI reference, 3, 8, 11 | Nothing about many files, and nothing about closing standard input | `Find a file`, `Close N files`, `Close the others`, the place of the focus, the question about `stdin` | They follow sections 14 and 15 |
