@@ -384,7 +384,7 @@ There are no search or count limits. A search for the next match runs until it f
 - **Large documents. Decision:** a place in a document needs the index. While a container of 64 MiB or more is still being indexed, the first sample is its first 20,000 records. The even sample replaces it when indexing ends.
 - From the sample it derives the field list (path, types, share of records that have it), value statistics, and suggested conditions: rare values, missing fields, type outliers, format outliers, numbers above the 95th percentile, nulls and empties, broken records, very large records (above the 99th percentile of sizes).
 - Every share from the sample is marked `≈`, with one exception: when the sample holds every record of the container (a small container read whole), the shares are exact and are not marked.
-- The profile is taken again after a bulk change, an undo of one, and Save.
+- The profile is taken again after a bulk change, an undo of one, and Save. It is also taken again when the file has grown by at least a tenth since the last profile, or by any amount if that profile covered the whole file and had fewer than 1,000 records.
 
 ### Object containers
 
@@ -700,7 +700,7 @@ An entry in `change.list` has `seq`, `kind`, and what the Changes drawer shows: 
 | Name | Fields | Notes |
 |---|---|---|
 | `index.progress` | `file`, `container`, `bytes`, `records`, `done`, `size?` | For the container of the file itself: to all tabs. For a container inside the file: to the tabs that have a view on it. At most 10 a second for each container; the event with `done: true` is always sent. `size` is the size of the container, there as soon as its end is known, also before `done`. |
-| `profile.ready` | `file`, `container` | When the first profile of a container is there: to every tab except those whose waiting `profile.get` this profile has just answered. Again, to all tabs, when a better profile replaces a provisional one. |
+| `profile.ready` | `file`, `container` | When the first profile of a container is there: to every tab except those whose waiting `profile.get` this profile has just answered. Again, to all tabs, when a better profile replaces a provisional one, or when the profile was taken again because the file has grown. |
 | `view.count` | `view`, `matched`, `checked`, `total`, `share`, `done`, `cancelled?`, `skipped`, `broken`, `elapsed`, `ticks`, `kinds?` | The first one follows the answer to `view.open` at once, also when it says 0. Then at most 10 a second for each view; the last one, with `done: true` or `cancelled: true`, is always sent. After the file has grown, the events go on with `done: false` and end with `done: true` again. `total` is the number of records of the container, and `null` until its index is done, `share` is the part of the bytes done, `ticks` has 1,024 numbers, `skipped` counts records too large to test. `broken` counts the matches that are broken records, for the export dialog. |
 | `view.records` | `view`, `re`, `records`, `end`, `checked`, `rev`, `syntaxError?` | late records of a pending window; they continue where the last answer stopped |
 | `changes.updated` | `file`, `count`, `rev`, `touched`, `undoable`, `redoable` | to all tabs. `touched` is a list of ids, or `null` for "any record". |
@@ -1271,3 +1271,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 12 | `prefs.set` stores the whole `history`; `view.open` and `profile.get` without `highlights` and `partly`; few rules for views with a filter | Three keys for the history; the two fields; rules for `analyze`, for opening a filter, for its windows, its count and its export, and for a pass that is stopped, has a fault or meets a changed file | The core had the texts to mark, and no message carried them; the page and the server need the same rules |
 | 12 | The history is stored as one list | It changes in steps: a used filter, a star, "Clear history" | Two tabs could overwrite each other |
 | 12 | `index.progress` without the size of the container; `error` without a place in the filter text | `size?` and `span?` | The page shows a percentage for a zoomed container, and underlines what is wrong in a filter |
+| 8, 12 | Nothing about the profile of a file that grows | It is taken again after growth by a tenth, or by any amount if it covered the whole file and had fewer than 1,000 records; `profile.ready` tells it | In a small file each new record can change the profile much; a log that grows all the time costs one sample for each tenth |
