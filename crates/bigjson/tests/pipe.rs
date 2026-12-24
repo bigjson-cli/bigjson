@@ -175,7 +175,7 @@ fn a_document_opens_at_its_end() {
     );
     write(&mut input, "  \"b\": 3\n}\n");
     // The answer comes after everything that was there before.
-    tab.settle();
+    tab.ask("hello", json!({}));
     assert!(tab.waiting.is_empty(), "{:?}", tab.waiting);
     drop(input);
     let file = opened_later(&mut tab);
@@ -208,7 +208,7 @@ fn a_late_input_does_not_hold_up_the_page() {
     );
     assert_eq!(program.problem(), error["message"]);
     assert_eq!(copies(&program.place), [] as [PathBuf; 0]);
-    tab.settle();
+    tab.ask("hello", json!({}));
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn a_file_that_changes_only_by_growing() {
     writer.join().expect("it writes");
     assert_eq!(grown_to(&mut tab, size), parts * 500);
     assert_eq!(tab.event("file.changed")["what"], "grown");
-    tab.settle();
+    tab.ask("hello", json!({}));
     let other = |message: &Value| message["ev"] == "file.changed" && message["what"] != "grown";
     assert!(!tab.waiting.iter().any(other));
 }

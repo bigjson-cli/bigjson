@@ -418,7 +418,8 @@ fn many_missing_files_are_told_in_short() {
     // What the terminal prints.
     assert_eq!(server.running().failures().len(), 30);
     let mut tab = server.tab();
-    tab.settle();
+    // The first answer comes before the failures, and the second one after them.
+    tab.ask("hello", json!({}));
     let told = tab.waiting.iter().filter(|event| event["ev"] == "error");
     let told: Vec<&str> = told
         .map(|event| event["message"].as_str().expect("text"))
