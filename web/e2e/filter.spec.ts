@@ -19,7 +19,6 @@ import {
   screen,
   test,
   topNumber,
-  wheel,
   zoomIntoOrders,
 } from './page.ts';
 import { dropFromMemory, generate, withLastLine } from './program.ts';
@@ -76,6 +75,19 @@ test('filters by typing', async ({ page, run }) => {
   expect(shown.length).toBeGreaterThan(0);
   for (const row of shown) expect(row).toContain('"error"');
   await expect.poll(() => hasMarks(page)).toBe(true);
+});
+
+test('a typed condition is applied by Enter', async ({ page, run }) => {
+  await openPage(page, await run({ files: [twoThousand()] }));
+  await page.keyboard.press('/');
+  await page.keyboard.type('latency_ms > 500');
+  // With the answer for the last letter the list has nothing to offer, and is gone.
+  await answered(page, '500');
+  await expect(page.getByRole('listbox', { name: 'Completions' })).toBeHidden();
+  await page.keyboard.press('Enter');
+  await matches(page);
+  await expect(query(page)).toBeFocused();
+  await expect(query(page)).toHaveValue('latency_ms > 500');
 });
 
 test('keeps the record on top', async ({ page, run }) => {
@@ -144,6 +156,12 @@ test('stops a search and a count', async ({ page, run }) => {
   skipElsewhere();
   test.setTimeout(600_000);
   const path = needle();
+  let windows = 0;
+  page.on('websocket', (socket) => {
+    socket.on('framesent', ({ payload }) => {
+      if ((JSON.parse(String(payload)) as { op: string }).op === 'view.window') windows += 1;
+    });
+  });
   await openPage(page, await run({ files: [path] }));
   dropFromMemory(path);
   await filterBy(page, 'needle == true');
@@ -151,6 +169,22 @@ test('stops a search and a count', async ({ page, run }) => {
   await expect(count(page)).toHaveText(/^counting stopped at <?\d+%$/);
   await expect(page.locator('#st-cancel')).toBeHidden();
   await expect(page.locator('#count-progress')).toBeHidden();
+  // The search too: no note says that it goes on, and nothing is dim.
+  const viewport = page.locator('#viewport');
+  const searchOn = viewport.getByRole('button', { name: 'Search on' });
+  await expect(searchOn).toBeVisible();
+  await expect(viewport).toContainText('search stopped');
+  await expect(viewport.getByText(/searching…/)).toBeHidden();
+  await expect(viewport.locator('.flow.waiting')).toHaveCount(0);
+  // What has to come after a window that would have been asked for by itself.
+  const asked = windows;
+  await filterBy(page, 'level ==');
+  await expect(page.locator('#filter-error')).toBeVisible();
+  expect(windows).toBe(asked);
+
+  await searchOn.click();
+  await expect(rows(page).filter({ hasText: '"needle"' })).toBeVisible({ timeout: 300_000 });
+  await expect(searchOn).toBeHidden();
 });
 
 test('scrolls while it counts', async ({ page, run }, testInfo) => {
@@ -191,7 +225,7 @@ test('scrolls while it counts', async ({ page, run }, testInfo) => {
   testInfo.annotations.push({ type: 'windows', description: note });
   console.log(`${testInfo.project.name}: ${note}`);
   expect(times.length, note).toBeGreaterThan(5);
-  expect(during, note).toBeGreaterThan(0);
+  expect(during, note).toBeGreaterThanOrEqual(20);
   expect(sorted.at(-1), note).toBeLessThan(1_000);
 });
 
@@ -400,6 +434,52 @@ test('shows that a filter is being applied', async ({ page, run }) => {
   await expect(page.locator('#filter-summary')).toContainText('match');
 });
 
+for (const before of ['', 'level == "warn"']) {
+  test(`Esc calls back a filter that is being applied${before && ', and keeps the earlier one'}`, async ({
+    page,
+    run,
+  }) => {
+    const sent: string[] = [];
+    page.on('websocket', (socket) => {
+      socket.on('framesent', ({ payload }) => sent.push((JSON.parse(String(payload)) as { op: string }).op));
+    });
+    let release = () => {};
+    let isHolding = false;
+    await page.routeWebSocket(/\/ws$/, (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((message) => {
+        const { op, spec } = JSON.parse(String(message)) as { op: string; spec?: unknown };
+        if (isHolding && op === 'view.open' && spec) release = () => server.send(message);
+        else server.send(message);
+      });
+    });
+    await openPage(page, await run({ files: [twoThousand()] }));
+    if (before) {
+      await filterBy(page, before);
+      await matches(page);
+    }
+    const shown = await screen(page);
+    const counted = (await count(page).textContent()) ?? '';
+
+    isHolding = true;
+    await filterBy(page, 'level == "error"');
+    await expect(page.locator('#filter-summary')).toHaveText('applying…');
+    await query(page).press('Escape');
+    await expect(query(page)).toHaveValue(before);
+    const closed = sent.filter((op) => op === 'view.close').length;
+    release();
+    // The view comes, and is closed at once: nobody wants it.
+    await expect.poll(() => sent.filter((op) => op === 'view.close').length).toBeGreaterThan(closed);
+    await expect(query(page)).toHaveValue(before);
+    await expect(page.locator('#filter-summary')).not.toContainText('apply');
+    expect(await screen(page)).toEqual(shown);
+    expect((await count(page).textContent()) ?? '').toBe(counted);
+    await page.locator('#filter-history').click();
+    const entries = page.getByRole('dialog', { name: 'Recent filters' }).locator('button.item .text');
+    await expect(entries).toHaveText(before ? [before, 'Clear history'] : []);
+  });
+}
+
 test('tells why a filter is refused without a place', async ({ page, run }) => {
   await openPage(page, await run({ files: [twoThousand()] }));
   await filterBy(page, `msg contains "${'x'.repeat(1_100_000)}"`);
@@ -407,38 +487,69 @@ test('tells why a filter is refused without a place', async ({ page, run }) => {
   await expect(record(page, '1')).toBeVisible();
 });
 
-test('shows an estimated number and then the exact one', async ({ page, run }) => {
-  skipElsewhere();
-  test.setTimeout(600_000);
-  const path = large();
-  const program = await run();
-  await page.goto(program.url);
-  await openFromDisk(page, path);
-  await expect(page.locator('#viewport .thumb')).toBeVisible();
-  await page.evaluate(() => {
-    const seen = new Set<string>();
-    Object.assign(window, { seen });
-    const look = () => {
-      for (const number of document.querySelectorAll('#viewport .flow .num')) {
-        if (number.textContent?.startsWith('≈')) seen.add('estimate');
+/** A message of the program, as far as this test changes it. */
+interface Told {
+  ev?: string;
+  records?: unknown;
+  view?: { records: number | null; end: number | null };
+  file?: { records: number | null };
+  files?: { id: number; size: number; records: number | null }[];
+}
+
+/**
+ * The page is told that the file is not indexed yet: no number of records, an estimate
+ * for each record, and no `index.progress`, until `release` is called. The release
+ * program has nothing that holds its index back, and an index that is raced against
+ * is sometimes done first. So it is what the page is told that is held.
+ */
+async function holdTheIndex(page: Page, total: number): Promise<() => void> {
+  let isHeld = true;
+  let finish = () => {};
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((data) => {
+      const message = JSON.parse(String(data)) as Told;
+      for (const { id, size } of message.files ?? []) {
+        finish = () => {
+          const facts = { file: id, container: [], bytes: size, records: total, done: true };
+          socket.send(JSON.stringify({ ev: 'index.progress', ...facts }));
+        };
       }
-    };
-    new MutationObserver(look).observe(document.body, {
-      subtree: true,
-      childList: true,
-      characterData: true,
+      if (!isHeld) socket.send(data);
+      else if (message.ev !== 'index.progress') {
+        if (Array.isArray(message.records)) {
+          message.records = (message.records as { number: number }[]).map((record) => {
+            return { ...record, number: null, estimate: record.number };
+          });
+        }
+        if (message.view) Object.assign(message.view, { records: null, end: null });
+        for (const file of [message.file, ...(message.files ?? [])]) if (file) file.records = null;
+        socket.send(JSON.stringify(message));
+      }
     });
   });
+  return () => {
+    isHeld = false;
+    finish();
+  };
+}
+
+test('shows an estimated number and then the exact one', async ({ page, run }) => {
+  const release = await holdTheIndex(page, 2_000);
+  await page.goto((await run({ files: [twoThousand()] })).url);
+  // Not `openPage`: it waits for a record with the number 1, which none has yet.
+  await expect(rows(page).first()).toBeVisible();
   await filterBy(page, 'level == "error"');
-  await page.locator('#viewport').focus();
-  await page.keyboard.press('End');
-  await expect(page.locator('#st-index')).toHaveText('indexed', { timeout: 300_000 });
   await matches(page);
-  expect(await page.evaluate(() => (window as unknown as { seen: Set<string> }).seen.size)).toBe(1);
-  await expect.poll(async () => (await numbers(page)).every((number) => /^[\d,]+$/.test(number))).toBe(true);
-  await wheel(page, -200);
   await screen(page);
-  expect((await numbers(page)).join(' ')).not.toContain('≈');
+  await expect(page.locator('#st-index')).toHaveText(/^indexing/);
+  const estimates = await numbers(page);
+  expect(estimates.length).toBeGreaterThan(5);
+  for (const number of estimates) expect(number).toMatch(/^≈[\d,]+$/);
+
+  release();
+  await expect(page.locator('#st-index')).toHaveText('indexed');
+  await expect.poll(() => numbers(page)).toEqual(estimates.map((number) => number.slice(1)));
 });
 
 test('filters in a zoomed list', async ({ page, run }) => {
