@@ -20,8 +20,8 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 
 - **One `IndexFolder` at a time.** Clones share what they know. Two folders made apart for one path do not, so the program makes one for each file and clones it. Nothing gets wrong by a second one, but numbers of runs can be lost, and then pieces are built again.
 - **A cleared folder** answers as an empty one: `identity` gives `None`, `believes` gives `false`, and a write gives `Ok` without writing. `clear` on it clears the folder that came after it.
-- **When `clear` fails,** the old folder is given up all the same, because its indexes are partly gone. The next `clear` tries again. The file `identity` goes first, so what is left after a crash counts for nothing.
-- **Temporary files** have the name of the file and `.tmp`. One bigjson has a session open, and only one thread at a time replaces a file in a folder, so a crash leaves at most one for each file, and the next write takes its place. It is always made new: a link with this name is never followed.
+- **When `clear` fails,** the old folder is given up all the same, because its indexes are partly gone. The next `clear` tries again. The record indexes go first, because each counts by itself, then the file `identity`, and then the field indexes, which count for nothing without it.
+- **Temporary files** have the name of the file and `.tmp`. One bigjson has a session open, and only one thread at a time replaces a file in a folder, so a crash leaves at most one for each file, and the next write takes its place. When a folder has that name, a random number stands before `.tmp`. It is always made new: a link with this name is never followed.
 - **Links.** Nothing is read or written when the folder, or the folder around it, is a link.
 - **Folders.** The folder and the one around it are made when they are missing, and no other. So a late write cannot bring back a session that was deleted.
 - **When a growing file is saved.** The first complete index at once; after growth at most once in `SESSION_INDEX_SAVE_INTERVAL` since the last save by the same `Lines`. What waits then is written with the next growth after that time, or by `keep_in` with the same place, which always writes: that is what the program calls before it closes a file.
@@ -30,6 +30,8 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - **`Containers` never writes the identity:** by the seam, `Lines` and the server do. The identity is in each index of a document, so none of another state is used.
 - **Names.** No names lead to the file itself, when it is an object. `names_of` gives `None` for a name that is not UTF-8 or longer than `ONE_LINE_MAX_BYTES`, because such a name cannot be found again or does not belong in a state.
 - **`Answered`** has exactly one bit for each record in all three sets, so `records.div_ceil(64)` words in each, also when none is set. Anything else is a fault. Starts are one for each record, or none when nothing matches.
+- **Numbers of runs belong to one file.** `Lines` knows from which state its file has grown. When it saves into a folder that holds another state, all numbers there go, so no old field index is believed. `set_identity` itself keeps them, as the seam says: the caller must have an empty folder.
+- **A start that is given** for an open record is compared with the record that is read. When `pick` finds no record, the chunk is walked, which tells a changed file from a wrong answer.
 - **`from_index`** counts a chunk also when the test left records of it open.
 
 ## Task 1: the folder
@@ -144,7 +146,7 @@ The last two are measured with a program outside of the repository, because no p
 | regex | 1.016 | 1.013 | 1.003 | 0.993 |
 | `$line`, 2 fields | 1.015 | 1.013 | 1.023 | 1.002 |
 
-The old version against itself gave 0.981 to 1.025. On the way this showed two small losses, 3 in 100 each, from calls that were made for each record. They are inlined now.
+The old version against itself gave 0.981 to 1.025. On the way this showed two small losses, 3 in 100 each, from calls that were made for each record. They are inlined now. So the pass is within 3 in 100 of the old one. It is not shown to be as fast: most values lie slightly above 1.
 
 | From `SourceFile::open` to `progress().done`, 2 GiB, median of 21 | Saved index | Time |
 |---|---|---|
@@ -163,3 +165,15 @@ Open records of a chunk, one by one and in a walk, in microseconds for each chun
 | items of 100 bytes | 45, 4,249 | 161, 4,205 | 405, 4,505 | 685, 4,632 | 1,130, 4,342 |
 | items of 1,000 bytes | 61, 1,279 | 330, 1,526 | 431, 1,201 | 1,127, 1,814 | 2,522, 1,865 |
 | items of 10,000 bytes | 460, 1,190 | 1,718, 1,315 | 1,830, 1,402 | 1,954, 1,328 | 2,179, 1,574 |
+
+## After the review
+
+| Test (all added) | Input | Result |
+|---|---|---|
+| `a_chunk_that_is_answered_wrongly_long_is_a_fault` | also a record too many with one open record; a wrong start with one and with 80 open ones | `Error::Fault` |
+| `an_identity_of_another_size_saves_nothing` (`src/jsonl/cache_tests.rs`, `src/doc/saved.rs`) | `keep_in` with the identity of a larger file | nothing on the disk |
+| `whole_chunks_never_change_a_pass` | also up to 200 lines, and growth while chunks are being answered | equal |
+| `runs_count_only_for_a_file_that_has_grown` (`src/jsonl/cache_tests.rs`) | growth, saved at once and before closing; another file of the same size and a larger one in a folder that was not cleared | the numbers of the runs stay; they go, that of this run too |
+| `a_crash_while_clearing_leaves_nothing_that_counts` (`src/saved.rs`) | `clear` ends after each of its files | no record index is left once anything is gone, and no field index is believed without its numbers |
+| `a_folder_in_the_place_of_a_temporary_file_stops_nothing` (`tests/usage_saved.rs`) | folders named `identity.tmp` and `<16 hex>.index.tmp` | everything is saved; the folders stay |
+| `the_cache_keeps_large_files` (`src/jsonl/cache_tests.rs`) | `Lines::new` with `Kept::Cache`, 256 MiB and a byte less | saved and used; not saved |
