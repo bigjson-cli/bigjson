@@ -8,7 +8,7 @@ use proptest::prelude::*;
 use serde_json::Value;
 
 use super::test_support::*;
-use super::{Candidate, Filtered, Passes, RecordTest};
+use super::{Candidate, Count, Filtered, Passes, RecordTest};
 use crate::cancel::Cancel;
 use crate::cond::compile;
 use crate::container::{Container, Direction, End, Place, Query, Record};
@@ -79,7 +79,7 @@ struct File {
 }
 
 fn lines_file() -> impl Strategy<Value = File> {
-    let lines = prop::collection::vec((record(), any::<bool>()), 0..60);
+    let lines = prop::collection::vec((record(), any::<bool>()), 0..200);
     (lines, any::<bool>()).prop_map(|(lines, ends)| {
         let mut bytes = Vec::new();
         for (line, returns) in lines {
@@ -316,5 +316,103 @@ proptest! {
             matches.last().copied().unwrap_or(2),
         ];
         check_searches(&filtered, &matches, &places, most);
+    }
+}
+
+/// Everything that a pass answers, but its time and what came from an index.
+fn answers(filtered: &Filtered, places: &[u64], most: usize) -> (Count, Vec<Vec<Record>>) {
+    let count = Count {
+        elapsed: std::time::Duration::ZERO,
+        from_index: 0.0,
+        ..wait_until_done(filtered)
+    };
+    let mut found = Vec::new();
+    let mut in_order = filtered.in_order();
+    while let Some(records) = in_order.next(&Cancel::new()).expect("it reads") {
+        found.push(records);
+    }
+    for &from in places {
+        for direction in [Direction::Forward, Direction::Backward] {
+            let mut search = filtered.search(from, direction, true);
+            let part = search.next(most, &Cancel::new()).expect("it reads");
+            assert_ne!(part.end, End::Pending, "the pass is done");
+            found.push(part.records);
+        }
+    }
+    (count, found)
+}
+
+/// A cheap random number.
+fn mixed(seed: u64, index: u64) -> u64 {
+    let mixed = (seed ^ index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    mixed ^ (mixed >> 29)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(192))]
+
+    #[test]
+    fn whole_chunks_never_change_a_pass(
+        file in prop_oneof![lines_file(), document_file()],
+        condition in prop::sample::select(conditions()),
+        chunk_bytes in prop_oneof![1..200_u64, 1..20_000_u64],
+        read_bytes in 1..150_u64,
+        threads in 1..=4_usize,
+        seed in any::<u64>(),
+        // How many of 8 chunks are answered, and of 8 records are open.
+        answered in 1..=8_u64,
+        open in prop::sample::select(vec![0, 1, 4, 8_u64]),
+        grows_from in prop::option::of(any::<prop::sample::Index>()),
+        // Whether the file grows only when all chunks were answered.
+        waits in any::<bool>(),
+        most in 1..9_usize,
+    ) {
+        let File { bytes, is_document } = file;
+        let passes = Passes::new();
+        let _workers = workers(&passes, threads);
+        let test = ByCondition::of(&condition);
+        let mut size = bytes.len();
+        let (container, lines) = if is_document {
+            let sizes = Sizes { chunk_bytes, read_bytes };
+            let root = Containers::with_sizes(sizes).document(Arc::new(bytes.clone()), 0);
+            (root.expect("it opens"), None)
+        } else {
+            size = grows_from.map_or(size, |from| from.index(size + 1));
+            let source = Arc::new(bytes[..size].to_vec());
+            let lines = Arc::new(Lines::with_chunks(source, 0, chunk_bytes, read_bytes));
+            (dynamic(&lines), Some(lines))
+        };
+        container.index(&Cancel::new()).expect("it reads");
+        let asks = Arc::clone(&test);
+        let by_chunk = ByChunk::new(Arc::clone(&test), move |container, chunk, how| {
+            if mixed(seed, chunk.index) % 8 >= answered {
+                return Ok(None);
+            }
+            let is_open = |position: u32| {
+                mixed(!seed, chunk.span.start + u64::from(position)) % 8 < open
+            };
+            answer(container, chunk, how, &*asks, &is_open).map(Some)
+        });
+        let by_record = passes.open(&container, "records", test, 0, 0, no_news());
+        let by_chunk = passes.open(&container, "chunks", by_chunk, 0, 0, no_news());
+        if let Some(lines) = &lines && grows_from.is_some() {
+            if waits {
+                wait_until_done(&by_chunk);
+            }
+            size = bytes.len();
+            grow(lines, bytes.clone());
+            passes.grown(&container);
+            container.index(&Cancel::new()).expect("it reads");
+        }
+        let places = [0, size as u64 / 3, size as u64 / 2, u64::MAX];
+        let expected = answers(&by_record, &places, most);
+        let found = answers(&by_chunk, &places, most);
+        prop_assert_eq!(found, expected);
+        prop_assert_eq!(by_record.count().from_index, 0.0);
+        let part = by_chunk.count().from_index;
+        prop_assert!((0.0..=1.0).contains(&part));
+        if answered == 8 && container.chunks().known > 0 {
+            prop_assert!((part - 1.0).abs() < 1e-9, "{part}");
+        }
     }
 }

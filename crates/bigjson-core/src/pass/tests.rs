@@ -9,9 +9,9 @@ use std::time::Duration;
 use proptest::prelude::*;
 
 use super::test_support::*;
-use super::{Count, Filtered, Passes, RecordTest, Verdict};
+use super::{Answered, Count, Filtered, Passes, RecordTest, Verdict};
 use crate::cancel::Cancel;
-use crate::container::{Container, Direction, End, Record};
+use crate::container::{Chunk, Container, Direction, End, Record, Walk};
 use crate::doc::Containers;
 use crate::doc::value::Sizes;
 use crate::error::{Error, ErrorCode};
@@ -2145,4 +2145,517 @@ fn a_new_search_that_is_always_there_leaves_an_export_its_share() {
     assert_eq!(names, "e".to_owned() + &"eh".repeat(30));
     export.gate.let_through(usize::MAX);
     searched.gate.let_through(usize::MAX);
+}
+
+/// Everything that a pass says when it is done, but the time and the part that was
+/// answered as a whole.
+fn results(filtered: &Filtered) -> (Count, Vec<Vec<u64>>) {
+    let count = Count {
+        elapsed: Duration::ZERO,
+        from_index: 0.0,
+        ..wait_until_done(filtered)
+    };
+    let mut found = Vec::new();
+    let all = all_in_order(filtered).recv_timeout(PATIENCE);
+    found.push(all.expect("it ends").expect("it reads"));
+    let end = filtered.container.extent().span.end;
+    for from in [0, end / 3, end / 2, end] {
+        for direction in [Direction::Forward, Direction::Backward] {
+            found.push(search(filtered, from, direction, 5).0);
+        }
+    }
+    (count, found)
+}
+
+/// Answers the chunks that `picks` names, and leaves the records open that `is_open`
+/// names by chunk and position.
+fn whole(
+    test: Arc<dyn RecordTest>,
+    picks: impl Fn(u64) -> bool + Send + Sync + 'static,
+    is_open: impl Fn(u64, u32) -> bool + Send + Sync + 'static,
+) -> Arc<dyn RecordTest> {
+    let asks = Arc::clone(&test);
+    ByChunk::new(test, move |container, chunk, how| {
+        if !picks(chunk.index) {
+            return Ok(None);
+        }
+        let is_open = |position| is_open(chunk.index, position);
+        answer(container, chunk, how, &*asks, &is_open).map(Some)
+    })
+}
+
+#[test]
+fn a_whole_chunk_counts_like_its_records() {
+    let line = |number: u64| match number % 11 {
+        0 => format!("{{\"a\":{number}}}\n"),
+        1 => "x broken\n".to_owned(),
+        2 => format!("{{\"a\":[{number},\"x\"]}}\r\n"),
+        3 => "\n".to_owned(),
+        _ => format!("{{\"b\":{number}}}\n"),
+    };
+    let text: String = (0..2_000).map(line).collect();
+    let file = lines(text.clone());
+    let list: Vec<String> = (0..3_000).map(|number| format!("{}", number % 7)).collect();
+    let list = format!("[{}]", list.join(" , "));
+    let sizes = Sizes {
+        chunk_bytes: 500,
+        read_bytes: 100,
+    };
+    let root = Containers::with_sizes(sizes).document(Arc::new(list.into_bytes()), 0);
+    let root = root.expect("it opens");
+    root.index(&Cancel::new()).expect("it reads");
+
+    let passes = Passes::new();
+    let _workers = workers(&passes, 3);
+    let files = [dynamic(&file), root];
+    file.index(&Cancel::new()).expect("it reads");
+    for (file, condition) in [
+        (0, "a"),
+        (0, "$raw contains \"x\""),
+        (0, "not $valid"),
+        (0, "$line % 3 == 1"),
+        (0, "$bytes > 8"),
+        (1, ". == 3"),
+        (1, "$line > 100 and . > 2"),
+        (1, "$line > 0"),
+    ] {
+        let test = ByCondition::of(condition);
+        let one = |name: &str, test| {
+            let filtered = passes.open(&files[file], name, test, 0, 0, no_news());
+            let results = results(&filtered);
+            (results, filtered.count().from_index)
+        };
+        let (expected, none) = one("records", Arc::clone(&test));
+        assert_eq!(none, 0.0);
+        assert!(expected.0.matched > 0, "{condition} finds something");
+        let (found, part) = one(
+            "chunks",
+            whole(test.clone(), |at| at % 2 == 0, |_, _| false),
+        );
+        assert_eq!(found, expected, "{condition}");
+        assert!(part > 0.3 && part < 0.7, "{part}");
+        let (found, all) = one("all", whole(test, |_| true, |_, _| false));
+        assert_eq!(found, expected, "{condition}");
+        assert!((all - 1.0).abs() < 1e-9, "{all}");
+        passes.forget(&files[file]);
+    }
+}
+
+/// The offset and the length of each read.
+type Reads = Arc<Mutex<Vec<(u64, u64)>>>;
+
+/// One chunk of 512 lines of 8 bytes, whose index is complete. It writes down what is
+/// read of it.
+fn one_chunk() -> (Arc<dyn Container>, Reads) {
+    let reads = Reads::default();
+    struct Noted(Vec<u8>, Reads);
+    impl ReadAt for Noted {
+        fn size(&self) -> u64 {
+            self.0.size()
+        }
+
+        fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+            lock(&self.1).push((offset, buffer.len() as u64));
+            self.0.read_at(offset, buffer)
+        }
+    }
+    let source = Noted(numbered(64, |number| number % 2 == 0), Arc::clone(&reads));
+    let file = crate::jsonl::Lines::with_chunks(Arc::new(source), 0, 4_096, 64);
+    file.index(&Cancel::new()).expect("it reads");
+    lock(&reads).clear();
+    (Arc::new(file), reads)
+}
+
+#[test]
+fn open_records_are_tested() {
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let (file, reads) = one_chunk();
+    let has_x = || ByCondition::of("$raw contains \"x\"");
+    let whole_file = results(&passes.open(&file, "x", has_x(), 0, 0, no_news()));
+    assert_eq!((whole_file.0.matched, whole_file.0.broken), (256, 256));
+    let chunk = file.chunk(0).expect("there is one");
+    let alone = Mutex::new(());
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &alone,
+    };
+    let run = |name: &str, open: Vec<u32>| {
+        let is_open = |position: u32| open.contains(&position);
+        let answered = answer(&*file, &chunk, how, &*has_x(), &is_open);
+        let answered = answered.expect("it reads");
+        // The answer comes from an index, so nothing is read for it.
+        lock(&reads).clear();
+        let inner = has_x();
+        let asked = Asks::new(move |record, cancel| inner.test(record, cancel));
+        let test = ByChunk::new(asked.clone(), move |_, _, _| Ok(Some(answered.clone())));
+        let filtered = passes.open(&file, name, test, 0, 0, no_news());
+        wait_until_done(&filtered);
+        let read = lock(&reads).clone();
+        assert_eq!(results(&filtered), whole_file, "{name}");
+        (asked.calls(), read)
+    };
+    let (calls, read) = run("three", vec![5, 300, 511]);
+    assert_eq!(calls, 3);
+    for (offset, length) in read {
+        // A line is found from the last one of 64 before it.
+        let near = [(0, 6), (256, 301), (448, 512)].map(|(from, to)| (8 * from, 8 * to));
+        let is_near = |&(from, to): &(u64, u64)| offset + 64 >= from && offset + length <= to + 64;
+        assert!(
+            near.iter().any(is_near),
+            "{length} bytes at {offset} were read"
+        );
+    }
+    assert_eq!(run("seventeen", (0..17).map(|at| at * 30).collect()).0, 17);
+    // Up to 64 they are read one by one, and more in a walk.
+    assert_eq!(run("sixty-four", (0..64).map(|at| at * 7).collect()).0, 64);
+    assert_eq!(run("sixty-five", (0..65).map(|at| at * 7).collect()).0, 65);
+    assert_eq!(run("all", (0..512).collect()).0, 512);
+    assert_eq!(run("none", vec![]), (0, vec![]));
+}
+
+#[test]
+fn large_open_records_are_tested() {
+    // The records are above the limits for one at a time and for reading at all.
+    let long = |mib: u64| "y".repeat(usize::try_from(mib * MIB).expect("it is in memory"));
+    let small = "{\"a\":1}\n".repeat(50);
+    let text = format!(
+        "{small}{{\"a\":1,\"b\":\"{}\"}}\n{{\"a\":1,\"b\":\"{}\"}}\n{small}",
+        long(17),
+        long(65)
+    );
+    let file: Arc<dyn Container> = Arc::new(crate::jsonl::Lines::new(
+        Arc::new(text.into_bytes()),
+        0,
+        None,
+    ));
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    for (condition, matched, too_large) in [("a == 1", 101, 1), ("$bytes > 100", 2, 0)] {
+        let held = Arc::new(Mutex::new(Vec::new()));
+        let test = ByCondition::of(condition);
+        let (asks, seen) = (ByCondition::of(condition), Arc::clone(&held));
+        // Whether the text of a record above 16 MiB is there alone.
+        let watching: Arc<dyn RecordTest> = {
+            let passes = Arc::downgrade(&passes);
+            Asks::new(move |record, cancel| {
+                let passes = passes.upgrade().expect("they are there");
+                if record.bytes > MIB {
+                    let is_held = passes.alone.try_lock().is_err();
+                    lock(&seen).push((record.bytes / MIB, record.text.is_some(), is_held));
+                }
+                asks.test(record, cancel)
+            })
+        };
+        for (name, first) in [("few", 48), ("all", 0)] {
+            let calls = Arc::clone(&test);
+            let whole = ByChunk::new(Arc::clone(&watching), move |container, chunk, how| {
+                let is_open = |position| position >= first;
+                answer(container, chunk, how, &*calls, &is_open).map(Some)
+            });
+            lock(&held).clear();
+            let filtered = passes.open(&file, name, whole, 0, 0, no_news());
+            let count = wait_until_done(&filtered);
+            assert_eq!(
+                (count.matched, count.too_large, count.checked, count.broken),
+                (matched, too_large, 102, 0),
+                "{condition}, {name}"
+            );
+            assert_eq!(*lock(&held), [(17, true, true), (65, false, false)]);
+            assert!((count.from_index - 1.0).abs() < 1e-9);
+        }
+        passes.forget(&file);
+    }
+}
+
+#[test]
+fn open_members_get_their_names() {
+    let members: Vec<String> = (0..300)
+        .map(|at| format!("\"m\\u0061{at}\":{at}"))
+        .collect();
+    let text = format!("{{{}}}", members.join(","));
+    let sizes = Sizes {
+        chunk_bytes: 700,
+        read_bytes: 100,
+    };
+    let root = Containers::with_sizes(sizes).document(Arc::new(text.into_bytes()), 0);
+    let root = root.expect("it opens");
+    root.index(&Cancel::new()).expect("it reads");
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = ByCondition::of("$key endswith \"7\" and $key startswith \"ma\"");
+    let expected = results(&passes.open(&root, "records", test.clone(), 0, 0, no_news()));
+    assert_eq!(expected.0.matched, 30);
+    for every in [1, 20] {
+        let is_open = move |_, position| position % every == 0;
+        let whole = whole(test.clone(), |_| true, is_open);
+        let name = every.to_string();
+        let filtered = passes.open(&root, &name, whole, 0, 0, no_news());
+        assert_eq!(results(&filtered), expected);
+        assert!((filtered.count().from_index - 1.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn a_chunk_that_is_answered_wrongly_long_is_a_fault() {
+    type Change = fn(&mut Answered);
+    let changes: [(&str, Change); 19] = [
+        ("too few matches", |answered| answered.matches.truncate(1)),
+        ("no matches", |answered| answered.matches.clear()),
+        ("too few open ones", |answered| answered.open.truncate(1)),
+        ("too few valid ones", |answered| answered.valid.truncate(1)),
+        ("too many matches", |answered| answered.matches.push(0)),
+        ("a match behind the last", |answered| {
+            set_bit(&mut answered.matches, 80)
+        }),
+        ("an open one behind the last", |answered| {
+            set_bit(&mut answered.open, 80)
+        }),
+        ("a valid one behind the last", |answered| {
+            set_bit(&mut answered.valid, 80)
+        }),
+        ("one in both", |answered| set_bit(&mut answered.open, 0)),
+        ("too few starts", |answered| answered.starts.truncate(79)),
+        ("no starts", |answered| answered.starts.clear()),
+        ("starts that go down", |answered| answered.starts.swap(3, 4)),
+        ("a start before the chunk", |answered| {
+            answered.starts[0] -= 1
+        }),
+        ("a start behind the chunk", |answered| {
+            answered.starts[79] = 1_300
+        }),
+        ("a record too many", |answered| {
+            answered.records += 1;
+            answered.starts.push(1_279);
+            // More than are read one by one.
+            answered.matches = vec![1, 0];
+            answered.open = vec![u64::MAX << 1, (1 << 17) - 1];
+        }),
+        ("a record too many, and few open ones", |answered| {
+            answered.records += 1;
+            answered.starts.push(1_279);
+            set_bit(&mut answered.open, 80);
+        }),
+        ("a wrong start, and few open ones", |answered| {
+            set_bit(&mut answered.open, 3);
+            answered.starts[3] += 1;
+        }),
+        ("a wrong start, and many open ones", |answered| {
+            answered.matches.fill(0);
+            answered.open = vec![u64::MAX, (1 << 16) - 1];
+            answered.starts[3] += 1;
+        }),
+        ("only a record too many", |answered| {
+            answered.records += 1;
+            answered.matches.fill(0);
+            answered.starts.clear();
+            answered.open = vec![u64::MAX, (1 << 17) - 1];
+        }),
+    ];
+    // Two chunks of 80 lines of 8 bytes.
+    let file = Arc::new(crate::jsonl::Lines::with_chunks(
+        Arc::new(numbered(20, |number| number % 2 == 0)),
+        0,
+        640,
+        64,
+    ));
+    let mut wrong: Vec<(&str, Change)> = changes.to_vec();
+    wrong.push(("a sound one", |_| ()));
+    for (what, change) in wrong {
+        let test = ByChunk::new(starts_with_x(), move |container, chunk, how| {
+            if chunk.index == 0 {
+                return Ok(None);
+            }
+            let mut answered = answer(container, chunk, how, &*starts_with_x(), &|_| false)?;
+            change(&mut answered);
+            Ok(Some(answered))
+        });
+        if what == "a sound one" {
+            let passes = Passes::new();
+            let _workers = workers(&passes, 1);
+            assert_eq!(
+                wait_until_done(&open(&passes, &file, "x", test)).matched,
+                80
+            );
+        } else {
+            let failure = fails_alone(&file, test);
+            assert_eq!(failure.code(), ErrorCode::Internal, "{what}");
+        }
+    }
+}
+
+#[test]
+fn an_answered_chunk_is_asked_again_after_growth() {
+    // The last line starts in a full chunk and ends with the file.
+    let mut text = numbered(2, |_| false);
+    text.extend([b"b", &[b'-'; 200][..]].concat());
+    let inner = lines(text.clone());
+    let asked: Arc<Mutex<Vec<u64>>> = Arc::default();
+    let test = || {
+        let ends_with_x =
+            Asks::new(|record, _| verdict(record.text.is_some_and(|text| text.ends_with(b"x"))));
+        let (asked, asks) = (Arc::clone(&asked), ends_with_x.clone());
+        ByChunk::new(ends_with_x, move |container, chunk, how| {
+            lock(&asked).push(chunk.index);
+            answer(container, chunk, how, &*asks, &|_| false).map(Some)
+        })
+    };
+    let passes = Passes::new();
+    let filtered = open(&passes, &inner, "x", test());
+    let _workers = workers(&passes, 2);
+    let again = || {
+        let mut asked = std::mem::take(&mut *lock(&asked));
+        asked.sort_unstable();
+        asked
+    };
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.matched, count.checked), (0, 17));
+    assert_eq!(again(), [0, 1, 2, 3, 4, 5]);
+
+    text.extend(b"x\nx\n");
+    grow(&inner, text.clone());
+    passes.grown(&dynamic(&inner));
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.matched, count.checked), (2, 18));
+    assert_eq!(again(), [2, 5]);
+
+    // Now the last line has a line end. Only the last chunk, which was not full.
+    text.extend(numbered(3, |_| false));
+    grow(&inner, text);
+    passes.grown(&dynamic(&inner));
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.matched, count.checked), (2, 42));
+    assert_eq!(again(), [5, 6, 7, 8]);
+    assert!((count.from_index - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_build_is_not_kept() {
+    let passes = Passes::new();
+    let file = lines(numbered(10, |_| true));
+    let _workers = workers(&passes, 1);
+    let [a, b] = ["a", "b"].map(|name| open(&passes, &file, name, starts_with_x()));
+    wait_until_done(&a);
+    wait_until_done(&b);
+    let nothing = |container: &dyn Container, chunk: &Chunk, how: Walk<'_>| {
+        let records = container.walk(chunk, how, &mut |_| Ok(()))?;
+        let none = vec![0; records.div_ceil(64) as usize];
+        Ok(Some(Answered {
+            records,
+            matches: none.clone(),
+            open: none.clone(),
+            valid: none,
+            ..Answered::default()
+        }))
+    };
+    let build = Arc::new(ByChunk {
+        records: starts_with_x(),
+        whole: nothing,
+        is_kept: false,
+    });
+    let build = open(&passes, &file, "build", build);
+    let count = wait_until_done(&build);
+    assert_eq!((count.matched, count.checked), (0, 80));
+    drop((a, b));
+    assert_eq!(passes.state().passes.len(), 3);
+    drop(build);
+    assert_eq!(passes.state().passes.len(), 2);
+    // They need no thread to be there again.
+    passes.stop();
+    for name in ["a", "b"] {
+        let count = open(&passes, &file, name, starts_with_x()).count();
+        assert_eq!((count.matched, count.done), (80, true));
+    }
+}
+
+#[test]
+fn from_index_is_the_share_of_the_bytes() {
+    let mut text = numbered(6, |_| true);
+    // The last chunk is not full.
+    text.extend(b"x1\nx2\n");
+    let bytes = text.len() as f64;
+    let file = Spy::new("file", lines(text), Gate::open());
+    let passes = Passes::new();
+    let test = whole(
+        starts_with_x(),
+        |at| at % 2 == 0,
+        |_, position| position == 3,
+    );
+    let filtered = open(&passes, &file, "x", test);
+    assert_eq!(filtered.count().from_index, 0.0);
+    let _workers = workers(&passes, 2);
+    let count = wait_until_done(&filtered);
+    // The chunks 0, 2 and 4, and the last one.
+    let part = (3 * CHUNK + 6) as f64 / bytes;
+    assert!(
+        (count.from_index - part).abs() < 1e-9,
+        "{}",
+        count.from_index
+    );
+    assert_eq!(count.matched, 50);
+
+    let empty = lines(Vec::new());
+    let test = whole(starts_with_x(), |_| true, |_, _| false);
+    let count = wait_until_done(&open(&passes, &empty, "x", test));
+    assert_eq!((count.from_index, count.done), (0.0, true));
+}
+
+#[test]
+fn an_answer_can_be_stopped() {
+    // One that says so itself, and one that gives an answer all the same.
+    for says_so in [true, false] {
+        let passes = Passes::new();
+        let file = lines(numbered(10, |_| true));
+        let (began, stopped) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let test = {
+            let (began, stopped) = (Arc::clone(&began), Arc::clone(&stopped));
+            ByChunk::new(starts_with_x(), move |container, chunk, how| {
+                if chunk.index == 0 {
+                    return Ok(None);
+                }
+                began.fetch_add(1, Ordering::SeqCst);
+                wait_for("the signal", || how.cancel.is_cancelled());
+                stopped.fetch_add(1, Ordering::SeqCst);
+                if says_so {
+                    return Err(Error::Cancelled);
+                }
+                let (cancel, alone) = (Cancel::new(), Mutex::new(()));
+                let how = Walk {
+                    cancel: &cancel,
+                    alone: &alone,
+                };
+                answer(container, chunk, how, &*starts_with_x(), &|_| false).map(Some)
+            })
+        };
+        let filtered = open(&passes, &file, "x", test);
+        let _workers = workers(&passes, 1);
+        wait_for("the second chunk", || began.load(Ordering::SeqCst) == 1);
+        drop(filtered);
+        another_pass_runs(&passes);
+        assert_eq!(
+            (began.load(Ordering::SeqCst), stopped.load(Ordering::SeqCst)),
+            (1, 1)
+        );
+        // Only the first chunk counts.
+        let state = passes.state();
+        let kept = state.passes.values().next().expect("it is kept");
+        assert_eq!(kept.tally.checked, 8);
+        drop(state);
+    }
+}
+
+#[test]
+fn a_whole_chunk_that_fails_ends_the_pass() {
+    let file = lines(numbered(3, |_| true));
+    let test = ByChunk::new(starts_with_x(), |_, _, _| {
+        Err(Error::IndexRefused {
+            reason: "It would be too large.".to_owned(),
+        })
+    });
+    let failure = fails_alone(&file, test);
+    assert_eq!(failure.code(), ErrorCode::IndexRefused);
+    let test = ByChunk::new(starts_with_x(), |_, _, _| {
+        panic!("a fault that a test makes")
+    });
+    assert_eq!(fails_alone(&file, test).code(), ErrorCode::Internal);
 }

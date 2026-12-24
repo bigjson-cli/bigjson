@@ -5,7 +5,7 @@ mod generated;
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{
@@ -22,8 +22,9 @@ use bigjson_core::limits::{
 };
 use bigjson_core::path::{ContainerPath, PathStep};
 use bigjson_core::record::RecordNumber;
+use bigjson_core::saved::{IndexFolder, Seal};
 use bigjson_core::scan::{JsonError, JsonFault, Validity, children, decode_string, validate};
-use bigjson_core::source::ReadAt;
+use bigjson_core::source::{Identity, ReadAt};
 use bigjson_core::span::Span;
 use generated::{Json, container, decoded, json, spaces, without_repeated_names};
 use proptest::prelude::*;
@@ -1845,4 +1846,118 @@ fn a_document_that_breaks_ends_its_chunks() {
     }
     let nothing = indexed(b"[]".to_vec());
     assert_eq!((nothing.chunks().known, nothing.chunk_at(1)), (0, None));
+}
+
+/// The containers of a file of so many bytes, as a new run of the program opens it
+/// with what the last one has saved.
+fn saved_in(place: &tempfile::TempDir, bytes: u64) -> Containers {
+    let folder = IndexFolder::new(place.path().join("9c1e5b0a77d2f413"), Seal::new([1; 32]));
+    let identity = Identity {
+        size: bytes,
+        modified: SystemTime::UNIX_EPOCH,
+        head: [1; 32],
+        tail: [2; 32],
+    };
+    Containers::saved_in(folder, identity)
+}
+
+#[test]
+fn a_large_list_is_saved_on_the_way() {
+    let place = tempfile::tempdir().expect("a folder");
+    let bytes = Counter::new(large_inner_list());
+    let count = bytes.bytes.count + 1;
+    let open = || {
+        let containers = saved_in(&place, bytes.size());
+        let root = containers.document(Arc::clone(&bytes) as Arc<dyn ReadAt>, 0);
+        (containers, root.expect("it opens"))
+    };
+    let (_, root) = open();
+    root.index(&Cancel::new()).expect("it reads");
+
+    let before = bytes.read();
+    let (containers, root) = open();
+    assert!(root.progress().done);
+    let list = containers.open(&*root, &inside(7, vec![]), &Cancel::new());
+    let progress = list.expect("it opens").progress();
+    assert_eq!((progress.done, progress.records), (true, count));
+    // A name behind it is found without reading it, because its end is known.
+    let found = containers.find(&*root, &["last".to_owned()], &Cancel::new());
+    assert!(matches!(found, Ok(ContainerPath::Inside { .. })));
+    assert!(bytes.read() - before < CHUNK_BYTES);
+}
+
+/// Everything that a container says about its chunks and records.
+type Answers = (
+    ContainerKind,
+    Extent,
+    Progress,
+    Option<SyntaxError>,
+    Vec<(Chunk, Vec<Known>)>,
+    Vec<Record>,
+);
+
+/// A record with its name and its text.
+type Known = (Record, Option<String>, Option<Vec<u8>>);
+
+fn every_answer(container: &dyn Container) -> Answers {
+    let chunks = container.chunks();
+    assert!(chunks.complete);
+    let chunks = (0..chunks.known).map(|index| {
+        let chunk = container.chunk(index).expect("it is known");
+        let walked = walked_in(container, &chunk);
+        let positions: Vec<u32> = (0..walked.len() as u32).step_by(5).collect();
+        let picked = container.pick(&chunk, &positions, &Cancel::new());
+        let same = walked.iter().step_by(5).map(|(record, ..)| record);
+        assert!(picked.expect("it reads").iter().eq(same));
+        (chunk, walked)
+    });
+    (
+        container.kind(),
+        container.extent(),
+        container.progress(),
+        container.syntax_error(),
+        chunks.collect(),
+        all(container),
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+
+    /// Small documents have no index in a session, so something large lies among the
+    /// records. `src/doc/saved.rs` does the same with small chunks.
+    #[test]
+    fn saved_equals_new(
+        value in long_container(),
+        spaces in spaces(),
+        place in any::<prop::sample::Index>(),
+        large in prop::sample::select(vec![(1, 1_100_000), (6, 200_000), (40_000, 30)]),
+    ) {
+        let mut value = value;
+        let filler = |_| Json::Scalar(format!("\"{}\"", "x".repeat(large.1)));
+        match &mut value {
+            Json::List(items) => {
+                let at = place.index(items.len() + 1);
+                items.splice(at..at, (0..large.0).map(filler));
+            }
+            Json::Object(members) => {
+                let at = place.index(members.len() + 1);
+                let filler = |at| ("\"filler\"".to_owned(), filler(at));
+                members.splice(at..at, (0..large.0).map(filler));
+            }
+            Json::Scalar(_) => unreachable!("it is a container"),
+        }
+        let text = value.spaced(&spaces).into_bytes();
+        let folder = tempfile::tempdir().expect("a folder");
+        let open = || {
+            let containers = saved_in(&folder, text.size());
+            containers.document(Arc::new(text.clone()), 0).expect("it opens")
+        };
+        let new = open();
+        prop_assert!(!new.progress().done);
+        new.index(&Cancel::new()).expect("it reads");
+        let saved = open();
+        prop_assert!(saved.progress().done);
+        prop_assert_eq!(every_answer(&*saved), every_answer(&*new));
+    }
 }

@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Direction, End, Record};
+use bigjson_core::container::{Chunk, Container, Direction, End, Record, Walk};
+use bigjson_core::error::Error;
 use bigjson_core::jsonl::Lines;
-use bigjson_core::pass::Passes;
+use bigjson_core::pass::{Answered, Candidate, Passes, RecordTest, Verdict};
 use bigjson_core::save::Matching;
 use pass_support::{ByCondition, PATIENCE, open, wait_until_done, workers};
 
@@ -112,4 +113,89 @@ fn go_through_all_matches() {
         assert!(found.len() as u64 <= RECORDS, "it finds one twice");
     }
     assert_eq!(found, errors(&places, 0..RECORDS));
+}
+
+/// Knows from the number of a line alone whether it is an error, but only up to the
+/// line of this number. About the first one behind that it cannot say.
+struct FromAnIndex {
+    condition: Arc<dyn RecordTest>,
+    up_to: u64,
+}
+
+impl RecordTest for FromAnIndex {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        assert!(record.number > Some(self.up_to), "the index knows it");
+        self.condition.test(record, cancel)
+    }
+
+    fn needs_number(&self) -> bool {
+        true
+    }
+
+    fn whole_chunk(
+        &self,
+        container: &dyn Container,
+        chunk: &Chunk,
+        how: Walk<'_>,
+    ) -> Result<Option<Answered>, Error> {
+        let Some(first) = chunk.first.filter(|&first| first <= self.up_to) else {
+            return Ok(None);
+        };
+        // An index knows where the records start. This one has to look.
+        let end = container.extent().span.end;
+        let mut starts = Vec::new();
+        let mut last_end = None;
+        let records = container.walk(chunk, how, &mut |walked| {
+            starts.push(walked.record.start);
+            last_end = walked.record.text_end;
+            Ok(())
+        })?;
+        let none = vec![0; records.div_ceil(64) as usize];
+        let (mut matches, mut open) = (none.clone(), none.clone());
+        for position in 0..records {
+            let number = first + u64::from(position);
+            let (word, bit) = (position as usize / 64, 1 << (position % 64));
+            if number > self.up_to {
+                open[word] |= bit;
+            } else if is_error(number - 1) {
+                matches[word] |= bit;
+            }
+        }
+        Ok(Some(Answered {
+            records,
+            // All of them, so also those that match.
+            valid: matches.clone(),
+            matches,
+            open,
+            starts,
+            is_open_ended: last_end >= Some(end),
+        }))
+    }
+}
+
+#[test]
+fn answer_whole_chunks() {
+    let (file, places) = log();
+    file.index(&Cancel::new()).expect("it reads");
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let condition = "level == \"error\"";
+    for up_to in [RECORDS, RECORDS - 5, RECORDS / 2] {
+        let test = Arc::new(FromAnIndex {
+            condition: ByCondition::of(condition),
+            up_to,
+        });
+        let name = format!("{condition} up to {up_to}");
+        let filtered = passes.open(&file, &name, test, 0, 0, Arc::new(|| ()));
+        let count = wait_until_done(&filtered);
+        assert_eq!(count.matched, RECORDS.div_ceil(7));
+        assert_eq!((count.checked, count.broken), (RECORDS, 0));
+        assert_eq!(count.density.iter().sum::<u64>(), count.matched);
+        assert!(count.from_index > 0.5 && count.from_index <= 1.0);
+        let found = filtered
+            .search(0, Direction::Forward, true)
+            .next(5, &Cancel::new());
+        let found = found.expect("it reads").records;
+        assert_eq!(starts(&found), errors(&places, 0..RECORDS)[..5]);
+    }
 }

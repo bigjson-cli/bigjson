@@ -34,7 +34,15 @@ impl Search<'_> {
     /// Goes from the record whose text starts at `start` along the steps.
     /// `None` when they lead to nothing.
     pub(super) fn follow(&self, start: u64, steps: &[PathStep]) -> Result<Option<Spot>, Error> {
-        let mut spot = self.first(start)?;
+        self.go(self.first(start)?, steps)
+    }
+
+    /// Goes on along the steps from a value.
+    pub(super) fn go(
+        &self,
+        mut spot: Option<Spot>,
+        steps: &[PathStep],
+    ) -> Result<Option<Spot>, Error> {
         for step in steps {
             let Some(around) = spot else {
                 return Ok(None);
@@ -135,12 +143,22 @@ impl Search<'_> {
 
     /// The member that [`PathStep::Key`] says.
     fn member(&self, around: Spot, name: &str) -> Result<Option<Spot>, Error> {
+        let found = self.member_and_start(around, name)?;
+        Ok(found.map(|(_, spot)| spot))
+    }
+
+    /// The same, and where the member starts: at its name.
+    pub(super) fn member_and_start(
+        &self,
+        around: Spot,
+        name: &str,
+    ) -> Result<Option<(u64, Spot)>, Error> {
         // An object that ends before this is not too large to be read whole.
         let whole = self.limit.min(around.start + NESTED_INDEX_ABOVE_BYTES);
         let mut stream = self.read(Machine::lenient(around.start), whole);
         let mut is_large = false;
-        let mut first: Option<Spot> = None;
-        let mut last: Option<Spot> = None;
+        let mut first: Option<(u64, Spot)> = None;
+        let mut last: Option<(u64, Spot)> = None;
         // The start of the current member, and whether it has the name.
         let mut member = 0;
         let mut fits = false;
@@ -153,11 +171,12 @@ impl Search<'_> {
                 Step::Start { at, kind, depth: 1 } => {
                     let end = self.known_end(around.start, member);
                     if fits {
-                        let spot = Spot {
+                        let value = Spot {
                             start: at,
                             kind,
                             end,
                         };
+                        let spot = (member, value);
                         if is_large {
                             return Ok(Some(spot));
                         }
@@ -176,10 +195,10 @@ impl Search<'_> {
                     }
                 }
                 Step::End { at, depth: 1 } if fits => {
-                    if let Some(last) = &mut last {
+                    if let Some((_, last)) = &mut last {
                         last.end = Some(at);
                     }
-                    if let Some(first) = &mut first {
+                    if let Some((_, first)) = &mut first {
                         first.end = first.end.or(Some(at));
                     }
                 }

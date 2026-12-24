@@ -5,12 +5,13 @@ use std::sync::Arc;
 use crate::container::Record;
 use crate::kind::ContainerKind;
 use crate::limits::{INDEX_STEP, KIB, MIB};
+use crate::path::ContainerPath;
 use crate::record::RecordNumber;
 use crate::span::Span;
 
 /// A record that starts this far behind the last kept one is kept too, so that
 /// a search never reads much more than this.
-const KEEP_AFTER_BYTES: u64 = MIB;
+pub(super) const KEEP_AFTER_BYTES: u64 = MIB;
 
 /// Of a record above this size both ends are kept, so that a search can leave
 /// it out.
@@ -21,11 +22,11 @@ pub(super) const KEEP_WHOLE_ABOVE_BYTES: u64 = 256 * KIB;
 #[derive(Clone, Default)]
 pub(super) struct Marks {
     /// The starts of the records with the indexes 64, 128, 192 and so on.
-    steps: Vec<u64>,
+    pub(super) steps: Vec<u64>,
     /// Other records, as index and start.
-    between: Vec<(u64, u64)>,
+    pub(super) between: Vec<(u64, u64)>,
     /// The large ones.
-    large: Vec<Record>,
+    pub(super) large: Vec<Record>,
 }
 
 impl Marks {
@@ -35,6 +36,15 @@ impl Marks {
         let steps = index_in(index / INDEX_STEP).min(self.steps.len());
         let between = self.between.partition_point(|&(known, _)| known <= index);
         self.latest(steps, between)
+    }
+
+    /// The start of the first kept record behind the one with this index. The large
+    /// ones are not looked at.
+    pub(super) fn after_index(&self, index: u64) -> Option<u64> {
+        let step = self.steps.get(index_in(index / INDEX_STEP));
+        let between = self.between.partition_point(|&(known, _)| known <= index);
+        let between = self.between.get(between).map(|(_, start)| start);
+        step.into_iter().chain(between).min().copied()
     }
 
     /// The last kept record that starts at or before `offset`.
@@ -172,6 +182,10 @@ impl Growing {
 
 /// The complete index of a container without a syntax error.
 pub(super) struct Finished {
+    /// The way to it. `None` when a pass has met it and could not tell.
+    pub(super) path: Option<ContainerPath>,
+    /// The size of the file that it was made from.
+    pub(super) file_bytes: u64,
     pub(super) span: Span,
     pub(super) kind: ContainerKind,
     pub(super) count: u64,

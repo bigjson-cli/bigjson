@@ -20,7 +20,7 @@ mod walk_tests;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use self::index::{Index, Job, scan};
 use self::search::Search;
@@ -31,7 +31,10 @@ use crate::container::{
 };
 use crate::error::Error;
 use crate::kind::ContainerKind;
-use crate::limits::{CACHED_INDEX_MIN_FILE_BYTES, CHUNK_BYTES, INDEX_CACHE_MAX_BYTES, KIB};
+use crate::limits::{
+    CACHED_INDEX_MIN_FILE_BYTES, CHUNK_BYTES, INDEX_CACHE_MAX_BYTES, KIB,
+    SESSION_INDEX_MIN_FILE_BYTES, SESSION_INDEX_SAVE_INTERVAL,
+};
 use crate::saved::IndexFolder;
 use crate::source::{Identity, ReadAt};
 use crate::span::Span;
@@ -73,7 +76,12 @@ pub struct Lines {
     changed: Condvar,
     /// Held while the index is saved, so that the newest one is written last.
     saving: Mutex<()>,
+    /// Says how long ago an index was saved.
+    clock: Clock,
 }
+
+/// Tells the time. A test turns it.
+type Clock = Box<dyn Fn() -> Instant + Send + Sync>;
 
 /// The sizes that a test makes smaller, so that few bytes cross many borders.
 #[derive(Clone, Copy, Debug)]
@@ -82,10 +90,12 @@ struct Sizes {
     chunk_bytes: u64,
     /// One read.
     read_bytes: u64,
-    /// The smallest file whose index is saved.
+    /// The smallest file whose index is saved in the cache.
     cached_min_bytes: u64,
-    /// All saved indexes together.
+    /// All saved indexes in the cache together.
     cache_max_bytes: u64,
+    /// The smallest file whose index is saved in a session.
+    session_min_bytes: u64,
 }
 
 impl Default for Sizes {
@@ -95,6 +105,7 @@ impl Default for Sizes {
             read_bytes: READ_BYTES,
             cached_min_bytes: CACHED_INDEX_MIN_FILE_BYTES,
             cache_max_bytes: INDEX_CACHE_MAX_BYTES,
+            session_min_bytes: SESSION_INDEX_MIN_FILE_BYTES,
         }
     }
 }
@@ -104,11 +115,16 @@ impl Default for Sizes {
 struct State {
     bytes: Arc<dyn ReadAt>,
     index: Index,
-    cache: Option<CacheEntry>,
-    /// Whether the index was handed to the cache as it is now, or came from it.
+    kept: Option<Kept>,
+    /// Whether the index was handed to that place as it is now, or came from it.
     saved: bool,
-    /// Whether the index, or its older part, came from the cache.
-    from_cache: bool,
+    /// When an index was handed to it the last time.
+    last_save: Option<Instant>,
+    /// Whether the index, or its older part, was a saved one.
+    was_saved: bool,
+    /// A state from which the file has grown: the one that came with the place, or the
+    /// one that was saved there the last time.
+    before: Option<Identity>,
     /// Counts how often the index was thrown away. What was found out about an
     /// earlier index is not used for this one.
     generation: u64,
@@ -134,15 +150,59 @@ pub enum Kept {
     /// than [`INDEX_CACHE_MAX_BYTES`].
     Cache(CacheEntry),
     /// The folder of the file in a session: from
-    /// [`SESSION_INDEX_MIN_FILE_BYTES`](crate::limits::SESSION_INDEX_MIN_FILE_BYTES)
-    /// on. It is sealed, and no other file is ever removed. An index for another state
-    /// than `identity` is not used. So far nothing is kept there.
+    /// [`SESSION_INDEX_MIN_FILE_BYTES`] on. It is sealed, and no other file is ever
+    /// removed. An index for another state than `identity` is not used.
+    ///
+    /// While the file grows, it is saved at most once in
+    /// [`SESSION_INDEX_SAVE_INTERVAL`]. After each time the folder is told the state
+    /// of the file, with [`IndexFolder::set_identity`].
+    ///
+    /// The folder is that of this file, or was cleared. When it holds a state from
+    /// which the file has not grown here, the numbers of all runs in it go, and with
+    /// them the indexes on fields: nobody knows whether they are about this file.
     Session {
         /// The folder of the file.
         folder: IndexFolder,
         /// The identity of the indexed file.
         identity: Identity,
     },
+}
+
+impl Kept {
+    /// The state of the file that the index is for.
+    fn identity(&self) -> &Identity {
+        match self {
+            Self::Cache(entry) => &entry.identity,
+            Self::Session { identity, .. } => identity,
+        }
+    }
+
+    fn set_identity(&mut self, new: Identity) {
+        match self {
+            Self::Cache(entry) => entry.identity = new,
+            Self::Session { identity, .. } => *identity = new,
+        }
+    }
+
+    /// Whether both are the same folder of a session.
+    fn is_same_folder(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Session { folder, .. }, Self::Session { folder: other, .. }) => {
+                folder.is_clone_of(other)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the index of these bytes is kept here.
+    fn takes(&self, bytes: &dyn ReadAt, sizes: Sizes) -> bool {
+        let least = match self {
+            Self::Cache(_) => sizes.cached_min_bytes,
+            Self::Session { .. } => sizes.session_min_bytes,
+        };
+        // An identity of another size is that of another file.
+        bytes.size() >= least && bytes.size() == self.identity().size
+    }
 }
 
 /// The place of a file in the cache folder.
@@ -169,6 +229,11 @@ impl Lines {
     /// [`INDEX_CACHE_MAX_BYTES`]. Other
     /// files in the folder are left alone.
     ///
+    /// With [`Kept::Session`] it is the same from [`SESSION_INDEX_MIN_FILE_BYTES`] on,
+    /// and nothing is removed. When the file has grown since the index was saved,
+    /// `bytes` is the old file, a [`FirstBytes`](crate::source::FirstBytes), and
+    /// [`grow`](Self::grow) follows.
+    ///
     /// The cache never causes an error. A damaged file in it is deleted and the
     /// index is built again; a folder that cannot be used is as good as none.
     ///
@@ -179,11 +244,7 @@ impl Lines {
     /// and the caller calls [`index`](Container::index) again.
     #[must_use]
     pub fn new(bytes: Arc<dyn ReadAt>, start: u64, kept: Option<Kept>) -> Self {
-        let cache = match kept {
-            Some(Kept::Cache(entry)) => Some(entry),
-            Some(Kept::Session { .. }) | None => None,
-        };
-        Self::with_sizes(bytes, start, cache, Sizes::default())
+        Self::with_sizes(bytes, start, kept, Sizes::default())
     }
 
     /// With small chunks and reads, so that few bytes cross many borders.
@@ -202,43 +263,64 @@ impl Lines {
         Self::with_sizes(bytes, start, None, sizes)
     }
 
-    fn with_sizes(
-        bytes: Arc<dyn ReadAt>,
-        start: u64,
-        cache: Option<CacheEntry>,
-        sizes: Sizes,
-    ) -> Self {
+    fn with_sizes(bytes: Arc<dyn ReadAt>, start: u64, kept: Option<Kept>, sizes: Sizes) -> Self {
         let start = start.min(bytes.size());
         let empty = Index::new(start, bytes.size(), sizes.chunk_bytes);
-        let saved = cache
+        let before = kept.as_ref().map(|kept| kept.identity().clone());
+        let saved = kept
             .as_ref()
-            .filter(|entry| is_cached(entry, &*bytes, sizes))
-            .and_then(|entry| cache::load(entry, &empty, sizes.cache_max_bytes));
+            .filter(|kept| kept.takes(&*bytes, sizes))
+            .and_then(|kept| cache::load(kept, &empty, sizes.cache_max_bytes));
         Self {
             start,
             sizes,
             state: Mutex::new(State {
                 bytes,
-                cache,
+                kept,
                 saved: saved.is_some(),
-                from_cache: saved.is_some(),
+                last_save: None,
+                was_saved: saved.is_some(),
+                before,
                 generation: 0,
                 index: saved.unwrap_or(empty),
                 focus: start,
             }),
             changed: Condvar::new(),
             saving: Mutex::new(()),
+            clock: Box::new(Instant::now),
         }
     }
 
     /// From now on the index is kept there. One that is complete is saved before this
-    /// returns; one that is not, when it is. It blocks. So far it does nothing.
-    pub fn keep_in(&self, _kept: Kept) {}
+    /// returns; one that is not, when it is. It blocks. The identity in `kept` is that
+    /// of the bytes that the lines have now; with another one nothing is saved until
+    /// the next [`grow`](Self::grow).
+    ///
+    /// Nothing is read from the new place. With the place that it had already, a
+    /// complete index is saved also when the last time was not long ago. So the
+    /// program calls this before it closes a file that was growing.
+    pub fn keep_in(&self, kept: Kept) {
+        {
+            let mut state = self.state();
+            // The same state in the same folder: what it has grown from stays known.
+            let goes_on = state
+                .kept
+                .as_ref()
+                .is_some_and(|old| old.is_same_folder(&kept) && old.identity() == kept.identity());
+            if !goes_on {
+                state.before = Some(kept.identity().clone());
+            }
+            state.kept = Some(kept);
+            state.saved = false;
+            state.last_save = None;
+        }
+        self.save();
+    }
 
     /// Goes on with a file that has grown
     /// ([`DiskState::Grown`](crate::source::DiskState::Grown)). `bytes` is the
     /// file opened again and `identity` its new identity, which replaces the one
-    /// in the cache entry.
+    /// in [`Kept`].
     ///
     /// The index of the old part stays. If the old file had no final line end,
     /// its last record is read again, because the new text can continue it: its
@@ -255,8 +337,8 @@ impl Lines {
         state.index.grow(bytes.size());
         let old = std::mem::replace(&mut state.bytes, bytes);
         state.saved = false;
-        if let Some(entry) = &mut state.cache {
-            entry.identity = identity;
+        if let Some(kept) = &mut state.kept {
+            kept.set_identity(identity);
         }
         drop(state);
         self.changed.notify_all();
@@ -322,46 +404,61 @@ impl Lines {
         }
     }
 
-    /// Hands a complete index to the cache, once. Another thread that does this
-    /// already is waited for.
+    /// Hands a complete index to the place where it is kept, once. Another thread
+    /// that does this already is waited for.
     fn save(&self) {
         let _one_at_a_time = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
-        let (entry, index) = {
+        let now = (self.clock)();
+        let (kept, index, before) = {
             let mut state = self.state();
-            let Some(entry) = &state.cache else { return };
-            let wanted = is_cached(entry, &*state.bytes, self.sizes);
-            if state.saved || !wanted || !state.index.is_done() {
+            let Some(kept) = &state.kept else { return };
+            let wanted = kept.takes(&*state.bytes, self.sizes);
+            // A session waits a while before it saves a growing file again.
+            let was_just_saved = matches!(kept, Kept::Session { .. })
+                && state.last_save.is_some_and(|last| {
+                    now.saturating_duration_since(last) < SESSION_INDEX_SAVE_INTERVAL
+                });
+            if state.saved || !wanted || was_just_saved || !state.index.is_done() {
                 return;
             }
-            let copy = (entry.clone(), state.index.clone());
+            let copy = (kept.clone(), state.index.clone(), state.before.clone());
             state.saved = true;
+            state.last_save = Some(now);
             copy
         };
-        cache::save(&entry, &index, self.sizes.cache_max_bytes);
+        if cache::save(&kept, &index, before.as_ref(), self.sizes.cache_max_bytes) {
+            let mut state = self.state();
+            // Unless there is another place meanwhile.
+            let is_there = |now: &Kept| now.is_same_folder(&kept);
+            if state.before == before && state.kept.as_ref().is_some_and(is_there) {
+                state.before = Some(kept.identity().clone());
+            }
+        }
     }
 
-    /// Told that the index of a generation does not fit the file. If it came from
-    /// the cache, it is thrown away there and here, so that it is built anew, and
+    /// Told that the index of a generation does not fit the file. If it was a
+    /// saved one, it is thrown away there and here, so that it is built anew, and
     /// the answer is `true`. `false`: the index was made from this file.
     fn distrust(&self, generation: u64) -> bool {
         // So that this deletes no index that was built meanwhile.
         let _nobody_saves = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = {
+        let kept = {
             let mut state = self.state();
             if state.generation != generation {
                 return true;
             }
-            if !state.from_cache {
+            if !state.was_saved {
                 return false;
             }
             state.index = Index::new(self.start, state.bytes.size(), self.sizes.chunk_bytes);
             state.generation += 1;
-            state.from_cache = false;
+            state.was_saved = false;
             state.saved = false;
-            state.cache.clone()
+            state.last_save = None;
+            state.kept.clone()
         };
-        if let Some(entry) = entry {
-            cache::remove(&entry);
+        if let Some(kept) = kept {
+            cache::remove(&kept);
         }
         self.changed.notify_all();
         true
@@ -379,12 +476,6 @@ impl Lines {
             counted: None,
         })
     }
-}
-
-/// Whether the index of these bytes is kept between runs.
-fn is_cached(entry: &CacheEntry, bytes: &dyn ReadAt, sizes: Sizes) -> bool {
-    // An identity of another size is that of another file.
-    bytes.size() >= sizes.cached_min_bytes && bytes.size() == entry.identity.size
 }
 
 impl Claim<'_> {

@@ -80,7 +80,13 @@ pub trait RecordTest: Send + Sync {
 
     /// Does a whole chunk in its own way, for example from an index. `None`: the
     /// pass reads the records of the chunk and tests each. What is said here must be
-    /// what [`test`](Self::test) would say. So far no pass asks.
+    /// what [`test`](Self::test) would say.
+    ///
+    /// It is asked for each chunk, on the threads in [`Passes::work`], in any order,
+    /// and again when the chunk has other records after the file has grown. It may
+    /// read the chunk itself with [`Container::walk`], and hands on `how` then. An
+    /// answer that cannot be about the chunk ends the pass with [`Error::Fault`]: see
+    /// [`Answered`].
     ///
     /// # Errors
     ///
@@ -94,8 +100,8 @@ pub trait RecordTest: Send + Sync {
         Ok(None)
     }
 
-    /// Whether the result is worth keeping when nobody holds the pass any more. So far
-    /// no pass asks.
+    /// Whether the result is worth keeping when nobody holds the pass any more. It is
+    /// asked once, when the pass is opened.
     fn is_kept(&self) -> bool {
         true
     }
@@ -103,6 +109,9 @@ pub trait RecordTest: Send + Sync {
 
 /// What a test knows of a chunk that it did as a whole. The records are counted
 /// from 0; bit `n % 64` of word `n / 64` belongs to record `n`.
+///
+/// Each of the three sets has exactly `records.div_ceil(64)` words, also when no bit
+/// is set, and no bit behind the last record.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answered {
     /// The number of records in the chunk.
@@ -112,11 +121,14 @@ pub struct Answered {
     /// About these it cannot say: the pass reads and tests them. No record is in
     /// both.
     pub open: Vec<u64>,
-    /// These are one valid JSON value each.
+    /// These are one valid JSON value each. Only what it says about `matches` counts.
     pub valid: Vec<u64>,
-    /// Where each record starts in the file. May be empty when nothing matches.
+    /// Where each record starts in the file, all of them in the span of the chunk. May
+    /// be empty when nothing matches.
     pub starts: Vec<u64>,
-    /// The last record ends with the file, so it can go on when the file grows.
+    /// The last record ends with the file, so it can go on when the file grows. The end
+    /// of the file is the one from before the chunk was read: the file can grow
+    /// meanwhile.
     pub is_open_ended: bool,
 }
 
@@ -316,7 +328,12 @@ impl Passes {
         news: News,
     ) -> Filtered {
         let needs_number = test.needs_number();
-        let test = Asked { test, needs_number };
+        let is_kept = test.is_kept();
+        let test = Asked {
+            test,
+            needs_number,
+            is_kept,
+        };
         let mut state = self.state();
         let (pass, hold, spare) = state.open(container, name, test, rev, focus, news);
         let gone = state.clean(self.max_bytes);
@@ -426,12 +443,9 @@ impl Filtered {
             } else {
                 done.then_some(tally.checked)
             };
-            let share = if done {
-                1.0
-            } else {
-                // File sizes are below 2^53, so this is exact.
-                (tally.covered as f64 / extent.len().max(1) as f64).min(1.0)
-            };
+            // File sizes are below 2^53, so this is exact.
+            let part = |bytes: u64| (bytes as f64 / extent.len().max(1) as f64).min(1.0);
+            let share = if done { 1.0 } else { part(tally.covered) };
             Count {
                 matched: tally.matched,
                 checked: tally.checked,
@@ -442,7 +456,7 @@ impl Filtered {
                 broken: tally.broken,
                 elapsed: pass.worked(),
                 density: draw(pass.densities().flat_map(Density::spots), extent),
-                from_index: 0.0,
+                from_index: part(tally.answered),
             }
         })
     }
@@ -514,6 +528,6 @@ pub struct Count {
     /// container's bytes. Their sum is `matched`.
     pub density: Vec<u64>,
     /// The part of the container's bytes that [`RecordTest::whole_chunk`] answered,
-    /// from 0 to 1. So far always 0.
+    /// from 0 to 1. A chunk counts also when the test left records of it open.
     pub from_index: f64,
 }

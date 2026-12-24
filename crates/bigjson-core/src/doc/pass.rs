@@ -5,13 +5,14 @@ use std::sync::Arc;
 use crate::cancel::Cancel;
 use crate::container::SyntaxError;
 use crate::doc::marks::{Finished, Growing};
-use crate::doc::stream::{Stream, fill};
+use crate::doc::stream::{Stream, fill, read};
 use crate::doc::value::{List, Shape};
 use crate::error::Error;
 use crate::kind::{ContainerKind, ValueKind};
-use crate::limits::{NESTED_INDEX_ABOVE_BYTES, SYNTAX_ERROR_CONTEXT_BYTES};
-use crate::scan::JsonError;
+use crate::limits::{NESTED_INDEX_ABOVE_BYTES, ONE_LINE_MAX_BYTES, SYNTAX_ERROR_CONTEXT_BYTES};
+use crate::path::{ContainerPath, PathStep};
 use crate::scan::machine::{Machine, Step};
+use crate::scan::{JsonError, decode_string};
 use crate::source::ReadAt;
 use crate::span::Span;
 
@@ -91,6 +92,8 @@ impl Pass {
                         && at - inner.start > NESTED_INDEX_ABOVE_BYTES
                     {
                         list.registry.keep(Finished {
+                            path: self.path_of_inner(list),
+                            file_bytes: list.bytes.size(),
                             span: Span::new(inner.start, at),
                             kind: inner.kind,
                             count: inner.complete,
@@ -120,12 +123,52 @@ impl Pass {
         }
     }
 
+    /// The way to the container that has just ended inside all open ones. `None` when
+    /// it cannot be told: a name on it is very long or cannot be read.
+    fn path_of_inner(&self, list: &List) -> Option<ContainerPath> {
+        let mut path = list.path.clone()?;
+        for around in &self.open {
+            let record = around.current?;
+            path = match path {
+                ContainerPath::File => ContainerPath::Inside {
+                    record: record.start,
+                    steps: Vec::new(),
+                },
+                ContainerPath::Inside {
+                    record: first,
+                    mut steps,
+                } => {
+                    steps.push(match (around.kind, record.key) {
+                        (ContainerKind::List, _) => PathStep::Position(around.complete),
+                        (ContainerKind::Object, key) => PathStep::Key(name(&*list.bytes, key?)?),
+                    });
+                    ContainerPath::Inside {
+                        record: first,
+                        steps,
+                    }
+                }
+            };
+        }
+        Some(path)
+    }
+
     /// The container that a value at this depth is a record of, if it is
     /// watched.
     fn around(&mut self, depth: u64, records: u64) -> Option<&mut Growing> {
         let level = usize::try_from(depth.checked_sub(records)?).ok()?;
         self.open.get_mut(level)
     }
+}
+
+/// The name of a member as a path says it. `None` when no path can: it is very long,
+/// not valid UTF-8, or cannot be read.
+pub(super) fn name(bytes: &dyn ReadAt, literal: Span) -> Option<String> {
+    if literal.len() > ONE_LINE_MAX_BYTES {
+        return None;
+    }
+    let literal = read(bytes, literal).ok()?;
+    std::str::from_utf8(&literal).ok()?;
+    Some(decode_string(&literal).into_owned())
 }
 
 fn context(bytes: &dyn ReadAt, offset: u64) -> Result<String, Error> {

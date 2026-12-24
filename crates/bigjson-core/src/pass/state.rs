@@ -55,6 +55,7 @@ pub(super) struct Pass {
     rev: u64,
     test: Arc<dyn RecordTest>,
     needs_number: bool,
+    is_kept: bool,
     focus: u64,
     slots: Vec<Slot>,
     /// The chunks that nobody has tested or works on.
@@ -98,6 +99,8 @@ pub(super) struct Tally {
     pub(super) broken: u64,
     /// The bytes that these chunks cover.
     pub(super) covered: u64,
+    /// The bytes of those that the test did as a whole.
+    pub(super) answered: u64,
     /// The chunks.
     done: usize,
     /// The memory that they take.
@@ -109,6 +112,7 @@ pub(super) struct Tally {
 pub(super) struct Asked {
     pub(super) test: Arc<dyn RecordTest>,
     pub(super) needs_number: bool,
+    pub(super) is_kept: bool,
 }
 
 /// What is to be dropped without the lock.
@@ -176,6 +180,7 @@ impl Tally {
         self.too_large += u64::from(checked.too_large);
         self.broken += u64::from(checked.broken);
         self.covered += checked.span.len();
+        self.answered += checked.answered_bytes();
         self.done += 1;
         self.bytes += checked.bytes();
     }
@@ -186,6 +191,7 @@ impl Tally {
         self.too_large -= u64::from(checked.too_large);
         self.broken -= u64::from(checked.broken);
         self.covered -= checked.span.len();
+        self.answered -= checked.answered_bytes();
         self.done -= 1;
         self.bytes -= checked.bytes();
     }
@@ -306,6 +312,7 @@ impl State {
                 continue;
             }
             let is_useless = pass.failure.is_some()
+                || !pass.is_kept
                 || pass.tally.done == 0
                 || pass.container.strong_count() == 0
                 || pass.rev < newest[&pass.address()];
@@ -533,6 +540,7 @@ impl Pass {
             name,
             rev,
             needs_number: test.needs_number,
+            is_kept: test.is_kept,
             test: test.test,
             focus: 0,
             slots: Vec::new(),
