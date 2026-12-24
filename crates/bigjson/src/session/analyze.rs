@@ -1,10 +1,363 @@
-//! `analyze`: reads filter text for the editor. Its body comes in phase 2, package 2b-2.
+//! `analyze`: reads the text of the filter bar for its colours, its error and
+//! its completions.
+//!
+//! It comes with every key press, and the text can be made to cost much. So a
+//! tab has one text at work at most, and a newer one ends the older ones.
 
-use super::requests::{Context, not_yet};
+use std::sync::Arc;
+
+use bigjson_core::cond::{self, Analysis};
+use bigjson_core::container::Container;
+use bigjson_core::error::Error;
+use bigjson_core::limits::MIB;
+
+use super::requests::Context;
+use super::tab::{Call, Tab};
 use crate::failure::Failure;
-use crate::protocol::Analyze;
+use crate::files::{Files, Track, convert};
+use crate::prefs::check_length;
+use crate::protocol::{
+    Analyze, AnalyzeAnswer, Completion, CompletionKind, ErrorCode, FilterError, Token, TokenKind,
+};
+use crate::server::work::{Typed, Work};
+
+/// The most tokens in an answer. What stands behind them has no colour. No
+/// person types such a text, and its tokens would need more than a message.
+const TOKENS_MAX: usize = 100_000;
+
+/// The most bytes that the completions of an answer take in the message. The
+/// names of a file can be long, and there can be ten thousand of them.
+const COMPLETIONS_MAX_BYTES: usize = 4 * MIB as usize;
 
 pub(super) async fn answer(context: &Context, request: Analyze) -> Result<(), Failure> {
-    let _ = (context, request);
-    Err(not_yet())
+    let app = &context.app;
+    work_off(&app.files, &app.work, &context.tab, &context.call, request).await
+}
+
+/// Ends when the request is answered, when a newer one has come, or when the tab
+/// is gone.
+async fn work_off(
+    files: &Files,
+    work: &Work,
+    tab: &Tab,
+    call: &Call,
+    request: Analyze,
+) -> Result<(), Failure> {
+    let typed = work.typed(tab.id, call.id());
+    tokio::select! {
+        biased;
+        () = call.ended() => Ok(()),
+        () = typed.replaced() => {
+            // The way to its container ends too.
+            call.cancel.cancel();
+            Err(Error::Cancelled.into())
+        }
+        answer = analysed(files, work, &typed, call, request) => {
+            tab.answer(call, &answer?);
+            Ok(())
+        }
+    }
+}
+
+async fn analysed(
+    files: &Files,
+    work: &Work,
+    typed: &Typed,
+    call: &Call,
+    request: Analyze,
+) -> Result<AnalyzeAnswer, Failure> {
+    check_length(&request.text)?;
+    let track = track(files, work, call, &request).await?;
+    let files = files.clone();
+    typed
+        .run(move || {
+            let profile = files.latest_profile(&track);
+            let cursor = usize::try_from(request.cursor).unwrap_or(usize::MAX);
+            let analysis = cond::analyze(&request.text, cursor, track.kind(), profile.as_deref());
+            converted(analysis)
+        })
+        .await
+}
+
+/// The container that the request names. A tab has one such request at a time,
+/// so this takes no turn of the tab, which a record could need.
+async fn track(
+    files: &Files,
+    work: &Work,
+    call: &Call,
+    request: &Analyze,
+) -> Result<Arc<Track>, Failure> {
+    let file = files.get(request.file)?;
+    if request.container.0.is_empty() {
+        // It is there: nothing is read.
+        return file.track(&request.container, &call.cancel);
+    }
+    let (of, path, cancel) = (
+        Arc::clone(&file),
+        request.container.clone(),
+        call.cancel.clone(),
+    );
+    let track = work.run(&work.records, move || of.track(&path, &cancel));
+    let track = track.await?;
+    if let Err(failure) = &track
+        && failure.code == ErrorCode::Changed
+    {
+        files.check(&file);
+    }
+    track
+}
+
+fn converted(analysis: Analysis) -> AnalyzeAnswer {
+    let tokens = analysis.tokens.iter().take(TOKENS_MAX).map(|token| Token {
+        start: token.span.start as u64,
+        end: token.span.end as u64,
+        kind: token_kind(token.kind),
+    });
+    let error = analysis.error.map(|error| FilterError {
+        start: error.span().start as u64,
+        end: error.span().end as u64,
+        message: error.to_string(),
+    });
+    let completions = analysis.completions.into_iter().map(|offer| Completion {
+        label: offer.label,
+        kind: completion_kind(offer.kind),
+        detail: offer.detail,
+        insert: offer.insert,
+        from: offer.replace.start as u64,
+        to: offer.replace.end as u64,
+    });
+    AnalyzeAnswer {
+        tokens: tokens.collect(),
+        error,
+        completions: convert::first_that_fit(completions, COMPLETIONS_MAX_BYTES).0,
+    }
+}
+
+fn token_kind(kind: cond::TokenKind) -> TokenKind {
+    match kind {
+        cond::TokenKind::Field => TokenKind::Field,
+        cond::TokenKind::Dot => TokenKind::Dot,
+        cond::TokenKind::Meta => TokenKind::Meta,
+        cond::TokenKind::Function => TokenKind::Func,
+        cond::TokenKind::Keyword => TokenKind::Keyword,
+        cond::TokenKind::Kind => TokenKind::Kind,
+        cond::TokenKind::Boolean => TokenKind::Bool,
+        cond::TokenKind::Null => TokenKind::Null,
+        cond::TokenKind::String => TokenKind::String,
+        cond::TokenKind::Number => TokenKind::Number,
+        cond::TokenKind::Date => TokenKind::Date,
+        cond::TokenKind::Regex => TokenKind::Regex,
+        cond::TokenKind::Operator => TokenKind::Op,
+        cond::TokenKind::Punctuation => TokenKind::Punct,
+        cond::TokenKind::Error => TokenKind::Error,
+    }
+}
+
+fn completion_kind(kind: cond::CompletionKind) -> CompletionKind {
+    match kind {
+        cond::CompletionKind::Field => CompletionKind::Field,
+        cond::CompletionKind::Function => CompletionKind::Function,
+        cond::CompletionKind::Record => CompletionKind::Record,
+        cond::CompletionKind::Operator => CompletionKind::Operator,
+        cond::CompletionKind::Value => CompletionKind::Value,
+        cond::CompletionKind::Type => CompletionKind::Type,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use bigjson_core::kind::ContainerKind;
+    use bigjson_core::path::{FieldPath, FieldStep};
+    use bigjson_core::profile::{Field, Profile, SeenType};
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+    use tokio::time::timeout;
+
+    use super::*;
+    use crate::browse::Access;
+    use crate::folders::Folders;
+    use crate::protocol::{ContainerPath, FileId};
+    use crate::server::testing::{Hooks, runtime};
+
+    /// The same as in the tests of the server.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// An open file and a tab, without a server.
+    struct Place {
+        files: Files,
+        work: Work,
+        tab: Arc<Tab>,
+        file: FileId,
+        _folder: TempDir,
+    }
+
+    impl Place {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let path = folder.path().join("a.jsonl");
+            std::fs::write(&path, "{\"a\":1}\n").expect("it is written");
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let hooks = Hooks {
+                no_watcher: true,
+                ..Hooks::default()
+            };
+            let work = Work::new();
+            let files = Files::new(folders, access, false, work.clone(), hooks);
+            let file = files.open(&path, None).expect("it opens").id();
+            let tab = files.hub().add_tab().expect("it runs");
+            Self {
+                files,
+                work,
+                tab,
+                file,
+                _folder: folder,
+            }
+        }
+
+        /// A request that is at work, and what becomes of it.
+        fn ask(&self, id: u64) -> tokio::task::JoinHandle<Result<(), Failure>> {
+            let call = self.tab.begin(id, false).expect("there is room");
+            let request = Analyze {
+                file: self.file,
+                container: ContainerPath(Vec::new()),
+                text: "a".to_owned(),
+                cursor: 1,
+            };
+            let (files, work) = (self.files.clone(), self.work.clone());
+            let tab = Arc::clone(&self.tab);
+            tokio::spawn(async move {
+                let result = work_off(&files, &work, &tab, &call, request).await;
+                if let Err(failure) = &result {
+                    tab.fail(&call, failure);
+                }
+                result
+            })
+        }
+
+        async fn message(&self) -> Value {
+            let text = timeout(PATIENCE, self.tab.next()).await;
+            let text = text.expect("no message came").expect("the tab is open");
+            serde_json::from_str(&text).expect("a message is JSON")
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            self.files.stop();
+        }
+    }
+
+    #[test]
+    fn an_older_request_ends_with_cancelled() {
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let place = Place::new();
+            let all = place.work.conditions.available_permits();
+            let all = u32::try_from(all).expect("they are few");
+            let held = place.work.conditions.acquire_many(all).await;
+            let held = held.expect("nobody closes it");
+            let ends: Vec<_> = (1..=3).map(|id| place.ask(id)).collect();
+            let mut cancelled = Vec::new();
+            for _ in 0..2 {
+                let message = place.message().await;
+                assert_eq!(message["code"], "cancelled", "{message}");
+                cancelled.push(message["re"].as_u64().expect("an id"));
+            }
+            cancelled.sort_unstable();
+            assert_eq!(cancelled, [1, 2]);
+            drop(held);
+            let answer = place.message().await;
+            assert_eq!((&answer["re"], &answer["error"]), (&json!(3), &json!(null)));
+            for end in ends {
+                let end = timeout(PATIENCE, end).await.expect("it ends");
+                let _ = end.expect("no panic");
+            }
+        });
+    }
+
+    #[test]
+    fn a_tab_that_goes_stops_waiting() {
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let place = Place::new();
+            let all = place.work.conditions.available_permits();
+            let all = u32::try_from(all).expect("they are few");
+            let _held = place.work.conditions.acquire_many(all).await;
+            let end = place.ask(1);
+            place.tab.close();
+            let end = timeout(PATIENCE, end).await.expect("it ends");
+            assert_eq!(end.expect("no panic"), Ok(()));
+        });
+    }
+
+    fn message_bytes(answer: &AnalyzeAnswer) -> usize {
+        serde_json::to_vec(answer).expect("JSON").len()
+    }
+
+    #[test]
+    fn a_long_answer_is_cut() {
+        let most = 10 * MIB as usize;
+        let text = "(".repeat(MIB as usize);
+        let answer = converted(cond::analyze(&text, 0, ContainerKind::List, None));
+        assert_eq!(answer.tokens.len(), TOKENS_MAX);
+        assert!(answer.error.is_some());
+        assert!(message_bytes(&answer) < most);
+
+        let field = |number: usize| Field {
+            path: FieldPath(vec![FieldStep::Key(format!(
+                "{number}{}",
+                "\u{1}".repeat(4_000)
+            ))]),
+            presence: 1.0,
+            types: vec![(SeenType::Null, 1.0)],
+            values: Vec::new(),
+            numbers: None,
+            format: None,
+        };
+        let profile = Profile {
+            fields: (0..300).map(field).collect(),
+            ..Profile::default()
+        };
+        let answer = converted(cond::analyze("", 0, ContainerKind::List, Some(&profile)));
+        assert!(answer.completions.len() > 10);
+        assert!(message_bytes(&answer) < most);
+    }
+
+    #[test]
+    fn every_kind_is_passed_on() {
+        let tokens = [
+            (cond::TokenKind::Field, "field"),
+            (cond::TokenKind::Dot, "dot"),
+            (cond::TokenKind::Meta, "meta"),
+            (cond::TokenKind::Function, "func"),
+            (cond::TokenKind::Keyword, "keyword"),
+            (cond::TokenKind::Kind, "kind"),
+            (cond::TokenKind::Boolean, "bool"),
+            (cond::TokenKind::Null, "null"),
+            (cond::TokenKind::String, "string"),
+            (cond::TokenKind::Number, "number"),
+            (cond::TokenKind::Date, "date"),
+            (cond::TokenKind::Regex, "regex"),
+            (cond::TokenKind::Operator, "op"),
+            (cond::TokenKind::Punctuation, "punct"),
+            (cond::TokenKind::Error, "error"),
+        ];
+        for (kind, name) in tokens {
+            assert_eq!(json!(token_kind(kind)), name);
+        }
+        let offers = [
+            (cond::CompletionKind::Field, "field"),
+            (cond::CompletionKind::Function, "function"),
+            (cond::CompletionKind::Record, "record"),
+            (cond::CompletionKind::Operator, "operator"),
+            (cond::CompletionKind::Value, "value"),
+            (cond::CompletionKind::Type, "type"),
+        ];
+        for (kind, name) in offers {
+            assert_eq!(json!(completion_kind(kind)), name);
+        }
+    }
 }

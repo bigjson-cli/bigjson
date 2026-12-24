@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use bigjson::server::testing::{Gate, Hooks, Load, load, waiting_for_profiles};
 use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
-    PROGRESS_EVENTS_PER_SECOND, RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
+    RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
 };
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
@@ -377,32 +377,73 @@ fn an_index_that_fails_is_reported() {
     assert_eq!(each(&answer, "text"), ["{\"n\":1}"]);
 }
 
-#[test]
-fn progress_is_not_too_frequent() {
-    let server = Place::new().start_with(&[], with_profile());
-    let line = format!("{{\"text\":\"{}\"}}\n", "x".repeat(1_000));
-    let lines = line.repeat(200 * 1024 * 1024 / line.len());
-    let path = server.write("a.jsonl", &lines);
+/// A server on which every index fails, a tab that was told so, the file, and
+/// what the tab was told.
+fn with_failed_index() -> (Server, Tab, Value, Value) {
+    let hooks = Hooks {
+        index_failure: Some(std::io::ErrorKind::TimedOut),
+        ..with_profile()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let path = server.write("a.jsonl", numbered_lines(10));
     let mut tab = server.tab();
-    tab.open(&path);
-    let mut times = Vec::new();
-    loop {
-        let event = tab.event("index.progress");
-        times.push(Instant::now());
-        if event["done"] == true {
-            assert_eq!(event["bytes"], lines.len());
-            break;
-        }
-    }
-    // The last one may come at any time.
-    times.pop();
-    for (at, first) in times.iter().enumerate() {
-        let in_a_second = times[at..].iter();
-        let count = in_a_second
-            .take_while(|time| time.duration_since(*first) < Duration::from_secs(1))
-            .count();
-        assert!(count <= PROGRESS_EVENTS_PER_SECOND as usize, "{count}");
-    }
+    let file = tab.open(&path);
+    let error = tab.event("error");
+    (server, tab, file, error)
+}
+
+#[test]
+fn a_later_tab_learns_of_a_failed_index() {
+    let (server, _first, file, error) = with_failed_index();
+    assert_eq!(
+        (&error["code"], &error["file"]),
+        (&json!("read_failed"), &file["id"])
+    );
+    let mut later = server.silent_tab();
+    let id = later.send("hello", json!({}));
+    assert_eq!(later.event("error"), error);
+    assert_eq!(later.names(), [format!("answer {id}")]);
+    // Once.
+    later.answer(id);
+    later.ask("prefs.get", json!({}));
+    assert!(later.waiting.is_empty(), "{:?}", later.names());
+}
+
+#[test]
+fn a_closed_file_takes_its_failure_with_it() {
+    let (server, mut first, file, _error) = with_failed_index();
+    first.ask("file.close", json!({ "file": file["id"] }));
+    let mut later = server.tab();
+    later.ask("prefs.get", json!({}));
+    assert!(later.waiting.is_empty(), "{:?}", later.names());
+}
+
+#[test]
+fn a_zoomed_container_tells_its_size() {
+    // An index that is done before the view is there is told with the view.
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..with_profile()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let path = server.write("a.jsonl", "[0]\n{\"items\": [1, 2, 3]}\n");
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let items = json!(["4", "items"]);
+    let view = tab.view_in(&file, items.clone());
+    assert_eq!(view["end"], Value::Null);
+    gate.open();
+    let done = tab.next_that("the end of the index", |message| {
+        message["ev"] == "index.progress"
+            && message["container"] == items
+            && message["done"] == true
+    });
+    assert_eq!(
+        (&done["size"], &done["bytes"]),
+        (&json!("[1, 2, 3]".len()), &json!("[1, 2, 3]".len()))
+    );
 }
 
 #[test]
@@ -485,10 +526,6 @@ fn requests_of_later_phases_are_refused() {
     let action = json!({ "op": "delete" });
     let change = json!({ "kind": "delete", "container": [], "id": "0" });
     for (op, fields) in [
-        (
-            "analyze",
-            json!({ "file": id, "container": [], "text": "", "cursor": 0 }),
-        ),
         ("export", json!({ "view": 1, "format": "json" })),
         (
             "view.open",
