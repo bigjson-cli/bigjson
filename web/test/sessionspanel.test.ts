@@ -376,6 +376,38 @@ describe.each([
     }
   });
 
+  it('a second press sends nothing twice', async () => {
+    const { backend } = await open(three());
+    // A second press before the list is there takes the first one back.
+    backend.reply = ({ op }) => (op === 'session.list' ? 'hold' : undefined);
+    sessionButton().click();
+    sessionButton().click();
+    backend.release();
+    await settle();
+    expect(menu()).toBeNull();
+    await pick('New session…');
+    backend.reply = ({ op }) => (op === 'session.create' ? 'hold' : undefined);
+    type(input(), 'once');
+    enter();
+    primary().disabled = false; // as a key that was pressed before the button was disabled
+    enter();
+    await until(() => backend.count('session.create') > 0, 'the request');
+    await settle();
+    expect(backend.count('session.create')).toBe(1);
+  });
+
+  it('a failure after its dialog was closed is told all the same', async () => {
+    const { backend } = await open(three());
+    await pick('Rename…');
+    backend.reply = ({ op }) => (op === 'session.rename' ? 'hold' : undefined);
+    type(input(), 'other');
+    enter();
+    dialog()?.close();
+    backend.lose();
+    await until(() => toasts() !== '', 'the reason');
+    expect(toasts()).toBe('The connection to bigjson was lost.');
+  });
+
   // ------------------------------------------------------------- the dialog `Sessions`
 
   it('the list says what each one is', async () => {
@@ -667,6 +699,26 @@ describe.each([
     await until(() => names().includes('new name'), 'the new name');
     expect(options()[0]).toBe(first);
     expect(backend.count('session.list')).toBeGreaterThan(1);
+  });
+
+  it('an older list does not take the place of a newer one', async () => {
+    const { session, backend } = await open(three());
+    await openList();
+    let sends = 0;
+    // The first of two reads is answered last: it must not be taken.
+    backend.reply = ({ op }) => {
+      if (op !== 'session.list') return undefined;
+      sends += 1;
+      return sends === 1 ? 'hold' : undefined;
+    };
+    session.emit('session');
+    session.emit('session');
+    await settle();
+    backend.reply = () => undefined;
+    backend.server.sessions.create('newest', 'none', false);
+    backend.release();
+    await settle();
+    expect(names()).not.toContain('newest');
   });
 
   it('a list that cannot be read says so', async () => {

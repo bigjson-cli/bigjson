@@ -15,8 +15,10 @@ import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 
+const openIndexes = vi.hoisted(() => vi.fn());
 vi.mock(import('../src/indexpanel.ts'), async (original) => ({
   ...(await original()),
+  mountIndexes: () => ({ open: openIndexes, add: () => {} }),
   buildingText: vi.fn(() => null),
   indexEntry: vi.fn(() => null),
 }));
@@ -55,7 +57,7 @@ const missingRows = () => [...$('files').querySelectorAll<HTMLElement>('li.file.
 const missingTexts = () =>
   missingRows().map((row) => [
     row.querySelector('.name')?.textContent,
-    row.querySelector('.why')?.textContent,
+    row.querySelector('.reason')?.textContent,
   ]);
 const rowOf = (name: string) =>
   [...$('files').querySelectorAll<HTMLElement>('li.file')].find(
@@ -479,7 +481,7 @@ describe.each([
   });
 
   it('the menu of a file leads to its indexes', async () => {
-    const { session, backend } = await open();
+    const { session } = await open();
     const target = session.files[1]?.info.name ?? '';
     session.activate(session.files[0] as never);
     moreOf(target).click();
@@ -487,7 +489,9 @@ describe.each([
     expect(document.querySelector('.popover hr')).not.toBeNull();
     expect(labels().indexOf('Close the others')).toBeLessThan(labels().indexOf('Indexes…'));
     const openPanel = vi.spyOn(session, 'zoomTo');
+    openIndexes.mockClear();
     item('Indexes…').click();
+    expect(openIndexes).toHaveBeenCalledTimes(1);
     expect(session.active?.info.name).toBe(target);
     expect(session.place?.path).toEqual([]);
     expect(openPanel).not.toHaveBeenCalled();
@@ -496,7 +500,40 @@ describe.each([
     moreOf(target).click();
     item('Indexes…').click();
     expect(openPanel).toHaveBeenCalledExactlyOnceWith([]);
-    expect(backend.sent).not.toHaveLength(0);
+    expect(openIndexes).toHaveBeenCalledTimes(2);
+  });
+
+  it('the search finds missing files too', async () => {
+    const many = Array.from({ length: 21 }, (_, n) => ({ ...events, dir: '/data/', name: `log-${n}.jsonl` }));
+    const { backend, session } = await open({
+      samples: many,
+      sessions: [{ name: 'work', files: [...many.map(pathOf), '/a/lost.json'], state: 'open' }],
+    });
+    const search = $('file-search') as HTMLInputElement;
+    const find = (value: string) => {
+      search.value = value;
+      search.dispatchEvent(new Event('input'));
+    };
+    const shown = () => missingRows().map((row) => row.hidden);
+    find('lost');
+    expect(shown()).toEqual([false]);
+    expect($('files').textContent).not.toContain('No matching file');
+    expect($('close-listed').hidden).toBe(true);
+    find('log-1');
+    expect(shown()).toEqual([true]);
+    // The open ones alone are closed.
+    expect($('close-listed').textContent).toBe('Close 11 files');
+    await tellMissing(backend, session.saved as OpenSession, []);
+    expect(missingRows()).toHaveLength(0);
+  });
+
+  it('a narrow window keeps the list open for a missing file', async () => {
+    setWidth(800);
+    await open({ sessions: [{ name: 'work', files: ['/a/lost.json'], state: 'open' }] });
+    $('toggle-side').click();
+    missingRows()[0]?.querySelector<HTMLElement>('.missing-open')?.click();
+    expect($('main').classList.contains('no-side')).toBe(false);
+    expect(labels()).toContain('Find it…');
   });
 
   it('the row tells of an index', async () => {

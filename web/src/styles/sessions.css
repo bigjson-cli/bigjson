@@ -169,7 +169,7 @@
   outline-offset: -2px;
 }
 .file.missing .name,
-.file.missing .why {
+.file.missing .reason {
   display: block;
   padding-right: 24px;
 }
@@ -178,7 +178,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.file.missing .why {
+.file.missing .reason {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -228,10 +228,8 @@
 }
 @media (max-width: 600px) {
   .empty-target {
-    padding: 24px 16px;
-  }
-  .empty-target {
     max-width: calc(100vw - 24px);
+    padding: 24px 16px;
     text-align: center;
   }
 }

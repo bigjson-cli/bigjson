@@ -166,7 +166,7 @@ interface MissingRow {
   item: HTMLLIElement;
   open: HTMLButtonElement;
   name: HTMLElement;
-  why: HTMLElement;
+  reason: HTMLElement;
   more: HTMLButtonElement;
   file: MissingFile;
 }
@@ -213,14 +213,14 @@ function mountFiles(session: Session, to: SidebarActions): void {
 
   function makeMissing(file: MissingFile): MissingRow {
     const name = h('span.name');
-    const why = h('span.why');
-    const open = h('button.missing-open', { type: 'button', 'aria-haspopup': 'menu' }, name, why);
+    const reason = h('span.reason');
+    const open = h('button.missing-open', { type: 'button', 'aria-haspopup': 'menu' }, name, reason);
     const more = h(
       'button.icon-btn.row-button.more',
       { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' },
       icon('more'),
     );
-    const row: MissingRow = { item: h('li.file.missing', {}, open, more), open, name, why, more, file };
+    const row: MissingRow = { item: h('li.file.missing', {}, open, more), open, name, reason, more, file };
     open.onclick = () => showMenu(row, open);
     more.onclick = () => showMenu(row, more);
     return row;
@@ -306,7 +306,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
       gone.set(file.path, row);
       row.file = file;
       row.name.textContent = file.name;
-      row.why.textContent = reasonOf(file);
+      row.reason.textContent = reasonOf(file);
       row.open.title = file.path;
       const at = files.length + index;
       if (list.children[at] !== row.item) list.insertBefore(row.item, list.children[at] ?? null);
