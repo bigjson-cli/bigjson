@@ -4,17 +4,38 @@ import { pathOf, tokensOf, unquoted } from './jsontext.ts';
 import { pathText } from './paths.ts';
 import type { ValuePath } from './protocol/index.ts';
 
-const QUOTED = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gs;
 /** `or` as a word of its own. A digit may touch it: `a == 1or b`. */
 const OR = /\|\||(?<![\p{L}_])or(?![\p{L}\p{N}_])/iu;
 
-/** A pair of parentheses too many never changes the meaning, so in doubt there is one. */
-function guarded(condition: string): string {
-  const unquotedText = condition.replace(QUOTED, '""');
-  // After a `/` nobody can tell here what stands in quotes: `/"/ or b == "x"`.
-  const hasOr = OR.test(unquotedText.includes('/') ? condition : unquotedText);
-  return hasOr ? `(${condition})` : condition;
+/** Where the text in quotes that starts at `start` ends, or -1 when it never does. */
+function endOfText(condition: string, start: number): number {
+  for (let at = start + 1; at < condition.length; at++) {
+    if (condition[at] === '\\') at += 1;
+    else if (condition[at] === condition[start]) return at + 1;
+  }
+  return -1;
 }
+
+/** Whether an `or` stands outside quotes; in doubt, whether there is one at all. */
+function hasOr(condition: string): boolean {
+  if (!OR.test(condition)) return false;
+  const mark = /["'/]/g;
+  let outside = '';
+  let at = 0;
+  for (let found = mark.exec(condition); found; found = mark.exec(condition)) {
+    const end = found[0] === '/' ? -1 : endOfText(condition, found.index);
+    // After a `/` nobody can tell here what stands in quotes: `/"/ or b == "x"`. And a
+    // text without an end is no condition. Nothing is read twice, however long it is.
+    if (end < 0) return true;
+    outside += `${condition.slice(at, found.index)}""`;
+    at = end;
+    mark.lastIndex = end;
+  }
+  return OR.test(outside + condition.slice(at));
+}
+
+/** A pair of parentheses too many never changes the meaning. */
+const guarded = (condition: string): string => (hasOr(condition) ? `(${condition})` : condition);
 
 /** `(a or b) and c`: a side with `or` or `||` outside quotes gets parentheses. An empty `applied` gives `text`. */
 export function combine(applied: string, text: string): string {
