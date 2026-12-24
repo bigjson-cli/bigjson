@@ -388,6 +388,8 @@ pub(super) fn answer(
     test: &dyn RecordTest,
     is_open: &dyn Fn(u32) -> bool,
 ) -> Result<Answered, Error> {
+    // Asked first, because the file can grow during the walk.
+    let end = container.extent().span.end;
     let mut all: Vec<(u64, bool, bool, bool)> = Vec::new();
     let mut last_end = None;
     let records = container.walk(chunk, how, &mut |walked| {
@@ -411,7 +413,7 @@ pub(super) fn answer(
         open: vec![0; words],
         valid: vec![0; words],
         starts: all.iter().map(|record| record.0).collect(),
-        is_open_ended: last_end == Some(container.extent().span.end),
+        is_open_ended: last_end >= Some(end),
     };
     for ((_, is_match, is_open, is_valid), position) in all.into_iter().zip(0..) {
         if is_open {

@@ -259,22 +259,39 @@ impl Job {
             return Ok(());
         }
         // The name of a member lies outside of its text, so an object is walked.
-        if count <= PICKED_MAX && self.container.kind() == ContainerKind::List {
-            let positions: Vec<u32> = ones(&answered.open).collect();
-            let records = self.container.pick(&self.chunk, &positions, &self.cancel)?;
-            if records.len() != positions.len() {
-                return Err(Error::Changed);
+        let positions: Vec<u32> =
+            if count <= PICKED_MAX && self.container.kind() == ContainerKind::List {
+                ones(&answered.open).collect()
+            } else {
+                Vec::new()
+            };
+        let picked = if positions.is_empty() {
+            None
+        } else {
+            match self.container.pick(&self.chunk, &positions, &self.cancel) {
+                Ok(records) if records.len() == positions.len() => Some(records),
+                // Either the file was changed, or the answer names a record that is
+                // not there. A walk tells the two apart.
+                Ok(_) | Err(Error::Changed) => None,
+                Err(error) => return Err(error),
             }
+        };
+        if let Some(records) = picked {
             let bytes = self.container.bytes();
             let mut buffer = Vec::new();
             for (position, record) in positions.into_iter().zip(records) {
+                answered.check_start(position, record.start)?;
                 let said = self.read_and_ask(&*bytes, &record, &mut buffer, how)?;
                 each(position, record.start, said);
             }
             return Ok(());
         }
         let records = self.container.walk(&self.chunk, how, &mut |walked| {
-            if has_bit(&answered.open, walked.position) && !self.is_passed_over(walked.text)? {
+            if !has_bit(&answered.open, walked.position) {
+                return Ok(());
+            }
+            answered.check_start(walked.position, walked.record.start)?;
+            if !self.is_passed_over(walked.text)? {
                 let said = self.ask(&walked.record, walked.key.as_deref(), walked.text)?;
                 each(walked.position, walked.record.start, said);
             }
@@ -352,6 +369,15 @@ impl Answered {
             && (has_starts || (self.starts.is_empty() && !has_matches))
             && self.starts.is_sorted_by(|one, next| one < next)
             && self.starts.iter().all(|&start| span.contains(start))
+    }
+
+    /// A record that was read starts at `start`. When the answer says something else,
+    /// it is about other records.
+    fn check_start(&self, position: u32, start: u64) -> Result<(), Error> {
+        match self.starts.get(in_memory(position)) {
+            Some(&said) if said != start => Err(Error::Fault),
+            _ => Ok(()),
+        }
     }
 }
 

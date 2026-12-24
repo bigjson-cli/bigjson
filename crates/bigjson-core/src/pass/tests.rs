@@ -2399,7 +2399,7 @@ fn open_members_get_their_names() {
 #[test]
 fn a_chunk_that_is_answered_wrongly_long_is_a_fault() {
     type Change = fn(&mut Answered);
-    let changes: [(&str, Change); 16] = [
+    let changes: [(&str, Change); 19] = [
         ("too few matches", |answered| answered.matches.truncate(1)),
         ("no matches", |answered| answered.matches.clear()),
         ("too few open ones", |answered| answered.open.truncate(1)),
@@ -2430,6 +2430,20 @@ fn a_chunk_that_is_answered_wrongly_long_is_a_fault() {
             // More than are read one by one.
             answered.matches = vec![1, 0];
             answered.open = vec![u64::MAX << 1, (1 << 17) - 1];
+        }),
+        ("a record too many, and few open ones", |answered| {
+            answered.records += 1;
+            answered.starts.push(1_279);
+            set_bit(&mut answered.open, 80);
+        }),
+        ("a wrong start, and few open ones", |answered| {
+            set_bit(&mut answered.open, 3);
+            answered.starts[3] += 1;
+        }),
+        ("a wrong start, and many open ones", |answered| {
+            answered.matches.fill(0);
+            answered.open = vec![u64::MAX, (1 << 16) - 1];
+            answered.starts[3] += 1;
         }),
         ("only a record too many", |answered| {
             answered.records += 1;

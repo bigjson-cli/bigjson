@@ -142,6 +142,7 @@ impl RecordTest for FromAnIndex {
             return Ok(None);
         };
         // An index knows where the records start. This one has to look.
+        let end = container.extent().span.end;
         let mut starts = Vec::new();
         let mut last_end = None;
         let records = container.walk(chunk, how, &mut |walked| {
@@ -167,7 +168,7 @@ impl RecordTest for FromAnIndex {
             matches,
             open,
             starts,
-            is_open_ended: last_end == Some(container.extent().span.end),
+            is_open_ended: last_end >= Some(end),
         }))
     }
 }

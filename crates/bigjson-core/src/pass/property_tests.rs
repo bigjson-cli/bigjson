@@ -79,7 +79,7 @@ struct File {
 }
 
 fn lines_file() -> impl Strategy<Value = File> {
-    let lines = prop::collection::vec((record(), any::<bool>()), 0..60);
+    let lines = prop::collection::vec((record(), any::<bool>()), 0..200);
     (lines, any::<bool>()).prop_map(|(lines, ends)| {
         let mut bytes = Vec::new();
         for (line, returns) in lines {
@@ -363,6 +363,8 @@ proptest! {
         answered in 1..=8_u64,
         open in prop::sample::select(vec![0, 1, 4, 8_u64]),
         grows_from in prop::option::of(any::<prop::sample::Index>()),
+        // Whether the file grows only when all chunks were answered.
+        waits in any::<bool>(),
         most in 1..9_usize,
     ) {
         let File { bytes, is_document } = file;
@@ -394,7 +396,9 @@ proptest! {
         let by_record = passes.open(&container, "records", test, 0, 0, no_news());
         let by_chunk = passes.open(&container, "chunks", by_chunk, 0, 0, no_news());
         if let Some(lines) = &lines && grows_from.is_some() {
-            wait_until_done(&by_chunk);
+            if waits {
+                wait_until_done(&by_chunk);
+            }
             size = bytes.len();
             grow(lines, bytes.clone());
             passes.grown(&container);

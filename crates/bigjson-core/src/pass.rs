@@ -126,7 +126,9 @@ pub struct Answered {
     /// Where each record starts in the file, all of them in the span of the chunk. May
     /// be empty when nothing matches.
     pub starts: Vec<u64>,
-    /// The last record ends with the file, so it can go on when the file grows.
+    /// The last record ends with the file, so it can go on when the file grows. The end
+    /// of the file is the one from before the chunk was read: the file can grow
+    /// meanwhile.
     pub is_open_ended: bool,
 }
 
