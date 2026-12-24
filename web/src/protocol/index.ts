@@ -56,7 +56,7 @@ re: number, } & T;
  * From the name of a request to the type of its answer. Only for
  * TypeScript: no value of this type is ever made.
  */
-export type Answers = { hello: HelloAnswer, "prefs.get": Prefs, "prefs.set": Empty, "fs.list": FsListAnswer, "fs.complete": FsCompleteAnswer, "fs.recent": FsRecentAnswer, "fs.locate": FsLocateAnswer, "file.open": FileAnswer, "file.close": Empty, "file.reload": FileAnswer, "view.open": ViewOpenAnswer, "view.window": ViewWindowAnswer, "view.hint": Empty, "view.close": Empty, "record.get": RecordGetAnswer, "profile.get": ProfileGetAnswer, analyze: AnalyzeAnswer, export: ExportAnswer, cancel: Empty, "change.add": ChangeAddAnswer, "change.undo": Empty, "change.redo": Empty, "change.discard": Empty, "change.revert": Empty, "change.list": ChangeListAnswer, "changes.export": ChangesExportAnswer, "bulk.preview": BulkPreviewAnswer, save: SaveAnswer, "save.as": FileAnswer, "schema.infer": SchemaInferAnswer, };
+export type Answers = { hello: HelloAnswer, "prefs.get": Prefs, "prefs.set": Empty, "fs.list": FsListAnswer, "fs.complete": FsCompleteAnswer, "fs.recent": FsRecentAnswer, "fs.locate": FsLocateAnswer, "file.open": FileAnswer, "file.close": Empty, "file.reload": FileAnswer, "view.open": ViewOpenAnswer, "view.window": ViewWindowAnswer, "view.hint": Empty, "view.close": Empty, "record.get": RecordGetAnswer, "profile.get": ProfileGetAnswer, analyze: AnalyzeAnswer, export: ExportAnswer, cancel: Empty, "session.list": SessionListAnswer, "session.open": SessionOpenAnswer, "session.create": SessionOpenAnswer, "session.rename": Empty, "session.duplicate": SessionDuplicateAnswer, "session.delete": Empty, "session.save": Empty, "session.mend": Empty, "index.list": ContainerIndexes, "index.create": Empty, "index.rebuild": Empty, "index.stop": Empty, "index.delete": Empty, "storage.get": StorageGetAnswer, "storage.clear": StorageClearAnswer, "change.add": ChangeAddAnswer, "change.undo": Empty, "change.redo": Empty, "change.discard": Empty, "change.revert": Empty, "change.list": ChangeListAnswer, "changes.export": ChangesExportAnswer, "bulk.preview": BulkPreviewAnswer, save: SaveAnswer, "save.as": FileAnswer, "schema.infer": SchemaInferAnswer, };
 
 /**
  * What a bulk change does to each record. `path` is path text as in
@@ -247,7 +247,7 @@ redoable: boolean, };
 /**
  * A request: its name in `op`, and its fields beside it.
  */
-export type ClientRequest = { "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "cancel" } & Cancel | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer;
+export type ClientRequest = { "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "cancel" } & Cancel | { "op": "session.list" } & SessionList | { "op": "session.open" } & SessionOpen | { "op": "session.create" } & SessionCreate | { "op": "session.rename" } & SessionRename | { "op": "session.duplicate" } & SessionDuplicate | { "op": "session.delete" } & SessionDelete | { "op": "session.save" } & SessionSave | { "op": "session.mend" } & SessionMend | { "op": "index.list" } & IndexList | { "op": "index.create" } & IndexCreate | { "op": "index.rebuild" } & IndexRebuild | { "op": "index.stop" } & IndexStop | { "op": "index.delete" } & IndexDelete | { "op": "storage.get" } & StorageGet | { "op": "storage.clear" } & StorageClear | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer;
 
 /**
  * An offer of the completion list.
@@ -267,6 +267,24 @@ insert: string, from: number, to: number, };
  * `is`.
  */
 export type CompletionKind = "field" | "function" | "record" | "operator" | "value" | "type";
+
+/**
+ * The indexes of a container: the answer to `index.list`, and the event
+ * `index.updated`.
+ */
+export type ContainerIndexes = { file: FileId, container: ContainerPath, 
+/**
+ * The index of where each record starts.
+ */
+records: IndexInfo, 
+/**
+ * The indexes on fields, in the order in which they were asked for.
+ */
+fields: Array<FieldIndexInfo>, 
+/**
+ * Why no field can be indexed here. Absent when one can.
+ */
+refused?: IndexRefused, };
 
 /**
  * The way from the file down to a container. Empty for the file itself.
@@ -333,8 +351,14 @@ export type Empty = Record<symbol, never>;
  * - `read_failed`: the system reported an error while a file was read. The
  *   message has the system's reason.
  * - `cancelled`: the request was stopped with `cancel`.
+ * - `session_busy`: another bigjson has the session open.
+ * - `session_damaged`: the state of the session cannot be read.
+ * - `no_session`: the request needs an open session.
+ * - `busy`: something runs that the request would stop, or the session is open.
+ * - `bad_name`: a session cannot have this name.
+ * - `index_refused`: an index cannot be made or kept.
  */
-export type ErrorCode = "not_found" | "no_permission" | "is_folder" | "encoding" | "bad_id" | "container_gone" | "filter" | "regex" | "schema" | "schema_ref" | "counting" | "too_large" | "changed" | "no_space" | "cannot_replace" | "locked" | "write_failed" | "exists" | "upload" | "internal" | "outside_root" | "read_only" | "saving" | "bad_request" | "not_open" | "read_failed" | "cancelled";
+export type ErrorCode = "not_found" | "no_permission" | "is_folder" | "encoding" | "bad_id" | "container_gone" | "filter" | "regex" | "schema" | "schema_ref" | "counting" | "too_large" | "changed" | "no_space" | "cannot_replace" | "locked" | "write_failed" | "exists" | "upload" | "internal" | "outside_root" | "read_only" | "saving" | "bad_request" | "not_open" | "read_failed" | "cancelled" | "session_busy" | "session_damaged" | "no_session" | "busy" | "bad_name" | "index_refused";
 
 /**
  * `error`: a request failed, or something went wrong by itself. Phase 1.
@@ -422,6 +446,31 @@ numbers?: NumberStats,
  * The format that most of the field's texts fit. Absent when there is none.
  */
 format?: FormatShare, };
+
+/**
+ * The index of one field.
+ */
+export type FieldIndexInfo = { 
+/**
+ * The path, as in the field list.
+ */
+path: string, state: IndexState, 
+/**
+ * The part that is done, from 0 to 1.
+ */
+share: number, 
+/**
+ * On the disk. 0 when it is only in memory.
+ */
+bytes: number, 
+/**
+ * In milliseconds since 1970, UTC. `null` until it is saved.
+ */
+builtAt: number | null, 
+/**
+ * Why it has failed, as a sentence for the user.
+ */
+message?: string, };
 
 /**
  * The answer to `file.open`, `file.reload` and `save.as`.
@@ -622,6 +671,8 @@ export type FsRecentAnswer = {
  */
 files: Array<RecentFile>, };
 
+export type Held = "held";
+
 /**
  * `hello`: the first request of a page. Phase 1.
  */
@@ -654,7 +705,11 @@ files: Array<OpenFile>,
 /**
  * A folder given on the command line: the file dialog opens there.
  */
-openDialog?: string, };
+openDialog?: string, 
+/**
+ * The named session that is open. Absent when there is none.
+ */
+session?: OpenSession, };
 
 /**
  * A text to mark in the records of a view (Conditions reference, section 9).
@@ -688,6 +743,44 @@ head: string,
 tail: string, };
 
 /**
+ * `index.create`: indexes fields. One that was stopped or has failed goes on; one that
+ * is ready stays as it is.
+ */
+export type IndexCreate = { file: FileId, container: ContainerPath, 
+/**
+ * Paths as in the field list. For `items[].price` the field `items` is indexed.
+ */
+fields: Array<string>, };
+
+/**
+ * `index.delete`: deletes indexes on fields.
+ */
+export type IndexDelete = { file: FileId, container: ContainerPath, fields: Array<string>, };
+
+export type IndexInfo = { state: IndexState, 
+/**
+ * The part that is done, from 0 to 1.
+ */
+share: number, 
+/**
+ * On the disk. 0 when it is only in memory.
+ */
+bytes: number, 
+/**
+ * In milliseconds since 1970, UTC. `null` until it is saved.
+ */
+builtAt: number | null, 
+/**
+ * Why it has failed, as a sentence for the user.
+ */
+message?: string, };
+
+/**
+ * `index.list`: the indexes of a container.
+ */
+export type IndexList = { file: FileId, container: ContainerPath, };
+
+/**
  * `index.progress`: how far a container is indexed. Phase 1.
  */
 export type IndexProgress = { file: FileId, container: ContainerPath, 
@@ -705,6 +798,32 @@ records: number, done: boolean,
  * `done`. Absent until then.
  */
 size?: number, };
+
+/**
+ * `index.rebuild`: deletes all indexes of a file and reads it again, as `file.reload`
+ * does. The fields that were indexed are indexed anew.
+ */
+export type IndexRebuild = { file: FileId, };
+
+/**
+ * - `session`: no session is open, and an index is kept in one.
+ * - `small`: filters on so small a container are fast without an index.
+ * - `inside`: the container lies in a record of a JSONL file.
+ */
+export type IndexRefused = "session" | "small" | "inside";
+
+/**
+ * - `building`: also when it waits for its turn, or follows a file that grew.
+ * - `ready`: it is used.
+ * - `stopped`: the user stopped it. What is built is used.
+ * - `failed`: see `message`.
+ */
+export type IndexState = "building" | "ready" | "stopped" | "failed";
+
+/**
+ * `index.stop`: stops the building of indexes. What is built stays.
+ */
+export type IndexStop = { file: FileId, container: ContainerPath, };
 
 /**
  * Whether more of standard input can come.
@@ -780,6 +899,26 @@ key: string, type: ValueType,
 children: number | null, };
 
 /**
+ * - `open`: try again, or open one that is held.
+ * - `move`: the file is somewhere else now.
+ * - `remove`: take them out of the session.
+ */
+export type MendHow = "open" | "move" | "remove";
+
+/**
+ * A file of the session that is not open.
+ */
+export type MissingFile = { path: string, name: string, 
+/**
+ * `not_found`, `no_permission`, `outside_root`, `encoding`, `read_failed` and so
+ * on. `held`: somebody else wrote this session, and the user has not said yet
+ * that this file may be opened.
+ */
+why: MissingWhy, message: string, };
+
+export type MissingWhy = ErrorCode | Held;
+
+/**
  * The numbers seen in a field. Each is the text of a number that occurs in the
  * sample, exactly as it is written in the file, so that no digit is lost. The UI
  * formats it for display, without turning it into a JavaScript number when that
@@ -824,7 +963,29 @@ records: number | null,
 /**
  * Only for the copy of standard input. Closing that one deletes it.
  */
-input?: InputState, };
+input?: InputState, 
+/**
+ * What its indexes on fields take on the disk, in bytes. Absent when there are
+ * none. Closing the file deletes them.
+ */
+indexes?: number, };
+
+/**
+ * The session that is open.
+ */
+export type OpenSession = { id: SessionId, name: string, 
+/**
+ * The folder of sessions, only when it was given with `--session-dir`.
+ */
+folder?: string, 
+/**
+ * What was on the screen when the session was used last.
+ */
+view: SessionView, 
+/**
+ * Its files that are not open, and why.
+ */
+missing: Array<MissingFile>, };
 
 /**
  * A large record in parts.
@@ -1014,7 +1175,7 @@ export type RequestMessage = {
 /**
  * Chosen by the page, different for each request of a connection.
  */
-id: number, } & ({ "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "cancel" } & Cancel | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer);
+id: number, } & ({ "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "cancel" } & Cancel | { "op": "session.list" } & SessionList | { "op": "session.open" } & SessionOpen | { "op": "session.create" } & SessionCreate | { "op": "session.rename" } & SessionRename | { "op": "session.duplicate" } & SessionDuplicate | { "op": "session.delete" } & SessionDelete | { "op": "session.save" } & SessionSave | { "op": "session.mend" } & SessionMend | { "op": "index.list" } & IndexList | { "op": "index.create" } & IndexCreate | { "op": "index.rebuild" } & IndexRebuild | { "op": "index.stop" } & IndexStop | { "op": "index.delete" } & IndexDelete | { "op": "storage.get" } & StorageGet | { "op": "storage.clear" } & StorageClear | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer);
 
 /**
  * `save`: writes the pending changes into the file. Phase 3.
@@ -1078,7 +1239,237 @@ export type SchemaShow = "violations" | "matches";
  * `view.records` and `error` can have a `re` too, so a reader looks for `ev`
  * first. Only a message without `ev` is an answer.
  */
-export type ServerEvent = { "ev": "index.progress" } & IndexProgress | { "ev": "profile.ready" } & ProfileReady | { "ev": "view.count" } & ViewCount | { "ev": "view.records" } & ViewRecords | { "ev": "changes.updated" } & ChangesUpdated | { "ev": "files.updated" } & FilesUpdated | { "ev": "file.changed" } & FileChanged | { "ev": "save.progress" } & SaveProgress | { "ev": "error" } & ErrorReport;
+export type ServerEvent = { "ev": "index.progress" } & IndexProgress | { "ev": "profile.ready" } & ProfileReady | { "ev": "view.count" } & ViewCount | { "ev": "view.records" } & ViewRecords | { "ev": "changes.updated" } & ChangesUpdated | { "ev": "files.updated" } & FilesUpdated | { "ev": "file.changed" } & FileChanged | { "ev": "save.progress" } & SaveProgress | { "ev": "session.updated" } & SessionUpdated | { "ev": "index.updated" } & ContainerIndexes | { "ev": "error" } & ErrorReport;
+
+/**
+ * The top line: a record, a line in it from 0, and the pixels above the edge.
+ */
+export type SessionAnchor = { id: RecordId, line: number, px: number, };
+
+/**
+ * `session.create`: makes a session and opens it.
+ */
+export type SessionCreate = { name: string, files: SessionFiles, 
+/**
+ * As in `session.open`. Only with `none`: with `current` nothing is closed.
+ */
+force?: boolean, };
+
+/**
+ * `session.delete`: deletes a session with its indexes and copies, and no file of
+ * the user.
+ */
+export type SessionDelete = { session: SessionId, };
+
+/**
+ * `session.duplicate`: a new session with the same files, filters and indexed
+ * fields. The indexes themselves are built when it is opened.
+ */
+export type SessionDuplicate = { session: SessionId, name: string, };
+
+/**
+ * The answer to `session.duplicate`.
+ */
+export type SessionDuplicateAnswer = { id: SessionId, };
+
+/**
+ * What a new session starts with: the files that are open now, or none.
+ */
+export type SessionFiles = "current" | "none";
+
+/**
+ * The name of a session's folder. It stays when the session is renamed. Taken from
+ * the page only when it has the form of a folder name that bigjson makes; anything
+ * else is `not_found` before the disk is touched.
+ */
+export type SessionId = string;
+
+/**
+ * A session in the list.
+ */
+export type SessionInfo = { id: SessionId, 
+/**
+ * For a damaged one: the name of its folder.
+ */
+name: string, state: SessionState, 
+/**
+ * The number of its files.
+ */
+files: number, 
+/**
+ * The names of the first three.
+ */
+first: Array<string>, 
+/**
+ * Everything in its folder, in bytes.
+ */
+bytes: number, 
+/**
+ * In milliseconds since 1970, UTC.
+ */
+usedAt: number, };
+
+/**
+ * `session.list`: the sessions in the folder of sessions.
+ */
+export type SessionList = Record<symbol, never>;
+
+/**
+ * The answer to `session.list`.
+ */
+export type SessionListAnswer = { 
+/**
+ * The folder that holds them, as a full path.
+ */
+folder: string, 
+/**
+ * The one that was used last comes first.
+ */
+sessions: Array<SessionInfo>, };
+
+/**
+ * `session.mend`: files of the session that are not open. All of them are done before
+ * one `files.updated` and one `session.updated` follow.
+ */
+export type SessionMend = { 
+/**
+ * The paths in `missing`.
+ */
+files: Array<string>, how: MendHow, 
+/**
+ * Where the file is now. Only with `move`, and then `files` has one entry.
+ */
+path?: string, };
+
+/**
+ * `session.open`: closes all files and opens those of a session, for all tabs.
+ */
+export type SessionOpen = { 
+/**
+ * `null` leaves the session: no session and no file is open then.
+ */
+session: SessionId | null, 
+/**
+ * Stops the exports that run. Without it they are the reason for `busy`.
+ */
+force?: boolean, };
+
+/**
+ * The answer to `session.open` and `session.create`.
+ */
+export type SessionOpenAnswer = { session: OpenSession | null, };
+
+/**
+ * A container and the place in it.
+ */
+export type SessionPlace = { file: string, container: ContainerPath, 
+/**
+ * The filter that is applied.
+ */
+filter?: string, 
+/**
+ * The record at the top, when there is one.
+ */
+anchor?: SessionAnchor, 
+/**
+ * The same place as a share of the bytes, for when the record is gone.
+ */
+fraction: number, };
+
+/**
+ * `session.rename`.
+ */
+export type SessionRename = { session: SessionId, name: string, };
+
+/**
+ * `session.save`: what this tab shows. The newest one of all tabs counts.
+ */
+export type SessionSave = { view: SessionView, };
+
+/**
+ * - `free`: it can be opened.
+ * - `open`: it is the one that is open here.
+ * - `elsewhere`: another bigjson has it open.
+ * - `damaged`: its state cannot be read. It can only be deleted.
+ */
+export type SessionState = "free" | "open" | "elsewhere" | "damaged";
+
+/**
+ * What a session takes.
+ */
+export type SessionStorage = { id: SessionId, name: string, state: SessionState, usedAt: number, recordIndexes: number, fieldIndexes: number, copies: number, };
+
+/**
+ * `session.updated`: another session is open, or none, or it has another name or
+ * other missing files. Sent to all tabs, after `files.updated`.
+ */
+export type SessionUpdated = { session: OpenSession | null, };
+
+/**
+ * What a tab shows. Files are named by their full paths, as in `OpenFile`.
+ */
+export type SessionView = { 
+/**
+ * The file on the screen.
+ */
+active: string | null, 
+/**
+ * The containers that were looked at, at most 20 for each file, the newest
+ * first. The first one of a file is the one that it shows.
+ */
+places: Array<SessionPlace>, };
+
+/**
+ * `storage.clear`.
+ */
+export type StorageClear = { what: StorageKind, };
+
+/**
+ * The answer to `storage.clear`.
+ */
+export type StorageClearAnswer = { 
+/**
+ * Bytes.
+ */
+freed: number, };
+
+/**
+ * `storage.get`: what bigjson keeps on the disk.
+ */
+export type StorageGet = Record<symbol, never>;
+
+/**
+ * The answer to `storage.get`. Sizes are in bytes.
+ */
+export type StorageGetAnswer = { 
+/**
+ * The folder of the sessions, as a full path.
+ */
+folder: string, 
+/**
+ * The index cache of files that were opened without a session.
+ */
+cache: number, 
+/**
+ * Copies of dropped files and of data from a pipe, outside of sessions.
+ */
+copies: number, sessions: Array<SessionStorage>, 
+/**
+ * All indexes on fields together, and the most that they may take.
+ */
+fieldIndexes: number, fieldIndexesMax: number, 
+/**
+ * What `unused` of `storage.clear` would free.
+ */
+unused: number, };
+
+/**
+ * - `cache`: the index cache.
+ * - `copies`: the copies that no open file uses, outside of sessions.
+ * - `unused`: the indexes of sessions that were not opened for 30 days, and those of
+ *   files that are no longer in their session.
+ */
+export type StorageKind = "cache" | "copies" | "unused";
 
 /**
  * A closed stand-in for a large value.
@@ -1200,7 +1591,12 @@ end: number | null,
  * The texts to mark in the records, in the order of the condition. Absent
  * when there are none.
  */
-highlights?: Array<Highlight>, };
+highlights?: Array<Highlight>, 
+/**
+ * Fields that the filter reads, that have no index and could have one: the
+ * first few, as in the field list. Absent when there are none.
+ */
+unindexed?: Array<string>, };
 
 /**
  * `view.close`: closes a view and stops its work. Phase 1.
@@ -1209,7 +1605,7 @@ export type ViewClose = { view: ViewId, };
 
 /**
  * `view.count`: how many records match, as far as counted. Phase 2; `kinds`
- * from phase 4.
+ * from phase 4, `fromIndex` from phase 2x.
  */
 export type ViewCount = { view: ViewId, matched: number, 
 /**
@@ -1248,7 +1644,12 @@ ticks: Array<number>,
  * The records with each kind of violation, most frequent first. Only in a
  * schema check.
  */
-kinds?: Array<KindCount>, };
+kinds?: Array<KindCount>, 
+/**
+ * The part of the container's bytes that indexes on fields answered, from 0 to
+ * 1. Absent when it is 0.
+ */
+fromIndex?: number, };
 
 /**
  * `view.hint`: says where the tab looks now. Phase 1.

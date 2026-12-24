@@ -5,11 +5,15 @@ import type {
   AnswerMessage,
   Answers,
   ClientRequest,
+  ContainerIndexes,
   FileId,
   HelloAnswer,
   Highlight,
+  MissingFile,
+  OpenSession,
   RequestMessage,
   ServerEvent,
+  SessionId,
   TextRange,
   ViewCount,
   ViewWindowAnswer,
@@ -42,6 +46,8 @@ send({ id: 10, op: 'prefs.set', key: 'historyUse', value: 'a = 1' });
 send({ id: 11, op: 'prefs.set', key: 'historyStar', value: { text: 'a = 1', starred: true } });
 send({ id: 12, op: 'prefs.set', key: 'historyClear', value: {} });
 
+send({ id: 13, op: 'session.open', session: null });
+
 // @ts-expect-error `view` is missing
 send({ id: 1, op: 'view.close' });
 // @ts-expect-error `file` belongs to another request
@@ -60,6 +66,10 @@ send({ id: 1, op: 'view.open', file: 1, container: [] });
 send({ id: 1, op: 'prefs.set', key: 'history', value: [] });
 // @ts-expect-error the theme is not a flag
 send({ id: 1, op: 'prefs.set', key: 'theme', value: true });
+// @ts-expect-error `session` may be null, but not absent
+send({ id: 1, op: 'session.open' });
+// @ts-expect-error there are no such files to start with
+send({ id: 1, op: 'session.create', name: 'a', files: 'some' });
 
 // ---- Answers.
 
@@ -101,14 +111,73 @@ export async function answers(): Promise<void> {
   const partly: boolean = profile.partly ?? false;
   const estimated: boolean | undefined = profile.fields[0]?.numbers?.estimated;
 
-  void [texts, partly, estimated];
+  // Absent when an index covers every field, or none can.
+  const unindexed: string[] = view.unindexed ?? [];
+  // Absent when there are none.
+  const indexes: number | undefined = hello.files[0]?.indexes;
+
+  void [texts, partly, estimated, unindexed, indexes];
   void [size, id, fault, bytes, wrong, facts, window.records[0]?.at.toFixed()];
+}
+
+export async function sessions(): Promise<void> {
+  const { folder, sessions } = await call('session.list', {});
+  const first = sessions[0];
+  const used: Date | undefined = first && new Date(first.usedAt);
+  const isFree: boolean = first?.state === 'free';
+
+  const opened: OpenSession | null = (await call('session.open', { session: 'a-12345678', force: true })).session;
+  const made: OpenSession | null = (await call('session.create', { name: 'a', files: 'current' })).session;
+  await call('session.rename', { session: 'a-12345678', name: 'b' });
+  const copy: SessionId = (await call('session.duplicate', { session: 'a-12345678', name: 'b' })).id;
+  await call('session.delete', { session: copy });
+  await call('session.save', {
+    view: {
+      active: '/data/a.jsonl',
+      places: [
+        { file: '/data/a.jsonl', container: [], filter: 'a = 1', anchor: { id: '0', line: 0, px: 0 }, fraction: 0 },
+        { file: '/data/b.json', container: ['0', 'orders'], fraction: 0.5 },
+      ],
+    },
+  });
+  await call('session.mend', { files: ['/data/a.jsonl'], how: 'move', path: '/archive/a.jsonl' });
+
+  const hello: HelloAnswer = await call('hello', {});
+  const session: OpenSession | undefined = hello.session;
+  const missing: MissingFile | undefined = session?.missing[0];
+  const isHeld: boolean = missing?.why === 'held' || missing?.why === 'not_found';
+  // @ts-expect-error there is no such reason
+  const isLost: boolean = missing?.why === 'lost';
+
+  void [folder, used, isFree, opened?.folder, made?.view.active, isHeld, isLost];
+}
+
+export async function indexes(): Promise<void> {
+  const list: ContainerIndexes = await call('index.list', { file: 1, container: [] });
+  await call('index.create', { file: 1, container: [], fields: ['level', 'items[].price'] });
+  await call('index.rebuild', { file: 1 });
+  await call('index.stop', { file: 1, container: [] });
+  await call('index.delete', { file: 1, container: [], fields: ['level'] });
+  // The path stands beside the state.
+  const field = list.fields[0];
+  const line: string | undefined = field && `${field.path} ${field.state} ${field.share} ${field.message ?? ''}`;
+  const why: 'session' | 'small' | 'inside' | undefined = list.refused;
+
+  const storage = await call('storage.get', {});
+  const most: number = storage.fieldIndexesMax;
+  const { freed } = await call('storage.clear', { what: 'unused' });
+
+  void [line, why, list.records.builtAt, most, storage.sessions[0]?.recordIndexes, freed];
 }
 
 // ---- Events, and telling them from answers.
 
+on('session.updated', (event) => event.session?.name);
+on('index.updated', (event) => event.fields.map((field) => field.state));
 on('view.count', (event) => {
   const count: ViewCount = event;
+  const fromIndex: number = event.fromIndex ?? 0;
+  void fromIndex;
   // @ts-expect-error `share` is a field of `view.count`, `file` is not
   void [count.share, event.file];
 });

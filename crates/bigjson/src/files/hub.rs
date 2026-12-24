@@ -344,6 +344,7 @@ impl Track {
             start: container.extent().span.start,
             end: told.map(|told| told.end),
             highlights: Vec::new(),
+            unindexed: Vec::new(),
         }
     }
 }

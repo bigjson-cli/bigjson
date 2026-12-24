@@ -12,6 +12,8 @@ mod changes;
 mod events;
 mod fields;
 mod files;
+mod indexes;
+mod sessions;
 mod views;
 
 /// Reads the text as a `T`, and checks that the `T` is written as the same JSON.
@@ -47,6 +49,8 @@ fn examples() -> Vec<&'static str> {
         views::REQUESTS,
         fields::REQUESTS,
         changes::REQUESTS,
+        sessions::REQUESTS,
+        indexes::REQUESTS,
     ]
     .concat()
 }

@@ -652,6 +652,7 @@ impl File {
                 .files
                 .upgrade()
                 .and_then(|files| files.own_copy.state(&self.path)),
+            indexes: None,
         }
     }
 }

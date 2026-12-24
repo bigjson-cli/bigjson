@@ -11,6 +11,8 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 ## Decisions
 
 - **Order of the events.** `session.updated` and `index.updated` stand after `save.progress` and before `error`, as in the table "Events" of the spec, section 12.
+- **`session` in place of `id`** in the requests `session.open`, `session.rename`, `session.duplicate` and `session.delete`. A request is one JSON object with its number in `id`, so a second `id` in it cannot be read ("duplicate field") and is of two types in TypeScript. `record.get` has the same rule since phase 1. Only the name on the wire differs from the plan: the Rust fields are still called `id`, and so is the field in every answer and event.
+- **Order of the requests.** After `cancel`, as in the table of the spec, and not after `schema.infer`, as the plan says: a test holds the order of the spec.
 - **What stubs give.** A question gets an empty value (`None`, an empty list, `false`), because "there is nothing" is true as long as nothing is kept. An action whose success a caller would rely on gives an error: `Error::Fault` in the core, `internal` with "This version of bigjson cannot do this yet." in the server. An action that is right to do nothing gives `Ok`: `FieldIndexes::{save, remove}`, `Lines::keep_in`, `Containers::keep_in`. No stub panics.
   - `FirstBytes` knows its size, and reading it gives `Error::Fault`.
   - `IndexFolder::while_current` runs what it is given: a folder that nobody can clear is always current.
@@ -23,12 +25,13 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 
 ## Task 1: the messages
 
-Files: `crates/bigjson/src/protocol.rs`, `src/protocol/{common,events,files,requests,views}.rs`, new `src/protocol/{sessions,indexes}.rs`, `tests/protocol/{main,events,files,views}.rs`, new `tests/protocol/{sessions,indexes}.rs`, `tests/typescript/usage.ts`; the literals in `src/files.rs`, `src/files/hub.rs`, `src/session/{filter,requests,tab}.rs`; generated: `web/src/protocol/index.ts`.
+Files: `crates/bigjson/src/protocol.rs`, `src/protocol/{common,events,files,requests,views}.rs`, new `src/protocol/{sessions,indexes}.rs`, `tests/protocol/{main,changes,events,views}.rs`, new `tests/protocol/{sessions,indexes}.rs`, `tests/typescript/usage.ts`; the literals in `src/files.rs`, `src/files/hub.rs`, `src/session/{filter,requests,tab}.rs`; generated: `web/src/protocol/index.ts`.
 
 | Test | Input | Result |
 |---|---|---|
 | `mending_names_files_and_says_how` | `files` with two paths and `open`; `move` with `path` | as under "Seams"; no field `path` in the first |
-| `a_session_is_left_with_null` | `{"op":"session.open","id":null}`; the same without `id` | read; refused |
+| `a_session_is_left_with_null` | `{"op":"session.open","session":null}`; the same without `session` | read; refused |
+| `a_session_is_not_the_number_of_the_request` (added) | the four requests that name a session | the number and the name, each as it was |
 | `force_is_left_out_when_it_is_off` | `SessionOpen` with `force` false and true | no field; `"force":true` |
 | `a_missing_file_says_why` | `why` as `not_found` and as `held` | `"why":"not_found"`, `"why":"held"`; both read back as they were |
 | `a_place_leaves_out_what_it_has_not` | a `SessionPlace` without filter and anchor | neither field |

@@ -657,6 +657,7 @@ mod tests {
             elapsed: 0,
             ticks: Vec::new(),
             kinds: None,
+            from_index: None,
         }))
     }
 
