@@ -81,7 +81,31 @@ This plan holds no production code. It fixes what crosses the border between two
 - **Your work ends with a pushed branch and a report.** You open no pull request. The coordinator (the session that started the packages) opens it, has it reviewed by a separate session on Opus, sends the findings back to you, and merges it with a merge commit.
 - "Spec" is `docs/superpowers/specs/2026-12-23-bigjson-design.md`. "UI reference" and "Conditions reference" are the two documents beside it. "Phase 2 plan" is `docs/superpowers/plans/2026-12-23-bigjson-phase-2-filter.md`.
 - "Decision:" marks a point that the spec leaves open and that this plan settles.
-- **[2h]** marks a place that rests on package 2h of phase 2 (`--from-file`, `--from-dir`, `--from-pipe`, the list for many files). This plan was written before 2h was merged, from its description. Package s starts only after 2h is merged. The coordinator then replaces each **[2h]** with the real function names, in one docs commit.
+- **Package 2h of phase 2** (branch `claude/p2-2h-sources`, read at `9eb5698`) brings `--from-file`, `--from-dir`, `--from-pipe` and the list for many files. Package s starts only after it is merged. What this plan uses of it, all in `crates/bigjson/`:
+
+  | Name | What for |
+  |---|---|
+  | `cli::{Sources, Source, Input}`, `Options::sources` | What the command line names, in its order |
+  | `sources::steps`, `sources::Step` | The files that these name. e1 adds the origin of each to `Step::Open` |
+  | `open_all`, `SpareHandles`, `in_short` in `server.rs` | Opening many files with 64 handles kept back, and telling failures in short |
+  | `pipe::{follow, Place, DeletedAtEnd}`, `Browser::begin_named_copy`, `remove_copy` | The copy of standard input, and what deletes it |
+  | `Files::{set_own_copy, own_copy_is_complete, write_own_copy, report}` | The open copy while it grows |
+  | `OpenFile::input` (`arriving`, `ended`) | How the page knows it |
+  | `Store::add_all_recent` | Recent files in one write |
+  | `Session.closeAll`, `closeFiles` in `sidebar.ts`, `#file-search`, `#close-listed` | Closing many files, with one question |
+
+  Both branches change the spec, and Git reports a conflict there in eight places. They do not contradict each other. Whoever merges the second one does this:
+
+  | Place in the spec | Result |
+  |---|---|
+  | Section 4, modules of `crates/bigjson` | One sentence with `saved_sessions`, `sources` and `pipe` |
+  | Section 6, "Grown by appending" | Both: "also for the field indexes (section 8a)" and "one every 10 seconds gives the sum" |
+  | Section 12, `--root` | Both additions: the folder of the open session, and what a manifest, a folder or standard input names |
+  | Section 12, events | The two new rows of this phase, then the row `error` as 2h has it |
+  | Section 13, below the options | The points on sessions, then the point of 2h on `--clear-cache` |
+  | Section 14, the decision on copies | Both last sentences. "Standard input" of 2h stays as it is; section 14a names the two exceptions: in a session the copy stays when bigjson ends, and its record index is saved |
+  | Section 14, end | "Standard input", then section 14a |
+  | Section 23, end of the table | The rows of both |
 
 **Words of this plan**
 
@@ -106,8 +130,8 @@ This plan holds no production code. It fixes what crosses the border between two
 | **c** Sessions on the disk | `crates/bigjson/`: `src/saved_sessions.rs`, new `src/saved_sessions/`, `src/folders.rs`, `tests/folders.rs` | s | Opus: it reads files that somebody else may have written, and must lose nothing in a crash | `claude/p2x-c-session-store` |
 | **w** Tab state and demo server | `web/`: `src/session.ts`, `src/files.ts`, `src/layout.ts`, `src/panels.ts`, `src/limits.ts`, `src/demo/`, new `src/savestate.ts`, new stubs `src/{sessionspanel,indexpanel,storagepanel}.ts`, new `src/styles/{sessions,indexes}.css`, `index.html`, `demo.html`, and the tests of these modules; only the signature lines of `src/{help,sidebar,statusbar,topbar}.ts` | s | Opus: files, views and places end and begin in every order | `claude/p2x-w-tab-state` |
 | **d** Field indexes on the disk | core: `src/fields.rs`, new `src/fields/`, new `tests/usage_fields.rs`, new `benches/fields.rs`, core `Cargo.toml` (`[[bench]]` only) | a, b | Opus: threads write one file, and half-written parts must never be used | `claude/p2x-d-field-indexes` |
-| **e1** Sessions from the command line | `crates/bigjson/`: `src/cli.rs`, `src/server.rs`, `src/server/{program,testing,work}.rs`, `src/files.rs`, `src/files/{hub,track,watch}.rs`, new `src/files/restore.rs`, `src/session.rs`, `src/session/{requests,tab}.rs`, new `src/session/saved.rs`, `src/browse/access.rs`, `src/prefs.rs`, `tests/{cli,start,security,access,prefs,requests}.rs`, `tests/support/`, new `tests/sessions.rs` | b, c | Opus: paths from a session are a security boundary, and a stale index gives wrong records | `claude/p2x-e1-command-line` |
-| **e2** Switching, sessions from open files, storage | `crates/bigjson/`: `src/server.rs`, `src/server/{testing,work}.rs`, `src/files.rs`, `src/files/{hub,track,restore}.rs`, `src/session.rs`, `src/session/{requests,saved}.rs`, new `src/session/storage.rs`, `src/browse.rs`, `src/browse/{access,upload}.rs`, `tests/{security,requests,upload,sessions}.rs`, `tests/support/`, new `tests/{switching,storage}.rs` | e1 | Opus: switching ends and starts everything, in every order | `claude/p2x-e2-switching` |
+| **e1** Sessions from the command line | `crates/bigjson/`: `src/cli.rs`, `src/server.rs`, `src/server/{program,testing,work}.rs`, `src/files.rs`, `src/files/{hub,track,watch}.rs`, new `src/files/restore.rs`, `src/session.rs`, `src/session/{requests,tab}.rs`, new `src/session/saved.rs`, `src/browse/{access,upload}.rs`, `src/sources.rs`, `src/pipe.rs`, `src/prefs.rs`, `tests/{cli,start,security,access,prefs,requests,sources,pipe}.rs`, `tests/support/`, new `tests/sessions.rs` | b, c | Opus: paths from a session are a security boundary, and a stale index gives wrong records | `claude/p2x-e1-command-line` |
+| **e2** Switching, sessions from open files, storage | `crates/bigjson/`: `src/server.rs`, `src/server/{testing,work}.rs`, `src/files.rs`, `src/files/{hub,track,restore}.rs`, `src/session.rs`, `src/session/{requests,saved,tab}.rs`, `src/pipe.rs`, new `src/session/storage.rs`, `src/browse.rs`, `src/browse/{access,upload}.rs`, `tests/{security,requests,upload,sessions}.rs`, `tests/support/`, new `tests/{switching,storage}.rs` | e1 | Opus: switching ends and starts everything, in every order | `claude/p2x-e2-switching` |
 | **f** Sessions and storage in the page | `web/`: `src/sessionspanel.ts`, `src/storagepanel.ts`, `src/sidebar.ts`, `src/topbar.ts`, `src/banner.ts`, `src/openfiles.ts`, `src/help.ts`, `src/styles/sessions.css`; `e2e/keys.spec.ts` (the list of keys) | w | Sonnet | `claude/p2x-f-sessions-page` |
 | **g** Indexes in the page | `web/`: `src/indexpanel.ts`, `src/statusbar.ts`, `src/styles/indexes.css` | w | Sonnet | `claude/p2x-g-indexes-page` |
 | **h** Field indexes in the server | `crates/bigjson/`: new `src/files/indexes.rs`, `src/files.rs`, `src/files/{hub,track,passes,watch,restore}.rs`, `src/session.rs`, `src/session/{filter,requests,saved,storage}.rs`, new `src/session/indexes.rs`, `src/server/testing.rs`, `tests/{filter,requests,sessions,storage,switching}.rs`, new `tests/indexes.rs` | d, e2 | Opus: builds, filters, growth and switching meet here | `claude/p2x-h-server-indexes` |
@@ -160,6 +184,7 @@ phase 2 and 2h on main
 | `tests/requests.rs` | s | | e1 | e2 | h |
 | `src/files/{restore,watch}.rs`, `src/session/saved.rs`, `tests/sessions.rs` | | | e1 | e2 (not `watch`) | h |
 | `src/server.rs`, `src/server/work.rs`, `src/browse/access.rs`, `tests/security.rs`, `tests/support/` | | | e1 | e2 | |
+| `src/browse/upload.rs`, `src/pipe.rs`, `src/session/tab.rs` | | | e1 | e2 | |
 | `src/session/storage.rs`, `tests/{storage,switching}.rs` | | | | e2 | h |
 | `src/files/passes.rs`, `src/session/filter.rs` | s (listed lines) | | | | h |
 | `web/src/{help,sidebar,topbar}.ts` | | w (signature lines) | f | | |
@@ -224,8 +249,9 @@ pub const SESSION_INDEX_MIN_FILE_BYTES: u64 = MIB;
 pub const SESSION_INDEX_SAVE_INTERVAL: Duration = Duration::from_secs(60);
 /// Longest name of a session, in characters (spec section 14a).
 pub const SESSION_NAME_MAX_CHARS: usize = 64;
-/// Most files of a session (spec section 20).
-pub const SESSION_FILES_MAX: usize = 10_000;
+/// Most files of a session: as many as can be given at once, because each keeps a
+/// handle (spec section 20).
+pub const SESSION_FILES_MAX: usize = SOURCE_FILES_MAX;
 /// Largest state of a session (spec section 20).
 pub const SESSION_STATE_MAX_BYTES: u64 = 64 * MIB;
 /// Containers of one file whose place a session remembers (spec section 14a).
@@ -237,6 +263,9 @@ pub const SESSION_WRITE_DELAY: Duration = Duration::from_secs(1);
 pub const SESSION_VIEW_INTERVAL: Duration = Duration::from_secs(5);
 /// The page sends what it shows this long after the last change (spec section 12).
 pub const SESSION_VIEW_DELAY: Duration = Duration::from_secs(2);
+/// A folder of a new session that nobody has changed for this long was left behind by a
+/// crash (spec section 14a).
+pub const SESSION_LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// A session that was not opened for this long has unused indexes (spec section 14a).
 pub const SESSION_UNUSED_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Smallest container whose fields can be indexed (spec section 8a).
@@ -300,8 +329,8 @@ impl IndexFolder {
     /// The state of the file for which the indexes were saved. `None` when there is
     /// none, or when its seal is wrong.
     pub fn identity(&self) -> Option<Identity>;
-    /// The file is now in this state. Called when a file is opened in an empty folder,
-    /// and when it has grown, after the record index for the new state is on the disk.
+    /// The file is now in this state. `Lines` calls it itself after it has saved, with
+    /// `Kept::Session`; the server calls it only for an empty folder.
     pub fn set_identity(&self, identity: &Identity) -> Result<(), Error>;
     /// The number of this run, for each piece of a field index that is written. The
     /// first call writes it down beside the identity, on the disk, before it returns.
@@ -314,6 +343,14 @@ impl IndexFolder {
     /// Gives the folder anew. Whoever still holds this one or a clone of it writes
     /// nothing any more, and is told nothing.
     pub fn clear(&self) -> Result<Self, Error>;
+    /// Runs `write` unless the folder was cleared; then the answer is `None`. `clear`
+    /// waits for those that run. Every change of a file below `path` goes through this.
+    /// Several may run at once. `write` is short, and calls nothing of this folder that
+    /// changes it.
+    pub fn while_current<T>(
+        &self,
+        write: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<Option<T>, Error>;
     /// The saved record index of a container: its bytes, and when it was saved.
     pub fn record_index(&self, container: &ContainerPath) -> Option<(u64, SystemTime)>;
     /// The bytes of the record indexes, and those of the field indexes.
@@ -332,7 +369,7 @@ The 16 hex digits are the first 8 bytes of the SHA-256 of the container path, wr
 
 **Seals have a purpose.** The seal of a file is `secret.within("session", <folder name of the session>).within("file", <key of the file>)`. From it: `within("identity", "")`, `within("records", <16 hex>)`, and `within("field", <16 hex of the container>/<random name of the data file>)`. The state of a session has `secret.within("session", <folder name>).within("state", "")`.
 
-**The numbers of the runs.** The file `identity` holds the state of the file and a list of (number, size). A run that writes a piece gets a random number that is not in the list, once, through `stamp`, and is entered with the size of the state that is saved at that moment. `set_identity` sets the size of **this run's** entry to the new one, and leaves the others as they are. `believes` is true when the number is in the list and `end` is not above its size. So a piece counts only when the very run that wrote it has also saved a state of the file that covers it. This is what the spec calls "lost growth". At most 1,024 numbers; the oldest go first, and with them the belief in their pieces.
+**The numbers of the runs.** The file `identity` holds the state of the file and a list of (number, size). A run that writes a piece gets a random number that is not in the list, once, through `stamp`, and is entered with the size of the state that is saved at that moment. `set_identity` sets the size of **this run's** entry to the new one, and leaves the others as they are. `believes` is true when the number is in the list and `end` is not above its size. So a piece counts only when the very run that wrote it has also saved a state of the file that covers it. This is what the spec calls "lost growth". At most 1,024 numbers. A `stamp` that finds the list full empties it first: then no piece counts any more, and the field indexes are built anew in new files.
 
 ### Core: the file as it was (`source.rs`, stub by s, body by b)
 
@@ -1074,6 +1111,7 @@ StorageClear "storage.clear" => StorageClearAnswer;
 | `ServerEvent` | `SessionUpdated(SessionUpdated)` as `session.updated`, `IndexUpdated(ContainerIndexes)` as `index.updated` | |
 | `HelloAnswer` | `session: Option<OpenSession>`, left out when absent. It loses `Eq`, because a place has a fraction | What to restore |
 | `View` | `unindexed: Vec<String>`, left out when empty | At most `UNINDEXED_FIELDS_MAX` fields that the filter reads and that could be indexed |
+| `OpenFile` | `indexes: Option<u64>`, left out when absent | The bytes of the field indexes of the file, so that the page can ask before it closes one. `None` until h fills it, and when there are none |
 | `ViewCount` | `from_index: Option<f64>`, written `fromIndex`, left out when absent | The part that indexes answered |
 | `ErrorCode` | `SessionBusy`, `SessionDamaged`, `NoSession`, `Busy`, `BadName`, `IndexRefused`, after `Cancelled` | |
 
@@ -1211,12 +1249,12 @@ pub(crate) fn same_name(one: &str, other: &str) -> bool;
 ```
 
 ```rust
-// files.rs, by e1; used by e2 and h.
+// files.rs, by e1 where nothing else is said; used by e2 and h.
 impl Files {
     /// The session that is open.
     pub(crate) fn saved(&self) -> Option<Arc<Locked>>;
     /// Takes the open files over into this session, or into none, without closing one:
-    /// their indexes are kept there from now on.
+    /// their indexes are kept there from now on. A stub by e1, the body by e2.
     pub(crate) fn keep_in(&self, session: Option<Arc<Locked>>);
 }
 impl File {
@@ -1289,10 +1327,10 @@ export type StatusBarActions = { openIndexes(): void; addIndexes(fields: readonl
 export type TopbarActions = { openSessions(): void };
 ```
 
-- `mountSidebar(session, to: SidebarActions)`, `mountStatusBar(session, to: StatusBarActions)`, `mountTopbar(session, to: TopbarActions, signal)`, `mountHelp(session, actions: Actions & HelpActions, signal)`. The top bar also owns the empty screen. w changes only the lines of these signatures in the four files, and `panels.ts`. **The order in `panels.ts` stays**, the top bar first: the sidebar relies on it when the last file is closed. So `panels.ts` hands over functions that look up a later mount when they are called, not when they are made.
+- `mountSidebar(session, to: SidebarActions)`, `mountStatusBar(session, to: StatusBarActions)`, `mountTopbar(session, to: TopbarActions, signal)`, `mountHelp(session, actions: Actions & HelpActions, signal)`. The top bar also owns the empty screen. w changes only the lines of these signatures in the four files, and `panels.ts`. It names a parameter that nothing uses yet `_to`, because the type check refuses unused ones; f and g rename it. **The order in `panels.ts` stays**, the top bar first: the sidebar relies on it when the last file is closed. So `panels.ts` hands over functions that look up a later mount when they are called, not when they are made.
 - `Session` gets the members of `SessionAdditions`; the interface itself is only how they are written here.
 - `AppliedFilter` gets `readonly unindexed: readonly string[]`, empty when the view names none.
-- `FileTab` stays the type of an open file. Files that are not open come from `Session.saved.missing`.
+- `FileTab` stays the type of an open file; `info.indexes` says whether closing it deletes indexes on fields. Files that are not open come from `Session.saved.missing`.
 - `indexpanel.ts` also exports two functions for the sidebar, which f calls and g fills. The stubs by w give `null`.
 
 ```ts
@@ -1355,6 +1393,7 @@ After the merge of w nobody edits `app.ts`, `layout.ts`, `panels.ts` or the HTML
 | `why_no_field_can_be_indexed` | `refused` with each of its three values, and absent | `"session"`, `"small"`, `"inside"`, no field |
 | `the_new_codes_are_written_as_in_the_spec` | the six codes | `session_busy`, `session_damaged`, `no_session`, `busy`, `bad_name`, `index_refused` |
 | `hello_has_the_session` | with and without | the field; no field |
+| `a_file_tells_what_its_indexes_take` | `OpenFile` with and without `indexes` | the field; no field |
 
 `tests/typescript/usage.ts` uses each new request, both events and each new field once.
 
@@ -1497,6 +1536,8 @@ Before the report: break each border of the summary, each condition under "When 
 | `a_run_vouches_only_for_itself` | run 1: `set_identity(100)`, `stamp`, end. Run 2, a new `IndexFolder`: `stamp`, `set_identity(200)`. Run 3 | the number of run 1 is believed up to 100 and not up to 101, before and after run 2; that of run 2 up to 200; an unknown one never |
 | `a_stamp_is_on_the_disk_first` | `stamp`, then a new `IndexFolder` at once; `stamp` without an identity; twice in one run | believed; an error; the same number |
 | `a_cleared_folder_is_a_new_one` | `clear`, then `set_identity`, `stamp` and a save through an old clone and through the new one | only the new one writes |
+| `clearing_waits_for_writers` | two threads in `while_current` at a gate; `clear` on a third; a later call through an old clone | both run at once; `clear` returns after them; `None`, and the closure was not called |
+| `saving_grown_lines_tells_the_state` | `Kept::Session`, `grow`, index done | `identity()` is the new one; before that the old one |
 | `an_identity_of_somebody_else_is_none` | another secret; the seal of another file and of another session; one byte changed; cut; a folder in its place; a link in its place | `None`, and nothing is deleted |
 | `clearing_leaves_what_is_not_ours` | the folder with an index, field indexes and a file `notes.txt` | only `notes.txt` stays |
 | `a_record_index_tells_its_size_and_time` | saved for the file and for `orders` | each its own; `None` for a third |
@@ -1590,7 +1631,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 
 | Test | Input | Result |
 |---|---|---|
-| `a_state_comes_back` | states with every field set and with none; names, paths and filters with quotes, line breaks and characters of 4 bytes; 10,000 files | equal |
+| `a_state_comes_back` | states with every field set and with none; names, paths and filters with quotes, line breaks and characters of 4 bytes; 500 files | equal |
 | `paths_in_a_project_are_relative` | `--session-dir` at `<p>/sessions`; files in `<p>`, in `<p>/a/b`, beside `<p>`; the project moved to another folder | the first two are found there; the third stays absolute |
 | `paths_in_the_users_folder_are_absolute` | without `--session-dir` | absolute |
 | `a_relative_path_cannot_climb` | `./../x`, `./a/../../x`, `./` | the state is damaged |
@@ -1601,7 +1642,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `a_path_that_is_not_utf8_is_not_remembered` (Unix) | such a file is added | the state is as before, and the caller learns it |
 | `a_full_state_drops_the_oldest` | filters and places that would pass the limit; then a file that still does not fit | the oldest filters without a star, then the oldest places; the file is refused with a sentence, and the state stays readable |
 | `a_held_file_stays_held` | such a session is opened, changed and written | sealed by this user now; the files are still held |
-| `what_cannot_be_read_is_not_written_over` | no JSON; `format` 2; 64 MiB + 1 byte; 10,001 files; two files with one key; a key that is not 16 hex digits | `session_damaged`, with the reason; the file is as before |
+| `what_cannot_be_read_is_not_written_over` | no JSON; `format` 2; 64 MiB + 1 byte; 501 files; two files with one key; a key that is not 16 hex digits | `session_damaged`, with the reason; the file is as before |
 | `unknown_fields_stay` | `"later":{"a":1}` in the state and in a file | still there after a write |
 
 *Task 3: one at a time.* `File::try_lock` on `lock`. The test for two programs starts the test program itself again, as `tests/start.rs` does.
@@ -1619,13 +1660,15 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 |---|---|---|
 | `other_folders_are_not_sessions` | in the folder: `src`, `.git`, `x-12345678` without a state, a **file** `y-12345678`, `z-12345678` with a state, `Z-12345678` with a state | only `z-12345678` is listed; the others are as before after a new start and after each request |
 | `deleting_leaves_what_is_not_ours` | a session with `notes.txt` in it; a leftover `.deleted-12345678` with one; `.deleted-mine` | what is bigjson's is gone, the folders with `notes.txt` stay, `.deleted-mine` is untouched |
-| `a_project_keeps_values_out_of_git` | the first session with `--session-dir`; the same with a `.gitignore` there; without `--session-dir` | `*/indexes/`, `*/copies/`, `*/lock`; unchanged; none |
-| `every_step_can_crash` | a hook that stops `create`, `write`, `rename`, `duplicate` and `delete` after each of their steps; then a new start | the old state or the new one; no half session in the list; leftovers are gone |
+| `a_project_keeps_values_out_of_git` | the first session with `--session-dir`; the same with a `.gitignore` there; with a link of that name that leads to nothing; without `--session-dir` | `*/indexes/`, `*/copies/`, `*/lock`; unchanged; the link stays and nothing is made; none |
+| `every_step_can_crash` | a hook that stops `create`, `write`, `rename`, `duplicate` and `delete` after each of their steps; then a new start | the old state or the new one; no half session in the list; what is left of a deletion is gone |
+| `what_is_being_built_stays_for_a_day` | `SESSION_LEFTOVER_AGE`: a crash in `create` and in `duplicate`; `.new-12345678` changed a minute ago and one changed 25 hours ago, by the clock of the test; `.new-mine` | not listed; the first stays, the second is gone, the third is untouched |
+| `a_new_session_is_sealed_for_its_real_name` | `create`, then a new start | `is_own` |
 | `a_rename_keeps_the_folder` | rename an open and a closed session | the same id |
 | `a_duplicate_has_no_indexes` | a session with indexes and copies | files, view, history, indexed fields and copies; new keys; no index files; `origin` and paths of copies lead into the new folder |
 | `deleting_touches_only_the_session` | a link inside the folder to a folder with files; a file of the user in the session's list | both are still there |
 | `a_link_is_no_session` | a link among the sessions; `sessions` itself a link in the user's folder; `--session-dir` a link | not listed; refused; the last one is followed once, and its real path is used |
-| `the_list_is_quick` | 200 sessions, two of them damaged, one with 10,000 files | all are listed, the one used last first |
+| `the_list_is_quick` | 200 sessions, two of them damaged, one with 500 files | all are listed, the one used last first |
 
 *Task 5: sizes.* `Entry` counts each file once, follows no link, and goes on after a file that vanishes. The session that is open here is marked by e2 from what it knows, and its lock is not tried.
 
@@ -1680,7 +1723,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `another tab that did not ask is told` | `session.updated` without a request | the topic `session` and the notice of UI reference 15 |
 | `a lost connection keeps the place` | the connection comes back to the same `run` | the tab keeps what it shows; the session does not write over it |
 
-*Task 3: saving.* `savestate.ts` holds two pure functions. `Session` sends `session.save` by `SESSION_VIEW_DELAY` and `SESSION_VIEW_INTERVAL`, and at once when the page becomes hidden.
+*Task 3: saving.* `savestate.ts` holds two pure functions. `Session` sends `session.save` by `SESSION_VIEW_DELAY` and `SESSION_VIEW_INTERVAL`, and at once when the page becomes hidden. The tab that made a session sends it at once after the answer.
 
 | Test | Input | Result |
 |---|---|---|
@@ -1689,6 +1732,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `scrolling sends little` | 1,000 scroll steps in 20 seconds of a clock of the test | at most 5 messages, the last one after the end |
 | `without a session nothing is sent` | the same | none |
 | `a hidden page sends at once` | `visibilitychange` | one message |
+| `a new session gets the view at once` | `createSession` with `current`, no other action | one message with all places, their filters and anchors; none from a second tab |
 | `an old tab does not write` | a tab that is hidden, then `session.updated` | no message until it shows something new |
 
 *Task 4: actions and stubs.* The members of `SessionAdditions`, each a request; `createIndex` and the like act on the container on screen; `indexes` follows `index.updated` and is asked for (`index.list`) when a container is shown. The signature lines of the four modules under "TypeScript", and `panels.ts`. In `test/layout.test.ts`: `every way leads to its place`: with stand-ins for the mounts, each handed-over function calls the right one, also when it was mounted later. The stubs, the two style sheets (linked by both HTML files after `filter.css`), the elements of the table under "Seams", the icon `i-layers`.
@@ -1699,7 +1743,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 
 - `files.updated` comes before `session.updated`. Until the second one is there, a new file has no place to restore: hold its first view back while a session is being opened.
 - A `view` in the answer can name files that are in `missing`.
-- Two tabs save in turn. A tab sends only after the user did something in it.
+- Two tabs save in turn. A tab sends only after the user did something in it; making a session is something.
 
 **Done when** the four checks in `web/` pass.
 
@@ -1731,6 +1775,10 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 
 **Tasks**
 
+**Every change of a file goes through `IndexFolder::while_current`:** making a file, writing a piece, replacing a list, cutting and deleting. When it says `None`, the folder was cleared: the build answers as if the chunk were done, writes nothing, and `list` is empty.
+
+**When no piece of a data file counts any more,** a build makes a new one with a new random name and drops the old one, so that it does not grow for ever.
+
 *Task 1: writing and reading back.*
 
 | Test (`src/fields/`) | Input | Result |
@@ -1739,6 +1787,8 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `a_torn_end_is_cut` | the file cut at every byte of its last two pieces | the pieces before it; what is added later is found the next time |
 | `a_piece_from_a_lost_growth_never_counts` | run 1 indexes 3 chunks; the file grows by 2 full chunks; their pieces are written, and the run ends before `set_identity`. The file is cut back to the old size, and other lines of the same lengths are added. Run 2 opens it, saves the new state with `set_identity` as the record index does, and ends before it builds. Run 3 filters | the two old pieces are not used in run 2 or 3, with the list and without it; the result is that of the pass; after a build they are written anew |
 | `a_piece_belongs_to_its_file` | a piece copied from the index of another field, of another file and of another session of the same user, with its head | not used |
+| `a_cleared_folder_gets_nothing_from_an_old_build` | a build held at a gate before a piece, before its list and before `save`; `clear`; a new build in the new folder; then the gate opens | the files are those of the new build, byte for byte; the old pass ends without a failure |
+| `a_full_list_of_runs_starts_anew` | 1,025 runs with one piece each | after the last one only its piece counts; the data file is a new one |
 | `one_changed_byte_costs_one_chunk` | a byte changed in a summary, in a body, in a head | that chunk is not answered, the others are; `list` counts it as not there |
 | `an_index_of_somebody_else_is_deleted` | another secret, another field in the head, a newer version | not in `list`; the files are gone |
 | `a_full_disk_ends_the_build` | a file system that says "no space" at the third piece, by a hook | the pass fails with `NoSpace`; what is there is used; a new build goes on |
@@ -1793,8 +1843,8 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 
 **Interfaces**
 
-- Consumes: `SavedSessions`, `Locked` (c); `IndexFolder`, `FirstBytes`, `Kept`, `Containers::{saved_in, keep_in, find, names_of}` (b); the opening of many files **[2h]**; `SESSION_WRITE_DELAY`, `SESSION_VIEW_INTERVAL`, `SESSION_PLACES_MAX`.
-- Produces: `hello.session`, `session.save`, `session.mend`, `session.updated`; `Files::{saved, keep_in}`, `File::{key, index_folder, identity}` for e2 and h. The other `session.*`, `storage.*` and `index.*` still answer `not_yet`.
+- Consumes: `SavedSessions`, `Locked` (c); `IndexFolder`, `FirstBytes`, `Kept`, `Containers::{saved_in, keep_in, find, names_of}` (b); `sources::steps`, `open_all`, `SpareHandles`, `pipe::follow` (2h); `SESSION_WRITE_DELAY`, `SESSION_VIEW_INTERVAL`, `SESSION_PLACES_MAX`.
+- Produces: `hello.session`, `session.save`, `session.mend`, `session.updated`; `Files::saved`, a stub of `Files::keep_in`, `File::{key, index_folder, identity}` for e2 and h. The other `session.*`, `storage.*` and `index.*` still answer `not_yet`.
 
 **First step:** the task list, `2026-12-24-bigjson-phase-2x-e1-command-line.md`.
 
@@ -1807,19 +1857,23 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `the_session_options` | `--session a f.jsonl`, `--session=a`, `--session` at the end | the name and the file, twice; a usage error, exit code 2 |
 | `a_session_is_made_and_found_again` | start with `--session a f.jsonl`, stop, start with `--session A` | the file is open; `hello.session.name` is `a` |
 | `files_are_added_once` | the same file twice, and through a link | one file |
+| `sources_go_into_the_session` | `--session a` with a manifest, a folder and a plain file, twice | the files once, each with its origin; the last one is on the screen; more than 100 without `--yes`: exit code 2 and no session is made |
+| `a_pipe_goes_into_the_session` | `--session a --from-pipe`, some lines, the end of the input, the end of bigjson; start again without a pipe | the copy lies in the session from its first byte and is still there; the file opens as `stdin`, indexed, with `input: "ended"` |
+| `a_pipe_without_a_session_leaves_nothing` | the tests of 2h | unchanged |
 | `sessions_are_listed` | `--sessions` with none and with two, one with a control character in a file name | exit code 0; the lines, the character replaced |
 | `a_busy_session_ends_the_program` | the session is open in another server | exit code 1 and the sentence of spec 17 |
 | `a_name_that_is_not_allowed` | `--session a/b` | exit code 2 |
 | `without_the_option_nothing_is_made` | start, open files, stop | no folder `sessions`, no `key` |
 | `the_cache_options_leave_sessions_alone` | `--clear-cache`, `--no-cache` with a session | the session and its indexes are there and used |
 
-*Task 2: restoring.* `src/files/restore.rs`: for each file `compare` with the identity in its `IndexFolder`: `Same` opens with the saved index; `Grown` opens with `FirstBytes` and then `grow`; `Changed` takes the folder that `clear` gives, and finds the containers of `named` again with `find`. Files open on the threads for opening, those of the view first; the answer waits for all that open or fail **[2h: for a large number, as 2h does it]**.
+*Task 2: restoring.* `src/files/restore.rs`: for each file `compare` with the identity in its `IndexFolder`: `Same` opens with the saved index; `Grown` opens with `FirstBytes` and then `grow`; `Changed` takes the folder that `clear` gives, and finds the containers of `named` again with `find`. Files open on the threads for opening, those of the view first; the answer waits for all that open or fail. They keep `SpareHandles` as `open_all` does; files that get no handle are in `missing` with `read_failed`.
 
 | Test (`tests/sessions.rs`) | Input | Result |
 |---|---|---|
 | `a_file_that_has_not_changed_opens_indexed` | 20 MiB, twice, with a gate before every index | the second time `records` is known in `hello` |
 | `a_file_that_grew_goes_on` | lines are added between two runs | all records; `added` is not told, because nobody saw the old number |
 | `a_file_that_changed_is_indexed_anew` | another content of the same size | the right records |
+| `too_few_handles_leave_files_out` | a session with 40 files, a limit of handles that allows 20 more, by a hook | the server answers; the others are in `missing`; `mend` opens one after files were closed |
 | `a_list_in_a_changed_document_is_found_by_name` | `orders.json` with a place in `orders` and one in the list of its third record; then a longer first member | the place in `orders` leads to `orders`; the other one is gone |
 | `a_file_that_is_gone_is_missing` | deleted; a folder in its place; no permission; UTF-16 | in `missing` with the code; the others are open |
 | `missing_files_are_mended` | 500 missing files that are back: `open` for all; `move` for one; `move` with two files; `remove` | all open after **one** `files.updated` and one `session.updated`; it opens from there; `bad_request`; out of the state |
@@ -1846,6 +1900,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 - The access check of copies (`Access`) has one folder today. The folder of the open session comes and goes, so it needs a lock of its own, and a canonical path that is checked again like the first one.
 - `clear` gives a new `IndexFolder`. A `Lines` that still has the old one must not be the one that is shown.
 - The secret must not be in the log.
+- `DeletedAtEnd` deletes the copy of standard input when the server ends. In a session it must only end the reading. A build of the record index is refused for that copy today (`is_kept` in `Files::read`): in a session it is kept.
 
 **Done when** all checks pass, and by hand: a session with a file of 2 GiB, closed and opened again; the report has the time from the start of the program to the answer of the first `view.window`, with and without the session. Serves acceptance points 1, 5 and 6.
 
@@ -1862,7 +1917,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 **Interfaces**
 
 - Consumes: what e1 produces; `SavedSessions`, `is_folder_name`; `IndexFolder::sizes`; `SESSION_UNUSED_AGE`.
-- Produces: the requests `session.{list,open,create,rename,duplicate,delete}` and `storage.*`.
+- Produces: the requests `session.{list,open,create,rename,duplicate,delete}` and `storage.*`; the body of `Files::keep_in`.
 
 **First step:** the task list, `2026-12-24-bigjson-phase-2x-e2-switching.md`.
 
@@ -1882,22 +1937,30 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 |---|---|---|
 | `switching_moves_every_tab` | two tabs; one opens another session | the answer, then `files.updated`, then `session.updated`, in this order for both; the views of the old files answer `not_open` |
 | `a_refused_switch_changes_nothing` | busy elsewhere, damaged, no such id | the failure; files, views and counts go on |
+| `standard_input_is_a_reason_to_ask` | `session.open` while it arrives, in a session and in none; after its end, in none and in a session; each with `force` | `busy` three times, not the fourth; with `force` the reading ends; the copy in the session stays with what has arrived, the other is deleted |
 | `an_export_is_a_reason_to_ask` | an export held at a gate | `busy`; with `force` it ends with `cancelled` and leaves no file |
 | `leaving_opens_nothing` | `id: null` | no files; the user's own history again; the state has all files |
 | `the_same_session_again_does_nothing` | `open` with the id of the open one | the answer; no event; the views stay |
 | `two_switches_at_once` | two tabs ask for two sessions | one after the other; the last one is open; no lock is left behind |
 
-*Task 3: a session from open files.* Spec 14a, "A session from open files". `Files::keep_in` hands each open file its new `IndexFolder`: `set_identity`, then `Lines::keep_in` or `Containers::keep_in`. A copy is copied with `std::fs::copy` to a new name in `copies`; the open file stays on the old one, and the state has the new one.
+*Task 3: a session from open files.* Spec 14a, "A session from open files". `Files::keep_in` hands each open file its new `IndexFolder`: `set_identity`, then `Lines::keep_in` or `Containers::keep_in`. A copy is copied with `std::fs::copy` to a new name in `copies`, with its name file; the open file stays on the old one, and the state has the new one. **The new copy gets the modification time of the original** (`File::set_modified`): `copy` gives it a new one on Linux, and the identity contains the time. Then it is opened, and **its own identity** goes to `set_identity` and `keep_in`, because a file system can round the time. `file.reload` of such a file reads the new copy.
 
 | Test | Input | Result |
 |---|---|---|
 | `a_session_from_open_files_opens_indexed` | open 20 MiB of lines and a document with `orders`, wait until both are indexed; `create` with `current`; stop; start with a gate before every index | `records` is known in `hello`, and `orders` is indexed when it is opened |
 | `an_index_that_runs_is_saved_too` | the same while the index is held at a gate | the views stay open; the index is on the disk when it is done |
-| `a_copy_goes_into_the_session` | a dropped copy; stop; delete the cache; start | the view stays open at first; then the file opens from the session, under the name that it was dropped with |
+| `a_copy_goes_into_the_session` | a dropped copy; stop; delete the cache; start | the view stays open at first; then the file opens from the session, under the name that it was dropped with; `records` is known in `hello` and no chunk is read |
 | `a_view_of_a_copy_is_remembered` | the same, with a filter and a place | they are restored |
-| `a_pipe_that_still_runs` **[2h]** | `create` with `current`, then with `force` | `busy`; the session has the other files |
+| `a_pipe_that_still_runs` | standard input that is `arriving`; `create` with `current`, then with `force`; the same after it has ended | `busy`; the file stays open and is not in the session; copied, and there after a new start with `input: "ended"` |
+| `a_copy_of_an_earlier_session_stays_there` | a session with a copy, `create` with `current` | both sessions have it; the view stays open; "Reload" reads the new one |
 | `a_session_from_a_session` | another session is open | the old one has its files and is free; the new one has the same files, filters and places, the names of the indexed fields, and no index of a field yet; the history has the starred filters only |
 | `a_refused_name_makes_nothing` | `a/b`; a name that is taken; a folder that cannot be written | `bad_name`, `exists`, `write_failed`; the old session is still open and no half one is left |
+
+In `tests/upload.rs`:
+
+| Test | Input | Result |
+|---|---|---|
+| `a_dropped_file_lands_in_the_session` | `POST /upload` with a session open, and after leaving it | in its `copies`, and allowed under a `--root`; in the cache again. After a new start the first one opens from the session |
 
 *Task 4: storage.* `src/session/storage.rs`; it adds up in the background class of work, so that it holds up nothing.
 
@@ -1911,6 +1974,8 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 
 **Pitfalls**
 
+- Closing the file of standard input ends its `pipe::Place`, which deletes the copy. Leaving a session closes files too, and must not do that for a copy of the session.
+- An export must end with `cancelled`. The way that ends the requests of a closed file answers `not_open`: stop the exports first, in `src/session/tab.rs`.
 - `Files::stop` ends everything. Switching must end files, but not the watcher, the threads of the passes or the tabs.
 - The new lock is taken before the old session is let go.
 - The path of an open copy and its path in the state differ after `create`. `session.save` names the open one: translate through `File::key`.
@@ -1948,6 +2013,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `a wrong name is told at once` | `bad_name`, `exists` | the sentence below the field; the dialog stays |
 | `copies and a running pipe` | an answer that takes long; `busy` with a pipe | `Copying N files…`; the question, `force` |
 | `an export asks first` | `busy` | the question; `Stop it and switch` sends `force` |
+| `standard input asks first` | `busy` with a file that has `input`: arriving, ended, in the session and not | the texts of UI reference 15; `Switch` sends `force` |
 
 *Task 2: the dialog `Sessions`.* `the list says what each one is` (all four states), `the arrows move and enter opens`, `a session elsewhere cannot be opened`, `deleting says what goes` (the size; the sentence about copies of a pipe), `the focus goes to the next row`, `finding from eight on`, `a name is text` (`<img onerror=…>` as a name and as a file name: text nodes only).
 
@@ -1959,7 +2025,9 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `a missing file can be found or taken out` | the menu | `mendFiles` with `move` and the picked path, with `open`, with `remove` |
 | `files of somebody else wait for a word` | two that are held | the banner with the number; `Open them all` sends one request with both |
 | `the empty screen goes on` | none, two, seven sessions | no list; two; five and `All sessions…` |
-| `the menu of a file leads to its indexes` | `Indexes…` for a file that is not active | the file is active, the file itself is on the screen, `openIndexes` was called |
+| `closing many files asks once` | `Close the others` and `Close N files` with 3 files, 2 of them with indexes; the same with `stdin` among them | one question with the sum; the question of 2h with the sentence about the indexes |
+| `a stopped bigjson names the session` | the connection is lost, with and without a session | `Start it again with --session NAME.`; the files as before |
+| `the menu of a file leads to its indexes` | `Indexes…`, after `Close the others`, for a file that is not active | the file is active, the file itself is on the screen, `openIndexes` was called |
 | `the empty screen leads to all sessions` | `All sessions…` | `openSessions` was called |
 | `closing asks only for indexes` | a file with and without field indexes, with and without a session | asks only in the first case |
 | `the row tells of an index` | `buildingText` gives a text | shown in place of the records |
@@ -2035,7 +2103,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 **Interfaces**
 
 - Consumes: `FieldIndexes`, `FieldReader`, `Room`, `indexed_field` (d); `Files::{saved, keep_in}`, `File::{key, index_folder, identity}`, the state with `indexed` and `named` (e1, e2, c); `IndexFolder::{record_index, clear}` (b); `Passes::open`; `FIELD_INDEX_MIN_BYTES`, `FIELD_INDEXES_MAX`, `FIELD_INDEXES_MAX_BYTES`, `UNINDEXED_FIELDS_MAX`.
-- Produces: `index.*`, `index.updated`, `unindexed`, `fromIndex`; the real numbers for `fieldIndexes` in `storage.get`.
+- Produces: `index.*`, `index.updated`, `unindexed`, `fromIndex`, `OpenFile::indexes`; the real numbers for `fieldIndexes` in `storage.get`.
 
 **First step:** the task list, `2026-12-24-bigjson-phase-2x-h-server-indexes.md`.
 
@@ -2050,6 +2118,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `half_an_index_goes_on` | stopped at a gate, a new start | it goes on, and reads the rest only |
 | `what_is_refused` | no session; a small file; a container in a line; 17 fields; a path that starts with `[]`; `level ==`; no room | `no_session`; `index_refused` with a sentence each |
 | `a_field_in_a_list_indexes_the_list` | `items[].price` | an entry `items` |
+| `a_file_tells_its_indexes` | build, delete, rebuild | `files.updated` with `indexes`, once when a build ends and not for each piece; without the field; with it |
 | `stopping_and_deleting` | `index.stop` and `index.delete` while it builds and after it | `stopped`, used; gone from the list, the state and the disk |
 | `a_build_leaves_room_for_filters` | a build held at the gate, a filter with a window | the window is answered while the build runs; both end |
 
@@ -2072,6 +2141,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `a_list_in_a_changed_document_is_indexed_again` | indexes on `orders` and on the list of its third record; then a longer first member and `file.reload` | the first one is built again, the second one is dropped |
 | `another_kind_gets_none` | `file.reload` with `as` | the indexes are deleted; the list is empty |
 | `a_switch_ends_the_builds` | `session.open` while it builds | no file of the old session is open or written any more; back in it, the build goes on |
+| `a_session_from_a_session_builds_its_fields` | `create` with `current` from a session with a ready index and one that is being built, under an open filter | the old build ends and nothing is written to the old folder any more; the fields are built in the new one; the count is right before, during and after |
 | `a_file_that_is_closed_takes_its_indexes_along` | `file.close` | the folder is gone, the room is free |
 
 *Task 4: rebuilding.* `index.rebuild` ends the views and passes of the file, calls `IndexFolder::clear`, and reads the file with the new folder, as `file.reload` does. The old `File` can live a moment longer: it has the old folder, which writes nothing any more. The indexed fields are built again from the state.
@@ -2193,7 +2263,7 @@ The commands run at the root of the repository, after `npm ci` and `npm run buil
 | 14a Switching | Order, `force`, all tabs | e2 2; w 1, 2; f 1 |
 | 14a What is trusted | Seals and their purposes, held files, the project, roots, links, copies, ids, limits | s 3; b 1; c 1, 2, 4; d 1; e1 2; e2 1 |
 | 14a Storage | Sizes, clearing, deleting | c 4, 5; e2 4; h 5; f 4 |
-| 17 | The nine new rows | c, e, h; f 1; g |
+| 17 | The nine new rows | c; e1; e2; h; f 1; g |
 | 18 | The property tests; crashes; security; the three targets | a 5; d 4, 5; c 4; e1 2; h |
 | 20 | The new rows | s 2; c 2; h 1 |
 | UI reference 15 | Button, menu, dialogs, switching, restoring, missing files, empty screen, closing | f 1 to 3; w 2 |
@@ -2224,17 +2294,17 @@ This plan goes on with the proposed answers. Another answer changes only the pac
 | # | Question | Proposed answer | If you say no |
 |---|---|---|---|
 | 1 | May the two keys `Shift S` (sessions) and `I` (indexes) be taken? | Yes | Two rows in f and j |
-| 2 | Is a dropped or piped copy kept as long as the session has it, whatever its size? | Yes: for a pipe there is no other copy | A limit and a question in e |
-| 3 | Does a new session start with your starred filters? | Yes, with the starred ones only | One line in e |
-| 4 | Two browser tabs show different things. Which one does the session remember? | The one in which you did something last | Remembering each tab needs a list of windows: w, e and the protocol |
+| 2 | Without a session, the copy of what was piped in is deleted when bigjson ends (package 2h). In a session it is kept until you close the file, whatever its size. Right? | Yes: keeping things is what a session is for, and there is no other copy | It is deleted there too, and the session loses the file: e1 |
+| 3 | Does a new session start with your starred filters? | Yes, with the starred ones only | One line in e2 |
+| 4 | Two browser tabs show different things. Which one does the session remember? | The one in which you did something last | Remembering each tab needs a list of windows: w, e1 and the protocol |
 | 5 | Below 256 MiB no index on fields is offered: a filter takes 0.2 seconds there at most. Is that right? | Yes | One number in s |
-| 6 | "The open tabs" of your request is read as: the open files, the active one, and in each file the containers that were zoomed into. Right? | Yes | w and e |
-| 7 | A session is open in one bigjson at a time; the second one is refused. Or should it open for reading only? | Refused: simple, and nothing is lost | A second mode without writing, in c, e and f; about one package more |
+| 6 | "The open tabs" of your request is read as: the open files, the active one, and in each file the containers that were zoomed into. Right? | Yes | w and e1 |
+| 7 | A session is open in one bigjson at a time; the second one is refused. Or should it open for reading only? | Refused: simple, and nothing is lost | A second mode without writing, in c, e1, e2 and f; about one package more |
 | 8 | A file that has changed (not only grown), or was saved in phase 3, gets its indexes built again by itself. Or only when you ask? | By itself: 1 to 2 seconds for each GB, in the background | A state `out of date` in s, h and g |
-| 9 | All indexes on fields in one folder of sessions together take at most 50 GB. Then building stops; nothing is deleted by itself. Is that the right size? An index on a timestamp takes a tenth of its file: 10 GB for a file of 100 GB | Yes | One number in s, or an option `--index-limit` in e |
+| 9 | All indexes on fields in one folder of sessions together take at most 50 GB. Then building stops; nothing is deleted by itself. Is that the right size? An index on a timestamp takes a tenth of its file: 10 GB for a file of 100 GB | Yes | One number in s, or an option `--index-limit` in e1 |
 | 10 | Duplicating a session does not copy its indexes: they are built again when it is opened. So it is quick and takes no space twice | Yes | c 4 copies them |
-| 11 | Closing a file takes it out of the session and deletes its indexes, after a question when it has indexes on fields. Or should a session keep files that are closed? | Taken out: what you see is what the session has | A list of closed files in s, e and f |
-| 12 | A session folder made by somebody else, for example in a shared project: files **inside** the project (the folder around the folder of `--session-dir`) are opened without asking; files outside are listed, but opened only after your word; indexes are built anew | Yes. A path in a file from a stranger can lead anywhere, and a forged index can hide records | The seal goes; c, d and e get simpler and trust more |
+| 11 | Closing a file takes it out of the session and deletes its indexes, after a question when it has indexes on fields. Or should a session keep files that are closed? | Taken out: what you see is what the session has | A list of closed files in s, e1 and f |
+| 12 | A session folder made by somebody else, for example in a shared project: files **inside** the project (the folder around the folder of `--session-dir`) are opened without asking; files outside are listed, but opened only after your word; indexes are built anew | Yes. A path in a file from a stranger can lead anywhere, and a forged index can hide records | The seal goes; c, d and e1 get simpler and trust more |
 | 13 | With `--session-dir` in a project, indexes and copies hold values from your logs and could be committed by accident. Should bigjson write a `.gitignore` there that leaves them out? | Yes, unless there is one already. The state, with paths and filters, is not left out, so that a session can be shared on purpose | One step less in c |
 | 14 | Sessions lie in bigjson's data folder and hold values from your files, unencrypted, readable only by your user. Enough? | Yes, as with the copies today | Encryption needs a crate and a password |
 | 15 | May this phase come before editing (phase 3)? | Yes: phase 3 can keep every rule here | The order of the coordinator; nothing in the plan |
