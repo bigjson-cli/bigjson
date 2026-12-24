@@ -24,12 +24,22 @@ const VALUES_PER_FIELD: usize = 4;
 const VALUE_MAX_CHARS: usize = 60;
 /// A field is measured when its numbers have more than this many different
 /// values.
-const MEASURED_ABOVE: usize = 50;
+pub(super) const MEASURED_ABOVE: usize = 50;
 /// A field is "missing" in more than the first and less than the second share
 /// of the records.
 const PRESENCE: (f64, f64) = (0.005, 0.995);
 /// Records are called large only in a sample of more than this many.
 const LARGE_SAMPLE_ABOVE: u64 = 100;
+/// Most conditions in a profile. A wide file has one hundred thousand, and
+/// their message would be too large to be sent.
+const LISTED_MAX: usize = 1_000;
+/// Most bytes that the listed conditions and their fields take in a message
+/// together, `LISTED_OVERHEAD` for each one included.
+const LISTED_MAX_BYTES: usize = 960 * 1024;
+/// What one takes beside its texts: the names, the group and the share.
+const LISTED_OVERHEAD: usize = 100;
+/// A field with a longer path gets no condition.
+const PATH_MAX_CHARS: usize = 200;
 
 /// What was counted in one field.
 pub(super) struct Evidence<'a> {
@@ -54,8 +64,10 @@ pub(super) struct Evidence<'a> {
 pub(super) struct NumberEvidence {
     /// Whether there are more than [`MEASURED_ABOVE`] different ones.
     pub many: bool,
-    /// The number at the high percentile, as it is written.
-    pub p95: String,
+    /// The upper end, as it is written: the number at the high percentile.
+    /// When numbers were thrown away and none that was kept lies above that
+    /// one, it is the next kept number below it.
+    pub bound: String,
     /// How many are above it: an estimate when numbers were thrown away.
     pub above: f64,
     pub zeros: u64,
@@ -114,7 +126,7 @@ impl Suggestions {
     /// The conditions on one field. A field inside an array gets none.
     pub(super) fn field(&mut self, evidence: &Evidence<'_>) {
         let path = evidence.path;
-        if path.0.contains(&FieldStep::Each) {
+        if path.0.contains(&FieldStep::Each) || path.to_string().chars().count() > PATH_MAX_CHARS {
             return;
         }
         self.values(evidence);
@@ -192,7 +204,7 @@ impl Suggestions {
             return;
         };
         let group = SuggestionGroup::Numbers;
-        let above = format!("{path} > {}", numbers.p95);
+        let above = format!("{path} > {}", numbers.bound);
         self.push(group, above, numbers.above, Some(path));
         let zero = format!("{path} == 0");
         self.push(group, zero, float(numbers.zeros), Some(path));
@@ -241,26 +253,63 @@ impl Suggestions {
         self.push(SuggestionGroup::Large, text, float(above as u64), None);
     }
 
-    /// The conditions that compile, in the order of display.
+    /// The conditions that compile, in the order of display, within the limits
+    /// of [`LISTED_MAX`] and [`LISTED_MAX_BYTES`].
+    ///
+    /// The groups take turns, one condition each, so a group with many never
+    /// crowds out another, and what one group does not use goes to the others.
+    /// Each keeps its first ones.
     pub(super) fn finish(self, sampled: u64, cancel: &Cancel) -> Result<Vec<Suggestion>, Error> {
-        let mut suggestions = Vec::new();
-        for (group, candidates) in GROUPS.into_iter().zip(self.groups) {
-            for candidate in candidates {
-                if cancel.is_cancelled() {
-                    return Err(Error::Cancelled);
+        let mut waiting = self.groups.map(Vec::into_iter);
+        let mut listed: [Vec<Suggestion>; 8] = Default::default();
+        let (mut count, mut bytes) = (0, 0);
+        let mut more = true;
+        while more && count < LISTED_MAX {
+            more = false;
+            for ((group, candidates), taken) in
+                GROUPS.into_iter().zip(&mut waiting).zip(&mut listed)
+            {
+                if count == LISTED_MAX {
+                    break;
                 }
-                if cond::compile(&candidate.text).is_ok() {
-                    suggestions.push(Suggestion {
+                // The next one of the group that can be listed.
+                for candidate in candidates.by_ref() {
+                    if cancel.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    let field = candidate.field.as_ref().map(ToString::to_string);
+                    let size = LISTED_OVERHEAD
+                        + in_json(&candidate.text)
+                        + field.as_deref().map_or(0, in_json);
+                    if bytes + size > LISTED_MAX_BYTES || cond::compile(&candidate.text).is_err() {
+                        continue;
+                    }
+                    taken.push(Suggestion {
                         group,
                         text: candidate.text,
                         share: candidate.matches / float(sampled.max(1)),
                         field: candidate.field,
                     });
+                    count += 1;
+                    bytes += size;
+                    more = true;
+                    break;
                 }
             }
         }
-        Ok(suggestions)
+        Ok(listed.into_iter().flatten().collect())
     }
+}
+
+/// The bytes of a text inside a JSON string, at most.
+fn in_json(text: &str) -> usize {
+    text.chars()
+        .map(|character| match character {
+            '"' | '\\' => 2,
+            control if control < ' ' => 6,
+            other => other.len_utf8(),
+        })
+        .sum()
 }
 
 /// The word after `is` for a type.
@@ -341,18 +390,6 @@ pub(super) fn sign(number: Equal) -> (bool, bool) {
     (double == 0.0, double < 0.0)
 }
 
-/// Whether there are more different numbers than a field needs to be measured.
-pub(super) fn many(numbers: impl Iterator<Item = Equal>) -> bool {
-    let mut different = std::collections::HashSet::new();
-    for number in numbers {
-        different.insert(number);
-        if different.len() > MEASURED_ABOVE {
-            return true;
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
@@ -366,7 +403,8 @@ mod tests {
     use crate::doc::Containers;
     use crate::jsonl::Lines;
     use crate::path::{FieldPath, FieldStep};
-    use crate::profile::{Profile, profile};
+    use crate::profile::fields::Tree;
+    use crate::profile::{Field, Profile, profile};
 
     fn of_lines(text: &str) -> Profile {
         let file = Lines::new(Arc::new(text.as_bytes().to_vec()), 0, None);
@@ -553,6 +591,19 @@ mod tests {
     }
 
     #[test]
+    fn large_records_are_those_above_the_99th_percentile() {
+        // 200 sizes, each once and out of order: `{"a":""}` has 8 bytes, and
+        // the text has from 0 to 199 more.
+        let values = (0..200).map(|n| format!("\"{}\"", "x".repeat(n * 7 % 200)));
+        let profile = of_values("a", values);
+        // At position 198 of the sorted sizes stands the second largest one.
+        assert_eq!(
+            of_group(&profile, SuggestionGroup::Large),
+            [("$bytes > 206", 0.005)]
+        );
+    }
+
+    #[test]
     fn fields_in_arrays_get_none() {
         let profile = of_lines("{\"items\":[{\"price\":1}]}\n{\"items\":[{\"price\":\"x\"},{}]}\n");
         assert!(!profile.fields.is_empty());
@@ -627,6 +678,313 @@ mod tests {
         cancel.cancel();
         let found = suggestions.finish(1, &cancel);
         assert!(matches!(found, Err(Error::Cancelled)));
+    }
+
+    /// What the suggestions take in a message.
+    fn as_json(suggestions: &[Suggestion]) -> usize {
+        let list: Vec<_> = suggestions
+            .iter()
+            .map(|suggestion| {
+                serde_json::json!({
+                    "group": format!("{:?}", suggestion.group).to_lowercase(),
+                    "text": suggestion.text,
+                    "share": suggestion.share,
+                    "field": suggestion.field.as_ref().map(ToString::to_string),
+                })
+            })
+            .collect();
+        serde_json::to_string(&list).expect("JSON").len()
+    }
+
+    /// 10,000 columns and 9 records, with values of many types in each column.
+    fn mixed_columns(name: impl Fn(usize) -> String) -> Profile {
+        const VALUES: [&str; 9] = ["1", "\"x\"", "true", "null", "[]", "{}", "\"\"", "2", "3"];
+        let names: Vec<String> = (0..10_000).map(name).collect();
+        let mut text = String::new();
+        for row in 0..VALUES.len() {
+            let members: Vec<String> = names
+                .iter()
+                .enumerate()
+                .map(|(column, name)| format!("\"{name}\":{}", VALUES[(row + column) % 9]))
+                .collect();
+            writeln!(text, "{{{}}}", members.join(",")).expect("written");
+        }
+        of_lines(&text)
+    }
+
+    #[test]
+    fn a_wide_file_gives_a_list_that_fits_a_message() {
+        let names: [Box<dyn Fn(usize) -> String>; 3] = [
+            Box::new(|column| format!("c{column:0>199}")),
+            Box::new(|column| format!("c{column:0>649}")),
+            // 320 quotes, each written with a backslash.
+            Box::new(|column| format!("{}{column}", "\\\"".repeat(320))),
+        ];
+        for (case, name) in names.into_iter().enumerate() {
+            let profile = mixed_columns(name);
+            assert!(profile.suggestions.len() <= 1_000, "case {case}");
+            let bytes = as_json(&profile.suggestions);
+            assert!(bytes < 1 << 20, "case {case}: {bytes} bytes");
+            // Paths of 200 characters are suggested, longer ones are not.
+            assert_eq!(profile.suggestions.is_empty(), case > 0, "case {case}");
+            assert!(!profile.partly, "case {case}");
+        }
+    }
+
+    #[test]
+    fn a_path_of_more_than_200_characters_gets_none() {
+        let suggested = |length: usize| {
+            let name = "n".repeat(length);
+            !of_lines(&format!("{{\"{name}\":null}}\n"))
+                .suggestions
+                .is_empty()
+        };
+        assert!(suggested(200));
+        assert!(!suggested(201));
+    }
+
+    #[test]
+    fn long_conditions_stay_below_the_bytes() {
+        let mut suggestions = Suggestions::default();
+        for number in 0..1_000 {
+            let text = format!("a > {number}{}", "0".repeat(4_000));
+            suggestions.push(SuggestionGroup::Numbers, text, 1.0, None);
+        }
+        let found = suggestions
+            .finish(1, &Cancel::new())
+            .expect("not cancelled");
+        assert!(found.len() > 100, "{}", found.len());
+        let bytes = as_json(&found);
+        assert!(bytes < 1 << 20, "{bytes} bytes");
+    }
+
+    /// 200 records that give candidates in every group, far more than are
+    /// listed in most of them.
+    fn a_wide_mixed_file() -> String {
+        let mut text = String::new();
+        for row in 0..200 {
+            if row == 7 {
+                text.push_str("{\"broken\":\n");
+                continue;
+            }
+            let mut members = vec![format!("\"pad\":\"{}\"", "p".repeat(row))];
+            for column in 0..200 {
+                members.push(format!(
+                    "\"v{column}\":\"{}\"",
+                    if row % 2 == 0 { "a" } else { "b" }
+                ));
+                if row % 2 == 0 {
+                    members.push(format!("\"m{column}\":1"));
+                }
+                let typed = if row % 9 == 0 { "true" } else { "1" };
+                members.push(format!("\"t{column}\":{typed}"));
+                let mail = if row == 3 { "x" } else { "ada@example.com" };
+                members.push(format!("\"f{column}\":\"{mail}\""));
+                members.push(format!("\"n{column}\":{row}"));
+                let nothing = if row % 3 == 0 { "null" } else { "1" };
+                members.push(format!("\"e{column}\":{nothing}"));
+            }
+            writeln!(text, "{{{}}}", members.join(",")).expect("written");
+        }
+        text
+    }
+
+    #[test]
+    fn every_group_keeps_its_places() {
+        let text = a_wide_mixed_file();
+        let profile = of_lines(&text);
+        assert_eq!(profile.suggestions.len(), 1_000);
+        let of = |group| of_group(&profile, group).len();
+        let shares: Vec<usize> = GROUPS.into_iter().map(of).collect();
+        // Broken and large records have one condition each. The six others
+        // share the 998 places that are left.
+        assert_eq!(shares[6..], [1, 1]);
+        for &share in &shares[..6] {
+            assert!((166..=167).contains(&share), "{shares:?}");
+        }
+        // Each group keeps its first ones, in the order of the fields.
+        assert_eq!(
+            of_group(&profile, SuggestionGroup::Missing)[0].0,
+            "missing(m0)"
+        );
+        assert_eq!(of_lines(&text).suggestions, profile.suggestions);
+    }
+
+    /// The conditions on numbers of a table, before the list is cut, and its
+    /// fields.
+    fn numbers_of_a_table(
+        rows: i64,
+        columns: usize,
+        value: impl Fn(i64) -> i64,
+    ) -> (Vec<String>, Vec<Field>) {
+        let cancel = Cancel::new();
+        let mut tree = Tree::new();
+        for row in 0..rows {
+            let value = value(row);
+            let members: Vec<String> = (0..columns).map(|c| format!("\"c{c}\":{value}")).collect();
+            let record = format!("{{{}}}", members.join(","));
+            tree.add(record.as_bytes(), &cancel).expect("not cancelled");
+        }
+        let mut suggestions = Suggestions::default();
+        let fields = tree
+            .into_fields(&cancel, &mut suggestions)
+            .expect("not cancelled");
+        assert!(
+            fields
+                .iter()
+                .all(|field| field.numbers.as_ref().is_some_and(|n| n.estimated)),
+            "the premise: thinned"
+        );
+        let group = &suggestions.groups[SuggestionGroup::Numbers as usize];
+        let texts = group.iter().map(|candidate| candidate.text.clone());
+        (texts.collect(), fields)
+    }
+
+    #[test]
+    fn thinning_takes_no_field_out_of_the_numbers() {
+        for (rows, columns) in [(100, 10_000), (1_000, 4_000)] {
+            // 0, -1, and then all different.
+            let value = |row| if row == 1 { -1 } else { row };
+            let (texts, _) = numbers_of_a_table(rows, columns, value);
+            let found: std::collections::HashSet<&str> = texts
+                .iter()
+                .map(|text| text.trim_end_matches(|c: char| c.is_ascii_digit()))
+                .collect();
+            for column in 0..columns {
+                for start in [format!("c{column} > "), format!("c{column} < ")] {
+                    assert!(found.contains(start.as_str()), "{rows} rows: {start}");
+                }
+                assert!(texts.contains(&format!("c{column} == 0")), "{rows} rows");
+            }
+        }
+    }
+
+    #[test]
+    fn an_estimated_bound_is_below_the_largest_number() {
+        let (texts, fields) = numbers_of_a_table(100, 10_000, |row| row + 1);
+        assert_eq!(texts.len(), fields.len());
+        // Some fields kept so little that their percentile is their largest.
+        let at_the_top = fields.iter().filter(|field| {
+            let numbers = field.numbers.as_ref().expect("numbers");
+            numbers.p95 == numbers.maximum
+        });
+        assert!(at_the_top.count() > 0, "the premise");
+        for text in &texts {
+            let bound = text.split(" > ").nth(1).expect("an upper bound");
+            assert!(bound.parse::<i64>().expect("a number") < 100, "{text}");
+        }
+    }
+
+    /// The share that each condition `column > x` states, and the share of the
+    /// records that it finds.
+    fn upper_ends(records: &[String]) -> Vec<(String, f64, f64)> {
+        let profile = of_lines(&(records.join("\n") + "\n"));
+        assert!(profile.whole, "the premise");
+        let found = profile
+            .suggestions
+            .iter()
+            .filter(|suggestion| suggestion.text.contains(" > "));
+        // A few columns stand for all of them: testing is slow.
+        found
+            .take(3)
+            .map(|suggestion| {
+                let condition = cond::compile(&suggestion.text).expect("it compiles");
+                let matches = records
+                    .iter()
+                    .filter(|record| {
+                        let subject = Subject {
+                            content: Content::Text(record.as_bytes()),
+                            number: None,
+                            key: None,
+                        };
+                        condition.test(&subject).is_true()
+                    })
+                    .count();
+                let truth = float(matches as u64) / float(records.len() as u64);
+                (suggestion.text.clone(), suggestion.share, truth)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_share_above_a_repeated_maximum_is_counted() {
+        type Value = fn(u64) -> String;
+        let cases: [(u64, usize, Value); 3] = [
+            // 1 in 10 is 100, the rest from 0 to 99.
+            (20_000, 30, |row| {
+                let value = if row % 10 == 3 { 100 } else { row * 7 % 100 };
+                value.to_string()
+            }),
+            // 3 in 4 are 1.0, the rest below.
+            (20_000, 30, |row| {
+                if row % 4 == 0 {
+                    format!("0.{:03}", row / 4 % 997)
+                } else {
+                    "1.0".to_owned()
+                }
+            }),
+            // All but 60 are the maximum.
+            (1_000, 4_000, |row| {
+                if row < 60 {
+                    format!("5.{row:02}")
+                } else {
+                    "6".to_owned()
+                }
+            }),
+        ];
+        for (case, (rows, columns, value)) in cases.into_iter().enumerate() {
+            let records: Vec<String> = (0..rows)
+                .map(|row| {
+                    let value = value(row);
+                    let members: Vec<String> =
+                        (0..columns).map(|c| format!("\"c{c}\":{value}")).collect();
+                    format!("{{{}}}", members.join(","))
+                })
+                .collect();
+            let found = upper_ends(&records);
+            assert_eq!(found.len(), 3, "case {case}: {found:?}");
+            for (text, given, truth) in found {
+                assert!(
+                    given < truth * 1.5 && given > truth / 1.5,
+                    "case {case}: {text}: {given} given, {truth} true"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_field_is_measured_from_51_different_numbers_on() {
+        let measured = |different: u32| {
+            // Each three times, and 1 in three spellings.
+            let values = (0..different).flat_map(|n| {
+                if n == 1 {
+                    ["1".to_owned(), "1.0".to_owned(), "1e0".to_owned()]
+                } else {
+                    [n.to_string(), n.to_string(), n.to_string()]
+                }
+            });
+            let profile = of_values("a", values);
+            !of_group(&profile, SuggestionGroup::Numbers).is_empty()
+        };
+        assert!(!measured(50));
+        assert!(measured(51));
+    }
+
+    #[test]
+    fn escapes_and_what_stands_beside_the_texts_count_in_the_bytes() {
+        // A name of quotes and backslashes: each takes 4 bytes in the message.
+        let path = FieldPath(vec![FieldStep::Key("\"\\".repeat(60))]);
+        let text = format!("missing({path})");
+        let mut suggestions = Suggestions::default();
+        for _ in 0..1_000 {
+            suggestions.push(SuggestionGroup::Missing, text.clone(), 1.0, Some(&path));
+        }
+        let found = suggestions
+            .finish(30_000, &Cancel::new())
+            .expect("not cancelled");
+        assert!(found.len() > 800, "{}", found.len());
+        let bytes = as_json(&found);
+        assert!(bytes < 1 << 20, "{bytes} bytes");
     }
 
     /// A value of a field, as it is written.

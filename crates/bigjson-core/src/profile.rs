@@ -72,6 +72,11 @@ pub struct Profile {
     pub members: Option<Vec<Member>>,
     /// Conditions worth trying, by group in the order of [`SuggestionGroup`],
     /// and inside a group in the order of `fields`.
+    ///
+    /// A wide file has more than can be sent, so at most 1,000 are listed, and
+    /// no more than fit in 1 MiB: the groups take turns, and each keeps its
+    /// first ones. A field whose path has more than 200 characters gets none.
+    /// [`partly`](Self::partly) says nothing about this, it is about fields.
     pub suggestions: Vec<Suggestion>,
     /// Fields were left out: see "Limits" at [`fields`](Self::fields).
     pub partly: bool,
@@ -189,9 +194,17 @@ pub struct Suggestion {
     pub group: SuggestionGroup,
     /// The condition. It always compiles.
     pub text: String,
-    /// The share of the sampled records that match. An estimate only for
-    /// `path > p95` of a field whose numbers are
-    /// [`estimated`](Numbers::estimated).
+    /// The share of the sampled records that match, except for `path > x` of a
+    /// field whose numbers are [`estimated`](Numbers::estimated). There it is an
+    /// estimate, also when the profile is [`whole`](Profile::whole), and `x` is
+    /// not always the field's `p95`: whoever shows it marks it with `≈`.
+    ///
+    /// The estimate is the share among the numbers that the field kept, which
+    /// are picked as if at random. With `m` of them it is almost always within
+    /// `5 * sqrt(s * (1 - s) / m) + 1 / m` of the true share `s`. A table with
+    /// tens of number columns keeps thousands for each, and the estimate is
+    /// then off by a few hundredths at most. A table with 10,000 columns keeps
+    /// about ten, and the share can then be wrong several times over.
     pub share: f64,
     /// The field it is about. `None` when it is about whole records.
     pub field: Option<FieldPath>,

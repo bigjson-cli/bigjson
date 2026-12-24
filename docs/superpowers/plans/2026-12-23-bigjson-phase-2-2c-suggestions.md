@@ -73,3 +73,48 @@ Files: `src/profile/fields.rs`, `src/profile.rs` (doc comments too).
 ## End
 
 Full checks of "Global Constraints", the comparison with the profiles written down at the start, `cargo bench --bench index`, `git status --porcelain` empty, push.
+
+## Follow-ups after the review
+
+Branch `claude/p2-2c-cap`, from `main` after the merge. Each fix is test-first, in its own commit.
+
+### A list that fits a message
+
+At most 1,000 suggestions, the groups taking turns so that each keeps its first ones; none for a path of more than 200 characters; conditions and fields together stay below 1 MiB. `partly` is not set by this.
+
+| Test (in `suggest.rs`) | Input | Result |
+|---|---|---|
+| `a_wide_file_gives_a_list_that_fits_a_message` | 10,000 columns × 9 rows of mixed types; names of 200, of 650, and of 320 quotes | at most 1,000, below 1 MiB as JSON; not `partly` |
+| `a_path_of_more_than_200_characters_gets_none` | names of 200 and of 201 characters | some; none |
+| `long_conditions_stay_below_the_bytes` | 1,000 conditions of 4,000 characters | below 1 MiB |
+| `every_group_keeps_its_places` | candidates in all eight groups, far more than 1,000 | 1,000; the six large groups get an equal part; the same twice |
+
+### Numbers of wide tables
+
+"More than 50 different values" is counted while the records are read, up to 51 for each field, so thinning does not change it. The other way, "the list of values was given up", is not used: the list is also given up for texts and for the memory of the values, which a wide table reaches long before 50.
+
+After thinning, no kept number may lie above the kept 95th percentile. The condition then takes the largest kept number below the largest of all as its bound, so the record with the largest one passes it, and its share is the estimate for the largest of a selection of `m`: the numbers divided by `m + 1`.
+
+| Test (in `suggest.rs`) | Input | Result |
+|---|---|---|
+| `thinning_takes_no_field_out_of_the_numbers` | 100 rows × 10,000 columns, and 1,000 × 4,000 | every column has `> x`, `== 0` and `< 0` |
+| `an_estimated_bound_is_below_the_largest_number` | numbers beyond the budget, all above 0 | every column has `> x`, with `x` below its largest number |
+
+### The percentile of the sizes
+
+| Test (in `suggest.rs`) | Input | Result |
+|---|---|---|
+| `large_records_are_those_above_the_99th_percentile` | 200 records of 200 different sizes | `$bytes > N`, `N` the second largest size, share 0.005 |
+
+### After the second review
+
+No share of `path > x` is guessed. When the numbers were thinned and none that was kept lies above the kept 95th percentile, `x` is the next kept number below it, and the share is that of the kept numbers above `x`. This replaces the rule with `m + 1` above. Dropping the condition instead, as the exact rule does, was not chosen: it would take the group from columns of wide tables again, and the counted share is a plain estimate from a selection.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_share_above_a_repeated_maximum_is_counted` | three tables with a repeated largest number | each share within a factor of 1.5 of what the condition finds |
+| `an_estimated_share_is_near_what_the_condition_finds` (property, `fields.rs`) | columns with repeated largest numbers, thinned | each share within `5 * sqrt(s * (1 - s) / m) + 1 / m` of the true `s`, `m` the kept numbers |
+| `a_field_is_measured_from_51_different_numbers_on` | 50 and 51 different numbers, each three times, 1 in three spellings | no conditions on numbers; some |
+| `escapes_and_what_stands_beside_the_texts_count_in_the_bytes` | 1,000 conditions on a name of quotes and backslashes | below 1 MiB as JSON |
+
+**For the page.** A suggestion of the group `numbers` whose text starts with `<field> > ` is an estimate when that field has `numbers.estimated`, also when the profile is `whole`; the page must show `≈` for it. Its `x` need not be the field's `p95`. The share can be off by a few hundredths when each column keeps thousands of numbers, and by several times when a table has so many columns that each keeps about ten.
