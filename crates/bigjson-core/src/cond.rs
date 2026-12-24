@@ -21,6 +21,7 @@ mod plain;
 mod program;
 #[cfg(test)]
 mod property_tests;
+mod search;
 #[cfg(test)]
 mod stand_in;
 mod tree;
@@ -215,8 +216,9 @@ pub enum Content<'a> {
 /// The memory that this needs grows with the length of the text and not faster,
 /// whatever the text is. The worst that was measured is about 470 bytes for each
 /// byte of the text, with `any(., a + b + c + …)` on 33 names, over and over.
-/// Up to 10 MiB for each of at most 100 regular expressions come on top. So a
-/// caller sets a limit for the length.
+/// Up to 10 MiB for each of at most 100 regular expressions come on top, and
+/// about as much again for one that searches long texts. So a caller sets a limit
+/// for the length.
 ///
 /// # Errors
 ///
@@ -263,16 +265,14 @@ impl Condition {
     ///   read, also inside one value,
     /// - for every 4,096 pairs of values that are compared or calculated,
     /// - before each operation on a text of that size, and for every
-    ///   `CHUNK_BYTES` that such operations on shorter texts go through together.
+    ///   `CHUNK_BYTES` that such operations on shorter texts go through together,
     ///
-    /// One operation on one text is not interrupted. To decode, compare or search
-    /// a text, and to change its case, takes at most a fraction of a second for
-    /// the largest record. **One regular expression on one text has no such
-    /// bound**: it needs time for the length of the text times the size of the
-    /// expression. Most need far less than a second for a record of any size, but
-    /// one with large repetitions, such as `/((a{0,20}){0,20}){0,300}[^ -~]/`,
-    /// which the limit of 10 MiB for its compiled size allows, was measured at
-    /// about 3 hours for each MiB of text. The signal is seen only after it.
+    /// - in a search with a regular expression, after work that was measured to
+    ///   take about a tenth of a second at most, however slow the expression is.
+    ///
+    /// Any other single operation on one text is not interrupted. To decode or
+    /// compare a text, to look for another one in it, and to change its case,
+    /// takes at most a fraction of a second for the largest record.
     ///
     /// # Errors
     ///

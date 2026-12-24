@@ -93,6 +93,21 @@ All in `crates/bigjson-core/`.
 - [x] The doc comment of `test_within` says what can be stopped and what cannot.
 - [x] `nested_paths_need_memory_as_the_text_is_long` has the worst shape that is known, `any(., a + b + …)` with 33 names, again and again, and `compile` names its figure.
 
+## Regular expressions that can be stopped (branch `claude/p2-2a-2-stop`)
+
+The owner allowed `regex-automata` 0.4.19 as a direct dependency. It was in the lock file already, and no other version or feature of it is added.
+
+- [x] `src/cond/search.rs`: `regex` gets a search that is short whatever happens. A long one is done in overlapping windows when a match has a greatest length, else with the lazy automaton of `regex-automata`, and with all states at once when that gives up. The signal is asked by the work, not by the bytes.
+- [x] `the_fixed_expressions_equal_the_crate`, `every_way_to_search_equals_the_crate` (property): each way gives what `regex` gives.
+- [x] `a_search_can_be_stopped`: expressions that need hours end when the signal is set. `a_search_counts_the_size_of_its_expression`.
+
+**After its review**
+
+- [x] An expression that can match in the middle of a character, as `(?-u:\B)` does, is only searched for with all states at once, which drops such matches. `Regex::is_match` overlooks some matches of these that `Regex::find` finds, and takes time for the square of the length. `a_match_in_a_character_is_none_at_any_length`, `a_long_text_is_searched_as_a_short_one` (`tests/usage_cond.rs`); the generated expressions have all half boundaries, and every way is forced by small pieces.
+- [x] Pieces of a long text also end at an ASCII character that no match can hold, so that `regex` searches texts with `\w+` and the like. The search begins where a match can begin.
+- [x] `every_way_to_search_can_be_stopped`: the signal is set at the third question of a running search. `a_match_is_found_after_the_lazy_automaton_gave_up`.
+- [x] What decides how to search is made for the first search and not when a condition is compiled.
+
 ## Decisions left to the package
 
 - **How names are looked up.** A hash of the engine's own in an open table that is at most half full. Its key is random for each `Picker`. The table holds only the names of the condition, so a file with chosen names cannot make it longer.
@@ -105,5 +120,5 @@ All in `crates/bigjson-core/`.
 - `any`, `all` and `count` read their array once, after the pass over the record that checks it. A list of the items is not kept in that first pass, because it could need more memory than the record.
 - A path with `[*]`, as in `a[*] == "x"`, counts as a plain path in `cannot_match`: some value must be that text. Nothing is said about `any(…)`.
 - Work is counted in one unit for pairs and for bytes, 4,096 of them for each question: a pair is one, and a byte is a part of one such that `CHUNK_BYTES` make 4,096.
-- A single operation on one text cannot be stopped: a regular expression, `lower`, `upper`, the decoding of a string. Their time grows with the length of the text only.
+- A single operation on one text cannot be stopped, except a regular expression: `lower`, `upper`, the decoding of a string. Their time grows with the length of the text only.
 - When the signal is seen, every loop of the engine ends as if there were no more values, and the result is thrown away in one place.

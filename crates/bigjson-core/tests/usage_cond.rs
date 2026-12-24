@@ -191,6 +191,31 @@ fn a_hundred_patterns_are_enough() {
     }
 }
 
+/// How a text is searched depends on its length, and what is found does not.
+#[test]
+fn a_long_text_is_searched_as_a_short_one() {
+    for (pattern, end) in [
+        (r"(?-u:\B)|x\w*y", "xéy"),
+        (r"(?-u:\B)|x[0-9]*y", "x7y"),
+        (r"\w+@\w+\.\w+", " ab@éb.c"),
+        (r"\bfoo\w*$", " foou"),
+        ("[a-m].{100}[0-9]", &format!("m{}7", "z".repeat(100))),
+    ] {
+        let matches = condition(&format!("a matches /{pattern}/"));
+        for times in [4, 7_000, 350_000] {
+            let text = "aé".repeat(times) + "a";
+            for (end, truth) in [("", Truth::False), (end, Truth::True)] {
+                let record = format!(r#"{{"a":"{text}{end}"}}"#);
+                assert_eq!(
+                    matches.test(&line(&record)),
+                    truth,
+                    "{pattern}, {times}, {end}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn skip_records_that_cannot_match() {
     let errors = condition(r#"level == "error" and service.name"#);
