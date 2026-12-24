@@ -594,12 +594,12 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `file.open` | `path`, `as?` | `file` (`id`, `path`, `name`, `kind`, `size`, `pending`, `records`) | 1 |
 | `file.close` | `file` | empty | 1 |
 | `file.reload` | `file`, `as?` | `file` | 1 |
-| `view.open` | `file`, `container`, `spec` | `view` (`id`, `kind`: `list` or `object`, `records`, `start`, `end`) | 1; specs from 2 and 4 |
+| `view.open` | `file`, `container`, `spec` | `view` (`id`, `kind`: `list` or `object`, `records`, `start`, `end`, `highlights?`) | 1; specs from 2 and 4 |
 | `view.window` | `view`, `from`, `dir`, `count`, `inclusive`, `whole?` | `records`, `end`, `checked`, `rev`, `syntaxError?` | 1 |
 | `view.hint` | `view`, `anchor`, `keep?`, `focus?` | empty | 1 |
 | `view.close` | `view` | empty | 1 |
 | `record.get` | `file`, `container`, `record`, `path?`, `full?` | `text`, or `outline`; `rev`, `bytes`, `cut?`, `valid`, `reason?` | 1 |
-| `profile.get` | `file`, `container` | `fields`, `members?` (`id`, `key`, `type`, `children`), `suggestions`, `sampled`, `whole` | 1; suggestions from 2 |
+| `profile.get` | `file`, `container` | `fields`, `members?` (`id`, `key`, `type`, `children`), `suggestions`, `sampled`, `whole`, `partly?` | 1; suggestions from 2 |
 | `analyze` | `file`, `container`, `text`, `cursor` | `tokens` (`start`, `end`, `type`), `error` (`start`, `end`, `message`), `completions` (`label`, `kind`, `detail`, `insert`, `from`, `to`) | 2 |
 | `export` | `view`, `format`: `jsonl` or `json`, `path?`, `overwrite?` | `records`, `skipped`, `path` or `download` | 2 |
 | `cancel` | `target` | empty | 1 |
@@ -615,23 +615,27 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 
 Details:
 
-- **`cancel`.** Every message has its own `id`, so the request to stop is named in `target`. For a `view.window` it stops that search. For a `view.open` it stops the count. For a `record.get` it stops the reading. For `save`, `save.as` and `export` it stops the writing. The stopped request ends with the error `cancelled`; a stopped count ends with a `view.count` that has `cancelled: true`. A `cancel` of a request that has already ended gets an empty answer, not an error.
+- **`cancel`.** Every message has its own `id`, so the request to stop is named in `target`. For a `view.window` it stops that search. For a `view.open` it stops the count, also long after its answer: the view stays, and its windows still find records. To count again, the page opens the view again, and the chunks that are tested already are used. For a `record.get` it stops the reading. For `save`, `save.as` and `export` it stops the writing. The stopped request ends with the error `cancelled`; a stopped count ends with a `view.count` that has `cancelled: true`. A `cancel` of a request that has already ended gets an empty answer, not an error.
 - **`container`** in a request: if its path cannot be opened, the answer is `container_gone`, whatever is wrong with the path, also when the record id at its start does not exist. `bad_id` is only for a record or a value inside an open container.
 - **`view`** in a request: a view belongs to the tab that opened it. A request that names a view of another tab gets `not_open`.
 - **`file.open`** for a file that is already open answers with that file and ignores `as`. `file.reload` changes the kind.
 - **After `file.reload`** the file keeps its id. Its views are gone in every tab: a request to one gets `not_open`. `files.updated` follows. A page that gets `not_open` for the view on screen opens it again at the same fraction.
 - **`name`** of an open file and of a recent file is the last part of the path. For a copy (section 14) it is the text in its name file, if that is there and not empty.
 - **`profile.get`** answers with the profile that is there. If none is there yet, it waits for the first one. The page sends it when it shows a container, and again on `profile.ready` for the container on screen.
-- **`spec`** is `null`, or `{mode: "filter", text}`, or `{mode: "schema", schema, show: "violations" | "matches", kind?}`. `schema` is text. Opening a view is what "applying the filter" means: the server notes the change state, for rule 2 of section 10.
+- **`analyze`.** A newer one ends the older ones of the same tab with the error `cancelled`.
+- **`spec`** is `null`, or `{mode: "filter", text}`, or `{mode: "schema", schema, show: "violations" | "matches", kind?}`. `schema` is text. Opening a view is what "applying the filter" means: the server notes the change state, for rule 2 of section 10. A filter text that is empty or only white space counts as `null`. Until phase 4, `mode: "schema"` is refused with `internal` and "This version of bigjson cannot do this yet."
+- **`view.open`** with a filter compiles it first. If that fails, the answer is the error `filter` or `regex`, no view is made, and the other views of the tab stay.
+- **`highlights`** of a view are the texts to mark in its records (Conditions reference, section 9), in the order of the condition: `{kind: "text", text, ignoreCase}` or `{kind: "pattern", pattern, flags}`. It is left out when there are none.
 - **`from`** is `{id}`, `{fraction}` or `{number}`. `{number}` serves "Go to"; if the index has not reached that record, the answer is pending ("Rules for windows" below). `dir` is 1 or -1. `inclusive` says whether the record named by `from` may be in the answer.
 - **`records`** are in file order in both directions. **`end`** is `null` (there may be more), `"end"` (nothing further that way) or `"pending"` (the rest follows as `view.records`).
 - **`syntaxError`** is `{offset, reason, context}`: the error row of a document. `context` is the text of the next 200 bytes. It is present when `end` is `"end"` in direction 1 and a syntax error ended the container.
 - **`view`.** `records` and `end` are `null` until known. With `done: true`, `bytes` of `index.progress` is the size of the container, so the `end` of the view is its `start` plus that.
-- **`whole`** in `view.window` asks for whole texts instead of one-line texts, for records up to 1 MiB. The UI uses it when records start open ("Expand all"). In the answer to `profile.get`, `whole` says that the sample holds every record, so its shares are exact.
+- **`whole`** in `view.window` asks for whole texts instead of one-line texts, for records up to 1 MiB. The UI uses it when records start open ("Expand all"). In the answer to `profile.get`, `whole` says that the sample holds every record, so its shares are exact. **`partly`** says that the field list leaves fields out ([section 20](#20-limits)).
 - **`members`.** `type` is the type of the member's value, and `children` its number of items or members (section 8, "Object containers").
 - **`record.get`.** The record's id is in `record`, because `id` is the number of the request. In the answer, `bytes` is the size of the whole record or value. `cut` says that `text` is only the start: of a text value above 1 MiB, or of a broken record too large to send. `valid` and `reason` are as in a window record; opening a large record is what checks it.
 - **`keep`** lists up to 1,000 record ids that the tab wants translated at the next Save, because the user folded them by hand. **`focus`** tells the server that the page got the focus, so it checks the file's identity.
 - **`full`** returns the whole text of a record or value up to 16 MiB, for copying.
+- **`export`** works while the count runs, and also after it was stopped: it tests what is missing. With `path` and `--read-only` it is refused with `read_only`. A stopped export leaves no file.
 - **`skipped`** in the answer to `export` is the number of broken records left out of a JSON array. For JSONL it is 0.
 - **`outline`** is `{parts, cut}`. `parts` is a list of texts and stubs in order. A stub is `{path, kind: "array" | "object" | "string", bytes, children}`.
 - **`run`** is a random name for this run of the server. After a lost connection the UI uses it to see whether it reached the same run.
@@ -644,9 +648,12 @@ Details:
 
 Rules for windows:
 
-- `checked` is 0 in a view without a spec.
+- `checked` is 0 in a view without a spec. With a spec it is the number of records that were tested since this search began and that lie in its direction, so it never goes down.
+- With a spec, `{id}` may name a record that does not match: the search starts there. `bad_id` comes only when no record starts at that offset. `{fraction}` and `{number}` lead to a record of the container as without a spec, and the search starts at that record.
 - Without a spec, `end` is `"end"` as soon as the last record that way is in the answer. The UI does not need a further, empty answer to learn it.
-- In a view with a spec, `end` is `null` as long as records that way are not tested: the server does not search further than `count` to find out. The next request then gets the answer, which can be empty with `"end"`.
+- In a view with a spec, a window that finds fewer than `count` records is answered at once with what is there and `"pending"`. The rest follows as `view.records`, until `count` records were sent or every record that way was tested, which is `"end"`. While nothing is found, a `view.records` without records brings a new `checked`, at most 10 a second.
+- In a view with a spec, `end` is `null` only in an answer or event with records, or for a `count` of 0: the server does not search further than `count` to find out whether more follow. The next request then gets the answer, which can be empty with `"pending"` or `"end"`.
+- After a fault in a pass ([section 17](#17-errors)) the windows of its view fail with the same error. "Try again" opens the view again.
 - A `count` above the limit is lowered without an error. 0 is allowed, and then gives no records and `end: null`.
 - A `{number}` below 1 leads to the first record, and one past the last record to the last.
 - A `view.window` with a `{number}` that is not indexed yet, or for a part of a document that is not read yet, is answered at once with no records and `end: "pending"`. The records follow as `view.records`. `cancel` ends it with the error `cancelled`.
@@ -694,11 +701,11 @@ An entry in `change.list` has `seq`, `kind`, and what the Changes drawer shows: 
 |---|---|---|
 | `index.progress` | `file`, `container`, `bytes`, `records`, `done` | For the container of the file itself: to all tabs. For a container inside the file: to the tabs that have a view on it. At most 10 a second for each container; the event with `done: true` is always sent. |
 | `profile.ready` | `file`, `container` | When the first profile of a container is there: to every tab except those whose waiting `profile.get` this profile has just answered. Again, to all tabs, when a better profile replaces a provisional one. |
-| `view.count` | `view`, `matched`, `checked`, `total`, `share`, `done`, `cancelled?`, `skipped`, `broken`, `elapsed`, `ticks`, `kinds?` | at most 10 a second. `total` is `null` until known, `share` is the part of the bytes done, `ticks` has 1,024 numbers, `skipped` counts records too large to test. `broken` counts the matches that are broken records, for the export dialog. |
+| `view.count` | `view`, `matched`, `checked`, `total`, `share`, `done`, `cancelled?`, `skipped`, `broken`, `elapsed`, `ticks`, `kinds?` | The first one follows the answer to `view.open` at once, also when it says 0. Then at most 10 a second for each view; the last one, with `done: true` or `cancelled: true`, is always sent. After the file has grown, the events go on with `done: false` and end with `done: true` again. `total` is the number of records of the container, and `null` until its index is done, `share` is the part of the bytes done, `ticks` has 1,024 numbers, `skipped` counts records too large to test. `broken` counts the matches that are broken records, for the export dialog. |
 | `view.records` | `view`, `re`, `records`, `end`, `checked`, `rev`, `syntaxError?` | late records of a pending window; they continue where the last answer stopped |
 | `changes.updated` | `file`, `count`, `rev`, `touched`, `undoable`, `redoable` | to all tabs. `touched` is a list of ids, or `null` for "any record". |
 | `files.updated` | `files` | to all tabs, when a file was opened, closed, reloaded or saved under another name, and when the new part of a file that grew is indexed (section 6, "Changes on disk"). `files` is the list of all open files, as in `hello`. If a request caused it, it comes after the answer to that request, and the asking tab gets it too. Phase 1. |
-| `file.changed` | `file`, `what`: `grown`, `changed` or `gone`; `added?`, `canSaveAs` | |
+| `file.changed` | `file`, `what`: `grown`, `changed` or `gone`; `added?`, `canSaveAs` | A pass that stops because the file changed sends no `error` of its own. |
 | `save.progress` | `file`, `written`, `total`, `done`, `anchors?` | to all tabs. The last one has `done: true` and the tab's own `anchors`. |
 | `error` | `re?`, `code`, `message`, `view?`, `file?` | `message` is a sentence for the user. An `error` that answers a request carries `re` and neither `view` nor `file`. One that answers no request carries `view` or `file` when it is about one, and neither otherwise: a file from the command line that cannot be opened, preferences that cannot be read. These two are sent to the first tab only, right after its answer to `hello`. A message whose `id` cannot be read is answered with `bad_request` without `re`. |
 
@@ -708,7 +715,7 @@ The server stores preferences, history and recent files in the user's configurat
 
 Stored: theme, wrap, colours, default depth, whether the suggestion strip is folded, recent files, and the filter history with its stars. The history is one list for all files, as in the preview. **Decisions:** 20 recent files; 200 filters, starred ones not counted. The file is read again before each write, and replaced by rename. If it cannot be read, bigjson uses defaults and says so once. The history list has "Clear history", which keeps starred filters.
 
-`prefs.set` takes these keys: `theme`, `wrap`, `colours`, `depth`, `stripFolded` and `history` (the whole list). Recent files come only from `fs.recent`.
+`prefs.set` takes these keys: `theme`, `wrap`, `colours`, `depth`, `stripFolded`, and for the history `historyUse` (the text of a filter), `historyStar` (`{text, starred}`) and `historyClear` (`{}`). Recent files come only from `fs.recent`.
 
 ## 13. Command line
 
@@ -1259,3 +1266,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 20 | The limits did not name the length of a copy's name | 255 bytes | The table gathers the limits of this document |
 | 4, 8 | Passes run on a rayon pool; `roaring` is among the intended crates | They run on threads of their own, as many as before; `roaring` is not in the list | The result of a chunk is small enough for a form of our own, and a pass waits, takes turns and re-orders its chunks, which a pool does not do |
 | 4, 8, 9 | The matches are a compressed bitmap; nothing about the old chunks of a file that grew | For each chunk a list of positions or one bit for each record, whichever is smaller; which old chunks are tested again | For the small chunks of a pass a compressed bitmap can take more; the records of these chunks can have changed |
+| 12 | `prefs.set` stores the whole `history`; `view.open` and `profile.get` without `highlights` and `partly`; few rules for views with a filter | Three keys for the history; the two fields; rules for `analyze`, for opening a filter, for its windows, its count and its export, and for a pass that is stopped, has a fault or meets a changed file | The core had the texts to mark, and no message carried them; the page and the server need the same rules |
