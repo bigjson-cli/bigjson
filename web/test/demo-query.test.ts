@@ -48,6 +48,46 @@ describe('the cases that the preview passes', () => {
   });
 });
 
+describe('two hundred levels', () => {
+  it.each([
+    ['(', 'a', ')', 1],
+    ['len(', 'a', ')', 3],
+    ['not ', 'a', '', 3],
+    ['!', 'a', '', 1],
+    ['any(a, ', 'b', ')', 3],
+  ])('of %s', (open, inner, close, length) => {
+    const nested = (levels: number) => open.repeat(levels) + inner + close.repeat(levels);
+    const record: Tested = { state: 'valid', value: {}, line: 1, bytes: 2, raw: '{}' };
+    for (const state of ['valid', 'broken', 'large'] as const) {
+      expect(() => compile(nested(200)).test({ ...record, state })).not.toThrow();
+    }
+    const start = 200 * open.length;
+    const refusal = {
+      code: 'filter',
+      message: 'This condition is nested too deeply',
+      start,
+      end: start + length,
+    };
+    for (const levels of [201, 3_000, 100_000]) {
+      let error: unknown;
+      try {
+        compile(nested(levels));
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error).toBeInstanceOf(QueryError);
+      expect(error).toMatchObject(refusal);
+    }
+  });
+
+  it('what stands side by side is not nested', () => {
+    const many = (text: string, between: string) => Array(5_000).fill(text).join(between);
+    for (const text of [many('not (a)', ' and '), many('len(a) == 1', ' or ')]) {
+      expect(() => compile(text)).not.toThrow();
+    }
+  });
+});
+
 it('a record that is too large to test', () => {
   const large: Tested = { state: 'large', line: 3, bytes: 70_000_000, raw: '[1,' };
   const test = (text: string) => compile(text).test(large);

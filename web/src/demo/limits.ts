@@ -26,6 +26,9 @@ export const PROGRESS_EVENTS_PER_SECOND = 10;
 /** Filters that the history keeps, starred ones not counted: FILTER_HISTORY_MAX. */
 export const FILTER_HISTORY_MAX = 200;
 
+/** Deepest nesting of parentheses, calls and `not` in a condition: CONDITION_MAX_DEPTH. */
+export const CONDITION_DEPTH = 200;
+
 /** Longest text of a filter: FILTER_MAX_BYTES in `crates/bigjson/src/prefs.rs`. */
 export const FILTER_BYTES = MIB;
 
