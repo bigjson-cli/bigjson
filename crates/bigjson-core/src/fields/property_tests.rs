@@ -5,6 +5,7 @@
 //! values, or hardly any border of a summary is met.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
 use proptest::sample::{Index, select};
@@ -386,6 +387,19 @@ struct Met {
     lost_pieces: bool,
 }
 
+/// Bigjson ends: nobody writes the files any more. A build that has failed can still
+/// have a thread at work, and the result of a filter holds its reader.
+fn end(workers: &Workers, container: &Arc<dyn Container>, indexes: Arc<super::FieldIndexes>) {
+    workers.passes.forget(container);
+    let left = Arc::downgrade(&indexes);
+    drop(indexes);
+    let started = Instant::now();
+    while left.strong_count() > 0 {
+        assert!(started.elapsed() < PATIENCE, "somebody still has them");
+        std::thread::sleep(Duration::from_micros(200));
+    }
+}
+
 impl Case {
     fn text(&self, records: &[String]) -> Vec<u8> {
         match self.shape {
@@ -537,6 +551,7 @@ impl Case {
                 let mut other = whole[..first].to_vec();
                 other.extend(self.text(&self.others));
                 other.resize(whole.len(), b'\n');
+                end(&workers, &container, indexes);
                 site.start_again();
                 site.save_state(other.len());
                 container = self.container(&other).1;
@@ -548,7 +563,7 @@ impl Case {
             Accident::Cut(..) | Accident::Exchange(..) | Accident::OldCopies(_)
         );
         if self.starts_again || has_other_sizes {
-            drop(indexes);
+            end(&workers, &container, indexes);
             site.start_again();
             indexes = site.open();
         }
@@ -578,6 +593,8 @@ impl Case {
             }
         }
         self.compare(&workers, &container, &indexes, &mut met, true)?;
+        // A build that was refused can still have a thread that deletes files.
+        end(&workers, &container, indexes);
         prop_assert_eq!(site.room.used(), site.on_disk());
         Ok(met)
     }

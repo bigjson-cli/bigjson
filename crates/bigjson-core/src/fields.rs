@@ -74,6 +74,10 @@ pub struct Room {
 ///
 /// There is one of them for a container, however many builds and filters use it: two
 /// know nothing of each other and would write into the same files.
+///
+/// A pass that was dropped or has failed can still have a thread that writes one more
+/// chunk. So a new one is opened for the same folder only when the old one is gone, or
+/// after [`IndexFolder::clear`], which such a thread respects.
 pub struct FieldIndexes {
     place: Place,
     parts: Mutex<Parts>,
