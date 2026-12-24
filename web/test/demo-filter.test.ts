@@ -374,6 +374,35 @@ it('the history changes in steps', async () => {
   expect(await history()).toEqual(['b']);
 });
 
+it('the history has room for 4 MiB of text', async () => {
+  const tab = connect(new DemoServer({ samples: [] }));
+  const history = async () => (await tab.ask('prefs.get', {})).history.map(({ text }) => text[0]);
+  const MIB = 1024 * 1024;
+  const use = (letter: string, length = MIB) =>
+    tab.ask('prefs.set', { key: 'historyUse', value: letter.repeat(length) });
+  const star = (letter: string, starred: boolean) =>
+    tab.ask('prefs.set', { key: 'historyStar', value: { text: letter.repeat(MIB), starred } });
+  await use(' ', 3);
+  expect(await history()).toEqual([]);
+  for (const letter of 'abcde') await use(letter);
+  expect(await history()).toEqual(['e', 'd', 'c', 'b']); // the oldest went
+  await use('f', 1);
+  expect(await history()).toEqual(['f', 'e', 'd', 'c']);
+  await use('b');
+  expect(await history()).toEqual(['b', 'f', 'e', 'd']);
+  await star('d', true);
+  await use('g');
+  expect(await history()).toEqual(['g', 'b', 'f', 'd']); // the one with a star stays
+  for (const letter of 'gb') await star(letter, true);
+  await use('h');
+  await star('h', true);
+  const full = { code: 'filter', message: 'The filter history is full. Remove a starred filter first.' };
+  await expect(use('i', 1)).rejects.toMatchObject(full);
+  expect(await history()).toEqual(['h', 'g', 'b', 'd']);
+  await use('d'); // one with a star needs no more room
+  expect(await history()).toEqual(['d', 'h', 'g', 'b']);
+});
+
 it('an export tells what it wrote', async () => {
   const file = numbered(500);
   if (Array.isArray(file.content)) throw new Error('no list');

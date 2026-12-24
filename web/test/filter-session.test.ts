@@ -660,6 +660,36 @@ it('the analysis of an older text is null', async () => {
   expect(session.notice).toBeNull();
 });
 
+it('a full history is told once, and is no fault of the filter', async () => {
+  const { session, backend, topics } = await show();
+  const FULL = 'The filter history is full. Remove a starred filter first.';
+  const notices = () => topics.filter((topic) => topic === 'notice').length;
+  const refuse = (code: 'filter' | 'internal', message: string) => {
+    backend.reply = (sent) => (sent.op === 'prefs.set' ? failure(code, message) : undefined);
+  };
+  refuse('filter', FULL);
+  expect(await session.setFilter('n > 5')).toBe(true);
+  await until(() => notices() > 0, 'the notice');
+  expect(session.notice).toBe(FULL);
+  expect(session.place).toMatchObject({ filter: { text: 'n > 5' }, refused: null, isBroken: false });
+  await session.setFilter('n > 6');
+  await settle();
+  expect(notices()).toBe(1);
+  // There was room in between, so it is news again.
+  backend.reply = () => undefined;
+  await session.clearHistory();
+  refuse('filter', FULL);
+  await session.setFilter('n > 7');
+  await until(() => notices() === 2, 'the notice');
+  // That a setting cannot be stored was never told for a filter.
+  backend.reply = () => undefined;
+  await session.clearHistory();
+  refuse('internal', 'The setting could not be stored');
+  await session.setFilter('n > 8');
+  await settle();
+  expect(notices()).toBe(2);
+});
+
 it('the history is asked for each time', async () => {
   const { session, backend, topics } = await show();
   await session.setFilter('n > 5');

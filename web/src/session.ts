@@ -118,6 +118,8 @@ export class Session {
   #isStripFolded = false;
   /** As the server told it last. */
   #history: readonly HistoryEntry[] = [];
+  /** The user was told that it has no room, and it did not change since. */
+  #isHistoryFull = false;
   /** The newest text that was sent for its colours, errors and completions. */
   #analyzed: symbol | null = null;
   #viewsOpening = 0;
@@ -714,8 +716,16 @@ export class Session {
       if (this.#wishes.get(place) === wish) this.#tellLost(place);
       return false;
     }
-    // The filter counts for this tab, also when it cannot be stored.
-    if (wanted) this.#changeHistory({ key: 'historyUse', value: wanted }).catch(nothing);
+    if (wanted) {
+      this.#changeHistory({ key: 'historyUse', value: wanted }).catch((error) => {
+        // The filter counts for this tab, also when it cannot be stored. Only that the
+        // user has to make room is told, and once: not again with every filter.
+        const { code, message } = asError(error);
+        if (code !== 'filter' || this.#isHistoryFull) return;
+        this.#isHistoryFull = true;
+        this.tell(message);
+      });
+    }
     return true;
   }
 
@@ -782,6 +792,7 @@ export class Session {
 
   async #changeHistory(change: PrefsSet): Promise<void> {
     await this.client.request('prefs.set', change);
+    this.#isHistoryFull = false;
     this.emit('history');
   }
 
