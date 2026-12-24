@@ -1,6 +1,6 @@
 # bigjson: hand-off
 
-Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` is `4d8921e59c7c8dcae4637684048821b766266aee`.
+Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after the last merge of this run is `73fccb4e10af04521250f6ab0cbc05596c9be2b8` (plus this file).
 
 ## Where things stand
 
@@ -8,29 +8,29 @@ Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` is `4d8921e59c7c
 |---|---|
 | 0 Setup | merged |
 | 1 Viewer | merged |
-| 2 Filter | merged, except one follow-up (pull request 50, in review). No acceptance report yet. |
+| 2 Filter | merged (last follow-up: pull request 50). No acceptance report yet. |
 | 2h Load files (`--from-file`, `--from-dir`, `--from-pipe`, close and find files in the page) | merged (pull requests 48, 52) |
-| 2x Sessions and field indexes | design and plan merged (pull request 51). Package `s` (seams) is being built. Nothing else started. |
+| 2x Sessions and field indexes | design and plan merged (pull request 51); package `s` (seams) merged (pull requests 54, 55). Wave 2 not started. |
 | 3 Editing, 4 Schema check, 5 Hardening | not planned, not started |
 
 Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md` (with the Conditions reference and the UI reference beside it).
 Plans: `docs/superpowers/plans/` (phase 2: `2026-12-23-bigjson-phase-2-filter.md`; phase 2x: `2026-12-24-bigjson-phase-2x-sessions-and-indexes.md`).
 
-## In flight when this was written
+## In flight
 
-1. **Pull request 50** (`claude/p2-2b-3-guess`, head `dbe50fa`): closes holes in the memory guess of filters. An Opus review is running. To do: fix what it finds, merge.
-   Point to judge: replacing a heavy filter quickly can hold up to three times the 1 GiB limit for a moment.
-2. **Package `s` of phase 2x** (branch `claude/p2x-s-seams`, cloud session `session_011kXPhFoxdCsKA3pieZjDXc`, Opus). It pushes once at its end and reports "s DONE". To do: check commits, open a pull request, Opus review, merge.
+Nothing. The work is paused at the owner's word. Every cloud session is archived, and no pull request is open. Start nothing without his word.
 
-The owner asked to pause after these two. Start nothing new without his word.
+Left open by the last reviews (not blocking, not started):
+- Memory guess of filters: long paths of positions (`a[0][0]…`) are guessed about 5 times too low; five rules have no test; a client that never closes its old views can hold up to three times the 1 GiB limit.
+- Package `s`: `saved_sessions.rs` has `#![allow(dead_code)]` for the whole module; package e1 should remove it. Package b should run the whole workspace, since no core test fails when `Lines::new` ignores `Kept::Cache`.
 
 ## What comes next (not started)
 
-Phase 2x by its plan: 11 packages in 6 waves.
+Phase 2x by its plan: 11 packages in 6 waves. Next to start: wave 2 (`a`, `b`, `c`, `w`, all on Opus, in parallel).
 
 | Wave | Packages |
 |---|---|
-| 1 | `s` seams (in flight) |
+| 1 | `s` seams (merged) |
 | 2 | `a` columns and conditions, `b` saved record indexes and pass, `c` sessions on disk, `w` tab state and demo server |
 | 3 | `d` field indexes on disk, `e1` sessions from the command line, `f` session pages, `g` index pages |
 | 4 | `e2` switching, sessions from open files, storage |
