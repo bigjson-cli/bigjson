@@ -234,3 +234,8 @@ it('a file that grows at any moment is shown as it is', () => {
   }
   expect(wrong.slice(0, 5), `${wrong.length} of ${RUNS} runs`).toEqual([]);
 }, 120_000);
+
+// Rare orders: a search ends while the end is being read again, and takes its place.
+it.each([158_484, 1_021_908, 1_033_957, 1_094_641, 1_143_123, 2_128_599])('the order %i', (seed) => {
+  expect(run(seed)).toBeNull();
+});
