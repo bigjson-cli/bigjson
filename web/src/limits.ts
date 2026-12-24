@@ -16,3 +16,9 @@ export const RECONNECT_INTERVAL = 1_000;
 export const RECONNECT_TIME_MAX = 5_000;
 /** The first and the last part of a file that are hashed, each this many bytes long. */
 export const IDENTITY_PART_BYTES = 64 * 1024;
+/** The page sends what it shows to the session this long after the last change … */
+export const SESSION_VIEW_DELAY = 2_000;
+/** … but it leaves at least this time between two messages. */
+export const SESSION_VIEW_INTERVAL = 5_000;
+/** Containers of one file whose place a session remembers. */
+export const SESSION_PLACES_MAX = 20;

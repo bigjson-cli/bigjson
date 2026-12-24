@@ -9,6 +9,7 @@ import type {
   ErrorReport,
   FileId,
   OpenFile,
+  Prefs,
   RequestMessage,
   ServerEvent,
   ViewId,
@@ -17,12 +18,15 @@ import type { Op, ServerMessage } from '../transport.ts';
 import { type Container, layOut } from './containers.ts';
 import { SAMPLE_FILES, type SampleFile } from './data.ts';
 import type { Condition } from './evaluate.ts';
+import { FieldIndexes } from './fieldindexes.ts';
 import { type Call, type Handler, type Handlers, Refusal } from './handler.ts';
 import { Index, type IndexingOptions } from './indexing.ts';
-import { DRAW_CHECK_BYTES } from './limits.ts';
+import { DRAW_CHECK_BYTES, FIELD_INDEX_BYTES } from './limits.ts';
 import { type Count, type Filtering, Pace } from './passes.ts';
+import { DEMO_SESSIONS, type DemoSession, DemoSessions } from './sessions.ts';
 
 export { Stepper } from './passes.ts';
+export type { DemoSession } from './sessions.ts';
 
 const handlers = collect(import.meta.glob<Handlers>('./handlers/*.ts', { eager: true, import: 'default' }));
 
@@ -68,13 +72,22 @@ export interface DemoOptions {
    * different times, answers come in another order than their requests.
    */
   delay?: (message: RequestMessage) => number;
-  /** Files are indexed in this many steps, `every` milliseconds apart. Absent: at once. */
+  /**
+   * Files and fields are indexed in this many steps, `every` milliseconds apart; with
+   * `step` they go on when the test calls it. Absent: at once.
+   */
   indexing?: IndexingOptions;
   /**
    * Passes test so many records at a time, `every` milliseconds apart; with `step`
    * they go on when the test calls it. Absent: a filter is counted at once.
    */
   filtering?: Filtering;
+  /** The sessions that are there. The three of the UI reference, if absent. */
+  sessions?: readonly DemoSession[];
+  /** The smallest container whose fields can be indexed, in bytes. That of the product, if absent. */
+  indexableFrom?: number;
+  /** An export runs, so that leaving a session answers `busy`. */
+  exporting?: boolean;
 }
 
 export class DemoServer {
@@ -85,24 +98,75 @@ export class DemoServer {
   readonly delay: (message: RequestMessage) => number;
   /** How fast filters are tested. */
   readonly pace: Pace;
-  readonly #indexing: IndexingOptions | undefined;
+  readonly indexing: IndexingOptions | undefined;
+  readonly indexableFrom: number;
+  readonly startedAt = Date.now();
+  /** Those of the user. While a session is open, the history is its own. */
+  readonly prefs: Prefs = {
+    ...{ theme: null, wrap: false, colours: true, depth: 2, stripFolded: false },
+    history: [],
+  };
+  readonly sessions: DemoSessions;
+  readonly fields = new FieldIndexes(this);
   readonly #indexes = new WeakMap<Container, Index>();
+  readonly #layouts = new Map<string, ReturnType<typeof layOut>>();
   readonly #files = new Map<FileId, DemoFile>();
   #lastFile = 0;
   #lastView = 0;
 
-  /** Starts with all its files open, as if they stood on the command line. */
+  /** Starts with a session that is `open`, or else with all its files, as if they stood on the command line. */
   constructor(options: DemoOptions = {}) {
     this.delay = options.delay ?? (() => 0);
     this.samples = options.samples ?? SAMPLE_FILES;
-    this.#indexing = options.indexing;
+    this.indexing = options.indexing;
+    this.indexableFrom = options.indexableFrom ?? FIELD_INDEX_BYTES;
     this.pace = new Pace(options.filtering);
-    for (const { dir, name } of this.samples) this.openFile(dir + name);
+    const { sessions = DEMO_SESSIONS, exporting = false } = options;
+    this.sessions = new DemoSessions(this, sessions, exporting);
+    const opened = sessions.find(({ state }) => state === 'open');
+    if (opened) this.sessions.openByName(opened.name);
+    else for (const { dir, name } of this.samples) this.openFile(dir + name);
   }
 
   /** The open files, in the order they were opened. */
   get files(): OpenFile[] {
-    return [...this.#files.values()].map((file) => file.info);
+    return [...this.#files.values()].map((file) => this.infoOf(file));
+  }
+
+  /** What the page is told about a file. */
+  infoOf({ info }: DemoFile): OpenFile {
+    const stored = this.sessions.fileAt(info.path);
+    const indexes = stored ? this.fields.bytesOf(stored) : 0;
+    return { ...info, ...(indexes > 0 && { indexes }) };
+  }
+
+  isOpen(file: DemoFile): boolean {
+    return this.#files.get(file.info.id) === file;
+  }
+
+  /** Tells every tab about the open files. */
+  tellFiles(): void {
+    this.sendToAll({ ev: 'files.updated', files: this.files });
+  }
+
+  /** The container of a sample itself, also when it is not open. `null`: it is no sample. */
+  rootOf(path: string): Container | null {
+    return this.#laidOut(path)?.root ?? null;
+  }
+
+  /** The size of a sample in bytes. 0 for any other file. */
+  sizeOf(path: string): number {
+    return this.#laidOut(path)?.size ?? 0;
+  }
+
+  #laidOut(path: string): ReturnType<typeof layOut> | null {
+    const known = this.#layouts.get(path);
+    if (known) return known;
+    const sample = this.samples.find(({ dir, name }) => dir + name === path);
+    if (!sample) return null;
+    const layout = layOut(sample);
+    this.#layouts.set(path, layout);
+    return layout;
   }
 
   /** An open file by its id. */
@@ -119,7 +183,7 @@ export class DemoServer {
     const { size, root } = layOut(sample);
     this.#lastFile += 1;
     const { name, kind } = sample;
-    const records = this.#indexing ? null : root.count;
+    const records = this.indexing ? null : root.count;
     const file: DemoFile = {
       info: { id: this.#lastFile, path, name, kind, size, pending: 0, records },
       root,
@@ -139,7 +203,7 @@ export class DemoServer {
       // The end of a container inside the file is known when the file is read that far.
       const isEndKnown = () => isFile || this.index(file, [], file.root).reached >= container.end;
       const inSteps = isFile || container.end - container.start > DRAW_CHECK_BYTES;
-      index = new Index(container, inSteps ? this.#indexing : undefined, ({ bytes, records, done }) => {
+      index = new Index(container, inSteps ? this.indexing : undefined, ({ bytes, records, done }) => {
         if (isFile && done) file.info = { ...file.info, records };
         for (const tab of this.tabs) {
           if (!isFile && ![...tab.views.values()].some((view) => view.container === container)) continue;
@@ -159,6 +223,19 @@ export class DemoServer {
     const file = this.file(id);
     this.#files.delete(id);
     this.index(file, [], file.root).stop();
+    this.closeViews(file);
+  }
+
+  /** Indexes the records of a file anew. Its views are gone. */
+  readAgain(file: DemoFile): void {
+    this.closeViews(file);
+    this.index(file, [], file.root).stop();
+    this.#indexes.delete(file.root);
+    file.info = { ...file.info, records: this.indexing ? null : file.root.count };
+    this.index(file, [], file.root);
+  }
+
+  closeViews(file: DemoFile): void {
     for (const tab of this.tabs) {
       for (const view of tab.views.values()) if (view.file === file) tab.views.delete(view.id);
     }

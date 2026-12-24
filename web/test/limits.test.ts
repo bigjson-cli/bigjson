@@ -5,10 +5,17 @@ import {
   CONDITION_DEPTH,
   DENSITY_PARTS,
   DRAW_CHECK_BYTES,
+  FIELD_INDEX_BYTES,
+  FIELD_INDEXES,
+  FIELD_INDEXES_BYTES,
   FILTER_HISTORY_MAX,
   LIMITS,
   ONE_LINE_BYTES,
   PROGRESS_EVENTS_PER_SECOND,
+  SESSION_INDEX_FILE_BYTES,
+  SESSION_NAME_CHARS,
+  SESSION_UNUSED_AGE,
+  UNINDEXED_FIELDS,
   WINDOW_TEXT_BYTES,
 } from '../src/demo/limits.ts';
 import * as ui from '../src/limits.ts';
@@ -43,13 +50,17 @@ beforeAll(async () => {
 function rust(name: string): number {
   const expression = expressions.get(name);
   if (expression === undefined) throw new Error(`${RUST_FILE} has no constant ${name}.`);
-  const seconds = /^Duration::from_secs\((\d+)\)$/.exec(expression)?.[1];
-  if (seconds !== undefined) return Number(seconds) * 1000;
+  const seconds = /^Duration::from_secs\(([\d_ *]+)\)$/.exec(expression)?.[1];
+  if (seconds !== undefined) return product(seconds) * 1000;
+  return product(expression);
+}
+
+function product(expression: string): number {
   return expression.split('*').reduce((product, part) => {
     const factor = part.trim();
     if (/^\d[\d_]*$/.test(factor)) return product * Number(factor.replaceAll('_', ''));
     if (/^[A-Z]\w*$/.test(factor)) return product * rust(factor);
-    throw new Error(`${RUST_FILE}: this test cannot work out ${name} = ${expression}.`);
+    throw new Error(`${RUST_FILE}: this test cannot work out ${expression}.`);
   }, 1);
 }
 
@@ -65,13 +76,20 @@ it.each([
   ['DENSITY_PARTS', DENSITY_PARTS],
   ['PROGRESS_EVENTS_PER_SECOND', PROGRESS_EVENTS_PER_SECOND],
   ['FILTER_HISTORY_MAX', FILTER_HISTORY_MAX],
+  ['FIELD_INDEX_MIN_BYTES', FIELD_INDEX_BYTES],
+  ['FIELD_INDEXES_MAX', FIELD_INDEXES],
+  ['FIELD_INDEXES_MAX_BYTES', FIELD_INDEXES_BYTES],
+  ['UNINDEXED_FIELDS_MAX', UNINDEXED_FIELDS],
+  ['SESSION_INDEX_MIN_FILE_BYTES', SESSION_INDEX_FILE_BYTES],
+  ['SESSION_NAME_MAX_CHARS', SESSION_NAME_CHARS],
+  ['SESSION_UNUSED_AGE', SESSION_UNUSED_AGE],
 ])('%s is the same in the demo', (name, value) => {
   expect(value).toBe(rust(name));
 });
 
 describe('limits equal the Rust file', () => {
-  it('all seven are there', () => {
-    expect(Object.keys(ui)).toHaveLength(7);
+  it('all ten are there', () => {
+    expect(Object.keys(ui)).toHaveLength(10);
   });
 
   it.each(Object.entries(ui))('%s', (name, value) => {

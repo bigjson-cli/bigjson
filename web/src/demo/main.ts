@@ -2,21 +2,31 @@
 //
 // `?indexing=20,300` indexes each file in 20 steps, 300 ms apart; `?delay=500`
 // lets every request wait for 500 ms; `?filtering=5000,100` tests 5,000 records
-// every 100 ms.
+// every 100 ms. `?session=api errors` starts with that session, `?exporting=1`
+// with an export that runs.
 import { startApp } from '../app.ts';
 import { boot } from '../boot.ts';
 import { demoBackend } from './backend.ts';
 import { type DemoOptions, DemoServer } from './server.ts';
+import { DEMO_SESSIONS } from './sessions.ts';
 
 function optionsOf(query: URLSearchParams): DemoOptions {
   const pair = (name: string) => (query.get(name) ?? '').split(',').map(Number);
   const [steps, every] = pair('indexing');
   const [records, pause] = pair('filtering');
   const delay = Number(query.get('delay'));
+  const opened = query.get('session');
   return {
     ...(steps && every && { indexing: { steps, every } }),
     ...(records && pause && { filtering: { records, every: pause } }),
     ...(delay > 0 && { delay: () => delay }),
+    ...(opened !== null && {
+      sessions: DEMO_SESSIONS.map((session) => ({
+        ...session,
+        ...(session.name === opened && { state: 'open' as const }),
+      })),
+    }),
+    exporting: query.has('exporting'),
   };
 }
 

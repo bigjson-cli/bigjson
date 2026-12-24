@@ -1,0 +1,21 @@
+/* The drawer `Indexes`, and what the status bar says about indexes. Package 2x-g.
+   The frame of the drawer is that of the preview. */
+
+.drawer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  max-width: 100%;
+  border-left: 1px solid var(--border);
+  background: var(--bg-raised);
+  animation: appear 120ms ease-out;
+}
+/* With room to spare the data moves aside, so its right edge stays usable. */
+@media (min-width: 1200px) {
+  .main:has(> .drawer:not([hidden])) .content {
+    margin-right: 380px;
+  }
+}

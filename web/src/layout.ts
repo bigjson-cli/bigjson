@@ -33,11 +33,13 @@ const MARKUP = `
   <symbol id="i-revert" viewBox="0 0 16 16"><path d="M5.500 3L2.500 6l3 3M2.500 6H10a3.500 3.500 0 0 1 0 7H6"/></symbol>
   <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.500A1 1 0 0 1 3 3.500h3l1.500 1.500H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></symbol>
   <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2.500h5L12.500 6v7.500H4zM9 2.500V6h3.500"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 16 16"><path d="M8 2.500l5.500 3L8 8.500l-5.500-3zM2.500 8.250L8 11.250l5.500-3M2.500 11L8 14l5.500-3"/></symbol>
 </svg>
 
 <header class="topbar">
   <button class="icon-btn" id="toggle-side" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded="true"><svg class="i"><use href="#i-sidebar"/></svg></button>
   <span class="wordmark" aria-label="bigjson"><b>b</b>igjson</span>
+  <button class="btn" id="session-button" type="button" aria-haspopup="menu" aria-expanded="false" hidden><svg class="i"><use href="#i-layers"/></svg><span class="session-name"></span><svg class="i"><use href="#i-down"/></svg></button>
   <i class="vr"></i>
   <span class="top-file">
     <span class="top-path"><span class="dir" id="file-dir"></span><strong id="file-name"></strong></span>
@@ -103,13 +105,15 @@ const MARKUP = `
       <p class="big">Drop JSON or JSONL files here</p>
       <button class="btn" id="empty-open">Open files…</button>
       <p class="muted">or run: <code id="empty-command"></code></p>
+      <div class="go-on" id="go-on" hidden></div>
     </div>
   </section>
+  <aside class="drawer" id="drawer" hidden></aside>
 </div>
 
 <footer class="statusbar">
   <span class="st-group"><span id="st-format"></span><i class="vr"></i><span id="st-records"></span><i class="vr"></i><span id="st-size"></span><i class="vr"></i><span id="st-index"></span></span>
-  <span class="st-group st-filter" id="st-filter" hidden><i class="vr"></i><span id="st-count"></span><button id="st-cancel">Cancel</button></span>
+  <span class="st-group st-filter" id="st-filter" hidden><i class="vr"></i><span id="st-count"></span><button id="st-cancel">Cancel</button><span id="st-from-index" hidden></span><button id="st-index-hint" type="button" hidden></button></span>
   <span class="grow"></span>
   <span class="st-group"><button id="st-position" title="Go to a record"></button></span>
 </footer>

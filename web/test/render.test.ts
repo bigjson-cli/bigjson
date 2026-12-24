@@ -165,7 +165,7 @@ it('each action has its mark', () => {
 /** The rows of a record with a filter that looks for these texts. */
 function markedRows(record: ViewRecord, isOpen: boolean, ...texts: string[]): HTMLElement[] {
   const highlights = texts.map((text) => ({ kind: 'text', text, ignoreCase: false }) as const);
-  const marks = new Marks({ text: 'a filter', highlights });
+  const marks = new Marks({ text: 'a filter', highlights, unindexed: [] });
   const folds = new FoldState();
   folds.expanded = isOpen;
   const opened: Opened = { state: 'text', text: record.text, bytes: 1, cut: false };

@@ -220,7 +220,11 @@ describe('the work of the marks', () => {
   });
 });
 
-const filterOf = (...highlights: Highlight[]): AppliedFilter => ({ text: 'a filter', highlights });
+const filterOf = (...highlights: Highlight[]): AppliedFilter => ({
+  text: 'a filter',
+  highlights,
+  unindexed: [],
+});
 const noWorker = (): MarkWorker => {
   throw new Error('no worker is wanted');
 };

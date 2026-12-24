@@ -4,12 +4,14 @@ import type { RequestError } from './client.ts';
 import { FoldState, keyOf } from './folds.ts';
 import { formatCount } from './format.ts';
 import type {
+  ContainerIndexes,
   ContainerPath,
   FileChanged,
   Highlight,
   OpenFile,
   ProfileGetAnswer,
   RecordId,
+  SessionPlace,
   ValuePath,
   ViewCount,
 } from './protocol/index.ts';
@@ -58,6 +60,8 @@ export interface AppliedFilter {
   /** Trimmed. */
   readonly text: string;
   readonly highlights: readonly Highlight[];
+  /** Fields that it reads and that could be indexed, but are not. */
+  readonly unindexed: readonly string[];
 }
 
 /**
@@ -89,6 +93,8 @@ export interface Place {
   readonly folds: FoldState;
   /** `null` until the sample is read. */
   profile: ProfileGetAnswer | null;
+  /** The indexes of the container. `null` until they are known. */
+  readonly indexes: ContainerIndexes | null;
   /** `null`: all records are shown. */
   readonly filter: AppliedFilter | null;
   /** What stands in the input. It stays with the container, as the anchor does. */
@@ -116,6 +122,8 @@ export interface FileTab {
   /** What happened on disk and was not answered by a reload. */
   readonly disk: FileChanged | null;
   readonly place: Place;
+  /** The containers that were looked at, the one on screen last. */
+  readonly places: readonly Place[];
 }
 
 /** `Place`, with what only the session needs. */
@@ -129,6 +137,7 @@ export class TabPlace implements Place {
   fraction = 0;
   current: LineRef | null = null;
   profile: ProfileGetAnswer | null = null;
+  indexes: ContainerIndexes | null = null;
   found = 0;
   filter: AppliedFilter | null = null;
   draft = '';
@@ -146,6 +155,8 @@ export class TabPlace implements Place {
   opening: { readonly text: string } | null = null;
   /** The newest request for the profile. */
   profileRequest: symbol | null = null;
+  /** The newest request for the indexes. */
+  indexesRequest: symbol | null = null;
 
   constructor(file: TabFile, path: ContainerPath, depth: number) {
     this.file = file;
@@ -215,15 +226,33 @@ export class TabFile implements FileTab {
   indexed = 0;
   found = 0;
   disk: FileChanged | null = null;
-  place: TabPlace;
+  /** The user has moved what this file shows. */
+  isMoved = false;
+  /** It was opened or moved in this tab, so no session may move it. */
+  isOwn = false;
+  /** What a session has brought back, as JSON text. */
+  restored = '[]';
+  #place: TabPlace;
   readonly #places = new Map<string, TabPlace>();
   readonly #labels = new Map<string, string>();
 
   /** @param depth  how deep records open at first */
   constructor(info: OpenFile, depth: number) {
     this.info = info;
-    this.place = this.placeAt([], depth);
+    this.#place = this.placeAt([], depth);
     this.#takeRecords(info.records);
+  }
+
+  get place(): TabPlace {
+    return this.#place;
+  }
+
+  /** It is the last one of `places` from now on. */
+  set place(place: TabPlace) {
+    this.#place = place;
+    const key = keyOf(place.path);
+    this.#places.delete(key);
+    this.#places.set(key, place);
   }
 
   get places(): TabPlace[] {
@@ -252,6 +281,10 @@ export class TabFile implements FileTab {
 
   setLabel(path: ContainerPath, label: string): void {
     this.#labels.set(keyOf(path), label);
+  }
+
+  hasLabel(path: ContainerPath): boolean {
+    return this.#labels.has(keyOf(path));
   }
 
   /** A member has its name, a record of a list its number, counted from 1. */
@@ -288,6 +321,27 @@ export class TabFile implements FileTab {
   #takeRecords(records: number | null): void {
     if (records === null) this.progress(0, 0, false);
     else this.progress(this.info.size, records, true);
+  }
+
+  /**
+   * Puts the places of a session in the place of those that are here, without a view.
+   * `false`: these are here already.
+   */
+  restore(places: readonly SessionPlace[], depth: number): boolean {
+    const restored = JSON.stringify(places);
+    if (restored === this.restored) return false;
+    this.restored = restored;
+    this.#startAgain(depth);
+    // The newest one comes last, and the file shows it.
+    for (const { container, filter, anchor, fraction } of places.toReversed()) {
+      const place = this.placeAt(container, depth);
+      this.place = place;
+      place.filter = filter ? { text: filter, highlights: [], unindexed: [] } : null;
+      place.draft = filter ?? '';
+      place.anchor = anchor ? { ...anchor } : null;
+      place.fraction = fraction;
+    }
+    return true;
   }
 
   #startAgain(depth: number): void {

@@ -35,7 +35,9 @@ const BADGES: Record<ValueType, string> = {
 const shortCount = (count: number): string =>
   count >= 1e9 ? `${+(count / 1e9).toFixed(1)} billion` : formatCount(count);
 
-export function mountSidebar(session: Session): void {
+export type SidebarActions = { openIndexes(): void };
+
+export function mountSidebar(session: Session, _to: SidebarActions): void {
   mountFiles(session);
   mountFields(session);
 }

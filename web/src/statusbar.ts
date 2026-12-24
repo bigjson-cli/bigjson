@@ -40,7 +40,10 @@ function describe({ matched, checked, share, done, cancelled, elapsed, skipped }
   return facts.join(' · ');
 }
 
-export function mountStatusBar(session: Session): StatusBar {
+/** Without a session, `addIndexes` asks for one first. */
+export type StatusBarActions = { openIndexes(): void; addIndexes(fields: readonly string[]): void };
+
+export function mountStatusBar(session: Session, _to: StatusBarActions): StatusBar {
   const format = $('st-format');
   const records = $('st-records');
   const size = $('st-size');

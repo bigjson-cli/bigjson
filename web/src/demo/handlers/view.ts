@@ -28,10 +28,15 @@ export default {
       ...{ id: server.nextViewId(), file, path, container, openedBy, filter, count: null },
     };
     const { id } = view;
+    const { unindexed, fromIndex } =
+      filter && spec?.mode === 'filter'
+        ? server.fields.forFilter(spec.text, file, path, container)
+        : { unindexed: [], fromIndex: 0 };
     tab.views.set(id, view);
     if (filter) {
       const isOpen = () => tab.views.has(id) && server.tabs.has(tab);
-      const tell = (count: Omit<ViewCount, 'view'>) => tab.send({ ev: 'view.count', view: id, ...count });
+      const tell = (count: Omit<ViewCount, 'view'>) =>
+        tab.send({ ev: 'view.count', view: id, ...count, ...(fromIndex > 0 && { fromIndex }) });
       const count = new Count(container, filter, index, server.pace, isOpen, tell);
       view.count = count;
       // Not waited for: the request ends with its answer.
@@ -42,6 +47,7 @@ export default {
       view: {
         ...{ id, kind, records: index.done ? records : null, start, end: index.done ? end : null },
         ...(filter && filter.highlights.length > 0 && { highlights: filter.highlights }),
+        ...(unindexed.length > 0 && { unindexed }),
       },
     };
   },

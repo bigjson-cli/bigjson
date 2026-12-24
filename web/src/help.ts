@@ -76,13 +76,19 @@ export interface Actions {
   goTo(): void;
 }
 
+/** What `help.ts` gets besides `openFiles` and `goTo`, for the keys `Shift S` and `I`. */
+export interface HelpActions {
+  openSessions(): void;
+  openIndexes(): void;
+}
+
 function focusFilter(): void {
   const input = $('query') as HTMLInputElement;
   input.focus();
   input.select();
 }
 
-export function mountHelp(session: Session, actions: Actions, signal: AbortSignal): void {
+export function mountHelp(session: Session, actions: Actions & HelpActions, signal: AbortSignal): void {
   $('show-help').onclick = openHelp;
 
   /** What a key does; `null` when it is left to the browser. */

@@ -17,6 +17,11 @@ export class TestBackend implements Backend {
   readonly sent: RequestMessage[] = [];
   /** Says what happens with a request. `undefined`: the demo server answers it. */
   reply: (message: RequestMessage) => Reply = () => undefined;
+  /** Each message reaches the page in a turn of its own, as over a WebSocket. */
+  inTurns = false;
+  /** Says which messages of the server wait until `letIn`. Those that come later overtake them. */
+  keepsBack: (message: ServerMessage) => boolean = () => false;
+  #kept: (() => void)[] = [];
   upload = async (_file: File): Promise<string> => '/copy';
   #held: (() => void)[] = [];
   #newest: TestTransport | null = null;
@@ -37,6 +42,14 @@ export class TestBackend implements Backend {
   release(): void {
     this.reply = () => undefined;
     for (const send of this.#held.splice(0)) send();
+  }
+  keep(deliver: () => void): void {
+    this.#kept.push(deliver);
+  }
+  /** Lets the messages in that were kept back. */
+  letIn(): void {
+    this.keepsBack = () => false;
+    for (const deliver of this.#kept.splice(0)) deliver();
   }
   /** A message from the server. */
   push(message: object): void {
@@ -68,7 +81,12 @@ class TestTransport implements Transport {
   constructor(backend: TestBackend, inner: Transport) {
     this.#backend = backend;
     this.#inner = inner;
-    inner.onMessage((message) => this.deliver(message));
+    inner.onMessage((message) => {
+      const deliver = () => this.deliver(message);
+      if (backend.keepsBack(message)) backend.keep(deliver);
+      else if (backend.inTurns) setTimeout(deliver);
+      else deliver();
+    });
   }
   get state(): ConnectionState {
     return this.#inner.state;
