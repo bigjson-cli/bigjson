@@ -101,6 +101,13 @@ The owner allowed `regex-automata` 0.4.19 as a direct dependency. It was in the 
 - [x] `the_fixed_expressions_equal_the_crate`, `every_way_to_search_equals_the_crate` (property): each way gives what `regex` gives.
 - [x] `a_search_can_be_stopped`: expressions that need hours end when the signal is set. `a_search_counts_the_size_of_its_expression`.
 
+**After its review**
+
+- [x] An expression that can match in the middle of a character, as `(?-u:\B)` does, is only searched for with all states at once, which drops such matches. `Regex::is_match` overlooks some matches of these that `Regex::find` finds, and takes time for the square of the length. `a_match_in_a_character_is_none_at_any_length`, `a_long_text_is_searched_as_a_short_one` (`tests/usage_cond.rs`); the generated expressions have all half boundaries, and every way is forced by small pieces.
+- [x] Pieces of a long text also end at an ASCII character that no match can hold, so that `regex` searches texts with `\w+` and the like. The search begins where a match can begin.
+- [x] `every_way_to_search_can_be_stopped`: the signal is set at the third question of a running search. `a_match_is_found_after_the_lazy_automaton_gave_up`.
+- [x] What decides how to search is made for the first search and not when a condition is compiled.
+
 ## Decisions left to the package
 
 - **How names are looked up.** A hash of the engine's own in an open table that is at most half full. Its key is random for each `Picker`. The table holds only the names of the condition, so a file with chosen names cannot make it longer.

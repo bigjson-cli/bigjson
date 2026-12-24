@@ -268,7 +268,7 @@ impl Condition {
     ///   `CHUNK_BYTES` that such operations on shorter texts go through together,
     ///
     /// - in a search with a regular expression, after work that was measured to
-    ///   take about a third of a second at most, however slow the expression is.
+    ///   take about a tenth of a second at most, however slow the expression is.
     ///
     /// Any other single operation on one text is not interrupted. To decode or
     /// compare a text, to look for another one in it, and to change its case,

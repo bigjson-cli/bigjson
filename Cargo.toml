@@ -33,7 +33,7 @@ proptest = "1.12.0"
 rayon = "1.12.0"
 regex = "1.13.2"
 # What `regex` is made of, with the features that it uses anyway.
-regex-automata = { version = "0.4.19", default-features = false, features = ["hybrid", "perf-inline", "std", "syntax", "unicode"] }
+regex-automata = { version = "0.4.19", default-features = false, features = ["hybrid", "perf-inline", "perf-literal", "std", "syntax", "unicode"] }
 rust-embed = { version = "8.14.0", features = ["interpolate-folder-path", "mime-guess"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }

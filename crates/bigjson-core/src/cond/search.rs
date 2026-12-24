@@ -3,18 +3,25 @@
 //! The crate `regex` cannot be stopped, and the time of a search grows with the
 //! length of the text times the size of the compiled expression, which can be
 //! hours. So `regex` only gets searches that are short whatever happens: in a
-//! short text, or in a part of a long one when a match has a greatest length. The
-//! others are done here, with the parts that `regex` is made of: byte by byte, so
-//! that the signal can be asked at any place.
+//! short text, or in a part of a long one that no match can go beyond. The others
+//! are done here, with the parts that `regex` is made of: byte by byte, so that
+//! the signal can be asked at any place.
+//!
+//! `regex` gives no match that begins or ends in the middle of a character. An
+//! expression such as `(?-u:\B)` can be true there. For these `Regex::is_match`
+//! takes time for the square of the length, and it overlooks matches that
+//! `Regex::find` finds. So they are only searched for here, and what `find` says
+//! is right.
 
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use regex::Regex;
 use regex_automata::hybrid::dfa::{Cache, Config, DFA};
 use regex_automata::nfa::thompson::{self, NFA, State, WhichCaptures};
+use regex_automata::util::prefilter::Prefilter;
 use regex_automata::util::primitives::StateID;
 use regex_automata::util::syntax;
-use regex_automata::{Input, MatchKind};
+use regex_automata::{Input, MatchKind, Span};
 
 use super::watch::{UNITS, Watch};
 
@@ -23,8 +30,8 @@ use super::watch::{UNITS, Watch};
 const STATE_BYTES: usize = 16;
 
 /// So many looks at a state are one unit of work. A search with [`UNITS`] of
-/// them was measured to need at most about a third of a second.
-const LOOKS_IN_UNIT: usize = 4_096;
+/// them was measured to need at most about a tenth of a second.
+const LOOKS_IN_UNIT: usize = 1_024;
 
 /// The lazy automaton gives up when it was emptied so often, and since then had
 /// read fewer bytes than this for each of its states. `regex` does the same.
@@ -36,67 +43,196 @@ pub(super) struct Search {
     regex: Regex,
     source: String,
     flags: String,
+    /// Made for the first search, so that an editor that only compiles an
+    /// expression need not wait. `None` when it cannot be made.
+    facts: OnceLock<Option<Facts>>,
+    /// Made for the first search that needs it.
+    slow: OnceLock<Option<Slow>>,
+}
+
+/// What decides how to search.
+struct Facts {
     /// The most states that are looked at for one byte.
     states: usize,
+    /// Whether it can match in the middle of a character.
+    splits: bool,
     /// The most bytes of a match. `None` when there is no limit.
     longest: Option<usize>,
-    /// Made for the first long search. `None` when it cannot be made.
-    slow: OnceLock<Option<Slow>>,
+    /// The ASCII characters that are in no match.
+    apart: Option<Box<[bool; 256]>>,
+    /// Finds the places where a match can begin, by the texts that it can begin
+    /// with.
+    begins: Option<Prefilter>,
 }
 
 impl Search {
     /// `regex` is what `source` and `flags` give.
     pub(super) fn new(regex: Regex, source: &str, flags: &str) -> Self {
-        // The automaton is not kept: most are never needed.
-        let (nfa, longest) = automaton(source, flags).unzip();
-        let bytes = nfa.map_or(0, |nfa| nfa.memory_usage());
         Self {
             regex,
             source: source.to_owned(),
             flags: flags.to_owned(),
-            states: bytes / STATE_BYTES + 1,
-            longest: longest.flatten(),
+            facts: OnceLock::new(),
             slow: OnceLock::new(),
         }
+    }
+
+    fn facts(&self, watch: &Watch<'_>) -> Option<&Facts> {
+        let make = || Facts::new(&self.source, &self.flags);
+        if self.facts.get().is_none() && !watch.go_on(UNITS) {
+            return None;
+        }
+        self.facts.get_or_init(make).as_ref()
+    }
+
+    fn slow(&self) -> Option<&Slow> {
+        let make = || Slow::new(&self.source, &self.flags);
+        self.slow.get_or_init(make).as_ref()
     }
 
     /// Whether the expression matches anywhere in the text. When the signal is
     /// set, it can say no soon.
     pub(super) fn is_match(&self, text: &str, watch: &Watch<'_>) -> bool {
-        let units = self.states.saturating_mul(text.len()) / LOOKS_IN_UNIT + 1;
+        // The automaton is made of an expression that compiles, so there are
+        // facts unless the signal is set.
+        let Some(facts) = self.facts(watch) else {
+            return false;
+        };
+        if facts.splits {
+            let slow = self.slow();
+            return slow
+                .is_some_and(|slow| with_nfa(&slow.nfa, None, text, 0, watch) == Outcome::Match);
+        }
+        let units = facts.states.saturating_mul(text.len()) / LOOKS_IN_UNIT + 1;
         if units <= UNITS {
             return watch.go_on(units) && self.regex.is_match(text);
         }
-        let piece = (UNITS * LOOKS_IN_UNIT / self.states).max(1);
-        if let Some(longest) = self.longest
-            // The parts that are read twice must be small beside the others.
-            && longest < piece / 4
-        {
-            return in_windows(&self.regex, text, piece, longest, watch);
-        }
-        let slow = || Slow::new(&self.source, &self.flags);
-        match self.slow.get_or_init(slow) {
-            Some(slow) => slow.is_match(text.as_bytes(), piece, watch),
-            None => self.regex.is_match(text),
+        let piece = (UNITS * LOOKS_IN_UNIT / facts.states).max(1);
+        let Some(start) = facts.begin(text, 0) else {
+            return false;
+        };
+        let outcome = in_windows(&self.regex, facts, text, start, piece, watch);
+        let outcome = outcome.unwrap_or_else(|rest| {
+            let slow = self.slow().expect("there are facts, so it can be made");
+            slow.search(facts, text, rest, piece, watch)
+        });
+        outcome == Outcome::Match
+    }
+}
+
+impl Facts {
+    fn new(source: &str, flags: &str) -> Option<Self> {
+        let Automaton {
+            nfa,
+            longest,
+            begins,
+        } = Automaton::new(source, flags)?;
+        // What an empty match in the middle of a character depends on is the same
+        // in each one of the same length.
+        let mut states = States::new(&nfa);
+        let splits = ["é", "漢", "😀"].iter().any(|text| {
+            states.added.fill(0);
+            (1..text.len()).any(|at| states.add(&nfa, nfa.start_anchored(), text.as_bytes(), at))
+        });
+        Some(Self {
+            states: nfa.memory_usage() / STATE_BYTES + 1,
+            splits,
+            longest,
+            apart: apart(&nfa),
+            begins,
+        })
+    }
+
+    /// The first place from `from` on where a match can begin.
+    fn begin(&self, text: &str, from: usize) -> Option<usize> {
+        match &self.begins {
+            Some(begins) => {
+                let found = begins.find(text.as_bytes(), Span::from(from..text.len()));
+                found.map(|found| text.floor_char_boundary(found.start).max(from))
+            }
+            None => Some(from),
         }
     }
 }
 
-/// Looks for a match that begins in the first `piece` of bytes, then for one that
-/// begins in the next, and so on.
+/// The ASCII characters that no state reads, but for the one that goes to where a
+/// match begins. `None` when there are none.
+fn apart(nfa: &NFA) -> Option<Box<[bool; 256]>> {
+    let mut apart = Box::new([false; 256]);
+    apart[..128].fill(true);
+    let mut seen = vec![false; nfa.states().len()];
+    let mut open = vec![nfa.start_anchored()];
+    while let Some(id) = open.pop() {
+        if std::mem::replace(&mut seen[id.as_usize()], true) {
+            continue;
+        }
+        match nfa.state(id) {
+            State::ByteRange { trans } => {
+                apart[usize::from(trans.start)..=usize::from(trans.end)].fill(false);
+                open.push(trans.next);
+            }
+            State::Sparse(sparse) => {
+                for trans in &sparse.transitions {
+                    apart[usize::from(trans.start)..=usize::from(trans.end)].fill(false);
+                    open.push(trans.next);
+                }
+            }
+            State::Dense(dense) => {
+                for byte in 0..=u8::MAX {
+                    if let Some(next) = dense.matches_byte(byte) {
+                        apart[usize::from(byte)] = false;
+                        open.push(next);
+                    }
+                }
+            }
+            State::Look { next, .. } | State::Capture { next, .. } => open.push(*next),
+            State::Union { alternates } => open.extend(alternates.iter()),
+            State::BinaryUnion { alt1, alt2 } => open.extend([*alt1, *alt2]),
+            State::Fail | State::Match { .. } => {}
+        }
+    }
+    apart.contains(&true).then_some(apart)
+}
+
+/// Looks for a match that begins in the first `piece` of bytes or so, then for one
+/// that begins in the next, and so on. `Err` when there is no good place to end a
+/// piece: from there on another way is needed.
 ///
 /// `regex` gets the text up to a place that such a match cannot reach. So nothing
 /// that the expression says about the character after a place, as `$` and `\b`
 /// do, sees that the text was cut. A match that begins later may be wrong; it is
 /// looked for again in the next piece. What stands before a piece is seen, too.
-fn in_windows(regex: &Regex, text: &str, piece: usize, longest: usize, watch: &Watch<'_>) -> bool {
-    let mut start = 0;
+fn in_windows(
+    regex: &Regex,
+    facts: &Facts,
+    text: &str,
+    mut start: usize,
+    piece: usize,
+    watch: &Watch<'_>,
+) -> Result<Outcome, usize> {
+    // The parts that are read twice must be small beside the others.
+    let longest = facts.longest.filter(|&longest| longest <= piece / 4);
     loop {
         if !watch.go_on(UNITS) {
-            return false;
+            return Ok(Outcome::Stopped);
         }
-        let next = text.ceil_char_boundary(start + piece);
-        let end = text.ceil_char_boundary(next + longest);
+        let (next, end) = if text.len() - start <= piece {
+            (text.len(), text.len())
+        } else if let Some(longest) = longest {
+            let next = text.ceil_char_boundary(start + piece);
+            (next, text.ceil_char_boundary(next + longest))
+        } else if let Some(apart) = &facts.apart {
+            // No match goes over such a character, but one can end before it and
+            // look at it.
+            let from = start + piece / 2;
+            let ends = &text.as_bytes()[from..=start + piece];
+            let Some(at) = ends.iter().position(|&byte| apart[usize::from(byte)]) else {
+                return Err(start);
+            };
+            (from + at + 1, from + at + 1)
+        } else {
+            return Err(start);
+        };
         let (window, is_last) = (&text[..end], end == text.len());
         // To ask where a match is costs more, so it is only asked if there is one.
         if regex.is_match_at(window, start)
@@ -105,28 +241,40 @@ fn in_windows(regex: &Regex, text: &str, piece: usize, longest: usize, watch: &W
                     .find_at(window, start)
                     .is_some_and(|found| found.start() < next))
         {
-            return true;
+            return Ok(Outcome::Match);
         }
-        if is_last {
-            return false;
+        if is_last || next >= text.len() {
+            return Ok(Outcome::NoMatch);
         }
         start = next;
     }
 }
 
-/// The automaton of an expression as `regex` makes it, and the most bytes of a
-/// match.
-fn automaton(source: &str, flags: &str) -> Option<(NFA, Option<usize>)> {
-    let has = |flag: char| flags.contains(flag);
-    let syntax = syntax::Config::new()
-        .case_insensitive(has('i'))
-        .multi_line(has('m'))
-        .dot_matches_new_line(has('s'))
-        .ignore_whitespace(has('x'));
-    let config = thompson::Config::new().which_captures(WhichCaptures::None);
-    let parsed = syntax::parse_with(source, &syntax).ok()?;
-    let nfa = NFA::compiler().configure(config).build_from_hir(&parsed);
-    Some((nfa.ok()?, parsed.properties().maximum_len()))
+/// What `regex` makes of an expression.
+struct Automaton {
+    nfa: NFA,
+    /// As in [`Facts`].
+    longest: Option<usize>,
+    begins: Option<Prefilter>,
+}
+
+impl Automaton {
+    fn new(source: &str, flags: &str) -> Option<Self> {
+        let has = |flag: char| flags.contains(flag);
+        let syntax = syntax::Config::new()
+            .case_insensitive(has('i'))
+            .multi_line(has('m'))
+            .dot_matches_new_line(has('s'))
+            .ignore_whitespace(has('x'));
+        let config = thompson::Config::new().which_captures(WhichCaptures::None);
+        let parsed = syntax::parse_with(source, &syntax).ok()?;
+        let nfa = NFA::compiler().configure(config).build_from_hir(&parsed);
+        Some(Self {
+            nfa: nfa.ok()?,
+            longest: parsed.properties().maximum_len(),
+            begins: Prefilter::from_hir_prefix(MatchKind::LeftmostFirst, &parsed),
+        })
+    }
 }
 
 /// What a way to search came to.
@@ -139,6 +287,7 @@ enum Outcome {
     Stopped,
 }
 
+/// The ways for texts that cannot be cut.
 struct Slow {
     nfa: NFA,
     /// Makes the states of a deterministic automaton when they are needed. That
@@ -151,7 +300,7 @@ struct Slow {
 
 impl Slow {
     fn new(source: &str, flags: &str) -> Option<Self> {
-        let (nfa, _) = automaton(source, flags)?;
+        let nfa = Automaton::new(source, flags)?.nfa;
         let config = Config::new()
             .match_kind(MatchKind::LeftmostFirst)
             // For `\b` it then gives up at the first byte that is not ASCII.
@@ -167,32 +316,48 @@ impl Slow {
         })
     }
 
-    /// The signal is asked after each `piece` of the text, and more often when
-    /// that is not enough.
-    fn is_match(&self, text: &[u8], piece: usize, watch: &Watch<'_>) -> bool {
+    /// Looks for a match that begins at `start` or later. Not for an expression
+    /// that [`splits`](Facts::splits) characters.
+    fn search(
+        &self,
+        facts: &Facts,
+        text: &str,
+        start: usize,
+        piece: usize,
+        watch: &Watch<'_>,
+    ) -> Outcome {
         let caches = || self.caches.lock().unwrap_or_else(PoisonError::into_inner);
         let mut outcome = Outcome::GaveUp;
         if let Some(dfa) = &self.dfa {
             let cache = caches().pop();
             let mut cache = cache.unwrap_or_else(|| dfa.create_cache());
-            outcome = with_dfa(dfa, &mut cache, text, piece, watch);
+            outcome = with_dfa(dfa, &mut cache, text, start, piece, watch);
             caches().push(cache);
         }
         if outcome == Outcome::GaveUp {
-            outcome = with_nfa(&self.nfa, text, watch);
+            outcome = with_nfa(&self.nfa, Some(facts), text, start, watch);
         }
-        outcome == Outcome::Match
+        outcome
     }
 }
 
-fn with_dfa(dfa: &DFA, cache: &mut Cache, text: &[u8], piece: usize, watch: &Watch<'_>) -> Outcome {
-    let Ok(mut state) = dfa.start_state_forward(cache, &Input::new(text)) else {
+/// The signal is asked after each `piece` of the text.
+fn with_dfa(
+    dfa: &DFA,
+    cache: &mut Cache,
+    text: &str,
+    start: usize,
+    piece: usize,
+    watch: &Watch<'_>,
+) -> Outcome {
+    let input = Input::new(text).range(start..);
+    let Ok(mut state) = dfa.start_state_forward(cache, &input) else {
         return Outcome::GaveUp;
     };
-    let mut at = 0;
+    let mut at = start;
     cache.search_start(at);
     let outcome = 'text: {
-        for part in text.chunks(piece) {
+        for part in text.as_bytes()[start..].chunks(piece) {
             if !watch.go_on(UNITS) {
                 break 'text Outcome::Stopped;
             }
@@ -230,14 +395,30 @@ fn with_dfa(dfa: &DFA, cache: &mut Cache, text: &[u8], piece: usize, watch: &Wat
 }
 
 /// Goes through the text with all states at once that a match could be in.
-/// Slow, and it always comes to an end.
-fn with_nfa(nfa: &NFA, text: &[u8], watch: &Watch<'_>) -> Outcome {
+/// Slow, and it always comes to an end. `facts` let it leave out places where no
+/// match begins.
+fn with_nfa(
+    nfa: &NFA,
+    facts: Option<&Facts>,
+    text: &str,
+    start: usize,
+    watch: &Watch<'_>,
+) -> Outcome {
+    let bytes = text.as_bytes();
     let mut now = States::new(nfa);
     let mut next = States::new(nfa);
-    if now.add(nfa, nfa.start_anchored(), text, 0) {
-        return Outcome::Match;
-    }
-    for (at, &byte) in text.iter().enumerate() {
+    let mut at = start;
+    // A match can begin at each place, unless there is a `^` for the text.
+    let mut is_match = now.add(nfa, nfa.start_anchored(), bytes, at);
+    loop {
+        if is_match && text.is_char_boundary(at) {
+            return Outcome::Match;
+        }
+        let Some(&byte) = bytes.get(at) else {
+            return Outcome::NoMatch;
+        };
+        at += 1;
+        is_match = false;
         for &state in &now.reading {
             let found = match nfa.state(state) {
                 State::ByteRange { trans } if trans.matches_byte(byte) => Some(trans.next),
@@ -245,20 +426,26 @@ fn with_nfa(nfa: &NFA, text: &[u8], watch: &Watch<'_>) -> Outcome {
                 State::Dense(dense) => dense.matches_byte(byte),
                 _ => None,
             };
-            if found.is_some_and(|found| next.add(nfa, found, text, at + 1)) {
-                return Outcome::Match;
+            if let Some(found) = found {
+                is_match |= next.add(nfa, found, bytes, at);
             }
-        }
-        // A match can begin at each place, unless there is a `^` for the text.
-        if !nfa.is_always_start_anchored() {
-            if next.add(nfa, nfa.start_anchored(), text, at + 1) {
-                return Outcome::Match;
-            }
-        } else if next.reading.is_empty() {
-            return Outcome::NoMatch;
         }
         now.looks += now.reading.len();
         now.reading.clear();
+        if nfa.is_always_start_anchored() {
+            if next.reading.is_empty() && !is_match {
+                return Outcome::NoMatch;
+            }
+        } else {
+            if next.reading.is_empty() && !is_match && text.is_char_boundary(at) {
+                // No match has begun, so the next one can be looked for.
+                match facts.map_or(Some(at), |facts| facts.begin(text, at)) {
+                    Some(begin) => at = begin,
+                    None => return Outcome::NoMatch,
+                }
+            }
+            is_match |= next.add(nfa, nfa.start_anchored(), bytes, at);
+        }
         std::mem::swap(&mut now, &mut next);
         let looks = now.looks + next.looks;
         if looks >= LOOKS_IN_UNIT {
@@ -268,7 +455,6 @@ fn with_nfa(nfa: &NFA, text: &[u8], watch: &Watch<'_>) -> Outcome {
             }
         }
     }
-    Outcome::NoMatch
 }
 
 /// The states at one place of the text.
@@ -296,6 +482,7 @@ impl States {
     /// Adds a state, and all that it leads to without reading a byte. Says
     /// whether one of them is the end of a match.
     fn add(&mut self, nfa: &NFA, state: StateID, text: &[u8], at: usize) -> bool {
+        let mut is_match = false;
         self.open.push(state);
         while let Some(state) = self.open.pop() {
             self.looks += 1;
@@ -316,60 +503,58 @@ impl States {
                 State::BinaryUnion { alt1, alt2 } => self.open.extend([*alt1, *alt2]),
                 State::Capture { next, .. } => self.open.push(*next),
                 State::Fail => {}
-                State::Match { .. } => return true,
+                State::Match { .. } => is_match = true,
             }
         }
-        false
+        is_match
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc;
-    use std::time::Duration;
-
     use proptest::prelude::*;
     use proptest::sample::select;
 
     use super::super::pattern::Pattern;
-    use super::super::watch::ASKED;
+    use super::super::watch::{ASKED, SET_AFTER};
     use super::*;
     use crate::cancel::Cancel;
 
-    /// All ways to search say the same as `regex`. `None` when the expression
-    /// does not compile, and otherwise whether the lazy automaton could tell.
+    /// All ways to search say the same as `regex`, and the search itself does.
+    /// Says whether the lazy automaton could tell. `None` when the expression
+    /// does not compile.
     fn check(source: &str, flags: &str, text: &str) -> Option<bool> {
         let pattern = Pattern::new(source, flags).ok()?;
-        let cancel = Cancel::new();
+        let (search, cancel) = (&pattern.search, Cancel::new());
         let watch = Watch::new(&cancel);
-        let slow = Slow::new(source, flags).expect("it compiles");
-        let expected = pattern.search.regex.is_match(text);
+        let (facts, slow) = (search.facts(&watch)?, search.slow()?);
         let shown = format!("/{source}/{flags} on {text:?}");
+        let expected = search.regex.find(text).is_some();
         let outcome = if expected {
             Outcome::Match
         } else {
             Outcome::NoMatch
         };
-        assert_eq!(
-            with_nfa(&slow.nfa, text.as_bytes(), &watch),
-            outcome,
-            "{shown}"
-        );
-        for piece in [1, 3, 1_000] {
-            assert_eq!(
-                slow.is_match(text.as_bytes(), piece, &watch),
-                expected,
-                "{shown}"
-            );
+        assert_eq!(search.is_match(text, &watch), expected, "{shown}");
+        let found = with_nfa(&slow.nfa, None, text, 0, &watch);
+        assert_eq!(found, outcome, "{shown}: all states");
+        if facts.splits {
+            return Some(true);
         }
-        if let Some(longest) = pattern.search.longest {
-            for piece in [1, 2, 5] {
-                let found = in_windows(&pattern.search.regex, text, piece, longest, &watch);
-                assert_eq!(found, expected, "{shown} in pieces of {piece}");
-            }
+        assert_eq!(search.regex.is_match(text), expected, "{shown}: the crate");
+        let Some(start) = facts.begin(text, 0) else {
+            assert!(!expected, "{shown}: no beginning");
+            return Some(true);
+        };
+        let found = with_nfa(&slow.nfa, Some(facts), text, start, &watch);
+        assert_eq!(found, outcome, "{shown}: all states, with leaps");
+        for piece in [1, 2, 3, 5, 8, 20] {
+            let found = in_windows(&search.regex, facts, text, start, piece, &watch);
+            let found = found.unwrap_or_else(|rest| slow.search(facts, text, rest, piece, &watch));
+            assert_eq!(found, outcome, "{shown}: windows of {piece}");
         }
         let dfa = slow.dfa.as_ref().expect("it is small");
-        let found = with_dfa(dfa, &mut dfa.create_cache(), text.as_bytes(), 2, &watch);
+        let found = with_dfa(dfa, &mut dfa.create_cache(), text, start, 2, &watch);
         assert!(
             found == outcome || found == Outcome::GaveUp,
             "{shown}: {found:?}"
@@ -380,8 +565,8 @@ mod tests {
     #[test]
     fn the_fixed_expressions_equal_the_crate() {
         let texts = [
-            "", "a", "é", "aé b", "a\nb", "\n", "a\n", "\r\n", "AB", "ſk", "K", "ab12", "12",
-            "漢😀", "_-_",
+            "", "a", "é", "aé b", "aéa", "xéy", "éa", "a\nb", "\n", "a\n", "\r\n", "AB", "ſk", "K",
+            "ab12", "12", "漢😀", "_-_", "a b,c", "xx y",
         ];
         for source in [
             "",
@@ -416,6 +601,18 @@ mod tests {
             "(a?){3}b",
             r"\x{e9}",
             ".{2}",
+            r"x\w*$",
+            r"\w+$",
+            r"a\w*\b",
+            r"(?-u:\B)",
+            r"(?-u:\B)|x\w*y",
+            r"(?-u:\B)|x[0-9]*y",
+            r"(?-u:\B)a",
+            r"(?-u:\b{start-half})",
+            r"(?-u:\b{end-half})",
+            r"(?-u:\b{end-half})$",
+            r"é(?-u:\B)",
+            r"(?-u:\b{end-half}\B)\b",
         ] {
             for flags in ["", "i", "m", "s", "x", "imsx"] {
                 for text in texts {
@@ -425,7 +622,7 @@ mod tests {
         }
         // Only for this it needs the other way.
         assert_eq!(check(r"\bb", "", "a b"), Some(true));
-        assert_eq!(check(r"\bb", "", "é b"), Some(false));
+        assert_eq!(check(r"\bb.*x", "", "b é"), Some(false));
     }
 
     proptest! {
@@ -434,53 +631,136 @@ mod tests {
         #[test]
         fn every_way_to_search_equals_the_crate(
             source in prop::collection::vec(select(&[
-                "a", "b", "é", "k", ".", "[a-c]", "[^a]", r"\w", r"\W", r"\d", r"\s", r"\b", r"\B", "^", "$",
-                r"\z", r"\pL", "(", ")", "(?:", ")", "|", "*", "+", "?", "??", "{2}", "{0,3}", "{2,}", "(?i)", "(?m)",
+                "a", "b", "x", "é", "k", ".", "[a-c]", "[^a]", r"\w", r"\w*", r"\W", r"\d", r"\s", r"\b", r"\B",
+                "^", "$", r"\z", r"\A", r"\pL", "(", ")", "(?:", ")", "|", "|", "|", "*", "+", "?", "??", "{2}",
+                "{0,3}", "{2,}", "(?i)", "(?m)", "(?s)", r"(?-u:\B)", r"(?-u:\B)", r"(?-u:\b)",
+                r"(?-u:\b{start-half})", r"(?-u:\b{end-half})", r"\b{start-half}", r"\b{end-half}",
+                r"\b{start}", r"(?-u:\b{end})",
             ][..]), 0..9),
             flags in select(&["", "i", "m", "s", "ms"][..]),
             text in prop::collection::vec(
-                select(&["a", "b", "c", "é", "K", "\u{212a}", "1", " ", "\n", "\r", "_", "😀"][..]), 0..12),
+                select(&["a", "b", "c", "x", "é", "é", "漢", "K", "\u{212a}", "1", " ", ",", "\n", "\r", "_", "😀"][..]),
+                0..14),
         ) {
             check(&source.concat(), flags, &text.concat());
         }
     }
 
-    /// The signal is set before, and a search that nobody asks needs hours here.
+    /// The length of a text decides how it is searched, and not what is found.
     #[test]
-    fn a_search_can_be_stopped() {
-        for source in [
-            "[a-m].{1000}[0-9]",
-            "(?:(?:a{0,20}){0,20}){0,200}[^ -~]",
-            r"(?:\b[a-m]?){20000}[^ -~]",
-            // In windows.
-            "[a-m].{20}[0-9]",
-        ] {
-            let (sender, receiver) = mpsc::channel();
-            std::thread::spawn(move || {
-                let pattern = Pattern::new(source, "").expect("it compiles");
-                let cancel = Cancel::new();
-                cancel.cancel();
-                let watch = Watch::new(&cancel);
-                let text = "abcdefgh ijklm".repeat(1 << 20);
-                let found = pattern.search.is_match(&text, &watch);
-                // Also when the lazy automaton has given up already.
-                let slow = Slow::new(source, "").expect("it compiles");
-                let outcome = with_nfa(&slow.nfa, text.as_bytes(), &watch);
-                let _ = sender.send((found, outcome));
-            });
-            let found = receiver.recv_timeout(Duration::from_secs(20));
-            assert_eq!(found, Ok((false, Outcome::Stopped)), "{source}");
+    fn a_match_in_a_character_is_none_at_any_length() {
+        let cancel = Cancel::new();
+        let watch = Watch::new(&cancel);
+        for source in [r"(?-u:\B)|x\w*y", r"(?-u:\B)|x[0-9]*y"] {
+            let pattern = Pattern::new(source, "").expect("it compiles");
+            for times in [4, 7_000, 350_000] {
+                let text = "aé".repeat(times) + "a";
+                assert!(!pattern.search.is_match(&text, &watch), "{source}, {times}");
+                let text = text + "é";
+                assert!(pattern.search.is_match(&text, &watch), "{source}, {times}");
+            }
         }
     }
 
-    #[test]
-    fn windows_ask_the_signal() {
-        let regex = Regex::new("b").expect("it is valid");
+    /// The signal says "stop" when it is asked for the third time in a search.
+    fn stops(source: &str, text: &str, way: impl Fn(&Search, &Watch<'_>) -> Option<Outcome>) {
+        let pattern = Pattern::new(source, "").expect("it compiles");
         let cancel = Cancel::new();
-        let found = |watch: &Watch<'_>| in_windows(&regex, "aaaaaaab", 1, 1, watch);
-        assert!(found(&Watch::new(&cancel)));
-        cancel.cancel();
-        assert!(!found(&Watch::new(&cancel)), "it goes on");
+        let watch = Watch::new(&cancel);
+        // What is made only once is not the search.
+        pattern.search.facts(&watch).expect("it compiles");
+        pattern.search.slow().expect("it compiles");
+        let before = ASKED.get();
+        SET_AFTER.set(Some(3));
+        let outcome = way(&pattern.search, &watch);
+        SET_AFTER.set(None);
+        assert!(
+            cancel.is_cancelled(),
+            "{source}: {} questions",
+            ASKED.get() - before
+        );
+        assert_eq!(ASKED.get() - before, 3, "{source}: it goes on");
+        assert_eq!(
+            outcome.unwrap_or(Outcome::Stopped),
+            Outcome::Stopped,
+            "{source}"
+        );
+        assert!(text.len() > 1 << 16);
+    }
+
+    #[test]
+    fn every_way_to_search_can_be_stopped() {
+        let words = "abcdefgh ijklm, nöp ".repeat(1 << 16);
+        let letters = "abcdefghijklm".repeat(1 << 16);
+        let split = "aé".repeat(1 << 20) + "a";
+        let piece = 1 << 10;
+        // Which way it goes is as a filter has it.
+        for (source, text) in [
+            ("[a-m].{20}[0-9]", &words),
+            (r"\w+@\w+", &words),
+            (r"\bab.*7", &words),
+            ("[a-m].{1000}[0-9]", &letters),
+            ("(?:(?:a{0,20}){0,20}){0,100}[^ -~]", &letters),
+            (r"(?-u:\B)|7", &split),
+        ] {
+            stops(source, text, |search, watch| {
+                assert!(!search.is_match(text, watch));
+                None
+            });
+        }
+        // Each way by itself.
+        stops("[a-m]{2}[0-9]", &words, |search, watch| {
+            let facts = search.facts(watch)?;
+            in_windows(&search.regex, facts, &words, 0, piece, watch).ok()
+        });
+        stops("[a-m]+[0-9]", &words, |search, watch| {
+            let facts = search.facts(watch)?;
+            in_windows(&search.regex, facts, &words, 0, piece, watch).ok()
+        });
+        stops("[a-m]+[0-9]", &letters, |search, watch| {
+            let dfa = search.slow()?.dfa.as_ref()?;
+            Some(with_dfa(
+                dfa,
+                &mut dfa.create_cache(),
+                &letters,
+                0,
+                piece,
+                watch,
+            ))
+        });
+        stops("[a-m]{1,20}[0-9]", &letters, |search, watch| {
+            Some(with_nfa(&search.slow()?.nfa, None, &letters, 0, watch))
+        });
+    }
+
+    /// The lazy automaton needs a new state for each byte here. That it gives up
+    /// says nothing about the text.
+    #[test]
+    fn a_match_is_found_after_the_lazy_automaton_gave_up() {
+        let mut random = 88_172_645_463_325_252_u64;
+        let mut letter = || {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            char::from(b'a' + (random >> 20) as u8 % 20)
+        };
+        let text: String = (0..100_000).map(|_| letter()).collect();
+        let pattern = Pattern::new(".*[a-m][a-z]{300}[0-9]", "").expect("it compiles");
+        let (search, cancel) = (&pattern.search, Cancel::new());
+        let watch = Watch::new(&cancel);
+        let slow = search.slow().expect("it compiles");
+        for (text, is_match) in [
+            (text.clone() + "a" + &"b".repeat(300) + "7", true),
+            (text, false),
+        ] {
+            let dfa = slow.dfa.as_ref().expect("it is small enough");
+            let found = with_dfa(dfa, &mut dfa.create_cache(), &text, 0, 1_000, &watch);
+            assert_eq!(found, Outcome::GaveUp);
+            let facts = search.facts(&watch).expect("it compiles");
+            let outcome = slow.search(facts, &text, 0, 1_000, &watch);
+            assert_eq!(outcome == Outcome::Match, is_match);
+            assert_eq!(search.is_match(&text, &watch), is_match);
+        }
     }
 
     /// Many short searches are as much work as a long one.
@@ -490,13 +770,21 @@ mod tests {
         let asked = |source: &str, text: &str| {
             let pattern = Pattern::new(source, "").expect("it compiles");
             let watch = Watch::new(&cancel);
+            assert!(!pattern.search.is_match(text, &watch));
             let before = ASKED.get();
             for _ in 0..100 {
                 assert!(!pattern.search.is_match(text, &watch));
             }
             ASKED.get() - before
         };
-        assert_eq!(asked("[0-9]", "abc"), 0);
-        assert!(asked("(?:[ab]?){20000}[^ -~]", "abab") > 0);
+        assert!(asked("[0-9]", "abc") <= 1);
+        assert!(asked("(?:[ab]?){20000}[^ -~]", "abab") > 3);
+    }
+
+    #[test]
+    fn an_expression_that_only_compiles_costs_no_more() {
+        let pattern = Pattern::new(r"\w{1,20}", "").expect("it compiles");
+        assert!(pattern.search.facts.get().is_none());
+        assert!(pattern.search.slow.get().is_none());
     }
 }
