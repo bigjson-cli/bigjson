@@ -412,6 +412,27 @@ it('a filter that no longer opens is dropped', async () => {
   expect(notice).not.toHaveBeenCalled();
 });
 
+it('a filter that is dropped leaves what was typed since', async () => {
+  const { session, backend, file } = await show();
+  await session.setFilter('odd == true');
+  session.draftFilter('n > 5');
+  backend.reply = (message) =>
+    message.op === 'view.open' && message.spec ? failure('filter', 'This filter is too long') : undefined;
+  await session.reload(file(0));
+  await until(() => Boolean(session.place?.windows), 'all records');
+  expect(session.place).toMatchObject({ filter: null, draft: 'n > 5', refused: null });
+  expect(session.notice).toBe('This filter is too long');
+});
+
+it('a fault of a panel is not taken for one of the filter', async () => {
+  const { session } = await show();
+  session.on('filter', () => {
+    if (session.place?.filter) throw new Error('a panel');
+  });
+  await expect(session.setFilter('odd == true')).rejects.toThrow('a panel');
+  expect(session.place).toMatchObject({ filter: { text: 'odd == true' }, refused: null });
+});
+
 it('the same filter again opens nothing', async () => {
   const { session, filters, history } = await show();
   await session.setFilter('odd == true');

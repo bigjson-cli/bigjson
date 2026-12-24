@@ -504,55 +504,52 @@ export class Session {
     place.failed = null;
     const { info } = place.file;
     const isWanted = () => place.opening === request;
-    try {
-      const { view, stopCount, early } = await this.#openView({
-        file: info.id,
-        container: place.path,
-        spec: text ? { mode: 'filter', text } : null,
-      });
-      if (!isWanted()) {
-        client.request('view.close', { view: view.id }).catch(nothing);
-        return false;
-      }
-      const windows = this.#windowsOf(place, view, limits, text !== '');
-      const isHeld = held !== undefined && (await isLoaded(client, windows, held.id));
-      if (!isWanted() || client.state !== 'open') {
-        windows.close();
-        return false;
-      }
-      const isFirst = place.windows === null;
-      place.opening = null;
-      place.takeView(windows, stopCount);
-      place.filter = text ? { text, highlights: view.highlights ?? [] } : null;
-      place.count = early.count ?? null;
-      place.isBroken = early.isBroken ?? false;
-      if (view.records !== null) place.progress((view.end ?? 0) - view.start, view.records, true);
-      if (held) {
-        place.draft = '';
-        place.refused = null;
-      }
-      if (place !== this.#place) return true;
-      this.#act(() => {
-        if (isHeld) {
-          const change = () => {
-            place.anchor = { id: held.id, line: 0, px: 0 };
-            this.#view.show(place);
-          };
-          this.#view.update(change, held);
-          this.#view.flash(held.id);
-        } else {
-          this.#view.show(place);
-        }
-        if (isFirst) this.emit('place');
-        this.emit('filter');
-        this.emit('count');
-        this.#tellPartGone();
-      });
-      return true;
-    } catch (error) {
+    const spec = text ? ({ mode: 'filter', text } as const) : null;
+    const opened = await this.#openView({ file: info.id, container: place.path, spec }).catch((error) => {
       if (isWanted()) this.#openFailed(place, text, asError(error));
+      return null;
+    });
+    if (!opened) return false;
+    const { view, stopCount, early } = opened;
+    if (!isWanted()) {
+      client.request('view.close', { view: view.id }).catch(nothing);
       return false;
     }
+    const windows = this.#windowsOf(place, view, limits, text !== '');
+    const isHeld = held !== undefined && (await isLoaded(client, windows, held.id));
+    if (!isWanted() || client.state !== 'open') {
+      windows.close();
+      return false;
+    }
+    const isFirst = place.windows === null;
+    place.opening = null;
+    place.takeView(windows, stopCount);
+    place.filter = text ? { text, highlights: view.highlights ?? [] } : null;
+    place.count = early.count ?? null;
+    place.isBroken = early.isBroken ?? false;
+    if (view.records !== null) place.progress((view.end ?? 0) - view.start, view.records, true);
+    if (held) {
+      place.draft = '';
+      place.refused = null;
+    }
+    if (place !== this.#place) return true;
+    this.#act(() => {
+      if (isHeld) {
+        const change = () => {
+          place.anchor = { id: held.id, line: 0, px: 0 };
+          this.#view.show(place);
+        };
+        this.#view.update(change, held);
+        this.#view.flash(held.id);
+      } else {
+        this.#view.show(place);
+      }
+      if (isFirst) this.emit('place');
+      this.emit('filter');
+      this.emit('count');
+      this.#tellPartGone();
+    });
+    return true;
   }
 
   /** The first count, or a fault, can come before the answer was read. */
@@ -599,7 +596,9 @@ export class Session {
       if (text && (code === 'filter' || code === 'regex')) {
         // It was applied, but it cannot be opened again: it becomes a draft.
         if (!place.windows && place.filter?.text === text) {
-          if (!place.isDraft) place.draft = text;
+          // Unless another text stands there: that one stays.
+          if (place.isDraft) this.tell(message);
+          else place.draft = text;
           place.filter = null;
         }
         // What was typed meanwhile is another text.
