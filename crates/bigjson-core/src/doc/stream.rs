@@ -158,13 +158,13 @@ impl<'a> Stream<'a> {
 /// [`detect_kind`](super::detect_kind).
 pub(super) fn starts_with_a_line(bytes: &dyn ReadAt, start: u64) -> Result<bool, Error> {
     let limit = bytes.size().min(start + KIND_PROBE_BYTES);
-    let Some(line_end) = find(bytes, start, limit, |byte| byte == b'\n')? else {
+    let cancel = Cancel::new();
+    let Some(line_end) = find(bytes, start, limit, &cancel, |byte| byte == b'\n')? else {
         return Ok(false);
     };
-    if find(bytes, line_end, limit, |byte| !is_space(byte))?.is_none() {
+    if find(bytes, line_end, limit, &cancel, |byte| !is_space(byte))?.is_none() {
         return Ok(false);
     }
-    let cancel = Cancel::new();
     let mut line = Stream::new(bytes, Machine::strict(start), line_end, true, &cancel);
     loop {
         match line.next()? {
@@ -176,15 +176,20 @@ pub(super) fn starts_with_a_line(bytes: &dyn ReadAt, start: u64) -> Result<bool,
 }
 
 /// The offset of the first byte that fits, from `start` on and before `limit`.
+/// The signal is asked before each read.
 pub(super) fn find(
     bytes: &dyn ReadAt,
     start: u64,
     limit: u64,
+    cancel: &Cancel,
     fits: impl Fn(u8) -> bool,
 ) -> Result<Option<u64>, Error> {
     let mut at = start;
     let mut piece = FIRST_PIECE_BYTES;
     while at < limit {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         let buffer = read(bytes, Span::new(at, limit.min(at + piece)))?;
         if let Some(found) = buffer.iter().position(|&byte| fits(byte)) {
             return Ok(Some(at + found as u64));

@@ -12,6 +12,7 @@ use bigjson_core::container::{
 };
 use bigjson_core::doc::{Containers, Content, Opened, Outline, OutlinePart, draw, read_value};
 use bigjson_core::error::{Error, ErrorCode};
+use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::ContainerKind;
 use bigjson_core::limits::{
     BEGINNING_BYTES, CHUNK_BYTES, COPY_MAX_BYTES, DRAW_CHECK_MAX_BYTES, NESTED_INDEX_ABOVE_BYTES,
@@ -1447,4 +1448,105 @@ fn a_record_that_ends_where_the_index_has_come_is_found() {
             assert_eq!(end, Some(piece as u64 - 1), "{last}");
         });
     }
+}
+
+/// A gibibyte of blanks. The third read sets the signal.
+struct Blanks {
+    reads: AtomicU64,
+    cancel: Cancel,
+}
+
+impl ReadAt for Blanks {
+    fn size(&self) -> u64 {
+        bigjson_core::limits::GIB
+    }
+
+    fn read_at(&self, _offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        if self.reads.fetch_add(1, Ordering::Relaxed) == 2 {
+            self.cancel.cancel();
+        }
+        buffer.fill(b' ');
+        Ok(buffer.len())
+    }
+}
+
+#[test]
+fn opening_over_white_space_can_be_stopped() {
+    let cancel = Cancel::new();
+    let bytes = Arc::new(Blanks {
+        reads: AtomicU64::new(0),
+        cancel: cancel.clone(),
+    });
+    let opened =
+        Containers::new().document_until(Arc::clone(&bytes) as Arc<dyn ReadAt>, 0, &cancel);
+    let error = opened.err().expect("it stops");
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert!(bytes.reads.load(Ordering::Relaxed) <= 6);
+}
+
+/// Keeps the end of the read that went furthest.
+struct Furthest {
+    bytes: Vec<u8>,
+    end: AtomicU64,
+}
+
+impl Furthest {
+    fn new(text: impl Into<Vec<u8>>) -> Arc<Self> {
+        Arc::new(Self {
+            bytes: text.into(),
+            end: AtomicU64::new(0),
+        })
+    }
+}
+
+impl ReadAt for Furthest {
+    fn size(&self) -> u64 {
+        self.bytes.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let end = offset + buffer.len() as u64;
+        self.end.fetch_max(end, Ordering::Relaxed);
+        self.bytes.read_at(offset, buffer)
+    }
+}
+
+/// The first line of a file, as a record of its container.
+fn first_line(bytes: &Arc<Furthest>) -> (Lines, Record) {
+    let lines = Lines::new(Arc::clone(bytes) as Arc<dyn ReadAt>, 0, None);
+    let record = ask(&lines, Place::Record(0), Direction::Forward, 1).records[0];
+    bytes.end.store(0, Ordering::Relaxed);
+    (lines, record)
+}
+
+#[test]
+fn a_broken_line_ends_where_it_ends() {
+    let bytes = Furthest::new("{\"a\":\n1}\n");
+    let (lines, line) = first_line(&bytes);
+    let broken = Validity::Broken(JsonError {
+        fault: JsonFault::Incomplete,
+        offset: 5,
+    });
+    let drawn = draw(&lines, &line, false).expect("it reads");
+    assert_eq!(
+        (drawn.line.text.as_str(), drawn.validity),
+        ("{\"a\":", broken)
+    );
+    let opened = read_value(&lines, &line, &[], false, &Cancel::new()).expect("it reads");
+    assert_eq!(opened.content, Content::Text("{\"a\":".to_owned()));
+    assert_eq!(opened.validity, broken);
+    assert_eq!(bytes.end.load(Ordering::Relaxed), 5);
+}
+
+#[test]
+fn an_outline_reads_only_its_record() {
+    let long = "x".repeat(2_000_000);
+    let first = format!("{{\"a\":{{\"b\":[1,2],\"c\":\"{long}\",\"d\":3}},\"e\":4}}");
+    let bytes = Furthest::new(format!("{first}\n{{\"f\":5}}\n"));
+    let (lines, line) = first_line(&bytes);
+    for path in [vec![], vec![key("a")]] {
+        let opened = read_value(&lines, &line, &path, false, &Cancel::new()).expect("it reads");
+        assert!(matches!(opened.content, Content::Outline(_)));
+    }
+    assert_eq!(bytes.end.load(Ordering::Relaxed), first.len() as u64);
 }

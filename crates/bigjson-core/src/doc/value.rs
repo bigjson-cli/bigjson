@@ -181,9 +181,10 @@ impl List {
         registry: Arc<Registry>,
         bytes: Arc<dyn ReadAt>,
         start: u64,
+        cancel: &Cancel,
     ) -> Result<Self, Error> {
         let limit = bytes.size();
-        let start = find(&*bytes, start, limit, |byte| !is_space(byte))?.unwrap_or(limit);
+        let start = find(&*bytes, start, limit, cancel, |byte| !is_space(byte))?.unwrap_or(limit);
         let mut first = [0];
         bytes.read_at(start, &mut first)?;
         let shape = match first {

@@ -27,10 +27,10 @@ All in `crates/bigjson-core/`.
 
 ## Task 1: Findings of phase 1 in `doc`
 
-- [ ] `opening_over_white_space_can_be_stopped` (`tests/doc_property.rs`): a source with 1 GiB of blanks sets the signal at its third read; `Error::Cancelled` after at most 6 reads.
-- [ ] `a_broken_line_ends_where_it_ends` (`tests/doc_property.rs`): the lines `{"a":` and `1}`; `draw` and `read_value` of the first give its text and `Incomplete` at 5; no read goes behind its end.
-- [ ] Added: `an_outline_reads_only_its_record` (`tests/doc_property.rs`): a line above 1 MiB before another one; opening it, and a value in it, reads nothing behind its end.
-- [ ] Commit.
+- [x] `opening_over_white_space_can_be_stopped` (`tests/doc_property.rs`): a source with 1 GiB of blanks sets the signal at its third read; `Error::Cancelled` after at most 6 reads.
+- [x] `a_broken_line_ends_where_it_ends` (`tests/doc_property.rs`): the lines `{"a":` and `1}`; `draw` and `read_value` of the first give its text and `Incomplete` at 5; no read goes behind its end.
+- [x] Added: `an_outline_reads_only_its_record` (`tests/doc_property.rs`): a line above 1 MiB before another one; opening it, and a value in it, reads nothing behind its end.
+- [x] Commit.
 
 ## Task 2: Chunks of lines
 

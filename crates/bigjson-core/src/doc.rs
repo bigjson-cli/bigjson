@@ -117,10 +117,27 @@ impl Containers {
         bytes: Arc<dyn ReadAt>,
         start: u64,
     ) -> Result<Arc<dyn Container>, Error> {
+        self.document_until(bytes, start, &Cancel::new())
+    }
+
+    /// As [`document`](Self::document), and the search for the first byte of the
+    /// value can be stopped: a file can begin with any amount of white space.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`document`](Self::document), and [`Error::Cancelled`] soon after
+    /// `cancel` is set.
+    pub fn document_until(
+        &self,
+        bytes: Arc<dyn ReadAt>,
+        start: u64,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn Container>, Error> {
         Ok(Arc::new(List::document(
             Arc::clone(&self.registry),
             bytes,
             start,
+            cancel,
         )?))
     }
 
