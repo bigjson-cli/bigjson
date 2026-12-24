@@ -123,6 +123,14 @@ export async function wheel(page: Page, pixels: number, times = 1): Promise<void
 export const query = (page: Page): Locator => page.locator('#query');
 
 /**
+ * Waits until the answer of the program for this very text is there, and with it
+ * its completions. Before that, `Tab` and `Enter` take none of them.
+ */
+export async function answered(page: Page, lastWord: string): Promise<void> {
+  await expect(page.locator('#query-mirror [class^="t-"]').last()).toHaveText(lastWord);
+}
+
+/**
  * Presses `Enter` in the filter with the completion list closed. With the list open,
  * `Enter` takes a completion, and whether it has opened yet is a matter of time.
  */
@@ -142,11 +150,15 @@ export const count = (page: Page): Locator => page.locator('#st-count');
 
 /** The number of matches, once the count is done. */
 export async function matches(page: Page): Promise<number> {
-  await expect(count(page)).toContainText('counted in');
-  const text = (await count(page).textContent()) ?? '';
-  const found = /^([\d,]+) match/.exec(text)?.[1];
-  if (!found) throw new Error(`No number of matches in ${text}`);
-  return Number(found.replaceAll(',', ''));
+  // Until the view of the typed filter is there, the count is that of the one before.
+  await expect(page.locator('#filter-summary')).not.toHaveText(/applying…|Enter to apply/);
+  let found: string | undefined;
+  await expect(async () => {
+    const text = (await count(page).textContent()) ?? '';
+    found = /^([\d,]+) match .* counted in /.exec(text)?.[1];
+    expect(found, `the count is done: ${text}`).toBeDefined();
+  }).toPass();
+  return Number(found?.replaceAll(',', ''));
 }
 
 /** The numbers of the rows that are on the screen, from the top. */

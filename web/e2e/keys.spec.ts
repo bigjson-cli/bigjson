@@ -2,6 +2,7 @@
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
 import {
+  answered,
   applyTyped,
   count,
   expect,
@@ -186,6 +187,7 @@ test('every shortcut', async ({ page, run }) => {
 
   await test.step('Tab accepts a completion, Enter applies the filter', async () => {
     await page.keyboard.type('stat');
+    await answered(page, 'stat');
     await expect(list.getByRole('option').first()).toContainText('status');
     await press('Tab');
     await expect(input).toHaveValue(/^status ?$/);
@@ -215,17 +217,21 @@ test('every shortcut', async ({ page, run }) => {
     await press('ArrowDown');
     await press('ArrowUp');
     await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
-    const label = (await options.nth(1).locator('.label, .text, span').first().textContent()) ?? '';
-    await press('Enter');
-    await expect(list).toBeHidden();
-    await expect(input).not.toHaveValue('');
+    const label = (await options.nth(1).locator('.text').textContent()) ?? '';
     expect(label).not.toBe('');
+    await press('Enter');
+    // The list of what may come next can open at once, so it is not looked at.
+    await expect(input).toHaveValue(new RegExp(`^${label.replaceAll('.', '\\.')} ?$`));
+    await input.blur();
+    await page.locator('#viewport').focus();
   });
 
   await test.step('Esc goes back to the applied filter', async () => {
     await input.fill('total > 1');
+    // With the list closed; with it open, `Esc` only closes it.
+    await input.blur();
+    await input.focus();
     await press('Escape');
-    if ((await input.inputValue()) !== applied) await press('Escape');
     await expect(input).toHaveValue(applied);
   });
 

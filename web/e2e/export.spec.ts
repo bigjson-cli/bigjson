@@ -134,17 +134,18 @@ test('stops a waiting export', async ({ page, run, context }, testInfo) => {
   const path = large();
   const program = await run({ files: [path] });
   const output = testInfo.outputPath('.');
-  const open = async (on: Page, name: string) => {
+  const open = async (on: Page, name: string, words: number) => {
     await openPage(on, program);
-    // Every record: the two that run write the whole file, so that they take long.
-    await filterBy(on, '$line > 0 or $valid == false');
+    // A filter of its own, and a slow one: its export waits for its pass, so the two
+    // that run take long. The first record matches at once, so that one can click.
+    await filterBy(on, `$line == 1 or $raw matches /(\\w+\\W+){${words}}\\d{9}/`);
     await openExport(on);
     await writeTo(on, testInfo.outputPath(name));
   };
   // Two exports run at once, so these two hold the third back.
   const others = [await context.newPage(), await context.newPage()];
-  for (const [at, other] of others.entries()) await open(other, `running-${at}.jsonl`);
-  await open(page, 'waiting.jsonl');
+  for (const [at, other] of others.entries()) await open(other, `running-${at}.jsonl`, 40 + at);
+  await open(page, 'waiting.jsonl', 42);
   dropFromMemory(path);
   for (const other of others) await exportButton(other).click();
   await exportButton(page).click();

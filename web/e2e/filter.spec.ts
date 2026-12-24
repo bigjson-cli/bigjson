@@ -4,6 +4,7 @@ import { appendFileSync, copyFileSync, existsSync, readFileSync, statSync, trunc
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
 import {
+  answered,
   applyTyped,
   count,
   expect,
@@ -61,6 +62,7 @@ test('filters by typing', async ({ page, run }) => {
   await page.keyboard.press('/');
   await page.keyboard.type('lev');
   await expect(page.getByRole('option', { name: /\blevel\b/ })).toBeVisible();
+  await answered(page, 'lev');
   await page.keyboard.press('Tab');
   await expect(query(page)).toHaveValue(/^level ?$/);
   await page.keyboard.type(' == "error"');
@@ -146,7 +148,7 @@ test('stops a search and a count', async ({ page, run }) => {
   dropFromMemory(path);
   await filterBy(page, 'needle == true');
   await page.locator('#st-cancel').click();
-  await expect(count(page)).toHaveText(/^counting stopped at \d+%$/);
+  await expect(count(page)).toHaveText(/^counting stopped at <?\d+%$/);
   await expect(page.locator('#st-cancel')).toBeHidden();
   await expect(page.locator('#count-progress')).toBeHidden();
 });
@@ -417,7 +419,6 @@ test('shows an estimated number and then the exact one', async ({ page, run }) =
     });
   });
   await filterBy(page, 'level == "error"');
-  await page.keyboard.press('Escape');
   await page.locator('#viewport').focus();
   await page.keyboard.press('End');
   await expect(page.locator('#st-index')).toHaveText('indexed', { timeout: 300_000 });
