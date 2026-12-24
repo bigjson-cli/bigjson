@@ -96,7 +96,7 @@ All in `crates/bigjson-core/`.
 
 ## Task 9: End
 
-- [ ] The tests 100 times in a row in a release build, also with `RUST_TEST_THREADS=1`; each new test seen to fail once; the full checks.
+- [x] The tests 100 times in a row in a release build, also with `RUST_TEST_THREADS=1`; each new test seen to fail once; the full checks.
 
 ## Decisions left to the package
 
