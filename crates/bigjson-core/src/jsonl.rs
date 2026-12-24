@@ -32,6 +32,7 @@ use crate::container::{
 use crate::error::Error;
 use crate::kind::ContainerKind;
 use crate::limits::{CACHED_INDEX_MIN_FILE_BYTES, CHUNK_BYTES, INDEX_CACHE_MAX_BYTES, KIB};
+use crate::saved::IndexFolder;
 use crate::source::{Identity, ReadAt};
 use crate::span::Span;
 
@@ -126,6 +127,25 @@ struct Claim<'a> {
 }
 
 /// Where the index of a file is kept between runs.
+#[derive(Clone)]
+pub enum Kept {
+    /// The cache folder: from
+    /// [`CACHED_INDEX_MIN_FILE_BYTES`] on, and the oldest go first when all take more
+    /// than [`INDEX_CACHE_MAX_BYTES`].
+    Cache(CacheEntry),
+    /// The folder of the file in a session: from
+    /// [`SESSION_INDEX_MIN_FILE_BYTES`](crate::limits::SESSION_INDEX_MIN_FILE_BYTES)
+    /// on. It is sealed, and no other file is ever removed. An index for another state
+    /// than `identity` is not used. So far nothing is kept there.
+    Session {
+        /// The folder of the file.
+        folder: IndexFolder,
+        /// The identity of the indexed file.
+        identity: Identity,
+    },
+}
+
+/// The place of a file in the cache folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CacheEntry {
     /// The cache folder. It is created when it is not there.
@@ -140,7 +160,7 @@ impl Lines {
     /// The lines of `bytes` from offset `start` on, which
     /// [`first_record_offset`](crate::source::first_record_offset) gives.
     ///
-    /// With a `cache`, and for a file of
+    /// With [`Kept::Cache`], and for a file of
     /// [`CACHED_INDEX_MIN_FILE_BYTES`]
     /// or more, a saved index with the same path and identity is taken over, and
     /// [`progress`](Container::progress) is then done at once. A complete
@@ -158,7 +178,11 @@ impl Lines {
     /// question for a number ends with [`End::Pending`](crate::container::End::Pending),
     /// and the caller calls [`index`](Container::index) again.
     #[must_use]
-    pub fn new(bytes: Arc<dyn ReadAt>, start: u64, cache: Option<CacheEntry>) -> Self {
+    pub fn new(bytes: Arc<dyn ReadAt>, start: u64, kept: Option<Kept>) -> Self {
+        let cache = match kept {
+            Some(Kept::Cache(entry)) => Some(entry),
+            Some(Kept::Session { .. }) | None => None,
+        };
         Self::with_sizes(bytes, start, cache, Sizes::default())
     }
 
@@ -206,6 +230,10 @@ impl Lines {
             saving: Mutex::new(()),
         }
     }
+
+    /// From now on the index is kept there. One that is complete is saved before this
+    /// returns; one that is not, when it is. It blocks. So far it does nothing.
+    pub fn keep_in(&self, _kept: Kept) {}
 
     /// Goes on with a file that has grown
     /// ([`DiskState::Grown`](crate::source::DiskState::Grown)). `bytes` is the

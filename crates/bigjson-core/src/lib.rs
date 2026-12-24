@@ -15,19 +15,23 @@
 //! | [`doc`] | Containers inside JSON values; the text of records |
 //! | [`formats`] | Tests a text for a format, such as email |
 //! | [`profile`] | Samples a container and describes its fields |
+//! | [`column`](mod@column) | Keeps the values of one field in the records of a chunk |
 //! | [`cond`] | The filter language |
 //! | [`pass`] | Tests all records of a container and keeps which ones match |
 //! | [`save`] | Writes the matching records |
 //! | [`saved`] | Seals what a session keeps of a file, and knows where it lies |
+//! | [`fields`] | The indexes on fields of a container |
 //! | [`schema`], [`overlay`] | Defined in later phases |
 
 #![warn(missing_docs)]
 
 pub mod cancel;
+pub mod column;
 pub mod cond;
 pub mod container;
 pub mod doc;
 pub mod error;
+pub mod fields;
 pub mod formats;
 #[cfg(test)]
 #[path = "../tests/generated/mod.rs"]

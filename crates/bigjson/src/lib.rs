@@ -13,6 +13,7 @@ pub mod folders;
 mod pipe;
 pub mod prefs;
 pub mod protocol;
+mod saved_sessions;
 pub mod server;
 pub mod session;
 mod sources;

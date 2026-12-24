@@ -7,6 +7,7 @@
 use std::fs::{self, File, Metadata};
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use sha2::{Digest, Sha256};
@@ -65,6 +66,30 @@ impl ReadAt for Vec<u8> {
         let count = buffer.len().min(self.len() - start);
         buffer[..count].copy_from_slice(&self[start..start + count]);
         Ok(count)
+    }
+}
+
+/// The first bytes of a source that has more of them now: the file as it was
+/// before it grew. So far it only knows its size.
+pub struct FirstBytes {
+    size: u64,
+}
+
+impl FirstBytes {
+    /// The first `size` bytes of `source`.
+    #[must_use]
+    pub fn new(_source: Arc<dyn ReadAt>, size: u64) -> Self {
+        Self { size }
+    }
+}
+
+impl ReadAt for FirstBytes {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&self, _offset: u64, _buffer: &mut [u8]) -> Result<usize, Error> {
+        Err(Error::Fault)
     }
 }
 

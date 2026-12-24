@@ -315,7 +315,7 @@ fn view_count(view: ViewId, count: Count) -> ViewCount {
         elapsed: u64::try_from(count.elapsed.as_millis()).unwrap_or(u64::MAX),
         ticks: count.density,
         kinds: None,
-        from_index: None,
+        from_index: (count.from_index > 0.0).then_some(count.from_index),
     }
 }
 

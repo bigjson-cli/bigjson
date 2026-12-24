@@ -13,8 +13,13 @@
 
 use std::fs::{self, DirEntry};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use sha2::{Digest, Sha256};
+
+use crate::error::Error;
+use crate::path::ContainerPath;
+use crate::source::Identity;
 
 /// The secret of this user, with which bigjson seals what it keeps in a session, for
 /// one purpose. What has another seal was damaged, somebody else wrote it, or it
@@ -62,6 +67,9 @@ impl Seal {
 
 /// The folder in a session that holds the saved indexes of one file. Clones share
 /// what they know of it.
+///
+/// So far only [`sizes`](Self::sizes) looks at the disk. Nothing is saved: there is no
+/// identity, and what would write one fails.
 #[derive(Clone)]
 pub struct IndexFolder {
     path: PathBuf,
@@ -85,6 +93,74 @@ impl IndexFolder {
     #[must_use]
     pub fn seal(&self) -> &Seal {
         &self.seal
+    }
+
+    /// The state of the file for which the indexes were saved. `None` when there is
+    /// none, or when its seal is wrong.
+    #[must_use]
+    pub fn identity(&self) -> Option<Identity> {
+        None
+    }
+
+    /// The file is now in this state. [`Lines`](crate::jsonl::Lines) calls it itself
+    /// after it has saved, with [`Kept::Session`](crate::jsonl::Kept::Session); the
+    /// server calls it only for an empty folder.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Write`], [`Error::NoSpace`]. So far always [`Error::Fault`].
+    pub fn set_identity(&self, _identity: &Identity) -> Result<(), Error> {
+        Err(Error::Fault)
+    }
+
+    /// The number of this run, for each piece of a field index that is written. The
+    /// first call writes it down beside the identity, on the disk, before it returns.
+    ///
+    /// # Errors
+    ///
+    /// When there is no identity yet. [`Error::Write`], [`Error::NoSpace`].
+    pub fn stamp(&self) -> Result<u64, Error> {
+        Err(Error::Fault)
+    }
+
+    /// Whether a piece with this number, about bytes up to `end`, describes the file
+    /// in the state of [`identity`](Self::identity). `false` for a number that is not
+    /// written down.
+    #[must_use]
+    pub fn believes(&self, _stamp: u64, _end: u64) -> bool {
+        false
+    }
+
+    /// Drops all indexes: the file is another one now, or the user wants new ones.
+    /// Gives the folder anew. Whoever still holds this one or a clone of it writes
+    /// nothing any more, and is told nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Write`]. So far always [`Error::Fault`].
+    pub fn clear(&self) -> Result<Self, Error> {
+        Err(Error::Fault)
+    }
+
+    /// Runs `write` unless the folder was cleared; then the answer is `None`.
+    /// [`clear`](Self::clear) waits for those that run. Every change of a file below
+    /// [`path`](Self::path) goes through this. Several may run at once. `write` is
+    /// short, and calls nothing of this folder that changes it.
+    ///
+    /// # Errors
+    ///
+    /// Those of `write`.
+    pub fn while_current<T>(
+        &self,
+        write: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        write().map(Some)
+    }
+
+    /// The saved record index of a container: its bytes, and when it was saved.
+    #[must_use]
+    pub fn record_index(&self, _container: &ContainerPath) -> Option<(u64, SystemTime)> {
+        None
     }
 
     /// The bytes of the record indexes, and those of the field indexes.
