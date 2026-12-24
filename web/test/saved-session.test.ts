@@ -295,6 +295,24 @@ it('a session that is made from open files moves nothing', async () => {
   expect([paths(session), session.saved?.name]).toEqual([[], 'blank']);
 });
 
+it('a new name moves nothing', async () => {
+  const shown = await show();
+  const { session, numbers, idOf } = shown;
+  const tab = await second(shown);
+  const place = session.place;
+  // The other tab has shown something else last, and the event tells of that.
+  const places = [{ file: DOCUMENT, container: [], filter: 'b exists', fraction: 0 }];
+  await tab.session.client.request('session.save', { view: { active: NUMBERS, places } });
+  const id = await idOf('work');
+  await tab.session.renameSession(id, 'job');
+  await until(() => session.saved?.name === 'job', 'the name');
+  await settle();
+  expect(session.saved?.view.active).toBe(NUMBERS);
+  expect(session.place).toBe(place);
+  expect(session.place).toMatchObject({ path: listA, filter: { text: 'n >= 100' } });
+  expect(numbers()[0]).toBe('251');
+});
+
 it('the active file may be missing', async () => {
   const { session } = await show({
     sessions: [
@@ -409,8 +427,13 @@ it('a single change is sent after two seconds', async () => {
   expect(sent).toEqual([]);
   await pass(300);
   expect(sent).toHaveLength(1);
-  await pass(20_000);
+  await pass(500);
+  shown.wheel(100); // so soon after a message, the next one waits
+  await pass(4_000);
   expect(sent).toHaveLength(1);
+  await pass(20_000);
+  expect(sent).toHaveLength(2);
+  expect((sent[1]?.at ?? 0) - (sent[0]?.at ?? 0)).toBeGreaterThanOrEqual(5_000);
 });
 
 it('without a session nothing is sent', async () => {
@@ -539,6 +562,45 @@ it('what could not be sent is sent later', async () => {
   await pass(20_000);
   expect(session.client.state).toBe('open');
   expect(sent).toHaveLength(1);
+
+  // One that was on its way when the connection broke may not have arrived.
+  const { reply } = backend;
+  backend.reply = (message) => {
+    reply(message);
+    return message.op === 'session.save' && sent.length === 2 ? 'hold' : undefined;
+  };
+  shown.wheel(100);
+  await pass(2_100);
+  expect(sent).toHaveLength(2);
+  backend.lose();
+  await pass(20_000);
+  expect(sent).toHaveLength(3);
+  expect(sent[2]?.view).toEqual(sent[1]?.view);
+});
+
+it('a file that another tab closes is no doing of this one', async () => {
+  const shown = await show();
+  const { session, backend, file } = shown;
+  const tab = await second(shown);
+  const { sent, pass } = clock(backend);
+  shown.wheel(100);
+  await pass(20_000);
+  expect(sent).toHaveLength(1);
+  const closed = tab.session.close(tab.session.files[1] as FileTab);
+  await pass(20_000);
+  await closed;
+  expect(active(session)).toBe(NUMBERS); // the next one is shown
+  expect(sent).toHaveLength(1);
+
+  // The same, done here: that is told.
+  const opened = session.openFiles([OTHER]);
+  await pass(20_000);
+  await opened;
+  const count = sent.length;
+  void session.close(file(OTHER));
+  await pass(20_000);
+  expect(sent).toHaveLength(count + 1);
+  expect(sent.at(-1)?.view.active).toBe(NUMBERS);
 });
 
 it('a file that grows in a tab that nobody uses is nothing new', async () => {
@@ -713,4 +775,13 @@ it('the applied filter names what could be indexed', async () => {
   expect(session.place?.filter?.unindexed).toEqual([]);
   await until(() => session.place?.count?.done === true, 'the count');
   expect(session.place?.count?.fromIndex).toBe(1);
+});
+
+it('the first file of an empty session is told', async () => {
+  const { session, backend } = await show({ sessions: [{ name: 'blank', files: [], state: 'open' }] });
+  const { sent, pass } = clock(backend);
+  const opened = session.openFiles([NUMBERS]);
+  await pass(20_000);
+  await opened;
+  expect(sent.at(-1)?.view.active).toBe(NUMBERS);
 });

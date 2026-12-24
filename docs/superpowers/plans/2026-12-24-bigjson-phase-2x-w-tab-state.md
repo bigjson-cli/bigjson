@@ -51,6 +51,8 @@ Files: new `src/savestate.ts`; `src/{session,files}.ts`; new `test/{saved-sessio
 | `a lost connection keeps the place` | the connection comes back to the same `run` | the tab keeps what it shows; the session does not write over it |
 | **+** `the events may come before the answer, or after it` | both orders | one `view.open`, with the filter |
 | **+** `a session that is made from open files moves nothing` | `create` with `current`, in both tabs | no `view.open`; the places stay |
+| **+** `a new name moves nothing` | `session.updated` with a view that another tab has saved | the place stays |
+| **+** `a restored list has its name in the breadcrumb` | a list in a document | its name, from the profile of the document |
 | **+** `the active file may be missing` | `active` names a file in `missing` | the first open file |
 | **+** `a file that was mended comes back to its place` | `mendFiles` with `open` | its filter; the file on the screen stays |
 | **+** `a refused switch leaves everything` | `busy`, `session_busy` | rejected with the code; the files stay, and one that is opened next is shown |
@@ -73,7 +75,9 @@ Files: `src/{savestate,session,limits}.ts`; `test/{savestate,saved-session,limit
 | `an old tab does not write` | a tab that is hidden, then `session.updated` | no message until it shows something new |
 | **+** `what is on the screen is sent before a switch` | scroll, `openSession` | `session.save`, then `session.open` |
 | **+** `a restored place is not sent back` | a session is opened, nothing is done | none |
-| **+** `what could not be sent is sent later` | scroll, the connection is lost and comes back | one message after that |
+| **+** `what could not be sent is sent later` | scroll, the connection is lost and comes back; also while a message is on its way | one message after that |
+| **+** `a file that another tab closes is no doing of this one` | the file on the screen is closed elsewhere, and here | none; one |
+| **+** `a file that grows in a tab that nobody uses is nothing new` | another share, the same top line | none |
 
 Commit: `feat: save what a session shows`
 
@@ -92,8 +96,8 @@ Commit: `feat: add the actions and elements for sessions and indexes`
 
 ## At the end
 
-- [ ] The demo page in Chromium, both themes, 1280 px and 380 px: a session opened through the class, no message in the console
-- [ ] The four checks in `web/`; `npm run e2e` with Chromium; `git status --porcelain` prints nothing
+- [x] The demo page in Chromium, both themes, 1280 px and 380 px: a session opened through the class, no message in the console
+- [x] The four checks in `web/`; `npm run contract`; `npm run e2e` with Chromium (`BIGJSON_CHROMIUM` names the one on the machine); `git status --porcelain` prints nothing
 
 ## Decisions left to the package
 
@@ -107,5 +111,9 @@ Further decisions:
 - **`openSession` settles when the state of the page is whole**, that is after `session.updated`. The session that is open already, and leaving without one, ask nothing: the server would send no event.
 - **"The user did something"** is a pointer press, a key, a turn of the wheel, or an action of `Session` that changes what is shown. It counts until another session comes.
 - **What counts as new on the screen:** the file, the container, the filter, the top line. The share alone does not count: it changes when a file grows, in tabs that nobody uses.
+- **The name of a restored list.** A session names a list in a document by an id. The page asks once more for `profile.get` of the document and takes the name from its members. For a record of lines the breadcrumb says `record`: nothing tells its number.
+- **When another tab closes the file on the screen,** the next one is shown, and that is not saved: nobody did anything here.
 - **A file that was never looked at** is left out of the view: it would come back the same way.
+- **`#drawer`** is there again, as in the preview, empty and hidden, with its frame in `indexes.css`: g fills it, and may not change the layout.
+- **More options of the demo:** `indexableFrom` lowers the 256 MiB for tests, `indexing` takes a `Stepper`, a `DemoSession` can be `open` at the start and have `held` files; `demo.html?session=api errors` and `?exporting=1`.
 - **The demo:** `refused` is `session` before `inside` before `small`. `march import` has 96 MB of indexes that no file of it needs any more, so that there is something unused to clear.

@@ -154,6 +154,8 @@ export class Session {
   #isReady = false;
   /** Calls of `openFiles` that run: they choose the active file themselves. */
   #openings = 0;
+  /** Calls of `closeAll` that run. */
+  #closings = 0;
   /** The named session that is open. The class `Session` itself is one tab of the browser. */
   #saved: OpenSession | null = null;
   /**
@@ -193,6 +195,10 @@ export class Session {
     this.client = client;
     this.#theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
     client.on('files.updated', ({ files }) => {
+      const shown = this.#active?.info.id;
+      // Another tab has closed the file on the screen: nobody here has asked for the next one.
+      const isGone = shown !== undefined && !files.some(({ id }) => id === shown);
+      if (isGone && this.#closings === 0) this.#isUsed = false;
       this.#takeFiles(files);
       // Another tab may have reloaded the file: then the view is gone.
       this.#hint();
@@ -402,6 +408,7 @@ export class Session {
     // Otherwise one that is about to be closed could become active and be read.
     const stays = this.#files.find((file) => !files.includes(file));
     if (files.length > 1 && stays && this.#active && files.includes(this.#active)) this.activate(stays);
+    this.#closings += 1;
     for (let at = 0; at < files.length; at += CLOSED_TOGETHER) {
       // Together, so that the server tells the list of files once for all of them.
       const some = files.slice(at, at + CLOSED_TOGETHER);
@@ -409,6 +416,7 @@ export class Session {
       const gone = new Set(some.filter((_, index) => closed[index]).map((file) => file.info.id));
       this.#takeFiles(this.#files.map(({ info }) => info).filter(({ id }) => !gone.has(id)));
     }
+    this.#closings -= 1;
   }
 
   /** Whether the file is not open any more. */
