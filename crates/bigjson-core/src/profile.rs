@@ -195,8 +195,9 @@ pub struct Suggestion {
     /// The condition. It always compiles.
     pub text: String,
     /// The share of the sampled records that match. An estimate only for
-    /// `path > p95` of a field whose numbers are
-    /// [`estimated`](Numbers::estimated).
+    /// `path > x` of a field whose numbers are
+    /// [`estimated`](Numbers::estimated), where `x` is then not always the
+    /// field's `p95`.
     pub share: f64,
     /// The field it is about. `None` when it is about whole records.
     pub field: Option<FieldPath>,

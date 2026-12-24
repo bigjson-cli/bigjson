@@ -24,7 +24,7 @@ const VALUES_PER_FIELD: usize = 4;
 const VALUE_MAX_CHARS: usize = 60;
 /// A field is measured when its numbers have more than this many different
 /// values.
-const MEASURED_ABOVE: usize = 50;
+pub(super) const MEASURED_ABOVE: usize = 50;
 /// A field is "missing" in more than the first and less than the second share
 /// of the records.
 const PRESENCE: (f64, f64) = (0.005, 0.995);
@@ -64,8 +64,10 @@ pub(super) struct Evidence<'a> {
 pub(super) struct NumberEvidence {
     /// Whether there are more than [`MEASURED_ABOVE`] different ones.
     pub many: bool,
-    /// The number at the high percentile, as it is written.
-    pub p95: String,
+    /// The upper end, as it is written: the number at the high percentile.
+    /// When numbers were thrown away and none that was kept lies above that
+    /// one, it is the largest kept number below the largest of all.
+    pub bound: String,
     /// How many are above it: an estimate when numbers were thrown away.
     pub above: f64,
     pub zeros: u64,
@@ -202,7 +204,7 @@ impl Suggestions {
             return;
         };
         let group = SuggestionGroup::Numbers;
-        let above = format!("{path} > {}", numbers.p95);
+        let above = format!("{path} > {}", numbers.bound);
         self.push(group, above, numbers.above, Some(path));
         let zero = format!("{path} == 0");
         self.push(group, zero, float(numbers.zeros), Some(path));
@@ -388,18 +390,6 @@ pub(super) fn sign(number: Equal) -> (bool, bool) {
     (double == 0.0, double < 0.0)
 }
 
-/// Whether there are more different numbers than a field needs to be measured.
-pub(super) fn many(numbers: impl Iterator<Item = Equal>) -> bool {
-    let mut different = std::collections::HashSet::new();
-    for number in numbers {
-        different.insert(number);
-        if different.len() > MEASURED_ABOVE {
-            return true;
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
@@ -413,7 +403,8 @@ mod tests {
     use crate::doc::Containers;
     use crate::jsonl::Lines;
     use crate::path::{FieldPath, FieldStep};
-    use crate::profile::{Profile, profile};
+    use crate::profile::fields::Tree;
+    use crate::profile::{Field, Profile, profile};
 
     fn of_lines(text: &str) -> Profile {
         let file = Lines::new(Arc::new(text.as_bytes().to_vec()), 0, None);
@@ -804,6 +795,71 @@ mod tests {
             "missing(m0)"
         );
         assert_eq!(of_lines(&text).suggestions, profile.suggestions);
+    }
+
+    /// The conditions on numbers of a table, before the list is cut, and its
+    /// fields.
+    fn numbers_of_a_table(
+        rows: i64,
+        columns: usize,
+        value: impl Fn(i64) -> i64,
+    ) -> (Vec<String>, Vec<Field>) {
+        let cancel = Cancel::new();
+        let mut tree = Tree::new();
+        for row in 0..rows {
+            let value = value(row);
+            let members: Vec<String> = (0..columns).map(|c| format!("\"c{c}\":{value}")).collect();
+            let record = format!("{{{}}}", members.join(","));
+            tree.add(record.as_bytes(), &cancel).expect("not cancelled");
+        }
+        let mut suggestions = Suggestions::default();
+        let fields = tree
+            .into_fields(&cancel, &mut suggestions)
+            .expect("not cancelled");
+        assert!(
+            fields
+                .iter()
+                .all(|field| field.numbers.as_ref().is_some_and(|n| n.estimated)),
+            "the premise: thinned"
+        );
+        let group = &suggestions.groups[SuggestionGroup::Numbers as usize];
+        let texts = group.iter().map(|candidate| candidate.text.clone());
+        (texts.collect(), fields)
+    }
+
+    #[test]
+    fn thinning_takes_no_field_out_of_the_numbers() {
+        for (rows, columns) in [(100, 10_000), (1_000, 4_000)] {
+            // 0, -1, and then all different.
+            let value = |row| if row == 1 { -1 } else { row };
+            let (texts, _) = numbers_of_a_table(rows, columns, value);
+            let found: std::collections::HashSet<&str> = texts
+                .iter()
+                .map(|text| text.trim_end_matches(|c: char| c.is_ascii_digit()))
+                .collect();
+            for column in 0..columns {
+                for start in [format!("c{column} > "), format!("c{column} < ")] {
+                    assert!(found.contains(start.as_str()), "{rows} rows: {start}");
+                }
+                assert!(texts.contains(&format!("c{column} == 0")), "{rows} rows");
+            }
+        }
+    }
+
+    #[test]
+    fn an_estimated_bound_is_below_the_largest_number() {
+        let (texts, fields) = numbers_of_a_table(100, 10_000, |row| row + 1);
+        assert_eq!(texts.len(), fields.len());
+        // Some fields kept so little that their percentile is their largest.
+        let at_the_top = fields.iter().filter(|field| {
+            let numbers = field.numbers.as_ref().expect("numbers");
+            numbers.p95 == numbers.maximum
+        });
+        assert!(at_the_top.count() > 0, "the premise");
+        for text in &texts {
+            let bound = text.split(" > ").nth(1).expect("an upper bound");
+            assert!(bound.parse::<i64>().expect("a number") < 100, "{text}");
+        }
     }
 
     /// A value of a field, as it is written.

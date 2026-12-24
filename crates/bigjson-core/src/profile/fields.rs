@@ -4,7 +4,7 @@
 //! A file can hold any number of names, and nest its values without end. So
 //! everything here has a limit: see the constants.
 
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use super::number::{Equal, Number};
 use super::suggest::{self, Evidence, NumberEvidence, Suggestions};
@@ -140,6 +140,9 @@ struct Node {
     /// Counted for every number, so that thinning does not change them.
     zeros: u64,
     negatives: u64,
+    /// The different numbers, until there are more than a field needs to be
+    /// measured: then `None`. Counted for every number, as `zeros`.
+    different: Option<HashSet<Equal>>,
     /// The numbers that are too long to be kept, without their text.
     long_numbers: Vec<Equal>,
     empty_strings: u64,
@@ -161,6 +164,7 @@ impl Node {
             numbers: None,
             zeros: 0,
             negatives: 0,
+            different: Some(HashSet::new()),
             long_numbers: Vec::new(),
             empty_strings: 0,
             empty_arrays: 0,
@@ -508,6 +512,7 @@ impl Tree {
                 let (zero, negative) = suggest::sign(number.equal);
                 self.nodes[node].zeros += u64::from(zero);
                 self.nodes[node].negatives += u64::from(negative);
+                self.tell_apart(node, number.equal);
                 if short {
                     self.keep_number(node, number, text);
                     let scalar = Scalar::Number(text.to_owned());
@@ -542,6 +547,15 @@ impl Tree {
         // The record itself is not listed, so its values are not kept.
         if let Some((key, scalar)) = scalar.filter(|_| node != RECORD) {
             self.keep_value(node, key, scalar);
+        }
+    }
+
+    fn tell_apart(&mut self, node: usize, number: Equal) {
+        if let Some(different) = &mut self.nodes[node].different {
+            different.insert(number);
+            if different.len() > suggest::MEASURED_ABOVE {
+                self.nodes[node].different = None;
+            }
         }
     }
 
@@ -826,25 +840,36 @@ fn share(part: u64, whole: u64) -> f64 {
 fn measured(mut kept: Kept, node: &Node) -> (Numbers, NumberEvidence) {
     let numbers = statistics(&mut kept);
     let p95 = Number::written(&numbers.p95).equal;
-    let listed = kept.list.iter().map(|entry| entry.1.equal);
-    let above = listed
-        .clone()
-        .filter(|&number| suggest::greater(number, p95))
+    let above = kept
+        .list
+        .iter()
+        .filter(|entry| suggest::greater(entry.1.equal, p95))
         .count() as u64;
-    let complete = kept.list.len() as u64 == kept.seen;
-    let above = if complete {
+    let mut bound = numbers.p95.clone();
+    let total = kept.seen + node.long_numbers.len() as u64;
+    let above = if !numbers.estimated {
         let long = node.long_numbers.iter();
         let long = long.filter(|&&number| suggest::greater(number, p95));
         count(above + long.count() as u64)
     } else if above > 0 {
         // A part of what was kept, of all numbers.
-        share(above, kept.list.len() as u64) * count(kept.seen + node.long_numbers.len() as u64)
+        share(above, kept.list.len() as u64) * count(total)
     } else {
-        0.0
+        // So much was thrown away that the percentile is the largest that was
+        // kept. The record with the largest number of all passes a bound below
+        // that number. Of `m` numbers picked at random, one in `m + 1` is
+        // above the largest.
+        let maximum = Number::written(&numbers.maximum).equal;
+        let below = kept.list.iter().rev();
+        let mut below = below.filter(|entry| suggest::greater(maximum, entry.1.equal));
+        below.next().map_or(0.0, |entry| {
+            bound = entry.2.to_string();
+            count(total) / count(kept.list.len() as u64 + 1)
+        })
     };
     let evidence = NumberEvidence {
-        many: suggest::many(listed),
-        p95: numbers.p95.clone(),
+        many: node.different.is_none(),
+        bound,
         above,
         zeros: node.zeros,
         negatives: node.negatives,
