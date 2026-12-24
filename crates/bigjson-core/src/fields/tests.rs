@@ -7,7 +7,9 @@ use std::time::{Duration, SystemTime};
 use proptest::prelude::*;
 use sha2::{Digest, Sha256};
 
-use super::format::{Draft, List, Piece, What, data_head, open_piece, read_data_head, seal_of};
+use super::format::{
+    ASKED, Draft, LIST_MAX_BYTES, List, Piece, What, data_head, open_piece, read_data_head, seal_of,
+};
 use super::part::{Step, lock};
 use super::room::in_short;
 use super::test_support::*;
@@ -269,6 +271,72 @@ fn a_size_that_is_not_there_is_not_believed() {
     assert_eq!(List::read(&bytes), Some(list));
     bytes[33..41].copy_from_slice(&u64::MAX.to_le_bytes());
     assert_eq!(List::read(&bytes), None);
+}
+
+/// Opens the indexes, and tells how many bytes were asked for on the way.
+fn open_counted(site: &Site) -> (Arc<super::FieldIndexes>, u64) {
+    ASKED.with(|asked| asked.set(0));
+    let indexes = site.open();
+    (indexes, ASKED.with(std::cell::Cell::get))
+}
+
+/// A damaged size says no more than it may, however large the files are. These are
+/// sparse and take no space.
+#[test]
+fn damaged_sizes_are_not_read() {
+    let text = numbered(0..45);
+    let container = dynamic(&lines(text.clone(), TEN));
+    let mut site = Site::new();
+    site.save_state(text.len());
+    workers(1)
+        .build(&site.open(), &container, &["a"])
+        .expect("it builds");
+    let path = site.data_of(Some("a"));
+    let list = path.with_extension("list");
+    let sound = fs::read(&path).expect("it reads");
+    let first = usize::try_from(site.pieces_of(Some("a"))[0].at).expect("it is small");
+    let extend = |path: &std::path::Path, bytes| {
+        let file = fs::OpenOptions::new().write(true).open(path);
+        let file = file.expect("it opens");
+        file.set_len(bytes).expect("it is sparse");
+    };
+    let few = 64 * 1_024;
+
+    // The size of the first summary is 1 GiB more, and lies in the file.
+    let mut bytes = sound.clone();
+    bytes[first + 55] ^= 0x40;
+    fs::write(&path, bytes).expect("it writes");
+    extend(&path, 3 << 30);
+    site.start_again();
+    let (indexes, asked) = open_counted(&site);
+    assert_eq!(index_of(&indexes, "a").chunks, 0);
+    assert!(asked > 0 && asked < few, "{asked}");
+
+    // A list of 2 GiB, which so large a data file could have.
+    fs::write(&path, &sound).expect("it writes");
+    extend(&path, 8 << 30);
+    fs::write(&list, b"bigjsonl").expect("it writes");
+    extend(&list, 2 << 30);
+    site.start_again();
+    let (indexes, asked) = open_counted(&site);
+    assert_eq!(index_of(&indexes, "a").chunks, 4, "they are searched");
+    assert!(asked < few, "{asked}");
+}
+
+#[test]
+fn a_summary_has_a_largest_size() {
+    let of = |bytes| Draft::new(0, Span::new(0, 1), 1, 1, vec![0; bytes], Vec::new());
+    let most = 4 << 20;
+    assert!(of(most + 1).is_none());
+    let seal = Seal::new([1; 32]);
+    let draft = of(most).expect("it is not too large");
+    let (piece, bytes) = draft.sealed(0, 1, &seal);
+    let (_kept, file) = file_of(&bytes);
+    for known in [None, Some(&piece)] {
+        let opened = open_piece(&file, piece.end(), 0, &seal, known).expect("it reads");
+        assert!(opened.is_some_and(|opened| opened.summary.len() == most));
+    }
+    assert_eq!(List::max_bytes(u64::MAX), LIST_MAX_BYTES);
 }
 
 /// The chunk of the list lies outside of the data file.
@@ -818,6 +886,7 @@ fn leftovers_are_deleted() {
         .expect("it builds");
     let files = site.files();
     let folder = site.files_path();
+    let bytes = site.on_disk();
     for name in [
         "records.data.0123456789abcdef.tmp",
         "records.list.tmp",
@@ -833,6 +902,8 @@ fn leftovers_are_deleted() {
     fs::create_dir(folder.join("89abcdef.data")).expect("it is made");
     site.start_again();
     assert_eq!(index_of(&site.open(), "a").chunks, 4);
+    assert_eq!(site.on_disk(), bytes + 4 * notes.len() as u64);
+    assert_eq!(site.room.used(), site.on_disk());
     let left = site.files();
     assert_eq!(left.len(), files.len() + notes.len() + 1);
     assert!(
@@ -2026,6 +2097,54 @@ fn many_different_values() {
     ] {
         let share = same_as_the_pass(&workers, &container, condition, &indexes);
         assert!(share > 0.5, "{condition}: {share}");
+    }
+}
+
+/// Half a million values in one chunk, each with a number of four bytes. No chunk of
+/// 4 MiB has so many, so this one is wider.
+#[test]
+fn half_a_million_values() {
+    let line = |n: usize| format!("{{\"a\":{n}}}\n");
+    let text: String = (0..500_100).map(line).collect();
+    let chunk = text.find("{\"a\":499999}").expect("it is there") as u64;
+    let source = Arc::new(text.into_bytes());
+    let size = source.len();
+    let container = dynamic(&Arc::new(Lines::with_chunks(source, 0, chunk, 1 << 18)));
+    container.index(&Cancel::new()).expect("it reads");
+    let workers = workers(2);
+    let site = Site::new();
+    site.save_state(size);
+    let indexes = site.open();
+    workers
+        .build(&indexes, &container, &["a"])
+        .expect("it builds");
+    assert_eq!(site.pieces_of(Some("a"))[0].records, 499_999);
+    for condition in ["a == 499998", "a == 65533 or a > 499990"] {
+        let share = same_as_the_pass(&workers, &container, condition, &indexes);
+        assert!(share > 0.9, "{condition}: {share}");
+    }
+}
+
+/// The end of the last record against that of the container, as the pass asks it.
+#[test]
+fn what_an_answer_says_about_the_end() {
+    // One value is its only record and ends with the document.
+    let (_one, value) = document(b"5\n", 500);
+    let (_other, list) = document(b"[5]\n", 500);
+    let lines = dynamic(&lines(numbered(0..45), TEN));
+    for (container, is_open_ended) in [(value, true), (list, false), (lines, false)] {
+        let site = Site::new();
+        site.save_state(1_800);
+        let indexes = site.open();
+        workers(1)
+            .build(&indexes, &container, &["a"])
+            .expect("it builds");
+        let condition = compile("missing(a)").expect("it compiles");
+        let reader = indexes.reader(&condition).expect("it helps");
+        let chunk = container.chunk(0).expect("it is there");
+        let answer = reader.answer(&condition, &*container, &chunk, &Cancel::new());
+        let answer = answer.expect("it does not fail").expect("it is there");
+        assert_eq!(answer.is_open_ended, is_open_ended);
     }
 }
 

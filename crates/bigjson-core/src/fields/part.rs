@@ -14,15 +14,15 @@ use std::time::SystemTime;
 
 use super::Room;
 use super::format::{
-    Draft, List, Opened, PIECE_HEAD_BYTES, Piece, What, data_head, names, open_piece,
-    read_data_head, seal_of,
+    Draft, LIST_MAX_BYTES, List, Opened, PIECE_HEAD_BYTES, Piece, What, data_head, names,
+    open_piece, read_data_head, seal_of,
 };
 use crate::container::Chunk;
 use crate::error::Error;
 use crate::limits::{FIELD_INDEX_MAX_SHARE, FIELD_INDEX_MIN_CHUNKS};
 use crate::path::ContainerPath;
 use crate::saved::{
-    IndexFolder, Seal, hash_of, make_folder, name_of, not_written, random, read_checked, write_new,
+    IndexFolder, Seal, hash_of, make_folder, name_of, not_written, random, write_new,
 };
 
 /// What the names of the files end with.
@@ -174,7 +174,7 @@ impl Place {
                 "list" => {}
                 // What a crash has left behind.
                 _ if end.ends_with(TEMPORARY_END) => {
-                    let _ = delete(&entry.path());
+                    self.room.free(delete(&entry.path()).unwrap_or(0));
                 }
                 _ => {}
             }
@@ -386,10 +386,11 @@ impl Part {
             .as_ref()
             .is_ok_and(fs::Metadata::is_file)
             .then(|| {
-                let max = List::max_bytes(length);
-                let bytes = read_checked(&list_path, max, |content| head.seal.of(content)).ok()?;
+                let list = File::open(&list_path);
+                let list = list.and_then(|list| List::open(&list, length, &head.seal));
                 // When the data file is shorter now, nobody knows what lies behind.
-                List::read(&bytes).filter(|list| list.size <= length && list.size >= head.bytes)
+                list.ok()?
+                    .filter(|list| list.size <= length && list.size >= head.bytes)
             });
         let list = list.flatten();
         let has_bad_list = list.is_none() && list_facts.is_ok();
@@ -669,6 +670,10 @@ impl Part {
         };
         let bytes = list.to_bytes(&data.seal);
         let new_bytes = bytes.len() as u64;
+        // It would not be read. The old one still fits, or the pieces are searched.
+        if new_bytes > LIST_MAX_BYTES {
+            return Ok(());
+        }
         // The old list still fits, or there is none. Then the pieces are searched.
         if place
             .room

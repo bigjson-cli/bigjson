@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
-use crate::limits::{CHUNK_BYTES, INDEX_STEP, KIB};
+use crate::limits::{CHUNK_BYTES, INDEX_STEP, KIB, MIB};
 use crate::path::{FieldPath, FieldStep};
 use crate::saved::Seal;
 use crate::span::Span;
@@ -41,6 +41,16 @@ pub(super) const PIECE_HEAD_BYTES: usize = SEALED_BYTES + SEAL_BYTES;
 const LIST_HEAD_BYTES: usize = 8 + 4 + 8 + 13 + 8;
 /// A piece in the list.
 const ENTRY_BYTES: usize = 5 * 8 + 4 + 8 + 4 + 4;
+
+/// No summary is larger. A chunk of 4 MiB has at most 2 million records, because each
+/// takes a byte and its separator, and a summary has 10 bits for each different value
+/// and a few numbers: 2.6 MB. Its size is read before the seal can be checked, so
+/// damaged bytes can ask for this much and no more.
+const SUMMARY_MAX_BYTES: u64 = 4 * MIB;
+
+/// No list is larger: this is enough for a million chunks, or 4 TB. It is read as a
+/// whole before its seal can be checked. Without a list the pieces are searched.
+pub(super) const LIST_MAX_BYTES: u64 = 64 * MIB;
 
 /// So much is read at once of a head and a summary whose size is not known yet.
 const GUESS_BYTES: u64 = 4 * KIB;
@@ -245,7 +255,8 @@ pub(super) struct Draft {
 }
 
 impl Draft {
-    /// `None` when a part has 4 GiB or more, which no chunk has.
+    /// `None` when the body has 4 GiB or more, or the summary more than
+    /// [`SUMMARY_MAX_BYTES`], which no chunk has.
     pub(super) fn new(
         chunk: u64,
         span: Span,
@@ -254,6 +265,9 @@ impl Draft {
         summary: Vec<u8>,
         body: Vec<u8>,
     ) -> Option<Self> {
+        if summary.len() as u64 > SUMMARY_MAX_BYTES {
+            return None;
+        }
         Some(Self {
             piece: Piece {
                 chunk,
@@ -312,14 +326,16 @@ pub(super) fn open_piece(
 ) -> io::Result<Option<Opened>> {
     let left = length.saturating_sub(at);
     let first = known.map_or(GUESS_BYTES, |piece| piece.bytes() - u64::from(piece.body));
+    let first = first.min(PIECE_HEAD_BYTES as u64 + SUMMARY_MAX_BYTES);
     let mut bytes = read_up_to(file, at, left.min(first))?;
     let Some((mut piece, body_hash)) = parse_piece_head(&bytes, at) else {
         return Ok(None);
     };
-    if piece.bytes() > left {
+    if piece.bytes() > left || u64::from(piece.summary) > SUMMARY_MAX_BYTES {
         return Ok(None);
     }
-    // Checked before memory is taken for the summary: it lies in the file.
+    // Checked before memory is taken for the summary: it lies in the file, and it is
+    // no larger than one can be.
     let end = PIECE_HEAD_BYTES + piece.summary as usize;
     if let Some(missing) = end.checked_sub(bytes.len()) {
         bytes.extend(read_up_to(file, at + bytes.len() as u64, missing as u64)?);
@@ -383,10 +399,30 @@ pub(super) struct List {
 }
 
 impl List {
-    /// The most bytes that the list of a data file with `length` bytes takes.
+    /// The most bytes that the list of a data file with `length` bytes takes. The
+    /// length can be anything, so it does not count above a limit.
     pub(super) fn max_bytes(length: u64) -> u64 {
         let pieces = length / PIECE_HEAD_BYTES as u64;
-        (LIST_HEAD_BYTES + SEAL_BYTES) as u64 + pieces * ENTRY_BYTES as u64
+        let bytes = (LIST_HEAD_BYTES + SEAL_BYTES) as u64 + pieces * ENTRY_BYTES as u64;
+        bytes.min(LIST_MAX_BYTES)
+    }
+
+    /// The list in a file, with its seal, for a data file of `length` bytes. `None`
+    /// when it is too large, damaged, or no list.
+    pub(super) fn open(file: &File, length: u64, seal: &Seal) -> io::Result<Option<Self>> {
+        let bytes = file.metadata()?.len();
+        if bytes > Self::max_bytes(length) {
+            return Ok(None);
+        }
+        let bytes = read_up_to(file, 0, bytes)?;
+        let Some((content, end)) = bytes.split_last_chunk::<SEAL_BYTES>() else {
+            return Ok(None);
+        };
+        Ok(if seal.of(content) == *end {
+            Self::read(content)
+        } else {
+            None
+        })
     }
 
     /// With its seal, which is that of the data file.
@@ -462,8 +498,16 @@ impl List {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many bytes this thread has asked for, and taken memory for.
+    pub(super) static ASKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Reads `count` bytes from `at` on, or fewer when the file ends before.
 fn read_up_to(file: &File, at: u64, count: u64) -> io::Result<Vec<u8>> {
+    #[cfg(test)]
+    ASKED.with(|asked| asked.set(asked.get() + count));
     let count = usize::try_from(count).map_err(|_| io::ErrorKind::OutOfMemory)?;
     let mut bytes = vec![0; count];
     let mut filled = 0;

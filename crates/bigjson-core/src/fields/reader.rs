@@ -187,7 +187,8 @@ impl FieldReader {
             matches: decided.matches,
             open: decided.open,
             valid: records.valid().to_vec(),
-            // Only a document that is one value has such a chunk here.
+            // Lines that are kept have a line end. Only a document that is one value has
+            // such a chunk here.
             is_open_ended: last_end.is_some_and(|last| last >= end),
         }))
     }

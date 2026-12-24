@@ -52,8 +52,13 @@ impl Room {
     /// would count twice: what [`remove`](super::FieldIndexes::remove) deletes, what
     /// [`open`](super::FieldIndexes::open) deletes, an index that was given up, and all
     /// files of a folder that is cleared while its `FieldIndexes` still exist. These
-    /// notice it with the next call, or at the latest when they are dropped. A
-    /// `FieldIndexes` exists as long as a build or a reader of it does.
+    /// notice it with the next call, or at the latest when they are dropped.
+    ///
+    /// A `FieldIndexes` exists as long as a build or a
+    /// [`FieldReader`](super::FieldReader) of it does. A pass holds its test, and the
+    /// passes keep the result of a filter, with its test, after the filter was closed.
+    /// So the indexes of a file are dropped only after
+    /// [`Passes::forget`](crate::pass::Passes::forget) for its containers.
     pub fn freed(&self, bytes: u64) {
         self.free(bytes);
     }

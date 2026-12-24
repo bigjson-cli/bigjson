@@ -155,3 +155,17 @@ The six tests of the phase plan. And:
 | Nothing used before the grown state is saved | `what_is_not_saved_yet_is_not_written_twice` |
 | Nothing written into a cleared folder | `a_cleared_folder_gets_nothing_from_an_old_build` |
 | Summary and column of one chunk | `a_list_that_leads_to_another_piece_is_not_believed`, `a_chunk_with_another_span_is_not_answered` |
+
+## After the review
+
+**Decisions.** A summary has at most 4 MiB: a chunk has at most 2 million records, and 10 bits for each make 2.6 MB. A list has at most 64 MiB, which is enough for a million chunks; a larger one is neither written nor read, and the pieces are searched. Both sizes are read before a seal can be checked. Whether a file was read as lines or as a document cannot be told from a `Container`, so `FieldIndexes::open` says that the caller clears the folder first.
+
+| Test (all added) | Input | Result |
+|---|---|---|
+| `damaged_sizes_are_not_read` | a summary said to have 1 GiB in a sparse data file of 3 GiB; a sparse list of 2 GiB beside one of 8 GiB | fewer than 64 KiB are asked for; the sound pieces are found |
+| `a_summary_has_a_largest_size` | 4 MiB and a byte more | read back; refused |
+| `leftovers_are_deleted` | also the room | that of what lies on the disk |
+| `what_an_answer_says_about_the_end` | a document that is one value, a list, lines | open-ended; closed twice |
+| `half_a_million_values` | 499,999 different values in one chunk | as the pass |
+| `indexes_never_change_a_filter` | also several damaged bytes, two files exchanged, older copies put back | equal |
+| `what_panics_at_its_end_ends_no_thread` (`src/pass/tests.rs`, of package b, allowed) | the thread waits until the hold is dropped | no failure in 12,000 runs under load, where it was 20 before |

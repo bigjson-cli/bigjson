@@ -111,6 +111,12 @@ impl FieldIndexes {
     /// [`list`](Self::list).
     ///
     /// What lies there already is in `room`, as [`Room::new`] says.
+    ///
+    /// The indexes do not know whether the file was read as lines or as a document: both
+    /// have the path [`ContainerPath::File`], and a
+    /// [`Container`](crate::container::Container) does not tell. So when the same file is
+    /// read as the other kind now, the caller calls [`IndexFolder::clear`] first and opens
+    /// what that gives. Else a filter can give wrong results.
     #[must_use]
     pub fn open(folder: &IndexFolder, container: &ContainerPath, room: &Arc<Room>) -> Arc<Self> {
         let place = Place::new(folder, container, room);
@@ -270,7 +276,10 @@ impl FieldIndexes {
     ///
     /// # Errors
     ///
-    /// [`Error::Write`]. The index is then still there.
+    /// [`Error::Write`]. When the files of this field could not be deleted, its index is
+    /// still in [`list`](Self::list), and the next call tries again. With the last field
+    /// goes the part that serves all fields. When only that could not be deleted, the
+    /// index of the field is gone all the same, and the next build uses the rest.
     pub fn remove(&self, field: &FieldPath) -> Result<(), Error> {
         let is_field = |part: &Arc<Part>| matches!(&part.what, What::Field(own) if own == field);
         self.remove_part(|parts| parts.fields.iter().find(|part| is_field(part)).cloned())

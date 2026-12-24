@@ -28,6 +28,12 @@ enum Accident {
     },
     /// A byte of one of the files of the indexes is another one.
     Damage(Index, Index, u8),
+    /// Several bytes, in any of the files.
+    Damages(Vec<(Index, Index, u8)>),
+    /// Two of them have changed places.
+    Exchange(Index, Index),
+    /// Older copies of some are put back after more was built.
+    OldCopies(Vec<bool>),
     /// One of them is cut.
     Cut(Index, Index),
     /// The file grew, was indexed, and bigjson was killed. It is cut back then, and
@@ -283,6 +289,11 @@ fn accident() -> impl Strategy<Value = Accident> {
         2 => any::<bool>().prop_map(|saves| Accident::Growth { saves }),
         2 => (any::<Index>(), any::<Index>(), 1..=255_u8)
             .prop_map(|(file, at, byte)| Accident::Damage(file, at, byte)),
+        2 => prop::collection::vec((any::<Index>(), any::<Index>(), 1..=255_u8), 2..8)
+            .prop_map(Accident::Damages),
+        2 => (any::<Index>(), any::<Index>())
+            .prop_map(|(one, other)| Accident::Exchange(one, other)),
+        2 => prop::collection::vec(any::<bool>(), 6).prop_map(Accident::OldCopies),
         2 => (any::<Index>(), any::<Index>()).prop_map(|(file, at)| Accident::Cut(file, at)),
         2 => Just(Accident::LostGrowth),
     ]
@@ -447,7 +458,47 @@ impl Case {
         match &self.accident {
             Accident::Nothing => {}
             // The only index was given up, because it was too large.
-            Accident::Damage(..) | Accident::Cut(..) if site.files().is_empty() => {}
+            Accident::Damage(..)
+            | Accident::Damages(_)
+            | Accident::Exchange(..)
+            | Accident::Cut(..)
+                if site.files().is_empty() => {}
+            Accident::Damages(damages) => {
+                for (file, at, byte) in damages {
+                    let files = site.files();
+                    let (name, bytes) = files.iter().nth(file.index(files.len())).expect("a file");
+                    let mut bytes = bytes.clone();
+                    if !bytes.is_empty() {
+                        let at = at.index(bytes.len());
+                        bytes[at] ^= byte;
+                    }
+                    std::fs::write(site.files_path().join(name), bytes).expect("it writes");
+                }
+            }
+            Accident::Exchange(one, other) => {
+                let files = site.files();
+                let file = |at: &Index| files.iter().nth(at.index(files.len())).expect("a file");
+                let (one, other) = (file(one), file(other));
+                std::fs::write(site.files_path().join(one.0), other.1).expect("it writes");
+                std::fs::write(site.files_path().join(other.0), one.1).expect("it writes");
+            }
+            Accident::OldCopies(put_back) => {
+                let old = site.files();
+                match workers.build(&indexes, &container, self.fields) {
+                    Ok(_) => {}
+                    Err(error) => {
+                        prop_assert!(matches!(error, Error::IndexRefused { .. }), "{error}");
+                        met.was_refused = true;
+                    }
+                }
+                indexes.save().expect("it writes");
+                if !old.is_empty() {
+                    std::fs::create_dir_all(site.files_path()).expect("it is made");
+                }
+                for ((name, bytes), _) in old.iter().zip(put_back).filter(|(_, back)| **back) {
+                    std::fs::write(site.files_path().join(name), bytes).expect("it writes");
+                }
+            }
             Accident::Growth { saves } => {
                 let lines = lines_then.expect("only lines grow");
                 grow(&lines, whole.clone());
@@ -492,7 +543,11 @@ impl Case {
                 indexes = site.open();
             }
         }
-        if self.starts_again || matches!(self.accident, Accident::Cut(..)) {
+        let has_other_sizes = matches!(
+            self.accident,
+            Accident::Cut(..) | Accident::Exchange(..) | Accident::OldCopies(_)
+        );
+        if self.starts_again || has_other_sizes {
             drop(indexes);
             site.start_again();
             indexes = site.open();
@@ -598,7 +653,7 @@ fn the_cases_are_hard_enough() {
     const CASES: usize = 200;
     let mut runner = TestRunner::deterministic();
     let strategy = cases();
-    let mut counts = [0; 11];
+    let mut counts = [0; 14];
     for _ in 0..CASES {
         let case = strategy.new_tree(&mut runner).expect("a case").current();
         let met = case.run().expect("nothing is wrong");
@@ -611,7 +666,10 @@ fn the_cases_are_hard_enough() {
             met.lost_pieces,
             case.is_parent,
             is("Growth"),
-            is("Damage"),
+            is("Damage("),
+            is("Damages"),
+            is("Exchange"),
+            is("OldCopies"),
             is("Cut"),
             is("LostGrowth"),
             case.shape != Shape::Lines,
@@ -621,7 +679,7 @@ fn the_cases_are_hard_enough() {
         }
     }
     // Of 200 cases.
-    let least = [150, 150, 50, 100, 10, 35, 20, 20, 20, 20, 30];
+    let least = [150, 140, 50, 100, 10, 35, 12, 12, 12, 12, 12, 12, 12, 30];
     let is_enough = counts
         .iter()
         .zip(least)
