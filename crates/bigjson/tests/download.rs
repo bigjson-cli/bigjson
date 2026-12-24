@@ -321,6 +321,9 @@ fn files_of_an_earlier_run_are_deleted() {
 fn a_start_deletes_nothing_behind_a_link() {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
+    // Behind a link not even a name such as bigjson gives makes a file its own.
+    let like_ours = "a".repeat(32);
+
     for (link, theirs) in [
         // The folder itself, and one beside a folder that is a link.
         ("downloads", "home/downloads"),
@@ -332,10 +335,12 @@ fn a_start_deletes_nothing_behind_a_link() {
             fs::create_dir_all(home.join(folder)).expect("a folder");
             let mode = fs::Permissions::from_mode(0o755);
             fs::set_permissions(home.join(folder), mode).expect("a mode");
-            let file = fs::File::create(home.join(folder).join("old.pdf")).expect("a file");
-            let month = Duration::from_secs(30 * 24 * 60 * 60);
-            file.set_modified(SystemTime::now() - month)
-                .expect("a time");
+            for name in ["old.pdf", &like_ours] {
+                let file = fs::File::create(home.join(folder).join(name)).expect("a file");
+                let month = Duration::from_secs(30 * 24 * 60 * 60);
+                file.set_modified(SystemTime::now() - month)
+                    .expect("a time");
+            }
         }
         fs::create_dir_all(place.data().join("cache")).expect("a folder");
         symlink(place.path(theirs), place.data().join("cache").join(link)).expect("a link");
@@ -347,7 +352,9 @@ fn a_start_deletes_nothing_behind_a_link() {
         let server = place.start(&[]);
         for folder in ["copies", "downloads"] {
             let folder = server.path("home").join(folder);
-            assert!(folder.join("old.pdf").exists(), "{link}: {folder:?}");
+            for name in ["old.pdf", &like_ours] {
+                assert!(folder.join(name).exists(), "{link}: {folder:?}, {name}");
+            }
             let mode = fs::metadata(&folder).expect("it is there").permissions();
             assert_eq!(mode.mode() & 0o777, 0o755, "{link}: {folder:?}");
         }
