@@ -83,6 +83,9 @@ const FOCUS_PAUSE = 1_000;
 
 const COPY_REFUSED = 'The browser did not allow copying';
 const PART_GONE = 'This part of the file is gone.';
+const FILTER_DISCONNECTED = 'The filter was not applied: the connection to bigjson was lost.';
+const FILTER_DROPPED =
+  'The filter was not applied, because the records were opened again. Press Enter to apply it.';
 
 const nothing = () => {};
 const asError = (error: unknown): RequestError =>
@@ -118,6 +121,8 @@ export class Session {
   /** The newest text that was sent for its colours, errors and completions. */
   #analyzed: symbol | null = null;
   #viewsOpening = 0;
+  /** The newest filter that the user asked for in each place, also when there is no answer yet. */
+  readonly #wishes = new WeakMap<TabPlace, symbol>();
   /** What was told about views whose `view.open` is not answered yet, as far as is known here. */
   readonly #early = new Map<ViewId, { count?: ViewCount; isBroken?: boolean }>();
 
@@ -594,6 +599,7 @@ export class Session {
     }
     // `not_open`: the file was closed, and `files.updated` tells it.
     if (code === 'disconnected' || code === 'not_open') return;
+    this.#wishes.delete(place); // it is answered, and what is wrong is told here
     this.#act(() => {
       const isOnScreen = place === this.#place;
       if (text && (code === 'filter' || code === 'regex')) {
@@ -699,15 +705,25 @@ export class Session {
     this.draftFilter(text);
     place.refused = null;
     const wanted = text.trim();
+    const wish = Symbol('filter');
+    this.#wishes.set(place, wish);
     const isWhole = place.windows !== null && !place.isBroken && !place.count?.cancelled;
     if (isWhole && wanted === (place.filter?.text ?? '')) {
       place.opening = null; // a view that is on its way is not wanted any more
     } else if (!(await this.#open(place, wanted))) {
+      if (this.#wishes.get(place) === wish) this.#tellLost(place);
       return false;
     }
     // The filter counts for this tab, also when it cannot be stored.
     if (wanted) this.#changeHistory({ key: 'historyUse', value: wanted }).catch(nothing);
     return true;
+  }
+
+  /** The newest filter of a place was not applied, and neither the filter nor the server is the reason. */
+  #tellLost(place: TabPlace): void {
+    // Without its file, or its container, there is nothing to filter.
+    if (!this.#files.some((file) => file.places.includes(place))) return;
+    this.tell(this.client.state === 'open' ? FILTER_DROPPED : FILTER_DISCONNECTED);
   }
 
   /** `setFilter`, or with `add` the applied filter `and` this text (see `combine`). */
@@ -718,7 +734,9 @@ export class Session {
   /** Removes the filter and keeps the record of this line where it is on the screen. */
   async showInContext(line: LineRef): Promise<void> {
     const place = this.#place;
-    if (place?.filter) await this.#open(place, '', line);
+    if (!place?.filter) return;
+    this.#wishes.delete(place);
+    await this.#open(place, '', line);
   }
 
   stopCount(): void {

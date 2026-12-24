@@ -539,6 +539,80 @@ it('what is typed while a filter is applied stays', async () => {
   expect(session.place).toMatchObject({ draft: 'n > 55', filter: { text: 'n > 5' }, isDraft: true });
 });
 
+describe('a filter that got lost says so', () => {
+  const LOST = 'The filter was not applied: the connection to bigjson was lost.';
+  const AGAIN = 'The filter was not applied, because the records were opened again. Press Enter to apply it.';
+  const held = async () => {
+    const shown = await show();
+    await shown.session.setFilter('odd == true');
+    await settle();
+    shown.topics.length = 0;
+    const hold = () => {
+      shown.backend.reply = (message) => (message.op === 'view.open' ? 'hold' : undefined);
+      return shown.session.setFilter('n > 5');
+    };
+    return { ...shown, hold, notices: () => shown.topics.filter((topic) => topic === 'notice').length };
+  };
+  /** The text still stands in the input, and is no mistake of the user. */
+  const LEFT = { filter: { text: 'odd == true' }, draft: 'n > 5', isDraft: true, refused: null };
+
+  it('while the connection is away', async () => {
+    const { session, client, backend, notices } = await held();
+    backend.lose();
+    expect(client.state).toBe('reconnecting');
+    expect(await session.setFilter('n > 5')).toBe(false);
+    expect([session.notice, notices()]).toEqual([LOST, 1]);
+    expect(session.place).toMatchObject(LEFT);
+  });
+
+  it('when the connection breaks before the answer', async () => {
+    const { session, backend, hold, notices } = await held();
+    const lost = hold();
+    backend.lose();
+    expect(await lost).toBe(false);
+    expect([session.notice, notices()]).toEqual([LOST, 1]);
+    expect(session.place).toMatchObject(LEFT);
+  });
+
+  it('when the file is reloaded before the answer', async () => {
+    const { session, backend, hold, notices, file } = await held();
+    const lost = hold();
+    const reloaded = session.reload(file(0));
+    await reloaded;
+    backend.release();
+    expect(await lost).toBe(false);
+    await until(() => Boolean(session.place?.windows), 'the view of before');
+    expect([session.notice, notices()]).toEqual([AGAIN, 1]);
+    expect(session.place).toMatchObject(LEFT);
+  });
+
+  it('but not when a newer one took its place', async () => {
+    const { session, backend, hold, notices } = await held();
+    const older = hold();
+    backend.reply = () => undefined;
+    expect(await session.setFilter('n > 7')).toBe(true);
+    const again = hold();
+    expect(await session.setFilter('n > 7')).toBe(true); // that of the view on screen
+    const third = hold();
+    backend.reply = () => undefined;
+    await session.showInContext({ id: '0', key: '[]', path: [], kind: 'compact' });
+    backend.release();
+    expect([await older, await again, await third]).toEqual([false, false, false]);
+    expect(notices()).toBe(0);
+  });
+
+  it('nor when it was refused, or its file was closed', async () => {
+    const { session, backend, hold, notices, file } = await held();
+    expect(await session.setFilter('n >')).toBe(false);
+    const lost = hold();
+    const closed = session.close(file(0));
+    await closed;
+    backend.release();
+    expect(await lost).toBe(false);
+    expect(notices()).toBe(0);
+  });
+});
+
 it('a filter that cannot be opened for another reason is told', async () => {
   const { session, backend } = await show();
   const windows = session.place?.windows;
