@@ -14,7 +14,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 
 - **The exact bytes.** All numbers little-endian.
   - Head of a data file: `bigjsonx`, version (4), `CHUNK_BYTES` and `INDEX_STEP` (8 each), the random name (16), SHA-256 of the container path as in a record index (32), the number of names of the field (2; 0 for the records parts), each name as length (2) and bytes, the seal (32).
-  - Head of a piece, 156 bytes: `bjx-part`, the chunk (8), start and end of its span (8 each), its reach (8, see below), its number of records (4), the number of the run (8), the size of the summary (4) and of the body (4), SHA-256 of the body (32), padding of none, the seal (32) over all that and the summary. Summary and body follow.
+  - Head of a piece, 124 bytes: `bjx-part`, the chunk (8), start and end of its span (8 each), its reach (8, see below), its number of records (4), the number of the run (8), the size of the summary (4) and of the body (4), SHA-256 of the body (32), the seal (32) over all that and the summary. Summary and body follow.
   - List: `bigjsonl`, version (4), the size of the data file (8), when the index was complete (1, 8, 4), the number of pieces (8), for each piece the place in the file and the numbers of its head, the seal (32).
   - The three kinds of sealed content begin differently, so none can stand for another under the one seal of a data file.
 - **Summaries do not lie in the list,** as planned.
