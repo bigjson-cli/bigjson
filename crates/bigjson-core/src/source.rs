@@ -70,16 +70,21 @@ impl ReadAt for Vec<u8> {
 }
 
 /// The first bytes of a source that has more of them now: the file as it was
-/// before it grew. So far it only knows its size.
+/// before it grew.
+///
+/// It shares the source, so the file is opened once: an index that was saved for the
+/// old state is taken over with this, and [`Lines::grow`](crate::jsonl::Lines::grow)
+/// then gets the source itself.
 pub struct FirstBytes {
+    source: Arc<dyn ReadAt>,
     size: u64,
 }
 
 impl FirstBytes {
     /// The first `size` bytes of `source`.
     #[must_use]
-    pub fn new(_source: Arc<dyn ReadAt>, size: u64) -> Self {
-        Self { size }
+    pub fn new(source: Arc<dyn ReadAt>, size: u64) -> Self {
+        Self { source, size }
     }
 }
 
@@ -88,8 +93,14 @@ impl ReadAt for FirstBytes {
         self.size
     }
 
-    fn read_at(&self, _offset: u64, _buffer: &mut [u8]) -> Result<usize, Error> {
-        Err(Error::Fault)
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let left = self.size.saturating_sub(offset);
+        let count = usize::try_from(left).map_or(buffer.len(), |left| left.min(buffer.len()));
+        // Nothing is asked of the source behind the end of the old file.
+        if count > 0 && self.source.read_at(offset, &mut buffer[..count])? < count {
+            return Err(Error::Changed);
+        }
+        Ok(count)
     }
 }
 
@@ -460,6 +471,33 @@ mod tests {
         let error = source
             .read_at(3, &mut [0; 4])
             .expect_err("two of the four bytes are gone");
+        assert_eq!(error.code(), ErrorCode::Changed);
+    }
+
+    #[test]
+    fn the_first_bytes_are_the_file_before_it_grew() {
+        let source = Arc::new(b"0123456789".to_vec());
+        let first = FirstBytes::new(source, 6);
+        assert_eq!(first.size(), 6);
+        for (offset, length, expected) in [
+            (0, 4, &b"0123"[..]),
+            (0, 10, b"012345"),
+            (4, 2, b"45"),
+            (4, 9, b"45"),
+            (6, 3, b""),
+            (u64::MAX, 3, b""),
+        ] {
+            let mut buffer = vec![b'x'; length];
+            let read = first.read_at(offset, &mut buffer).expect("it reads");
+            assert_eq!(&buffer[..read], expected);
+            assert!(buffer[read..].iter().all(|&byte| byte == b'x'));
+        }
+        assert_eq!(first.read_span(Span::new(2, 6)).expect("it reads"), b"2345");
+        assert!(first.read_span(Span::new(2, 7)).is_err());
+
+        // The source has fewer bytes than the file is said to have had.
+        let more = FirstBytes::new(Arc::new(b"01".to_vec()), 6);
+        let error = more.read_at(0, &mut [0; 4]).expect_err("they are gone");
         assert_eq!(error.code(), ErrorCode::Changed);
     }
 
