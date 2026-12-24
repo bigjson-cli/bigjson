@@ -82,7 +82,9 @@ export function mountStatusBar(session: Session): StatusBar {
     if (!active || !place) index.textContent = '';
     else if (place.path.length === 0) {
       index.textContent = active.indexed < 1 ? `indexing ${Math.floor(active.indexed * 100)}%` : 'indexed';
-    } else index.textContent = place.windows?.view.records == null ? 'indexing' : 'indexed';
+    } else if (place.windows?.view.records != null) index.textContent = 'indexed';
+    else if (place.indexed === null) index.textContent = 'indexing';
+    else index.textContent = `indexing ${Math.floor(place.indexed * 100)}%`;
   }
 
   function showPosition(): void {

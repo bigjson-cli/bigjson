@@ -39,6 +39,8 @@ describe('plain texts', () => {
 
   it('marks that touch are one', () => {
     expect(partsOf('"aaaa b"', plain('a'))).toEqual(['aaaa']);
+    expect(partsOf(`"${'a'.repeat(4_000)}"`, plain('a'))).toEqual(['a'.repeat(4_000)]); // one place, not 4,000
+    expect(partsOf(`"${'aA'.repeat(2_000)}"`, plain('a', true))).toEqual(['aA'.repeat(2_000)]);
     expect(partsOf('"abcd bc"', plain('bcd'), plain('ab'), plain('bc'))).toEqual(['abcd', 'bc']);
   });
 

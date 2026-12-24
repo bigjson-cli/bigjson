@@ -15,6 +15,7 @@ export function mountTopbar(session: Session, signal: AbortSignal): void {
   const dir = $('file-dir');
   const name = $('file-name');
   const format = $('file-format');
+  const whole = name.parentElement as HTMLElement;
 
   function showFile(): void {
     // Before `hello` nobody knows whether a file is open.
@@ -28,6 +29,7 @@ export function mountTopbar(session: Session, signal: AbortSignal): void {
     const path = info?.path ?? '';
     dir.textContent = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
     name.textContent = info?.name ?? '';
+    whole.title = path; // it is cut when there is no room
     format.textContent = info?.kind.toUpperCase() ?? '';
   }
 

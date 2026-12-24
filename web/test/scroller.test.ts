@@ -445,6 +445,21 @@ describe('searches', () => {
     expect(shown.rows()[0]?.classList.contains('current')).toBe(true);
   });
 
+  it('go to first makes it current', async () => {
+    const shown = await showSmall();
+    await goTo(shown, { number: 500 });
+    await goTo(shown, 'last');
+    expect(shown.place().current?.id).toBe(idOf(shown, 499)); // as it was
+    await goTo(shown, 'first');
+    expect(shown.numbers()[0]).toBe('1');
+    expect(shown.place().current).toEqual(shown.line(0));
+    // Not the start of the file as a share.
+    await goTo(shown, { number: 7 });
+    await goTo(shown, { fraction: 0 });
+    expect(shown.numbers()[0]).toBe('1');
+    expect(shown.place().current?.id).toBe(idOf(shown, 6));
+  });
+
   it('a jump to a share', async () => {
     const shown = await show({ samples: [events] });
     await goTo(shown, { fraction: 0.6 });

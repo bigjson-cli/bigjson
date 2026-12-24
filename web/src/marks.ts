@@ -58,11 +58,18 @@ export function marksIn(text: string, highlights: readonly Highlight[]): Range[]
   return joined(found).slice(0, PLACES_MAX);
 }
 
+/** One more place. When it touches the last one, the two are one. */
+function note(found: Range[], start: number, end: number): void {
+  const last = found.at(-1);
+  if (last?.end === start) last.end = end;
+  else found.push({ start, end });
+}
+
 function exactly(text: string, wanted: string): Range[] {
   const found: Range[] = [];
   let start = text.indexOf(wanted);
-  while (start >= 0 && found.length < PLACES_MAX) {
-    found.push({ start, end: start + wanted.length });
+  while (start >= 0 && found.length <= PLACES_MAX) {
+    note(found, start, start + wanted.length);
     start = text.indexOf(wanted, start + wanted.length);
   }
   return found;
@@ -73,8 +80,8 @@ function inAnyCase(text: string, wanted: string): Range[] {
   const literal = new RegExp(wanted.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'giu');
   const found: Range[] = [];
   for (const { index, 0: hit } of text.matchAll(literal)) {
-    found.push({ start: index, end: index + hit.length });
-    if (found.length === PLACES_MAX) break;
+    note(found, index, index + hit.length);
+    if (found.length > PLACES_MAX) break;
   }
   return found;
 }

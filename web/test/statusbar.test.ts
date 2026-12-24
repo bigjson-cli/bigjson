@@ -236,3 +236,19 @@ it('the status bar says that a pattern is not marked', async () => {
   await session.setFilter('msg matches /b/');
   expect(said()).not.toContain('not marked');
 });
+
+it('a zoomed container shows a percentage', async () => {
+  const indexing = { steps: 2, every: 1_000_000 };
+  const { backend, session } = await openPage({ samples: [orders], indexing });
+  const id = layOut(orders).root.record(2).id;
+  session.zoomTo([id]);
+  await until(() => Boolean(session.place?.windows), 'the view');
+  const tell = (facts: object) => {
+    backend.push({ ev: 'index.progress', file: 1, container: [id], records: 5, done: false, ...facts });
+    return text('st-index');
+  };
+  expect(tell({ bytes: 400 })).toBe('indexing');
+  expect(tell({ bytes: 400, size: 1_000 })).toBe('indexing 40%');
+  expect(session.place?.indexed).toBe(0.4);
+  expect(tell({ bytes: 1_000, size: 1_000, done: true })).toBe('indexed');
+});

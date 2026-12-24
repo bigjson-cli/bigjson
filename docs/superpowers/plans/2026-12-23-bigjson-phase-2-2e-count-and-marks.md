@@ -73,7 +73,7 @@ Commit: `feat: export the matching records`
 
 Files: `src/{dataview,statusbar,rowactions,topbar}.ts`, `src/styles/layout.css`; `test/{scroller,statusbar,topbar,rowactions}.test.ts`.
 
-- [ ] `go to first makes it current`, `a zoomed container shows a percentage`, `the top bar fits in 380 pixels`, `a picked list behind the cut can be zoomed`: as in the plan
+- [x] `go to first makes it current`, `a zoomed container shows a percentage`, `the top bar fits in 380 pixels`, `a picked list behind the cut can be zoomed`: as in the plan
 
 Commit: `fix: mend what phase 1 left in the page`
 

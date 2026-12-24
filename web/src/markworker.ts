@@ -27,8 +27,11 @@ function placesIn({ text, patterns }: MarkJob): [start: number, end: number][] {
     if (!regex) continue;
     for (const { index, 0: hit } of text.matchAll(regex)) {
       if (hit === '') continue;
-      places.push([index, index + hit.length]);
-      if (places.length === PLACES_MAX) return places;
+      const end = index + hit.length;
+      const last = places.at(-1);
+      if (last?.[1] === index) last[1] = end;
+      else if (places.length === PLACES_MAX) return places;
+      else places.push([index, end]);
     }
   }
   return places;

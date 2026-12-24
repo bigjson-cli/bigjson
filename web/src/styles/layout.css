@@ -228,13 +228,18 @@ kbd {
   min-width: 0;
   white-space: nowrap;
 }
+/* The folder gives way first, then the name. */
 .top-path .dir {
+  flex-shrink: 1000;
   overflow: hidden;
   color: var(--text-muted);
   text-overflow: ellipsis;
 }
 .top-path strong {
+  min-width: 0;
+  overflow: hidden;
   font-weight: 600;
+  text-overflow: ellipsis;
 }
 [data-theme="dark"] .for-light,
 [data-theme="light"] .for-dark {
@@ -433,6 +438,14 @@ kbd {
   align-items: center;
   gap: 8px;
 }
+/* The text of the count gives way, never its button. */
+.st-filter {
+  min-width: 0;
+}
+#st-count {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .no-file :is(.top-file, .toolbar, .viewport, .st-group, .fields, .fields-head, .field-search) {
   display: none !important;
@@ -453,5 +466,21 @@ kbd {
     z-index: 20;
     width: 252px;
     box-shadow: var(--shadow-float);
+  }
+}
+@media (max-width: 600px) {
+  /* There is room for one of the two: what the filter finds, or what the file is. */
+  .statusbar:has(> .st-filter:not([hidden])) > .st-group:first-child,
+  .st-filter > .vr {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  /* What stays is all that can be pressed, and a part of the name. */
+  .topbar :is(.vr, .btn kbd) {
+    display: none;
+  }
+  .topbar {
+    gap: 4px;
   }
 }

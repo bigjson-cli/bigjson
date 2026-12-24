@@ -439,7 +439,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     }
     if (drag) drag.to = null;
     if (fraction >= 1) scroller.jump({ fraction: 1 }, -1, 'bottom');
-    else scroller.jump({ fraction }, 1, 'top');
+    else scroller.jump({ fraction }, 1, target === 'first' ? 'select' : 'top');
   }
 
   // ------------------------------------------------------ what a line can do

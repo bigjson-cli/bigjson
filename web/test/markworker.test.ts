@@ -50,6 +50,7 @@ describe('the worker', () => {
     expect(find('"baab"', ['a*'])).toEqual(['aa']);
     expect(find('"baab"', ['$'])).toEqual([]);
     expect(find('a '.repeat(3_000), ['a'])).toHaveLength(1_000);
+    expect(find('a'.repeat(4_000), ['a'])).toEqual(['a'.repeat(4_000)]); // one place
     expect(find('b'.repeat(4_000), ['a*'])).toEqual([]);
   });
 });
