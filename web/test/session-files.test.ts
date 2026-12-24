@@ -602,6 +602,9 @@ describe.each([
     expect(labels().indexOf('Close the others')).toBeLessThan(labels().indexOf('Indexes…'));
     const openPanel = vi.spyOn(session, 'zoomTo');
     openIndexes.mockClear();
+    // The drawer is open, and the pressed button has no focus, as in Safari.
+    $('drawer').hidden = false;
+    expect(document.activeElement).not.toBe(moreOf(target));
     // The panel knows a choice of a menu by the focus on its button, and stays open.
     let focused: Element | null = null;
     openIndexes.mockImplementation(() => {
@@ -662,6 +665,18 @@ describe.each([
     );
     session.emit('indexes');
     const row = rowOf(events.name);
+    const info = () => row.querySelector('.info')?.textContent;
+    expect(info()).toBe('JSONL · indexing level 40%');
+    // Also on `index`, which is told of files that are not on the screen.
+    vi.mocked(buildingText).mockImplementation((_, file) =>
+      file.info.name === events.name ? 'indexing level 70%' : null,
+    );
+    session.emit('index');
+    expect(info()).toBe('JSONL · indexing level 70%');
+    vi.mocked(buildingText).mockImplementation((_, file) =>
+      file.info.name === events.name ? 'indexing level 40%' : null,
+    );
+    session.emit('index');
     expect(row.querySelector('.info')?.textContent).toBe('JSONL · indexing level 40%');
     expect((row.querySelector('.progress') as HTMLElement).style.width).toBe('40%');
     expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain('records');
