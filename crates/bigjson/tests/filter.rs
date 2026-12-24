@@ -8,9 +8,9 @@ use std::io::{Seek, SeekFrom, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
-use bigjson::server::testing::{Gate, Hooks, Load, PassGate, load};
+use bigjson::server::testing::{Gate, Hooks, Load, PassGate, guessed_filter_bytes, load};
 use bigjson_core::limits::{
-    CHUNK_BYTES, DENSITY_PARTS, MIB, PASS_SPARE_CORES, PROGRESS_EVENTS_PER_SECOND,
+    CHUNK_BYTES, DENSITY_PARTS, GIB, MIB, PASS_SPARE_CORES, PROGRESS_EVENTS_PER_SECOND,
     TESTED_RECORD_MAX_BYTES,
 };
 use bigjson_core::profile::Profile;
@@ -162,6 +162,102 @@ fn a_filter_that_is_too_long_is_refused() {
     // Also when the same condition is open, without the blanks.
     let fields = with_filter(&file, json!([]), &too_long);
     assert_eq!(tab.refused("view.open", fields), "filter");
+}
+
+/// So many expressions that each fill what a thread keeps for its searches: more
+/// than half of what all filters may take, but not all of it.
+fn heavy(name: &str) -> String {
+    let one = |n: usize| format!("n matches /{name}{n}[a-c].{{200}}x/");
+    let mut text = one(0);
+    for n in 1..300 {
+        let longer = format!("{text} or {}", one(n));
+        if guessed_filter_bytes(&longer, pass_threads()) > 9 * GIB / 10 {
+            break;
+        }
+        text = longer;
+    }
+    text
+}
+
+#[test]
+fn heavy_filters_have_a_limit() {
+    const MESSAGE: &str = "The open filters need too much memory. Clear one of them first.";
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), Hooks::default());
+    assert!(guessed_filter_bytes(&heavy("a"), pass_threads()) > GIB / 2);
+    let mut other = server.tab();
+    let first = tab.filter(&file, &heavy("a"));
+    let refused = |tab: &mut Tab, text: &str| {
+        let id = tab.send("view.open", with_filter(&file, json!([]), text));
+        tab.answer(id)["message"].clone()
+    };
+    assert_eq!(refused(&mut other, &heavy("b")), MESSAGE);
+    // A small one is always allowed, and so is another view of the same.
+    other.filter(&file, "n == 1");
+    let same = other.filter(&file, &heavy("a"));
+    // The page opens the new view before it closes the old one. But another tab
+    // needs the old one here.
+    assert_eq!(refused(&mut tab, &heavy("b")), MESSAGE);
+    other.ask("view.close", json!({ "view": same["id"] }));
+    let second = tab.filter(&file, &heavy("b"));
+    // The old one did not go.
+    assert_eq!(refused(&mut tab, &heavy("c")), MESSAGE);
+    tab.ask("view.close", json!({ "view": first["id"] }));
+    let third = tab.filter(&file, &heavy("c"));
+    for view in [second, third] {
+        tab.ask("view.close", json!({ "view": view["id"] }));
+    }
+    other.filter(&file, &heavy("d"));
+}
+
+/// Not even what is wrong with it is said: to compile it takes the memory.
+#[test]
+fn a_filter_that_is_too_heavy_is_not_compiled() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(9), Hooks::default());
+    let text = "n matches /[a-c].{200}x/ or ".repeat(1_000);
+    assert!(guessed_filter_bytes(&text, pass_threads()) > GIB);
+    let id = tab.send("view.open", with_filter(&file, json!([]), &text));
+    let answer = tab.answer(id);
+    assert_eq!(answer["code"], "filter");
+    assert_eq!(
+        answer["message"],
+        "This filter needs too much memory. Use fewer or simpler regular expressions."
+    );
+}
+
+/// The number of matches is on screen, and stays there.
+#[test]
+fn a_count_that_is_done_survives_a_change() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), Hooks::default());
+    let (request, view) = open_view(&mut tab, &file, "n > 3");
+    assert_eq!(tab.counted(&view)["matched"], 6);
+    let mut lines = OpenOptions::new()
+        .write(true)
+        .open(server.path("a.jsonl"))
+        .expect("the file is there");
+    lines.write_all(b"[\"x\"]").expect("it is written");
+    drop(lines);
+    assert_eq!(tab.event("file.changed")["what"], "changed");
+    // Its passes have ended when a window fails.
+    let fields = window(&view, start(), 1, 1);
+    let until = Instant::now() + support::PATIENCE;
+    loop {
+        let id = tab.send("view.window", fields.clone());
+        if tab.answer(id)["code"] == "changed" {
+            break;
+        }
+        assert!(Instant::now() < until, "the pass goes on");
+    }
+    tab.ask("cancel", json!({ "target": request }));
+    // A later view of the tab has its last count, so the task of this one had its
+    // turn, too.
+    let later = tab.filter(&file, "n > 4");
+    tab.count_that(&later, "the end", |count| {
+        count["done"] == true || count["cancelled"] == true
+    });
+    tab.settle();
+    let of_view = |message: &&Value| message["ev"] == "view.count" && message["view"] == view["id"];
+    let more = tab.waiting.iter().filter(of_view).count();
+    assert_eq!(more, 0, "{:?}", tab.names());
 }
 
 #[test]
@@ -322,6 +418,18 @@ fn a_view_is_closed_before_the_answer() {
 
 // ------------------------------------------------------------------- windows
 
+/// Lets the chunks through that the threads have already taken, and the next one of
+/// each. The chunk that is wanted most is among those, but the thread that has it
+/// is not always the first one at the gate.
+fn let_two_each_through(gate: &PassGate) {
+    for read in [0, pass_threads()] {
+        wait_until("all threads", || {
+            gate.read() == read && gate.waiting() == pass_threads()
+        });
+        gate.let_through(pass_threads());
+    }
+}
+
 /// The chunks near the place on screen go first.
 #[test]
 fn a_hint_moves_the_pass() {
@@ -332,8 +440,8 @@ fn a_hint_moves_the_pass() {
     let last = (chunks as u64 - 1) * CHUNK_BYTES;
     let hint = json!({ "view": view["id"], "anchor": last.to_string() });
     tab.ask("view.hint", hint);
-    gate.let_through(pass_threads() + 1);
-    let read = (pass_threads() as u64 + 1) * LINES;
+    let_two_each_through(&gate);
+    let read = 2 * pass_threads() as u64 * LINES;
     let count = tab.count_that(&view, "the chunks", |count| count["checked"] == read);
     let ticks = count["ticks"].as_array().expect("a list");
     let in_the_last = ticks[DENSITY_PARTS - DENSITY_PARTS / chunks..].iter();
@@ -469,7 +577,7 @@ fn a_broken_document_ends_its_matches() {
 
 #[test]
 fn a_window_far_away_is_answered_first() {
-    let first = pass_threads() + 1;
+    let first = 2 * pass_threads();
     let chunks = 2 * first + 4;
     let (gate, _server, mut tab, file, _opened) = held(chunks);
     let view = tab.filter(&file, "n > 0");
@@ -483,9 +591,8 @@ fn a_window_far_away_is_answered_first() {
         (&answer["records"], &answer["end"]),
         (&json!([]), &json!("pending"))
     );
-    // One for each chunk that a thread had already taken, and the last one.
-    wait_until("all threads", || gate.waiting() == pass_threads());
-    gate.let_through(first);
+    // Those that the threads had already taken, and then the last one.
+    let_two_each_through(&gate);
     // There can be news of what was checked before.
     let mut part = tab.late(id);
     while part["records"] == json!([]) {
@@ -571,14 +678,14 @@ fn go_to_a_number_under_a_filter() {
 
 #[test]
 fn numbers_are_exact_when_the_index_is_done() {
-    let chunks = pass_threads() + 4;
+    let chunks = 2 * pass_threads() + 4;
     let (index_gate, gate) = (Gate::new(), PassGate::new());
     let hooks = Hooks {
         index_gate: Some(index_gate.clone()),
         pass_gate: Some(gate.clone()),
         ..Hooks::default()
     };
-    let (server, mut tab, file) = opened("a.jsonl", chunks_of_lines(chunks), hooks);
+    let (_server, mut tab, file) = opened("a.jsonl", chunks_of_lines(chunks), hooks);
     let _opened = (OpenAtEnd(index_gate.clone()), OpenPassesAtEnd(gate.clone()));
     let last = chunks as u64 * LINES;
     let view = tab.filter(&file, &format!("n == {last}"));
@@ -587,10 +694,13 @@ fn numbers_are_exact_when_the_index_is_done() {
     // how many lie between them.
     wait_until("all threads", || gate.waiting() == pass_threads());
     let id = tab.send("view.window", at_the_end.clone());
-    // The next chunk is that of the window only when the pass knows of it.
-    wait_until("the search", || load(server.running()).passes == 2);
-    gate.let_through(pass_threads() + 1);
-    let (records, _) = tab.whole_window(id);
+    // The search has asked for its chunk before it answers.
+    assert_eq!(tab.answer(id)["end"], "pending");
+    let_two_each_through(&gate);
+    let last_part = tab.next_that("the last part", |message| {
+        message["re"] == id && message["end"] != "pending"
+    });
+    let records = last_part["records"].as_array().expect("a list").clone();
     assert_eq!(numbers(&records), [last]);
     assert_eq!(records[0]["number"], Value::Null);
     assert!(records[0]["estimate"].is_u64(), "{}", records[0]);
