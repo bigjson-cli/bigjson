@@ -1,6 +1,6 @@
 # bigjson: hand-off
 
-Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after the last merge of this run is `73fccb4e10af04521250f6ab0cbc05596c9be2b8` (plus this file).
+Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 2 of phase 2x is `d2b2d59d0ec2ecb1704b07bf0c0f523fd5b5db37` (plus this file).
 
 ## Where things stand
 
@@ -10,7 +10,7 @@ Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after the last m
 | 1 Viewer | merged |
 | 2 Filter | merged (last follow-up: pull request 50). No acceptance report yet. |
 | 2h Load files (`--from-file`, `--from-dir`, `--from-pipe`, close and find files in the page) | merged (pull requests 48, 52) |
-| 2x Sessions and field indexes | design and plan merged (pull request 51); package `s` (seams) merged (pull requests 54, 55). Wave 2 not started. |
+| 2x Sessions and field indexes | design and plan merged (pull request 51); waves 1 and 2 merged (`s`: pull requests 54, 55; `c`, `w`, `a`, `b`: 57 to 60). Wave 3 is running. |
 | 3 Editing, 4 Schema check, 5 Hardening | not planned, not started |
 
 Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md` (with the Conditions reference and the UI reference beside it).
@@ -18,21 +18,24 @@ Plans: `docs/superpowers/plans/` (phase 2: `2026-12-23-bigjson-phase-2-filter.md
 
 ## In flight
 
-Nothing. The work is paused at the owner's word. Every cloud session is archived, and no pull request is open. Start nothing without his word.
+The owner gave the word to go on with phase 2x. Wave 3 runs in four cloud sessions, started from `d2b2d59`: `d` and `e1` on Opus, `f` and `g` on Sonnet. Each pushes once and reports to the coordinator.
 
 Left open by the last reviews (not blocking, not started):
 - Memory guess of filters: long paths of positions (`a[0][0]…`) are guessed about 5 times too low; five rules have no test; a client that never closes its old views can hold up to three times the 1 GiB limit.
-- Package `s`: `saved_sessions.rs` has `#![allow(dead_code)]` for the whole module; package e1 should remove it. Package b should run the whole workspace, since no core test fails when `Lines::new` ignores `Kept::Cache`.
+- Memory guess of filters, from the fourth review: it is a tenth to a twentieth of the real memory for a class or an optional character behind a separator in a repeated group, such as `/-1(-\d){30}x/`. A hundred of these took 831 MB where 101 MB were guessed. Needs a follow-up.
+- Package `s`: `saved_sessions.rs` has `#![allow(dead_code)]` for the whole module; package e1 removes it.
+- Two older tests of the page fail by time under heavy load: `many texts to mark are spread over turns` (`marks.test.ts`), `row elements are kept for a while` (`scroller.test.ts`). The end-to-end test `keeps the record on top` (`filter.spec.ts`) can read an estimated number; package j mends it.
+- `crates/bigjson/tests/sources.rs` and `tests/pipe.rs` fail clippy on Windows and macOS (an unneeded `mut`, unused imports); package e1 mends them.
 
 ## What comes next (not started)
 
-Phase 2x by its plan: 11 packages in 6 waves. Next to start: wave 2 (`a`, `b`, `c`, `w`, all on Opus, in parallel).
+Phase 2x by its plan: 11 packages in 6 waves. Running: wave 3. What wave 2 leaves for the later packages: `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-notes-from-wave-2.md`.
 
 | Wave | Packages |
 |---|---|
 | 1 | `s` seams (merged) |
-| 2 | `a` columns and conditions, `b` saved record indexes and pass, `c` sessions on disk, `w` tab state and demo server |
-| 3 | `d` field indexes on disk, `e1` sessions from the command line, `f` session pages, `g` index pages |
+| 2 | `a` columns and conditions, `b` saved record indexes and pass, `c` sessions on disk, `w` tab state and demo server (merged) |
+| 3 | `d` field indexes on disk, `e1` sessions from the command line, `f` session pages, `g` index pages (running) |
 | 4 | `e2` switching, sessions from open files, storage |
 | 5 | `h` field indexes in the server |
 | 6 | `j` joining |
@@ -88,6 +91,16 @@ Each stands at the default named until he says otherwise.
 - Sessions are unencrypted; indexed values from the files lie in the session folder. With `--session-dir` in a project, bigjson writes a `.gitignore` there.
 - A second bigjson on the same session is refused.
 - Keys `Shift S` (sessions) and `I` (indexes).
+
+**Decided by the coordinator in wave 2** (each stands until he says otherwise):
+- `session.save` gets an optional field `session`, so that a tab that has not heard of a switch cannot write into the new session. Package e2 does it. The other way would be a guard in the server alone.
+- What a session leaves out when it is saved is asked with `Locked::refused()`; package e1 must call it. A return value that cannot be forgotten would change a seam.
+- Stricter than the spec: no project where the folder around contains the home folder, or contains or lies inside bigjson's data folder. The spec should say so.
+- An existing `.gitignore` is never touched, also when it is empty. A session state above 500,000 values, or with a field twice in one object, counts as damaged.
+- The summary of a column answers "true for all" also for ranges of numbers; the spec names only dates. The review judged it sound. The spec should get the line.
+- Up to 64 open records of a chunk are read one by one (the plan's first number was 16, left to a measurement).
+- A field index is refused for `inside` first, then `small`, then `session`.
+- No field of the protocol says that a file changed since the session was used, so the banner of UI reference 15 has no source yet. Package e1 is asked to provide one or to report.
 
 ## Checks only the owner can do
 
