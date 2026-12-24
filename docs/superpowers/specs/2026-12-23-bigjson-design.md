@@ -164,7 +164,7 @@ Modules of `bigjson-core`:
 | `profile` | Sampling, field list, suggestions, schema inference | "profile this container", "infer a schema" | `cancel`, `container`, `error`, `formats`, `path` |
 | `schema` | Schema check | "compile this schema", "violations of this record" | `formats`, `scan` |
 | `overlay` | Pending changes, undo and redo, frozen sets | "this record as it looks now" | `scan` |
-| `pass` | Chunk order, match bitmap, counts, density | "start this pass", "next match from here" | `jsonl`, `doc`, `overlay`; the test on a record is handed in, so it does not depend on `cond` or `schema` |
+| `pass` | Chunk order, matches, counts, density | "start this pass", "next match from here" | `jsonl`, `doc`, `overlay`; the test on a record is handed in, so it does not depend on `cond` or `schema` |
 | `save` | Writer, swap, conflict check, export | "save", "save as", "export" | `source`, `jsonl`, `doc`, `overlay` |
 
 For the modules whose interfaces phase 0 fixes (all but the last four), the column "Depends on" lists what those interfaces use. The code behind them adds to it: `cond` will use `scan` and `formats`, and `profile` will use `scan`. Any module may use `limits`.
@@ -356,18 +356,18 @@ All are exact: they never change a result.
 ### The pass
 
 1. It works through the chunks, nearest to the anchor first. It re-orders when the user jumps.
-2. Per chunk it yields which records match, how many, and their density. The matches are a compressed bitmap of record numbers. **Decision:** numbers are counted within the chunk, so a chunk can finish before the ones ahead of it are indexed. Only a condition with `$line` waits for them.
+2. Per chunk it yields which records match, how many, and their density. The matches are kept for each chunk as a list of positions or as one bit for each record, whichever is smaller. **Decision:** positions are counted within the chunk, so a chunk can finish before the ones ahead of it are indexed. Only a condition with `$line` waits for them.
 3. Density is counted in 1,024 equal parts of the container's bytes. It draws the marks on the scrollbar.
 4. Windows are answered from finished chunks. A window request moves the chunks it needs to the front.
-5. The count is shown as "so far" until every chunk is done.
+5. The count is shown as "so far" until every chunk is done. When the file has grown, the new chunks are tested, and of the old ones these again: the last one if it was not full, and the one in which the last record starts if the file had no final newline.
 
 ```text
 UI                                      server                     pass threads
  | view.open {filter} ------------------> | compile, start pass -----> |
  | <------------------- re: view          |                            | chunks near
  | view.window from the anchor ---------> | moves chunks to the front  | the anchor
- | <------------------- records           | <------ bitmap, count ---- | first, then
- | <------------------- view.count        | <------ bitmap, count ---- | the others
+ | <------------------- records           | <------ matches, count --- | first, then
+ | <------------------- view.count        | <------ matches, count --- | the others
  | view.hint {anchor} ------------------> | re-orders ---------------> |
  | <------------------- view.count, done  | <------ last chunk ------- |
 ```
@@ -394,7 +394,7 @@ The filter works on each member's value, and `$key` is its name. **Decision:** a
 
 - A second mode of the same view. It shows the records that break, or fit, a JSON Schema. The reason is beside each record. It counts the records per kind of violation, and can narrow to one kind.
 - **The schema** is pasted by the user or inferred. Draft 2020-12. References to other files or to URLs are not followed, and the error says so. `$defs` inside the schema work. `format` is checked: the standard leaves that optional, bigjson does it and says so in the UI.
-- **Engine:** the `jsonschema` crate on fully parsed records, so it is slower than a filter. It uses the same pass machinery: chunks, bitmap, counts, cancel. `pattern` uses the same regular expressions as the filter.
+- **Engine:** the `jsonschema` crate on fully parsed records, so it is slower than a filter. It uses the same pass machinery: chunks, matches, counts, cancel. `pattern` uses the same regular expressions as the filter.
 - **Formats.** `email`, `uuid`, `date-time`, `date` and `ipv4` exist in Conditions and in schemas. Both use one implementation, the module `formats`, as the Conditions reference defines them, so the two modes never disagree. Other formats use the `jsonschema` crate's own tests.
 - **A violation kind** is the place in the schema plus the keyword that failed, worded as in the preview: `user.email · format`. A broken record has one violation, of the kind `not valid JSON`.
 - **Decision:** at most 1,000 kinds are counted separately. The others are counted together as "other kinds".
@@ -1258,3 +1258,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 6, 15 | "Reopen as …" is in the file's menu, which was described nowhere | A button `More` in the file's row in the sidebar opens it; the UI reference describes it | The preview has no menu for a file |
 | 20 | The limits did not name the length of a copy's name | 255 bytes | The table gathers the limits of this document |
 | 4, 8 | Passes run on a rayon pool; `roaring` is among the intended crates | They run on threads of their own, as many as before; `roaring` is not in the list | The result of a chunk is small enough for a form of our own, and a pass waits, takes turns and re-orders its chunks, which a pool does not do |
+| 4, 8, 9 | The matches are a compressed bitmap; nothing about the old chunks of a file that grew | For each chunk a list of positions or one bit for each record, whichever is smaller; which old chunks are tested again | For the small chunks of a pass a compressed bitmap can take more; the records of these chunks can have changed |
