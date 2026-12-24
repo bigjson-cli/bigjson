@@ -391,6 +391,35 @@ fn more_than_500_files_are_refused() {
     assert_eq!(code, Some(2), "{errors}");
 }
 
+/// The page is not sent the whole list for each of many files that it closes.
+#[test]
+fn files_that_are_closed_together_are_told_together() {
+    let place = Place::new();
+    numbered(&place, "d", 40);
+    let server = place.start(&["--from-dir", "d"]);
+    let (mut tab, hello) = server.greeted_tab();
+    let mut other = server.tab();
+    let ids = each(&hello, "id");
+    let closing: Vec<u64> = ids[1..]
+        .iter()
+        .map(|id| tab.send("file.close", json!({ "file": id })))
+        .collect();
+    for request in closing {
+        assert_eq!(tab.answer(request).get("ev"), None);
+    }
+    for tab in [&mut tab, &mut other] {
+        let mut lists = 0;
+        loop {
+            let updated = tab.event("files.updated");
+            lists += 1;
+            if each(&updated, "id") == ids[..1] {
+                break;
+            }
+        }
+        assert!(lists < 39, "{lists}");
+    }
+}
+
 /// Names that are no new files do not hide the others: all are opened, or it is
 /// said that there are too many.
 #[test]

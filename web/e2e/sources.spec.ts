@@ -154,7 +154,8 @@ test('what is piped in can be closed, and a file be dropped beside it', async ({
   await expect(names(page)).toHaveText(['stdin', 'dropped.jsonl']);
 
   const copies = () => readdirSync(join(testInfo.outputPath('run'), 'data', 'cache', 'copies'));
-  expect(copies()).toHaveLength(2);
+  // The copy, its name and its lock.
+  expect(copies()).toHaveLength(3);
   const close = page.locator('#files .file .close').first();
   await close.focus();
   await page.keyboard.press('Enter');

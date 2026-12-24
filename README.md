@@ -42,8 +42,8 @@ kubectl logs -f my-pod | bigjson --from-pipe    # what another program writes
 - `--from-pipe` shows the data while it arrives, from a copy that is deleted when
   bigjson ends. A JSON document opens when all of it is here.
 - `--from-pipe=paths` reads a list of files instead, one on each line:
-  `git ls-files '*.json' | bigjson --from-pipe=paths`. With `=paths0` they end with
-  a zero byte, as from `find -print0`.
+  `ls -t logs/*.jsonl | bigjson --from-pipe=paths`. With `=paths0` they end with a
+  zero byte: `git ls-files -z '*.json' | bigjson --from-pipe=paths0`.
 - More than 100 files need `--yes`. More than 500 are refused, except by name.
 
 ## Filter and export

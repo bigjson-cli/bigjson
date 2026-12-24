@@ -58,10 +58,21 @@ function closeFiles(session: Session, files: readonly FileTab[]): void {
     void session.closeAll(files);
     return;
   }
+  const { name } = input.info;
+  const others = files.length - 1;
   const stops = input.info.input === 'arriving' ? 'bigjson stops reading standard input. ' : '';
+  const stay =
+    others === 1
+      ? 'The other file stays on the disk as it is.'
+      : 'The other files stay on the disk as they are.';
   openDialog({
-    title: `Close ${input.info.name}?`,
-    body: h('p', {}, `${stops}Its copy is deleted. What was piped in cannot be opened again.`),
+    title: others === 0 ? `Close ${name}?` : `Close ${name} and ${plural(others, 'other file')}?`,
+    body: h(
+      'div',
+      {},
+      h('p', {}, `${stops}The copy of ${name} is deleted. What was piped in cannot be opened again.`),
+      others === 0 ? null : h('p', {}, stay),
+    ),
     actions: [
       { label: 'Cancel' },
       { label: 'Close and delete', primary: true, run: () => void session.closeAll(files) },
@@ -118,10 +129,12 @@ function mountFiles(session: Session): void {
   function showFiles(): void {
     const { files } = session;
     count.textContent = String(files.length);
-    let hadFocus = false;
+    const before = listedItems();
+    /** The place in the list of the row that had the focus and is gone. */
+    let focused = -1;
     for (const [file, row] of rows) {
       if (files.includes(file)) continue;
-      hadFocus ||= row.item.contains(document.activeElement);
+      if (row.item.contains(document.activeElement)) focused = before.indexOf(row.item);
       row.item.remove();
       rows.delete(file);
     }
@@ -138,11 +151,22 @@ function mountFiles(session: Session): void {
       shown = active;
       if (active) rows.get(active)?.item.scrollIntoView?.({ block: 'nearest' });
     }
-    if (!hadFocus) return;
+    if (focused < 0) return;
     // The empty screen is shown already: the top bar listens first.
-    if (session.active) rows.get(session.active)?.open.focus();
-    else $('empty-open').focus();
+    if (!active) {
+      $('empty-open').focus();
+      return;
+    }
+    // A search can hide the active file. Then the next one that it has found, or
+    // the last one.
+    const listed = listedItems();
+    const own = rows.get(active)?.item;
+    const next = own && listed.includes(own) ? own : (listed[focused] ?? listed.at(-1));
+    (next?.querySelector<HTMLElement>('.open') ?? search).focus();
   }
+
+  const listedItems = () =>
+    [...list.querySelectorAll<HTMLElement>('li.file')].filter(({ hidden }) => !hidden);
 
   const matching = (): readonly FileTab[] => {
     const wanted = search.value.trim().toLowerCase();
