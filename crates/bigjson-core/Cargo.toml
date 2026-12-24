@@ -41,3 +41,7 @@ harness = false
 [[bench]]
 name = "pass"
 harness = false
+
+[[bench]]
+name = "columns"
+harness = false
