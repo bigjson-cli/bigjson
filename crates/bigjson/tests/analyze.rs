@@ -3,6 +3,7 @@
 
 mod support;
 
+use std::fs::OpenOptions;
 use std::sync::Arc;
 
 use bigjson::server::testing::{Gate, Hooks};
@@ -10,7 +11,7 @@ use bigjson_core::limits::{CONDITION_MAX_DEPTH, MIB};
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
 use support::server::{OpenAtEnd, Place, Server};
-use support::tab::{Tab, each, window};
+use support::tab::{Tab, window};
 
 const LINES: &str = "{\"level\":\"error\",\"n\":1}\n{\"level\":\"info\",\"n\":2}\n";
 
@@ -202,10 +203,37 @@ fn a_container_that_is_not_there() {
     assert_eq!(tab.refused("analyze", nowhere), "container_gone");
 }
 
+/// Nobody watches the file: the request itself finds out.
+#[test]
+fn a_file_that_was_cut_off_is_looked_at() {
+    let (server, mut tab, file) = with_lines(Hooks {
+        no_watcher: true,
+        ..Hooks::default()
+    });
+    // Nothing else reads the file any more, and finds out in place of it.
+    tab.indexed(&file);
+    tab.ask(
+        "profile.get",
+        json!({ "file": file["id"], "container": [] }),
+    );
+    let shorter = OpenOptions::new().write(true).open(server.path("a.jsonl"));
+    let shorter = shorter.expect("the file is there");
+    shorter.set_len(5).expect("it is cut off");
+    drop(shorter);
+    let second = LINES.find('\n').expect("two lines") + 1;
+    let mut inside = fields(&file, "a", 1);
+    inside["container"] = json!([second.to_string()]);
+    assert_eq!(tab.refused("analyze", inside), "changed");
+    assert_eq!(tab.event("file.changed")["what"], "changed");
+}
+
 /// What a person who types fast sends, and what an attacker sends.
 #[test]
 fn many_texts_at_once() {
     let (_server, mut tab, file) = with_lines(Hooks::default());
+    // A window by number is answered without records before its record is
+    // indexed, and the records follow.
+    tab.indexed(&file);
     let view = tab.view(&file);
     let mut texts = Vec::new();
     let mut windows = Vec::new();
@@ -220,7 +248,8 @@ fn many_texts_at_once() {
         windows.push(tab.send("view.window", window(&view, json!({ "number": 1 }), 1, 1)));
     }
     for id in windows {
-        assert_eq!(each(&tab.answer(id), "number"), [1]);
+        let answer = tab.answer(id);
+        assert_eq!(answer["records"][0]["number"], 1, "{answer}");
     }
     let last = texts.pop().expect("there are some");
     for id in texts {

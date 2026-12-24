@@ -219,22 +219,32 @@ mod tests {
 
         /// A request that is at work, and what becomes of it.
         fn ask(&self, id: u64) -> tokio::task::JoinHandle<Result<(), Failure>> {
+            self.ask_with(id, "a".to_owned()).1
+        }
+
+        fn ask_with(
+            &self,
+            id: u64,
+            text: String,
+        ) -> (Arc<Call>, tokio::task::JoinHandle<Result<(), Failure>>) {
             let call = self.tab.begin(id, false).expect("there is room");
+            let begun = Arc::clone(&call);
             let request = Analyze {
                 file: self.file,
                 container: ContainerPath(Vec::new()),
-                text: "a".to_owned(),
+                text,
                 cursor: 1,
             };
             let (files, work) = (self.files.clone(), self.work.clone());
             let tab = Arc::clone(&self.tab);
-            tokio::spawn(async move {
+            let end = tokio::spawn(async move {
                 let result = work_off(&files, &work, &tab, &call, request).await;
                 if let Err(failure) = &result {
                     tab.fail(&call, failure);
                 }
                 result
-            })
+            });
+            (begun, end)
         }
 
         async fn message(&self) -> Value {
@@ -290,6 +300,40 @@ mod tests {
             place.tab.close();
             let end = timeout(PATIENCE, end).await.expect("it ends");
             assert_eq!(end.expect("no panic"), Ok(()));
+        });
+    }
+
+    /// Also the way to its container.
+    #[test]
+    fn the_work_of_an_older_request_is_stopped() {
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let place = Place::new();
+            let all = u32::try_from(place.work.conditions.available_permits());
+            let all = all.expect("they are few");
+            let _held = place.work.conditions.acquire_many(all).await;
+            let (older, end) = place.ask_with(1, "a".to_owned());
+            assert!(!older.cancel.is_cancelled());
+            let (newer, _) = place.ask_with(2, "a".to_owned());
+            let end = timeout(PATIENCE, end).await.expect("it ends");
+            assert!(end.expect("no panic").is_err());
+            assert!(older.cancel.is_cancelled());
+            assert!(!newer.cancel.is_cancelled());
+        });
+    }
+
+    #[test]
+    fn a_text_that_is_too_long_takes_no_place() {
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let place = Place::new();
+            let all = u32::try_from(place.work.conditions.available_permits());
+            let all = all.expect("they are few");
+            let _held = place.work.conditions.acquire_many(all).await;
+            let (_call, end) = place.ask_with(1, "a".repeat(MIB as usize + 1));
+            let end = timeout(PATIENCE, end).await.expect("it waits for a place");
+            let failure = end.expect("no panic").expect_err("it is too long");
+            assert_eq!(failure.code, ErrorCode::Filter);
         });
     }
 

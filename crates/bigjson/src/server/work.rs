@@ -1,18 +1,26 @@
 //! Runs work that blocks, away from the threads that answer.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use tokio::sync::{Semaphore, watch};
+use bigjson_core::cond::{self, Condition, STACK_BYTES};
+use tokio::sync::{Semaphore, oneshot, watch};
 
 use crate::failure::Failure;
 use crate::files::lock;
+use crate::prefs::check_length;
 use crate::protocol::ErrorCode;
 
 /// How long a job that asks for files by their path may take. A network drive
 /// that is gone can hang for minutes.
 const FOLDER_TIME_MAX: Duration = Duration::from_secs(10);
+
+/// The threads that read the text of conditions, for all tabs together. One text
+/// with a hundred large regular expressions takes seconds and up to about a
+/// gigabyte, and it cannot be stopped, so there are never many at once.
+const READERS: usize = 2;
 
 /// How many jobs of each kind run at the same time, for all tabs together. They
 /// are apart so that a drive that hangs holds up only its own kind. All
@@ -34,12 +42,14 @@ pub(crate) struct Work {
     /// Searches for a dropped file. Each has many threads of its own.
     pub searches: Arc<Semaphore>,
     pub profiles: Arc<Semaphore>,
+    /// Writing long answers. It reads nothing, so no drive holds it up.
+    pub answers: Arc<Semaphore>,
     /// Indexes of containers inside a value. A file has its own thread always.
     pub inner_indexes: Arc<Semaphore>,
-    /// Reading the text of conditions. One text with a hundred large regular
-    /// expressions takes seconds and several hundred megabytes, and it cannot be
-    /// stopped, so there are never many at once.
+    /// Reading the text of conditions: one place for each of the [`READERS`]. To
+    /// be used through [`Typed::run`] and [`Work::compile`] only.
     pub conditions: Arc<Semaphore>,
+    readers: Readers,
     /// The texts that are being typed, by the id of their tab.
     typing: Arc<Mutex<HashMap<u64, Typing>>>,
     /// How many jobs run.
@@ -60,8 +70,10 @@ impl Work {
             uploads: limit(16),
             searches: limit(2),
             profiles: limit(2),
+            answers: limit(16),
             inner_indexes: limit(32),
-            conditions: limit(2),
+            conditions: limit(READERS),
+            readers: Readers::start(),
             typing: Arc::default(),
             busy: Arc::new(watch::Sender::new(0)),
         }
@@ -98,7 +110,48 @@ impl Work {
         job.await.map_err(|_| internal())
     }
 
-    /// The same for a job that asks for files by their path. Its thread is left
+    /// Compiles the condition of a view. Unlike a [`Typed`] text, no other
+    /// request of the tab replaces it: it ends early only when it is dropped
+    /// before a thread is free. An empty text is an error here, so the caller
+    /// looks for it first.
+    ///
+    /// # Errors
+    ///
+    /// `filter` and `regex` with their span, and `filter` for a text that is too
+    /// long, which is not compiled.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "`view.open` uses it from package 2b-3 on")
+    )]
+    pub async fn compile(&self, text: String) -> Result<Condition, Failure> {
+        check_length(&text)?;
+        let compiled = self.read(move || cond::compile(&text)).await?;
+        Ok(compiled?)
+    }
+
+    /// Runs a job that reads the text of a condition on one of the [`READERS`]. A
+    /// job that panics gives `internal`.
+    async fn read<T: Send + 'static>(
+        &self,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, Failure> {
+        // Nobody closes a limit.
+        let permit = Arc::clone(&self.conditions).acquire_owned().await;
+        let counted = self.count();
+        let (sender, result) = oneshot::channel();
+        self.readers.run(Box::new(move || {
+            let result = catch_unwind(AssertUnwindSafe(job));
+            // Kept until the thread is free, also when nobody waits for the
+            // result any more.
+            drop((permit, counted));
+            if let Ok(result) = result {
+                let _ = sender.send(result);
+            }
+        }));
+        result.await.map_err(|_| internal())
+    }
+
+    /// [`run`](Self::run) for a job that asks for files by their path. Its thread is left
     /// behind when it takes too long.
     pub async fn run_in_time<T: Send + 'static>(
         &self,
@@ -113,6 +166,51 @@ impl Work {
                     "The folder does not answer. The drive may be disconnected.",
                 ))
             })
+    }
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Threads of their own for conditions, always the same ones. On the threads
+/// that tokio lends, which are others each time, the memory of a large text
+/// would stay with each of them: an allocator keeps what a thread has freed for
+/// that thread. They end when the last [`Work`] is dropped, after the job that
+/// they have.
+#[derive(Clone, Debug)]
+struct Readers {
+    jobs: mpsc::Sender<Job>,
+}
+
+impl Readers {
+    fn start() -> Self {
+        let (jobs, line) = mpsc::channel::<Job>();
+        let line = Arc::new(Mutex::new(line));
+        for _ in 0..READERS {
+            let line = Arc::clone(&line);
+            let thread = std::thread::Builder::new()
+                .name("condition".to_owned())
+                .stack_size(STACK_BYTES)
+                .spawn(move || {
+                    loop {
+                        // The lock is given back before the job begins.
+                        let job = lock(&line).recv();
+                        match job {
+                            Ok(job) => job(),
+                            Err(_) => return,
+                        }
+                    }
+                });
+            if let Err(error) = thread {
+                tracing::warn!("A thread for filters is missing: {error}");
+            }
+        }
+        Self { jobs }
+    }
+
+    /// Without a thread the job is dropped, and with it the sender of its
+    /// result.
+    fn run(&self, job: Job) {
+        let _ = self.jobs.send(job);
     }
 }
 
@@ -224,14 +322,13 @@ impl Typed {
             drop(all);
             self.work.hold(self.hold.tab)
         };
-        let limit = &self.work.conditions;
         let job = move || {
             // The next text of the tab finds the turn taken as long as this
             // thread works, also when nobody waits for the result any more.
             let _kept = (turn, hold);
             job()
         };
-        self.work.run(limit, job).await
+        self.work.read(job).await
     }
 }
 
@@ -260,8 +357,13 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+    use crate::server::program::tests::use_the_stack;
     use crate::server::testing::{Gate, runtime};
     use bigjson_core::cancel::Cancel;
+    use std::collections::HashSet;
+    use std::sync::Weak;
+    use std::thread::ThreadId;
+    use std::time::Instant;
 
     /// The same as in the tests of the server.
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -397,5 +499,133 @@ mod tests {
                 assert_eq!(result.expect("no panic"), Ok(()));
             }
         });
+    }
+
+    /// On a thread that somebody lends, the memory of a large text would stay.
+    #[test]
+    fn conditions_have_threads_of_their_own() {
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let work = Work::new();
+            let mut threads: HashSet<ThreadId> = HashSet::new();
+            for round in 0..40 {
+                let texts: Vec<_> = (0..4)
+                    .map(|tab| {
+                        let text = work.typed(tab, round);
+                        tokio::spawn(async move {
+                            let thread = || {
+                                let thread = std::thread::current();
+                                assert_eq!(thread.name(), Some("condition"));
+                                thread.id()
+                            };
+                            text.run(thread).await
+                        })
+                    })
+                    .collect();
+                for text in texts {
+                    let thread = soon("a text", text).await.expect("no panic");
+                    threads.insert(thread.expect("it runs"));
+                }
+            }
+            assert!(threads.len() <= READERS, "{threads:?}");
+            let text = work.typed(1, 100);
+            let used = soon("the stack", text.run(|| use_the_stack(None))).await;
+            assert!(used.expect("it runs") >= STACK_BYTES / 4 * 3);
+        });
+    }
+
+    #[test]
+    fn a_condition_of_a_view_is_not_replaced() {
+        let runtime = runtime().expect("a runtime");
+        let gate = OpenAtEnd(Gate::new());
+        runtime.block_on(async {
+            let work = Work::new();
+            let compiled = soon("a condition", work.compile("a == 1".to_owned())).await;
+            assert!(compiled.is_ok());
+            let failure = soon("an error", work.compile("a ==".to_owned())).await;
+            let failure = failure.err().expect("it is no condition");
+            assert_eq!(failure.code, ErrorCode::Filter);
+            assert!(failure.span.is_some());
+
+            // Both threads are taken, but not by the places that are counted.
+            let (begun, mut names) = mpsc::unbounded_channel();
+            for name in 0..READERS as u64 {
+                work.readers.run(Box::new(held(&gate.0, &begun, name)));
+                soon("a job", names.recv()).await;
+            }
+            let of_view = {
+                let work = work.clone();
+                tokio::spawn(async move { work.compile("a == 1".to_owned()).await })
+            };
+            // It has its place, and only its thread is missing.
+            soon("its place", async {
+                while work.conditions.available_permits() == READERS {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            for request in 0..3 {
+                drop(work.typed(1, request));
+            }
+            soon("a job", work.run(&work.windows, || ()))
+                .await
+                .expect("it runs");
+            assert!(!of_view.is_finished(), "it was compiled on another thread");
+            gate.0.open();
+            let compiled = soon("the condition", of_view).await.expect("no panic");
+            assert!(compiled.is_ok());
+        });
+    }
+
+    #[test]
+    fn a_panic_leaves_the_threads_alive() {
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let work = Work::new();
+            for request in 0..5 {
+                let text = work.typed(1, request);
+                let result = text.run(|| panic!("this is a part of the test"));
+                let result: Result<(), Failure> = soon("the end", result).await;
+                assert_eq!(result, Err(internal()));
+            }
+            let text = work.typed(1, 9);
+            assert_eq!(soon("the text", text.run(|| 7)).await, Ok(7));
+        });
+    }
+
+    #[test]
+    fn the_threads_end_with_the_server() {
+        thread_local! {
+            /// Dropped when its thread ends.
+            static MARK: std::cell::RefCell<Option<Arc<()>>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        let work = Work::new();
+        let alive = Arc::new(());
+        let (begun, marked) = std::sync::mpsc::channel();
+        // Each holds its thread until both have theirs.
+        let both = Arc::new(std::sync::Barrier::new(READERS));
+        for _ in 0..READERS {
+            let (alive, begun, both) = (Arc::clone(&alive), begun.clone(), Arc::clone(&both));
+            work.readers.run(Box::new(move || {
+                MARK.with(|mark| *mark.borrow_mut() = Some(alive));
+                both.wait();
+                begun.send(()).expect("the test waits");
+            }));
+        }
+        for _ in 0..READERS {
+            marked.recv_timeout(PATIENCE).expect("a thread");
+        }
+        let threads: Weak<()> = Arc::downgrade(&alive);
+        drop(alive);
+        let copy = work.clone();
+        drop(work);
+        assert_eq!(threads.strong_count(), READERS);
+        drop(copy);
+        let until = Instant::now() + PATIENCE;
+        while threads.strong_count() > 0 {
+            assert!(Instant::now() < until, "a thread is left");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }

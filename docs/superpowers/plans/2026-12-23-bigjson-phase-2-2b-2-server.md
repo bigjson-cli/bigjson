@@ -87,9 +87,30 @@ Found by breaking the code by hand: `a_wide_profile_fits_a_message` and `a_file_
 
 - **How the newest `analyze` is found.** By the `id` that the page gave the request, because the tasks of two requests can begin in the other order. The page counts its ids up. If one does not, its older request wins; nobody else is touched. The table lies in `Work` and holds a tab only while a request or a thread of it is at work.
 - **An older one that is already at work** ends with `cancelled` at once too. Its thread cannot be stopped, so it keeps its place until it is done, and the newer text of that tab waits for it: one tab never has two texts at work.
-- **How many at once.** Two for all tabs, in a limit of their own, `Work::conditions`. One text with 100 large regular expressions took 3 seconds. A flood of them from six tabs took 2.2 GB at most, and 1.2 GB with a limit of one, where a short text of another tab then waited 19 seconds instead of 10. Windows were answered within 2 ms all the time. `view.open` with a filter (2b-3) is to use the same limit.
+- **How many at once.** Two for all tabs, in a limit of their own, `Work::conditions`, on two threads of their own (see the follow-ups). What bounds the memory: at most 100 regular expressions in a text, each at most 10 MiB when it is compiled, so about 1 GB for one text, and two texts at once. Measured with 100 times `(\w{20}){9}`: one text 1.08 GB and 6 to 7 seconds, two at once 2.1 GB. With a limit of one, a short text of another tab waited 19 seconds behind a flood from six tabs instead of 10. Windows were answered within 2 ms all the time. `view.open` with a filter (2b-3) is to use the same threads, through `Work::compile`.
 - **The way to the container** takes no place that a window needs. The container of the file is there at once; one inside it goes through the limit of the records, at most one for each tab.
 - **An answer that is too long** is cut and not refused, because then the error and its place would be lost: at most 100,000 tokens, and completions up to 4 MiB.
 - **`Reads.more`** is not looked at: nothing in this package asks for the fields that a condition reads.
 - **A profile that does not fit a message** loses its last fields (then `partly` is true), its members as a whole, as an object with too many has none, and the last suggestions of a group. Each of the three has a part of the message of its own.
 - **The profile of a file that grew** is looked at when the new part is indexed, and again when a profile ends during which the file grew.
+
+## Follow-ups after the review
+
+Branch `claude/p2-2b-2-memory`.
+
+| Test | Input | Result |
+|---|---|---|
+| `conditions_have_threads_of_their_own` (`src/server/work.rs`) | 160 texts of four tabs | never more than two threads, both named `condition`, with the stack of conditions |
+| `a_condition_of_a_view_is_not_replaced` (`src/server/work.rs`) | `Work::compile` while both threads are taken and newer texts of the tab come | it waits for one of the two threads and is then compiled |
+| `a_panic_leaves_the_threads_alive`, `the_threads_end_with_the_server` (`src/server/work.rs`) | jobs that panic; the last `Work` is dropped | `internal`, and the next job runs; both threads end |
+| `few_large_records_are_no_small_file` (`src/files/profiles.rs`), `a_short_sample_is_not_a_small_file` (`tests/watch.rs`) | few records, in a large file or in a short sample | no new profile for a little growth |
+| `waiting_profiles_leave_room_for_each_other` (`tests/requests.rs`) | ten `profile.get` of a tab that reads nothing, 10 MB for each answer | what waits stays below the room and one answer; another tab is answered; then all ten are |
+| `a_stopped_profile_does_not_wait` (`tests/requests.rs`) | a `profile.get` that waits is stopped | it waits no more, and its tab gets `profile.ready` |
+| `a_text_that_is_too_long_takes_no_place`, `the_work_of_an_older_request_is_stopped` (`src/session/analyze.rs`) | both places are taken | `filter` at once; the signal of the older request is set |
+| `a_file_that_was_cut_off_is_looked_at` (`tests/analyze.rs`) | the file is cut off, nobody watches it | `changed`, and `file.changed` |
+| `a_running_index_keeps_the_pace`, `an_index_that_is_started_again_forgets_its_failure`, `a_failure_is_missed_only_when_it_was_told` (`src/files/track.rs`) | a container of the test's own | as the names say |
+
+- **Threads for conditions.** Two threads for the life of the server. An allocator keeps what a thread has freed for that thread, so on the threads that tokio lends the memory grew with each one. They end when the last `Work` is dropped, after the job that they have. The two keep the memory of the largest text that each has read.
+- **`Work::compile`** checks the length and compiles the condition of a view. No key press replaces it. It is unused until 2b-3, which takes the `expect(dead_code)` away.
+- **When a small file is sampled again.** The plan says: always, when the last profile had fewer than 1,000 records. Now only when that profile also held every record and the file had less than 4 MiB. The second condition is needed: a profile of 300 records of 1 MB holds every record too.
+- **Many `profile.get` that wait** are told that there is a profile, and each then answers for itself as soon as its tab has room. None gets an error. The answers of one container are written one after the other under a lock of its own, which the news of a better profile takes too: so the order that a tab sees is as before, and the hub is not held meanwhile.

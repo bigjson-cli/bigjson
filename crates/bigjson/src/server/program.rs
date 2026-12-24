@@ -216,7 +216,7 @@ impl Interrupts {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::hint::black_box;
 
     use super::*;
@@ -224,7 +224,7 @@ mod tests {
     /// Calls itself until so much of the stack is in use. More than a thread has
     /// that nobody asked for. A stack that is too small ends the test program.
     #[inline(never)]
-    fn use_the_stack(from: Option<usize>) -> usize {
+    pub fn use_the_stack(from: Option<usize>) -> usize {
         let frame = black_box([0_u8; 4_096]);
         let here = frame.as_ptr() as usize;
         let from = from.unwrap_or(here);
