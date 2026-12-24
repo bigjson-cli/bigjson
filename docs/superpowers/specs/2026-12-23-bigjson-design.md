@@ -48,12 +48,13 @@ Smaller limits are in [section 20](#20-limits).
 - Percentages count bytes, not records.
 - A single JSON document cannot be scrolled past the part read so far.
 
-**Phases** (approved)
+**Phases** (approved; 0.2x was asked for by the owner later)
 
 | Release | You can |
 |---|---|
 | 0.1 Viewer | open, scroll, fold and zoom into files |
 | 0.2 Filter | filter, count, see suggestions, export matches |
+| 0.2x Sessions | keep files, filters and indexes in a named session, and index fields so that filters on them need not read the file |
 | 0.3 Editing | edit records singly and in bulk, undo, save |
 | 0.4 Schema check | find records that break or fit a schema |
 | 1.0 | rely on it: speed work, very large files, accessibility, documentation |
@@ -81,6 +82,9 @@ The rest of this document is for implementers.
 | anchor | The place on screen: a record, a line in it, and the pixels of that line already scrolled past |
 | window | A run of neighbouring visible records that the server sends to the UI |
 | spec | What a view shows: everything, a filter, or a schema check |
+| session | A named set of files with their filters, places and indexes, kept on the disk (section 14a) |
+| record index | Where each record starts (section 6) |
+| field index | The values of one field, kept so that a filter need not read the file (section 8a) |
 | view | One container shown with one spec, for one browser tab |
 | chunk | A piece of a container that is indexed or tested as one job |
 | pass | Testing every record of a container against a spec |
@@ -112,6 +116,7 @@ Not in version 1: use by several people or over the internet; compressed files; 
 7. **Limits.** The five limits of version 1 on the first page.
 8. **Phases.** Delivery in phases, each a usable release (section 19).
 9. **Repository.** `nullseal/bigjson` on GitHub. It is private today.
+10. **Sessions and indexes.** Named sessions that remember files, their filters, places and indexes, in the user's data folder or in a folder that the user gives. Indexes on fields that the user picks. Both are managed in the page. Asked for after the approval; sections 8a and 14a.
 
 ## 3. Waiting for the owner
 
@@ -158,6 +163,9 @@ Modules of `bigjson-core`:
 | `scan` | JSON scanner over bytes in memory. Its validation is also the kind `json` of the filter language. | validate a value; pick named fields with their byte spans; list the children of a container | `kind`, `path`, `span` |
 | `container` | The trait for a list of records. `jsonl` and `doc` implement it. | "which records are near this place", "how far is the index" | `cancel`, `error`, `kind`, `record`, `scan`, `source`, `span` |
 | `jsonl` | Line index and its cache | record number ↔ byte offset; neighbours of a record | `cancel`, `container`, `error`, `kind`, `source` |
+| `saved` | The seal, and the folder of a file's indexes in a session | "is this mine", "for which state of the file is this" | `error`, `source` |
+| `column` | The values of one field in one chunk, and their summary | "add this value", "read these bytes" | `cond` for how values compare, `kind` |
+| `fields` | Field indexes on the disk: building, following growth, answering a chunk | "index these fields", "what do the indexes say about this chunk" | `column`, `cond`, `container`, `pass`, `saved` |
 | `doc` | Decides the kind of a file (steps 3 to 5 of opening; step 4 needs the scanner). Containers inside a JSON value, zoom. The text of records for both kinds of file, and the outline of a large record. | the same questions as `jsonl`, for a container path; "draw this record", "read this value" | `cancel`, `container`, `error`, `kind`, `path`, `scan`, `source` |
 | `formats` | Format tests such as email or uuid | "is this text an email" | none |
 | `cond` | Conditions: lexer, parser, editor analysis, planner, evaluator | "compile this text", "does this record match" | `error`, `kind`, `path`, `truth`; `profile`, as plain data for completions |
@@ -169,13 +177,15 @@ Modules of `bigjson-core`:
 
 For the modules whose interfaces phase 0 fixes (all but the last four), the column "Depends on" lists what those interfaces use. The code behind them adds to it: `cond` will use `scan` and `formats`, and `profile` will use `scan`. Any module may use `limits`.
 
-Modules of `crates/bigjson`: `cli`, `server` (HTTP routes and access checks), `protocol` (message types), `session` (one per WebSocket: requests, views), `files` (the open files, shared by all tabs), `browse` (`fs.*`, drop, upload), `prefs`, `assets` (the embedded UI), `failure` (one error type for everything that is reported to a page), `folders` (where the cache, the copies and the preferences lie), `sources` (which files a manifest, a folder or a list of paths names), `pipe` (the copy of standard input).
+Modules of `crates/bigjson`: `cli`, `server` (HTTP routes and access checks), `protocol` (message types), `session` (one per WebSocket: requests, views), `files` (the open files, shared by all tabs), `browse` (`fs.*`, drop, upload), `prefs`, `saved_sessions` (named sessions on the disk, section 14a), `assets` (the embedded UI), `failure` (one error type for everything that is reported to a page), `folders` (where the cache, the copies and the preferences lie), `sources` (which files a manifest, a folder or a list of paths names), `pipe` (the copy of standard input).
 
 Intended crates: clap, axum (with its WebSocket support), tokio, serde, serde_json (with raw values), rayon, memchr, regex, jsonschema, notify, rust-embed, directories, open, ts-rs, sha2, mimalloc (the musl allocator is slow with many threads; a benchmark must confirm this), proptest, criterion. Names and versions were checked on 2026-12-23. See section 22.
 
 Added for phase 1: `if-addrs` 0.16.0, used by `crates/bigjson` to list the computer's network addresses for `--host 0.0.0.0` and `--host ::`. Checked on 2026-12-23: it is the newest version, its licence is MIT OR BSD-3-Clause, and it builds with Rust 1.96.0 on macOS arm64. Linux and Windows are not checked.
 
 Added for phase 2: `regex-automata` 0.4.19, a part of `regex`, used by `bigjson-core` so that a search with a regular expression can be stopped.
+
+Phase 2x adds no crate. `roaring`, a compression crate and a memory map were looked at and are not needed (section 8a).
 
 ## 5. Records, containers, ids
 
@@ -245,6 +255,8 @@ So a one-line `.jsonl` file is JSONL with one record, and a `.jsonl` file with a
 
 For files of 256 MiB or more the index is saved in the user's cache folder, keyed by path and identity. It is reused when the identity matches. The cache is capped at 1 GiB, oldest out first. A damaged or unreadable cache file is deleted and the index is built again. `--no-cache` turns the cache off.
 
+**In a session** ([section 14a](#14a-sessions)) the index of every file of 1 MiB or more is saved with the session instead, for a document that of each container of that size. It is not part of the cache: it does not count towards the 1 GiB, is not removed by the oldest-out rule, by `--clear-cache` or by `--no-cache`, and stays as long as the file is in the session. When the file has only grown, bigjson goes on from the saved end. While a file keeps growing, its index is saved at most once a minute, and when the file is closed.
+
 ### How much of a record is sent
 
 | Case | What the server sends |
@@ -284,7 +296,7 @@ The file is watched. Its identity is also checked when the page gets the focus a
 
 | What happened | How bigjson knows | What it does |
 |---|---|---|
-| Grown by appending (JSONL) | Larger; the first 64 KiB and the 64 KiB before the old end are the same | Indexes the new part. A notice says how many records were added; while the file goes on growing, one every 10 seconds gives the sum. The view does not move. The identity is updated. A running or finished pass goes on over the new part, so counts stay complete. |
+| Grown by appending (JSONL) | Larger; the first 64 KiB and the 64 KiB before the old end are the same | Indexes the new part, also for the field indexes (section 8a). A notice says how many records were added; while the file goes on growing, one every 10 seconds gives the sum. The view does not move. The identity is updated. A running or finished pass goes on over the new part, so counts stay complete. |
 | Gone | No file at the path | A banner; Save as is offered |
 | Changed in any other way | The identity differs | A banner offers Reload. With pending changes, the banner says that they cannot be applied to the changed file, and offers "Export pending changes" (a JSON list) before Reload. |
 
@@ -354,6 +366,7 @@ All are exact: they never change a result.
 - Only the named fields are read.
 - All cores but one work.
 - A pass stops when its filter is replaced.
+- What an index on fields can answer is not read ([section 8a](#8a-field-indexes)).
 
 ### The pass
 
@@ -391,6 +404,83 @@ There are no search or count limits. A search for the next match runs until it f
 ### Object containers
 
 The filter works on each member's value, and `$key` is its name. **Decision:** an object with 1,000 members or fewer also reports its members. A reported member is its record id, its name, the type of its value, and the number of items or members of that value (unknown while the index is inside it). The sidebar then lists them, and the strip offers "Zoom in", as in the preview. A larger object is profiled like a list.
+
+## 8a. Field indexes
+
+A filter reads the whole container. With an index on the fields that it names, it reads only what the index kept of them. An index is made only when the user asks for it, and it is kept in a session ([section 14a](#14a-sessions)).
+
+### What is kept
+
+An index is made chunk by chunk, with the chunks of the pass ([section 6](#6-reading)). For each chunk and each field it keeps:
+
+| Part | Holds |
+|---|---|
+| The values | Each different JSON text of the field once, as it is written in the file, and for each record which one it has, or that the field is missing |
+| The summary | The smallest and the largest number, the smallest and the largest moment, which types occur, whether the field is missing in a valid record, whether a value was too long to keep, and a Bloom filter over the values (10 bits for each different value) |
+
+One more part of each chunk serves all fields: where each record starts, its size, and whether it is valid, broken or too large to test.
+
+**Decisions:**
+
+- **One column for each chunk, not one sorted list for the file.** The index is built in any order and in parallel, needs no sorting on the disk, can be stopped and continued, is used as far as it is built, and follows a file that grows by adding chunks. A sorted list finds one value a little faster, but it needs a sort of all values and has to be merged when the file grows.
+- **The values are kept as they are written.** So `1` and `1.0`, a number of 30 digits, a text with escapes, a list and an object are all kept, and the language decides what they mean.
+- A value above 1 KiB is not kept. The index then says "look at the record".
+- **The last chunk of a JSONL file is never kept**, and neither is one whose last record ends with the file: they can still change. They are read by the pass, at most a few MiB.
+- No new crate and no memory map. The files are read with positioned reads.
+
+### How a filter uses it
+
+**Decision:** the evaluator of the pass runs on the kept values. There is no second implementation of any operator. So an index answers every test that reads only indexed fields, `$valid`, `$bytes` and `$line`: `==`, `!=`, `in`, ranges, `exists`, `missing`, `is`, `startswith`, `contains`, `matches`, calculations, and `any`, `all` and `count` on an indexed list, a text search on its items included: `any(tags, "x")` looks at the item, not at the record. Of several fields, those whose index covers the chunk are used, also while others are still being built.
+
+1. A test that reads one field and nothing else is answered once for each different value of the chunk, not once for each record. One that also reads `$line`, `$bytes` or a second field is answered record by record.
+2. Before the values are read, the summary is asked. `==` and `in` with a value that the Bloom filter does not know, and ranges outside the smallest and largest number or moment, are false for the whole chunk. A range of dates that holds all of them is true for the whole chunk, when every value is such a text and none is missing.
+   - **The summary speaks only of the field itself.** It is asked only when one side of the test is exactly the indexed path, with no further step, function or calculation, and the other side is a literal. So with an index on `tags`, a test on `tags[*]`, `tags[0]` or `len(tags)` always reads the values.
+   - The Bloom filter is never asked about a date literal, also not inside `in [...]`. A range of texts has no summary.
+   - A value that was too long to keep is in neither the smallest and largest nor the Bloom filter. In a chunk with one, the records that have it stay open.
+   - "False for the whole chunk" and "true for the whole chunk" hold for its valid records only. Broken records are unknown, and records that were not read are open.
+3. The parts of a condition are joined with sets of possible results. For each record and each part it is noted whether the result can be true, can be false, and can be unknown. A part that no index answers can be true or false for a valid record, and is unknown for a broken one, unless it reads no field: then it can be anything. `and`, `or` and `not` join these sets by the tables of the Conditions reference, section 11.
+4. A record whose result can only be true is a match. One whose result cannot be true is none. All others are read and tested as in a pass without an index.
+
+So `level == "error" and msg contains "lock"` with an index on `level` reads only the records with `error`. `level == "error" or msg contains "lock"` reads nearly all of them, and gains nothing.
+
+**The result is exactly that of a pass without indexes**: the same matches, counts, marks, and numbers of broken and of too large records. A property test compares both on generated files ([section 18](#18-testing)).
+
+### Which fields
+
+- A field is a path of names, as in the field list: `level`, `user.id`. For a field inside a list, such as `items[].price`, bigjson indexes the list, `items`.
+- At most 16 fields in one container.
+- The container is a JSONL file, or in a document any container that can be zoomed into. A container inside a line of a JSONL file cannot have indexes.
+- **Decision:** indexes are offered from 256 MiB on. A smaller container is filtered in about 0.2 seconds or less without one, once the system has it in memory (measured on 4 cores).
+
+### Building
+
+- Building is a pass that finds nothing. It takes turns with the filters, chunk by chunk, on the same threads. Windows and searches go before it. Several fields that are asked for together are read in one pass.
+- It can be stopped. What is built stays, is used, and is not built again.
+- Memory: for each thread and field at most the values of one chunk. It does not grow with the file, but with the number of cores.
+- **Limits.** All field indexes in one folder of sessions together take at most 50 GB (50,000,000,000 bytes). Two programs that build at the same time can pass that by what they build in that moment. When that is reached, or the disk is full, building stops with a message and what is built stays. bigjson never deletes an index to make room for another one. **Decision:** an index that has grown to more than half the size of the chunks it covers, after at least 64 chunks, is given up and deleted: reading it would save too little.
+
+### When the file changes
+
+| What happened | What happens to the field indexes |
+|---|---|
+| The file has grown | The new full chunks are added. Until then the pass reads them. |
+| Changed in any other way, and read again | They are deleted, and those on the same fields are built again. Until then the pass reads the file. **Decision:** this holds for the file's own container and for containers that are reached by names alone, such as `orders`. Any other container is named by a place in the old file, which can be another record now: its indexes are dropped. |
+| Gone | They stay as long as the file is in the session |
+
+**Lost growth.** What was indexed after the file had grown counts only when the grown state was saved too. If bigjson is killed in between, and the file is cut back and grows in another way, the parts of the lost growth are never used, also not when the file has the same size again. Each part carries a number of the run that wrote it, and the saved state says for each run up to which size its parts count. It has room for 1,024 runs; when it is full, all numbers go and the indexes on fields are built anew.
+
+**Rebuild.** The user can have all indexes of a file built again, the record index and those on fields. It deletes them and then reads the file again as "Reload" does, so views open anew and nothing old stays in memory. **Decision:** always all of them. They describe the same bytes, so if one is wrong, the others are too, and building them together costs one pass.
+
+**With editing (phase 3). Decisions:**
+
+- An index always describes the file on the disk, never pending changes.
+- A record that a pending change touches is read and tested as it looks now, whatever the index says. All others are answered from the index. Undo and redo only change which records are touched, so no edit ever changes an index.
+- An inserted record is in no index and is always tested.
+- After Save the file is another one. Its indexes are deleted and built again in the background, as after any other change.
+
+### When an index is damaged
+
+Every part has a seal of its own, and every file a format version ([section 14a](#14a-sessions), "What is trusted"). A part that is damaged, half written or of another state of the file is not used: the pass reads that chunk. An index in which this happens is built again, once in a run. A filter never fails because of an index, and is never wrong because an index is damaged, half written or forged. What no index can notice is a change of the file that its identity does not show ([section 20](#20-limits)).
 
 ## 9. Schema check
 
@@ -486,7 +576,7 @@ With `--read-only` the UI has no editing controls, and the server refuses `chang
 7. Compare the identity again. **Decision:** this second check catches a change made while writing.
 8. Close bigjson's own handles on the original. Requests that need the file wait.
 9. Rename the temporary file over the original. This is atomic on all three systems. On Unix, flush the folder entry.
-10. Open the new file, take its identity, empty the pending changes, start the passes of open views again.
+10. Open the new file, take its identity, empty the pending changes, start the passes of open views again. In a session, build its field indexes again (section 8a).
 
 If anything fails before the rename, the original is untouched, the temporary file is removed and the pending changes stay. The same happens on `cancel`, which is accepted until step 8. If the rename is refused (on Windows, when another program holds the file), bigjson opens the original again, says why and offers Save as.
 
@@ -532,7 +622,7 @@ bigjson binds `127.0.0.1` on the first free port from 4190 up (**decision:** to 
 
 ### File access
 
-By default any path the user can read. `--root <dir>` (repeatable) limits browsing, opening, saving and exporting to those folders. A path is made canonical first (links resolved), then checked. For a file that does not exist yet, its folder is checked. This also holds for files on the command line, for a manifest and a folder given there, and for every path that a manifest, a folder or standard input names (section 13). bigjson's own folder of copies (section 14) is always allowed.
+By default any path the user can read. `--root <dir>` (repeatable) limits browsing, opening, saving and exporting to those folders. A path is made canonical first (links resolved), then checked. For a file that does not exist yet, its folder is checked. This also holds for files on the command line, for a manifest and a folder given there, and for every path that a manifest, a folder or standard input names (section 13). bigjson's own folder of copies (section 14) and that of the open session (section 14a) are always allowed. The folder of `--session-dir` need not lie in a root, but only the command line can name it.
 
 ### Page safety
 
@@ -588,7 +678,7 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 
 | Name | Fields | Answer | Phase |
 |---|---|---|---|
-| `hello` | | `version`, `run`, `readOnly`, `roots`, `limits`, `files`, `openDialog?` | 1 |
+| `hello` | | `version`, `run`, `readOnly`, `roots`, `limits`, `files`, `openDialog?`, `session?` | 1; `session` from 2x |
 | `prefs.get` | | all preferences | 1 |
 | `prefs.set` | `key`, `value` | empty | 1 |
 | `fs.list` | `path`, `all` | `path`, `parent`, `entries` (`name`, `kind`, `size`, `mtime`), `cut` | 1 |
@@ -598,7 +688,7 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `file.open` | `path`, `as?` | `file` (`id`, `path`, `name`, `kind`, `size`, `pending`, `records`, `input?`) | 1 |
 | `file.close` | `file` | empty | 1 |
 | `file.reload` | `file`, `as?` | `file` | 1 |
-| `view.open` | `file`, `container`, `spec` | `view` (`id`, `kind`: `list` or `object`, `records`, `start`, `end`, `highlights?`) | 1; specs from 2 and 4 |
+| `view.open` | `file`, `container`, `spec` | `view` (`id`, `kind`: `list` or `object`, `records`, `start`, `end`, `highlights?`, `unindexed?`) | 1; specs from 2 and 4; `unindexed` from 2x |
 | `view.window` | `view`, `from`, `dir`, `count`, `inclusive`, `whole?` | `records`, `end`, `checked`, `rev`, `syntaxError?` | 1 |
 | `view.hint` | `view`, `anchor`, `keep?`, `focus?` | empty | 1 |
 | `view.close` | `view` | empty | 1 |
@@ -607,6 +697,21 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `analyze` | `file`, `container`, `text`, `cursor` | `tokens` (`start`, `end`, `type`), `error` (`start`, `end`, `message`), `completions` (`label`, `kind`, `detail`, `insert`, `from`, `to`) | 2 |
 | `export` | `view`, `format`: `jsonl` or `json`, `path?`, `overwrite?` | `records`, `skipped`, `path` or `download` | 2 |
 | `cancel` | `target` | empty | 1 |
+| `session.list` | | `folder`, `sessions` (`id`, `name`, `state`, `files`, `first`, `bytes`, `usedAt`) | 2x |
+| `session.open` | `id` or `null`, `force?` | `session` (`id`, `name`, `view`, `missing`) or `null` | 2x |
+| `session.create` | `name`, `files`: `current` or `none`, `force?` | `session` | 2x |
+| `session.rename` | `id`, `name` | empty | 2x |
+| `session.duplicate` | `id`, `name` | `id` | 2x |
+| `session.delete` | `id` | empty | 2x |
+| `session.save` | `view` (`active`, `places`: `file`, `container`, `filter?`, `anchor?`, `fraction`) | empty | 2x |
+| `session.mend` | `files`, `how`: `open`, `move` or `remove`, `path?` | empty | 2x |
+| `index.list` | `file`, `container` | `file`, `container`, `records`, `fields`, `refused?` | 2x |
+| `index.create` | `file`, `container`, `fields` | empty | 2x |
+| `index.rebuild` | `file` | empty | 2x |
+| `index.stop` | `file`, `container` | empty | 2x |
+| `index.delete` | `file`, `container`, `fields` | empty | 2x |
+| `storage.get` | | `folder`, `cache`, `copies`, `sessions`, `fieldIndexes`, `fieldIndexesMax`, `unused` | 2x |
+| `storage.clear` | `what`: `cache`, `copies` or `unused` | `freed` | 2x |
 | `change.add` | `file`, `change` | `seq`, `id?` (of a new record) | 3 |
 | `change.undo`, `change.redo`, `change.discard` | `file` | empty | 3 |
 | `change.revert` | `file`, `seq` | empty | 3 |
@@ -651,6 +756,26 @@ Details:
 - **`fs.list`** returns at most 10,000 entries and sets `cut` if there are more. With an empty `path` it lists the folder in which bigjson was started. `size` and `mtime` may be `null`, here and in `fs.recent`.
 - **`records`** of a file may be `null`: it is not known until the file is indexed.
 - **`anchors`** is a list of `{view, container, anchor, ids}`. `ids` maps the old ids of `keep` to new ones. `container` is `null` if it no longer exists.
+
+Sessions, indexes and storage:
+
+- **`state`** of a session is `free`, `open` (here), `elsewhere` (in another bigjson) or `damaged`. `first` has the names of the first three files, and `bytes` is the size of the whole folder.
+- **`session.open`** and **`session.create`** act for all tabs ([section 14a](#14a-sessions), "Switching"). The answer comes when the files are open or are in `missing`. `files.updated` and `session.updated` follow. Failures: `not_found`, `session_busy`, `session_damaged`, `busy`; for `create` also `bad_name` and `exists`. After a failure nothing has changed. With `id: null` no session and no file is open afterwards.
+- **`session.create`** with `current` closes nothing: the open files, and the views, stay as they are ([section 14a](#14a-sessions), "A session from open files").
+- **`id`** of a session is the name of its folder. bigjson takes it from the page only when it has the form of a name that it makes itself. Anything else is `not_found`, before the disk is touched.
+- **`session.rename`** and **`session.duplicate`** fail with `bad_name` or `exists`. **`session.delete`** of the session that is open here fails with `busy`, and of one that is open elsewhere with `session_busy`. A duplicate has the same files, filters, copies and indexed fields. The indexes themselves are built when it is opened.
+- **`session.save`** carries what a tab shows. The page sends it 2 seconds after the last change, at most every 5 seconds, and when it becomes hidden. The tab that made a session sends it at once after the answer to `session.create`, because nothing else would tell the server what is on the screen. Without an open session it fails with `no_session`. Files in it that are not open are left out.
+- **`folder?`** of the open session (`hello`, `session.updated`) is the folder of sessions, only when it was given with `--session-dir`. The page needs it for the command that starts bigjson again.
+- **`missing`** lists the files of the session that are not open: `path`, `name`, `why`, `message`. `why` is the code of the failure, or `held` for a file that somebody else named. **`session.mend`** is for any number of them: `open` tries again, or opens held ones; `remove` takes them out; `move`, for one file only, opens it from `path`. The answer comes when all are done, followed by one `files.updated` and one `session.updated`. What could not be opened is still in `missing`, with its reason.
+- **`index.list`** works without a session too. `records` and each entry of `fields` have `state` (`building`, `ready`, `stopped`, `failed`), `share`, `bytes`, `builtAt` and `message?`; an entry of `fields` also has its `path`. `refused` says why no field can be indexed: `session` (none is open), `small` (below 256 MiB) or `inside` (a container inside a line).
+- **`index.create`** starts the building and answers at once; `index.updated` tells the progress. A field whose index was stopped or has failed goes on; for one that is ready nothing happens. It fails with `no_session`, or with `index_refused` and a sentence: too small, more than 16 fields, no field path, no room.
+- **`index.rebuild`** deletes all indexes of the file and reads it again. For the pages it is a `file.reload`: the answer, then `files.updated`, and views answer `not_open`. The fields that had an index get a new one. Without a session it fails with `no_session`.
+- **`indexes?`** of an open file (`hello`, `file.open`, `files.updated`) is what its field indexes take, in bytes. It is left out when there are none. The page asks before it closes such a file.
+- **`index.stop`** and **`index.delete`** do nothing for a field that is not being built, or has no index.
+- **`unindexed`** of a view are the fields that its filter reads, that have no index and could have one, at most 4. It is left out when there are none.
+- **`storage.clear`** never touches what an open file uses, and answers with the bytes that it freed.
+- **With `--read-only`** all of these work: like the preferences, they change only what bigjson itself keeps. **With `--root`** a file of a session outside the roots is in `missing` with `outside_root`, and `session.mend` cannot lead outside.
+- The page cannot choose the folder of the sessions. Only the command line can.
 
 Rules for windows:
 
@@ -707,12 +832,14 @@ An entry in `change.list` has `seq`, `kind`, and what the Changes drawer shows: 
 |---|---|---|
 | `index.progress` | `file`, `container`, `bytes`, `records`, `done`, `size?` | For the container of the file itself: to all tabs. For a container inside the file: to the tabs that have a view on it. At most 10 a second for each container; the event with `done: true` is always sent. `size` is the size of the container, there as soon as its end is known, also before `done`. |
 | `profile.ready` | `file`, `container` | When the first profile of a container is there: to every tab except those whose waiting `profile.get` this profile has just answered. Again, to all tabs, when a better profile replaces a provisional one, or when the profile was taken again because the file has grown. |
-| `view.count` | `view`, `matched`, `checked`, `total`, `share`, `done`, `cancelled?`, `skipped`, `broken`, `elapsed`, `ticks`, `kinds?` | The first one follows the answer to `view.open` at once, also when it says 0. Then at most 10 a second for each view; the last one, with `done: true` or `cancelled: true`, is always sent. After the file has grown, the events go on with `done: false` and end with `done: true` again. `total` is the number of records of the container, and `null` until its index is done, `share` is the part of the bytes done, `ticks` has 1,024 numbers, `skipped` counts records too large to test. `broken` counts the matches that are broken records, for the export dialog. |
+| `view.count` | `view`, `matched`, `checked`, `total`, `share`, `done`, `cancelled?`, `skipped`, `broken`, `elapsed`, `ticks`, `kinds?`, `fromIndex?` | The first one follows the answer to `view.open` at once, also when it says 0. Then at most 10 a second for each view; the last one, with `done: true` or `cancelled: true`, is always sent. After the file has grown, the events go on with `done: false` and end with `done: true` again. `total` is the number of records of the container, and `null` until its index is done, `share` is the part of the bytes done, `ticks` has 1,024 numbers, `skipped` counts records too large to test. `broken` counts the matches that are broken records, for the export dialog. `fromIndex` is the part of the bytes that field indexes answered. It is left out when it is 0. |
 | `view.records` | `view`, `re`, `records`, `end`, `checked`, `rev`, `syntaxError?` | late records of a pending window; they continue where the last answer stopped |
 | `changes.updated` | `file`, `count`, `rev`, `touched`, `undoable`, `redoable` | to all tabs. `touched` is a list of ids, or `null` for "any record". |
 | `files.updated` | `files` | to all tabs, when a file was opened, closed, reloaded or saved under another name (closes that come within 20 milliseconds are told together), when the new part of a file that grew is indexed (section 6, "Changes on disk"), and when standard input has ended. `files` is the list of all open files, as in `hello`. If a request caused it, it comes after the answer to that request, and the asking tab gets it too. Phase 1. |
 | `file.changed` | `file`, `what`: `grown`, `changed` or `gone`; `added?`, `canSaveAs` | A pass that stops because the file changed sends no `error` of its own. |
 | `save.progress` | `file`, `written`, `total`, `done`, `anchors?` | to all tabs. The last one has `done: true` and the tab's own `anchors`. |
+| `session.updated` | `session` or `null` | to all tabs, when a session was opened, made, left or renamed, or its `missing` has changed; after the `files.updated` that belongs to it. Closing files that are open does not change it, so nothing is sent then. The asking tab gets it after its answer. Phase 2x. |
+| `index.updated` | as the answer to `index.list` | to the tabs that have a view on the container. At most 10 a second for each container; the last one, when nothing is being built any more, is always sent. The progress of a record index stays in `index.progress`. Phase 2x. |
 | `error` | `re?`, `code`, `message`, `view?`, `file?`, `span?` | `message` is a sentence for the user. `span` (`start`, `end`) is the part of the filter text to underline, only with the codes `filter` and `regex`. An `error` that answers a request carries `re` and neither `view` nor `file`. One that answers no request carries `view` or `file` when it is about one, and neither otherwise: a file from the command line that cannot be opened, preferences that cannot be read. These two are sent to the first tab only, right after its answer to `hello`. Of the files that cannot be opened, the first tab hears of at most 3 and of the number of the others; the terminal names all. A fault of standard input that shows later goes to all tabs (section 14). A message whose `id` cannot be read is answered with `bad_request` without `re`. |
 
 ### Preferences
@@ -724,6 +851,8 @@ Stored: theme, wrap, colours, default depth, whether the suggestion strip is fol
 The history changes in steps, so that two tabs do not overwrite each other's filters. A used filter comes first; if it was there already, it moves and keeps its star, and the oldest ones without a star are dropped when there are too many. A star is set or taken away without moving the filter; for a text that is not in the list this does nothing. "Clear history" drops every filter without a star.
 
 `prefs.set` takes these keys: `theme`, `wrap`, `colours`, `depth`, `stripFolded`, and for the history `historyUse` (the text of a filter), `historyStar` (`{text, starred}`) and `historyClear` (`{}`). Recent files come only from `fs.recent`.
+
+While a session is open ([section 14a](#14a-sessions)), the history of `prefs.get` and the three history keys are those of the session, by the same rules. The user's own history is not changed.
 
 ## 13. Command line
 
@@ -744,16 +873,24 @@ The history changes in steps, so that two tabs do not overwrite each other's fil
 | `--yes` | Open more than 100 files without asking |
 | `--no-cache` | Do not read or write the index cache |
 | `--clear-cache` | Empty the cache folder first |
+| `--session <NAME>` | Open this session, or make it |
+| `--session-dir <DIR>` | Keep the sessions in this folder instead of the user's data folder |
+| `--sessions` | List the sessions and exit |
 | `-v, --verbose` | Log what the server does to the terminal; never record content |
 | `-V, --version` | Print the version |
 | `-h, --help` | Print help |
 
 - A folder in place of a file opens the file dialog there. Without files the page shows its empty screen.
 - **Decisions:** a file that cannot be opened is reported in the terminal and on the page, and the others open. If none of the given files can be opened, bigjson exits with code 1. A wrong option exits with code 2. `--clear-cache` without files empties the cache and exits with code 0.
+- **With `--session`** the files on the command line, and those of `--from-file`, `--from-dir` and `--from-pipe`, are added to the session, and the last of them is on the screen. A file that is in it already is not added twice. The limits of 100 and 500 files count only what the command line names. Without files, the session opens as it was left. That files cannot be opened, even all of them, is no reason to exit: the page shows them as missing. The options `--as`, `--root` and `--read-only` hold for one run and are not stored; the kind of a file that `--as` gave is.
+- `--session` needs a name. **Decision:** `--session` alone does not list the sessions, because the next word on the line could be a file; `--sessions` does. It prints name, files, size and last use, one session on a line, the one used last first.
+- `--session-dir` makes the folder if it is not there. Without `--session` it only sets the folder that the page lists.
+- Exit code 1 with a sentence: the session is open in another bigjson, is damaged, or was made by a newer version; the folder of `--session-dir` cannot be used. Exit code 2: a name that is not allowed.
+- `--no-cache` and `--clear-cache` are about the cache only. They leave sessions alone.
 - With files given in any of the ways of "Several files at once" below, `--clear-cache` empties the cache first and then opens them.
 - The server runs until Ctrl+C. With unsaved changes, the first Ctrl+C prints which files have pending changes and asks for a second Ctrl+C to quit. During a save, the first Ctrl+C says so; the second cancels the save, removes the temporary file and quits.
 - The page asks before closing while changes are pending.
-- **For tests:** when the environment variable `BIGJSON_DATA_DIR` is set, the cache, the copies and the preferences lie below that folder. It is not in `--help`.
+- **For tests:** when the environment variable `BIGJSON_DATA_DIR` is set, the cache, the copies, the preferences and the sessions lie below that folder. It is not in `--help`.
 
 ### Several files at once
 
@@ -805,7 +942,7 @@ A browser never tells a page where a dropped file lives, so bigjson looks for it
 3. A file with the same name, size and time whose hashes match is opened in place. Several matches: the user picks one.
 4. No match: the dialog asks for the path, or offers "Open a copy". The page then uploads the file into bigjson's cache folder. The dialog says that edits change the copy and that Save as writes it elsewhere.
 
-**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache. The copy of standard input goes earlier: see below.
+**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache. The copy of standard input goes earlier: see below. While a session is open, copies are made in the session and stay as long as it has the file ([section 14a](#14a-sessions)).
 
 The hashes need a secure context, which `127.0.0.1` is. With `--host` over plain HTTP the page cannot hash. The match is then by name, size and time only, and the user always confirms.
 
@@ -840,6 +977,138 @@ Opening a file that is already open shows the open one.
 - **Deletion. Decision:** the copy is deleted when bigjson ends, also by Ctrl+C, unlike the copies of dropped files. What is piped is often a log, with private data in it and gigabytes long, and nobody expects a pipe to leave it on the disk; and it can usually be made again. `--help` says so. The same holds for the other ways to ask a program to end: a closed terminal, SIGTERM, and Ctrl+\\ on Linux and macOS. If bigjson is killed or crashes, the copy stays, and goes after 7 days or with `--clear-cache`, as the others do.
 - **Another bigjson** never deletes a copy that is in use, neither when it is old nor with `--clear-cache`. **Decision:** beside the copy lies `<stored name>.lock`, which bigjson keeps locked as long as it has the copy. The system gives the lock back when the program ends, in whatever way, so it is sure and needs no clock. The copy itself is not locked, because on Windows it could then not be read. On a network drive that knows no locks, the rule does not hold.
 - **Recent files** do not name the copy.
+
+## 14a. Sessions
+
+A session is a named piece of work: files, what was looked at in them, their filters and their indexes. Without a session, bigjson works as described everywhere else in this document, and remembers nothing more than that.
+
+(In `crates/bigjson`, the module `session` is one browser tab's connection. The module for this section is `saved_sessions`.)
+
+### What it remembers
+
+| Part | Detail |
+|---|---|
+| The files | Path, the kind if it was given (for standard input always), and where it came from: named by the user, a manifest, a folder, a pipe, a dropped copy |
+| What was on the screen | The active file. For each file the containers that were looked at (at most 20, newest first), each with its applied filter and its place |
+| The filter history | With the stars. It takes the place of the user's own history as long as the session is open |
+| The record index of every file of 1 MiB or more | So a file opens with exact numbers at once. **Decision:** a smaller file is indexed as fast as its saved index would be read. |
+| The indexes on fields | [Section 8a](#8a-field-indexes) |
+| Copies | What came through a pipe, and dropped files that were copied, as long as the session has them |
+
+Not remembered: pending changes, text in the filter input that was not applied, folds, the current line, exports.
+
+**Decisions:**
+
+- Open files are shared by all browser tabs, and so is the session. Of several browser tabs, the one that showed something last decides what is remembered as "on the screen".
+- A new session starts with the starred filters of the history that was in use before it.
+- Theme, wrap, colours, depth and the recent files belong to the user, not to a session.
+
+### On the disk
+
+Sessions lie in the folder `sessions` in the user's data folder, or in the folder given with `--session-dir`. Each session is a folder:
+
+```text
+sessions/
+  api-errors-3f9a61c2/
+    session.jsonl          the state, and its seal
+    lock                   held by the bigjson that has it open
+    indexes/9c1e…/         one folder for each file: record index, field indexes
+    copies/                data of pipes, and dropped copies
+```
+
+- **What is a session.** Only a folder that lies directly in the folder of sessions, is not a link, has a name of the form below, and contains a `session.jsonl`. Everything else there is not listed and never touched: with `--session-dir` the folder can be a project with other things in it.
+
+- **The name** has 1 to 64 characters, without control characters, `/` and `\`. White space around it is left out. Two sessions in one folder cannot have names that differ only in the case of their letters.
+- **Decision:** the name of the folder is made once: the ASCII letters and digits of the name in lower case, with `-` for everything between them, at most 32 characters, then `-` and 8 random hex digits. It never changes. So any name works on all three systems, and renaming writes one file. If two sessions have the same name all the same, because a folder was copied by hand, `--session` opens the one that was used last and says so.
+- **The state** is one line of JSON with `format: 1`, and a second line with the seal. It is replaced by rename. A file with a higher format is not touched: "This session was made by a newer version of bigjson."
+- **Paths** are absolute. **Decision:** with `--session-dir`, the path of a file below the folder around the session folder is stored relative to that folder, as `./logs/a.jsonl`, with `/` on every system. So a project with its sessions in it can be moved. A copy is stored by its name only and is looked for only in the folder `copies` of its session. A file whose path is not valid UTF-8 can be opened but not remembered; bigjson says so once.
+- **With `--session-dir`** bigjson writes a `.gitignore` into the folder of sessions, unless there is one: it leaves out `indexes`, `copies` and `lock` of every session, because they hold values of the files. The state is not left out: whoever wants to share a session can.
+- Folders are made with the permission bits `700` and files with `600`. A session is private: it holds paths, filters, and in the indexes and copies the values of the files.
+- **When it is written.** A change of the files, the name, the indexes or the history: within a second. What is on the screen: at most every 5 seconds while it changes, and when the session is closed or bigjson ends, in each of the ways that [section 14](#14-opening-files) names. After a crash at most the last 5 seconds are missing.
+- **Too large a state.** When it would pass 64 MiB, the oldest filters without a star are dropped first, then the oldest places. A file that still does not fit is opened but not remembered; bigjson says so once.
+- **Damaged state.** The session is listed as damaged, cannot be opened, and can be deleted. bigjson never writes over it.
+
+### One bigjson at a time
+
+**Decision:** a session is open in one bigjson at a time. Opening it a second time is refused: "The session `<name>` is open in another bigjson." Two programs that write one state would lose each other's work, and a read-only second one would need rules of its own. The lock is one of the system, so it ends with the program, also after a crash. To list the sessions, bigjson tries each lock for a moment; so opening tries for 200 milliseconds before it says that a session is open elsewhere. Where the system has no locks, as on some network drives, bigjson says so in the terminal and goes on without one.
+
+### Opening a session
+
+The files are opened as if they stood on the command line, those that were open last first. Then each is compared with the state for which its indexes were saved ([section 6](#6-reading)):
+
+| The file is | What bigjson does |
+|---|---|
+| the same | Uses the indexes. The place and the filter are restored. |
+| larger, and has only grown (JSONL) | Uses the indexes for the old part and goes on from there |
+| another one | Deletes the indexes and builds them again. The filter is restored, and the place by its share of the bytes. In a document, lists inside it are restored only when they are reached by names alone. |
+| gone, or cannot be opened | Stays in the session and in the sidebar, with the reason. The user can point to where it is now, try again, or take it out. |
+
+A folder or a manifest is not read again. The same command, run again with the session, adds what is new.
+
+A file that is opened while a session is open belongs to it. Closing a file takes it out of the session and deletes its indexes. **Decision:** the page asks first when the file has indexes on fields.
+
+### A session from open files
+
+`Save as session…` makes a session from what is open. Nothing is closed.
+
+- The record indexes that are complete are saved into it at once, the others when they are.
+- Dropped copies, and the copy of standard input when that has ended, are copied into the session, with their names and their modification times. The open file goes on reading the old copy; "Reload" and the next start read the one in the session. **Decision:** it is copied and not moved, because an open file cannot be moved on every system. The old copy goes as it would without the session. When it lies in the folder of an earlier session it stays there, because that session still has it, and that folder stays allowed as long as the file is open.
+- Standard input that is still arriving cannot be copied yet: the answer is `busy`. With `force` that file stays open but is not in the session.
+- When another session is open, that one is written and let go as soon as the new one is on the disk. It keeps its files, and its building stops. The new one gets the same files, filters and places and the names of the indexed fields. The indexes on fields are built again.
+
+### Switching
+
+A session can be opened, made and left in the page without a new start of bigjson. All browser tabs follow, because they share the open files.
+
+1. The other session is locked and read first. If that fails, nothing changes.
+2. Without `force`, the answer is `busy` when something would be lost or cut off: a running export, standard input that is still arriving, and its copy when no session has it. From phase 3 on, pending changes too. With `force` the export is stopped and the reading ends. A copy that belongs to the session stays in it with what has arrived; one that belongs to none is deleted, as when its file is closed.
+3. The state of the old session is written. Its passes and the building of its indexes stop. What was built is used the next time.
+4. All files are closed, and the views in every browser tab with them. The files of the other session are opened. The list of open files changes in one step, so no page is told a list that mixes the two sessions. `session.updated` follows the new list.
+
+### What is trusted
+
+A session folder can come from somebody else: in a shared project, or from the internet.
+
+- **Nothing in it is ever run.** It holds data only.
+- **The seal.** Each user has a secret of 32 random bytes in the data folder, in a file that only the user can read. The seal of a state, and of every single part of an index, is a SHA-256 over the secret, what it is for, and the content. "What it is for" is its kind, the name of the session's folder and the key of the file. So bigjson knows what it wrote itself for this user, and a sealed part of one session or file is worth nothing in another. A session folder that was given another name by hand counts as made by somebody else.
+- **Indexes without the right seal are deleted and built again.** A forged index could hide records.
+- **Files of a session without the right seal are not opened on sight**, with one exception. **Decision:** with `--session-dir`, those below the folder around the folder of sessions, the project, are opened without asking. The others are listed with "Not opened: somebody else made this session", and the user opens each one or all of them. On Windows, a path alone can make the computer log in to a foreign server.
+  - Without `--session-dir`, or when the folder around it is the user's home folder or the root of a drive, there is no project and nothing is opened on sight.
+  - A link inside the project counts by where it ends. bigjson reads the link itself, step by step, and never follows one that leads outside the project to find out.
+- **Copies.** A forged state cannot name a copy outside of the session's own folder, so nothing else is ever deleted as a copy.
+- Every path goes through the check of `--root` ([section 12](#12-server-and-protocol), "File access"), whoever wrote it.
+- bigjson writes only below the session's own folder, under names that it makes itself. The one exception is the `.gitignore`, which is made only when nothing has that name, not even a link. A session folder, or a folder in it, that is a link is not used.
+- Every size, count and offset read from a session is checked against the limits of [section 20](#20-limits) and the size of the file before it is used.
+
+### Copies in a session
+
+While a session is open, standard input and dropped files are copied into its folder `copies`. These copies are not deleted after 7 days, not by `--clear-cache`, and **not when bigjson ends**: that rule of [section 14](#14-opening-files) for standard input holds only without a session. Their record index is saved as for any file of the session. The kind of standard input is stored, because the copy alone does not tell it. They go when the file is closed, which takes it out of the session, or when the session is deleted. The page asks before it closes what came through a pipe, also after a new start: `input` of the file is `ended` then. When a session is made from the open files, their copies are copied into it.
+
+A copy that was not opened is deleted when the reading ends. When a session is opened, files in `copies` that its state does not name are deleted. The name file of a copy that is named stays.
+
+- **No lock file. Decision:** the copy of standard input gets no `<stored name>.lock` in a session. The lock of the session already keeps every other bigjson away, and nothing outside of the session deletes in its folder. When such a copy is copied into a session, its lock file is not. One that lies there all the same, because somebody copied it by hand, is deleted as a file that nobody names.
+- **Order.** The copies and indexes of files that were closed are deleted after the state that no longer names them is on the disk, for all of them together. After a crash between the two, copies that nobody names go when the session is opened, and indexes of files that are not in the session count as unused (below).
+- **Copies of dropped files** are deleted when the file is closed too, but the page does not ask for that alone: the file that was dropped is still where it was.
+
+### Storage
+
+The page shows what sessions, indexes and the cache take, and clears on request:
+
+- the index cache, and the copies outside of sessions that no open file uses. The copy of standard input that another bigjson still has is neither counted nor deleted ([section 14](#14-opening-files), "Another bigjson")
+- **Unused indexes:** those of sessions that were not opened for 30 days, and those of files that are no longer in their session. The sessions stay, and build their indexes again when they are opened.
+
+What is deleted, and when:
+
+| What | Only |
+|---|---|
+| Files of the user | Never |
+| A session, its filters and places | When the user deletes the session |
+| A copy | When the user takes the file out of the session, or deletes the session |
+| An index | The same, and: when the user deletes or rebuilds it or clears the storage; when it no longer fits its file, is damaged or has a wrong seal; when it turns out to be too large ([section 8a](#8a-field-indexes), "Building") |
+
+Deleting a session first renames its folder to `.deleted-<8 hex digits>`. Then `session.jsonl`, `lock`, `indexes` and `copies` in it are deleted, and the folder itself if it is empty then. What a crash leaves behind under such a name is deleted in the same way at the next start. Anything else that somebody has put there stays.
+
+A new session is built under the name `.new-<8 hex digits>` and gets its real name as the last step, when its state is on the disk. The seals use the real name from the start, and the lock is taken after the renaming. What a crash leaves behind is deleted at a start like `.deleted-…`, but only when nothing in it has changed for a day: another bigjson may be building it.
 
 ## 15. UI
 
@@ -912,6 +1181,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 - **Go to:** a record number (waits for the index when needed, with Cancel), a percentage, `first` or `last`.
 - **Copying** a record or value larger than 16 MiB is refused with a hint to export.
 - **Lost connection. Decision:** the page tries again once a second for 5 seconds. If it reaches the same `run`, it opens its views again and goes on. Otherwise it says that bigjson stopped and that pending changes are lost.
+- **Sessions and indexes** are not in the preview. Their screens are in the UI reference, sections 15 to 18: a menu for the session in the top bar, the dialog `Sessions`, the panel `Indexes` of a file, and the dialog `Storage`. New modules: `savestate`, `sessionspanel`, `indexpanel`, `storagepanel`.
 - **Version. Decision:** if `hello` reports another version than the page was built for, the page reloads once.
 
 ## 16. Distribution
@@ -984,6 +1254,15 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | A request stopped with `cancel` (`cancelled`) | Nothing more: the user asked for it | Ends the request |
 | A message that cannot be read, an unknown `op`, or a field that is missing or of the wrong type (`bad_request`) | Nothing: it is a fault of the page, not of the user. The page logs it. | Answers with the error; without a readable `id` it has no `re` |
 | The file or view that a request names is not open, or not any more (`not_open`) | Nothing; the page opens the file or view again | Answers with the error |
+| Session open in another bigjson (`session_busy`) | "The session `<name>` is open in another bigjson." | Refuses; exits with code 1 when it was named on the command line |
+| Session whose state cannot be read, or was made by a newer version (`session_damaged`) | "The session `<name>` cannot be read: …" with the reason | The same; never writes over it |
+| A name that is not allowed (`bad_name`), or is taken (`exists`) | "A name has 1 to 64 characters, without `/` and `\`", or "There is a session `<name>` already" | Refuses |
+| An export runs while the user leaves a session, or the open session is to be deleted (`busy`) | "An export is running. Stop it and switch?" | Waits for `force` |
+| Something that needs a session, without one (`no_session`) | "Indexes are kept in a session", with "Save as session…" | Refuses |
+| A field that cannot be indexed (`index_refused`) | The reason: the limit, or that the file is small | Refuses |
+| No space while an index is built (`no_space` in `index.updated`) | "There is not enough space for the index" at the index, with "Go on" | Stops building; what is built stays |
+| Damaged index | Nothing; the index shows `building` again | Reads the file instead, and builds it again |
+| The state of a session cannot be written (`write_failed`) | "The session cannot be saved: …", once | Goes on, and tries again at the next change |
 
 ## 18. Testing
 
@@ -996,12 +1275,15 @@ Messages are full sentences. Each says what happened and what the user can do. `
 - the evaluator against a reference evaluation on parsed values
 - skipping records never changes a result
 - adjusted counts equal counts made from scratch
+- a filter with field indexes gives exactly what it gives without them: matches, count, marks, and the numbers of broken and too large records. On generated files whose chunks have few values and many, mixed types, doubled names, broken lines and long texts, with random conditions, and with indexes that are complete, half built, damaged, and from before the file grew
 
 **Conditions.** The cases file of the Conditions reference ([2026-12-23-bigjson-conditions-cases.json](2026-12-23-bigjson-conditions-cases.json)) is loaded by the Rust tests, so the engine matches the approved preview.
 
 **Server.** Tests start the server in-process on a free port and speak the protocol. Security tests: no token, wrong token, wrong `Host`, wrong `Origin`, a path outside the root (also through a link), changes in read-only mode.
 
 **UI.** Unit tests for the logic modules. End-to-end tests against the real binary on small fixture files, in Chromium, Firefox and WebKit. A fixture with HTML and script text in its keys and values must render as text.
+
+**Sessions.** A crash at each step of writing leaves the old or the new state. Two programs on one session. Security tests: a forged session with paths outside the roots, links, wrong sizes and counts, and an index with a wrong seal.
 
 **Save safety.** A failure before the rename leaves the original intact (a test hook fails each step of section 11 in turn); conflict detection; hard links and symbolic links; permission bits; `\r\n` files; a file without a final newline.
 
@@ -1023,6 +1305,10 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | Indexing | limited by the disk; at least 1 GB a second on an NVMe SSD |
 | A filter pass, condition on two fields | at least 300 MB a second per core |
 | Memory while filtering a 100 GB JSONL file, without the system's file cache | under 300 MB |
+| Memory while field indexes are built, without the system's file cache | under 300 MB on 4 cores; at most 5 MB for each thread and field |
+| Building one field index | at least half as fast as a filter on that field without an index |
+| A filter that indexes answer alone, for each GB of the file | under 100 ms on 4 cores |
+| Opening a session with a 10 GB file that has not changed, to the first window | under 200 ms |
 
 ## 19. Phases
 
@@ -1104,6 +1390,38 @@ Acceptance:
 3. A filter with one match at the end of a 10 GB file finds it, shows progress and can be cancelled.
 4. The number of lines exported as JSONL equals the count. Exported as a JSON array, items plus records left out equal the count.
 
+### Phase 2x: Sessions and field indexes (release 0.2x)
+
+At its end the user can keep work in a named session, come back to it with every file, filter and place as it was, switch between sessions in the page, index fields so that filters on them need not read the file, and see and clear what all this takes on the disk.
+
+It builds on package 2h of phase 2: opening many files at once (`--from-file`, `--from-dir`, `--from-pipe`) and the list for them. A session records where its files came from.
+
+| Package | Files | Needs |
+|---|---|---|
+| s Seams | the types of all others | phase 2 |
+| a Columns and how conditions use them | core `column`, `cond` | s |
+| b Saved record indexes, whole chunks in the pass | core `saved`, `source`, `jsonl`, `doc`, `pass` | s |
+| c Sessions on the disk | `saved_sessions`, `folders` in `crates/bigjson` | s |
+| w Tab state and demo server | `web/`: `session`, `savestate`, `demo` | s |
+| d Field indexes on the disk | core `fields` | a, b |
+| e1 Sessions from the command line | `cli`, `server`, `files`, `session` in `crates/bigjson` | b, c |
+| e2 Sessions and storage in the server | `files`, `session` in `crates/bigjson` | e1 |
+| f Sessions and storage in the page | `web/`: `sessionspanel`, `storagepanel`, `sidebar` | w |
+| g Indexes in the page | `web/`: `indexpanel`, `statusbar` | w |
+| h Field indexes in the server | `files`, `session` in `crates/bigjson` | d, e2 |
+| j Joining | contract and end-to-end tests in `web/` | all others |
+
+The plan is `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-sessions-and-indexes.md`.
+
+Acceptance:
+
+1. A session with a file of 10 GB is closed and opened again: the first window, the exact record numbers, the filter and the place are there without indexing the file again.
+2. Every filter of the property test gives the same result with and without indexes.
+3. On a file of 10 GB, a filter on an indexed field with few values, and a range of dates on an indexed timestamp, are complete in under a second.
+4. A session is made, renamed, duplicated, switched and deleted in the page, by keyboard alone, and a second browser tab follows.
+5. A session that somebody else made opens no file outside its project without a word of the user, and none outside `--root`, and none of its indexes is used.
+6. Killed at any moment, bigjson opens the session again, with at most the last 5 seconds missing.
+
 ### Phase 3: Editing (release 0.3)
 
 At its end the user can make every edit of section 10, undo and redo, review the changes, and save.
@@ -1171,6 +1489,7 @@ Acceptance:
 | 3 | Section 8 takes the profile again after a bulk change, an undo of one, and Save. `profile.ready` tells the page of a new profile after the file has grown; nothing says yet that it also does so in these three cases. |
 | 3 | The copy of standard input is deleted when bigjson ends, so Save on it keeps nothing. To settle: whether Save leads to Save as there, and whether the question before quitting names such a copy when it was changed and saved. |
 | 3 | `file.reload` drops the pending changes of the file. Nothing says yet that "Reopen as JSON" and "Reopen as JSONL" ask first, as closing a file does. |
+| 3 | Pending changes are a reason to ask before a session is left, as a running export is, and before the indexes of a file are rebuilt (section 14a). The dialogs and their texts are to be written. |
 
 ## 20. Limits
 
@@ -1216,6 +1535,15 @@ Acceptance:
 | A manifest or a list of paths has at most 4 MiB | Section 13 |
 | The name that a copy was dropped with is kept up to 255 bytes | Section 12, "Transport". A longer name is cut between characters; this changes only the name shown. |
 | Folders with more than 10,000 entries are listed in part | The path field reaches the others |
+| A session is open in one bigjson at a time | Section 14a |
+| A session has at most 500 files, and its state at most 64 MiB | The same number as for the ways to give many files ([section 13](#13-command-line)), and for the same reason: every open file takes a handle. Further files can be opened but are not remembered. When a session opens and the system gives no more handles, the other files are missing with that reason. |
+| At most 20 places are remembered for each file | The oldest are dropped |
+| Pending changes are not kept in a session | Approved limit 2 |
+| Field indexes: from 256 MiB on, at most 16 fields in a container, all in one folder of sessions together at most 50 GB | Section 8a. bigjson stops building and never deletes one by itself. |
+| Values above 1 KiB are not in a field index | Such records are read. A filter on a field of long texts gains little. |
+| No field indexes for a container inside a line of a JSONL file | The line itself is a record, and its fields can be indexed |
+| A change in the middle of a file is not noticed when size and time are the same, or when the file has grown as well: then only its first 64 KiB and the 64 KiB before the old end are compared | Section 6, "Bytes and identity" and "Changes on disk". Then filters and record numbers can be wrong, and with saved indexes also after a new start. "Rebuild" reads the whole file again. It is there only with a session; without one, a start with `--clear-cache` does the same for the saved index of a file of 256 MiB or more. |
+| A session is not encrypted | It holds paths, filters and values of the files. Only the permission bits protect it. |
 | English only; one user | Section 1 |
 
 ## 21. Later
@@ -1253,6 +1581,7 @@ These points come from memory or have not been tried. Check each before use, and
 - The first run of the CI workflow on GitHub.
 - Linux and Windows: the Rust code of the plans was compiled and tested on macOS only.
 - That `jsonschema` can run with the linear-time `regex` engine.
+- The lock of a session (`File::try_lock` of the standard library) was tried on Linux only: that it ends with the program on macOS and Windows, and what network drives answer.
 - The Windows call and flags for replacing a file, and its behaviour when another program holds the file open.
 - The Spotlight query for a file by name and size.
 - Whether `'self'` in `connect-src` covers WebSocket in every supported browser. If it does, the `ws://` entry can go.
@@ -1373,6 +1702,17 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | First page, 23 | All corrections come from planning phase 0 | They come from phases 0, 1 and 2 | The table has rows from all three |
 | Conditions reference, 14.5, 14.6 | No error for too many regular expressions or a very long filter | Both, with their messages | The limits of section 20 need them |
 | 4 | `regex-automata` was not among the intended crates | It is | `regex` cannot be stopped during a search, and a search in a long text can take hours |
+| First page, 2, 19 | No sessions and no indexes on fields | Phase 2x: named sessions and field indexes, managed in the page | The owner asked for them after the approval |
+| 8a | No such section | Field indexes: one column for each field and chunk, on which the evaluator of the pass runs | A filter on a large file takes as long as reading it; the result must stay exactly the same |
+| 14a | No such section | Sessions: what they hold, their folder, the lock, opening, switching, what is trusted, storage | The owner asked for them |
+| 4 | No modules for either | `saved`, `column`, `fields` in the core; `saved_sessions` in the program | They hold sections 8a and 14a. `session` is the name of a tab's connection already |
+| 6 | The index is saved for files of 256 MiB or more, in the cache | The same without a session. In a session, for every file of 1 MiB or more, in the session, and it goes on after the file has grown | Reopening a session is to be instant. Below 1 MiB a saved index saves nothing |
+| 11 | Save starts the passes again | In a session it also builds the field indexes again | An index describes one state of the file |
+| 12 | No messages for sessions, indexes and storage | 15 requests, 2 events, `session` in `hello`, `indexes` of a file, `unindexed` in a view, `fromIndex` in `view.count`, 6 codes | The page manages them |
+| 12 | The filter history belongs to the user | While a session is open, the history is the session's | The owner wants it so |
+| 13 | No options for sessions | `--session`, `--session-dir`, `--sessions` | Section 14a |
+| 14 | Copies are deleted after 7 days, and that of standard input when bigjson ends | Not those in a session | The session would lose its file |
+| 17, 18, 20 | Nothing about sessions and indexes | Rows for their faults, tests, targets and limits | They follow from sections 8a and 14a |
 | 13, 17, 20 | Files are given as plain arguments only | Also with `--from-file`, `--from-dir`, `--recursive` and `--from-pipe=paths`; `--yes` above 100 files, and none above 500; a table of exit codes | The owner asked for these ways on 2026-12-24; every open file takes a handle, and the system has a limit |
 | 14, 17, 20, 21 | Reading from standard input comes later | `--from-pipe` writes it to a copy that is opened and grows | The owner asked for it |
 | 14 | Copies are deleted after 7 days | The copy of standard input goes when bigjson ends | It is often a log with private data, and nobody expects it on the disk |
