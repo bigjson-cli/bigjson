@@ -14,11 +14,12 @@ use crate::browse::{Browser, path_failure, shown_path};
 use crate::cli::{Input, Source, Sources};
 use crate::failure::Failure;
 use crate::protocol::{ErrorCode, FileKind};
+use crate::saved_sessions::Origin;
 
 const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 
 /// What to do at the start, one after the other.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum Step {
     Open {
         path: PathBuf,
@@ -26,6 +27,8 @@ pub(crate) enum Step {
         kind: Option<FileKind>,
         /// A plain argument. For a folder, the dialog opens there.
         is_plain: bool,
+        /// What names it, for the session. Full paths.
+        origin: Origin,
     },
     /// The data of standard input.
     Data,
@@ -61,13 +64,14 @@ pub(crate) fn steps(
         kind,
     };
     for source in &sources.list {
-        let named = match source {
+        let (named, origin) = match source {
             Source::File(path) => {
                 steps.names.is_new(path);
                 steps.list.push(Step::Open {
                     path: path.clone(),
                     kind,
                     is_plain: true,
+                    origin: Origin::Named,
                 });
                 continue;
             }
@@ -79,9 +83,10 @@ pub(crate) fn steps(
                 // Only new files count, so the folder is read until there are too
                 // many of those, and not cut before.
                 let mut too_many = None;
+                let origin = Origin::Folder(full(path, browser, start));
                 let read = browser.json_files(path, sources.recursive, &mut |file| {
                     let named = file.map(|path| Named { path, kind: None });
-                    match steps.add(named) {
+                    match steps.add(named, &origin) {
                         Ok(()) => ControlFlow::Continue(()),
                         Err(error) => {
                             too_many = Some(error);
@@ -97,14 +102,17 @@ pub(crate) fn steps(
                 }
                 continue;
             }
-            Source::Manifest(path) => manifest(path, browser, start),
-            Source::Input(Input::Paths) => list(input, b'\n'),
-            Source::Input(Input::Paths0) => list(input, 0),
+            Source::Manifest(path) => (
+                manifest(path, browser, start),
+                Origin::Manifest(full(path, browser, start)),
+            ),
+            Source::Input(Input::Paths) => (list(input, b'\n'), Origin::Named),
+            Source::Input(Input::Paths0) => (list(input, 0), Origin::Named),
         };
         match named {
             Ok(named) => named
                 .into_iter()
-                .try_for_each(|named| steps.add(Ok(named)))?,
+                .try_for_each(|named| steps.add(Ok(named), &origin))?,
             Err(failure) => steps.list.push(Step::Failed(failure)),
         }
     }
@@ -112,6 +120,12 @@ pub(crate) fn steps(
         return Err(TooMany::Unasked(steps.names.count));
     }
     Ok(steps.list)
+}
+
+/// Where a manifest or a folder lies. One that cannot be used is known by its name.
+fn full(path: &Path, browser: &Browser, start: &Path) -> PathBuf {
+    let real = browser.access().resolve(path);
+    real.unwrap_or_else(|_| start.join(path))
 }
 
 struct Steps<'a> {
@@ -123,7 +137,7 @@ struct Steps<'a> {
 
 impl Steps<'_> {
     /// Adds a file that is not a plain argument, unless it was named before.
-    fn add(&mut self, named: Result<Named, Failure>) -> Result<(), TooMany> {
+    fn add(&mut self, named: Result<Named, Failure>, origin: &Origin) -> Result<(), TooMany> {
         match named {
             Ok(named) if self.names.is_new(&named.path) => {
                 self.names.count += 1;
@@ -134,6 +148,7 @@ impl Steps<'_> {
                     path: named.path,
                     kind: named.kind.or(self.kind),
                     is_plain: false,
+                    origin: origin.clone(),
                 });
             }
             Ok(_) => {}

@@ -6,11 +6,13 @@
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use axum::Router;
+use bigjson_core::cancel::Cancel;
 use bigjson_core::limits::{
     FIRST_PORT, LAST_PORT, PIPE_START_WAIT, RESERVED_HANDLES, SOURCE_FILES_MAX,
     SOURCE_FILES_UNASKED_MAX, START_FAILURES_TOLD,
@@ -37,17 +39,19 @@ pub(crate) use program::tests::use_the_stack;
 use access::{Hosts, Token};
 use connection::{Closer, Connections};
 use download::Downloads;
-use testing::Hooks;
+use testing::{Handles, Hooks};
 use work::Work;
 
 use crate::browse::{Access, Browser, shown_path};
 use crate::cli::Options;
 use crate::failure::Failure;
-use crate::files::Files;
+use crate::files::{Added, Files, no_handles};
 use crate::folders::{Folders, random_name};
 use crate::pipe::{self, DeletedAtEnd, Notices};
 use crate::prefs::Store;
-use crate::protocol::{ErrorCode, FileKind};
+use crate::protocol::{ErrorCode, FileKind, HistoryEntry, SessionInfo, SessionState};
+use crate::saved_sessions::{Locked, SavedSessions, State, same_name};
+use crate::session::saved::Current;
 use crate::sources::{self, Step, TooMany};
 
 /// How long each step of [`Running::stop`] waits for what does not end by
@@ -228,10 +232,11 @@ impl Running {
         }
     }
 
-    /// Closes all connections, stops all work, and returns.
-    pub async fn stop(mut self) {
+    /// Closes all connections, stops all work, writes the session, and returns. Gives
+    /// what to say in the terminal: that the session could not be written.
+    pub async fn stop(mut self) -> Vec<Failure> {
         self.stop.send_replace(true);
-        self.app.files.stop();
+        let told = self.app.files.stop();
         self.app.downloads.stop();
         if tokio::time::timeout(STOP_TIME_MAX, &mut self.server)
             .await
@@ -241,6 +246,7 @@ impl Running {
         }
         self.app.work.exports_ended(EXPORT_STOP_TIME_MAX).await;
         self.app.work.idle(STOP_TIME_MAX).await;
+        told
     }
 }
 
@@ -270,7 +276,7 @@ pub enum StartError {
     )]
     TooManyFiles,
     /// A wrong `--root`, no home folder, an address that is not of this
-    /// computer.
+    /// computer, a session that cannot be opened.
     #[error("{0}")]
     Other(Failure),
 }
@@ -331,6 +337,8 @@ fn prepare(
     let access = Access::new(&options.root, &folders).map_err(StartError::Other)?;
     let (store, prefs_failure) = Store::open(&folders.config);
     let browser = Browser::new(folders.clone(), access.clone());
+    // Also without a session: what a crash has left in their folder is deleted.
+    let sessions = open_sessions(&folders, options.session_dir.as_deref())?;
     let steps = sources::steps(
         &options.sources,
         options.kind,
@@ -342,18 +350,44 @@ fn prepare(
         TooMany::Unasked(count) => StartError::NeedsYes(count),
         TooMany::Refused => StartError::TooManyFiles,
     })?;
-    let files = Files::new(folders, access, !options.no_cache, work, hooks);
+    // Nothing is made before the number of files is known to be right.
+    let session = options.session.as_deref();
+    let session = session.map(|name| open_session(&sessions, name, &store));
+    let session = session.transpose().map_err(StartError::Other)?;
+    let files = Files::new(folders, access, !options.no_cache, work, hooks.clone());
+    let mut said = Vec::new();
+    let current = session.map(|(locked, notes)| {
+        said = notes;
+        let given = options.session_dir.as_ref();
+        let given = given.map(|_| sessions.folder().to_owned());
+        let current = Arc::new(Current::new(locked, given, &hooks, pipe.notices.clone()));
+        restore(&current, &steps, &files, &mut said);
+        current
+    });
 
     let Opened {
         open_dialog,
         mut failures,
         is_any_open,
-    } = open_all(steps, options.kind, &files, &browser, &store, &pipe);
-    if !options.sources.list.is_empty() && !is_any_open && open_dialog.is_none() {
+        said_on_the_page,
+    } = open_all(steps, options.kind, &files, &browser, &store, &pipe, &hooks);
+    said.extend(said_on_the_page);
+    let has_named = !options.sources.list.is_empty();
+    if current.is_none() && has_named && !is_any_open && open_dialog.is_none() {
         files.stop();
         return Err(StartError::NoFileOpened(failures));
     }
-    files.report_to_first_tab(prefs_failure.into_iter().chain(in_short(&failures)));
+    if let Some(current) = &current {
+        // That it was used, and what was added to it.
+        failures.extend(current.write());
+        current.has_started();
+    }
+    files.report_to_first_tab(
+        prefs_failure
+            .into_iter()
+            .chain(in_short(&failures, " at the start")),
+    );
+    failures.extend(said);
     // Only for the terminal: the page says it when somebody drops or exports a
     // file.
     failures.extend(
@@ -371,12 +405,177 @@ fn prepare(
     })
 }
 
+/// The folder of sessions: `given` with `--session-dir`, or that of the user.
+fn open_sessions(folders: &Folders, given: Option<&Path>) -> Result<SavedSessions, StartError> {
+    let given = given.map(|given| folders.start.join(given));
+    SavedSessions::new(folders, given.as_deref()).map_err(StartError::Other)
+}
+
+/// Opens the session with this name, or makes it. Blocks. Also gives what to say in the
+/// terminal.
+fn open_session(
+    sessions: &SavedSessions,
+    name: &str,
+    store: &Store,
+) -> Result<(Locked, Vec<Failure>), Failure> {
+    let note = |text: String| Failure::new(ErrorCode::Internal, text);
+    let mut notes = Vec::new();
+    let locked = loop {
+        if let Some(id) = sessions.find(name)? {
+            let locked = sessions.open(&id)?;
+            // Only somebody who copies folders by hand can do this.
+            let entries = sessions.list()?;
+            let count = entries
+                .iter()
+                .filter(|entry| same_name(&entry.info.name, name))
+                .count();
+            if count > 1 {
+                notes.push(note(format!(
+                    "{count} sessions have the name {name}. The one that was used last is open."
+                )));
+            }
+            break locked;
+        }
+        // It starts with the filters that the user has marked.
+        let mut history: Vec<HistoryEntry> = store.prefs().history;
+        history.retain(|entry| entry.starred);
+        let state = State {
+            history,
+            ..State::default()
+        };
+        match sessions.create(name, state) {
+            // Another bigjson was faster.
+            Err(failure) if failure.code == ErrorCode::Exists => {}
+            created => break created?,
+        }
+    };
+    if !locked.has_lock() {
+        notes.push(note(format!(
+            "The folder of the session {name} knows no locks. Do not open it in another \
+             bigjson at the same time: both would lose changes."
+        )));
+    }
+    Ok((locked, notes))
+}
+
+/// Opens the files of the session, and says in the terminal which are missing.
+fn restore(current: &Arc<Current>, steps: &[Step], files: &Files, said: &mut Vec<Failure>) {
+    for step in steps {
+        if let Step::Open { path, kind, .. } = step {
+            files.allow(current, path, *kind);
+        }
+    }
+    files.restore(current);
+    let state = current.locked().state();
+    let held = state.files.iter().filter(|file| file.is_held).count();
+    if held > 0 {
+        let who = if current.locked().is_own() {
+            "The page asks for each of them."
+        } else {
+            "Somebody else made this session. The page asks for each of them."
+        };
+        let files = if held == 1 { "file was" } else { "files were" };
+        let text = format!("{held} {files} not opened. {who}");
+        said.push(Failure::new(ErrorCode::Internal, text));
+    }
+    said.extend(current.why_missing());
+}
+
+/// Lists the sessions, one on a line, for `--sessions`.
+///
+/// # Errors
+///
+/// The folder of sessions cannot be used.
+pub(crate) fn list_sessions(
+    folders: &Folders,
+    given: Option<&Path>,
+) -> Result<Vec<String>, StartError> {
+    let sessions = open_sessions(folders, given)?;
+    let entries = sessions.list().map_err(StartError::Other)?;
+    if entries.is_empty() {
+        let folder = shown_path(sessions.folder());
+        return Ok(vec![format!("There are no sessions in {folder}")]);
+    }
+    let now = SystemTime::now();
+    Ok(entries
+        .iter()
+        .map(|entry| line_of(&entry.info, now))
+        .collect())
+}
+
+fn line_of(info: &SessionInfo, now: SystemTime) -> String {
+    let SessionInfo {
+        name,
+        state,
+        files,
+        first,
+        bytes,
+        used_at,
+        ..
+    } = info;
+    let word = match state {
+        SessionState::Elsewhere => "  open in another bigjson",
+        SessionState::Damaged => "  cannot be read",
+        SessionState::Free | SessionState::Open => "",
+    };
+    let more = if *files > first.len() as u64 {
+        ", …"
+    } else {
+        ""
+    };
+    let named = if first.is_empty() {
+        String::new()
+    } else {
+        format!(" ({}{more})", first.join(", "))
+    };
+    let unit = if *files == 1 { "file" } else { "files" };
+    let used = ago(now, *used_at);
+    let bytes = size(*bytes);
+    format!("{name}  {files} {unit}{named}  {bytes}  {used}{word}")
+}
+
+/// A size as the page writes it: 1 KB has 1,024 bytes.
+fn size(bytes: u64) -> String {
+    let mut unit = "B";
+    let mut number = bytes as f64;
+    for next in ["KB", "MB", "GB", "TB"] {
+        if number < 1_024.0 {
+            break;
+        }
+        number /= 1_024.0;
+        unit = next;
+    }
+    if number < 10.0 && unit != "B" {
+        format!("{number:.1} {unit}")
+    } else {
+        format!("{number:.0} {unit}")
+    }
+}
+
+/// `used_at` is in milliseconds since 1970. A time that is still to come counts as now.
+fn ago(now: SystemTime, used_at: i64) -> String {
+    let used_at = Duration::from_millis(u64::try_from(used_at).unwrap_or(0));
+    let now = now.duration_since(SystemTime::UNIX_EPOCH);
+    let minutes = now.unwrap_or_default().saturating_sub(used_at).as_secs() / 60;
+    let (count, unit) = match minutes {
+        0 => return "now".to_owned(),
+        1..60 => (minutes, "minute"),
+        60..1_440 => (minutes / 60, "hour"),
+        _ => (minutes / 1_440, "day"),
+    };
+    let end = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{end} ago")
+}
+
 /// What opening the files of the command line has given.
 struct Opened {
     open_dialog: Option<String>,
     failures: Vec<Failure>,
     /// Also when standard input can still open.
     is_any_open: bool,
+    /// Failures that the page shows in another way: the files are missing in the open
+    /// session.
+    said_on_the_page: Vec<Failure>,
 }
 
 /// Goes through the steps in their order. Blocks.
@@ -387,28 +586,57 @@ fn open_all(
     browser: &Browser,
     store: &Store,
     pipe: &PipeLinks,
+    hooks: &Hooks,
 ) -> Opened {
+    let current = files.current();
+    // The last one is on the screen.
+    let mut last = None;
+    let mut said_on_the_page = Vec::new();
+    let mut not_opened = |path: &Path, kind, origin, failure: Failure, failures: &mut Vec<_>| {
+        let Some(current) = &current else {
+            failures.push(failure);
+            return;
+        };
+        match files.add_missing(current, path, kind, origin, failure.clone()) {
+            Added::New => said_on_the_page.push(failure),
+            // It was said when the session was opened.
+            Added::Known => {}
+            Added::NotRemembered => failures.push(failure),
+        }
+    };
     let mut open_dialog = None;
     let mut failures = Vec::new();
     let mut is_any_open = false;
     let mut recent = Vec::new();
-    let mut spare = SpareHandles::take();
+    let mut spare = SpareHandles::take(hooks);
     let mut left_out = 0_usize;
     for step in steps {
         match step {
-            Step::Open { .. } if left_out > 0 => left_out += 1,
+            Step::Open {
+                path, kind, origin, ..
+            } if left_out > 0 => {
+                left_out += 1;
+                if current.is_some() {
+                    not_opened(&path, kind, origin, no_handles(), &mut failures);
+                }
+            }
             Step::Open {
                 path,
                 kind,
                 is_plain,
-            } => match files.open(&path, kind) {
+                origin,
+            } => match files.open_from(&path, kind, origin.clone(), &Cancel::new()) {
                 Ok(file) => {
                     is_any_open = true;
+                    last = Some(file.path().to_owned());
                     recent.push(file);
                 }
                 Err(_) if spare.are_needed() => {
                     left_out = 1;
                     spare = SpareHandles::default();
+                    if current.is_some() {
+                        not_opened(&path, kind, origin, no_handles(), &mut failures);
+                    }
                 }
                 Err(failure) if is_plain && failure.code == ErrorCode::IsFolder => {
                     match browser.access().resolve(&path) {
@@ -418,10 +646,13 @@ fn open_all(
                         Err(failure) => failures.push(failure),
                     }
                 }
-                Err(failure) => failures.push(failure),
+                Err(failure) => not_opened(&path, kind, origin, failure, &mut failures),
             },
             Step::Data => match open_input(kind, files, browser, pipe) {
-                Ok(()) => is_any_open = true,
+                Ok(()) => {
+                    is_any_open = true;
+                    last = files.own_copy_if_open().or(last);
+                }
                 Err(failure) => failures.push(failure),
             },
             Step::Failed(failure) => failures.push(failure),
@@ -438,6 +669,9 @@ fn open_all(
             ),
         ));
     }
+    if let (Some(current), Some(last)) = (&current, &last) {
+        files.show_first(current, last);
+    }
     // Together, because the list is stored each time.
     if let Err(failure) = store.add_all_recent(recent.iter().map(|file| file.path())) {
         tracing::warn!("{failure}");
@@ -446,6 +680,7 @@ fn open_all(
         open_dialog,
         failures,
         is_any_open,
+        said_on_the_page,
     }
 }
 
@@ -475,32 +710,40 @@ fn open_input(
 /// File handles that nothing else gets while many files are opened. Without them
 /// those files could take the last one, and the server could not even answer.
 #[derive(Default)]
-struct SpareHandles(Vec<std::fs::File>);
+pub(crate) struct SpareHandles {
+    held: Vec<std::fs::File>,
+    /// Of a test.
+    counted: Option<Handles>,
+}
 
 impl SpareHandles {
-    fn take() -> Self {
+    pub fn take(hooks: &Hooks) -> Self {
         let nothing = if cfg!(windows) { "NUL" } else { "/dev/null" };
         let handles = (0..RESERVED_HANDLES).map(|_| std::fs::File::open(nothing));
-        Self(handles.map_while(Result::ok).collect())
+        Self {
+            held: handles.map_while(Result::ok).collect(),
+            counted: hooks.handles.clone(),
+        }
     }
 
     /// Whether the system gives no further one.
-    fn are_needed(&self) -> bool {
-        let one = self.0.first();
+    pub fn are_needed(&self) -> bool {
+        let one = self.held.first();
         one.is_some_and(|handle| handle.try_clone().is_err())
+            || self.counted.as_ref().is_some_and(Handles::are_gone)
     }
 }
 
 /// The page shows one message after the other, so it is told only of the first
 /// ones, and how many there are.
-fn in_short(failures: &[Failure]) -> Vec<Failure> {
+pub(crate) fn in_short(failures: &[Failure], when: &str) -> Vec<Failure> {
     let told = failures.iter().take(START_FAILURES_TOLD).cloned();
     let others = failures.len().saturating_sub(START_FAILURES_TOLD);
     let rest = (others > 0).then(|| {
         let problems = if others == 1 { "problem" } else { "problems" };
         Failure::new(
             ErrorCode::Internal,
-            format!("{others} more {problems} at the start. The terminal names them all."),
+            format!("{others} more {problems}{when}. The terminal names them all."),
         )
     });
     told.chain(rest).collect()
@@ -508,7 +751,7 @@ fn in_short(failures: &[Failure]) -> Vec<Failure> {
 
 /// Puts a file first in the list of recent files. A failure is no reason not to
 /// show the file.
-pub(crate) fn remember(store: &Store, file: &std::path::Path) {
+pub(crate) fn remember(store: &Store, file: &Path) {
     if let Err(failure) = store.add_recent(file) {
         tracing::warn!("{failure}");
     }

@@ -4,18 +4,24 @@
 mod support;
 
 use std::fs;
+use std::io::Write;
 use std::net::{IpAddr, SocketAddr, TcpListener};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 #[cfg(unix)]
 use std::time::Instant;
 
 use bigjson::browse::shown_path;
-use bigjson::server::testing::Hooks;
+use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
-use serde_json::json;
+use serde_json::{Value, json};
 use support::http::send;
-use support::program::{Program, read_link};
-use support::server::Place;
+use support::program::{Program, read_link, tab_at};
+use support::server::{OpenAtEnd, Place, Server, is_empty, numbered_lines, wait_until};
+use support::session::{
+    all_in, forge, indexed, missing, names_in, only, open, state, state_in, state_of, wait_gone,
+};
 use support::tab::Tab;
 
 #[test]
@@ -261,4 +267,522 @@ fn a_link_in_the_cache_is_named_once_in_the_terminal() {
     program.line();
     program.interrupt();
     assert_eq!(program.end().2, "");
+}
+
+// ------------------------------------------------------------------ sessions
+
+#[test]
+fn a_session_is_made_and_found_again() {
+    let place = Place::new();
+    let path = place.write("f.jsonl", "1\n2\n");
+    let server = place.start(&["--session", "a", "f.jsonl"]);
+    let (_tab, hello) = server.greeted_tab();
+    let session = &hello["session"];
+    assert_eq!(
+        (&session["name"], open(&hello)),
+        (&json!("a"), vec!["f.jsonl".to_owned()])
+    );
+    assert_eq!(session["view"]["active"], path);
+    assert_eq!(
+        (session.get("folder"), &session["missing"]),
+        (None, &json!([]))
+    );
+    let id = session["id"].clone();
+
+    // In any case of the letters, and with its first name.
+    let place = server.stop();
+    let server = place.start(&["--session", "A"]);
+    let (_tab, hello) = server.greeted_tab();
+    let session = &hello["session"];
+    assert_eq!((&session["name"], &session["id"]), (&json!("a"), &id));
+    assert_eq!(open(&hello), ["f.jsonl"]);
+    let place = server.stop();
+
+    // Another folder, which is made. A relative path counts from where bigjson starts.
+    let server = place.start(&["--session-dir", "in/here", "--session", "a", "f.jsonl"]);
+    let (_tab, hello) = server.greeted_tab();
+    let folder = server.path("in/here");
+    assert_ne!(hello["session"]["id"], id);
+    assert_eq!(hello["session"]["folder"], shown_path(&folder));
+    assert_eq!(all_in(&folder).len(), 1);
+    // The project around it can be moved.
+    assert_eq!(state_in(&all_in(&folder)[0])["files"][0]["path"], path);
+    // Without a name it only says where they are.
+    let server = server.stop().start(&["--session-dir", "new"]);
+    assert!(server.path("new").is_dir());
+    assert_eq!(server.greeted_tab().1.get("session"), None);
+}
+
+#[test]
+fn files_are_added_once() {
+    let place = Place::new();
+    place.write("d/f.jsonl", "1\n");
+    let mut args = vec!["--session", "a", "d/f.jsonl", "d/../d/f.jsonl"];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("d/f.jsonl", place.path("link.jsonl")).expect("a link");
+        args.push("link.jsonl");
+    }
+    let mut place = place;
+    for _ in 0..2 {
+        let server = place.start(&args);
+        assert_eq!(open(&server.greeted_tab().1), ["f.jsonl"]);
+        place = server.stop();
+        assert_eq!(names_in(&state(&place)), ["f.jsonl"]);
+    }
+}
+
+#[test]
+fn sources_go_into_the_session() {
+    let mut place = Place::new();
+    for name in ["m/1.json", "m/2.json", "d/3.jsonl", "4.json"] {
+        place.write(name, "[1]");
+    }
+    let manifest = place.write("m/list.json", "[\"1.json\", \"2.json\"]");
+    let folder = shown_path(&place.path("d"));
+    // The last one is not the last of the session the second time.
+    for last in ["4.json", "m/1.json"] {
+        let args = [
+            "--session",
+            "a",
+            "--from-file",
+            "m/list.json",
+            "--from-dir",
+            "d",
+            last,
+        ];
+        let server = place.start(&args);
+        let hello = server.greeted_tab().1;
+        assert_eq!(open(&hello), ["1.json", "2.json", "3.jsonl", "4.json"]);
+        let active = shown_path(&server.path(last));
+        assert_eq!(hello["session"]["view"]["active"], active);
+        place = server.stop();
+        let state = state(&place);
+        let origins: Vec<_> = (0..4)
+            .map(|at| state["files"][at]["origin"].clone())
+            .collect();
+        let named = json!({ "from": "manifest", "path": manifest });
+        let wanted = [
+            named.clone(),
+            named,
+            json!({ "from": "folder", "path": folder }),
+            json!({ "from": "named" }),
+        ];
+        assert_eq!(origins, wanted);
+    }
+
+    let place = Place::new();
+    for number in 0..101 {
+        place.write(&format!("d/{number}.json"), "1");
+    }
+    let place = Arc::new(place);
+    let args = ["--session", "a", "--from-dir", "d"];
+    let program = Program::start(Arc::clone(&place), &args);
+    assert_eq!(program.end().0, Some(2));
+    assert!(!place.folders().sessions.exists(), "a session was made");
+    let program = Program::start(Arc::clone(&place), &[&args[..], &["--yes"]].concat());
+    assert_eq!(open(&program.greeted_tab().1).len(), 101);
+}
+
+#[test]
+fn a_file_that_does_not_open_is_missing() {
+    let mut place = Place::new();
+    for _ in 0..2 {
+        // With only bad files the program goes on.
+        let server = place.start(&["--session", "a", "none.json"]);
+        let (mut tab, hello) = server.greeted_tab();
+        let row = ("none.json".to_owned(), "not_found".to_owned());
+        assert_eq!(missing(&hello["session"]), [row]);
+        // The terminal says it once, and the page only in the list.
+        assert_eq!(server.running().failures().len(), 1);
+        tab.settle();
+        assert!(!tab.names().contains(&"\"error\"".to_owned()));
+        place = server.stop();
+        assert_eq!(names_in(&state(&place)), ["none.json"]);
+    }
+    place.write("none.json", "[1]");
+    let server = place.start(&["--session", "a"]);
+    assert_eq!(open(&server.greeted_tab().1), ["none.json"]);
+}
+
+#[test]
+fn the_kind_of_a_manifest_comes_back() {
+    let place = Place::new();
+    place.write("one.log", "{\"a\":1}\n");
+    place.write("m.json", "[{\"path\": \"one.log\", \"as\": \"jsonl\"}]");
+    let kind = |server: &Server| server.greeted_tab().1["files"][0]["kind"].clone();
+    let server = place.start(&["--session", "a", "--from-file", "m.json"]);
+    assert_eq!(kind(&server), "jsonl");
+    let server = server.stop().start(&["--session", "a"]);
+    assert_eq!(kind(&server), "jsonl");
+    // What the user says now counts, also for a file that is in the session.
+    let server = server
+        .stop()
+        .start(&["--session", "a", "--as", "json", "one.log"]);
+    assert_eq!(kind(&server), "json");
+    let server = server.stop().start(&["--session", "a"]);
+    assert_eq!(kind(&server), "json");
+}
+
+#[test]
+fn sessions_are_listed() {
+    let place = Arc::new(Place::new());
+    let list = || {
+        let (code, out, errors) = Program::start(Arc::clone(&place), &["--sessions"]).end();
+        assert_eq!((code, errors.as_str()), (Some(0), ""));
+        out
+    };
+    assert!(list().starts_with("There are no sessions in "));
+    assert!(!place.folders().sessions.exists());
+
+    let sessions = place.folders().sessions;
+    let paths = ["/x/a\u{1b}[2J.json", "/x/\u{202e}b.json", "/x/c", "/x/d"];
+    let mut first = state_of("first", &paths);
+    first["usedAt"] = 5.into();
+    forge(&sessions, "first-12345678", &first);
+    forge(
+        &sessions,
+        "second-12345678",
+        &state_of("second", &["/x/e.json"]),
+    );
+    forge(
+        &sessions,
+        "broken-12345678",
+        &json!({ "format": 1, "usedAt": 0 }),
+    );
+    let out = list();
+    let lines: Vec<&str> = out.lines().collect();
+    let start = "first  4 files (a\u{fffd}[2J.json, \u{fffd}b.json, c, …)  ";
+    assert!(lines[0].starts_with(start), "{out}");
+    assert!(lines[0].ends_with(" days ago"), "{out}");
+    assert!(lines[1].starts_with("second  1 file (e.json)  "), "{out}");
+    assert!(lines[2].starts_with("broken-12345678  "), "{out}");
+    assert!(lines[2].ends_with("  cannot be read"), "{out}");
+    assert_eq!(lines.len(), 3);
+}
+
+#[test]
+fn a_busy_session_ends_the_program() {
+    let place = Place::new();
+    let folder = shown_path(&place.path("s"));
+    let args = ["--session-dir", &folder, "--session", "a b"];
+    let server = place.start(&args);
+    let (code, out, errors) = Program::start(Place::new(), &args).end();
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert_eq!(errors, "The session a b is open in another bigjson.");
+    let (_, out, _) = Program::start(Place::new(), &["--session-dir", &folder, "--sessions"]).end();
+    assert!(out.ends_with("  open in another bigjson"), "{out}");
+    // Its end gives it back.
+    let _place = server.stop();
+    let program = Program::start(Place::new(), &args);
+    assert_eq!(program.greeted_tab().1["session"]["name"], "a b");
+}
+
+#[test]
+fn a_session_that_cannot_be_read_ends_the_program() {
+    let place = Arc::new(Place::new());
+    let sessions = place.folders().sessions;
+    let mut newer = state_of("new", &[]);
+    newer["format"] = 2.into();
+    forge(&sessions, "new-12345678", &newer);
+    let program = Program::start(Arc::clone(&place), &["--session", "new"]);
+    let (code, _, errors) = program.end();
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("newer version of bigjson"), "{errors}");
+    // A folder that cannot be one.
+    let file = place.write("file", "");
+    let program = Program::start(Arc::clone(&place), &["--session-dir", &file]);
+    let (code, _, errors) = program.end();
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("cannot be used for sessions"), "{errors}");
+}
+
+#[test]
+fn the_last_of_several_with_one_name_is_opened() {
+    let place = Place::new();
+    let sessions = place.folders().sessions;
+    for (id, used_at) in [("a-11111111", 5), ("a-22222222", 7), ("a-33333333", 6)] {
+        let mut state = state_of("a", &[]);
+        state["usedAt"] = used_at.into();
+        forge(&sessions, id, &state);
+    }
+    let server = place.start(&["--session", "a"]);
+    assert_eq!(server.greeted_tab().1["session"]["id"], "a-22222222");
+    let said = &server.running().failures()[0].message;
+    assert!(said.starts_with("3 sessions have the name a."), "{said}");
+}
+
+#[test]
+fn a_name_that_is_not_allowed() {
+    let place = Arc::new(Place::new());
+    let (code, _, errors) = Program::start(Arc::clone(&place), &["--session", "a/b"]).end();
+    assert_eq!(code, Some(2));
+    assert!(errors.contains("A name has 1 to 64 characters"), "{errors}");
+    assert!(!place.data().exists());
+}
+
+#[test]
+fn without_the_option_nothing_is_made() {
+    let place = Place::new();
+    let path = place.write("a.jsonl", "1\n");
+    let server = place.start(&[]);
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    tab.ask("prefs.set", json!({ "key": "historyUse", "value": "a" }));
+    tab.ask("file.close", json!({ "file": file["id"] }));
+    let place = server.stop();
+    assert!(!place.folders().sessions.exists());
+    assert!(!place.data().join("key").exists());
+}
+
+#[test]
+fn the_cache_options_leave_sessions_alone() {
+    let place = Place::new();
+    place.write("a.jsonl", numbered_lines(200_000));
+    let server = place.start(&["--session", "a", "--no-cache", "a.jsonl"]);
+    indexed(&server);
+    let place = Arc::new(server.stop());
+    // Alone, it ends the program. With a session, it does not.
+    let (code, _, errors) = Program::start(Arc::clone(&place), &["--clear-cache"]).end();
+    assert_eq!((code, errors.as_str()), (Some(0), ""));
+    let args = ["--clear-cache", "--session", "a"];
+    let program = Program::start(Arc::clone(&place), &args);
+    assert_eq!(open(&program.greeted_tab().1), ["a.jsonl"]);
+    drop(program);
+    let place = Arc::into_inner(place).expect("nobody else has it");
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let _open = OpenAtEnd(gate);
+    let server = place.start_with(&["--no-cache", "--clear-cache", "--session", "a"], hooks);
+    assert_eq!(server.greeted_tab().1["files"][0]["records"], 200_000);
+    assert!(is_empty(&server.place.folders().index));
+}
+
+// ------------------------------------------- standard input in a session
+
+/// The names of what lies in the folder of copies of a session, with `copy` for the 32
+/// digits.
+fn copies(session: &Path) -> Vec<String> {
+    let entries = fs::read_dir(session.join("copies")).into_iter().flatten();
+    let names = entries.flatten().map(|entry| entry.file_name());
+    let mut names: Vec<_> = names
+        .map(|name| name.into_string().expect("text"))
+        .map(|name| match name.split_once('.') {
+            Some((_, end)) => format!("copy.{end}"),
+            None => "copy".to_owned(),
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// The one open file, which can come after the page.
+fn piped(tab: &mut Tab, hello: &Value) -> Value {
+    let is_input = |file: &&Value| file["name"] == "stdin";
+    let files = hello["files"].as_array().expect("a list");
+    if let Some(file) = files.iter().find(is_input) {
+        return file.clone();
+    }
+    let updated = tab.next_that("the file", |message| {
+        let files = message["files"].as_array();
+        files.is_some_and(|files| files.iter().any(|file| file["name"] == "stdin"))
+    });
+    let files = updated["files"].as_array().expect("a list");
+    files.iter().find(is_input).expect("it is there").clone()
+}
+
+/// Ends the program as a kill does, once its state on the disk `is_right`.
+fn end_when(program: Program, is_right: impl Fn(&Value) -> bool) {
+    let folder = only(&program.place);
+    wait_until("the state on the disk", || is_right(&state_in(&folder)));
+    drop(program);
+}
+
+#[test]
+fn a_pipe_goes_into_the_session() {
+    for (input, args, kind, records) in [
+        (numbered_lines(200_000), &[][..], "jsonl", 200_000),
+        ("Starting server\n{\"a\":1}\n".to_owned(), &[], "jsonl", 2),
+        ("{\"a\":1}".to_owned(), &["--as", "jsonl"], "jsonl", 1),
+        ("[1,2,3]".to_owned(), &[], "json", 3),
+    ] {
+        let place = Arc::new(Place::new());
+        let all = [&["--port", "0", "--session", "a", "--from-pipe"], args].concat();
+        let program = Program::fed(Arc::clone(&place), &all, input.as_bytes());
+        let (mut tab, hello) = program.greeted_tab();
+        let file = piped(&mut tab, &hello);
+        assert_eq!(file["kind"], kind);
+        // All of it is here, and indexed.
+        loop {
+            let files = tab.ask("hello", json!({}))["files"].take();
+            if files[0]["input"] == "ended" && files[0]["records"] == records {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let folder = only(&place);
+        assert_eq!(copies(&folder), ["copy", "copy.name"]);
+        assert!(is_empty(&place.folders().copies));
+        end_when(program, |state| state["files"][0]["copy"].is_string());
+        assert_eq!(copies(&folder), ["copy", "copy.name"]);
+        let state = state_in(&folder);
+        assert_eq!(state["files"][0]["origin"]["from"], "pipe");
+        assert_eq!(state["files"][0]["kind"], kind);
+
+        let place = Arc::into_inner(place).expect("nobody else has it");
+        let server = place.start(&["--session", "a"]);
+        let hello = indexed(&server);
+        let file = &hello["files"][0];
+        assert_eq!(
+            (&file["name"], &file["input"]),
+            (&json!("stdin"), &json!("ended"))
+        );
+        assert_eq!(
+            (&file["kind"], &file["records"]),
+            (&json!(kind), &json!(records))
+        );
+        // Two ends leave it, too.
+        let place = server.stop();
+        assert_eq!(copies(&only(&place)), ["copy", "copy.name"]);
+    }
+}
+
+/// Ctrl+C while the data still comes: what has arrived stays.
+#[cfg(unix)]
+#[test]
+fn a_pipe_that_is_cut_off_stays_in_the_session() {
+    let place = Arc::new(Place::new());
+    let args = ["--port", "0", "--session", "a", "--from-pipe"];
+    let (program, mut input) = Program::piped(Arc::clone(&place), &args);
+    input.write_all(b"one\ntwo\n").expect("somebody reads");
+    let (mut tab, hello) = program.greeted_tab();
+    assert_eq!(piped(&mut tab, &hello)["input"], "arriving");
+    program.interrupt();
+    assert_eq!(program.end().0, Some(0));
+    assert_eq!(copies(&only(&place)), ["copy", "copy.name"]);
+    let place = Arc::into_inner(place).expect("nobody else has it");
+    let hello = indexed(&place.start(&["--session", "a"]));
+    assert_eq!(
+        (&hello["files"][0]["records"], &hello["files"][0]["input"]),
+        (&json!(2), &json!("ended"))
+    );
+}
+
+#[test]
+fn two_pipes_in_one_session() {
+    let place = Arc::new(Place::new());
+    let args = ["--port", "0", "--session", "a", "--from-pipe"];
+    let program = Program::fed(Arc::clone(&place), &args, b"1\n2\n");
+    let (mut tab, hello) = program.greeted_tab();
+    piped(&mut tab, &hello);
+    end_when(program, |state| state["files"][0].is_object());
+
+    let (program, mut input) = Program::piped(Arc::clone(&place), &args);
+    input.write_all(b"3\n4\n").expect("somebody reads");
+    let mut tab = tab_at(&program.line());
+    let files = loop {
+        let files = tab.ask("hello", json!({}))["files"].take();
+        if files[1].is_object() {
+            break files;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(
+        (&files[0]["input"], &files[1]["input"]),
+        (&json!("ended"), &json!("arriving"))
+    );
+    let folder = only(&place);
+    assert_eq!(copies(&folder).len(), 4);
+    tab.ask("file.close", json!({ "file": files[0]["id"] }));
+    wait_gone(Path::new(files[0]["path"].as_str().expect("a path")));
+    assert_eq!(copies(&folder), ["copy", "copy.name"]);
+    assert!(Path::new(files[1]["path"].as_str().expect("a path")).exists());
+    assert_eq!(names_in(&state_in(&folder)), ["copy"]);
+    // The one that is read goes in the same way.
+    tab.ask("file.close", json!({ "file": files[1]["id"] }));
+    wait_until("the end of the copy", || copies(&folder).is_empty());
+}
+
+#[test]
+fn a_copy_in_a_session_has_no_lock_file() {
+    for (session, wanted) in [
+        (&["--session", "a"][..], &["copy", "copy.name"][..]),
+        (&[], &["copy", "copy.lock", "copy.name"]),
+    ] {
+        let args = [&["--port", "0", "--from-pipe"], session].concat();
+        let (program, mut input) = Program::piped(Place::new(), &args);
+        input.write_all(b"one\ntwo\n").expect("somebody reads");
+        let (mut tab, hello) = program.greeted_tab();
+        assert_eq!(piped(&mut tab, &hello)["input"], "arriving");
+        let folder = if session.is_empty() {
+            program.place.data().join("cache")
+        } else {
+            only(&program.place)
+        };
+        assert_eq!(copies(&folder), wanted);
+    }
+}
+
+#[test]
+fn copies_that_nobody_names_go() {
+    // A document that is cut off, and input that is no text.
+    #[cfg(unix)]
+    {
+        let place = Arc::new(Place::new());
+        let args = ["--port", "0", "--session", "a", "--from-pipe"];
+        let (program, mut input) = Program::piped(Arc::clone(&place), &args);
+        input.write_all(b"{\n\"a\": [1,\n").expect("somebody reads");
+        let (_tab, hello) = program.greeted_tab();
+        assert_eq!(hello["files"], json!([]));
+        assert_eq!(copies(&only(&place)), ["copy", "copy.name"]);
+        program.interrupt();
+        assert_eq!(program.end().0, Some(0));
+        assert_eq!(copies(&only(&place)), [""; 0]);
+    }
+    let args = ["--port", "0", "--session", "b", "--from-pipe"];
+    let program = Program::fed(Place::new(), &args, b"\xff\xfe{\0}\0");
+    let (mut tab, _) = program.greeted_tab();
+    // Without another file, the program goes on.
+    assert_eq!(tab.event("error")["code"], "encoding");
+    assert_eq!(copies(&only(&program.place)), [""; 0]);
+    drop(program);
+
+    // What a crash has left.
+    let place = Place::new();
+    let mut state = state_of("a", &["/x"]);
+    let named = "0123456789abcdef0123456789abcdef.jsonl";
+    let file = &mut state["files"][0];
+    file.as_object_mut().expect("an object").remove("path");
+    file["copy"] = named.into();
+    file["origin"]["from"] = "dropped".into();
+    let sessions = place.folders().sessions;
+    forge(&sessions, "a-12345678", &state);
+    let copies = sessions.join("a-12345678/copies");
+    fs::create_dir(&copies).expect("a folder");
+    let other = "f".repeat(32);
+    for name in [
+        named.to_owned(),
+        format!("{named}.name"),
+        format!("{named}.lock"),
+        other.clone(),
+        format!("{other}.name"),
+    ] {
+        fs::write(copies.join(name), "1\n").expect("a file");
+    }
+    let outside = place.write("outside.json", "1");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, copies.join("link")).expect("a link");
+    let server = place.start(&["--session", "a"]);
+    let mut left: Vec<_> = fs::read_dir(&copies)
+        .expect("the folder")
+        .map(|entry| entry.expect("an entry").file_name().into_string())
+        .collect::<Result<_, _>>()
+        .expect("text");
+    left.sort();
+    assert_eq!(left, [named.to_owned(), format!("{named}.name")]);
+    assert!(Path::new(&outside).exists(), "a link was followed");
+    drop(server);
 }

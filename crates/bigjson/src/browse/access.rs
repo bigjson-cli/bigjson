@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use super::paths::{not_a_folder, path_failure, shown_path};
 use crate::failure::Failure;
@@ -28,6 +29,10 @@ pub struct Access {
     /// is not bigjson's. One that is made later leads elsewhere, and a canonical
     /// path then no longer starts with this.
     copies: Option<PathBuf>,
+    /// The same for the open session. It comes and goes, so clones share it. A path
+    /// that is checked is canonical each time: when a link has taken the place of the
+    /// folder, it leads elsewhere, too.
+    of_session: Arc<RwLock<Vec<PathBuf>>>,
     /// Where relative paths start.
     start: PathBuf,
 }
@@ -57,6 +62,7 @@ impl Access {
         Ok(Self {
             roots,
             copies: folders.own_copies().map(Path::to_path_buf),
+            of_session: Arc::default(),
             start: folders.start.clone(),
         })
     }
@@ -65,6 +71,31 @@ impl Access {
     #[must_use]
     pub fn roots(&self) -> &[PathBuf] {
         &self.roots
+    }
+
+    /// From now on the folder of copies of a session is allowed, too. `folder` is
+    /// canonical, and not a link.
+    pub(crate) fn allow_copies(&self, folder: PathBuf) {
+        let folders = self.of_session.write();
+        let mut folders = folders.unwrap_or_else(PoisonError::into_inner);
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+
+    /// The session is not open any more.
+    pub(crate) fn forget_copies(&self, folder: &Path) {
+        let folders = self.of_session.write();
+        folders
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|other| other != folder);
+    }
+
+    /// Whether a file lies in a folder of copies of a session.
+    pub(crate) fn is_copy_of_session(&self, real: &Path) -> bool {
+        let folders = self.of_session.read();
+        let folders = folders.unwrap_or_else(PoisonError::into_inner);
+        folders.iter().any(|folder| real.parent() == Some(folder))
     }
 
     /// The canonical path of an existing file or folder: links are resolved
@@ -208,7 +239,14 @@ impl Access {
                 .copies
                 .as_ref()
                 .is_some_and(|copies| real.starts_with(copies))
+            || self.is_in_session(real)
             || self.roots.iter().any(|root| real.starts_with(root))
+    }
+
+    fn is_in_session(&self, real: &Path) -> bool {
+        let folders = self.of_session.read();
+        let folders = folders.unwrap_or_else(PoisonError::into_inner);
+        folders.iter().any(|folder| real.starts_with(folder))
     }
 
     /// Whether something in this canonical folder may be used, at any depth.

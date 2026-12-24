@@ -17,8 +17,6 @@
 //! believed before it was looked at, and nothing is changed that has not a name which
 //! bigjson gives.
 
-#![allow(dead_code, reason = "the server does not use sessions yet")]
-
 mod content;
 mod disk;
 mod entry;
@@ -288,6 +286,7 @@ impl SavedSessions {
     /// As [`open`](Self::open), and `bad_name`, `exists`, `write_failed`; `too_large`
     /// when the state is full, and a file would have to go for the name. Nothing has
     /// changed then.
+    #[cfg_attr(not(test), expect(dead_code, reason = "package e2 calls it"))]
     pub fn rename(&self, id: &SessionId, name: &str) -> Result<(), Failure> {
         let folder = self.session_folder(id)?;
         let name = checked_name(name)?;
@@ -315,6 +314,7 @@ impl SavedSessions {
     /// # Errors
     ///
     /// As [`rename`](Self::rename).
+    #[cfg_attr(not(test), expect(dead_code, reason = "package e2 calls it"))]
     pub fn duplicate(&self, id: &SessionId, name: &str) -> Result<SessionId, Failure> {
         let folder = self.session_folder(id)?;
         let name = checked_name(name)?;
@@ -950,6 +950,7 @@ fn last_part(path: &Path) -> String {
     }
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "package e2 reads the sizes"))]
 pub(crate) struct Entry {
     pub info: SessionInfo,
     pub record_indexes: u64,

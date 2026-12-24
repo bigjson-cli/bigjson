@@ -17,7 +17,7 @@ use bigjson_core::doc::{Containers, detect_kind};
 use bigjson_core::error::{Error, ErrorCode as CoreCode};
 use bigjson_core::jsonl::{CacheEntry, Kept, Lines};
 use bigjson_core::kind;
-use bigjson_core::source::{SourceFile, first_record_offset};
+use bigjson_core::source::{FirstBytes, ReadAt, SourceFile, first_record_offset};
 use same_file::is_same_file;
 use tokio::runtime::Handle;
 
@@ -27,11 +27,13 @@ pub(crate) mod guess;
 mod hub;
 mod passes;
 mod profiles;
+mod restore;
 mod track;
 mod watch;
 
 pub(crate) use hub::{Ended, Hub, View};
 pub(crate) use passes::{InUse, PassThreads};
+pub(crate) use restore::{Added, Moved, no_handles};
 pub(crate) use track::{Track, Waiter};
 pub(crate) use watch::COLLECT_TIME;
 
@@ -40,10 +42,13 @@ use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::pipe::Place;
 use crate::protocol::{self, ErrorCode, FileId, FileKind, InputState, OpenFile};
-use crate::server::testing::Hooks;
+use crate::saved_sessions::Origin;
+use crate::server::testing::{Handle as FileHandle, Hooks};
 use crate::server::work::Work;
+use crate::session::saved::{Current, name_beside};
 use conditions::Conditions;
 use passes::PassLinks;
+use restore::{InSession, Seat, Since, match_with_folder};
 use track::Pools;
 use watch::{Disk, Watcher};
 
@@ -80,6 +85,10 @@ struct Shared {
     own_copy: OwnCopy,
     /// A task is about to tell the list of files.
     is_list_due: AtomicBool,
+    /// The named session that is open.
+    session: Mutex<Option<Arc<Current>>>,
+    /// How many views were sent for it.
+    views_sent: AtomicU64,
 }
 
 /// The one file that bigjson itself writes while it is open: the copy of
@@ -140,7 +149,41 @@ pub struct File {
     /// Whether the pages may hear about it.
     is_started: AtomicBool,
     is_closed: AtomicBool,
+    /// What binds it to the open session. `None` without one.
+    session: Mutex<Option<InSession>>,
+    /// Only in a test that counts them.
+    _handle: Option<FileHandle>,
     files: Weak<Shared>,
+}
+
+/// What [`Files::read`] needs to know.
+struct Reading<'a> {
+    id: FileId,
+    /// Where the user sees the file.
+    path: &'a Path,
+    /// Where it is.
+    real: &'a Path,
+    kind: Option<FileKind>,
+    /// Its place in the open session.
+    seat: Option<Arc<Seat>>,
+    /// What is kept of it is of no use: it is read in another way now.
+    is_anew: bool,
+}
+
+/// A file that was read again, and is not in the hub yet.
+pub(crate) struct ReadAgain {
+    pub file: Arc<File>,
+    /// Where the containers are now that the session knows.
+    pub moved: Moved,
+}
+
+/// All open files, for a task that must not keep them.
+pub(crate) struct WeakFiles(Weak<Shared>);
+
+impl WeakFiles {
+    pub fn upgrade(&self) -> Option<Files> {
+        self.0.upgrade().map(|shared| Files { shared })
+    }
 }
 
 /// The facts of a file that change together with an event.
@@ -183,6 +226,8 @@ impl Files {
             runtime,
             own_copy: OwnCopy::default(),
             is_list_due: AtomicBool::new(false),
+            session: Mutex::default(),
+            views_sent: AtomicU64::new(0),
         });
         let files = Arc::downgrade(&shared);
         shared.runtime.spawn(passes::tidy(files, links));
@@ -191,6 +236,19 @@ impl Files {
 
     pub(crate) fn hub(&self) -> MutexGuard<'_, Hub> {
         lock(&self.shared.hub)
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakFiles {
+        WeakFiles(Arc::downgrade(&self.shared))
+    }
+
+    pub(crate) fn work(&self) -> &Work {
+        &self.shared.work
+    }
+
+    /// The number of a view that a page has just sent. A higher one is newer.
+    pub(crate) fn number_of_view(&self) -> u64 {
+        self.shared.views_sent.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     pub(crate) fn passes(&self) -> &PassThreads {
@@ -208,9 +266,23 @@ impl Files {
     /// `outside_root`, `not_found`, `no_permission`, `is_folder`, `encoding`,
     /// `read_failed`, `changed`.
     pub fn open(&self, path: &Path, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
-        let (file, is_new) = self.add(path, kind, &Cancel::new())?;
+        self.open_from(path, kind, Origin::Named, &Cancel::new())
+    }
+
+    /// [`open`](Self::open), and the session is told where the file came from.
+    pub(crate) fn open_from(
+        &self,
+        path: &Path,
+        kind: Option<FileKind>,
+        origin: Origin,
+        cancel: &Cancel,
+    ) -> Result<Arc<File>, Failure> {
+        let (file, is_new) = self.add(path, kind, origin, cancel)?;
         if is_new {
-            self.hub().tell_files();
+            let hub = self.hub();
+            hub.tell_files();
+            self.tell_missing(&hub);
+            drop(hub);
             self.start(&file);
         }
         Ok(file)
@@ -220,10 +292,14 @@ impl Files {
     /// the file: the caller answers its page first, and then calls
     /// [`start`](Self::start) if the file is new. It ends soon after `cancel` is
     /// set, with `cancelled`.
+    ///
+    /// With a session, the file is in it when this returns. The caller tells the
+    /// pages which files are missing then, with [`tell_missing`](Self::tell_missing).
     pub(crate) fn add(
         &self,
         path: &Path,
         kind: Option<FileKind>,
+        origin: Origin,
         cancel: &Cancel,
     ) -> Result<(Arc<File>, bool), Failure> {
         let path = self.shared.access.resolve(path)?;
@@ -234,7 +310,17 @@ impl Files {
             }
             hub.new_file_id()
         };
-        let file = self.read(id, &path, &path, kind, cancel)?;
+        let seat = self.seat_at(&path, &origin);
+        let (seat, known) = seat.map_or((None, None), |(seat, kind)| (Some(seat), kind));
+        let reading = Reading {
+            id,
+            path: &path,
+            real: &path,
+            kind: kind.or(known),
+            seat,
+            is_anew: kind.is_some() && known.is_some() && kind != known,
+        };
+        let (file, since) = self.read(reading, cancel)?;
         let mut hub = self.hub();
         // Another tab can have opened it meanwhile.
         if let Some(file) = hub.file_at(&path) {
@@ -246,6 +332,7 @@ impl Files {
         self.shared.watcher.watch(&file.path);
         drop(hub);
         tracing::info!("Opened {:?}", file.path);
+        self.remember(&file, kind, origin, since);
         Ok((file, true))
     }
 
@@ -277,6 +364,8 @@ impl Files {
     ///
     /// `not_open`.
     pub fn close(&self, id: FileId) -> Result<(), Failure> {
+        let file = self.get(id)?;
+        self.forget(&file);
         let mut hub = self.hub();
         let gone = hub.remove_file(id)?;
         hub.tell_files();
@@ -285,7 +374,8 @@ impl Files {
         Ok(())
     }
 
-    /// To be called after a file was taken out of the hub, without its lock.
+    /// To be called after a file was taken out of the hub, without its lock. The
+    /// session has [forgotten](Self::forget) it before that.
     pub(crate) fn closed(&self, gone: hub::Gone) {
         self.shared.watcher.unwatch(&gone.file.path);
         tracing::info!("Closed {:?}", gone.file.path);
@@ -293,7 +383,8 @@ impl Files {
         if own.is_at(&gone.file.path)
             && let Some(place) = own.place.get().cloned()
         {
-            // Deleting a large file can take a while.
+            // Deleting a large file can take a while. In a session the reading ends, and
+            // the copy goes when the state without it is on the disk.
             self.shared.runtime.spawn_blocking(move || place.end());
         }
         self.let_go_of_file(gone);
@@ -315,11 +406,12 @@ impl Files {
     /// `not_open` and those of [`open`](Self::open). The old file then stays
     /// open.
     pub fn reload(&self, id: FileId, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
-        let file = self.read_again(id, kind, &Cancel::new())?;
+        let ReadAgain { file, moved } = self.read_again(id, kind, &Cancel::new())?;
         let mut hub = self.hub();
         let gone = hub.replace_file(Arc::clone(&file))?;
         hub.tell_files();
         drop(hub);
+        self.remember_again(&file, kind, &moved);
         self.let_go_of_file(gone);
         self.start_again(&file);
         Ok(file)
@@ -332,12 +424,23 @@ impl Files {
         id: FileId,
         kind: Option<FileKind>,
         cancel: &Cancel,
-    ) -> Result<Arc<File>, Failure> {
+    ) -> Result<ReadAgain, Failure> {
         let old = self.get(id)?;
         // A link can lie there now, so where it leads is checked again.
         let real = self.shared.access.resolve(&old.path)?;
         let kind = kind.unwrap_or(old.kind);
-        self.read(id, &old.path, &real, Some(kind), cancel)
+        let reading = Reading {
+            id,
+            path: &old.path,
+            real: &real,
+            kind: Some(kind),
+            seat: old.seat(),
+            is_anew: kind != old.kind,
+        };
+        let (file, since) = self.read(reading, cancel)?;
+        let state = self.saved().map(|session| session.state());
+        let moved = file.moved(&state.unwrap_or_default(), since, cancel);
+        Ok(ReadAgain { file, moved })
     }
 
     /// As [`start`](Self::start), for a file whose folder is watched already.
@@ -379,6 +482,13 @@ impl Files {
         let own = &self.shared.own_copy;
         let is_first = own.place.set(place).is_ok() && own.path.set(path.to_owned()).is_ok();
         debug_assert!(is_first, "standard input is read once");
+    }
+
+    /// Its path, when it is open.
+    pub(crate) fn own_copy_if_open(&self) -> Option<PathBuf> {
+        let path = self.shared.own_copy.path.get()?;
+        self.hub().file_at(path)?;
+        Some(path.clone())
     }
 
     /// Nothing more is written into it.
@@ -445,25 +555,40 @@ impl Files {
         self.hub().startup.extend(failures);
     }
 
-    /// Closes all files and ends all tabs. Nothing can be opened after it.
-    pub(crate) fn stop(&self) {
+    /// Closes all files and ends all tabs. Nothing can be opened after it. The session
+    /// is written and let go. Gives what the user has to hear of that.
+    pub(crate) fn stop(&self) -> Vec<Failure> {
         let gone = self.hub().stop();
         self.shared.passes.stop();
         self.shared.watcher.stop();
+        let told = self.let_go(gone.files());
         // Dropped without the lock: this can close files.
         drop(gone);
+        told
     }
 
-    /// Reads what has to be known before a file can be shown. `path` is where
-    /// the user sees it, `real` where it is.
-    fn read(
-        &self,
-        id: FileId,
-        path: &Path,
-        real: &Path,
-        kind: Option<FileKind>,
-        cancel: &Cancel,
-    ) -> Result<Arc<File>, Failure> {
+    /// The name on the page. That of a copy is in its name file.
+    fn name_of(&self, path: &Path) -> String {
+        let copy = self.shared.access.is_copy_of_session(path);
+        let name = copy.then(|| name_beside(path)).flatten();
+        name.unwrap_or_else(|| shown_name(&self.shared.folders, path))
+    }
+
+    /// Reads what has to be known before a file can be shown. Also says what the
+    /// session knew of it.
+    fn read(&self, reading: Reading<'_>, cancel: &Cancel) -> Result<(Arc<File>, Since), Failure> {
+        let Reading {
+            id,
+            path,
+            real,
+            kind,
+            seat,
+            is_anew,
+        } = reading;
+        let handle = match &self.shared.hooks.handles {
+            Some(handles) => Some(handles.take().ok_or_else(no_handles)?),
+            None => None,
+        };
         if let Some(gate) = &self.shared.hooks.open_gate {
             gate.wait(cancel);
         }
@@ -473,24 +598,60 @@ impl Files {
         };
         let start = first_record_offset(&source)?;
         let kind = detect_kind(&source, start, path, kind.map(to_core))?;
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
+        }
+        // Everything that fails early has done so: from here on, old indexes can go.
+        let current = self.current();
+        let (source, before, session, since) = match current.zip(seat) {
+            None => (source, None, None, Since::Same),
+            Some((current, seat)) => {
+                let _still = self.shared.own_copy.hold(path);
+                let (source, before, folder, since) =
+                    match_with_folder(&current, &seat, source, kind, real, is_anew)?;
+                (source, before, Some(InSession { seat, folder }), since)
+            }
+        };
         let identity = source.identity().clone();
         let size = identity.size;
         let source = Arc::new(source);
-        let containers = Containers::new();
+        let folder = session.as_ref().and_then(|it| it.folder.clone());
+        let containers = match &folder {
+            Some(folder) if kind == kind::FileKind::Json => {
+                Containers::saved_in(folder.clone(), identity.clone())
+            }
+            _ => Containers::new(),
+        };
         let mut lines = None;
         let container: Arc<dyn Container> = match kind {
             kind::FileKind::Jsonl => {
-                if cancel.is_cancelled() {
-                    return Err(Error::Cancelled.into());
-                }
-                // The copy goes when bigjson ends.
-                let is_kept = self.shared.caches && !self.shared.own_copy.is_at(path);
-                let cache = is_kept.then(|| CacheEntry {
-                    folder: self.shared.folders.index.clone(),
-                    file: path.to_owned(),
-                    identity,
-                });
-                let container = Arc::new(Lines::new(source.clone(), start, cache.map(Kept::Cache)));
+                // Without a session, the copy goes when bigjson ends.
+                let is_cached =
+                    session.is_none() && self.shared.caches && !self.shared.own_copy.is_at(path);
+                let kept = if let Some(folder) = folder {
+                    // The state that its indexes describe.
+                    let identity = before.clone().unwrap_or_else(|| identity.clone());
+                    Some(Kept::Session { folder, identity })
+                } else {
+                    is_cached.then(|| {
+                        Kept::Cache(CacheEntry {
+                            folder: self.shared.folders.index.clone(),
+                            file: path.to_owned(),
+                            identity: identity.clone(),
+                        })
+                    })
+                };
+                let container = match before {
+                    None => Arc::new(Lines::new(source.clone(), start, kept)),
+                    // It has grown since: the index goes on where it ended.
+                    Some(before) => {
+                        let old: Arc<dyn ReadAt> =
+                            Arc::new(FirstBytes::new(source.clone(), before.size));
+                        let lines = Lines::new(old, start, kept);
+                        lines.grow(source.clone(), identity);
+                        Arc::new(lines)
+                    }
+                };
                 lines = Some(Arc::clone(&container));
                 container
             }
@@ -498,10 +659,10 @@ impl Files {
             kind::FileKind::Json => containers.document_until(source.clone(), start, cancel)?,
         };
         let progress = container.progress();
-        Ok(Arc::new_cyclic(|file| File {
+        let file = Arc::new_cyclic(|file| File {
             id,
             path: path.to_owned(),
-            name: shown_name(&self.shared.folders, path),
+            name: self.name_of(path),
             kind: match kind {
                 kind::FileKind::Jsonl => FileKind::Jsonl,
                 kind::FileKind::Json => FileKind::Json,
@@ -519,8 +680,11 @@ impl Files {
             }),
             is_started: AtomicBool::new(false),
             is_closed: AtomicBool::new(false),
+            session: Mutex::new(session),
+            _handle: handle,
             files: Arc::downgrade(&self.shared),
-        }))
+        });
+        Ok((file, since))
     }
 }
 
@@ -655,7 +819,12 @@ impl File {
             input: self
                 .files
                 .upgrade()
-                .and_then(|files| files.own_copy.state(&self.path)),
+                .and_then(|files| files.own_copy.state(&self.path))
+                // It came through a pipe of an earlier run.
+                .or_else(|| {
+                    let seat = self.seat()?;
+                    seat.is_piped.then_some(InputState::Ended)
+                }),
             indexes: None,
         }
     }
@@ -742,7 +911,7 @@ mod tests {
         let stopped = Cancel::new();
         stopped.cancel();
         let code = |result: Result<_, Failure>| result.err().map(|failure| failure.code);
-        let opened = files.add(&path, None, &stopped).map(drop);
+        let opened = files.add(&path, None, Origin::Named, &stopped).map(drop);
         assert_eq!(code(opened), Some(ErrorCode::Cancelled));
         assert!(files.list().is_empty());
 

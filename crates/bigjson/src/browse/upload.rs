@@ -59,14 +59,25 @@ impl Browser {
     /// A new copy that is shown as `name` from the start, and not only when it
     /// is complete. Its path is canonical. Whoever makes it also deletes it.
     ///
-    /// Until the lock is dropped, no other bigjson deletes the copy.
-    pub(crate) fn begin_named_copy(&self, name: &str) -> io::Result<NamedCopy> {
-        let path = new_place(self.copies()?, None)?;
+    /// Until the lock is dropped, no other bigjson deletes the copy. In `session`, its
+    /// folder of copies, no other one deletes anything, so there is no lock.
+    pub(crate) fn begin_named_copy(
+        &self,
+        name: &str,
+        session: Option<&Path>,
+    ) -> io::Result<NamedCopy> {
+        let path = match session {
+            Some(copies) => new_place(copies, None)?,
+            None => new_place(self.copies()?, None)?,
+        };
         let begin = || {
             // First, so that the copy is never there without it.
-            let lock = create_private_file(&lock_file(&path))?;
+            let lock = match session {
+                Some(_) => None,
+                None => Some(create_private_file(&lock_file(&path))?),
+            };
             // Some network drives know no locks. The copy is needed all the same.
-            let _ = lock.try_lock();
+            let _ = lock.as_ref().map(File::try_lock);
             let file = create_private_file(&path)?;
             create_private_file(&name_file(&path))?.write_all(name.as_bytes())?;
             let path = fs::canonicalize(&path)?;
@@ -89,11 +100,11 @@ impl Browser {
     }
 }
 
-/// A copy with its name file and its lock file.
+/// A copy with its name file and, outside of sessions, its lock file.
 pub(crate) struct NamedCopy {
     pub path: PathBuf,
     pub file: File,
-    pub lock: File,
+    pub lock: Option<File>,
 }
 
 /// Deletes a copy together with the files beside it.

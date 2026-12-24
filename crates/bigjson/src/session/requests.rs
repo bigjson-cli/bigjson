@@ -22,18 +22,18 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Holder, Kind, Tab};
-use super::{analyze, export, records, windows};
+use super::{analyze, export, records, saved, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
 use crate::files::convert::record_offset;
-use crate::files::{Ended, File, Hub, Track, View};
-use crate::prefs::Store;
+use crate::files::{Ended, File, Hub, ReadAgain, Track, View};
 use crate::protocol::{
     ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
-    FileReload, FsLocate, HelloAnswer, Limits, ProfileGet, ViewClose, ViewHint, ViewOpen,
-    ViewOpenAnswer, ViewSpec,
+    FileReload, FsLocate, HelloAnswer, Limits, Prefs, PrefsSet, ProfileGet, ViewClose, ViewHint,
+    ViewOpen, ViewOpenAnswer, ViewSpec,
 };
+use crate::saved_sessions::Origin;
 use crate::server::work::internal;
 use crate::server::{App, remember};
 
@@ -114,6 +114,12 @@ impl Reader {
         let Some(call) = self.tab.begin(id, is_stoppable) else {
             return;
         };
+        // In the order in which they came.
+        let number = if matches!(request, ClientRequest::SessionSave(_)) {
+            self.app.files.number_of_view()
+        } else {
+            0
+        };
         let mut before = None;
         let mut done = None;
         if matches!(
@@ -128,6 +134,7 @@ impl Reader {
             app: Arc::clone(&self.app),
             tab: Arc::clone(&self.tab),
             call,
+            number,
         };
         tokio::spawn(async move {
             // Until the request has ended.
@@ -168,6 +175,8 @@ pub(super) struct Context {
     pub app: Arc<App>,
     pub tab: Arc<Tab>,
     pub call: Arc<Call>,
+    /// Of a `session.save`: which one it is.
+    pub number: u64,
 }
 
 impl Context {
@@ -180,9 +189,9 @@ impl Context {
     ) -> Result<(), Failure> {
         match request {
             ClientRequest::Hello(_) => self.hello(),
-            ClientRequest::PrefsGet(_) => self.in_prefs(|store| Ok(store.prefs())).await,
+            ClientRequest::PrefsGet(_) => self.in_prefs(|app| Ok(prefs(app))).await,
             ClientRequest::PrefsSet(change) => {
-                self.in_prefs(|store| store.set(change).map(|()| Empty {}))
+                self.in_prefs(|app| set_pref(app, change).map(|()| Empty {}))
                     .await
             }
             ClientRequest::FsList(request) => {
@@ -208,6 +217,8 @@ impl Context {
             ClientRequest::ProfileGet(request) => self.profile(request, charge).await,
             ClientRequest::Analyze(request) => analyze::answer(self, request).await,
             ClientRequest::Export(request) => export::answer(self, request).await,
+            ClientRequest::SessionSave(request) => saved::save(self, request).await,
+            ClientRequest::SessionMend(request) => saved::mend(self, request).await,
             // Done when it was read.
             ClientRequest::Cancel(_) => {
                 self.answer(&Empty {});
@@ -252,12 +263,12 @@ impl Context {
     /// [`in_folders`](Self::in_folders) for the preferences.
     async fn in_prefs<T: Serialize + Send + 'static>(
         &self,
-        job: impl FnOnce(&Store) -> Result<T, Failure> + Send + 'static,
+        job: impl FnOnce(&App) -> Result<T, Failure> + Send + 'static,
     ) -> Result<(), Failure> {
         let _turn = self.tab.turn(Kind::Prefs).await;
         let app = Arc::clone(&self.app);
         let work = &self.app.work;
-        let result = work.run_in_time(&work.prefs, move || job(&app.store));
+        let result = work.run_in_time(&work.prefs, move || job(&app));
         let result = result.await??;
         self.answer(&result);
         Ok(())
@@ -275,7 +286,7 @@ impl Context {
             limits: limits(),
             files: hub.list(),
             open_dialog: app.open_dialog.clone(),
-            session: None,
+            session: app.files.current().map(|current| current.open_session()),
         });
         self.tab.is_greeted.store(true, Ordering::Release);
         for failure in hub.startup.drain(..) {
@@ -308,7 +319,7 @@ impl Context {
         let work = &self.app.work;
         let opened = work.run(&work.opens, move || {
             let path = Path::new(&request.path);
-            let (file, is_new) = app.files.add(path, request.kind, &cancel)?;
+            let (file, is_new) = app.files.add(path, request.kind, Origin::Named, &cancel)?;
             remember(&app.store, file.path());
             Ok::<_, Failure>((file, is_new))
         });
@@ -320,6 +331,7 @@ impl Context {
             self.answer(&FileAnswer { file });
             if is_new {
                 hub.tell_files();
+                files.tell_missing(&hub);
             }
         }
         if is_new {
@@ -330,6 +342,8 @@ impl Context {
 
     fn close(&self, request: &FileClose) -> Result<(), Failure> {
         let files = &self.app.files;
+        // Before the answer: whoever hears it can rely on it.
+        files.forget(&*files.get(request.file)?);
         let gone = {
             let mut hub = files.hub();
             let gone = hub.remove_file(request.file)?;
@@ -351,11 +365,12 @@ impl Context {
         }
         let app = Arc::clone(&self.app);
         let cancel = self.call.cancel.clone();
+        let kind = request.kind;
         let work = &self.app.work;
         let read = work.run(&work.opens, move || {
             app.files.read_again(request.file, request.kind, &cancel)
         });
-        let file = read.await??;
+        let ReadAgain { file, moved } = read.await??;
         let files = &self.app.files;
         let gone = {
             let mut hub = files.hub();
@@ -365,6 +380,7 @@ impl Context {
             hub.tell_files();
             gone
         };
+        files.remember_again(&file, kind, &moved);
         files.let_go_of_file(gone);
         files.start_again(&file);
         Ok(())
@@ -488,6 +504,26 @@ impl Context {
         self.call.ended().await;
         Ok(())
     }
+}
+
+/// While a session is open, its history takes the place of the user's own.
+fn prefs(app: &App) -> Prefs {
+    let own = app.store.prefs();
+    match app.files.current() {
+        Some(current) => Prefs {
+            history: current.history(),
+            ..own
+        },
+        None => own,
+    }
+}
+
+fn set_pref(app: &App, change: PrefsSet) -> Result<(), Failure> {
+    let change = match app.files.current() {
+        Some(current) => current.change_history(change)?,
+        None => Some(change),
+    };
+    change.map_or(Ok(()), |change| app.store.set(change))
 }
 
 /// Runs a hook of a test on a thread that may block. One that answers may not:

@@ -58,6 +58,7 @@ pub(super) struct Fitted {
     /// Why files were left out.
     pub refused: Vec<Failure>,
     /// How often the whole state was written out for it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "a test looks at it"))]
     pub rounds: usize,
 }
 
