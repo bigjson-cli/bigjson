@@ -5,11 +5,15 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use bigjson_core::cancel::Cancel;
+use bigjson_core::container::Container;
 use bigjson_core::error::{Error, ErrorCode};
+use bigjson_core::jsonl::{Kept, Lines};
+use bigjson_core::path::ContainerPath;
 use bigjson_core::saved::{IndexFolder, Seal};
 use bigjson_core::source::Identity;
 use tempfile::TempDir;
@@ -339,6 +343,55 @@ fn a_cleared_folder_is_a_new_one() {
     assert!(session.names().is_empty());
     newest.set_identity(&state(500)).expect("it writes");
     assert_eq!(session.open().identity(), Some(state(500)));
+
+    // The index of a file goes the same way.
+    let bytes = lines_of_more_than_a_mebibyte();
+    let index_in = |folder: &IndexFolder| {
+        let lines = Lines::new(Arc::clone(&bytes) as _, 0, Some(kept_in(folder, &bytes)));
+        lines.index(&Cancel::new()).expect("it reads");
+        assert!(lines.progress().done);
+    };
+    index_in(&old);
+    index_in(&new);
+    assert_eq!(newest.record_index(&ContainerPath::File), None);
+    assert_eq!(session.names(), ["identity"]);
+    index_in(&newest);
+    assert!(newest.record_index(&ContainerPath::File).is_some());
+    assert_eq!(old.record_index(&ContainerPath::File), None);
+}
+
+fn lines_of_more_than_a_mebibyte() -> Arc<Vec<u8>> {
+    Arc::new(b"{\"level\":\"info\"}\n".repeat(70_000))
+}
+
+fn kept_in(folder: &IndexFolder, bytes: &[u8]) -> Kept {
+    Kept::Session {
+        folder: folder.clone(),
+        identity: state(bytes.len() as u64),
+    }
+}
+
+#[test]
+fn saving_grown_lines_tells_the_state() {
+    let session = Session::new();
+    let folder = session.open();
+    let bytes = lines_of_more_than_a_mebibyte();
+    let size = bytes.len() as u64;
+    Lines::new(Arc::clone(&bytes) as _, 0, Some(kept_in(&folder, &bytes)))
+        .index(&Cancel::new())
+        .expect("it reads");
+    assert_eq!(folder.identity(), Some(state(size)));
+
+    // The next run finds it, and the file has grown since.
+    let folder = session.open();
+    let lines = Lines::new(Arc::clone(&bytes) as _, 0, Some(kept_in(&folder, &bytes)));
+    assert!(lines.progress().done);
+    let longer = Arc::new([&bytes[..], b"{}\n"].concat());
+    lines.grow(longer, state(size + 3));
+    assert_eq!(folder.identity(), Some(state(size)));
+    lines.index(&Cancel::new()).expect("it reads");
+    assert_eq!(folder.identity(), Some(state(size + 3)));
+    assert_eq!(session.open().identity(), Some(state(size + 3)));
 }
 
 /// Lets nobody through until it is opened, which happens at the latest when the

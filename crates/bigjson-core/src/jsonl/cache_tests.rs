@@ -4,7 +4,7 @@ use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -12,18 +12,21 @@ use tempfile::TempDir;
 use super::cache::file_name;
 use super::property_tests::check;
 use super::test_sources::Watched;
-use super::{CacheEntry, Lines, Sizes};
+use super::{CacheEntry, Kept, Lines, Sizes};
 use crate::cancel::Cancel;
 use crate::container::{Container, Direction, End, Found, Place, Query};
-use crate::limits::KIB;
+use crate::limits::{KIB, MIB, SESSION_INDEX_SAVE_INTERVAL};
+use crate::path::ContainerPath;
 use crate::record::RecordNumber;
-use crate::source::{Identity, ReadAt};
+use crate::saved::{IndexFolder, Seal};
+use crate::source::{FirstBytes, Identity, ReadAt};
 
 const SIZES: Sizes = Sizes {
     chunk_bytes: 64,
     read_bytes: 64,
     cached_min_bytes: KIB,
     cache_max_bytes: 64 * KIB,
+    session_min_bytes: KIB,
 };
 
 /// Lines of 1 to 18 bytes, 1,710 bytes in all.
@@ -50,7 +53,8 @@ fn entry(folder: &Path, name: &str, bytes: &[u8]) -> CacheEntry {
 }
 
 fn open(bytes: &[u8], entry: &CacheEntry, sizes: Sizes) -> Lines {
-    Lines::with_sizes(Arc::new(bytes.to_vec()), 0, Some(entry.clone()), sizes)
+    let kept = Kept::Cache(entry.clone());
+    Lines::with_sizes(Arc::new(bytes.to_vec()), 0, Some(kept), sizes)
 }
 
 /// Builds the index, which saves it.
@@ -99,7 +103,7 @@ fn a_saved_index_is_used() {
         *counter.lock().expect("no thread panicked") += 1;
         Ok(())
     });
-    let lines = Lines::with_sizes(source, 0, Some(entry), SIZES);
+    let lines = Lines::with_sizes(source, 0, Some(Kept::Cache(entry)), SIZES);
     let progress = lines.progress();
     assert!(progress.done);
     assert_eq!((progress.records, progress.bytes), (180, bytes.size()));
@@ -237,7 +241,10 @@ fn a_forged_start_of_the_first_line_is_noticed_at_once() {
         let bytes = [mark, &file()].concat();
         let first = mark.len() as u64;
         let entry = entry(folder.path(), "a", &bytes);
-        let open = || Lines::with_sizes(Arc::new(bytes.clone()), first, Some(entry.clone()), SIZES);
+        let open = || {
+            let kept = Kept::Cache(entry.clone());
+            Lines::with_sizes(Arc::new(bytes.clone()), first, Some(kept), SIZES)
+        };
         open().index(&Cancel::new()).expect("it reads");
         assert!(open().progress().done);
         // A line starts there, but it is the second one.
@@ -427,4 +434,325 @@ fn a_grown_file_is_saved_with_its_new_identity() {
     let lines = open(&bytes, &entry(folder.path(), "a", &bytes), SIZES);
     assert!(lines.progress().done);
     check(&lines, &bytes, 0).expect("every lookup is right");
+}
+
+/// Worked out with the program of phase 1. All other tests of the cache above are
+/// those of phase 1 too.
+#[test]
+fn the_cache_is_as_before() {
+    let (folder, bytes) = (folder(), file());
+    let entry = CacheEntry {
+        // The same on every system.
+        file: PathBuf::from("a"),
+        ..entry(folder.path(), "a", &bytes)
+    };
+    index(&bytes, &entry, SIZES);
+    let content = fs::read(saved(&entry)).expect("it reads");
+    let hash = Sha256::digest(&content);
+    let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(
+        (content.len(), &*hash),
+        (
+            401,
+            "75ee13f90808eb8707c3680f7d4b2a67e605623d86a59906dfd92d039cbd8b35"
+        )
+    );
+}
+
+/// The folder of a file in a session, sealed with a secret of these bytes.
+fn session(folder: &Path, name: &str, secret: u8) -> IndexFolder {
+    let folder = folder.join(name);
+    fs::create_dir_all(&folder).expect("a folder");
+    IndexFolder::new(folder.join("9c1e5b0a77d2f413"), Seal::new([secret; 32]))
+}
+
+fn kept_in(folder: &IndexFolder, bytes: &[u8]) -> Kept {
+    Kept::Session {
+        folder: folder.clone(),
+        identity: identity(bytes),
+    }
+}
+
+fn open_in(folder: &IndexFolder, bytes: &[u8]) -> Lines {
+    let kept = kept_in(folder, bytes);
+    Lines::with_sizes(Arc::new(bytes.to_vec()), 0, Some(kept), SIZES)
+}
+
+fn index_in(folder: &IndexFolder, bytes: &[u8]) {
+    let lines = open_in(folder, bytes);
+    assert!(!lines.progress().done, "it is there already");
+    lines.index(&Cancel::new()).expect("it reads");
+}
+
+fn is_saved(folder: &IndexFolder) -> bool {
+    folder.record_index(&ContainerPath::File).is_some()
+}
+
+#[test]
+fn a_session_keeps_small_files() {
+    let folder = folder();
+    let limit = usize::try_from(MIB).expect("it is small");
+    let bytes = b"{\"a\":1}\n".repeat(limit / 8 + 1);
+    for (name, length, is_kept) in [("a", limit - 1, false), ("b", limit, true)] {
+        let bytes = &bytes[..length];
+        let folder = session(folder.path(), name, 1);
+        let open = || Lines::new(Arc::new(bytes.to_vec()), 0, Some(kept_in(&folder, bytes)));
+        let lines = open();
+        assert!(!lines.progress().done);
+        lines.index(&Cancel::new()).expect("it reads");
+        assert_eq!(is_saved(&folder), is_kept);
+        assert_eq!(folder.identity(), is_kept.then(|| identity(bytes)));
+        assert_eq!(open().progress().done, is_kept);
+    }
+}
+
+#[test]
+fn a_session_index_needs_the_seal() {
+    let (folder, bytes) = (folder(), file());
+    let own = session(folder.path(), "a", 1);
+    index_in(&own, &bytes);
+    let path = own.path().join("4f53cda18c2baa0c.index");
+    let sound = fs::read(&path).expect("it reads");
+    let is_built_again = |what: &str| {
+        // As a new run opens it.
+        let own = session(folder.path(), "a", 1);
+        let lines = open_in(&own, &bytes);
+        assert!(!lines.progress().done, "{what} is believed");
+        assert!(!path.exists(), "{what} is still there");
+        lines.index(&Cancel::new()).expect("it reads");
+        check(&lines, &bytes, 0).expect("every lookup is right");
+        assert_eq!(fs::read(&path).expect("it reads"), sound);
+        assert!(open_in(&own, &bytes).progress().done);
+    };
+
+    let other = session(folder.path(), "b", 2);
+    index_in(&other, &bytes);
+    let foreign = other.path().join("4f53cda18c2baa0c.index");
+    fs::copy(foreign, &path).expect("it is copied");
+    is_built_again("an index with another secret");
+
+    let entry = entry(folder.path(), "a", &bytes);
+    index(&bytes, &entry, SIZES);
+    fs::copy(saved(&entry), &path).expect("it is copied");
+    is_built_again("an index of the cache");
+
+    // The checksum of the cache does not make it sound.
+    let content = &sound[..sound.len() - 32];
+    fs::write(&path, [content, &Sha256::digest(content)[..]].concat()).expect("it writes");
+    is_built_again("an index with a checksum");
+
+    fs::write(&path, &sound[..sound.len() - 1]).expect("it writes");
+    is_built_again("half an index");
+}
+
+#[test]
+fn another_state_of_the_file_is_not_used() {
+    let (folder, bytes) = (folder(), file());
+    let own = session(folder.path(), "a", 1);
+    index_in(&own, &bytes);
+    let mut other = identity(&bytes);
+    other.modified += Duration::from_nanos(100);
+    let kept = Kept::Session {
+        folder: own.clone(),
+        identity: other.clone(),
+    };
+    let lines = Lines::with_sizes(Arc::new(bytes.clone()), 0, Some(kept), SIZES);
+    assert!(!lines.progress().done);
+    // It is sound, so it stays until the next one takes its place.
+    assert!(is_saved(&own));
+    lines.index(&Cancel::new()).expect("it reads");
+    assert_eq!(own.identity(), Some(other));
+    assert!(!open_in(&own, &bytes).progress().done);
+}
+
+#[test]
+fn an_index_goes_on_after_growth() {
+    let folder = folder();
+    for (name, old, more) in [
+        ("a", file(), file()),
+        // The last line goes on.
+        (
+            "b",
+            [&file()[..], b"half a"].concat(),
+            [b" line\n", &file()[..]].concat(),
+        ),
+        ("c", [&file()[..], b"half a"].concat(), b" line".to_vec()),
+    ] {
+        let own = session(folder.path(), name, 1);
+        index_in(&own, &old);
+        let bytes = [&old[..], &more].concat();
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let source = Watched::new(bytes.clone(), {
+            let reads = Arc::clone(&reads);
+            move |offset, _| {
+                reads.lock().expect("no thread panicked").push(offset);
+                Ok(())
+            }
+        });
+        let before = FirstBytes::new(source.clone(), old.size());
+        let kept = kept_in(&own, &old);
+        let lines = Lines::with_sizes(Arc::new(before), 0, Some(kept), SIZES);
+        assert!(lines.progress().done, "the old index is not used");
+        lines.grow(source, identity(&bytes));
+        assert!(!lines.progress().done);
+        lines.index(&Cancel::new()).expect("it reads");
+        let first = reads
+            .lock()
+            .expect("no thread panicked")
+            .iter()
+            .min()
+            .copied();
+        // Only whether the last old byte ends a line.
+        assert_eq!(first, Some(old.size() - 1));
+        check(&lines, &bytes, 0).expect("every lookup is right");
+        assert_eq!(own.identity(), Some(identity(&bytes)));
+        let lines = open_in(&own, &bytes);
+        assert!(lines.progress().done);
+        check(&lines, &bytes, 0).expect("every lookup is right");
+    }
+}
+
+#[test]
+fn an_open_file_is_kept_from_now_on() {
+    let (folder, bytes) = (folder(), file());
+
+    // A complete one, in one folder and then in another.
+    let [one, two] = ["a", "b"].map(|name| session(folder.path(), name, 1));
+    let lines = Lines::with_sizes(Arc::new(bytes.clone()), 0, None, SIZES);
+    lines.index(&Cancel::new()).expect("it reads");
+    lines.keep_in(kept_in(&one, &bytes));
+    assert!(is_saved(&one));
+    assert_eq!(one.identity(), Some(identity(&bytes)));
+    lines.keep_in(kept_in(&two, &bytes));
+    assert!(is_saved(&one) && is_saved(&two));
+    let longer = [&bytes[..], &bytes].concat();
+    lines.grow(Arc::new(longer.clone()), identity(&longer));
+    // Not saved at once, because it is not complete.
+    lines.keep_in(kept_in(&two, &longer));
+    assert_eq!(two.identity(), Some(identity(&bytes)));
+    lines.index(&Cancel::new()).expect("it reads");
+    assert_eq!(one.identity(), Some(identity(&bytes)));
+    assert_eq!(two.identity(), Some(identity(&longer)));
+    assert!(open_in(&one, &bytes).progress().done);
+    assert!(open_in(&two, &longer).progress().done);
+
+    // One that is still built.
+    let three = session(folder.path(), "c", 1);
+    let (blocked, is_blocked) = mpsc::channel();
+    let (go_on, may_go_on) = mpsc::channel::<()>();
+    let gate = Mutex::new(Some(may_go_on));
+    let source = Watched::new(bytes.clone(), move |_, _| {
+        if let Some(gate) = gate.lock().expect("no thread panicked").take() {
+            blocked.send(()).expect("the test waits");
+            // An error means that the test is over.
+            let _ = gate.recv();
+        }
+        Ok(())
+    });
+    let lines = Lines::with_sizes(source, 0, None, SIZES);
+    thread::scope(|scope| {
+        let index = scope.spawn(|| lines.index(&Cancel::new()));
+        is_blocked.recv_timeout(MINUTE).expect("the index reads");
+        lines.keep_in(kept_in(&three, &bytes));
+        let was_saved = is_saved(&three);
+        drop(go_on);
+        assert!(!was_saved);
+        index
+            .join()
+            .expect("the thread ends")
+            .expect("the index is built");
+    });
+    assert!(is_saved(&three));
+    assert!(open_in(&three, &bytes).progress().done);
+}
+
+#[test]
+fn a_growing_file_is_saved_once_a_minute() {
+    let (folder, whole) = (folder(), file().repeat(3));
+    let own = session(folder.path(), "a", 1);
+    let start = Instant::now();
+    let passed = Arc::new(Mutex::new(Duration::ZERO));
+    let set_clock = |to| *passed.lock().expect("no thread panicked") = to;
+    let part = |end: usize| &whole[..end];
+    let mut lines = open_in(&own, part(2_000));
+    lines.clock = Box::new({
+        let passed = Arc::clone(&passed);
+        move || start + *passed.lock().expect("no thread panicked")
+    });
+    lines.index(&Cancel::new()).expect("it reads");
+    let grow = |end: usize| {
+        lines.grow(Arc::new(part(end).to_vec()), identity(part(end)));
+        lines.index(&Cancel::new()).expect("it reads");
+        assert!(lines.progress().done);
+        own.identity().expect("it was saved").size
+    };
+    for step in 1..=10_u32 {
+        set_clock(SESSION_INDEX_SAVE_INTERVAL / 11 * step);
+        assert_eq!(grow(2_000 + 10 * step as usize), 2_000);
+    }
+    set_clock(SESSION_INDEX_SAVE_INTERVAL);
+    assert_eq!(grow(2_200), 2_200);
+    assert!(open_in(&own, part(2_200)).progress().done);
+    // From then on it counts anew.
+    set_clock(2 * SESSION_INDEX_SAVE_INTERVAL - Duration::from_nanos(1));
+    assert_eq!(grow(2_300), 2_200);
+
+    // Before the file is closed.
+    lines.keep_in(kept_in(&own, part(2_300)));
+    assert_eq!(own.identity(), Some(identity(part(2_300))));
+    assert!(open_in(&own, part(2_300)).progress().done);
+}
+
+#[test]
+fn nothing_else_in_a_session_is_removed() {
+    let (folder, bytes) = (folder(), file());
+    let own = session(folder.path(), "a", 1);
+    fs::create_dir(own.path()).expect("a folder");
+    let others = [
+        "0123456789abcdef.index",
+        "note.txt",
+        "fedcba9876543210.index.tmp",
+    ];
+    for name in others {
+        let path = own.path().join(name);
+        fs::write(&path, vec![b'n'; 5_000]).expect("it writes");
+        make_older(&path, 600 * MINUTE);
+    }
+    let kept = Some(kept_in(&own, &bytes));
+    let sizes = Sizes {
+        // The limit of the cache is not that of a session.
+        cache_max_bytes: 1,
+        ..SIZES
+    };
+    let lines = Lines::with_sizes(Arc::new(bytes.clone()), 0, kept, sizes);
+    lines.index(&Cancel::new()).expect("it reads");
+    assert!(is_saved(&own));
+    for name in others {
+        assert!(own.path().join(name).exists(), "{name} is gone");
+    }
+}
+
+#[test]
+fn a_forged_start_in_a_session_is_noticed() {
+    let (folder, bytes) = (folder(), file());
+    let own = session(folder.path(), "a", 1);
+    index_in(&own, &bytes);
+    // The seal is right, as after a fault of the program.
+    let path = own.path().join("4f53cda18c2baa0c.index");
+    let mut content = fs::read(&path).expect("it reads");
+    content.truncate(content.len() - 32);
+    content[SECOND_CHUNK_AT + 4] = no_starts(&bytes)[0];
+    let seal = own
+        .seal()
+        .within("records", "4f53cda18c2baa0c")
+        .of(&content);
+    fs::write(&path, [&content[..], &seal].concat()).expect("it writes");
+    let lines = open_in(&own, &bytes);
+    assert!(lines.progress().done, "nothing was read yet");
+    let number = first_number_in_second_chunk(&bytes);
+    assert_eq!(ask(&lines, Place::Number(number)).end, End::Pending);
+    assert!(!is_saved(&own));
+    lines.index(&Cancel::new()).expect("it reads");
+    check(&lines, &bytes, 0).expect("every lookup is right");
+    assert!(open_in(&own, &bytes).progress().done);
 }

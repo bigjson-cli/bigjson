@@ -344,6 +344,51 @@ impl IndexFolder {
         sizes
     }
 
+    /// The saved record index of a container, without its seal. One above `max` bytes
+    /// is not read.
+    pub(crate) fn read_index(
+        &self,
+        container: &ContainerPath,
+        max: u64,
+    ) -> Result<Vec<u8>, Unusable> {
+        if lock(&self.shared.known).is_cleared || !self.is_in_place() {
+            return Err(Unusable::Other);
+        }
+        read_sealed(
+            &self.record_file(container),
+            max,
+            &self.record_seal(container),
+        )
+    }
+
+    /// Seals and writes the record index of a container. `None` when the folder was
+    /// cleared.
+    pub(crate) fn save_index(
+        &self,
+        container: &ContainerPath,
+        mut content: Vec<u8>,
+    ) -> Result<Option<()>, Error> {
+        self.while_current(|| {
+            content.extend(self.record_seal(container).of(&content));
+            let _alone = lock(&self.shared.replacing);
+            self.write(&self.record_file(container), &content)
+        })
+    }
+
+    /// Deletes the record index of a container, because it is of no use.
+    pub(crate) fn remove_index(&self, container: &ContainerPath) {
+        let _ = self.while_current(|| {
+            if self.is_in_place() {
+                delete(&self.record_file(container))?;
+            }
+            Ok(())
+        });
+    }
+
+    fn record_seal(&self, container: &ContainerPath) -> Seal {
+        self.seal.within("records", &name_of(container))
+    }
+
     fn record_file(&self, container: &ContainerPath) -> PathBuf {
         self.path.join(name_of(container) + INDEX_END)
     }
