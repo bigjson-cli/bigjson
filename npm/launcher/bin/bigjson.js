@@ -58,11 +58,14 @@ const child = spawn(program(), process.argv.slice(2), { stdio: "inherit" });
 // The launcher stays until the program has ended, and passes signals on.
 // Ctrl+C is different: the terminal sends it to the program too, and a second
 // interrupt would mean "quit although there are unsaved changes". So SIGINT is
-// passed on only without a terminal. On Windows, `kill` ends a process at
-// once, so nothing is passed on there.
-const listeners = ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => {
+// passed on only without a terminal, and so is SIGQUIT, which is Ctrl+\ there.
+// On Windows, which has no SIGQUIT, `kill` ends a process at once, so nothing is
+// passed on there.
+const fromTerminal = ["SIGINT", "SIGQUIT"];
+const passedOn = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"].filter((name) => name in constants.signals);
+const listeners = passedOn.map((signal) => {
 	const listener = () => {
-		if (process.platform !== "win32" && !(signal === "SIGINT" && atTerminal())) {
+		if (process.platform !== "win32" && !(fromTerminal.includes(signal) && atTerminal())) {
 			child.kill(signal);
 		}
 	};
