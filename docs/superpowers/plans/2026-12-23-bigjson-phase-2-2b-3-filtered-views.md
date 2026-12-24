@@ -102,8 +102,8 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 
 ## Task 7: measure and end
 
-- [ ] 1,000 windows during a count over 2 GiB, with and without a pause of the index; a filter over 1 GiB through the server, its time and memory; 20 tabs; exports by path and by download; Ctrl+C during each
-- [ ] The tests 20 times in a row on two cores; nothing left in the temporary folder; each new test seen to fail once; the full checks
+- [x] 1,000 windows during a count over 2 GiB, with and without a pause of the index; a filter over 1 GiB through the server, its time and memory; 20 tabs; exports by path and by download; Ctrl+C during each
+- [x] The tests 20 times in a row on two cores; nothing left in the temporary folder; each new test seen to fail once; the full checks
 
 ## Decisions left to the package
 
