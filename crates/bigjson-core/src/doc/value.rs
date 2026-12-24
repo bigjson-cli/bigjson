@@ -6,14 +6,16 @@ use std::time::Duration;
 
 use crate::cancel::Cancel;
 use crate::container::{
-    Container, Direction, End, Extent, Found, Place, Progress, Query, Record, SyntaxError,
+    self, Chunk, Chunks, Container, Direction, End, Extent, Found, Place, Progress, Query, Record,
+    SyntaxError, Walked,
 };
+use crate::doc::chunks::{Course, Cuts, Piece};
 use crate::doc::marks::{Finished, Growing, Marks};
 use crate::doc::pass::Pass;
 use crate::doc::stream::{Stream, find};
 use crate::error::Error;
 use crate::kind::ContainerKind;
-use crate::limits::CHUNK_BYTES;
+use crate::limits::{CHUNK_BYTES, INDEX_STEP, KIB};
 use crate::record::RecordNumber;
 use crate::scan::machine::{Machine, Step};
 use crate::scan::text::is_space;
@@ -30,9 +32,31 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The sizes that a test makes smaller.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sizes {
+    /// The least size of one chunk.
+    pub(crate) chunk_bytes: u64,
+    /// One read of a walk.
+    pub(crate) read_bytes: u64,
+}
+
+impl Default for Sizes {
+    fn default() -> Self {
+        Self {
+            chunk_bytes: CHUNK_BYTES,
+            read_bytes: WALK_READ_BYTES,
+        }
+    }
+}
+
+/// How much a walk reads at once: small enough for the cache of a processor core.
+const WALK_READ_BYTES: u64 = 256 * KIB;
+
 /// What the containers of one file share.
 #[derive(Default)]
 pub(super) struct Registry {
+    sizes: Sizes,
     /// The indexes of large containers that a pass found on its way, by the
     /// offset of the opening bracket. They stay as long as the file is open.
     kept: Mutex<HashMap<u64, Arc<Finished>>>,
@@ -41,6 +65,14 @@ pub(super) struct Registry {
 }
 
 impl Registry {
+    #[cfg(test)]
+    pub(super) fn with_sizes(sizes: Sizes) -> Self {
+        Self {
+            sizes,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn keep(&self, index: Finished) {
         lock(&self.kept).insert(index.span.start, Arc::new(index));
     }
@@ -135,6 +167,7 @@ struct Known {
     end: Option<u64>,
     error: Option<SyntaxError>,
     done: bool,
+    cuts: Cuts,
 }
 
 impl Known {
@@ -142,11 +175,22 @@ impl Known {
         if !root.marks.is_empty() {
             // Nobody else holds these marks as long as they grow.
             Arc::make_mut(&mut self.marks).append(&mut root.marks);
+            self.cuts.grow(&self.marks);
         }
         self.complete = root.complete;
         self.current = root.current;
         self.reach = reach;
         self.end = end;
+    }
+
+    /// The chunks that are finished. The last one ends with the container. After
+    /// a syntax error in its first record it has none.
+    fn chunks(&self) -> usize {
+        if self.done && self.complete > 0 {
+            self.cuts.closed() + 1
+        } else {
+            self.cuts.closed()
+        }
     }
 }
 
@@ -181,9 +225,10 @@ impl List {
         registry: Arc<Registry>,
         bytes: Arc<dyn ReadAt>,
         start: u64,
+        cancel: &Cancel,
     ) -> Result<Self, Error> {
         let limit = bytes.size();
-        let start = find(&*bytes, start, limit, |byte| !is_space(byte))?.unwrap_or(limit);
+        let start = find(&*bytes, start, limit, cancel, |byte| !is_space(byte))?.unwrap_or(limit);
         let mut first = [0];
         bytes.read_at(start, &mut first)?;
         let shape = match first {
@@ -202,6 +247,7 @@ impl List {
         start: u64,
         limit: u64,
     ) -> Self {
+        let cuts = Cuts::new(start, registry.sizes.chunk_bytes);
         let mut list = Self {
             registry,
             bytes,
@@ -218,6 +264,7 @@ impl List {
                 end: None,
                 error: None,
                 done: false,
+                cuts,
             }),
             turn: Mutex::new(Turn::Done),
             turn_ended: Condvar::new(),
@@ -229,6 +276,8 @@ impl List {
 
     /// Takes over an index that is complete.
     fn take_over(&self, index: &Finished) {
+        let mut cuts = Cuts::new(self.start, self.registry.sizes.chunk_bytes);
+        cuts.grow(&index.marks);
         *lock(&self.known) = Known {
             marks: Arc::clone(&index.marks),
             complete: index.count,
@@ -237,6 +286,7 @@ impl List {
             end: Some(index.span.end),
             error: None,
             done: true,
+            cuts,
         };
         *lock(&self.turn) = Turn::Done;
     }
@@ -590,6 +640,21 @@ impl List {
     }
 }
 
+impl List {
+    /// What is known about a chunk, and how many records it has.
+    fn piece(&self, known: &Known, index: u64) -> Option<(Piece, u64)> {
+        let place = usize::try_from(index).ok()?;
+        let piece = (place < known.chunks()).then(|| known.cuts.piece(place, self.start))?;
+        let next = piece.next.map_or(known.complete, |(next, _)| next);
+        Some((piece, next - piece.first))
+    }
+
+    /// The end of the last chunk.
+    fn end(&self, known: &Known) -> u64 {
+        known.end.unwrap_or(self.limit)
+    }
+}
+
 impl Container for List {
     fn kind(&self) -> ContainerKind {
         match self.shape {
@@ -676,5 +741,95 @@ impl Container for List {
             Direction::Forward => Self::forward(view, walk, query.inclusive, query.count),
             Direction::Backward => self.backward(view, walk, query.inclusive, query.count, cancel),
         }
+    }
+
+    fn chunks(&self) -> Chunks {
+        let known = lock(&self.known);
+        Chunks {
+            known: known.chunks() as u64,
+            complete: known.done,
+        }
+    }
+
+    fn chunk(&self, index: u64) -> Option<Chunk> {
+        let known = lock(&self.known);
+        let (piece, _) = self.piece(&known, index)?;
+        let end = piece
+            .next
+            .map_or_else(|| self.end(&known), |(_, start)| start);
+        Some(Chunk {
+            index,
+            span: Span::new(piece.start, end),
+            first: Some(piece.first + 1),
+        })
+    }
+
+    fn chunk_at(&self, offset: u64) -> Option<u64> {
+        let known = lock(&self.known);
+        let (place, chunks) = (known.cuts.holder_of(offset), known.chunks());
+        if place < chunks {
+            Some(place as u64)
+        } else {
+            None
+        }
+    }
+
+    fn walk(
+        &self,
+        chunk: &Chunk,
+        how: container::Walk<'_>,
+        each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        let course = {
+            let known = lock(&self.known);
+            let (piece, count) = self.piece(&known, chunk.index).ok_or(Error::Changed)?;
+            Course {
+                bytes: Arc::clone(&self.bytes),
+                shape: self.shape,
+                first: piece.first,
+                count,
+                start: piece.start,
+                limit: piece
+                    .next
+                    .map_or_else(|| self.end(&known), |(_, start)| start),
+                ends: piece.next.is_none(),
+                large: known.marks.large_among(piece.first, count),
+                read_bytes: self.registry.sizes.read_bytes,
+            }
+        };
+        course.walk(how, each)
+    }
+
+    fn pick(
+        &self,
+        chunk: &Chunk,
+        positions: &[u32],
+        cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        let piece = self.piece(&lock(&self.known), chunk.index);
+        let (piece, count) = piece.ok_or(Error::Changed)?;
+        let view = self.view();
+        let mut records = Vec::with_capacity(positions.len());
+        let mut walk: Option<Walk<'_>> = None;
+        for &position in positions {
+            if u64::from(position) >= count {
+                return Err(Error::Changed);
+            }
+            let index = piece.first + u64::from(position);
+            // From a record that is not far before this one it goes on reading.
+            let near = walk
+                .take()
+                .filter(|walk| walk.index <= index && index - walk.index < INDEX_STEP);
+            let mut here = match near {
+                Some(near) => near,
+                None => Walk::from_index(self, view, index, cancel)?,
+            };
+            while here.index < index {
+                here.next()?;
+            }
+            records.push(here.next()?.ok_or(Error::Changed)?);
+            walk = Some(here);
+        }
+        Ok(records)
     }
 }

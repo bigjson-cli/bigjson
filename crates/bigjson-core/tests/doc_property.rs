@@ -2,16 +2,19 @@
 
 mod generated;
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{
-    Container, Direction, End, Extent, Found, Place, Progress, Query, Record, SyntaxError,
+    Chunk, Chunks, Container, Direction, End, Extent, Found, Place, Progress, Query, Record,
+    SyntaxError, Walk, Walked,
 };
 use bigjson_core::doc::{Containers, Content, Opened, Outline, OutlinePart, draw, read_value};
 use bigjson_core::error::{Error, ErrorCode};
+use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::ContainerKind;
 use bigjson_core::limits::{
     BEGINNING_BYTES, CHUNK_BYTES, COPY_MAX_BYTES, DRAW_CHECK_MAX_BYTES, NESTED_INDEX_ABOVE_BYTES,
@@ -24,6 +27,9 @@ use bigjson_core::source::ReadAt;
 use bigjson_core::span::Span;
 use generated::{Json, container, decoded, json, spaces, without_repeated_names};
 use proptest::prelude::*;
+
+/// How long a test waits for another thread before it fails.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Gives at most 7 bytes for each read.
 struct Trickle(Vec<u8>);
@@ -810,6 +816,16 @@ fn a_large_inner_list_is_indexed_on_the_way() {
     assert_eq!(progress.records, count);
     list.index(&Cancel::new()).expect("there is nothing to do");
     assert_eq!(bytes.read(), before);
+    // It has its chunks at once: 1,024 records of 4 KiB each.
+    let chunks = list.chunks();
+    assert_eq!(
+        (chunks.known, chunks.complete),
+        (count.div_ceil(1_024), true)
+    );
+    let second = list.chunk(1).expect("it is known");
+    assert_eq!(second.first, Some(1_025));
+    assert_eq!(walked_in(&*list, &second).len(), 1_024);
+    let before = bytes.read();
 
     // A record of it, and a list inside it, are found without reading it all.
     let far = count - 10;
@@ -921,6 +937,40 @@ impl Container for TestLines {
             }],
             end: End::More,
         })
+    }
+
+    // Nothing here asks for chunks.
+    fn chunks(&self) -> Chunks {
+        Chunks {
+            known: 0,
+            complete: true,
+        }
+    }
+
+    fn chunk(&self, _index: u64) -> Option<Chunk> {
+        None
+    }
+
+    fn chunk_at(&self, _offset: u64) -> Option<u64> {
+        None
+    }
+
+    fn walk(
+        &self,
+        _chunk: &Chunk,
+        _how: Walk<'_>,
+        _each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        unimplemented!("there are no chunks")
+    }
+
+    fn pick(
+        &self,
+        _chunk: &Chunk,
+        _positions: &[u32],
+        _cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        unimplemented!("there are no chunks")
     }
 }
 
@@ -1057,6 +1107,40 @@ impl Container for TestRecord {
             records: vec![self.record],
             end: End::End,
         })
+    }
+
+    // Nothing here asks for chunks.
+    fn chunks(&self) -> Chunks {
+        Chunks {
+            known: 0,
+            complete: true,
+        }
+    }
+
+    fn chunk(&self, _index: u64) -> Option<Chunk> {
+        None
+    }
+
+    fn chunk_at(&self, _offset: u64) -> Option<u64> {
+        None
+    }
+
+    fn walk(
+        &self,
+        _chunk: &Chunk,
+        _how: Walk<'_>,
+        _each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        unimplemented!("there are no chunks")
+    }
+
+    fn pick(
+        &self,
+        _chunk: &Chunk,
+        _positions: &[u32],
+        _cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        unimplemented!("there are no chunks")
     }
 }
 
@@ -1447,4 +1531,318 @@ fn a_record_that_ends_where_the_index_has_come_is_found() {
             assert_eq!(end, Some(piece as u64 - 1), "{last}");
         });
     }
+}
+
+/// A gibibyte of blanks. The third read sets the signal.
+struct Blanks {
+    reads: AtomicU64,
+    cancel: Cancel,
+}
+
+impl ReadAt for Blanks {
+    fn size(&self) -> u64 {
+        bigjson_core::limits::GIB
+    }
+
+    fn read_at(&self, _offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        if self.reads.fetch_add(1, Ordering::Relaxed) == 2 {
+            self.cancel.cancel();
+        }
+        buffer.fill(b' ');
+        Ok(buffer.len())
+    }
+}
+
+#[test]
+fn opening_over_white_space_can_be_stopped() {
+    let cancel = Cancel::new();
+    let bytes = Arc::new(Blanks {
+        reads: AtomicU64::new(0),
+        cancel: cancel.clone(),
+    });
+    let opened =
+        Containers::new().document_until(Arc::clone(&bytes) as Arc<dyn ReadAt>, 0, &cancel);
+    let error = opened.err().expect("it stops");
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert!(bytes.reads.load(Ordering::Relaxed) <= 6);
+}
+
+/// Keeps the end of the read that went furthest.
+struct Furthest {
+    bytes: Vec<u8>,
+    end: AtomicU64,
+}
+
+impl Furthest {
+    fn new(text: impl Into<Vec<u8>>) -> Arc<Self> {
+        Arc::new(Self {
+            bytes: text.into(),
+            end: AtomicU64::new(0),
+        })
+    }
+}
+
+impl ReadAt for Furthest {
+    fn size(&self) -> u64 {
+        self.bytes.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let end = offset + buffer.len() as u64;
+        self.end.fetch_max(end, Ordering::Relaxed);
+        self.bytes.read_at(offset, buffer)
+    }
+}
+
+/// The first line of a file, as a record of its container.
+fn first_line(bytes: &Arc<Furthest>) -> (Lines, Record) {
+    let lines = Lines::new(Arc::clone(bytes) as Arc<dyn ReadAt>, 0, None);
+    let record = ask(&lines, Place::Record(0), Direction::Forward, 1).records[0];
+    bytes.end.store(0, Ordering::Relaxed);
+    (lines, record)
+}
+
+#[test]
+fn a_broken_line_ends_where_it_ends() {
+    let bytes = Furthest::new("{\"a\":\n1}\n");
+    let (lines, line) = first_line(&bytes);
+    let broken = Validity::Broken(JsonError {
+        fault: JsonFault::Incomplete,
+        offset: 5,
+    });
+    let drawn = draw(&lines, &line, false).expect("it reads");
+    assert_eq!(
+        (drawn.line.text.as_str(), drawn.validity),
+        ("{\"a\":", broken)
+    );
+    let opened = read_value(&lines, &line, &[], false, &Cancel::new()).expect("it reads");
+    assert_eq!(opened.content, Content::Text("{\"a\":".to_owned()));
+    assert_eq!(opened.validity, broken);
+    assert_eq!(bytes.end.load(Ordering::Relaxed), 5);
+}
+
+#[test]
+fn an_outline_reads_only_its_record() {
+    let long = "x".repeat(2_000_000);
+    let first = format!("{{\"a\":{{\"b\":[1,2],\"c\":\"{long}\",\"d\":3}},\"e\":4}}");
+    let bytes = Furthest::new(format!("{first}\n{{\"f\":5}}\n"));
+    let (lines, line) = first_line(&bytes);
+    for path in [vec![], vec![key("a")]] {
+        let opened = read_value(&lines, &line, &path, false, &Cancel::new()).expect("it reads");
+        assert!(matches!(opened.content, Content::Outline(_)));
+    }
+    assert_eq!(bytes.end.load(Ordering::Relaxed), first.len() as u64);
+}
+
+/// All records of a container that `walk` gives, with their names and texts.
+fn walked(container: &dyn Container) -> Vec<(Record, Option<String>, Option<Vec<u8>>)> {
+    let chunks = container.chunks();
+    assert!(chunks.complete);
+    assert_eq!(container.chunk(chunks.known), None);
+    let mut found = Vec::new();
+    let mut end = None;
+    for index in 0..chunks.known {
+        let chunk = container.chunk(index).expect("it is known");
+        assert_eq!(chunk.index, index);
+        assert_eq!(chunk.first, Some(found.len() as u64 + 1));
+        assert!(end.is_none_or(|end| end == chunk.span.start));
+        end = Some(chunk.span.end);
+        found.extend(walked_in(container, &chunk));
+    }
+    if let Some(end) = end {
+        let extent = container.extent().span;
+        assert_eq!(
+            container.chunk(0).map(|chunk| chunk.span.start),
+            Some(extent.start)
+        );
+        assert_eq!(end, extent.end);
+    }
+    found
+}
+
+fn walked_in(
+    container: &dyn Container,
+    chunk: &Chunk,
+) -> Vec<(Record, Option<String>, Option<Vec<u8>>)> {
+    let alone = Mutex::new(());
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &alone,
+    };
+    let mut found = Vec::new();
+    let count = container
+        .walk(chunk, how, &mut |walked| {
+            assert_eq!(walked.position as usize, found.len());
+            assert!(chunk.span.contains(walked.record.start));
+            let text = walked.text.map(<[u8]>::to_vec);
+            found.push((walked.record, walked.key.map(Cow::into_owned), text));
+            Ok(())
+        })
+        .expect("it reads");
+    assert_eq!(count as usize, found.len());
+    found
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn walks_equal_records(value in long_container(), spaces in spaces()) {
+        let text = value.spaced(&spaces);
+        let root = indexed(Trickle(text.clone().into_bytes()));
+        let walked = walked(&*root);
+        let records: Vec<_> = walked.iter().map(|(record, ..)| *record).collect();
+        prop_assert_eq!(records, expected(text.as_bytes()));
+        for (record, name, read) in walked {
+            let span = record.text().expect("the end is known");
+            prop_assert_eq!(read.as_deref(), Some(&text.as_bytes()[span.range()]));
+            let key = record.key.map(|key| decoded(&text[key.range()]));
+            prop_assert_eq!(name, key);
+        }
+    }
+}
+
+/// Some chunks of numbers as texts of 1,000 bytes.
+fn chunks_of_texts(chunks: u64) -> Vec<u8> {
+    let item = format!("\"{}\"", "x".repeat(998));
+    let count = usize::try_from(chunks * CHUNK_BYTES / 1_000).expect("it is in memory");
+    format!("[{}]", vec![item; count].join(",\n")).into_bytes()
+}
+
+#[test]
+fn chunks_of_a_document_appear_while_it_is_indexed() {
+    let text = chunks_of_texts(4);
+    let gate = Gate::new(text.clone(), 2 * CHUNK_BYTES + CHUNK_BYTES / 2);
+    let root = open_gate(&gate);
+    assert_eq!((root.chunks().known, root.chunks().complete), (0, false));
+    assert_eq!(root.chunk_at(0), None);
+    std::thread::scope(|scope| {
+        let lift = Lift(&gate);
+        let index = scope.spawn(|| root.index(&Cancel::new()));
+        let started = Instant::now();
+        while root.chunks().known < 2 {
+            assert!(started.elapsed() < PATIENCE, "two chunks are indexed");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!((root.chunks().known, root.chunks().complete), (2, false));
+        let first = root.chunk(0).expect("it is known");
+        let second = root.chunk(1).expect("it is known");
+        assert_eq!(first.span.start, 0);
+        assert!(first.span.len() >= CHUNK_BYTES);
+        // Whole steps of the index, and no more of them than needed.
+        let count = walked_in(&*root, &first).len();
+        assert_eq!((count % 64, count), (0, 4_224));
+        assert_eq!(second.first, Some(count as u64 + 1));
+        assert_eq!(root.chunk_at(second.span.end - 1), Some(1));
+        assert_eq!(root.chunk_at(second.span.end), None);
+        assert_eq!(root.chunk_at(u64::MAX), None);
+        assert_eq!(root.chunk(2), None);
+        drop(lift);
+        index.join().expect("no panic").expect("it reads");
+    });
+    let chunks = root.chunks();
+    assert_eq!((chunks.known, chunks.complete), (4, true));
+    assert_eq!(root.chunk_at(u64::MAX), Some(3));
+    assert_eq!(walked(&*root).len(), root.progress().records as usize);
+}
+
+fn open_gate(gate: &Arc<Gate>) -> Arc<dyn Container> {
+    Containers::new()
+        .document(Arc::clone(gate) as Arc<dyn ReadAt>, 0)
+        .expect("it opens")
+}
+
+#[test]
+fn a_walk_over_a_document_can_be_stopped() {
+    let bytes = Counter::new(chunks_of_texts(2));
+    let root = Containers::new()
+        .document(Arc::clone(&bytes) as Arc<dyn ReadAt>, 0)
+        .expect("it opens");
+    root.index(&Cancel::new()).expect("it reads");
+    let chunk = root.chunk(1).expect("it is known");
+    let (cancel, alone) = (Cancel::new(), Mutex::new(()));
+    let how = Walk {
+        cancel: &cancel,
+        alone: &alone,
+    };
+    let before = bytes.read();
+    let result = root.walk(&chunk, how, &mut |_| {
+        cancel.cancel();
+        Ok(())
+    });
+    assert_eq!(result.expect_err("it stops").code(), ErrorCode::Cancelled);
+    assert!(bytes.read() - before < CHUNK_BYTES / 4);
+}
+
+/// Bytes that a test changes, or cuts, after the index was built.
+struct Changing(Mutex<Vec<u8>>, u64);
+
+impl ReadAt for Changing {
+    fn size(&self) -> u64 {
+        self.1
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.0.lock().expect("no panic").read_at(offset, buffer)
+    }
+}
+
+#[test]
+fn a_walk_over_a_document_that_changed_ends() {
+    let text = format!("[{}8]", "[1, 2],".repeat(100)).into_bytes();
+    let broken = [&text[..300], &b"}".repeat(text.len() - 300)].concat();
+    let longer = [b"[\"", &b"x".repeat(text.len() - 3)[..], b"]"].concat();
+    for changed in [text[..300].to_vec(), broken, longer, b"[1]".to_vec()] {
+        let bytes = Arc::new(Changing(Mutex::new(text.clone()), text.size()));
+        let root = Containers::new()
+            .document(Arc::clone(&bytes) as Arc<dyn ReadAt>, 0)
+            .expect("it opens");
+        root.index(&Cancel::new()).expect("it reads");
+        assert_eq!(walked(&*root).len(), 101);
+        *bytes.0.lock().expect("no panic") = changed;
+        let chunk = root.chunk(0).expect("it is known");
+        let how = Walk {
+            cancel: &Cancel::new(),
+            alone: &Mutex::new(()),
+        };
+        let error = root.walk(&chunk, how, &mut |_| Ok(()));
+        assert_eq!(error.expect_err("it changed").code(), ErrorCode::Changed);
+    }
+}
+
+#[test]
+fn members_have_their_names() {
+    let root = indexed(br#"{"a": 1, "\u0062\n" : [2] , "c\"": {"d":3}, "": "\u0061"}"#.to_vec());
+    let found: Vec<_> = walked(&*root)
+        .into_iter()
+        .map(|(_, name, text)| {
+            let text = String::from_utf8(text.expect("it is small")).expect("it is UTF-8");
+            (name.expect("a member has a name"), text)
+        })
+        .collect();
+    let expected = [
+        ("a", "1"),
+        ("b\n", "[2]"),
+        ("c\"", "{\"d\":3}"),
+        ("", "\"\\u0061\""),
+    ];
+    assert_eq!(
+        found,
+        expected.map(|(name, text)| (name.to_owned(), text.to_owned()))
+    );
+}
+
+#[test]
+fn a_document_that_breaks_ends_its_chunks() {
+    let good = "[1],".repeat(100);
+    for end in ["x", "[2", "", "2:", "3 x"] {
+        let root = indexed(format!("[{good}{end}").into_bytes());
+        assert!(root.syntax_error().is_some());
+        let records = root.progress().records;
+        assert_eq!(records, 100 + u64::from(end.starts_with(['2', '3'])));
+        assert_eq!(root.chunks().known, 1);
+        assert_eq!(walked(&*root).len() as u64, records, "{end}");
+    }
+    let nothing = indexed(b"[]".to_vec());
+    assert_eq!((nothing.chunks().known, nothing.chunk_at(1)), (0, None));
 }

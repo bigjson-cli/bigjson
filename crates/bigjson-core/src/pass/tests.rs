@@ -1,0 +1,1436 @@
+//! The order of the chunks, passes that begin and end, and what goes wrong.
+
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use proptest::prelude::*;
+
+use super::test_support::*;
+use super::{Count, Filtered, Passes, RecordTest, Verdict};
+use crate::cancel::Cancel;
+use crate::container::{Container, Direction, End, Record};
+use crate::doc::Containers;
+use crate::doc::value::Sizes;
+use crate::error::{Error, ErrorCode};
+use crate::limits::{DENSITY_PARTS, MIB};
+use crate::record::RecordNumber;
+use crate::save::Matching;
+use crate::source::ReadAt;
+use crate::truth::Truth;
+
+fn starts(records: &[Record]) -> Vec<u64> {
+    records.iter().map(|record| record.start).collect()
+}
+
+/// Asks a search until it has an end or enough, and gives what it found, in the
+/// order of the file.
+#[track_caller]
+fn search(filtered: &Filtered, from: u64, direction: Direction, most: usize) -> (Vec<u64>, End) {
+    let mut search = filtered.search(from, direction, true);
+    let mut found: Vec<u64> = Vec::new();
+    let mut end = End::Pending;
+    wait_for("a search", || {
+        let more = search.next(most - found.len(), &Cancel::new());
+        let more = more.expect("it reads");
+        match direction {
+            Direction::Forward => found.extend(starts(&more.records)),
+            Direction::Backward => found.splice(0..0, starts(&more.records)).for_each(drop),
+        }
+        end = more.end;
+        end != End::Pending
+    });
+    (found, end)
+}
+
+/// Another pass runs from its start to its end. A thread that has nothing better
+/// to do comes to it only then.
+#[track_caller]
+fn another_pass_runs(passes: &Arc<Passes>) {
+    let other = lines(numbered(3, |_| true));
+    wait_until_done(&open(passes, &other, "another", starts_with_x()));
+}
+
+#[test]
+fn chunks_near_the_place_come_first() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| false)), Gate::shut());
+    let focus = 4 * CHUNK + 3;
+    let filtered = passes.open(&dynamic(&file), "x", starts_with_x(), 0, focus, no_news());
+    let _workers = workers(&passes, 1);
+    file.gate.let_through(3);
+    wait_for("the fourth chunk", || file.walked().len() == 4);
+    filtered.focus(u64::MAX);
+    file.gate.let_through(usize::MAX);
+    wait_until_done(&filtered);
+    assert_eq!(file.walked(), [4, 5, 3, 6, 9, 8, 7, 2, 1, 0]);
+}
+
+#[test]
+fn a_wish_goes_before_the_count() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| true)), Gate::shut());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let _workers = workers(&passes, 1);
+    wait_for("the first chunk", || file.walked() == [0]);
+    let _search = filtered.search(u64::MAX, Direction::Backward, true);
+    file.gate.let_through(usize::MAX);
+    wait_until_done(&filtered);
+    assert_eq!(file.walked(), [0, 9, 1, 2, 3, 4, 5, 6, 7, 8]);
+}
+
+#[test]
+fn a_search_waits_without_testing() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| true)), Gate::open());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let mut search = filtered.search(0, Direction::Forward, true);
+    let found = search.next(5, &Cancel::new()).expect("it reads");
+    assert_eq!((found.records.len(), found.end), (0, End::Pending));
+    assert_eq!((search.checked(), file.walked()), (0, vec![]));
+    let found = search.next(0, &Cancel::new()).expect("it reads");
+    assert_eq!((found.records.len(), found.end), (0, End::More));
+}
+
+#[test]
+fn a_search_goes_on_until_it_finds_one() {
+    let passes = Passes::new();
+    let text = numbered(50, |number| number == 397);
+    let file = Spy::new("file", lines(text), Gate::shut());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    filtered.stop_counting();
+    let mut search = filtered.search(0, Direction::Forward, true);
+    let _workers = workers(&passes, 1);
+    for chunk in 1..50 {
+        let found = search.next(1, &Cancel::new()).expect("it reads");
+        assert_eq!((found.records.len(), found.end), (0, End::Pending));
+        file.gate.let_through(1);
+        // The first chunk counts when `next` has looked at it.
+        wait_for("the next chunk", || {
+            let found = search.next(1, &Cancel::new()).expect("it reads");
+            assert_eq!((found.records.len(), found.end), (0, End::Pending));
+            assert!(search.checked() <= 8 * chunk);
+            search.checked() == 8 * chunk
+        });
+    }
+    file.gate.let_through(1);
+    wait_for("the match", || {
+        let found = search.next(1, &Cancel::new()).expect("it reads");
+        assert!(found.records.is_empty() || starts(&found.records) == [397 * 8]);
+        found.end == End::More
+    });
+    assert_eq!(search.checked(), 400);
+}
+
+#[test]
+fn a_search_backwards_ends_at_the_start() {
+    let passes = Passes::new();
+    let file = lines(numbered(10, |number| number > 50));
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let _workers = workers(&passes, 2);
+    let found = search(&filtered, 50 * 8, Direction::Backward, 3);
+    assert_eq!(found, (vec![], End::End));
+    let found = search(&filtered, 51 * 8, Direction::Backward, 3);
+    assert_eq!(found, (vec![51 * 8], End::End));
+    // Another question after the end gives the same.
+    let mut search = filtered.search(0, Direction::Backward, true);
+    for _ in 0..2 {
+        let found = search.next(3, &Cancel::new()).expect("it reads");
+        assert_eq!((found.records.len(), found.end), (0, End::End));
+    }
+}
+
+/// Stops the reads of an index, which come from the threads of a pool.
+struct HeldIndex {
+    bytes: Vec<u8>,
+    gate: Gate,
+}
+
+impl ReadAt for HeldIndex {
+    fn size(&self) -> u64 {
+        self.bytes.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        if rayon::current_thread_index().is_some() {
+            self.gate.pass();
+        }
+        self.bytes.read_at(offset, buffer)
+    }
+}
+
+#[test]
+fn a_line_condition_waits_for_the_numbers() {
+    let passes = Passes::new();
+    let source = Arc::new(HeldIndex {
+        bytes: numbered(10, |_| false),
+        gate: Gate::shut(),
+    });
+    let file = Spy::new(
+        "file",
+        lines_of(Arc::clone(&source) as Arc<dyn ReadAt>),
+        Gate::open(),
+    );
+    let test =
+        Asks::with_number(|record, _| verdict(record.number.expect("the number is known") > 20));
+    let index = {
+        let file = Arc::clone(&file);
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+        let pool = pool.expect("it starts");
+        thread::spawn(move || pool.install(|| file.index(&Cancel::new())))
+    };
+    wait_for("the index", || source.gate.waiting() == 1);
+    let test: Arc<dyn RecordTest> = test;
+    let filtered = passes.open(&dynamic(&file), "line", test, 0, u64::MAX, no_news());
+    // A search does not change that.
+    let mut search = filtered.search(u64::MAX, Direction::Backward, true);
+    let _workers = workers(&passes, 2);
+    // The index has the first chunk, and will not give it back.
+    wait_for("the first chunk", || filtered.count().checked == 8);
+    another_pass_runs(&passes);
+    assert_eq!(file.walked(), [0]);
+    assert!(!filtered.count().done);
+    source.gate.let_through(usize::MAX);
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.matched, count.checked), (60, 80));
+    let found = search.next(1, &Cancel::new()).expect("it reads");
+    assert_eq!(starts(&found.records), [79 * 8]);
+    let mut walked = file.walked();
+    walked.sort_unstable();
+    assert_eq!(walked, (0..10).collect::<Vec<_>>());
+    index.join().expect("no panic").expect("it reads");
+}
+
+#[test]
+fn a_line_condition_needs_no_other_index() {
+    let passes = Passes::new();
+    let file = lines(numbered(10, |_| false));
+    let filtered = open(&passes, &file, "line", ByCondition::of("$line > 70"));
+    let _workers = workers(&passes, 3);
+    assert_eq!(wait_until_done(&filtered).matched, 10);
+}
+
+#[test]
+fn a_stopped_count_still_answers_windows() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| true)), Gate::open());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    filtered.stop_counting();
+    let _workers = workers(&passes, 1);
+    let found = search(&filtered, 5 * CHUNK, Direction::Forward, 8);
+    let expected: Vec<u64> = (40..48).map(|number| 8 * number).collect();
+    assert_eq!(found, (expected, End::More));
+    another_pass_runs(&passes);
+    assert_eq!(file.walked(), [5]);
+    let count = filtered.count();
+    assert_eq!((count.checked, count.done), (8, false));
+    assert!((count.share - 0.1).abs() < 1e-9);
+}
+
+#[test]
+fn two_holds_share_a_pass() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| true)), Gate::shut());
+    let one = open(&passes, &file, "x", starts_with_x());
+    let other = open(&passes, &file, "x", starts_with_x());
+    let _workers = workers(&passes, 2);
+    one.stop_counting();
+    drop(one);
+    file.gate.let_through(usize::MAX);
+    assert_eq!(wait_until_done(&other).matched, 80);
+    let again = open(&passes, &file, "x", starts_with_x());
+    assert_eq!(again.count(), other.count());
+    let mut walked = file.walked();
+    walked.sort_unstable();
+    assert_eq!(walked, (0..10).collect::<Vec<_>>());
+}
+
+/// A test that never ends unless it is cancelled. It says when it began, and
+/// when it was stopped.
+fn endless(began: &Arc<AtomicUsize>, stopped: &Arc<AtomicUsize>) -> Arc<dyn RecordTest> {
+    let (began, stopped) = (Arc::clone(began), Arc::clone(stopped));
+    Asks::new(move |_, cancel| {
+        began.fetch_add(1, Ordering::SeqCst);
+        wait_for("the signal", || cancel.is_cancelled());
+        stopped.fetch_add(1, Ordering::SeqCst);
+        Err(Error::Cancelled)
+    })
+}
+
+#[test]
+fn a_dropped_pass_stops() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| true)), Gate::open());
+    let (began, stopped) = (Arc::default(), Arc::default());
+    let filtered = open(&passes, &file, "x", endless(&began, &stopped));
+    let _workers = workers(&passes, 1);
+    wait_for("the first record", || began.load(Ordering::SeqCst) == 1);
+    drop(filtered);
+    another_pass_runs(&passes);
+    assert_eq!(stopped.load(Ordering::SeqCst), 1);
+    assert_eq!(file.walked(), [0]);
+    // Nothing was tested, so nothing is kept.
+    assert_eq!(passes.state().passes.len(), 1);
+}
+
+#[test]
+fn passes_take_turns() {
+    let passes = Passes::new();
+    let one = Spy::new("one", lines(numbered(10, |_| true)), Gate::open());
+    let other = Arc::new(Spy {
+        name: "other",
+        walks: Arc::clone(&one.walks),
+        gate: Gate::open(),
+        asked: AtomicUsize::new(0),
+        inner: lines(numbered(10, |_| true)),
+    });
+    let first = open(&passes, &one, "x", starts_with_x());
+    let second = open(&passes, &other, "x", starts_with_x());
+    let _workers = workers(&passes, 1);
+    wait_until_done(&first);
+    wait_until_done(&second);
+    let walks = lock(&one.walks);
+    assert_eq!(walks.len(), 20);
+    for (at, (name, index)) in walks.iter().enumerate() {
+        assert_eq!((*name, *index), (["one", "other"][at % 2], at as u64 / 2));
+    }
+}
+
+#[test]
+fn searches_take_turns() {
+    let passes = Passes::new();
+    let one = Spy::new("one", lines(numbered(10, |_| false)), Gate::shut());
+    let other = Arc::new(Spy {
+        name: "other",
+        walks: Arc::clone(&one.walks),
+        gate: Gate::open(),
+        asked: AtomicUsize::new(0),
+        inner: lines(numbered(10, |_| false)),
+    });
+    let first = open(&passes, &one, "x", starts_with_x());
+    first.stop_counting();
+    let _long = first.search(0, Direction::Forward, true);
+    let _workers = workers(&passes, 1);
+    one.gate.let_through(4);
+    wait_for("the fifth chunk", || one.walked().len() == 5);
+    let second = open(&passes, &other, "x", starts_with_x());
+    second.stop_counting();
+    let _short = second.search(0, Direction::Forward, true);
+    one.gate.let_through(usize::MAX);
+    wait_for("both", || lock(&one.walks).len() == 20);
+    let walks = lock(&one.walks);
+    let names: String = walks.iter().map(|(name, _)| &name[2..3]).collect();
+    // `e` is the old one, `h` the new one. That catches up first, and from there
+    // on they take turns.
+    assert_eq!(names, "eeeeehhhhhehehehehehe"[..20].to_owned());
+}
+
+#[test]
+fn a_name_stands_for_its_test() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| true)), Gate::open());
+    let _workers = workers(&passes, 2);
+    let first = open(&passes, &file, "x", starts_with_x());
+    let never = Asks::new(|_, _| verdict(false));
+    let same = open(
+        &passes,
+        &file,
+        "x",
+        Arc::clone(&never) as Arc<dyn RecordTest>,
+    );
+    assert_eq!(wait_until_done(&same).matched, 80);
+    assert_eq!(first.count(), same.count());
+    assert_eq!((never.calls(), Arc::strong_count(&never)), (0, 1));
+
+    let other = open(
+        &passes,
+        &file,
+        "y",
+        Arc::clone(&never) as Arc<dyn RecordTest>,
+    );
+    assert_eq!(wait_until_done(&other).matched, 0);
+    assert_eq!((never.calls(), file.walked().len()), (80, 20));
+    // The same name on another container is a pass of its own too.
+    let elsewhere = lines(numbered(2, |_| true));
+    let elsewhere = open(&passes, &elsewhere, "x", starts_with_x());
+    assert_eq!(wait_until_done(&elsewhere).matched, 16);
+}
+
+/// Finds texts of even length. It knows at once that those with a `!` are odd.
+struct EvenLength;
+
+impl RecordTest for EvenLength {
+    fn test(&self, record: &super::Candidate<'_>, _cancel: &Cancel) -> Result<Verdict, Error> {
+        let text = record.text.expect("they are small");
+        assert!(!text.contains(&b'!'), "it was said that this cannot match");
+        assert_eq!(text.len() as u64, record.bytes);
+        verdict(text.len().is_multiple_of(2))
+    }
+
+    fn cannot_match(&self, text: &[u8]) -> bool {
+        text.contains(&b'!')
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_test_that_is_no_condition_works() {
+    let texts: Vec<String> = (0..300)
+        .map(|number| {
+            let text = "z".repeat(number * 7 % 23);
+            if text.len().is_multiple_of(2) || number % 3 > 0 {
+                text
+            } else {
+                text[1..].to_owned() + "!"
+            }
+        })
+        .collect();
+    let mut expected = Vec::new();
+    let mut at = 0;
+    for text in &texts {
+        if text.len().is_multiple_of(2) {
+            expected.push(at);
+        }
+        at += text.len() as u64 + 1;
+    }
+    let passes = Passes::new();
+    let file = lines(texts.join("\n") + "\n");
+    let filtered = open(&passes, &file, "even", Arc::new(EvenLength));
+    let _workers = workers(&passes, 3);
+    let count = wait_until_done(&filtered);
+    assert_eq!(count.matched, expected.len() as u64);
+    assert_eq!(count.checked, 300);
+    let found = search(&filtered, 0, Direction::Forward, 1_000);
+    assert_eq!(found, (expected, End::End));
+}
+
+#[test]
+fn a_record_that_cannot_match_is_never_a_match() {
+    /// Calls every record a match, but says of those with an `x` that they are
+    /// none.
+    struct Contradicts;
+    impl RecordTest for Contradicts {
+        fn test(&self, _: &super::Candidate<'_>, _: &Cancel) -> Result<Verdict, Error> {
+            verdict(true)
+        }
+        fn cannot_match(&self, text: &[u8]) -> bool {
+            text[0] == b'x'
+        }
+        fn needs_number(&self) -> bool {
+            false
+        }
+    }
+    let passes = Passes::new();
+    let file = lines(numbered(10, |number| number % 3 == 0));
+    let filtered = open(&passes, &file, "all", Arc::new(Contradicts));
+    let _workers = workers(&passes, 2);
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.matched, count.checked), (53, 80));
+}
+
+/// A counting test, as a test of a pass and as itself.
+macro_rules! counted {
+    () => {{
+        let test = Asks::new(|record, _| {
+            verdict(record.text.is_some_and(|text| text.first() == Some(&b'x')))
+        });
+        (Arc::clone(&test) as Arc<dyn RecordTest>, test)
+    }};
+}
+
+#[test]
+fn a_kept_result_is_used_again() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |n| n % 5 == 0)), Gate::open());
+    let _workers = workers(&passes, 2);
+    let first = open(&passes, &file, "a", starts_with_x());
+    let count = wait_until_done(&first);
+    let second = open(&passes, &file, "b", starts_with_x());
+    drop(first);
+    wait_until_done(&second);
+    let (test, calls) = counted!();
+    let again = open(&passes, &file, "a", test);
+    drop(second);
+    assert_eq!(again.count(), count);
+    assert_eq!((count.matched, count.done), (16, true));
+    assert_eq!(search(&again, 0, Direction::Forward, 100).0.len(), 16);
+    assert_eq!((calls.calls(), file.walked().len()), (0, 20));
+}
+
+#[test]
+fn a_change_makes_kept_results_useless() {
+    let passes = Passes::new();
+    let file = lines(numbered(10, |_| true));
+    let _workers = workers(&passes, 2);
+    wait_until_done(&open(&passes, &file, "a", starts_with_x()));
+    assert!(passes.kept_bytes() > 0);
+    let (test, calls) = counted!();
+    let changed = passes.open(&dynamic(&file), "a", test, 1, 0, no_news());
+    // The old one can never be used again.
+    assert_eq!(passes.state().passes.len(), 1);
+    wait_until_done(&changed);
+    assert_eq!(calls.calls(), 80);
+}
+
+#[test]
+fn two_earlier_results_are_kept() {
+    let passes = Passes::new();
+    let file = lines(numbered(10, |_| true));
+    let _workers = workers(&passes, 2);
+    let mut current = None;
+    let mut calls = |name: &str| {
+        let (test, calls) = counted!();
+        let next = open(&passes, &file, name, test);
+        wait_until_done(&next);
+        // The new view opens before the old one closes.
+        current = Some(next);
+        calls.calls()
+    };
+    assert_eq!(["a", "b", "c", "d"].map(&mut calls), [80; 4]);
+    assert_eq!(calls("a"), 80);
+    assert_eq!(["d", "c"].map(&mut calls), [0, 0]);
+}
+
+#[test]
+fn the_result_that_was_used_last_stays() {
+    let passes = Passes::new();
+    let file = lines(numbered(10, |_| true));
+    let _workers = workers(&passes, 2);
+    let mut current = None;
+    let mut calls = |name: &str| {
+        let (test, calls) = counted!();
+        let next = open(&passes, &file, name, test);
+        wait_until_done(&next);
+        current = Some(next);
+        calls.calls()
+    };
+    // `a` is older than `b`, but it was used after it.
+    assert_eq!(
+        ["a", "b", "a", "c", "d"].map(&mut calls),
+        [80, 80, 0, 80, 80]
+    );
+    assert_eq!(["a", "b"].map(&mut calls), [0, 80]);
+}
+
+#[test]
+fn kept_results_stay_within_their_limit() {
+    let passes = Passes::with_limit(1_000);
+    let _workers = workers(&passes, 1);
+    // Each on a file of its own, so that only the limit counts.
+    let files: Vec<_> = (0..12)
+        .map(|_| lines(numbered(2, |n| n % 3 == 0)))
+        .collect();
+    let run = |at: usize| {
+        let filtered = open(&passes, &files[at], "a", starts_with_x());
+        wait_until_done(&filtered);
+        filtered
+    };
+    let used = run(0);
+    let each = passes.kept_bytes();
+    assert!((100..500).contains(&each), "{each}");
+    for at in 1..12 {
+        drop(run(at));
+        assert!(passes.kept_bytes() <= 1_000);
+    }
+    let fit = 1_000 / each;
+    assert_eq!(passes.kept_bytes(), fit * each);
+    // The one in use and the newest ones are there, and no other.
+    let is_kept = |at: usize| {
+        let state = passes.state();
+        state
+            .passes
+            .values()
+            .any(|pass| pass.is_for(&dynamic(&files[at])))
+    };
+    let kept: Vec<usize> = (0..12).filter(|&at| is_kept(at)).collect();
+    let newest = 13 - usize::try_from(fit).expect("it is small");
+    assert_eq!(kept, [0].into_iter().chain(newest..12).collect::<Vec<_>>());
+
+    // Results in use stay, even if they alone are too large.
+    let all: Vec<_> = (0..12).map(run).collect();
+    assert_eq!(passes.kept_bytes(), 12 * each);
+    assert!(all.iter().all(|filtered| filtered.count().done));
+    drop((all, used));
+    assert!(passes.kept_bytes() <= 1_000);
+}
+
+#[test]
+fn a_kept_result_holds_no_file_open() {
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let file = lines(numbered(3, |_| true));
+    let gone: Weak<_> = Arc::downgrade(&file);
+    wait_until_done(&open(&passes, &file, "a", starts_with_x()));
+    assert!(passes.kept_bytes() > 0);
+    drop(file);
+    // The last thread may still hold what it has just tested.
+    wait_for("the file to be closed", || gone.upgrade().is_none());
+    another_pass_runs(&passes);
+    assert_eq!(passes.state().passes.len(), 1);
+}
+
+/// The count of a new pass over the same bytes.
+fn fresh(bytes: &[u8]) -> Count {
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let file = lines(bytes);
+    wait_until_done(&open(&passes, &file, "x", starts_with_x()))
+}
+
+fn same_but_time(count: Count, other: &Count) -> Count {
+    Count {
+        elapsed: other.elapsed,
+        ..count
+    }
+}
+
+#[test]
+fn a_grown_file_is_tested_on() {
+    let passes = Passes::new();
+    let mut text = numbered(3, |number| number % 2 == 0);
+    text.extend(b"x1");
+    let inner = lines(text.clone());
+    let file = Spy::new("file", Arc::clone(&inner), Gate::open());
+    // The last line is a match as it is now, and none when it has gone on.
+    let test = Asks::new(|record, _| {
+        let text = record.text.expect("it is small");
+        verdict(text[0] == b'x' && !text.ends_with(b"!"))
+    });
+    let (told, news) = mpsc::channel();
+    let told = Mutex::new(told);
+    let news_of: super::News = Arc::new(move || {
+        let _ = lock(&told).send(());
+    });
+    let filtered = passes.open(&dynamic(&file), "x", test, 0, 0, news_of);
+    let _workers = workers(&passes, 2);
+    let count = wait_until_done(&filtered);
+    assert_eq!(
+        (count.matched, count.checked, count.total),
+        (13, 25, Some(25))
+    );
+
+    text.extend(b"23!\n");
+    text.extend(numbered(20, |number| number % 4 == 0));
+    file.gate.shut_again();
+    let before = file.walked().len();
+    grow(&inner, text.clone());
+    while news.try_recv().is_ok() {}
+    passes.grown(&dynamic(&file));
+    news.recv_timeout(PATIENCE)
+        .expect("there is something to ask");
+    let count = filtered.count();
+    assert_eq!((count.done, count.total), (false, None));
+    file.gate.let_through(usize::MAX);
+    let count = wait_until_done(&filtered);
+    assert_eq!(
+        (count.matched, count.checked, count.total),
+        (52, 185, Some(185))
+    );
+    // The last old chunk again, and the new ones.
+    let mut walked = file.walked().split_off(before);
+    walked.sort_unstable();
+    assert_eq!(walked, (3..24).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_long_last_line_that_goes_on_is_tested_again() {
+    let passes = Passes::new();
+    let mut text = numbered(2, |_| false);
+    // It starts in the third chunk and ends in the sixth.
+    text.extend([b"b", &[b'-'; 200][..]].concat());
+    let inner = lines(text.clone());
+    let file = Spy::new("file", Arc::clone(&inner), Gate::open());
+    let ends_with_x =
+        Asks::new(|record, _| verdict(record.text.is_some_and(|text| text.ends_with(b"x"))));
+    let filtered = open(&passes, &file, "x", ends_with_x);
+    let _workers = workers(&passes, 2);
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.matched, count.checked), (0, 17));
+    let before = file.walked().len();
+
+    text.extend(b"x\nx\n");
+    grow(&inner, text);
+    passes.grown(&dynamic(&file));
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.matched, count.checked), (2, 18));
+    let mut walked = file.walked().split_off(before);
+    walked.sort_unstable();
+    assert_eq!(walked, [2, 5]);
+}
+
+#[test]
+fn a_chunk_in_work_while_the_file_grows_is_tested_again() {
+    let passes = Passes::new();
+    let mut text = numbered(1, |_| true);
+    text.extend(b"x1");
+    let inner = lines(text.clone());
+    let file = Spy::new("file", Arc::clone(&inner), Gate::open());
+    // The test of the last line waits while the file grows.
+    let (reached, go_on) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let test = {
+        let (reached, go_on) = (Arc::clone(&reached), Arc::clone(&go_on));
+        Asks::new(move |record, _| {
+            let text = record.text.expect("it is small");
+            if text == b"x1" {
+                reached.store(true, Ordering::SeqCst);
+                wait_for("the file to grow", || go_on.load(Ordering::SeqCst));
+            }
+            verdict(text[0] == b'x' && !text.ends_with(b"!"))
+        })
+    };
+    let filtered = open(&passes, &file, "x", test);
+    let _workers = workers(&passes, 1);
+    wait_for("the last line", || reached.load(Ordering::SeqCst));
+    text.extend(b"!\nx2\n");
+    grow(&inner, text);
+    passes.grown(&dynamic(&file));
+    go_on.store(true, Ordering::SeqCst);
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.matched, count.checked), (9, 10));
+    assert_eq!(file.walked(), [0, 1, 1]);
+}
+
+#[test]
+fn a_grown_file_does_not_wake_a_stopped_count() {
+    let passes = Passes::new();
+    let mut text = numbered(3, |_| true);
+    let inner = lines(text.clone());
+    let file = Spy::new("file", Arc::clone(&inner), Gate::open());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let _workers = workers(&passes, 1);
+    wait_until_done(&filtered);
+    filtered.stop_counting();
+    text.extend(numbered(3, |_| true));
+    grow(&inner, text);
+    passes.grown(&dynamic(&file));
+    another_pass_runs(&passes);
+    let count = filtered.count();
+    assert_eq!((count.checked, count.done), (24, false));
+    assert_eq!(file.walked(), [0, 1, 2]);
+    let found = search(&filtered, 5 * CHUNK, Direction::Forward, 1);
+    assert_eq!(found, (vec![5 * CHUNK], End::More));
+    another_pass_runs(&passes);
+    assert_eq!(file.walked(), [0, 1, 2, 5]);
+}
+
+#[test]
+fn a_kept_result_grows_with_its_file() {
+    let passes = Passes::new();
+    let mut text = numbered(3, |_| true);
+    let inner = lines(text.clone());
+    let file = Spy::new("file", Arc::clone(&inner), Gate::open());
+    let _workers = workers(&passes, 1);
+    wait_until_done(&open(&passes, &file, "x", starts_with_x()));
+    text.extend(b"x\na\nx");
+    grow(&inner, text.clone());
+    passes.grown(&dynamic(&file));
+    file.gate.shut_again();
+    let again = open(&passes, &file, "x", starts_with_x());
+    assert!(!again.count().done);
+    file.gate.let_through(usize::MAX);
+    let count = wait_until_done(&again);
+    assert_eq!(same_but_time(fresh(&text), &count), count);
+    assert_eq!(file.walked(), [0, 1, 2, 3]);
+}
+
+#[test]
+fn a_search_goes_on_into_the_new_part() {
+    let passes = Passes::new();
+    let mut text = b"x1\na\nx".to_vec();
+    let file = lines(text.clone());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let mut search = filtered.search(0, Direction::Forward, true);
+    let _workers = workers(&passes, 1);
+    let mut ask = |expected: &[u64], checked| {
+        let mut found = Vec::new();
+        wait_for("the end", || {
+            let more = search.next(10, &Cancel::new()).expect("it reads");
+            found.extend(starts(&more.records));
+            more.end == End::End
+        });
+        assert_eq!(found, expected);
+        // What is tested again counts once.
+        assert_eq!(search.checked(), checked);
+    };
+    ask(&[0, 5], 3);
+    text.extend(b"2\nb\nx3\n");
+    text.extend([b'c'; 100]);
+    text.extend(b"\nx4");
+    grow(&file, text);
+    passes.grown(&dynamic(&file));
+    ask(&[10, 114], 7);
+}
+
+/// A thread that asks for all matches, and what came of it.
+fn all_in_order(filtered: &Filtered) -> mpsc::Receiver<Result<Vec<u64>, Error>> {
+    let mut matches = filtered.in_order();
+    let (send, result) = mpsc::channel();
+    thread::spawn(move || {
+        let mut found = Vec::new();
+        let ended = loop {
+            match matches.next(&Cancel::new()) {
+                Ok(Some(records)) => found.extend(starts(&records)),
+                Ok(None) => break Ok(found),
+                Err(error) => break Err(error),
+            }
+        };
+        send.send(ended)
+    });
+    result
+}
+
+#[test]
+fn forget_ends_the_passes() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| true)), Gate::shut());
+    let _workers = workers(&passes, 1);
+    let other = lines(numbered(1, |_| true));
+    let kept = open(&passes, &other, "x", starts_with_x());
+    wait_until_done(&kept);
+
+    let told = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&told);
+    let news: super::News = Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let filtered = passes.open(&dynamic(&file), "x", starts_with_x(), 0, 0, news);
+    let all = all_in_order(&filtered);
+    file.gate.let_through(1);
+    wait_for("the second chunk", || file.walked().len() == 2);
+    let before = told.load(Ordering::SeqCst);
+    passes.forget(&dynamic(&file));
+    assert!(told.load(Ordering::SeqCst) > before);
+    let ended = all.recv_timeout(PATIENCE).expect("it ends");
+    assert_eq!(ended.expect_err("it is gone").code(), ErrorCode::Changed);
+    for _ in 0..2 {
+        let failure = filtered.failure().expect("it has failed");
+        assert_eq!(failure.code(), ErrorCode::Changed);
+    }
+    let mut search = filtered.search(0, Direction::Forward, true);
+    let error = search.next(1, &Cancel::new()).expect_err("it has failed");
+    assert_eq!(error.code(), ErrorCode::Changed);
+    file.gate.let_through(usize::MAX);
+    another_pass_runs(&passes);
+    assert_eq!(file.walked().len(), 2);
+    assert!(!filtered.count().done);
+    assert!(kept.failure().is_none());
+
+    // What is kept is dropped at once.
+    drop(kept);
+    assert!(passes.kept_bytes() > 0);
+    drop((search, filtered));
+    passes.forget(&dynamic(&other));
+    assert_eq!(passes.kept_bytes(), 0);
+}
+
+#[test]
+fn a_chunk_that_ends_after_the_failure_does_not_count() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(1, |_| true)), Gate::open());
+    let gate = Arc::new(Gate::shut());
+    let inside = Arc::clone(&gate);
+    // It does not notice the signal.
+    let test = Asks::new(move |record, _| {
+        if record.text.is_some_and(|text| text.ends_with(b"7")) {
+            inside.pass();
+        }
+        verdict(true)
+    });
+    let filtered = open(&passes, &file, "x", test);
+    let _workers = workers(&passes, 1);
+    wait_for("the last record", || gate.waiting() == 1);
+    passes.forget(&dynamic(&file));
+    gate.let_through(1);
+    another_pass_runs(&passes);
+    let count = filtered.count();
+    assert_eq!((count.matched, count.checked, count.done), (0, 0, false));
+}
+
+#[test]
+fn a_failure_stops_the_other_threads() {
+    let passes = Passes::new();
+    let file = lines(numbered(2, |number| number < 8));
+    let stopped = Arc::new(AtomicUsize::new(0));
+    let (count, began) = (Arc::clone(&stopped), AtomicBool::new(false));
+    let test = Asks::new(move |record, cancel| {
+        if record.text.is_some_and(|text| text[0] == b'x') {
+            began.store(true, Ordering::SeqCst);
+            wait_for("the signal", || cancel.is_cancelled());
+            count.fetch_add(1, Ordering::SeqCst);
+            return Err(Error::Cancelled);
+        }
+        wait_for("the other thread", || began.load(Ordering::SeqCst));
+        Err(Error::ContainerGone)
+    });
+    let filtered = open(&passes, &file, "x", test);
+    let _workers = workers(&passes, 2);
+    wait_for("the failure", || filtered.failure().is_some());
+    wait_for("the other thread to stop", || {
+        stopped.load(Ordering::SeqCst) == 1
+    });
+    let failure = filtered.failure().expect("it has failed");
+    assert_eq!(failure.code(), ErrorCode::ContainerGone);
+}
+
+/// Bytes with a function that is called before each read.
+struct Before<F>(Vec<u8>, F);
+
+impl<F: Fn(u64) -> Result<(), Error> + Send + Sync> ReadAt for Before<F> {
+    fn size(&self) -> u64 {
+        self.0.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        (self.1)(offset)?;
+        self.0.read_at(offset, buffer)
+    }
+}
+
+/// Runs a pass that has to fail beside one that must not notice it.
+#[track_caller]
+fn fails_alone(file: &Arc<impl Container + 'static>, test: Arc<dyn RecordTest>) -> Error {
+    let passes = Passes::new();
+    let good = lines(numbered(10, |number| number % 2 == 0));
+    let beside = open(&passes, &good, "x", starts_with_x());
+    let failing = open(&passes, file, "x", test);
+    let all = all_in_order(&failing);
+    let _workers = workers(&passes, 2);
+    wait_for("the failure", || failing.failure().is_some());
+    assert_eq!(wait_until_done(&beside).matched, 40);
+    let failure = failing.failure().expect("it has failed");
+    for error in [
+        failing.failure().expect("it has failed"),
+        all.recv_timeout(PATIENCE)
+            .expect("it ends")
+            .expect_err("it fails"),
+        failing
+            .search(0, Direction::Forward, true)
+            .next(1, &Cancel::new())
+            .expect_err("it has failed"),
+    ] {
+        assert_eq!(error.code(), failure.code());
+        assert_eq!(error.to_string(), failure.to_string());
+    }
+    assert!(!failing.count().done);
+    // The threads live on.
+    another_pass_runs(&passes);
+    failure
+}
+
+#[test]
+fn a_fault_ends_only_its_pass() {
+    let source = Before(numbered(10, |_| true), |offset| {
+        assert!(offset < 3 * CHUNK, "a fault that a test makes");
+        Ok(())
+    });
+    let failure = fails_alone(&lines_of(Arc::new(source)), starts_with_x());
+    assert_eq!(failure.code(), ErrorCode::Internal);
+    assert_eq!(failure.to_string(), "Something went wrong while filtering");
+}
+
+#[test]
+fn a_read_error_ends_the_pass() {
+    let source = Before(numbered(10, |_| true), |offset| {
+        if offset < 3 * CHUNK {
+            return Ok(());
+        }
+        let reason = io::Error::new(io::ErrorKind::PermissionDenied, "the disk is gone");
+        Err(Error::Read(reason))
+    });
+    let failure = fails_alone(&lines_of(Arc::new(source)), starts_with_x());
+    assert_eq!(
+        failure.to_string(),
+        "The file cannot be read: the disk is gone"
+    );
+    let Error::Read(reason) = failure else {
+        panic!("{failure:?} is no error of the system")
+    };
+    assert_eq!(reason.kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn a_file_that_became_shorter_ends_the_pass() {
+    /// Has lost its second half since it was opened.
+    struct Shorter(Vec<u8>);
+    impl ReadAt for Shorter {
+        fn size(&self) -> u64 {
+            2 * self.0.size()
+        }
+        fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+            self.0.read_at(offset, buffer)
+        }
+    }
+    let file = lines_of(Arc::new(Shorter(numbered(5, |_| true))));
+    let failure = fails_alone(&file, starts_with_x());
+    assert_eq!(failure.code(), ErrorCode::Changed);
+}
+
+#[test]
+fn a_test_that_fails_ends_the_pass() {
+    let file = lines(numbered(10, |number| number == 42));
+    let fails = |error: fn() -> Error| {
+        Asks::new(move |record, _| {
+            if record.text.is_some_and(|text| text[0] == b'x') {
+                return Err(error());
+            }
+            verdict(true)
+        })
+    };
+    let failure = fails_alone(&file, fails(|| Error::Changed));
+    assert_eq!(failure.code(), ErrorCode::Changed);
+    // Nobody has cancelled it, so it would only do it again.
+    let failure = fails_alone(&file, fails(|| Error::Cancelled));
+    assert_eq!(failure.code(), ErrorCode::Internal);
+}
+
+#[test]
+fn a_test_that_panics_ends_the_pass() {
+    let file = lines(numbered(10, |number| number == 42));
+    let test = Asks::new(|record, _| {
+        let is_bad = record.text.is_some_and(|text| text[0] == b'x');
+        assert!(!is_bad, "a fault that a test makes");
+        verdict(true)
+    });
+    let failure = fails_alone(&file, test);
+    assert_eq!(failure.code(), ErrorCode::Internal);
+}
+
+#[test]
+fn opening_again_after_a_fault_starts_anew() {
+    let passes = Passes::new();
+    let is_broken = Arc::new(AtomicBool::new(true));
+    let broken = Arc::clone(&is_broken);
+    let source = Before(numbered(10, |_| true), move |offset| {
+        if offset > 5 * CHUNK && broken.load(Ordering::SeqCst) {
+            return Err(Error::Read(io::Error::other("the disk is gone")));
+        }
+        Ok(())
+    });
+    let file = lines_of(Arc::new(source));
+    let _workers = workers(&passes, 1);
+    let failed = open(&passes, &file, "x", starts_with_x());
+    wait_for("the failure", || failed.failure().is_some());
+    is_broken.store(false, Ordering::SeqCst);
+    let again = open(&passes, &file, "x", starts_with_x());
+    assert_eq!(wait_until_done(&again).matched, 80);
+    assert!(failed.failure().is_some());
+    drop(failed);
+    assert_eq!(passes.state().passes.len(), 1);
+}
+
+#[test]
+fn records_too_large_are_counted_apart() {
+    let long = "y".repeat(usize::try_from(65 * MIB).expect("it is in memory"));
+    let text = format!("{{\"a\":1}}\n{{\"a\":1,\"b\":\"{long}\"}}\n{{\"a\":2}}\n");
+    let file = Arc::new(crate::jsonl::Lines::new(
+        Arc::new(text.into_bytes()),
+        0,
+        None,
+    ));
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    for (condition, too_large, matched) in [
+        ("a = 1", 1, 1),
+        ("$bytes > 7", 0, 1),
+        ("$bytes < 8", 0, 2),
+        ("not (a = 1)", 1, 1),
+    ] {
+        let filtered = open(&passes, &file, condition, ByCondition::of(condition));
+        let count = wait_until_done(&filtered);
+        assert_eq!(
+            (count.too_large, count.matched),
+            (too_large, matched),
+            "{condition}"
+        );
+        assert_eq!((count.checked, count.broken), (3, 0));
+    }
+}
+
+#[test]
+fn broken_matches_are_counted() {
+    let text = "{\"a\":\"x\"}\nx\n\"x\"\n{\"x\":\nbroken\n[\"x\"]\n1\n";
+    let file = lines(text);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let condition = "$raw contains \"x\"";
+    let count = wait_until_done(&open(&passes, &file, condition, ByCondition::of(condition)));
+    assert_eq!((count.matched, count.broken, count.checked), (5, 2, 7));
+    // The same when the test had to know.
+    let condition = "$raw contains \"x\" and ($valid or not $valid)";
+    let count = wait_until_done(&open(&passes, &file, condition, ByCondition::of(condition)));
+    assert_eq!((count.matched, count.broken, count.checked), (5, 2, 7));
+}
+
+#[test]
+fn news_comes_without_a_lock() {
+    let passes = Passes::new();
+    let file = lines(numbered(20, |number| number % 7 == 0));
+    let filtered: Arc<OnceLock<Filtered>> = Arc::default();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let news: super::News = {
+        let (filtered, asked) = (Arc::clone(&filtered), Arc::clone(&asked));
+        Arc::new(move || {
+            let Some(filtered) = filtered.get() else {
+                return;
+            };
+            assert!(filtered.count().matched <= 23);
+            let mut search = filtered.search(0, Direction::Forward, true);
+            search.next(3, &Cancel::new()).expect("it reads");
+            asked.fetch_add(1, Ordering::SeqCst);
+        })
+    };
+    let opened = passes.open(&dynamic(&file), "x", starts_with_x(), 0, 0, news);
+    assert!(filtered.set(opened).is_ok());
+    let _workers = workers(&passes, 3);
+    wait_until_done(filtered.get().expect("it is open"));
+    wait_for("the last news", || asked.load(Ordering::SeqCst) >= 20);
+    passes.grown(&dynamic(&file));
+    passes.forget(&dynamic(&file));
+}
+
+#[test]
+fn stop_ends_the_threads() {
+    let passes = Passes::new();
+    let file = lines(numbered(2, |_| true));
+    let (began, stopped) = (Arc::default(), Arc::default());
+    let filtered = open(&passes, &file, "x", endless(&began, &stopped));
+    let all = all_in_order(&filtered);
+    let mut workers = workers(&passes, 3);
+    wait_for("two threads", || began.load(Ordering::SeqCst) == 2);
+    passes.stop();
+    workers.join();
+    assert_eq!(stopped.load(Ordering::SeqCst), 2);
+    let ended = all.recv_timeout(PATIENCE).expect("it ends");
+    assert_eq!(
+        ended.expect_err("it was stopped").code(),
+        ErrorCode::Cancelled
+    );
+    // For good.
+    passes.work();
+    assert!(filtered.failure().is_none());
+}
+
+#[test]
+fn a_dropped_search_does_not_repeat_its_chunk() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| true)), Gate::shut());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    filtered.stop_counting();
+    let search = filtered.search(7 * CHUNK, Direction::Forward, true);
+    let _workers = workers(&passes, 1);
+    wait_for("its chunk", || file.walked() == [7]);
+    drop(search);
+    file.gate.let_through(usize::MAX);
+    another_pass_runs(&passes);
+    assert_eq!(filtered.count().checked, 8);
+    let again = open(&passes, &file, "x", starts_with_x());
+    wait_until_done(&again);
+    assert_eq!(file.walked().iter().filter(|&&index| index == 7).count(), 1);
+}
+
+#[test]
+fn an_export_goes_on_without_its_view() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |n| n % 3 == 0)), Gate::shut());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let all = all_in_order(&filtered);
+    let _workers = workers(&passes, 2);
+    file.gate.let_through(2);
+    wait_for("some chunks", || file.walked().len() >= 3);
+    drop(filtered);
+    file.gate.let_through(usize::MAX);
+    let found = all
+        .recv_timeout(PATIENCE)
+        .expect("it ends")
+        .expect("it reads");
+    let expected: Vec<u64> = (0..80).filter(|n| n % 3 == 0).map(|n| 8 * n).collect();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn an_export_can_be_stopped() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| true)), Gate::open());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let mut matches = filtered.in_order();
+    let cancel = Cancel::new();
+    let signal = cancel.clone();
+    let before = file.asked.load(Ordering::SeqCst);
+    // Nobody works, so it waits until it is stopped.
+    let (send, ended) = mpsc::channel();
+    thread::spawn(move || send.send(matches.next(&signal).map(|_| ())));
+    // It has looked once. After that it asks the signal only while it waits.
+    wait_for("the search", || file.asked.load(Ordering::SeqCst) > before);
+    cancel.cancel();
+    let ended = ended.recv_timeout(PATIENCE).expect("it ends");
+    assert_eq!(ended.expect_err("it stops").code(), ErrorCode::Cancelled);
+}
+
+#[test]
+fn threads_work_together_for_a_search() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(10, |_| false)), Gate::shut());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    filtered.stop_counting();
+    let _search = filtered.search(6 * CHUNK, Direction::Backward, true);
+    let _workers = workers(&passes, 3);
+    wait_for("three chunks", || file.gate.waiting() == 3);
+    let mut walked = file.walked();
+    walked.sort_unstable();
+    assert_eq!(walked, [4, 5, 6]);
+    file.gate.let_through(usize::MAX);
+}
+
+#[test]
+fn only_the_time_of_work_counts() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(2, |_| true)), Gate::shut());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    assert_eq!(filtered.count().elapsed, Duration::ZERO);
+    let _workers = workers(&passes, 1);
+    wait_for("the first chunk", || file.gate.waiting() == 1);
+    let first = filtered.count().elapsed;
+    wait_for("time to pass", || filtered.count().elapsed > first);
+    file.gate.let_through(usize::MAX);
+    let elapsed = wait_until_done(&filtered).elapsed;
+    assert!(elapsed > first);
+    another_pass_runs(&passes);
+    assert_eq!(filtered.count().elapsed, elapsed);
+}
+
+#[test]
+fn a_place_in_a_chunk_divides_what_was_checked() {
+    let passes = Passes::new();
+    let file = lines(numbered(4, |_| false));
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let place = 8 * 19;
+    let mut searches = [
+        (Direction::Forward, true, 13),
+        (Direction::Forward, false, 12),
+        (Direction::Backward, true, 20),
+        (Direction::Backward, false, 19),
+    ]
+    .map(|(direction, inclusive, checked)| (filtered.search(place, direction, inclusive), checked));
+    let _workers = workers(&passes, 2);
+    wait_until_done(&filtered);
+    for (search, checked) in &mut searches {
+        let found = search.next(1, &Cancel::new()).expect("it reads");
+        assert_eq!((found.records.len(), found.end), (0, End::End));
+        assert_eq!(search.checked(), *checked);
+    }
+    // One that begins now finds everything tested.
+    let mut late = filtered.search(place, Direction::Forward, true);
+    late.next(1, &Cancel::new()).expect("it reads");
+    assert_eq!(late.checked(), 0);
+}
+
+#[test]
+fn a_document_waits_for_its_index() {
+    let items: Vec<String> = (0..2_000)
+        .map(|number| format!("{}", number % 10))
+        .collect();
+    let text = format!("[{}]", items.join(", "));
+    let sizes = Sizes {
+        chunk_bytes: 500,
+        read_bytes: 100,
+    };
+    let root = Containers::with_sizes(sizes).document(Arc::new(text.into_bytes()), 0);
+    let root = root.expect("it opens");
+    let passes = Passes::new();
+    let told = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&told);
+    let news: super::News = Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let test = ByCondition::of(". == 3");
+    let filtered = passes.open(&root, "3", test, 0, 0, news);
+    let _workers = workers(&passes, 2);
+    another_pass_runs(&passes);
+    let count = filtered.count();
+    assert_eq!((count.checked, count.done, count.total), (0, false, None));
+    let mut search = filtered.search(0, Direction::Forward, true);
+    let found = search.next(1, &Cancel::new()).expect("it reads");
+    assert_eq!((found.records.len(), found.end), (0, End::Pending));
+    assert_eq!(told.load(Ordering::SeqCst), 0);
+    root.index(&Cancel::new()).expect("it reads");
+    let count = wait_until_done(&filtered);
+    assert_eq!(
+        (count.matched, count.checked, count.total),
+        (200, 2_000, Some(2_000))
+    );
+    drop(search);
+    let last = filtered.search(u64::MAX, Direction::Backward, true);
+    let found = last_of(last);
+    assert_eq!(found, Some(RecordNumber::Exact(1_994)));
+}
+
+/// The number of the next match, which must be tested already.
+fn last_of(mut search: super::Search) -> Option<RecordNumber> {
+    let found = search.next(1, &Cancel::new()).expect("it reads");
+    found.records.first().map(|record| record.number)
+}
+
+#[test]
+fn the_end_of_an_index_is_news() {
+    // No chunk and no record: only the end of the index tells that it is done.
+    let root = Containers::new().document(Arc::new(b"[]".to_vec()), 0);
+    let root = root.expect("it opens");
+    let passes = Passes::new();
+    let (send, news) = mpsc::channel();
+    let send = Mutex::new(send);
+    let tell: super::News = Arc::new(move || {
+        let _ = lock(&send).send(());
+    });
+    let filtered = passes.open(&root, "x", starts_with_x(), 0, 0, tell);
+    let _workers = workers(&passes, 1);
+    assert!(!filtered.count().done);
+    root.index(&Cancel::new()).expect("it reads");
+    // Also when somebody has asked before the thread noticed it.
+    assert!(filtered.count().done);
+    news.recv_timeout(PATIENCE).expect("it is told");
+    assert_eq!(
+        search(&filtered, 0, Direction::Forward, 1),
+        (vec![], End::End)
+    );
+}
+
+#[test]
+fn an_empty_file_is_done() {
+    let passes = Passes::new();
+    let file = lines("");
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let count = filtered.count();
+    assert_eq!((count.checked, count.total, count.done), (0, Some(0), true));
+    assert!((count.share - 1.0).abs() < 1e-9);
+    assert_eq!(count.density, vec![0; DENSITY_PARTS]);
+    for direction in [Direction::Forward, Direction::Backward] {
+        assert_eq!(search(&filtered, 0, direction, 5), (vec![], End::End));
+    }
+    let _workers = workers(&passes, 1);
+    grow(&file, "x\n");
+    passes.grown(&dynamic(&file));
+    assert_eq!(wait_until_done(&filtered).matched, 1);
+}
+
+#[test]
+fn numbers_of_matches_become_exact() {
+    let passes = Passes::new();
+    let file = lines(numbered(10, |number| number == 77));
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    filtered.stop_counting();
+    let _workers = workers(&passes, 1);
+    let find = || {
+        let mut search = filtered.search(77 * 8, Direction::Forward, true);
+        let mut number = None;
+        wait_for("the match", || {
+            let found = search.next(1, &Cancel::new()).expect("it reads");
+            number = found.records.first().map(|record| record.number);
+            number.is_some()
+        });
+        number.expect("it was found")
+    };
+    assert!(matches!(find(), RecordNumber::Estimate(_)));
+    file.index(&Cancel::new()).expect("it reads");
+    assert_eq!(find(), RecordNumber::Exact(78));
+}
+
+#[test]
+fn density_is_of_the_bytes() {
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let file = lines(numbered(1_000, |number| number >= 4_000));
+    let count = wait_until_done(&open(&passes, &file, "x", starts_with_x()));
+    assert_eq!(count.density.len(), DENSITY_PARTS);
+    assert_eq!(count.density[..512], [0; 512]);
+    assert!(
+        count.density[512..]
+            .iter()
+            .all(|&part| (7..=8).contains(&part))
+    );
+    assert_eq!(count.density.iter().sum::<u64>(), 4_000);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    #[test]
+    fn density_keeps_its_sum(
+        lengths in prop::collection::vec((0..150_usize, any::<bool>()), 0..300),
+        cuts in prop::collection::vec(any::<prop::sample::Index>(), 0..5),
+        returns in any::<bool>(),
+    ) {
+        let mut text = Vec::new();
+        for (length, is_match) in lengths {
+            text.push(if is_match { b'x' } else { b'a' });
+            text.extend(vec![b'-'; length]);
+            text.push(b'\n');
+        }
+        if !returns {
+            text.pop();
+        }
+        let mut cuts: Vec<usize> = cuts.iter().map(|cut| cut.index(text.len() + 1)).collect();
+        cuts.sort_unstable();
+        cuts.push(text.len());
+        let passes = Passes::new();
+        let _workers = workers(&passes, 2);
+        let file = lines(&text[..cuts[0]]);
+        let filtered = open(&passes, &file, "x", starts_with_x());
+        for cut in cuts {
+            grow(&file, &text[..cut]);
+            passes.grown(&dynamic(&file));
+            // Also while it runs.
+            let count = filtered.count();
+            prop_assert_eq!(count.density.iter().sum::<u64>(), count.matched);
+            prop_assert!(passes.state().passes.values().all(super::state::Pass::is_sound));
+            let count = wait_until_done(&filtered);
+            prop_assert!(passes.state().passes.values().all(super::state::Pass::is_sound));
+            prop_assert_eq!(count.density.iter().sum::<u64>(), count.matched);
+            prop_assert_eq!(same_but_time(fresh(&text[..cut]), &count), count);
+        }
+    }
+}
+
+#[test]
+fn many_matches_take_little_memory() {
+    // Every second record of a file with more cells than are kept.
+    let passes = Passes::new();
+    let _workers = workers(&passes, 4);
+    let bytes = "x\na\n".repeat(200_000);
+    let file = Arc::new(crate::jsonl::Lines::with_chunks(
+        Arc::new(bytes.into_bytes()),
+        0,
+        4_096,
+        4_096,
+    ));
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.matched, count.checked), (200_000, 400_000));
+    assert!(
+        count
+            .density
+            .iter()
+            .all(|&part| (150..=250).contains(&part))
+    );
+    // A bit for each record, the density, and a head for each of 196 chunks.
+    let limit = 400_000 / 8 + 16 * super::density::SPOTS_MAX as u64 + 196 * 200;
+    let bytes = passes.kept_bytes();
+    assert!(bytes <= limit, "{bytes} bytes, above {limit}");
+}
+
+#[test]
+fn an_unknown_result_is_no_match() {
+    let passes = Passes::new();
+    let file = lines(numbered(2, |_| true));
+    let test = Asks::new(|_, _| verdict(Truth::Unknown));
+    let _workers = workers(&passes, 1);
+    let count = wait_until_done(&open(&passes, &file, "x", test));
+    assert_eq!((count.matched, count.checked, count.too_large), (0, 16, 0));
+}

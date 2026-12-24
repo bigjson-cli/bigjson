@@ -16,7 +16,9 @@
 //! | [`formats`] | Tests a text for a format, such as email |
 //! | [`profile`] | Samples a container and describes its fields |
 //! | [`cond`] | The filter language |
-//! | [`schema`], [`overlay`], [`pass`], [`save`] | Defined in later phases |
+//! | [`pass`] | Tests all records of a container and keeps which ones match |
+//! | [`save`] | Writes the matching records |
+//! | [`schema`], [`overlay`] | Defined in later phases |
 
 #![warn(missing_docs)]
 
@@ -26,6 +28,9 @@ pub mod container;
 pub mod doc;
 pub mod error;
 pub mod formats;
+#[cfg(test)]
+#[path = "../tests/generated/mod.rs"]
+mod generated;
 pub mod jsonl;
 pub mod kind;
 pub mod limits;

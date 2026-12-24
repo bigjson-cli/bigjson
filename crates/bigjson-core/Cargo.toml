@@ -36,3 +36,7 @@ harness = false
 [[bench]]
 name = "cond"
 harness = false
+
+[[bench]]
+name = "pass"
+harness = false

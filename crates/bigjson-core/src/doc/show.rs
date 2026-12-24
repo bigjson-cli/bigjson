@@ -312,7 +312,7 @@ fn outline(
     cancel: &Cancel,
 ) -> Result<Outline, Error> {
     let mut stream = Stream::new(bytes, Machine::lenient(span.start), span.end, true, cancel);
-    let mut parts = Parts::new(bytes);
+    let mut parts = Parts::new(bytes, span.end);
     // Everything before this offset is in the parts.
     let mut written = span.start;
     let mut name = None;
@@ -376,6 +376,8 @@ const WINDOW_BYTES: u64 = 64 * KIB;
 /// The parts of an outline as they are put together.
 struct Parts<'a> {
     bytes: &'a dyn ReadAt,
+    /// The end of the value. Nothing behind it is read.
+    limit: u64,
     window: Vec<u8>,
     window_start: u64,
     done: Vec<OutlinePart>,
@@ -386,9 +388,10 @@ struct Parts<'a> {
 }
 
 impl<'a> Parts<'a> {
-    fn new(bytes: &'a dyn ReadAt) -> Self {
+    fn new(bytes: &'a dyn ReadAt, limit: u64) -> Self {
         Self {
             bytes,
+            limit,
             window: Vec::new(),
             window_start: 0,
             done: Vec::new(),
@@ -410,7 +413,7 @@ impl<'a> Parts<'a> {
         );
         if span.start < window.start || span.end > window.end {
             let size = span.len().max(WINDOW_BYTES);
-            let end = self.bytes.size().min(span.start + size);
+            let end = self.limit.min(span.start + size);
             self.window = read(self.bytes, Span::new(span.start, end.max(span.end)))?;
             self.window_start = span.start;
         }

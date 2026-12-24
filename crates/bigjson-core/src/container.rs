@@ -13,7 +13,9 @@
 //! All offsets here count from the start of the file.
 
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::thread;
+use std::time::Duration;
 
 use crate::cancel::Cancel;
 use crate::error::Error;
@@ -28,12 +30,6 @@ use crate::span::Span;
 /// Every method may be called from any thread at any time, also while
 /// [`index`](Self::index) runs on another one, and none waits for it to end.
 /// The answers can differ from call to call as long as it runs.
-///
-/// **For now** the methods about chunks have default bodies, which say "no
-/// chunks". They hide a container that forgot them: a pass would find nothing in
-/// it and say that it is done. They are there only until every container has
-/// methods of its own, and go away with the first pass (phase 2, package 2b-1).
-/// Write all five out in every new container.
 pub trait Container: Send + Sync {
     /// Whether the records are members with a key. It never changes.
     fn kind(&self) -> ContainerKind;
@@ -101,26 +97,15 @@ pub trait Container: Send + Sync {
     fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error>;
 
     /// The chunks at this moment.
-    fn chunks(&self) -> Chunks {
-        Chunks {
-            known: 0,
-            complete: true,
-        }
-    }
+    fn chunks(&self) -> Chunks;
 
     /// One chunk. `None` when `index` is not below `chunks().known`.
-    fn chunk(&self, index: u64) -> Option<Chunk> {
-        let _ = index;
-        None
-    }
+    fn chunk(&self, index: u64) -> Option<Chunk>;
 
     /// The chunk whose span holds `offset`; an offset outside the container
     /// counts as its nearest end. `None` when that chunk is not known yet, and
     /// when there is none.
-    fn chunk_at(&self, offset: u64) -> Option<u64> {
-        let _ = offset;
-        None
-    }
+    fn chunk_at(&self, offset: u64) -> Option<u64>;
 
     /// Calls `each` for every record of the chunk, in file order, and returns
     /// how many there are. A chunk of lines that is not indexed yet is indexed
@@ -135,25 +120,15 @@ pub trait Container: Send + Sync {
         chunk: &Chunk,
         how: Walk<'_>,
         each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
-    ) -> Result<u32, Error> {
-        let _ = (chunk, how, each);
-        Ok(0)
-    }
+    ) -> Result<u32, Error>;
 
     /// The records at these positions of a chunk. `positions` go up.
     ///
     /// # Errors
     ///
     /// [`Error::Cancelled`], [`Error::Changed`] and [`Error::Read`].
-    fn pick(
-        &self,
-        chunk: &Chunk,
-        positions: &[u32],
-        cancel: &Cancel,
-    ) -> Result<Vec<Record>, Error> {
-        let _ = (chunk, positions, cancel);
-        Ok(Vec::new())
-    }
+    fn pick(&self, chunk: &Chunk, positions: &[u32], cancel: &Cancel)
+    -> Result<Vec<Record>, Error>;
 }
 
 /// A piece of a container that a pass tests as one.
@@ -202,6 +177,27 @@ pub struct Walk<'a> {
     /// [`TESTED_ALONE_ABOVE_BYTES`](crate::limits::TESTED_ALONE_ABOVE_BYTES) is
     /// in memory, so that there is only one of them at a time.
     pub alone: &'a Mutex<()>,
+}
+
+/// A walk that waits for [`Walk::alone`] looks this often whether it can go on,
+/// and whether it was cancelled.
+const ALONE_CHECK_INTERVAL: Duration = Duration::from_millis(2);
+
+impl<'a> Walk<'a> {
+    /// Waits for the lock of the large records. The signal is asked meanwhile.
+    pub(crate) fn hold_alone(&self) -> Result<MutexGuard<'a, ()>, Error> {
+        loop {
+            if self.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            match self.alone.try_lock() {
+                Ok(guard) => return Ok(guard),
+                // A test panicked. It has left nothing half done behind it.
+                Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+                Err(TryLockError::WouldBlock) => thread::sleep(ALONE_CHECK_INTERVAL),
+            }
+        }
+    }
 }
 
 /// The bytes that a container covers.
