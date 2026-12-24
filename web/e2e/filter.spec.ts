@@ -311,31 +311,42 @@ test('fits a narrow window', async ({ page, run }) => {
   await openPage(page, await run({ files: [twoThousand()] }));
   await filterBy(page, 'level == "error"');
   await matches(page);
-  const overlaps = await page.evaluate(() => {
-    const boxes = [
-      ...document.querySelectorAll(
-        'header button, header input, header .top-path, header #file-name, header #query-box',
-      ),
-    ]
-      .map((element) => ({ element, box: element.getBoundingClientRect() }))
-      .filter(
-        ({ element, box }) =>
-          box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== 'hidden',
-      );
-    const found: string[] = [];
-    for (const [at, a] of boxes.entries()) {
-      for (const b of boxes.slice(at + 1)) {
-        if (a.element.contains(b.element) || b.element.contains(a.element)) continue;
-        const x = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
-        const y = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
-        if (x > 1 && y > 1)
-          found.push(`${a.element.id || a.element.className} over ${b.element.id || b.element.className}`);
+  const found = await page.evaluate(() => {
+    const faults: string[] = [];
+    const nameOf = (element: Element) => element.id || element.className || element.tagName;
+    const boxOf = (selector: string) => (document.querySelector(selector) as Element).getBoundingClientRect();
+    // The top bar, the filter bar and the view bar: nothing lies over anything else.
+    for (const bar of ['header', '.filterbar', '.toolbar']) {
+      const controls = [...document.querySelectorAll(`${bar} :is(button, input, nav, .summary, #file-name)`)]
+        // The breadcrumb cuts its own buttons off: only its box is seen.
+        .filter((element) => !element.matches('nav button'))
+        .map((element) => ({ element, box: element.getBoundingClientRect() }))
+        .filter(({ box }) => box.width > 0 && box.height > 0);
+      if (controls.length < 3) faults.push(`${bar}: only ${controls.length} controls`);
+      const outer = boxOf(bar);
+      for (const [at, a] of controls.entries()) {
+        const { top, bottom, right } = a.box;
+        if (top < outer.top - 1 || bottom > outer.bottom + 1 || right > outer.right + 1) {
+          faults.push(`${nameOf(a.element)} is cut by ${bar}`);
+        }
+        for (const b of controls.slice(at + 1)) {
+          if (a.element.contains(b.element) || b.element.contains(a.element)) continue;
+          const x = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+          const y = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+          if (x > 1 && y > 1) faults.push(`${nameOf(a.element)} over ${nameOf(b.element)}`);
+        }
       }
     }
-    return { found, checked: boxes.length };
+    // Nothing in the view bar is higher than the bar, as a label that breaks into two lines is.
+    for (const control of document.querySelectorAll('.toolbar button')) {
+      if (control.scrollHeight > control.clientHeight + 1) faults.push(`${nameOf(control)} wraps`);
+    }
+    // The summary takes no room from the text of the filter.
+    const input = boxOf('.query-field');
+    if (input.width < boxOf('#query-box').width / 2) faults.push(`the input has ${input.width} pixels`);
+    return faults;
   });
-  expect(overlaps.checked).toBeGreaterThan(3);
-  expect(overlaps.found).toEqual([]);
+  expect(found).toEqual([]);
 });
 
 // ------------------------------------------ what the reviews of the server found

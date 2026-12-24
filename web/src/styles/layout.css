@@ -373,6 +373,13 @@ kbd {
 .toolbar .toggle {
   height: 24px;
 }
+/* Only the breadcrumb gives way: a button that shrinks breaks its label or lies over another. */
+.toolbar > :not(.crumbs, .grow) {
+  flex: none;
+}
+.toolbar .toggle {
+  white-space: nowrap;
+}
 .crumbs {
   display: flex;
   align-items: center;
@@ -476,6 +483,21 @@ kbd {
   }
 }
 @media (max-width: 480px) {
+  .toolbar {
+    gap: 3px;
+  }
+  .toolbar .vr {
+    display: none;
+  }
+  .toolbar .toggle {
+    padding: 0 4px;
+  }
+  .toolbar .toggle::before {
+    margin-right: 4px;
+  }
+  .stepper button {
+    padding: 0 4px;
+  }
   /* What stays is all that can be pressed, and a part of the name. */
   .topbar :is(.vr, .btn kbd) {
     display: none;
