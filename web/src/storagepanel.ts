@@ -66,6 +66,7 @@ function showStorage(session: Session, ended: () => void): void {
     onClose: () => {
       isClosed = true;
       stop();
+      stopWatching();
       ended();
     },
   });
@@ -146,8 +147,12 @@ function showStorage(session: Session, ended: () => void): void {
       // The question says what goes, which the list of sessions has.
       const found = (await session.sessions()).sessions.find((each) => each.id === id);
       if (isClosed) return;
-      if (found) confirmDelete(session, found, () => void load());
-      else void load();
+      if (found) {
+        confirmDelete(session, found, () => {
+          actionFailure = '';
+          void load();
+        });
+      } else void load();
     } catch (failure) {
       actionFailure = messageOf(failure);
       tell();
@@ -246,6 +251,12 @@ function showStorage(session: Session, ended: () => void): void {
   // Another tab can open, rename or delete a session, and files that go change the sizes.
   const stop = session.on('session files connection', () => {
     if (session.client.state === 'open') void load();
+  });
+  // What a lost connection has stopped is no news once it is back.
+  const stopWatching = session.client.onState((state) => {
+    if (state !== 'open') return;
+    actionFailure = '';
+    tell();
   });
   void load();
 }

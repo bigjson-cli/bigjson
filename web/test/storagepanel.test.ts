@@ -200,6 +200,26 @@ describe.each([
     expect(clear(1).disabled).toBe(false);
   });
 
+  it('the reason of an action goes when the connection is back, or after a delete', async () => {
+    const { backend } = await open(three());
+    await shown();
+    backend.reply = ({ op }) => (op === 'storage.clear' ? 'hold' : undefined);
+    clear(1).click();
+    backend.lose();
+    await until(() => complaint() === 'The connection to bigjson was lost.', 'the reason');
+    backend.reply = () => undefined;
+    await until(() => complaint() === null, 'the reason to go');
+    backend.reply = ({ op }) => (op === 'storage.clear' ? failure('internal', 'No.') : undefined);
+    clear(1).click();
+    await until(() => complaint() === 'No.', 'the reason');
+    const row = stored().find((each) => parts(each)[0] === 'march import') as HTMLElement;
+    row.querySelector<HTMLElement>('.more')?.click();
+    item('Delete…').click();
+    await until(() => title() === 'Delete march import?', 'the question');
+    primary().click();
+    await until(() => stored().length === 2 && complaint() === null, 'the list without it');
+  });
+
   it('a size that cannot be read says so', async () => {
     const { backend } = await open(three(), (b) => {
       b.reply = ({ op }) => (op === 'storage.get' ? failure('internal', 'No.') : undefined);

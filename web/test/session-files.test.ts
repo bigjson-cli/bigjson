@@ -4,7 +4,7 @@
 // Everything runs twice: with the messages of an answer in the turn of the request, and
 // each in a turn of its own, as over a WebSocket.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { START_COMMAND } from '../src/banner.ts';
+import { START_COMMAND, startCommand } from '../src/banner.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import type { DemoOptions } from '../src/demo/server.ts';
 import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
@@ -302,6 +302,89 @@ describe.each([
     expect(document.querySelector('.field-card')).toBe(card);
   });
 
+  describe('the index line of an open card', () => {
+    const profile: ProfileGetAnswer = {
+      fields: [
+        { path: 'level', inArray: false, presence: 1, types: [{ type: 'string', share: 1 }], top: [] },
+      ],
+      suggestions: [],
+      sampled: 10,
+      whole: true,
+    };
+    /** What `indexEntry` gives next: a button, a line, or nothing. */
+    let next: ['button' | 'p', string] | null = null;
+    const card = () => document.querySelector<HTMLElement>('.field-card');
+    const line = () => card()?.querySelector<HTMLElement>('.card-index') ?? null;
+    const openCard = async (first: typeof next) => {
+      next = first;
+      vi.mocked(indexEntry).mockImplementation(() => {
+        if (!next) return null;
+        const entry = document.createElement(next[0]);
+        entry.textContent = next[1];
+        return entry;
+      });
+      const page = await open({ samples: [events] }, (backend) => {
+        backend.reply = ({ op }) => (op === 'profile.get' ? profile : undefined);
+      });
+      $('fields').querySelector('button.field')?.dispatchEvent(new Event('pointerenter'));
+      await until(() => card() !== null, 'the card');
+      return page;
+    };
+
+    it('is no element when there is nothing to say, and comes later', async () => {
+      const { session } = await openCard(null);
+      expect([line(), card()?.lastElementChild?.tagName]).toEqual([null, 'SECTION']);
+      next = ['p', 'Indexed'];
+      session.emit('indexes');
+      expect(line()?.textContent).toBe('Indexed');
+      expect(card()?.lastElementChild).toBe(line());
+      next = null;
+      session.emit('indexes');
+      expect(line()).toBeNull();
+    });
+
+    it('is drawn again on the topic `session`', async () => {
+      const { session } = await openCard(['p', 'Indexing 40%']);
+      const shown = card();
+      next = ['p', 'Indexed'];
+      session.emit('session');
+      expect([line()?.textContent, card()]).toEqual(['Indexed', shown]);
+    });
+
+    it('keeps its button when it says the same', async () => {
+      const { session } = await openCard(['button', 'Index this field']);
+      const own = line();
+      own?.focus();
+      session.emit('indexes');
+      expect(line()).toBe(own);
+      expect(document.activeElement).toBe(own);
+    });
+
+    it('keeps the card open when the button with the focus is replaced', async () => {
+      const { session } = await openCard(['button', 'Index this field']);
+      for (const then of [
+        ['button', 'Go on'],
+        ['p', 'Indexing 1%'],
+      ] as const) {
+        const own = line() as HTMLElement;
+        own.focus();
+        // A browser tells that the focus has left when it removes the button.
+        const replace = own.replaceWith.bind(own);
+        own.replaceWith = (...nodes) => {
+          own.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+          replace(...nodes);
+        };
+        vi.useFakeTimers();
+        next = [then[0], then[1]];
+        session.emit('indexes');
+        vi.advanceTimersByTime(200);
+        vi.useRealTimers();
+        expect(card()).not.toBeNull();
+        expect(document.activeElement).toBe(then[0] === 'button' ? line() : card());
+      }
+    });
+  });
+
   it('the picker says why a file cannot be moved there', async () => {
     const { backend } = await open({
       sessions: [{ name: 'work', files: ['/data/gone.json'], state: 'open' }],
@@ -556,18 +639,15 @@ describe.each([
   });
 
   it('a stopped bigjson names the session', async () => {
-    const text = async (name: string, folder?: string) => {
-      const { session, backend } = await open(three());
-      await tellMissing(backend, { ...(session.saved as OpenSession), name, ...(folder && { folder }) }, []);
-      session.client.close();
-      const shown = banner('connection')?.textContent ?? '';
-      closePages();
-      return shown;
-    };
-    const command = (args: string) => `bigjson stopped.Start it again: ${START_COMMAND} ${args}`;
-    expect(await text('a')).toBe(command('--session=a'));
-    expect(await text('my logs')).toBe(command('--session="my logs"'));
-    expect(await text('x; rm -rf ~')).toBe(command('--session="x; rm -rf ~"'));
+    const { session, backend } = await open(three());
+    const saved = session.saved as OpenSession;
+    /** The command for a session of this name. One page serves all of them. */
+    const command = (name: string, folder?: string) =>
+      startCommand({ active: null, files: [], saved: { ...saved, name, ...(folder && { folder }) } });
+    const start = (args: string) => `${START_COMMAND} ${args}`;
+    expect(command('a')).toBe(start('--session=a'));
+    expect(command('my logs')).toBe(start('--session="my logs"'));
+    expect(command('x; rm -rf ~')).toBe(start('--session="x; rm -rf ~"'));
     const marks = ['\u202a', '\u202e', '\u2066', '\u2069'].map((mark) => `a${mark}b`);
     for (const bad of [
       '$(x)',
@@ -581,15 +661,29 @@ describe.each([
       'a\u0007b',
       ...marks,
     ]) {
-      expect(await text(bad)).toBe('bigjson stopped.Start it again with this session.');
+      expect([bad, command(bad)]).toEqual([bad, null]);
     }
-    expect(await text('a', '/w/shop/sessions')).toBe(command('--session-dir=/w/shop/sessions --session=a'));
-    expect(await text('a', '/w/my shop/s')).toBe(command("--session-dir='/w/my shop/s' --session=a"));
-    expect(await text('a', "/w/it's/s")).toBe('bigjson stopped.Start it again with this session.');
+    expect(command('a', '/w/shop/sessions')).toBe(start('--session-dir=/w/shop/sessions --session=a'));
+    expect(command('a', '/w/my shop/s')).toBe(start("--session-dir='/w/my shop/s' --session=a"));
+    for (const folder of ["/w/it's/s", '/w/a\u202eb']) expect(command('a', folder)).toBeNull();
+    // What the banner says, with a command and without one.
+    await tellMissing(backend, { ...saved, name: 'my logs' }, []);
+    session.client.close();
+    expect(banner('connection')?.textContent).toBe(
+      `bigjson stopped.Start it again: ${start('--session="my logs"')}`,
+    );
+    closePages();
+    const other = await open(three());
+    await tellMissing(other.backend, { ...(other.session.saved as OpenSession), name: '$(x)' }, []);
+    other.session.client.close();
+    expect(banner('connection')?.textContent).toBe('bigjson stopped.Start it again with this session.');
+    closePages();
     // Without a session the files are named, as before.
     const plain = await open({ samples: [events] });
     plain.session.client.close();
-    expect(banner('connection')?.textContent).toBe(command(pathOf(events)));
+    expect(banner('connection')?.textContent).toBe(
+      `bigjson stopped.Start it again: ${start(pathOf(events))}`,
+    );
   });
 
   it('the menu of a file leads to its indexes', async () => {

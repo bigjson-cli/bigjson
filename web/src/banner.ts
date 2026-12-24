@@ -145,13 +145,16 @@ function mountHeldBanner(session: Session): void {
 /** PowerShell reads each of these as a quote, so none of them may stand between quotes. */
 const CURLY = /[\u2018-\u201f]/;
 
+/** A mark of the direction of writing can make a command look like another one. */
+const DIRECTION = /[\u202a-\u202e\u2066-\u2069]/;
+
 /**
  * A path as one word of the command line; `null` when no quoting is safe. The
  * command is pasted into a shell that the page does not know, and a file name can
  * be hostile: what cannot be written safely everywhere is left out.
  */
 export function quoted(path: string): string | null {
-  if (/\p{Cc}/u.test(path)) return null;
+  if (/\p{Cc}/u.test(path) || DIRECTION.test(path)) return null;
   if (/^([A-Za-z]:\\|\\\\)/.test(path)) {
     if (/^[\p{L}\p{N}_./:\\-]+$/u.test(path)) return path;
     // Between double quotes the shells of Windows still read `$`, `` ` ``, `%` and `!`.
@@ -169,8 +172,7 @@ export function quoted(path: string): string | null {
  * plain characters are in it, else between double quotes, which every shell reads.
  */
 function quotedName(name: string): string | null {
-  // A mark of the direction of writing can make a command look like another one.
-  if (/[\u202a-\u202e\u2066-\u2069]/.test(name)) return null;
+  if (DIRECTION.test(name)) return null;
   if (/^[\p{L}\p{N}_./:-]+$/u.test(name)) return name;
   return /[\p{Cc}$`%!"\\]/u.test(name) || CURLY.test(name) ? null : `"${name}"`;
 }
@@ -179,7 +181,7 @@ function quotedName(name: string): string | null {
  * The command that starts bigjson again: with the session, or else with the open
  * files, the one on screen first. `null` when the session cannot be written safely.
  */
-function startCommand(session: Session): string | null {
+export function startCommand(session: Pick<Session, 'active' | 'files' | 'saved'>): string | null {
   const { active, files, saved } = session;
   if (saved) {
     const name = quotedName(saved.name);

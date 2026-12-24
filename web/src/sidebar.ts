@@ -524,13 +524,21 @@ function fieldCard(session: Session) {
     });
   }
 
-  // The indexes can change while the card is open. Only their line is drawn again.
+  // The indexes can change while the card is open. Only their line is drawn again, and
+  // only when it says something else: a button that has the focus keeps it.
   session.on('indexes session', () => {
-    const line = shown?.querySelector('.card-index');
-    if (!line || !of) return;
-    const hadFocus = line.contains(document.activeElement);
-    line.replaceWith(indexLine(session, of));
-    if (hadFocus) shown?.focus();
+    if (!shown || !of) return;
+    const line = shown.querySelector<HTMLElement>('.card-index');
+    const next = indexLine(session, of);
+    if (line?.outerHTML === next?.outerHTML) return;
+    const hadFocus = line?.contains(document.activeElement);
+    if (!line) shown.append(next as HTMLElement);
+    else if (next) line.replaceWith(next);
+    else line.remove();
+    if (!hadFocus) return;
+    (next?.matches('button') ? next : shown).focus();
+    // The browser has told that the focus left the card, which would close it.
+    clearTimeout(timer);
   });
 
   return { close, follow };
@@ -545,10 +553,11 @@ function conditionsOf({ path, inArray }: Field, suggestions: readonly Suggestion
   return found;
 }
 
-/** The place of the card for what is said about the index of its field. */
-function indexLine(session: Session, path: string): HTMLElement {
+/** What the card says about the index of its field. `null`: nothing, and no element. */
+function indexLine(session: Session, path: string): HTMLElement | null {
   const entry = indexEntry(session, path);
-  return h('div.card-index', {}, entry);
+  entry?.classList.add('card-index');
+  return entry;
 }
 
 /** What the card says. */
@@ -611,6 +620,6 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
     ...section('In numbers', facts),
     ...section('Top values', values),
     ...section('Conditions', conditions),
-    indexLine(session, field.path),
+    ...[indexLine(session, field.path)].filter((line) => line !== null),
   ];
 }
