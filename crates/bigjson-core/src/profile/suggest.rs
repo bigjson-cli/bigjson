@@ -591,6 +591,19 @@ mod tests {
     }
 
     #[test]
+    fn large_records_are_those_above_the_99th_percentile() {
+        // 200 sizes, each once and out of order: `{"a":""}` has 8 bytes, and
+        // the text has from 0 to 199 more.
+        let values = (0..200).map(|n| format!("\"{}\"", "x".repeat(n * 7 % 200)));
+        let profile = of_values("a", values);
+        // At position 198 of the sorted sizes stands the second largest one.
+        assert_eq!(
+            of_group(&profile, SuggestionGroup::Large),
+            [("$bytes > 206", 0.005)]
+        );
+    }
+
+    #[test]
     fn fields_in_arrays_get_none() {
         let profile = of_lines("{\"items\":[{\"price\":1}]}\n{\"items\":[{\"price\":\"x\"},{}]}\n");
         assert!(!profile.fields.is_empty());
