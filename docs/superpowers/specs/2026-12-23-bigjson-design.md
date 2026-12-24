@@ -372,7 +372,7 @@ UI                                      server                     pass threads
  | <------------------- view.count, done  | <------ last chunk ------- |
 ```
 
-Memory is at most 1 bit per record for each kept result. The current result and up to 2 earlier ones of the same container are kept, within 256 MB (256,000,000 bytes) for all files together. **Decisions:** earlier results are dropped first, oldest first; results in use are always kept, even if they alone pass that size. An earlier result is reused only if no change was made since. Passes of several tabs take turns, chunk by chunk.
+A kept result holds the matches, and for each chunk its density and a few numbers. Its memory, without the filter itself, is at most 1 bit per record, 256 KiB, and about 200 bytes for each 4 MiB of the container. The current result and up to 2 earlier ones of the same container are kept, within 256 MB (256,000,000 bytes) for all files together. **Decisions:** earlier results are dropped first, oldest first; results in use are always kept, even if they alone pass that size. An earlier result is reused only if no change was made since. Passes of several tabs take turns, chunk by chunk.
 
 There are no search or count limits. A search for the next match runs until it finds one or reaches the end of the file. It shows how many records were checked and can be cancelled. Cancelling a count stops the pass; windows then test only the chunks they need.
 
@@ -1279,3 +1279,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 11 | Nothing about exporting records that span several lines, members, or to a file that is open | One line for each record; only the values of members; never over an open file | JSONL has one record per line; the names would need an object, which is no list; the export holds only a part of the file |
 | 19 | Two open points for phase 2: the texts to mark, and the filter history of two tabs | They are gone | Section 12 settles both |
 | 20 | No limits for the regular expressions, the length of a filter, the size of the history and the number of fields | 100 regular expressions; 1 MiB for a filter, 4 MiB for the history; 10,000 fields, 1,000 names in one field, 64 steps and 4 KiB for a path | Each regular expression takes memory; the history must fit in one message; a file can have any number of names |
+| 8 | A kept result takes at most 1 bit per record | That holds for the matches; the density and the fixed data of the chunks have a bound of their own | A container with few large records has more fixed data than matches |
