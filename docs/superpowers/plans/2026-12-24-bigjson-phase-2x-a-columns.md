@@ -12,11 +12,11 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 
 - **The bytes of a column:** the width of a record's number (one byte: 0, 1, 2 or 4), how many texts (4 bytes), the length of each text (2 bytes), the texts one behind the other, and for each record its number. The numbers 0, 1 and 2 say "missing", "unknown" and "too long to say"; `n + 3` is text `n`. So one byte is enough for up to 253 texts. Width 0 says that record `n` has text `n`, when each has a new one. The type of a value is not written: its first byte tells it.
 - **The bytes of the records part:** how many (4 bytes); the gaps before the records, their sizes and their states, each as one list whose numbers have the smallest width that holds all of them (1, 2, 4 or 8 bytes). A list in which all numbers are equal is written once, but never the sizes: so a few bytes cannot claim billions of records. Fixed widths and not one width for each number, because reading them is a loop without a branch.
-- **The bytes of the summary:** the types that occur (one bit each), marks for "missing", "too long" and "a text that is no moment", the smallest and largest number and moment when there are any, how many words the Bloom filter has, and these.
+- **The bytes of the summary:** the types that occur (one bit each), marks for "missing", "too long" and "a text that is no moment", the number of records, so that a summary of another chunk is not believed, the smallest and largest number and moment when there are any, how many words the Bloom filter has, and these.
 - **How `Summary` hashes:** a value has a key of 64 bits, FNV-1a over a mark for its type and its content, mixed at the end. It is written out here and not taken from the standard library, whose hash may change with a version while the bytes lie on a disk. A number is hashed as the double that it rounds to, a text after decoding. 7 bits are set for each value. Lists and objects are not in the filter: no literal equals one.
 - **From how many different values on a test is asked record by record:** never. A chunk has at most as many different values as records, so asking once for each is never more work.
 - **The sets of possible results** are three bitmaps: can be true, can be false, can be unknown. Joining them costs a few operations for 64 records.
-- **The summary also decides ranges of numbers that hold all values**, by the same function as for moments: only with `<` and `>` between doubles. The spec names moments; numbers save the column in the same way.
+- **The summary also decides ranges of numbers that hold all values**, by the same function as for moments: only with `<` and `>` between doubles. Spec 8a names only dates for "true for the whole chunk"; numbers are added here. It is sound: the kept ends are the nearest doubles, rounding never reverses an order, equality at the border decides nothing, and it is asked only when all values are numbers and none is missing or too long to keep.
 - **The evaluator** gets the values themselves (a new `Found::Values`), not a text put together for each record.
 - **What a test reads** is found by a walk over the finished program when a plan is made. So `Uses` and everything that is decided for records that are too large stay untouched.
 
@@ -96,3 +96,7 @@ Files: new `benches/columns.rs`, `Cargo.toml` (`[[bench]]`).
 12,000 records in one chunk, with 4 and with 12,000 different values, under `==`, `!=`, a range, `matches`, `any`, and two fields with `and`; decided alone, and with reading the parts from their bytes.
 
 Commit: `test: measure conditions on columns`
+
+## Task 7: after the review
+
+Added tests: `the_bytes_on_the_disk_stay_the_same` (`src/column/tests.rs`: written-out keys and bytes), `many_different_values_are_decided` (numbers of one, two and four bytes), `texts_that_are_no_json_do_not_panic` (`src/cond/columns/tests.rs`). More rows in `false_is_not_unknown`, `a_value_too_long_to_keep_is_never_decided`, `a_summary_saves_the_column` and `a_column_of_another_chunk_is_not_used`.
