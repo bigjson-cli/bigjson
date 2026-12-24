@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{File, Track, lock, not_open};
 use crate::failure::Failure;
@@ -29,6 +29,8 @@ pub(crate) struct Hub {
     last_tab: u64,
     /// What went wrong at the start. The first tab takes it.
     pub startup: Vec<Failure>,
+    /// How often the list of files was told.
+    lists_told: AtomicU64,
     /// The server has stopped: nothing is added any more.
     is_stopped: bool,
 }
@@ -221,10 +223,17 @@ impl Hub {
 
     /// `files.updated`.
     pub fn tell_files(&self) {
+        self.lists_told.fetch_add(1, Ordering::Relaxed);
         let files = self.list();
         self.tell_all(&Event::new(ServerEvent::FilesUpdated(FilesUpdated {
             files,
         })));
+    }
+
+    /// How often [`tell_files`](Self::tell_files) ran. A tab can get fewer lists:
+    /// a new one takes the place of one that was not sent yet.
+    pub fn lists_told(&self) -> u64 {
+        self.lists_told.load(Ordering::Relaxed)
     }
 
     /// What a tab has missed that has just learned which files are open: those

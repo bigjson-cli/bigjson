@@ -99,12 +99,15 @@ process.on("SIGINT", () => {
 	process.exit(7);
 });
 process.stdout.write("ready\\n");
-setInterval(() => {}, 1000);
+// Without its launcher it still ends, and the test with it.
+setTimeout(() => process.exit(8), 5000);
 `;
-	const interrupt = (child) => child.kill("SIGINT");
-	const result = await run(await installed(t, script), [], interrupt, true);
-	assert.equal(result.stdout, "ready\ngot SIGINT\n");
-	assert.equal(result.code, 7);
+	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]) {
+		const send = (child) => child.kill(signal);
+		const result = await run(await installed(t, script.replaceAll("SIGINT", signal)), [], send, true);
+		assert.equal(result.stdout, `ready\ngot ${signal}\n`);
+		assert.equal(result.code, 7);
+	}
 });
 
 // `script` of util-linux runs a command at a terminal of its own.
