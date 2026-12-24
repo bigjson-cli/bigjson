@@ -36,11 +36,8 @@ struct Seen {
     open: HashMap<u64, u64>,
 }
 
-/// What a build knows of a chunk that it has read.
-struct Found {
-    records: u32,
-    drafts: Vec<(Arc<Part>, Draft)>,
-}
+/// The parts of a chunk that was read, and where each belongs.
+type Drafts = Vec<(Arc<Part>, Draft)>;
 
 /// Parts of a chunk that only this thread works on. They are given back also after a
 /// panic.
@@ -138,8 +135,9 @@ impl Build {
         })
     }
 
-    /// Reads the chunk and makes the parts. `None`: it can still change when the file
-    /// grows. `size` is that of the file before.
+    /// Reads the chunk and makes the parts. Also gives the number of its records.
+    /// `None`: it can still change when the file grows. `size` is that of the file
+    /// before.
     fn read(
         &self,
         container: &dyn Container,
@@ -147,7 +145,7 @@ impl Build {
         how: Walk<'_>,
         parts: &[Arc<Part>],
         size: u64,
-    ) -> Result<(u32, Option<Found>), Error> {
+    ) -> Result<(u32, Option<Drafts>), Error> {
         let fields: Vec<&Arc<Part>> = parts
             .iter()
             .filter(|part| part.what != What::Records)
@@ -192,7 +190,8 @@ impl Build {
             last_end = walked.record.text_end;
             Ok(())
         })?;
-        // A walk that was stopped can end like one that was not.
+        // A walk that was stopped can end like one that was not. What is written comes
+        // only from one that was not: a piece is never made of a part of the records.
         if how.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -218,16 +217,12 @@ impl Build {
             let draft = draft(summary.to_bytes(), column.to_bytes())?;
             drafts.push((Arc::clone(part), draft));
         }
-        let records = count;
-        Ok((count, Some(Found { records, drafts })))
+        Ok((count, Some(drafts)))
     }
 
     /// `false` when the folder was cleared.
-    fn write(&self, part: &Arc<Part>, draft: &Draft, cancel: &Cancel) -> Result<bool, Error> {
+    fn write(&self, part: &Arc<Part>, draft: &Draft) -> Result<bool, Error> {
         let place = &self.indexes.place;
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
         // Not kept from the last piece: it can have stopped counting.
         let stamp = place.folder.stamp()?;
         // Only a test does something here.
@@ -315,6 +310,8 @@ impl Build {
                 self.note(container, chunk.index, true, size);
                 return Ok(nothing_matches(0, false));
             }
+            // Only a test does something here.
+            let _ = self.indexes.place.step(Step::BeforeTaking, "");
             let taken = Taken::some_of(&self.indexes, chunk.index, &missing);
             if taken.parts.is_empty() {
                 // Another build writes them. This one holds nothing while it waits.
@@ -333,14 +330,14 @@ impl Build {
             if parts.is_empty() {
                 continue;
             }
-            let (records, found) = self.read(container, chunk, how, &parts, size)?;
-            let Some(found) = found else {
+            let (records, drafts) = self.read(container, chunk, how, &parts, size)?;
+            let Some(drafts) = drafts else {
                 self.note(container, chunk.index, false, size);
                 return Ok(nothing_matches(records, true));
             };
-            for (part, draft) in &found.drafts {
-                if !self.write(part, draft, how.cancel)? {
-                    return Ok(nothing_matches(found.records, false));
+            for (part, draft) in &drafts {
+                if !self.write(part, draft)? {
+                    return Ok(nothing_matches(records, false));
                 }
                 written.insert(part.stem().to_owned());
             }
@@ -384,20 +381,19 @@ fn can_be_final(container: &dyn Container, chunk: &Chunk, size: u64) -> Result<b
 }
 
 /// Up to where the file must stay as it is, so that a record with this end stays as
-/// it is: behind its line end, when it has one. `None` when that is not inside the
-/// first `size` bytes.
+/// it is: behind its line end, when it has one. `None` when the record ends with the
+/// first `size` bytes: then it can go on.
 fn end_of_line(container: &dyn Container, end: u64, size: u64) -> Result<Option<u64>, Error> {
     if end >= size {
         return Ok(None);
     }
     let mut after = [0; 2];
     let read = container.bytes().read_at(end, &mut after)?;
-    let end = match &after[..read] {
+    Ok(Some(match &after[..read] {
         [b'\r', b'\n'] => end + 2,
         [b'\n', ..] => end + 1,
         _ => end,
-    };
-    Ok((end <= size).then_some(end))
+    }))
 }
 
 /// The answer of a build about a chunk with so many records.

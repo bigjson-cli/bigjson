@@ -43,6 +43,8 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What a test can stop, count, or let fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
+    /// A build knows what is missing of a chunk, and is about to take it.
+    BeforeTaking,
     /// A piece is about to be written. The folder can still be cleared.
     BeforePiece,
     /// The same, and the folder cannot be cleared any more. A failure is one of the
@@ -568,9 +570,6 @@ impl Part {
         let _alone = lock(&self.writing);
         let path = place.file(&self.stem, DATA_END);
         let failed = |reason| not_written(&path, reason);
-        if self.is_deleted() {
-            return Ok(());
-        }
         if self.is_worthless(place, stamp) {
             self.renew(place)?;
         }
@@ -580,6 +579,7 @@ impl Part {
         let (data, end, length) = {
             let state = lock(&self.state);
             let Some(data) = state.data.clone() else {
+                // It was deleted meanwhile.
                 return Ok(());
             };
             (data, state.end, state.length)
@@ -620,7 +620,8 @@ impl Part {
         let pieces: Vec<Piece> = {
             let state = lock(&self.state);
             let head = state.data.as_ref().map_or(0, |data| data.head_bytes);
-            if state.stamp == Some(stamp) || state.length == head {
+            // Without a file there is nothing to replace.
+            if state.data.is_none() || state.stamp == Some(stamp) || state.length == head {
                 return false;
             }
             state.pieces.values().copied().collect()

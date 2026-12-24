@@ -928,7 +928,149 @@ fn a_full_disk_ends_the_build() {
     assert_eq!(site.pieces_of(Some("a")).len(), 8);
 }
 
+/// Whatever is wrong in a list, the pieces are searched then.
+#[test]
+fn a_damaged_list_is_not_used() {
+    let text = numbered(0..45);
+    let container = dynamic(&lines(text.clone(), TEN));
+    let mut site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    workers(1)
+        .build(&indexes, &container, &["a"])
+        .expect("it builds");
+    indexes.save().expect("it writes");
+    drop(indexes);
+    site.start_again();
+    assert!(index_of(&site.open(), "a").built.is_some());
+    let path = site.data_of(Some("a")).with_extension("list");
+    let sound = fs::read(&path).expect("it reads");
+    for at in 0..=sound.len() {
+        let mut bytes = sound.clone();
+        match bytes.get_mut(at) {
+            Some(byte) => *byte ^= 1,
+            None => bytes.push(0),
+        }
+        fs::write(&path, bytes).expect("it writes");
+        site.start_again();
+        let index = index_of(&site.open(), "a");
+        assert_eq!((index.chunks, index.built), (4, None), "byte {at}");
+    }
+}
+
+/// The list has a sound seal, but it does not fit the data file, as when another
+/// program has changed that one. What it leads to is compared with what it says.
+#[test]
+fn a_list_that_leads_to_another_piece_is_not_believed() {
+    let text = numbered(0..45);
+    let container = dynamic(&lines(text.clone(), TEN));
+    let workers = workers(1);
+    let mut site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    workers
+        .build(&indexes, &container, &["b"])
+        .expect("it builds");
+    drop(indexes);
+    let mut pieces = site.pieces_of(Some("b"));
+    let (one, other) = (pieces[1], pieces[2]);
+    assert_eq!(one.bytes(), other.bytes());
+    (pieces[1].at, pieces[2].at) = (other.at, one.at);
+    let path = site.data_of(Some("b"));
+    let random = fs::read(&path).expect("it reads")[28..44].try_into();
+    let seal = seal_of(
+        &site.seal,
+        &name_of(&site.container),
+        &random.expect("16 bytes"),
+    );
+    let list = List {
+        size: pieces.last().expect("there are some").end(),
+        built: None,
+        pieces,
+    };
+    fs::write(path.with_extension("list"), list.to_bytes(&seal)).expect("it writes");
+    site.start_again();
+    let indexes = site.open();
+    assert_eq!(index_of(&indexes, "b").chunks, 4, "nobody has looked yet");
+    let left = answered(&indexes, &*container, "b matches /1/");
+    assert_eq!(left.len(), 2);
+    all_as_the_pass(&workers, &container, &indexes);
+    workers
+        .build(&indexes, &container, &["b"])
+        .expect("it builds");
+    assert_eq!(answered(&indexes, &*container, "b matches /1/").len(), 4);
+}
+
+/// The room for what nobody has open.
+#[test]
+fn room_is_given_back() {
+    let room = Room::new(1_000, 700);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| (0..100).for_each(|_| room.freed(1)));
+        }
+    });
+    assert_eq!(room.used(), 300);
+    room.take(700).expect("there is room");
+    assert!(matches!(room.take(1), Err(Error::IndexRefused { .. })));
+    assert_eq!(room.used(), 1_000, "nothing is taken then");
+    room.freed(1_001);
+    assert_eq!(room.used(), 0);
+    room.freed(u64::MAX);
+    assert_eq!(room.used(), 0);
+    room.take(1_000).expect("all of it is free");
+    assert!(matches!(
+        room.take(u64::MAX),
+        Err(Error::IndexRefused { .. })
+    ));
+}
+
+/// The folder is cleared after its indexes were dropped, and before. The room is given
+/// back once each time.
+#[test]
+fn room_of_a_cleared_folder() {
+    let text = numbered(0..45);
+    let container = dynamic(&lines(text.clone(), TEN));
+    for is_open in [true, false] {
+        let site = Site::new();
+        site.save_state(text.len());
+        let indexes = site.open();
+        workers(1)
+            .build(&indexes, &container, &["a"])
+            .expect("it builds");
+        let bytes = site.folder.sizes().1;
+        assert_eq!(site.room.used(), bytes);
+        if is_open {
+            site.folder.clear().expect("it is cleared");
+            drop(indexes);
+        } else {
+            drop(indexes);
+            site.folder.clear().expect("it is cleared");
+            assert_eq!(site.room.used(), bytes);
+            site.room.freed(bytes);
+        }
+        assert_eq!(site.room.used(), 0);
+    }
+}
+
 // ------------------------------------------------------------------ building
+
+/// A piece about a chunk with another span is written anew.
+#[test]
+fn a_piece_with_another_span_is_replaced() {
+    let text = numbered(0..45);
+    let container = dynamic(&lines(text.clone(), TEN));
+    let site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    let wide = dynamic(&lines(text.clone(), 2 * TEN));
+    let test = indexes.build(&paths(&["a"])).expect("it is made");
+    do_chunk(&*test, &*wide, 0, &Cancel::new()).expect("it writes");
+    do_chunk(&*test, &*container, 0, &Cancel::new()).expect("it writes");
+    assert_eq!(site.pieces_of(Some("a")).len(), 2);
+    assert_eq!(answered(&indexes, &*container, "a matches /1/"), [0]);
+    same_as_the_pass(&workers(1), &container, "a == 3", &indexes);
+}
 
 #[test]
 fn a_stopped_build_goes_on() {
@@ -1041,6 +1183,40 @@ fn a_chunk_that_somebody_works_on_is_not_read_twice() {
     }
 }
 
+/// Another build writes the chunk after this one has seen what is missing.
+#[test]
+fn what_was_written_meanwhile_is_not_written_again() {
+    let text = numbered(0..15);
+    let spy = Arc::new(Spy::new(dynamic(&lines(text.clone(), TEN))));
+    let site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    let gate = Gate::with(0);
+    let _opens = OpenAtEnd(gate.clone());
+    let at_gate = gate.clone();
+    set_hook(
+        &indexes,
+        Arc::new(move |step, _| {
+            if step == Step::BeforeTaking {
+                at_gate.pass();
+            }
+            Ok(())
+        }),
+    );
+    let build = || indexes.build(&paths(&["a"])).expect("it is made");
+    std::thread::scope(|scope| {
+        let (late, its_spy) = (build(), Arc::clone(&spy));
+        let late = scope.spawn(move || do_chunk(&*late, &*its_spy, 0, &Cancel::new()));
+        gate.wait_for(1);
+        *lock(&indexes.place.hook) = None;
+        do_chunk(&*build(), &*spy, 0, &Cancel::new()).expect("it writes");
+        gate.open();
+        late.join().expect("no panic").expect("it does nothing");
+    });
+    assert_eq!(spy.walked(), [0]);
+    assert_eq!(site.pieces_of(Some("a")).len(), 1);
+}
+
 #[test]
 fn a_cancelled_walk_writes_nothing() {
     let text = numbered(0..45);
@@ -1066,18 +1242,35 @@ fn a_cancelled_walk_writes_nothing() {
 
 #[test]
 fn a_file_that_grows_during_the_walk() {
-    // The third chunk is full, and its last line has no end yet.
     let whole = numbered(0..60);
-    for size in [1_190, 1_199, 1_200, 1_230] {
-        let lines = lines(&whole[..size], TEN);
+    // It grows before the walk takes hold of the file, or behind that: then the walk
+    // sees the end of the old file.
+    //
+    // With chunks of 402 bytes the last line of the third one goes on behind it, so that
+    // this chunk is full while half of the line is missing.
+    let cases = [1_190, 1_199, 1_200, 1_230]
+        .map(|size| (TEN, size, 1_160))
+        .into_iter()
+        .chain([1_207, 1_215, 1_227, 1_239].map(|size| (402, size, 1_200)));
+    let cases = cases.flat_map(|case| [(case, true), (case, false)]);
+    for ((chunk_bytes, size, last), is_before) in cases {
+        let lines = lines(&whole[..size], chunk_bytes);
         let mut spy = Spy::new(dynamic(&lines));
         let grows = Arc::clone(&lines);
         let grown = whole.clone();
-        spy.on_walk = Box::new(move |chunk| {
-            if chunk == 2 {
-                grow(&grows, grown.clone());
-            }
-        });
+        if is_before {
+            spy.on_walk = Box::new(move |chunk| {
+                if chunk == 2 {
+                    grow(&grows, grown.clone());
+                }
+            });
+        } else {
+            spy.on_record = Box::new(move |walked| {
+                if walked.record.start == last {
+                    grow(&grows, grown.clone());
+                }
+            });
+        }
         let container = dynamic(&Arc::new(spy));
         let site = Site::new();
         site.save_state(size);
@@ -1086,14 +1279,12 @@ fn a_file_that_grows_during_the_walk() {
         let test = indexes.build(&paths(&FIELDS)).expect("it is made");
         let filtered = workers.open(&container, "build", test);
         ended(&filtered).expect("it builds");
-        // In the case of 1,200 bytes nothing is read before the file has grown.
+        // In some cases nothing was read before the file has grown.
         grow(&lines, whole.clone());
         workers.passes.grown(&container);
         ended(&filtered).expect("it builds");
         site.save_state(whole.len());
         assert_eq!(index_of(&indexes, "a").chunks, 5, "{size}");
-        let records = site.pieces_of(None);
-        assert!(records.iter().all(|piece| piece.records == 10), "{size}");
         all_as_the_pass(&workers, &container, &indexes);
     }
 }
@@ -1126,9 +1317,12 @@ fn a_number_that_stops_counting() {
         .expect("it writes");
     assert!(!site.folder.believes(old, 0));
     assert_eq!(index_of(&indexes, "a").chunks, 0);
+    // What this run has written with the old number is not taken for its own.
+    step(3..5);
+    assert_eq!(index_of(&indexes, "a").chunks, 2);
     step(8..12);
     assert_ne!(site.folder.stamp().expect("it is there"), old);
-    assert_eq!(index_of(&indexes, "a").chunks, 4);
+    assert_eq!(index_of(&indexes, "a").chunks, 6);
     // Those before are written anew, and in a new file.
     step(0..12);
     assert_eq!(index_of(&indexes, "a").chunks, 12);
@@ -1334,13 +1528,15 @@ fn the_time_of_completion() {
     site.start_again();
     let indexes = site.open();
     assert_eq!(index_of(&indexes, "a").built, Some(first));
-    grow(&lines, grown);
+    // The chunk that was the last one is asked for at the end.
     let test = indexes.build(&paths(&["a"])).expect("it is made");
-    for chunk in 0..8 {
+    do_chunk(&*test, &*container, 4, &Cancel::new()).expect("it can still change");
+    grow(&lines, grown);
+    for chunk in [0, 1, 2, 3, 5, 6, 7, 8] {
         do_chunk(&*test, &*container, chunk, &Cancel::new()).expect("it writes");
         assert_eq!(index_of(&indexes, "a").built, Some(first));
     }
-    do_chunk(&*test, &*container, 8, &Cancel::new()).expect("it writes");
+    do_chunk(&*test, &*container, 4, &Cancel::new()).expect("it writes");
     // Two times of the clock can be equal, but the list has to be written again.
     assert!(index_of(&indexes, "a").built >= Some(first));
     let before = site.files();
@@ -1349,6 +1545,74 @@ fn the_time_of_completion() {
     let before = site.files();
     indexes.save().expect("it writes");
     assert_eq!(site.files(), before, "nothing is new");
+}
+
+/// The head of a piece says another number than its body has.
+#[test]
+fn a_head_with_another_number_is_not_believed() {
+    let text = numbered(0..45);
+    let container = dynamic(&lines(text.clone(), TEN));
+    let site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    let workers = workers(1);
+    for is_records in [true, false] {
+        workers
+            .build(&indexes, &container, &["a"])
+            .expect("it builds");
+        assert_eq!(answered(&indexes, &*container, "missing(a)").len(), 4);
+        let mut records = crate::column::Records::new(400);
+        let mut column = crate::column::ColumnBuilder::new();
+        for at in 0..9 {
+            records.add(400 + 40 * at, 39, crate::column::RecordState::Valid);
+            column.add(None);
+        }
+        let (part, summary, body) = {
+            let parts = lock(&indexes.parts);
+            if is_records {
+                (parts.records.clone(), Vec::new(), records.to_bytes())
+            } else {
+                let (summary, column) = column.finish();
+                let part = Some(Arc::clone(&parts.fields[0]));
+                (part, summary.to_bytes(), column.to_bytes())
+            }
+        };
+        let draft = Draft::new(1, Span::new(400, 800), 800, 10, summary, body);
+        let stamp = site.folder.stamp().expect("it is there");
+        part.expect("it is there")
+            .append(&indexes.place, &draft.expect("it is small"), stamp)
+            .expect("it writes");
+        assert_eq!(index_of(&indexes, "a").chunks, 4, "the heads agree");
+        for condition in ["missing(a)", "a == 1 or a == 2", "$bytes > 1 and a >= 0"] {
+            same_as_the_pass(&workers, &container, condition, &indexes);
+        }
+        assert_eq!(index_of(&indexes, "a").chunks, 3);
+    }
+}
+
+/// A later piece takes the place of an earlier one only when it counts.
+#[test]
+fn a_later_piece_that_does_not_count() {
+    let text = numbered(0..45);
+    let container = dynamic(&lines(text.clone(), TEN));
+    let mut site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    workers(1)
+        .build(&indexes, &container, &["a"])
+        .expect("it builds");
+    let part = Arc::clone(&lock(&indexes.parts).fields[0]);
+    let column = crate::column::ColumnBuilder::new().finish();
+    let (summary, body) = (column.0.to_bytes(), column.1.to_bytes());
+    let draft = Draft::new(1, Span::new(400, 800), 800, 0, summary, body);
+    part.append(&indexes.place, &draft.expect("it is small"), 12_345)
+        .expect("it writes");
+    drop((part, indexes));
+    assert_eq!(site.pieces_of(Some("a")).len(), 5);
+    site.start_again();
+    let indexes = site.open();
+    assert_eq!(index_of(&indexes, "a").chunks, 4);
+    all_as_the_pass(&workers(1), &container, &indexes);
 }
 
 #[test]
@@ -1492,6 +1756,25 @@ fn a_removed_index_does_not_come_back() {
     indexes.remove(&path("b")).expect("it is deleted");
     do_chunk(&*test, &*container, 2, &Cancel::new()).expect("it does nothing");
     assert!(site.files().is_empty());
+
+    // Also when it is deleted just before a piece is written.
+    let test = indexes.build(&paths(&["a", "b"])).expect("it is made");
+    let (weak, field) = (Arc::downgrade(&indexes), path("b"));
+    set_hook(
+        &indexes,
+        Arc::new(move |step, _| {
+            if step == Step::BeforePiece
+                && let Some(indexes) = weak.upgrade()
+            {
+                indexes.remove(&field).expect("it is deleted");
+            }
+            Ok(())
+        }),
+    );
+    do_chunk(&*test, &*container, 0, &Cancel::new()).expect("it writes");
+    assert_eq!(site.files().len(), 2);
+    assert_eq!(index_of(&indexes, "a").chunks, 1);
+    assert_eq!(site.room.used(), site.on_disk());
 }
 
 #[test]

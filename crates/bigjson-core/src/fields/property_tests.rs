@@ -511,7 +511,8 @@ impl Case {
                     .expect("it was not too large before");
                 let last = container.chunks().known;
                 for index in indexes.list() {
-                    prop_assert!(index.built.is_some());
+                    // Without a chunk nobody asks a build for anything.
+                    prop_assert_eq!(index.built.is_some(), last > 0);
                     prop_assert!(index.chunks <= last);
                     prop_assert!(index.chunks + 2 >= last, "{} of {last}", index.chunks);
                 }

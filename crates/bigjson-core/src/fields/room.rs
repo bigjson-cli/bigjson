@@ -39,6 +39,25 @@ impl Room {
         })
     }
 
+    /// So many bytes of field indexes that no [`FieldIndexes`](super::FieldIndexes) has
+    /// open were deleted. Any thread may call it. `used` never goes below 0.
+    ///
+    /// The caller calls it after it has deleted the files of a container that nobody
+    /// has open here: with a session, with the unused indexes of one, or with
+    /// [`IndexFolder::clear`](crate::saved::IndexFolder::clear) for a file whose
+    /// `FieldIndexes` are dropped already. The bytes are what
+    /// [`IndexFolder::sizes`](crate::saved::IndexFolder::sizes) gave before.
+    ///
+    /// It must not call it for what a `FieldIndexes` gives back by itself, or that
+    /// would count twice: what [`remove`](super::FieldIndexes::remove) deletes, what
+    /// [`open`](super::FieldIndexes::open) deletes, an index that was given up, and all
+    /// files of a folder that is cleared while its `FieldIndexes` still exist. These
+    /// notice it with the next call, or at the latest when they are dropped. A
+    /// `FieldIndexes` exists as long as a build or a reader of it does.
+    pub fn freed(&self, bytes: u64) {
+        self.free(bytes);
+    }
+
     /// These bytes are gone from the disk, or were not written.
     pub(super) fn free(&self, bytes: u64) {
         let less = |used: u64| Some(used.saturating_sub(bytes));
