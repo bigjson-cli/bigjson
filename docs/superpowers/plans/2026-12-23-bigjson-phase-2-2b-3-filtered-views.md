@@ -122,3 +122,20 @@ Further decisions:
 - **An export ends** with `cancel`, with its tab, with its file and with the server, but not with its view: the pass goes on for it. One that is stopped after the file got its name is too late, and the file stays.
 - **An open file as the target** is looked for before the export and once more after its last record, because it can take minutes.
 - **An export or a search that waits while the file grows** can differ from a new one in one record: the old last line, when it had no line end.
+
+## After the review
+
+| Point | Test | Result |
+|---|---|---|
+| A test judged a thread by its end, another one a window that the server did not know yet | `a_gate_lets_so_many_through`, `numbers_are_exact_when_the_index_is_done` | both wait for the state that they need |
+| A pass that fails had no last count | `a_filter_on_a_file_that_was_cut_off_has_a_last_count`, `a_failed_pass_has_one_last_count`, and the tests of faults | one last count with `cancelled`, before the reason |
+| A view was dropped under the lock of the hub | `a_view_of_a_request_that_has_ended_is_given_back` | it is given back |
+| Compiled conditions had no limit, and closed filters kept theirs | `a_closed_filter_keeps_no_condition`, `open_filters_have_a_limit_together`, `a_guess_is_not_below_what_was_measured` | see below |
+| Results of closed files and lists stayed | `the_results_of_a_closed_file_are_dropped`, `the_results_of_a_closed_list_are_dropped` | dropped at once |
+| Up to 12 counts in a second while a file grows | `a_count_waits_for_its_turn` | at most 9, and one more that the user stops |
+| An old failure of the index was given as the reason | `an_old_failure_is_no_reason` | only one after the filter was opened counts |
+| Rules without a test | `a_view_is_closed_before_the_answer`, `the_end_of_the_server_waits_for_an_export`, `a_hint_moves_the_pass`, `a_pipe_is_no_target`, `a_stopped_download_is_not_offered`, `a_search_learns_why_the_index_has_failed`, `the_first_count_follows_the_answer`, `a_closed_view_gives_its_pass_back_at_once`, `a_count_is_told_once_and_only_to_an_open_view`, `counts_are_not_too_frequent` (searches, too) | as the names say |
+
+- **A condition is there once for each text** (`src/files/conditions.rs`), for all tabs and files, as long as a view, a window or an export uses it. What the passes keep of a closed filter has only its place; opening it again compiles it again.
+- **The limit is 1 GiB for all tabs**, by a guess from the text and the expressions, because the core does not tell the size. Two conditions are always allowed: the page opens the new view before it closes the old one. A refused view gets `filter`, the nearest code that the protocol has.
+- **An unfinished file of an export that was killed stays.** Its name does not tell which bigjson wrote it, or whether that one still runs, so no other one may delete it.

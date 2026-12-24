@@ -37,6 +37,13 @@ pub struct Hooks {
     pub pass_gate: Option<PassGate>,
     /// The next chunk that a pass reads panics. Those after it do not.
     pub pass_fault: bool,
+    /// No view that is closed gives its pass back before this gate is open.
+    pub end_gate: Option<Gate>,
+    /// An export waits here after its last record, and cannot be stopped there: as
+    /// when a slow disk takes its last bytes.
+    pub flush_gate: Option<Gate>,
+    /// A download that is written waits here before it is offered.
+    pub offer_gate: Option<Gate>,
     /// Changes on disk are noticed only when the page gets the focus.
     pub no_watcher: bool,
     /// A panic in it is a panic in the work of the request.
@@ -101,7 +108,13 @@ pub fn opening(server: &Running) -> usize {
 
 /// Holds threads until it is opened.
 #[derive(Clone, Default)]
-pub struct Gate(Arc<(Mutex<bool>, Condvar)>);
+pub struct Gate(Arc<(Mutex<Entrance>, Condvar)>);
+
+#[derive(Default)]
+struct Entrance {
+    is_open: bool,
+    waiting: usize,
+}
 
 impl Gate {
     #[must_use]
@@ -110,26 +123,34 @@ impl Gate {
     }
 
     pub fn open(&self) {
-        let (open, changed) = &*self.0;
-        *open.lock().unwrap_or_else(PoisonError::into_inner) = true;
-        changed.notify_all();
+        self.entrance().is_open = true;
+        self.0.1.notify_all();
     }
 
     /// Holds the threads that come from now on.
     pub fn close(&self) {
-        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        self.entrance().is_open = false;
+    }
+
+    /// How many threads wait at this moment.
+    #[must_use]
+    pub fn waiting(&self) -> usize {
+        self.entrance().waiting
+    }
+
+    fn entrance(&self) -> MutexGuard<'_, Entrance> {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Returns when the gate is open, or soon after `cancel` is set.
     pub fn wait(&self, cancel: &Cancel) {
-        let (open, changed) = &*self.0;
-        let mut is_open = open.lock().unwrap_or_else(PoisonError::into_inner);
-        while !*is_open && !cancel.is_cancelled() {
-            is_open = changed
-                .wait_timeout(is_open, Duration::from_millis(20))
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+        let mut entrance = self.entrance();
+        entrance.waiting += 1;
+        while !entrance.is_open && !cancel.is_cancelled() {
+            let waited = self.0.1.wait_timeout(entrance, Duration::from_millis(20));
+            entrance = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
+        entrance.waiting -= 1;
     }
 }
 
@@ -243,6 +264,10 @@ mod tests {
         gate.let_through(1);
         until("one chunk", &|| gate.waiting() == 2);
         assert_eq!(gate.read(), 1);
+        // The one that went through has left the gate, but may not have ended yet.
+        until("its end", &|| {
+            threads.iter().any(std::thread::JoinHandle::is_finished)
+        });
         let waiting = threads.iter().position(|thread| !thread.is_finished());
         signals[waiting.expect("two wait")].cancel();
         until("a stopped chunk", &|| gate.waiting() == 1);

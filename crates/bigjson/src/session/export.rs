@@ -16,7 +16,7 @@ use super::requests::Context;
 use super::tab::Holder;
 use crate::browse::shown_path;
 use crate::failure::Failure;
-use crate::files::{Files, Track, View, Waiter, to_core};
+use crate::files::{Track, View, Waiter, to_core};
 use crate::protocol::{ErrorCode, Export, ExportAnswer, ExportTarget, FileKind};
 use crate::server::App;
 
@@ -42,7 +42,7 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
     };
     // From here on nothing depends on the view: the user may close it.
     let records = match &view.filter {
-        Some(filter) => Records::Matching(filter.in_order()?),
+        Some(filter) => Records::Matching(filter.in_order()?, filter.failures_before()),
         None => Records::Every(EveryRecord::new(&view.track)),
     };
     let name = download_name(&view, format);
@@ -148,7 +148,7 @@ impl Job {
         } = self;
         let mut records = Watched {
             records,
-            files: &app.files,
+            app: &app,
             target: target.as_deref(),
             is_open: false,
         };
@@ -162,15 +162,20 @@ impl Job {
                 if records.is_open {
                     return Err(is_open(path));
                 }
-                let exported = exported.map_err(|error| track.failure_of_pass(error))?;
+                let exported =
+                    exported.map_err(|error| records.records.failure_of(&track, error))?;
                 (exported, ExportTarget::Path(shown_path(path)))
             }
             None => {
                 let path = app.downloads.place()?;
-                let exported = write(&path, false).map_err(|error| match error {
-                    Error::Changed => track.failure_of_pass(error),
+                let exported = write(&path, false);
+                let exported = exported.map_err(|error| match error {
+                    Error::Changed => records.records.failure_of(&track, error),
                     error => Failure::of_download(error),
                 })?;
+                if let Some(gate) = &app.hooks.offer_gate {
+                    gate.wait(&Cancel::new());
+                }
                 if cancel.is_cancelled() {
                     // Nobody will fetch it.
                     let _ = std::fs::remove_file(&path);
@@ -191,14 +196,25 @@ impl Job {
 
 /// The records of a view, in the order of the file.
 enum Records {
-    Matching(Held<InOrder>),
+    /// Also how often the index had failed before its pass was opened.
+    Matching(Held<InOrder>, u64),
     Every(EveryRecord),
+}
+
+impl Records {
+    /// Why an export of them has failed.
+    fn failure_of(&self, track: &Track, error: Error) -> Failure {
+        match self {
+            Self::Matching(_, failures_before) => track.failure_of_pass(error, *failures_before),
+            Self::Every(_) => error.into(),
+        }
+    }
 }
 
 impl Matching for Records {
     fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Record>>, Error> {
         match self {
-            Self::Matching(matches) => matches.pass.next(cancel),
+            Self::Matching(matches, _) => matches.pass.next(cancel),
             Self::Every(records) => records.next(cancel),
         }
     }
@@ -247,7 +263,7 @@ impl Matching for EveryRecord {
 /// meanwhile: an export can take minutes.
 struct Watched<'a> {
     records: Records,
-    files: &'a Files,
+    app: &'a App,
     target: Option<&'a Path>,
     is_open: bool,
 }
@@ -256,8 +272,13 @@ impl Matching for Watched<'_> {
     fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Record>>, Error> {
         let next = self.records.next(cancel)?;
         if next.is_none()
+            && let Some(gate) = &self.app.hooks.flush_gate
+        {
+            gate.wait(&Cancel::new());
+        }
+        if next.is_none()
             && let Some(target) = self.target
-            && self.files.is_open_at(target)
+            && self.app.files.is_open_at(target)
         {
             self.is_open = true;
             // Ends the export. The caller says why.

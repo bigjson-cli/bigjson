@@ -102,6 +102,12 @@ impl PassThreads {
         self.passes.forget(&as_container(track));
     }
 
+    /// Drops the results of containers that are closed. Nothing tells the passes
+    /// that one is.
+    pub fn tidy(&self) {
+        self.passes.kept_bytes();
+    }
+
     /// Ends the threads, soon and for good.
     pub fn stop(&self) {
         self.passes.stop();

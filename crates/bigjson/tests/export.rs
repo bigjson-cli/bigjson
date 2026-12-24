@@ -6,6 +6,7 @@ mod support;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bigjson::server::testing::{Gate, Hooks, PassGate, load};
 use bigjson_core::limits::MIB;
@@ -338,6 +339,83 @@ fn a_failed_export_shows_no_path_of_ours() {
     assert_eq!(code, "write_failed");
     let data = server.place.data().to_string_lossy().into_owned();
     assert!(!message.contains(&data), "{message}");
+}
+
+/// Its last bytes are on their way to the disk when the server stops.
+#[test]
+fn the_end_of_the_server_waits_for_an_export() {
+    let gate = Gate::new();
+    let place = Place::new();
+    let path = place.write("in/a.jsonl", numbered_lines(9));
+    fs::create_dir(place.path("out")).expect("a folder");
+    let hooks = Hooks {
+        flush_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let _opened = OpenAtEnd(gate.clone());
+    let mut server = place.start_with(&[], hooks);
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let view = tab.filter(&file, "n > 2");
+    tab.send("export", to(&view, "jsonl", "out/b.jsonl"));
+    wait_until("the export", || gate.waiting() == 1);
+    let out = server.path("out");
+    assert_eq!(unfinished(&out), 1);
+    let opener = std::thread::spawn(move || {
+        // Longer than the server waits for anything else. It decides nothing:
+        // without this pause a server that does not wait could pass.
+        std::thread::sleep(Duration::from_secs(2));
+        gate.open();
+    });
+    // The runtime, which would wait too, is still there after this.
+    server.stop_running();
+    assert!(is_empty(&out), "{:?}", names(&out));
+    opener.join().expect("no panic");
+}
+
+/// It is stopped when it is written, but not offered yet.
+#[test]
+fn a_stopped_download_is_not_offered() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        offer_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let view = tab.filter(&file, "n > 2");
+    let fields = json!({ "view": view["id"], "format": "jsonl" });
+    let id = tab.send("export", fields);
+    wait_until("the download", || gate.waiting() == 1);
+    let downloads = server.place.folders().downloads();
+    assert_eq!(names_or_none(&downloads), 1);
+    tab.ask("cancel", json!({ "target": id }));
+    assert_eq!(tab.answer(id)["code"], "cancelled");
+    gate.open();
+    // One that is offered stays for a minute.
+    wait_until("the end of the file", || is_empty(&downloads));
+}
+
+/// Opening a pipe waits for the one who writes to it.
+#[cfg(unix)]
+#[test]
+fn a_pipe_is_no_target() {
+    /// Lets go of whoever waits at the pipe, also when the test fails.
+    struct Writer(std::path::PathBuf);
+    impl Drop for Writer {
+        fn drop(&mut self) {
+            let _ = fs::OpenOptions::new().read(true).write(true).open(&self.0);
+        }
+    }
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks());
+    let pipe = server.path("out/pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo runs").success());
+    let _writer = Writer(pipe);
+    let view = tab.filter(&file, "n > 2");
+    let (code, message) = failure(&mut tab, over(&view, "jsonl", "out/pipe"));
+    assert_eq!(code, "write_failed");
+    assert!(message.contains("not a regular file"), "{message}");
 }
 
 /// The file disappears while it is written.

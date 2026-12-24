@@ -26,7 +26,7 @@ use super::{analyze, export, records, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::convert::record_offset;
-use crate::files::{File, Track, View};
+use crate::files::{Ended, File, Hub, Track, View};
 use crate::prefs::Store;
 use crate::protocol::{
     ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
@@ -334,7 +334,7 @@ impl Context {
             hub.tell_files();
             gone
         };
-        files.closed(&gone.file);
+        files.closed(gone);
         Ok(())
     }
 
@@ -362,7 +362,7 @@ impl Context {
             hub.tell_files();
             gone
         };
-        drop(gone);
+        files.let_go_of_file(gone);
         files.start_again(&file);
         Ok(())
     }
@@ -400,7 +400,7 @@ impl Context {
             Some(ViewSpec::Schema { .. }) => return Err(not_yet()),
             Some(ViewSpec::Filter { text }) if filter::is_blank(&text) => None,
             Some(ViewSpec::Filter { text }) => {
-                Some(CompiledFilter::new(&self.app.work, text).await?)
+                Some(CompiledFilter::new(&self.app.files, &self.app.work, text).await?)
             }
         };
         let (file, track) = self.track(request.file, request.container).await?;
@@ -411,31 +411,23 @@ impl Context {
             Some(condition) => Some(Filter::open(files, &track, condition, file.rev())?),
             None => None,
         };
-        let view = {
+        let (view, is_wanted) = {
             let mut hub = files.hub();
             let id = hub.new_view(&self.tab, &file)?;
-            let mut shown = track.shown(id);
-            if let Some(filter) = &filter {
-                shown.highlights = filter.highlights();
-            }
-            let view = Arc::new(View {
+            let view = View {
                 id,
                 tab: self.tab.id,
                 opened_by: self.call.id(),
                 file,
                 track: Arc::clone(&track),
                 filter,
-            });
-            let is_wanted = self.answer(&ViewOpenAnswer { view: shown });
-            if is_wanted {
-                // In one step with the answer, so that no event about the view
-                // comes before it, and no `cancel` between the two.
-                hub.add_view(Arc::clone(&view));
-                filter::tell_first_count(&self.tab, &view);
-            }
-            is_wanted.then_some(view)
+            };
+            show(&mut hub, &self.tab, &self.call, view)
         };
-        let Some(view) = view else { return Ok(()) };
+        if !is_wanted {
+            files.let_go(view);
+            return Ok(());
+        }
         // After the pass was opened: an index that fails ends it.
         files.start_track(&track);
         filter::follow_count(files, &self.tab, &view);
@@ -463,9 +455,16 @@ impl Context {
         let view = self.app.files.hub().remove_view(&self.tab, request.view)?;
         // Without the lock of the hub: this can be the last use of a file. And
         // before the answer: after it, the pass of the view reads nothing more.
-        drop(view);
+        self.give_back(view);
         self.answer(&Empty {});
         Ok(())
+    }
+
+    fn give_back(&self, ended: Ended) {
+        if let Some(gate) = &self.app.hooks.end_gate {
+            gate.wait(&Cancel::new());
+        }
+        self.app.files.let_go(ended);
     }
 
     async fn profile(
@@ -481,6 +480,24 @@ impl Context {
         self.call.ended().await;
         Ok(())
     }
+}
+
+/// Answers a `view.open` and adds the view, in one step: no event about the view
+/// comes before the answer, and no `cancel` between the two. When the request has
+/// ended meanwhile, nothing is added. In both cases the view is given back, so that
+/// it is not dropped under the lock of the hub.
+pub(super) fn show(hub: &mut Hub, tab: &Tab, call: &Call, view: View) -> (Arc<View>, bool) {
+    let mut shown = view.track.shown(view.id);
+    if let Some(filter) = &view.filter {
+        shown.highlights = filter.highlights();
+    }
+    let view = Arc::new(view);
+    let is_wanted = tab.answer(call, &ViewOpenAnswer { view: shown });
+    if is_wanted {
+        hub.add_view(Arc::clone(&view));
+        filter::tell_first_count(tab, &view);
+    }
+    (view, is_wanted)
 }
 
 /// For the requests of later phases.

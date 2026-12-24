@@ -327,13 +327,8 @@ impl Files {
         // Once for each change that is told, and not at each look: a filter that
         // is opened later works on what the open handle reads.
         if what == FileChange::Changed {
-            let inside: Vec<_> = lock(&file.inside)
-                .values()
-                .filter_map(Weak::upgrade)
-                .collect();
-            for track in inside.iter().chain([&file.root]) {
-                track.job().has_changed();
-                self.passes().forget(track);
+            for track in file.tracks() {
+                self.passes().forget(&track);
             }
         }
     }

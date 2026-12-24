@@ -20,6 +20,7 @@ use rayon::ThreadPool;
 use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, sleep};
 
+use super::conditions::ChunkEnd;
 use super::passes::PassStops;
 use super::profiles::ProfileState;
 use super::{File, Files, Shown, lock, not_open};
@@ -106,9 +107,10 @@ struct IndexRun {
     is_running: bool,
     /// Why the last run ended early.
     failure: Option<Failure>,
-    /// The same, and it stays when the index is started again, because the passes
-    /// that it has ended are asked for the reason later.
-    ended_passes: Option<Failure>,
+    /// The last such failure, and how many there were. They stay when the index is
+    /// started again: the passes that they have ended ask for the reason later.
+    last_failure: Option<Failure>,
+    failures: u64,
     /// The pages were told of `failure`. Set only under the hub: a tab hears of
     /// it with the others, or after its `hello`.
     is_told: bool,
@@ -183,12 +185,24 @@ impl Track {
     /// early, that is the reason, and the pass itself only knows that it was
     /// given up, with [`Error::Changed`]. The file can have changed all the same,
     /// so the caller looks at the disk after that error.
-    pub(crate) fn failure_of_pass(&self, error: Error) -> Failure {
+    ///
+    /// `failures_before` is what [`index_failures`](Self::index_failures) said
+    /// before the pass was opened: one that came earlier has not ended it.
+    pub(crate) fn failure_of_pass(&self, error: Error, failures_before: u64) -> Failure {
         let of_index = match error {
-            Error::Changed => lock(&self.job.index).ended_passes.clone(),
+            Error::Changed => {
+                let run = lock(&self.job.index);
+                let is_new = run.failures > failures_before;
+                run.last_failure.clone().filter(|_| is_new)
+            }
             _ => None,
         };
         of_index.unwrap_or_else(|| error.into())
+    }
+
+    /// How often the index has ended early.
+    pub(crate) fn index_failures(&self) -> u64 {
+        lock(&self.job.index).failures
     }
 
     pub(crate) fn job(&self) -> &Arc<Job> {
@@ -269,6 +283,7 @@ impl Container for Track {
     ) -> Result<u32, Error> {
         // Only passes walk.
         self.stops.before_a_chunk(how.cancel)?;
+        let _end = ChunkEnd;
         self.job.container.walk(chunk, how, each)
     }
 
@@ -453,11 +468,6 @@ impl Job {
         }))
     }
 
-    /// The file has changed on disk. That is why its passes end now.
-    pub(super) fn has_changed(&self) {
-        lock(&self.index).ended_passes = None;
-    }
-
     /// What the other tabs were told when the index ended early, for a tab that
     /// was not there. The caller holds the hub.
     pub(super) fn missed_failure(&self) -> Option<Event> {
@@ -512,7 +522,8 @@ async fn index(files: Files, job: Arc<Job>) {
         };
         run.is_running = false;
         if run.failure.is_some() {
-            run.ended_passes = run.failure.clone();
+            run.last_failure = run.failure.clone();
+            run.failures += 1;
         }
         break;
     }
@@ -1045,5 +1056,29 @@ mod tests {
             assert!(job.missed_failure().is_none());
             files.stop();
         });
+    }
+
+    /// It has not ended a pass that was opened after it.
+    #[test]
+    fn an_old_failure_is_no_reason() {
+        let track = Track::root(
+            Weak::new(),
+            FileId(1),
+            Arc::new(Chunked),
+            PassStops::default(),
+        );
+        let fail = || {
+            let mut run = lock(&track.job.index);
+            run.last_failure = Some(Failure::new(ErrorCode::ReadFailed, "The disk is gone"));
+            run.failures += 1;
+        };
+        let code = |before| track.failure_of_pass(Error::Changed, before).code;
+        let before = track.index_failures();
+        assert_eq!(code(before), ErrorCode::Changed);
+        fail();
+        assert_eq!(code(before), ErrorCode::ReadFailed);
+        assert_eq!(code(track.index_failures()), ErrorCode::Changed);
+        let fault = track.failure_of_pass(Error::Fault, before);
+        assert_eq!(fault.code, ErrorCode::Internal);
     }
 }

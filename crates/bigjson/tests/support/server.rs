@@ -103,6 +103,13 @@ impl Server {
         std::mem::replace(&mut self.place, Place::new())
     }
 
+    /// Ends the server as the program does, and leaves its runtime running.
+    pub fn stop_running(&mut self) {
+        if let Some(running) = self.running.take() {
+            self.runtime.block_on(running.stop());
+        }
+    }
+
     pub fn running(&self) -> &Running {
         self.running.as_ref().expect("it runs until it is dropped")
     }
@@ -190,9 +197,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if let Some(running) = self.running.take() {
-            self.runtime.block_on(running.stop());
-        }
+        self.stop_running();
     }
 }
 

@@ -20,6 +20,7 @@ use bigjson_core::source::{SourceFile, first_record_offset};
 use same_file::is_same_file;
 use tokio::runtime::Handle;
 
+pub(crate) mod conditions;
 pub(crate) mod convert;
 mod hub;
 mod passes;
@@ -27,7 +28,7 @@ mod profiles;
 mod track;
 mod watch;
 
-pub(crate) use hub::{Hub, View};
+pub(crate) use hub::{Ended, Hub, View};
 pub(crate) use passes::{InUse, PassThreads};
 pub(crate) use track::{Track, Waiter};
 pub(crate) use watch::COLLECT_TIME;
@@ -38,6 +39,7 @@ use crate::folders::Folders;
 use crate::protocol::{self, ErrorCode, FileId, FileKind, OpenFile};
 use crate::server::testing::Hooks;
 use crate::server::work::Work;
+use conditions::Conditions;
 use passes::PassStops;
 use track::Pools;
 use watch::{Disk, Watcher};
@@ -62,6 +64,7 @@ struct Shared {
     caches: bool,
     pools: Pools,
     passes: PassThreads,
+    conditions: Conditions,
     stops: PassStops,
     pub work: Work,
     hooks: Hooks,
@@ -120,6 +123,7 @@ impl Files {
             caches,
             pools: Pools::default(),
             passes: PassThreads::new(work.clone()),
+            conditions: Conditions::default(),
             stops: PassStops::new(&hooks),
             work,
             watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
@@ -135,6 +139,10 @@ impl Files {
 
     pub(crate) fn passes(&self) -> &PassThreads {
         &self.shared.passes
+    }
+
+    pub(crate) fn conditions(&self) -> &Conditions {
+        &self.shared.conditions
     }
 
     /// Opens a file, or returns the open one and ignores `kind`. Blocks.
@@ -217,14 +225,31 @@ impl Files {
         let gone = hub.remove_file(id)?;
         hub.tell_files();
         drop(hub);
-        self.closed(&gone.file);
+        self.closed(gone);
         Ok(())
     }
 
     /// To be called after a file was taken out of the hub, without its lock.
-    pub(crate) fn closed(&self, file: &File) {
-        self.shared.watcher.unwatch(&file.path);
-        tracing::info!("Closed {:?}", file.path);
+    pub(crate) fn closed(&self, gone: hub::Gone) {
+        self.shared.watcher.unwatch(&gone.file.path);
+        tracing::info!("Closed {:?}", gone.file.path);
+        self.let_go_of_file(gone);
+    }
+
+    /// The same for a file that was closed or read again. Its passes are ended by
+    /// hand: a task that is at its end can hold it for a moment longer.
+    pub(crate) fn let_go_of_file(&self, gone: hub::Gone) {
+        for track in gone.file.tracks() {
+            self.passes().forget(&track);
+        }
+        self.let_go(gone);
+    }
+
+    /// Drops what was taken out of the hub, without its lock, and then the results
+    /// of the containers that nobody holds any more.
+    pub(crate) fn let_go<T>(&self, gone: T) {
+        drop(gone);
+        self.passes().tidy();
     }
 
     /// Reads the file again under the same id and ends all its views. Blocks.
@@ -239,7 +264,7 @@ impl Files {
         let gone = hub.replace_file(Arc::clone(&file))?;
         hub.tell_files();
         drop(hub);
-        drop(gone);
+        self.let_go_of_file(gone);
         self.start_again(&file);
         Ok(file)
     }
@@ -456,6 +481,13 @@ impl File {
             track.job().start_index(&Files { shared });
         }
         Ok(track)
+    }
+
+    /// All its containers that somebody holds.
+    fn tracks(&self) -> Vec<Arc<Track>> {
+        let inside = lock(&self.inside);
+        let inside = inside.values().filter_map(Weak::upgrade);
+        inside.chain([Arc::clone(&self.root)]).collect()
     }
 
     fn held(&self, key: &str) -> Option<Arc<Track>> {

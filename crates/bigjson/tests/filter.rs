@@ -159,6 +159,9 @@ fn a_filter_that_is_too_long_is_refused() {
     assert_eq!(load(server.running()).passes, 0);
     let view = tab.filter(&file, &too_long[..too_long.len() - 1]);
     assert_eq!(tab.counted(&view)["matched"], 2);
+    // Also when the same condition is open, without the blanks.
+    let fields = with_filter(&file, json!([]), &too_long);
+    assert_eq!(tab.refused("view.open", fields), "filter");
 }
 
 #[test]
@@ -233,6 +236,7 @@ fn a_failed_index_ends_the_passes() {
         message["ev"] == "error" && message["view"] == view["id"]
     });
     assert_eq!(error["code"], "read_failed");
+    assert_stopped_once(&mut tab, &view);
     let id = tab.send("view.window", window(&view, start(), 1, 1));
     let mut answer = tab.answer(id);
     if answer["end"] == "pending" {
@@ -241,7 +245,103 @@ fn a_failed_index_ends_the_passes() {
     assert_eq!(answer["code"], "read_failed");
 }
 
+/// The last count says that it has ended early, and nothing follows it. It comes
+/// before the reason, so it is in line when that is.
+fn assert_stopped_once(tab: &mut Tab, view: &Value) {
+    let last = tab.count_that(view, "the last count", |count| count["cancelled"] == true);
+    assert_eq!(last["done"], false);
+    tab.settle();
+    let id = &view["id"];
+    let more = tab.waiting.iter();
+    let more = more.filter(|message| message["ev"] == "view.count" && message["view"] == *id);
+    assert_eq!(more.count(), 0, "{:?}", tab.names());
+}
+
+/// A window that already looks for matches learns the reason, too.
+#[test]
+fn a_search_learns_why_the_index_has_failed() {
+    let (index_gate, gate) = (Gate::new(), PassGate::new());
+    let hooks = Hooks {
+        index_gate: Some(index_gate.clone()),
+        index_failure: Some(std::io::ErrorKind::TimedOut),
+        pass_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = (OpenAtEnd(index_gate.clone()), OpenPassesAtEnd(gate));
+    let view = tab.filter(&file, "n > 1");
+    let id = tab.send("view.window", window(&view, start(), 1, 1));
+    assert_eq!(tab.answer(id)["end"], "pending");
+    index_gate.open();
+    assert_eq!(tab.late(id)["code"], "read_failed");
+    assert_stopped_once(&mut tab, &view);
+}
+
+/// The file is shorter than it was, so no pass gets to its end.
+#[test]
+fn a_filter_on_a_file_that_was_cut_off_has_a_last_count() {
+    let (gate, server, mut tab, file, _opened) = held(3);
+    let (request, view) = open_view(&mut tab, &file, "n > 0");
+    let short = OpenOptions::new().write(true).open(server.path("a.jsonl"));
+    let short = short.expect("the file is there");
+    short.set_len(CHUNK_BYTES / 2).expect("it is cut off");
+    drop(short);
+    assert_eq!(tab.event("file.changed")["what"], "changed");
+    assert_stopped_once(&mut tab, &view);
+    tab.ask("cancel", json!({ "target": request }));
+
+    gate.open();
+    let (request, view) = open_view(&mut tab, &file, "n == 5");
+    assert_stopped_once(&mut tab, &view);
+    tab.ask("cancel", json!({ "target": request }));
+    tab.settle();
+    assert!(!has_message(&tab, "view.count"), "{:?}", tab.names());
+    assert!(!has_message(&tab, "error"), "{:?}", tab.names());
+}
+
+/// What a view gives back is given back when it is said to be closed.
+#[test]
+fn a_view_is_closed_before_the_answer() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        end_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let view = tab.filter(&file, "n > 1");
+    let id = tab.send("view.close", json!({ "view": view["id"] }));
+    wait_until("the end of the view", || gate.waiting() == 1);
+    // An answer that was given already would come before this one.
+    tab.settle();
+    assert!(!tab.waiting.iter().any(|message| message["re"] == id));
+    gate.open();
+    tab.answer(id);
+    assert_eq!(load(server.running()).passes, 0);
+}
+
 // ------------------------------------------------------------------- windows
+
+/// The chunks near the place on screen go first.
+#[test]
+fn a_hint_moves_the_pass() {
+    let chunks = 2 * pass_threads() + 6;
+    let (gate, _server, mut tab, file, _opened) = held(chunks);
+    let view = tab.filter(&file, "n > 0");
+    wait_until("all threads", || gate.waiting() == pass_threads());
+    let last = (chunks as u64 - 1) * CHUNK_BYTES;
+    let hint = json!({ "view": view["id"], "anchor": last.to_string() });
+    tab.ask("view.hint", hint);
+    gate.let_through(pass_threads() + 1);
+    let read = (pass_threads() as u64 + 1) * LINES;
+    let count = tab.count_that(&view, "the chunks", |count| count["checked"] == read);
+    let ticks = count["ticks"].as_array().expect("a list");
+    let in_the_last = ticks[DENSITY_PARTS - DENSITY_PARTS / chunks..].iter();
+    let in_the_last: u64 = in_the_last
+        .map(|tick| tick.as_u64().expect("a number"))
+        .sum();
+    assert!(in_the_last > 0, "the last chunk was not read");
+}
 
 #[test]
 fn a_filter_shows_only_matches() {
@@ -478,7 +578,7 @@ fn numbers_are_exact_when_the_index_is_done() {
         pass_gate: Some(gate.clone()),
         ..Hooks::default()
     };
-    let (_server, mut tab, file) = opened("a.jsonl", chunks_of_lines(chunks), hooks);
+    let (server, mut tab, file) = opened("a.jsonl", chunks_of_lines(chunks), hooks);
     let _opened = (OpenAtEnd(index_gate.clone()), OpenPassesAtEnd(gate.clone()));
     let last = chunks as u64 * LINES;
     let view = tab.filter(&file, &format!("n == {last}"));
@@ -487,6 +587,8 @@ fn numbers_are_exact_when_the_index_is_done() {
     // how many lie between them.
     wait_until("all threads", || gate.waiting() == pass_threads());
     let id = tab.send("view.window", at_the_end.clone());
+    // The next chunk is that of the window only when the pass knows of it.
+    wait_until("the search", || load(server.running()).passes == 2);
     gate.let_through(pass_threads() + 1);
     let (records, _) = tab.whole_window(id);
     assert_eq!(numbers(&records), [last]);
@@ -595,7 +697,10 @@ fn counts_are_not_too_frequent() {
     let mut tab = server.tab();
     let file = tab.open("a.jsonl");
     let begun = Instant::now();
-    let view = tab.filter(&file, "$bytes == 0");
+    let view = tab.filter(&file, "$bytes == 1");
+    // A search that finds nothing tells how far it is, just as often.
+    let search = tab.send("view.window", window(&view, start(), 1, 1));
+    assert_eq!(tab.answer(search)["end"], "pending");
     for chunk in 1..=CHUNKS {
         gate.let_through(1);
         wait_until("a chunk", || gate.read() as u64 == chunk);
@@ -611,8 +716,13 @@ fn counts_are_not_too_frequent() {
     }
     // One for each part of a second that has begun, the first and the last one.
     let per_second = u128::from(PROGRESS_EVENTS_PER_SECOND);
+    let mut late = 0;
+    while tab.late(search)["end"] == "pending" {
+        late += 1;
+    }
     let most = begun.elapsed().as_millis() * per_second / 1_000 + 2;
     assert!(events <= most, "{events} events, and {most} are allowed");
+    assert!(late <= most, "{late} of the search, and {most} are allowed");
     tab.settle();
     assert!(!has_message(&tab, "view.count"));
 }
@@ -762,6 +872,7 @@ fn a_fault_is_told_and_the_server_goes_on() {
         error,
         json!({ "ev": "error", "code": "internal", "message": MESSAGE, "view": view["id"] })
     );
+    assert_stopped_once(&mut tab, &view);
     let id = tab.send("view.window", window(&view, start(), 1, 1));
     let error = tab.answer(id);
     assert_eq!(
@@ -823,7 +934,7 @@ fn a_file_that_changed_in_place_ends_its_pass() {
     assert_eq!(tab.refused("view.window", fields), "changed");
     wait_until("the end of the work", || gate.waiting() == 0);
     assert_eq!(gate.read(), 0);
-    tab.settle();
+    assert_stopped_once(&mut tab, &view);
     assert!(!has_message(&tab, "error"), "{:?}", tab.names());
     // It is told once, and a filter that is opened now works all the same.
     gate.open();

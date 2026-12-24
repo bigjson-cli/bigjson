@@ -177,8 +177,8 @@ async fn ask<T: Send + 'static>(
         if matches!(error, Error::Changed) {
             context.app.files.check(&view.file);
         }
-        match view.filter {
-            Some(_) => view.track.failure_of_pass(error),
+        match &view.filter {
+            Some(filter) => filter.failure_of(&view.track, error),
             None => error.into(),
         }
     })
@@ -249,7 +249,7 @@ async fn matching_records(
                 pace.told(now);
                 told = checked;
             } else if checked != told {
-                later = pace.due(now);
+                later = pace.due(now, false);
                 if later.is_none() {
                     parts.send(part, checked);
                     pace.told(now);
