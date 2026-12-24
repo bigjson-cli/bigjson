@@ -47,7 +47,8 @@ const CONTAINER_CHECK_INTERVAL: Duration = Duration::from_millis(20);
 /// [`Passes::grown`] and [`Passes::forget`] on the thread of their caller. It only
 /// notes that there is something to ask, and returns at once.
 ///
-/// It can still be called once shortly after its [`Filtered`] was dropped.
+/// It can still be called shortly after its [`Filtered`] was dropped: once by each
+/// thread in [`Passes::work`] that was about to.
 pub type News = Arc<dyn Fn() + Send + Sync>;
 
 /// What a pass asks about each record: a condition now, a schema check in phase 4.
@@ -119,7 +120,12 @@ pub struct Verdict {
 /// - It calls `forget` when it closes a container. Nothing tells the passes that
 ///   the last [`Arc`] of a container is gone: its results would take memory until
 ///   the next chunk of any pass is done, a [`Filtered`] is opened or dropped, or
-///   [`kept_bytes`](Self::kept_bytes) is asked.
+///   [`kept_bytes`](Self::kept_bytes) is asked. These three drop all results that
+///   are of no use any more or too many, of every container.
+/// - It limits how many exports run at once. Each [`InOrder`] always waits for
+///   chunks, and all searches that wait take turns, chunk by chunk. So beside `n`
+///   exports a new search gets about every `n + 1`th chunk: a window that needs 10
+///   chunks waits for about 20 beside one export, and for about 90 beside 8.
 ///
 /// A test, a [`News`] and the reason of an error may own anything, also a
 /// [`Filtered`]: they are never called or dropped while the passes are locked. Only
@@ -176,7 +182,7 @@ impl Passes {
                 tell(news);
             }
             if let Some(job) = job {
-                self.run(&job);
+                self.run(job);
             }
         }
     }
@@ -216,25 +222,26 @@ impl Passes {
         }
     }
 
-    fn run(&self, job: &Job) {
-        let result = catch_unwind(AssertUnwindSafe(|| job.run(&self.alone)));
-        let result = result.unwrap_or(Err(Error::Fault));
+    fn run(&self, job: Box<Job>) {
         // The error of a source can hold anything. Only its kind and its text go
-        // behind the lock.
-        let result = result.map_err(|error| again(&error));
+        // behind the lock, and it is dropped here.
+        let result = guarded(|| job.run(&self.alone).map_err(|error| again(&error)));
+        let result = result.unwrap_or(Err(Error::Fault));
         let (news, gone) = {
             let mut state = self.state();
-            let news = state.commit(job, result);
+            let news = state.commit(&job, result);
             (news, state.clean(self.max_bytes))
         };
-        // This thread looks for the next chunk itself. But a chunk can also give
-        // the others work: the next numbers are known, or a chunk is to be tested
-        // again. Without this they would only come later, or not help.
+        // This only saves time. This thread itself takes the next chunk, also one
+        // that is to be tested again, and the others that wait for the number of a
+        // chunk look again after `CONTAINER_CHECK_INTERVAL`.
         self.work.notify_all();
         // An export that waits would look by itself, but later.
         self.answers.notify_all();
         tell(news);
-        drop(gone);
+        // This thread can be the last one to hold them.
+        guarded(|| drop(gone));
+        guarded(|| drop(job));
     }
 
     /// Ends every [`work`](Self::work), soon and for good.
@@ -321,11 +328,23 @@ impl Passes {
     }
 }
 
-/// Calls each of them. A panic in one does not end the thread. They are dropped
-/// here, and the lock is free.
+/// Calls each of them, and drops it. The lock is free.
 fn tell(news: Vec<News>) {
     for news in news {
-        let _ = catch_unwind(AssertUnwindSafe(|| news()));
+        guarded(move || news());
+    }
+}
+
+/// Runs something of the caller. A panic in it, or in what it drops, does not end
+/// the thread.
+fn guarded<T>(action: impl FnOnce() -> T) -> Option<T> {
+    match catch_unwind(AssertUnwindSafe(action)) {
+        Ok(result) => Some(result),
+        Err(carried) => {
+            // What a panic carries can panic again when it is dropped.
+            std::mem::forget(carried);
+            None
+        }
     }
 }
 

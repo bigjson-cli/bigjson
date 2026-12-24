@@ -46,11 +46,14 @@ fn search(filtered: &Filtered, from: u64, direction: Direction, most: usize) -> 
 }
 
 /// Another pass runs from its start to its end. A thread that has nothing better
-/// to do comes to it only then.
+/// to do comes to it only then. At the end no thread holds its container any more:
+/// one does for a moment after its last chunk was counted, and as long the result
+/// counts as one of an open container.
 #[track_caller]
 fn another_pass_runs(passes: &Arc<Passes>) {
     let other = lines(numbered(3, |_| true));
     wait_until_done(&open(passes, &other, "another", starts_with_x()));
+    wait_for("the threads to let go", || Arc::strong_count(&other) == 1);
 }
 
 #[test]
@@ -1540,12 +1543,22 @@ fn a_thread_can_be_the_last_to_hold_news() {
         let called = Mutex::new(called);
         let is_dropped = Arc::new(AtomicBool::new(false));
         let go_on = Arc::clone(&is_dropped);
+        // The first news are about the end of the index. Those about the chunk come
+        // when it was tested.
+        let tested = Arc::new(AtomicBool::new(false));
+        let was_tested = Arc::clone(&tested);
+        let test = Asks::new(move |_, _| {
+            tested.store(true, Ordering::SeqCst);
+            verdict(true)
+        });
         let news: super::News = Arc::new(move || {
             let _ = &own;
-            let _ = lock(&called).send(());
-            wait_for("the hold to be dropped", || go_on.load(Ordering::SeqCst));
+            if was_tested.load(Ordering::SeqCst) {
+                let _ = lock(&called).send(());
+                wait_for("the hold to be dropped", || go_on.load(Ordering::SeqCst));
+            }
         });
-        let filtered = passes.open(&dynamic(&file), "x", starts_with_x(), 0, 0, news);
+        let filtered = passes.open(&dynamic(&file), "x", test, 0, 0, news);
         let _workers = workers(&passes, 1);
         is_called.recv_timeout(PATIENCE).expect("it is told");
         drop(filtered);
@@ -1819,4 +1832,274 @@ fn a_closed_container_does_not_count() {
     // Nothing else happens in between.
     assert_eq!(passes.kept_bytes(), 0);
     assert!(passes.state().passes.is_empty());
+}
+
+fn asks_back(passes: &Arc<Passes>) -> Arc<dyn RecordTest> {
+    Arc::new(AsksBack(AsksAtItsEnd(Arc::clone(passes))))
+}
+
+/// A kept result whose test asks the passes when it goes, and the file that keeps
+/// it: without the file it is of no use.
+fn kept_until_closed(passes: &Arc<Passes>) -> Arc<crate::jsonl::Lines> {
+    let file = lines(numbered(1, |_| true));
+    wait_until_done(&open(passes, &file, "kept", asks_back(passes)));
+    wait_for("the threads to let go", || Arc::strong_count(&file) == 1);
+    file
+}
+
+#[test]
+fn a_hold_that_goes_drops_a_pass_without_a_lock() {
+    without_a_deadlock(|| {
+        let passes = Passes::new();
+        let file = lines(numbered(1, |_| true));
+        // Nothing was tested, so nothing is kept.
+        drop(open(&passes, &file, "x", asks_back(&passes)));
+        assert!(passes.state().passes.is_empty());
+    });
+}
+
+#[test]
+fn a_pass_that_begins_drops_another_without_a_lock() {
+    without_a_deadlock(|| {
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        drop(kept_until_closed(&passes));
+        let file = Spy::new("file", lines(numbered(1, |_| true)), Gate::shut());
+        let _filtered = open(&passes, &file, "x", starts_with_x());
+        assert_eq!(passes.state().passes.len(), 1);
+        file.gate.let_through(1);
+    });
+}
+
+#[test]
+fn a_thread_drops_a_pass_without_a_lock() {
+    without_a_deadlock(|| {
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        let kept = kept_until_closed(&passes);
+        let file = Spy::new("file", lines(numbered(1, |_| true)), Gate::shut());
+        let filtered = open(&passes, &file, "x", starts_with_x());
+        wait_for("the chunk", || file.gate.waiting() == 1);
+        drop(kept);
+        assert_eq!(passes.state().passes.len(), 2);
+        file.gate.let_through(1);
+        wait_until_done(&filtered);
+        assert_eq!(passes.state().passes.len(), 1);
+    });
+}
+
+#[test]
+fn asking_for_the_size_drops_a_pass_without_a_lock() {
+    without_a_deadlock(|| {
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        drop(kept_until_closed(&passes));
+        assert_eq!(passes.state().passes.len(), 1);
+        assert_eq!(passes.kept_bytes(), 0);
+    });
+}
+
+/// The reason of a failed read, which panics when it is shown, or when it goes.
+#[derive(Debug)]
+struct Panics {
+    when_shown: bool,
+}
+
+impl std::fmt::Display for Panics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        assert!(!self.when_shown, "a fault that a test makes");
+        f.write_str("the disk is gone")
+    }
+}
+
+impl Drop for Panics {
+    fn drop(&mut self) {
+        // A second panic at once would end the process.
+        assert!(self.when_shown, "a fault that a test makes");
+    }
+}
+
+impl std::error::Error for Panics {}
+
+#[test]
+fn a_reason_that_panics_ends_only_its_pass() {
+    for when_shown in [true, false] {
+        let source = Before(numbered(3, |_| true), move |_| {
+            Err(Error::Read(io::Error::other(Panics { when_shown })))
+        });
+        let failure = fails_alone(&lines_of(Arc::new(source)), starts_with_x());
+        assert_eq!(failure.code(), ErrorCode::Internal);
+    }
+}
+
+/// Something of the caller that panics when it goes.
+struct PanicsAtItsEnd;
+
+impl Drop for PanicsAtItsEnd {
+    fn drop(&mut self) {
+        assert!(thread::panicking(), "a fault that a test makes");
+    }
+}
+
+/// Neither news, nor a test, nor what a panic carries can end a thread.
+#[test]
+fn what_panics_at_its_end_ends_no_thread() {
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+
+    let (called, is_called) = mpsc::channel();
+    let called = Mutex::new(called);
+    let is_dropped = Arc::new(AtomicBool::new(false));
+    let go_on = Arc::clone(&is_dropped);
+    let own = PanicsAtItsEnd;
+    let news: super::News = Arc::new(move || {
+        let _ = &own;
+        let _ = lock(&called).send(());
+        wait_for("the hold to be dropped", || go_on.load(Ordering::SeqCst));
+    });
+    let file = lines(numbered(1, |_| true));
+    let filtered = passes.open(&dynamic(&file), "x", starts_with_x(), 0, 0, news);
+    is_called.recv_timeout(PATIENCE).expect("it is told");
+    drop(filtered);
+    is_dropped.store(true, Ordering::SeqCst);
+    another_pass_runs(&passes);
+
+    // The thread is the last to hold this test.
+    let began = Arc::new(AtomicBool::new(false));
+    let (reached, own) = (Arc::clone(&began), PanicsAtItsEnd);
+    let test = Asks::new(move |_, cancel| {
+        let _ = &own;
+        reached.store(true, Ordering::SeqCst);
+        wait_for("the signal", || cancel.is_cancelled());
+        Err(Error::Cancelled)
+    });
+    let filtered = open(&passes, &file, "y", test);
+    wait_for("the first record", || began.load(Ordering::SeqCst));
+    drop(filtered);
+    another_pass_runs(&passes);
+
+    let test = Asks::new(|_, _| std::panic::panic_any(PanicsAtItsEnd));
+    let filtered = open(&passes, &file, "z", test);
+    wait_for("the failure", || filtered.failure().is_some());
+    another_pass_runs(&passes);
+}
+
+/// Two files of 100 chunks that share a list of walks. The first one has a match
+/// in its chunk 49.
+fn two_files() -> (Arc<Spy<crate::jsonl::Lines>>, Arc<Spy<crate::jsonl::Lines>>) {
+    let one = Spy::new("one", lines(numbered(100, |n| n == 392)), Gate::open());
+    let other = Arc::new(Spy {
+        name: "other",
+        walks: Arc::clone(&one.walks),
+        gate: Gate::shut(),
+        asked: AtomicUsize::new(0),
+        inner: lines(numbered(100, |_| false)),
+    });
+    (one, other)
+}
+
+/// After 50 chunks of the first file (`e`), the other one (`h`) has begun. From
+/// there on they take turns, until the first one has had 50 more.
+#[track_caller]
+fn they_take_turns(walks: &Mutex<Vec<(&'static str, u64)>>) {
+    wait_for("both", || lock(walks).len() == 200);
+    let names: String = lock(walks)[50..]
+        .iter()
+        .map(|(name, _)| &name[2..3])
+        .collect();
+    assert_eq!(names, "h".to_owned() + &"eh".repeat(50) + &"h".repeat(49));
+}
+
+#[test]
+fn an_export_that_begins_in_a_pause_gets_no_start() {
+    let passes = Passes::new();
+    let (one, other) = two_files();
+    let first = open(&passes, &one, "x", starts_with_x());
+    first.stop_counting();
+    let mut early = first.search(0, Direction::Forward, true);
+    let _workers = workers(&passes, 1);
+    // It has what it wants, so nobody waits when the export begins.
+    wait_for("the match", || {
+        one.walked().len() == 50 && passes.state().sleeping == 1
+    });
+    let second = open(&passes, &other, "x", starts_with_x());
+    second.stop_counting();
+    let _all = second.in_order();
+    wait_for("the export", || other.gate.waiting() == 1);
+    let found = early.next(5, &Cancel::new()).expect("it reads");
+    assert_eq!(
+        (starts(&found.records), found.end),
+        (vec![392 * 8], End::Pending)
+    );
+    other.gate.let_through(usize::MAX);
+    they_take_turns(&one.walks);
+}
+
+#[test]
+fn a_search_that_begins_while_an_export_waits_gets_no_start() {
+    let passes = Passes::new();
+    let (whole, other) = two_files();
+    let text = numbered(100, |_| false);
+    let one = Arc::new(Spy {
+        name: "one",
+        walks: Arc::clone(&whole.walks),
+        gate: Gate::open(),
+        asked: AtomicUsize::new(0),
+        inner: lines(&text[..text.len() / 2]),
+    });
+    let first = open(&passes, &one, "x", starts_with_x());
+    first.stop_counting();
+    let _all = first.in_order();
+    let _workers = workers(&passes, 1);
+    wait_for("the end of the file", || {
+        one.walked().len() == 50 && passes.state().sleeping == 1
+    });
+    let second = open(&passes, &other, "x", starts_with_x());
+    second.stop_counting();
+    let _long = second.search(0, Direction::Forward, true);
+    wait_for("the search", || other.gate.waiting() == 1);
+    grow(&one.inner, text);
+    passes.grown(&dynamic(&one));
+    other.gate.let_through(usize::MAX);
+    they_take_turns(&one.walks);
+}
+
+/// As `an_export_goes_on_while_searches_keep_coming`, and the next search is there
+/// each time before the thread looks for its next chunk.
+#[test]
+fn a_new_search_that_is_always_there_leaves_an_export_its_share() {
+    let passes = Passes::new();
+    let (export, searched) = two_files();
+    let filtered = open(&passes, &export, "none", starts_with(b'z'));
+    filtered.stop_counting();
+    let _all = filtered.in_order();
+    export.gate.shut_again();
+    // Every record matches, so each search has enough after one chunk.
+    let found = open(&passes, &searched, "all", starts_with(b'a'));
+    found.stop_counting();
+    let mut searches = Vec::new();
+    let _workers = workers(&passes, 1);
+    let mut names = String::new();
+    for step in 1..=61 {
+        wait_for("the next chunk", || {
+            lock(&export.walks).len() == step
+                && export.gate.waiting() + searched.gate.waiting() == 1
+        });
+        let name = lock(&export.walks)[step - 1].0;
+        names += &name[2..3];
+        // The last one has its chunk now, so another one comes.
+        if name == "other" || searches.is_empty() {
+            let from = searches.len() as u64 * CHUNK;
+            searches.push(found.search(from, Direction::Forward, true));
+        }
+        let gate = if name == "other" {
+            &searched.gate
+        } else {
+            &export.gate
+        };
+        gate.let_through(1);
+    }
+    assert_eq!(names, "e".to_owned() + &"eh".repeat(30));
+    export.gate.let_through(usize::MAX);
+    searched.gate.let_through(usize::MAX);
 }

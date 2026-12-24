@@ -29,6 +29,9 @@ pub(super) struct State {
     pub(super) passes: BTreeMap<u64, Pass>,
     /// Counts passes, holds, wishes and turns.
     clock: u64,
+    /// How far the line of the searches has come: where the one that got the last
+    /// chunk stands since then. It never goes down, also when nobody waits.
+    floor: u64,
     /// The threads that wait until something is to be tested.
     #[cfg(test)]
     pub(super) sleeping: usize,
@@ -126,10 +129,11 @@ pub(super) struct Wish {
     pub(super) cursor: Option<Cursor>,
     /// How many matches the search still wants. 0: it has enough for now.
     pub(super) wanted: usize,
-    /// The chunks that it has had. The search with the fewest goes first. One that
-    /// comes, or comes back after a pause, begins with the fewest of those that
-    /// wait at that time. So it cannot make up for the time when it was not
-    /// there, and a stream of new ones does not hold up one that takes long.
+    /// Its place in the line: the search with the lowest one goes first, and each
+    /// chunk that it gets moves it back by one. One that joins the line, because it
+    /// is new or was not waiting for a while, begins at [`State::floor`] or, when
+    /// that is further back, where it was. So nobody makes up for a time in which
+    /// it did not wait, and a stream of new searches does not hold up a long one.
     served: u64,
     /// Whether there was a chunk for it when a thread last looked.
     is_in_line: bool,
@@ -375,8 +379,10 @@ impl State {
     pub(super) fn next(&mut self) -> (Next, Vec<News>) {
         let mut news = Vec::new();
         let mut asks_again = false;
-        // For each search that waits: its pass, itself and the chunk.
-        let mut wished: Vec<(u64, u64, u64)> = Vec::new();
+        // The search that is first in line, and of several the oldest: its place and
+        // number, its pass, and the chunk.
+        let mut wished: Option<((u64, u64), u64, u64)> = None;
+        let floor = self.floor;
         let mut counted: Option<(u64, u64, u64)> = None;
         for (&id, pass) in &mut self.passes {
             if !pass.is_used() || pass.failure.is_some() {
@@ -392,11 +398,22 @@ impl State {
                 news.extend(pass.news());
             }
             let ready = pass.ready(&*container);
-            for (&wish, waiting) in &pass.wishes {
-                if let Some(chunk) = pass.wished_chunk(waiting, ready) {
-                    wished.push((id, wish, chunk));
+            let mut wishes = std::mem::take(&mut pass.wishes);
+            for (&number, wish) in &mut wishes {
+                let chunk = pass.wished_chunk(wish, ready);
+                let was_in_line = std::mem::replace(&mut wish.is_in_line, chunk.is_some());
+                let Some(chunk) = chunk else {
+                    continue;
+                };
+                if !was_in_line {
+                    wish.served = wish.served.max(floor);
+                }
+                let rank = (wish.served, number);
+                if wished.is_none_or(|(best, ..)| rank < best) {
+                    wished = Some((rank, id, chunk));
                 }
             }
+            pass.wishes = wishes;
             let counts = pass.holds.values().any(|hold| hold.counts);
             if counts
                 && counted.is_none_or(|(turn, ..)| pass.turn < turn)
@@ -407,8 +424,16 @@ impl State {
             let is_waited_for = counts || pass.wishes.values().any(|wish| wish.wanted > 0);
             asks_again |= is_waited_for && (!pass.is_complete || ready < pass.slots.len() as u64);
         }
-        let job = match (self.first_in_line(&wished), counted) {
-            (Some((id, chunk)), _) => self.begin(id, chunk),
+        let job = match (wished, counted) {
+            (Some(((served, number), id, chunk)), _) => {
+                // Nobody in the line stands before the floor, so it never goes down.
+                self.floor = served + 1;
+                let pass = self.passes.get_mut(&id);
+                if let Some(wish) = pass.and_then(|pass| pass.wishes.get_mut(&number)) {
+                    wish.served = served + 1;
+                }
+                self.begin(id, chunk)
+            }
             (None, Some((_, id, chunk))) => {
                 let now = self.tick();
                 if let Some(pass) = self.passes.get_mut(&id) {
@@ -422,46 +447,6 @@ impl State {
             Next::Test(Box::new(job))
         });
         (next, news)
-    }
-
-    /// Which of the searches that wait gets its chunk: the one that has had the
-    /// fewest, and of those the oldest. Gives its pass and the chunk.
-    fn first_in_line(&mut self, waiting: &[(u64, u64, u64)]) -> Option<(u64, u64)> {
-        let is_waiting = |id, wish| {
-            waiting
-                .iter()
-                .any(|&(pass, one, _)| (pass, one) == (id, wish))
-        };
-        let mut fewest: Option<u64> = None;
-        for (&id, pass) in &mut self.passes {
-            for (&number, wish) in &mut pass.wishes {
-                wish.is_in_line &= is_waiting(id, number);
-                if wish.is_in_line {
-                    fewest = Some(fewest.map_or(wish.served, |fewest| fewest.min(wish.served)));
-                }
-            }
-        }
-        let mut first: Option<((u64, u64), u64, u64)> = None;
-        for &(id, number, chunk) in waiting {
-            let Some(wish) = self.wish_mut(id, number) else {
-                continue;
-            };
-            if !wish.is_in_line {
-                wish.is_in_line = true;
-                wish.served = wish.served.max(fewest.unwrap_or(0));
-            }
-            let rank = (wish.served, number);
-            if first.is_none_or(|(best, ..)| rank < best) {
-                first = Some((rank, id, chunk));
-            }
-        }
-        let ((_, number), id, chunk) = first?;
-        self.wish_mut(id, number)?.served += 1;
-        Some((id, chunk))
-    }
-
-    fn wish_mut(&mut self, pass: u64, wish: u64) -> Option<&mut Wish> {
-        self.passes.get_mut(&pass)?.wishes.get_mut(&wish)
     }
 
     fn begin(&mut self, id: u64, index: u64) -> Option<Job> {
