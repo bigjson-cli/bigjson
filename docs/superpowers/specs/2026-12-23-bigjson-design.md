@@ -146,7 +146,7 @@ The open questions, a to d, and their defaults are in the table on the first pag
 | `npm/` | Launcher and platform packages | `npx bigjson`, `npm install -g bigjson` | the built binaries |
 | `xtask/` | Developer commands: `gen` writes test files, `npm` assembles the npm packages | `cargo xtask <command>` | `bigjson-core` for `gen` only |
 
-The core runs on blocking threads. Passes run on a rayon pool of (cores − 1) threads, at least 1, so one core stays free for answers to the UI.
+The core runs on blocking threads. Passes run on (cores − 1) threads of their own, at least 1, so one core stays free for answers to the UI.
 
 Modules of `bigjson-core`:
 
@@ -171,7 +171,7 @@ For the modules whose interfaces phase 0 fixes (all but the last four), the colu
 
 Modules of `crates/bigjson`: `cli`, `server` (HTTP routes and access checks), `protocol` (message types), `session` (one per WebSocket: requests, views), `files` (the open files, shared by all tabs), `browse` (`fs.*`, drop, upload), `prefs`, `assets` (the embedded UI), `failure` (one error type for everything that is reported to a page), `folders` (where the cache, the copies and the preferences lie).
 
-Intended crates: clap, axum (with its WebSocket support), tokio, serde, serde_json (with raw values), rayon, memchr, roaring, regex, jsonschema, notify, rust-embed, directories, open, ts-rs, sha2, mimalloc (the musl allocator is slow with many threads; a benchmark must confirm this), proptest, criterion. Names and versions were checked on 2026-12-23. See section 22.
+Intended crates: clap, axum (with its WebSocket support), tokio, serde, serde_json (with raw values), rayon, memchr, regex, jsonschema, notify, rust-embed, directories, open, ts-rs, sha2, mimalloc (the musl allocator is slow with many threads; a benchmark must confirm this), proptest, criterion. Names and versions were checked on 2026-12-23. See section 22.
 
 Added for phase 1: `if-addrs` 0.16.0, used by `crates/bigjson` to list the computer's network addresses for `--host 0.0.0.0` and `--host ::`. Checked on 2026-12-23: it is the newest version, its licence is MIT OR BSD-3-Clause, and it builds with Rust 1.96.0 on macOS arm64. Linux and Windows are not checked.
 
@@ -362,7 +362,7 @@ All are exact: they never change a result.
 5. The count is shown as "so far" until every chunk is done.
 
 ```text
-UI                                      server                     rayon pool
+UI                                      server                     pass threads
  | view.open {filter} ------------------> | compile, start pass -----> |
  | <------------------- re: view          |                            | chunks near
  | view.window from the anchor ---------> | moves chunks to the front  | the anchor
@@ -1257,3 +1257,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 19 | 1d waits for 1a, 1b and 1e | The sentence below the table adds 1f-1 | Its last check uses the real page |
 | 6, 15 | "Reopen as …" is in the file's menu, which was described nowhere | A button `More` in the file's row in the sidebar opens it; the UI reference describes it | The preview has no menu for a file |
 | 20 | The limits did not name the length of a copy's name | 255 bytes | The table gathers the limits of this document |
+| 4, 8 | Passes run on a rayon pool; `roaring` is among the intended crates | They run on threads of their own, as many as before; `roaring` is not in the list | The result of a chunk is small enough for a form of our own, and a pass waits, takes turns and re-orders its chunks, which a pool does not do |
