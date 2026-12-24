@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The Open dialog.
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import { failure, until } from './backend.ts';
@@ -281,4 +281,65 @@ it('an older list of a folder that comes late is dropped', async () => {
   answers.get('/data')?.();
   await settle();
   expect(names()).toEqual(['in /var.json']);
+});
+
+describe('the first folder and what the user writes', () => {
+  const FILE = '/var/log/shop/events-2026-12.jsonl';
+  /** The dialog is open, and the answer with its first folder is held back. */
+  async function opening() {
+    const { backend } = await openPage({ samples: SAMPLE_FILES }, (made) => {
+      made.reply = ({ op }) => (op === 'fs.list' ? 'hold' : undefined);
+    });
+    $('open-files').click();
+    expect(path().value).toBe('');
+    return backend;
+  }
+  /** As a paste does it: the text goes where the caret is, in one go. */
+  function paste(text: string): void {
+    path().setRangeText(text, path().selectionStart ?? 0, path().selectionEnd ?? 0, 'end');
+    path().dispatchEvent(new Event('input'));
+  }
+
+  it('a path that is there before the answer stays', async () => {
+    const backend = await opening();
+    paste(FILE);
+    backend.release();
+    await until(() => !primary().disabled, 'the button');
+    expect(path().value).toBe(FILE);
+    expect(selected()).toEqual(['events-2026-12.jsonl']);
+  });
+
+  it('a name without a folder stays too', async () => {
+    const backend = await opening();
+    paste('ev');
+    backend.release();
+    await until(() => rows().length > 0, 'the folder');
+    expect(path().value).toBe('ev');
+  });
+
+  it('a whole path behind the folder stands alone', async () => {
+    const backend = await opening();
+    path().select(); // empty still: the answer comes before the text
+    backend.release();
+    await until(() => path().value !== '', 'the folder');
+    const folder = path().value;
+    expect(folder).toMatch(/\/$/);
+    path().setSelectionRange(folder.length, folder.length);
+    paste(FILE);
+    expect(path().value).toBe(FILE);
+    await until(() => !primary().disabled, 'the button');
+  });
+
+  it('what goes on from the folder is left alone', async () => {
+    const backend = await opening();
+    backend.release();
+    await until(() => path().value !== '', 'the folder');
+    const folder = path().value;
+    for (const more of ['events', '-2026', '/tmp/x']) {
+      path().setSelectionRange(path().value.length, path().value.length);
+      paste(more);
+    }
+    // Only directly behind the folder that the page has written.
+    expect(path().value).toBe(`${folder}events-2026/tmp/x`);
+  });
 });
