@@ -6,7 +6,7 @@ This document describes the preview as built. It is for the people who port it t
 
 Run: `node design/mockup/serve.mjs`, then open `http://localhost:4173`. Tests: `npm test` in `design/mockup` (222 tests pass).
 
-Contents: 1 Layout · 2 Tokens · 3 Controls · 4 Data view · 5 Filter bar · 6 Schema check · 7 Editing · 8 Files · 9 Status bar · 10 Keyboard · 11 Wording · 12 Simulation · 13 Accessibility · 14 Modules.
+Contents: 1 Layout · 2 Tokens · 3 Controls · 4 Data view · 5 Filter bar · 6 Schema check · 7 Editing · 8 Files · 9 Status bar · 10 Keyboard · 11 Wording · 12 Simulation · 13 Accessibility · 14 Modules · 15 Sessions · 16 Indexes · 17 Storage · 18 Keyboard, narrow windows, wording and roles of 15 to 17.
 
 ---
 
@@ -652,7 +652,7 @@ All toast texts are in section 11. A toast raised while a dialog is open is plac
 - Head `Files` with the number of open files.
 - Row: name; info `FORMAT · N records · SIZE` or `FORMAT · indexing N%`. A billion or more is written `1.2 billion`. The record figure is the file's own, not changed by pending edits.
 - A 6px yellow dot (tooltip `Has pending changes`) marks a file with pending changes.
-- **The file's menu [product]**: opened by `More` in the file's row in the sidebar. For a JSONL file it has `Reopen as JSON`, for a document `Reopen as JSONL`. The entry reloads the file as the other kind (`file.reload` with `as`). The menu behaves like every other menu (section 3, "Popovers and menus"): `↑` `↓` move, `Esc` closes it and gives the focus back to the button. In phase 1 it has this one entry; later phases may add to it.
+- **The file's menu [product]**: opened by `More` in the file's row in the sidebar. For a JSONL file it has `Reopen as JSON`, for a document `Reopen as JSONL`. The entry reloads the file as the other kind (`file.reload` with `as`). The menu behaves like every other menu (section 3, "Popovers and menus"): `↑` `↓` move, `Esc` closes it and gives the focus back to the button. In phase 1 it has this one entry; later phases may add to it. Phase 2x adds `Indexes…` (section 16).
 - **Close**: with no pending changes, at once. Otherwise: title `Close FILE?`, text `Its N pending change(s) will be lost. The file on disk stays as it is.`, buttons `Cancel`, `Close without saving`. Closing the active file activates the file now at that position (or the last). Closing drops all state of the file.
 
 ### Open files dialog
@@ -926,3 +926,234 @@ All in `design/mockup/js/`. "Logic" means no DOM or UI code.
 | `recount.js` | Adjusts a count after edits without a new pass | Logic |
 | `data.js` | Generated sample files | Logic (simulation) |
 | `worker.js` | Web Worker: counting pass and field profile | Logic |
+
+---
+
+## 15. Sessions **[product]**
+
+The preview has no sessions. Everything in sections 15 to 18 is **[product]**, for phase 2x. It uses the controls of section 3 and adds no new kind. Rules: the design document, section 14a. "Browser tab" is written in full here, because a file is sometimes called a tab too.
+
+### The session button
+
+In the top bar, after the wordmark and before the divider.
+
+```text
+[=] bigjson  [ api errors v ] |  ~/logs/ events.jsonl  JSONL          Open…  ?  o
+[=] bigjson  [ No session v ] |  ~/logs/ events.jsonl  JSONL          Open…  ?  o
+```
+
+- Shows the name of the open session, or `No session` in the muted colour. At most 180px wide, cut with an ellipsis; the tooltip has the full name.
+- A click opens a menu. With a session: `Rename…`, `Duplicate…`, `Leave the session`, divider, the five other sessions that were used last, divider, `New session…`, `All sessions…`, `Storage…`. Without one: `Save as session…` (only when a file is open), divider, the five sessions, divider, and the same three.
+- In the menu, a session that is open elsewhere is disabled, with the hint `open elsewhere`.
+
+### The dialog `Sessions`
+
+`All sessions…`, or `Shift S`. A dialog of 560px (section 1, "Dialogs").
+
+```text
++ Sessions ------------------------------------------------ x +
+|  Find a session                                             |
+|                                                             |
+|  > api errors                    open      3 files          |
+|    events.jsonl, users.jsonl, …      1.2 GB   now       ... |
+|                                                             |
+|    march import                            212 files        |
+|    part-0001.jsonl, part-0002.jsonl, …  96 MB   2 days  ... |
+|                                                             |
+|    old audit                 open elsewhere  1 file         |
+|    audit.json                         4 MB   3 weeks    ... |
+|                                                             |
+|    broken-one-11aa22bb       cannot be read                 |
+|                                                             |
+|  In ~/work/shop/sessions                                    |
+|                          [ New session… ] [ Open ]          |
++-------------------------------------------------------------+
+```
+
+- A list (`role="listbox"`), the one used last first. Each row: name; its state, when it has one (`open`, `open elsewhere`, `cannot be read`); number of files; the first three file names; size on the disk; last use (`now`, `5 minutes`, `2 days`, then the date).
+- `↑` `↓` `Home` `End` move, `Enter` or a double-click opens. `Open` is disabled for the open session and for one that is open elsewhere or cannot be read.
+- `More` in a row: `Open`, `Rename…`, `Duplicate…`, divider, `Delete…` (danger). For the open session, `Delete…` is disabled with the hint `leave it first`. For one that cannot be read, only `Delete…`.
+- `Find a session` filters by a substring of the name or of the three file names, in any case. It is there from eight sessions on.
+- Below the list: `In FOLDER`, the folder of the sessions.
+- Without sessions: `No sessions yet. A session remembers files, filters, places and indexes.` and `New session…`.
+- The dialog stays open after a rename, a duplicate or a delete, and the focus goes to the changed row, or to the next one after a delete.
+
+### New, rename, duplicate, delete
+
+| Dialog | Content | Buttons |
+|---|---|---|
+| `New session` | `Name`; when files are open, two choices: `Keep the N open files` (chosen) and `Start empty` | `Cancel`, `Create` |
+| `Save as session` | `Name`, with the name of the active file without its extension, selected; `Remembers the open files, their filters and places.` | `Cancel`, `Save` |
+| `Rename session` | `Name`, selected | `Cancel`, `Rename` |
+| `Duplicate session` | `Name`, with `NAME copy`; `Indexes are built again when it is opened.` | `Cancel`, `Duplicate` |
+| `Delete NAME?` | `This deletes the session, its filters, indexes and copies (SIZE). Your files stay as they are.` When it has copies of a pipe: `It also deletes N copies of data that came through a pipe. There is no other copy.` | `Cancel`, `Delete` (destructive) |
+
+An error stands below the field at once when `Enter` or the button is pressed: `A name has 1 to 64 characters, without / and \` · `There is a session NAME already`.
+
+### Switching
+
+- Opening another session closes all files. The button in the top bar shows the new name at once, and the data view shows `Opening NAME…` until the first file is there.
+- When an export runs: title `An export is running`, text `Opening another session stops it.`, buttons `Cancel`, `Stop it and switch`.
+- Every browser tab follows. One in which nobody asked for it shows the toast `Session NAME was opened in another tab`.
+- `Leave the session` closes all files and shows the empty screen. Toast: `Left NAME. Everything in it is saved.`
+
+### Restoring
+
+- The active file comes first, at its place and with its filter. The filter counts again. Other files restore when they are activated, as on a change of files (section 8).
+- When the file has changed: a banner like that of a changed file, but quiet: `This file changed since the session was used. The place can differ.` with `×`.
+- A filter that no longer compiles stays in the input as a draft, with its error; all records are shown.
+
+### Files that are not there
+
+They stay in the file list, below the open ones, in the muted colour. They cannot be made active.
+
+```text
+  Files 3
+  | events.jsonl
+  |   JSONL · 2,953,052 records · 1 GB
+    users.jsonl                         ...
+      not found
+    prices.json                         ...
+      not opened: somebody else made this session
+```
+
+- The second line has the reason: `not found` · `may not be read` · `outside the folders of --root` · `not opened: somebody else made this session` · otherwise the message. The tooltip has the full path.
+- A click, `Enter`, or `More` opens a menu: `Try again` (or `Open` for one that was not opened on sight), `Find it…` (the Open dialog, which picks one file), divider, `Take out of the session`.
+- When files were not opened on sight, a banner above the data view: `This session was made by somebody else. N files were not opened.` with `Show them` (a dialog with their full paths) and `Open them all`.
+- With all files missing, the content shows `None of the files of this session could be opened`, with the list in the sidebar.
+
+### The empty screen
+
+```text
+        Drop JSON or JSONL files here
+               [ Open files… ]
+        or run: npx bigjson big.jsonl
+
+        Go on with
+        api errors          3 files     2 days
+        march import      212 files     3 weeks
+        All sessions…
+```
+
+- `Go on with` lists at most five sessions, the one used last first, as buttons. It is left out when there are none.
+- With an open session that has no file: `NAME has no files yet` in place of the first line, and no list.
+
+### Closing a file
+
+With a session, closing a file takes it out of the session. When it has indexes on fields, bigjson asks: title `Take FILE out of the session?`, text `Its N indexes (SIZE) are deleted. The file stays as it is.`, buttons `Cancel`, `Take out`.
+
+---
+
+## 16. The panel `Indexes` **[product]**
+
+A drawer (section 1, "Drawer") for the container on the screen. Opened by `Indexes…` in the file's `More` menu, by `Index this field` in the field card, by the hint in the status bar, or by `I`.
+
+```text
++ Indexes ----------------------------------------- x +
+|  events.jsonl                                       |
+|                                                     |
+|  RECORDS                                            |
+|  Where each record starts                       ... |
+|  ready · 185 kB · today, 14:02                      |
+|                                                     |
+|  FIELDS                                     2 of 16 |
+|  level                                          ... |
+|  ready · 3 MB · today, 14:02                        |
+|  ts                                             ... |
+|  building 40% · 38 MB                               |
+|  [=========>                ]                       |
+|                                                     |
+|  [ Field to index                      v ] [ Add ]  |
+|                                                     |
+|  An index makes filters on its field fast, also     |
+|  when the file is larger than your memory. Filters  |
+|  that search the whole record do not use it.        |
+|-----------------------------------------------------|
+|  41 MB of 50 GB used                     Storage…   |
++-----------------------------------------------------+
+```
+
+| State | Second line |
+|---|---|
+| `building` | `building N% · SIZE` with a 2px progress bar; `More` has `Stop` |
+| `ready` | `ready · SIZE · TIME` |
+| `stopped` | `stopped at N% · SIZE. The built part is used.` |
+| `failed` | the message in the danger colour, for example `There is not enough space for the index` |
+
+- `More` on a field: `Rebuild`, `Stop` (only while it builds), divider, `Delete` (danger, without a question: it can be built again). On the records: `Rebuild` only.
+- Adding: an input with the field names of the profile, those of the applied filter first. `Enter` or `Add`. For a field inside a list, a note below the input: `items is indexed: items[].price is a part of it.` Several can be added one after the other.
+- After a delete the focus goes to the next row, or to the input.
+- Why nothing can be added, in the place of the input:
+
+| Reason | Text |
+|---|---|
+| no session | `Indexes are kept in a session.` with the button `Save as session…` |
+| small | `This file is small: filters on it are fast without an index.` |
+| inside a line | `A list inside a record cannot be indexed. Go back to the file.` |
+| 16 fields | `16 fields are indexed. Delete one to add another.` |
+
+**In the field card** (section 3), below the conditions: `Index this field`, or `Indexed`, or `Indexing N%`. Not shown for a small file, and not without a session.
+
+**In the sidebar** a file whose field indexes are being built has the line `indexing level 40%` in place of its records, and its progress bar. The index of the records comes first.
+
+### In the status bar
+
+- When indexes answered at least half of the file: `N match · P% · counted in S s · index`. The tooltip of `index`: `Answered from the indexes on level, ts`.
+- When a count took longer than one second, and the filter reads fields without an index that could have one: a button at the end of the group, `Index level`, or `Index 2 fields`. A click opens the panel and adds them. Without a session it opens `Save as session…` first. It is shown once for each filter, and never for a small file. This is the only suggestion of an index.
+
+---
+
+## 17. The dialog `Storage` **[product]**
+
+`Storage…` in the menu of the session button. 560px.
+
+```text
++ Storage ------------------------------------------------- x +
+|  SESSIONS                                          1.3 GB   |
+|  api errors    open     indexes 1.2 GB   copies –           |
+|  march import           indexes 96 MB    copies –       ... |
+|  old audit              indexes –        copies 4 MB    ... |
+|                                                             |
+|  Indexes not used for 30 days            96 MB   [ Clear ]  |
+|  Index cache of files without a session  310 MB  [ Clear ]  |
+|  Copies outside of sessions              12 MB   [ Clear ]  |
+|                                                             |
+|  Indexes on fields: 1.2 GB of 50 GB                         |
+|  In ~/.local/share/bigjson                                  |
+|                                                  [ Close ]  |
++-------------------------------------------------------------+
+```
+
+- The sessions, the largest first. `More`: `Open`, `Delete…`, as in the dialog `Sessions`.
+- `Clear` works at once and without a question: everything that it clears is built again when it is needed. Only for copies it asks: `Delete N copies?`, `Copies of dropped files are deleted. Your own files stay as they are.` A button is disabled when there is nothing to clear.
+- While it works: `Clearing…`. Then the row shows `0 B`, and a toast says `Freed SIZE`.
+- Before the sizes are there: `Adding up…`.
+
+---
+
+## 18. Sessions and indexes: keyboard, narrow windows, wording, roles **[product]**
+
+**Keyboard**
+
+| Key | Where | Action | Dialog |
+|---|---|---|---|
+| `Shift S` | global, not while typing | All sessions | yes |
+| `I` or `i` | global, not while typing | Indexes of the container on the screen, or closes the panel | yes |
+
+They stand in the shortcuts dialog under `General`, after `Open files`. Every other control here is a button, a menu, a list or an input, and works by the rules of section 3. All of it can be done without a pointer.
+
+**Narrow windows.** At 900px and less the session button shows only its icon (`i-layers`) and the arrow; its label for screen readers stays the full text. At 380px every dialog is as wide as the window minus 32px, the rows of `Sessions` and `Storage` put their figures on a second line, and the drawer `Indexes` covers the content.
+
+**Words that are not above**: `Session` (label of the button for screen readers: `Session: NAME`, `Session: none`) · `Save as session…` · `New session…` · `All sessions…` · `Leave the session` · `Opening NAME…` · `The session cannot be saved: REASON` (toast, once) · `The session NAME is open in another bigjson.` · `The session NAME cannot be read: REASON` · `Session NAME was saved` · `Renamed to NAME` · `Deleted NAME` · `Index this field` · `Indexed` · `Rebuild` · `Take out of the session`.
+
+**Roles**
+
+| Element | Roles and attributes |
+|---|---|
+| Session button | `aria-haspopup="menu"`, `aria-expanded` |
+| List in `Sessions` | `role="listbox"`, rows `role="option"` with `aria-selected`; the state of a row is a part of its text |
+| A file that is not there | a button with the name and the reason; not `aria-disabled`, because it opens a menu |
+| Progress of an index | `role="progressbar"` with `aria-valuenow`, labelled with the field. Changes are not announced; the end is, through one `role="status"` for the panel: `level is indexed` |
+| Errors in the dialogs | `role="alert"` |
+
+**What the demo server shows.** Three sessions, kept in memory: `api errors` with the samples `events` and `users`, `march import` with `orders`, and `old audit`, which is open elsewhere. Indexes are built in the steps of the option `indexing`, and never change a result. Sizes are made up, and stable.
