@@ -858,3 +858,41 @@ it('the page of the demo filters', async () => {
     session.client.close();
   }
 });
+
+it('cancel stops the search too, and search on takes it up', async () => {
+  // The count waits for the test, so it runs when `Cancel` is pressed.
+  const filtering = { records: 100, step: new Stepper() };
+  const backend = new TestBackend(new DemoServer({ samples: [numbered(500)], filtering }));
+  const session = startApp(document.body, backend);
+  try {
+    const view = () => document.getElementById('viewport') as HTMLElement;
+    const cancel = () => document.getElementById('st-cancel') as HTMLButtonElement;
+    await until(() => view().querySelector('.flow .row') !== null, 'the rows');
+    // The search of the new view says that it is under way, and finds nothing.
+    backend.reply = ({ op }) =>
+      op === 'view.window' ? { records: [], end: 'pending', checked: 100, rev: 0 } : undefined;
+    expect(await session.setFilter('n == 499')).toBe(true);
+    await until(() => view().textContent?.includes('100 records checked') === true, 'the search');
+    cancel().click();
+    await until(() => view().textContent?.includes('search stopped') === true, 'the line');
+    expect(view().textContent).toContain('search stopped · 100 records checked');
+    expect(view().textContent).not.toContain('searching…');
+    expect(view().querySelector('.flow.waiting')).toBeNull();
+    expect(cancel().hidden).toBe(true);
+    expect(backend.count('cancel')).toBeGreaterThanOrEqual(2); // the count, and the window
+
+    backend.reply = () => undefined;
+    const searchOn = [...view().querySelectorAll('button')].find(
+      ({ textContent }) => textContent === 'Search on',
+    );
+    searchOn?.click();
+    await until(() => {
+      filtering.step.next(); // the demo tests 100 records at a time
+      return view().querySelector('.flow .num')?.textContent === '500';
+    }, 'the match');
+    const lines = view().querySelectorAll<HTMLElement>('.search-stopped, .nothing');
+    expect([...lines].filter(({ hidden }) => !hidden)).toEqual([]);
+  } finally {
+    session.client.close();
+  }
+});

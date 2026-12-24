@@ -43,6 +43,8 @@ export interface Source {
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void;
   stopSeek(): void;
   readonly seeking: boolean;
+  /** The user has stopped the search: no record is looked for by itself. */
+  readonly stopped: boolean;
   /** Whether there are no records at all, as far as is known. */
   readonly isEmpty: boolean;
   /** Tells what is on screen. */
@@ -123,7 +125,7 @@ export class Scroller {
   #toEnd = false;
   #search: { since: number } | null = null;
   #isDim = false;
-  #nothing: 'empty' | 'failed' | null = null;
+  #nothing: 'empty' | 'failed' | 'stopped' | null = null;
   /** Records above or below are waited for since then. */
   readonly #pendingSince = { head: 0, tail: 0 };
   #fraction = 0;
@@ -168,7 +170,7 @@ export class Scroller {
   get waiting(): boolean {
     return this.#isDim;
   }
-  get nothing(): 'empty' | 'failed' | null {
+  get nothing(): 'empty' | 'failed' | 'stopped' | null {
     return this.#nothing;
   }
   get current(): Line | null {
@@ -315,7 +317,7 @@ export class Scroller {
     if (!source) return;
     if (this.#search && !source.seeking) {
       this.#search = null; // it has failed, or it was stopped
-      if (!this.#anchor) this.#nothing = 'failed';
+      if (!this.#anchor) this.#nothing = source.stopped ? 'stopped' : 'failed';
     }
     if (this.#anchor && !source.has(this.#anchor.id)) {
       // The server does not know it any more, and the cache has started anew.
@@ -325,6 +327,13 @@ export class Scroller {
     } else {
       this.#keepPlace();
     }
+    this.schedule();
+  }
+
+  /** Goes on where the user has stopped a search. */
+  resume(): void {
+    if (this.#nothing !== 'stopped') this.schedule();
+    else this.#seek({ fraction: this.#fraction }, 1, (id) => this.#place(id, 0, 0));
     this.schedule();
   }
 
@@ -411,6 +420,7 @@ export class Scroller {
     // Another target does not make the rows any fresher.
     const search = { since: this.#search?.since ?? performance.now() };
     this.#search = search;
+    if (this.#nothing === 'stopped') this.#nothing = null;
     this.#source?.seek(from, dir, (id) => {
       if (this.#search !== search) return;
       this.#search = null;
@@ -707,8 +717,8 @@ export class Scroller {
   }
 
   #note(element: HTMLElement, isShown: boolean): void {
-    element.hidden = !isShown;
     element.textContent = isShown && this.#source ? this.#source.note : '';
+    element.hidden = element.textContent === '';
   }
 
   /** The thumb shows the place in the bytes of the container. */

@@ -762,9 +762,12 @@ export class Session {
     await this.#open(place, '', line);
   }
 
+  /** Stops the count of the view, and with it what still searches for its records. */
   stopCount(): void {
     const place = this.#place;
-    if (place?.filter) place.stopCount();
+    if (!place?.filter) return;
+    place.stopCount();
+    place.windows?.stopSearching();
   }
 
   /** Opens the view again, after a fault or a stopped count. */

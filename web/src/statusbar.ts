@@ -113,7 +113,8 @@ export function mountStatusBar(session: Session): StatusBar {
     const facts = session.place?.count ?? null;
     const isRunning = facts !== null && !facts.done && !facts.cancelled;
     filter.hidden = !facts;
-    stop.hidden = !isRunning;
+    // A search can go on when the count is done with, and is stopped here too.
+    stop.hidden = !isRunning && !(facts && session.place?.windows?.searching);
     count.textContent = facts ? describe(facts) : '';
     progress.hidden = !isRunning;
     progress.style.width = isRunning ? `${100 * facts.share}%` : '0';
@@ -162,7 +163,7 @@ export function mountStatusBar(session: Session): StatusBar {
   position.onclick = goTo;
   stop.onclick = () => session.stopCount();
   session.on('files index place', showFacts);
-  session.on('count place files', showCount);
+  session.on('count place files frame', showCount);
   session.on('frame filter place files', showUnmarked);
   session.on('frame place files', showPosition);
   session.on('going', showGoing);

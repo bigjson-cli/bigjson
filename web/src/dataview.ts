@@ -221,7 +221,12 @@ class Rows implements Source {
     return this.windows.view.records === null && (file.info.kind === 'json' || path.length > 0);
   }
 
+  get stopped(): boolean {
+    return this.windows.stopped !== null;
+  }
+
   get note(): string {
+    if (this.stopped) return ''; // the line with `Search on` tells it
     const { checked } = this.windows;
     if (checked > 0) return `searching… ${formatCount(checked)} records checked`;
     return this.isPartly ? 'reading the file…' : 'searching…';
@@ -306,9 +311,35 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   const hasNoMatch = () =>
     scroller.nothing === 'empty' && Boolean(place?.filter) && rows?.windows.view.records !== 0;
 
+  /** Below the records that were found, when the user has stopped the search. */
+  const stoppedText = h('span');
+  const searchOn = h('button.btn', { type: 'button', onclick: () => resume() }, 'Search on');
+  const stoppedLine = h('div.search-stopped', { role: 'status', hidden: true }, stoppedText, searchOn);
+
+  function resume(): void {
+    rows?.windows.searchOn();
+    scroller.resume();
+    host.focus();
+  }
+
+  function tellStopped(): void {
+    const checked = place === session.place ? (rows?.windows.stopped ?? null) : null;
+    const said =
+      checked === null || checked === 0
+        ? 'search stopped'
+        : `search stopped · ${formatCount(checked)} records checked`;
+    stoppedText.textContent = said;
+    // Without any record on screen, the message in their place tells it.
+    stoppedLine.hidden = checked === null || scroller.nothing === 'stopped';
+    if (!stoppedLine.hidden && !stoppedLine.isConnected) host.append(stoppedLine);
+  }
+
   function tellState(): void {
+    tellStopped();
     if (session.place?.isBroken) {
       tellInstead('Something went wrong while filtering', 'Try again', () => session.tryAgain());
+    } else if (place === session.place && scroller.nothing === 'stopped') {
+      tellInstead(stoppedText.textContent ?? '', 'Search on', resume);
     } else if (place === session.place && hasNoMatch()) {
       tellInstead('No record matches the filter', 'Clear the filter', () => session.setFilter(''));
     } else if (!message.hidden) {
@@ -546,7 +577,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return isOff();
     },
     get nothing() {
-      return hasNoMatch() ? null : scroller.nothing;
+      // A stopped search is told in the view itself.
+      return hasNoMatch() || scroller.nothing === 'stopped' ? null : scroller.nothing;
     },
     lineAt(element) {
       const line = scroller.lineAt(element);

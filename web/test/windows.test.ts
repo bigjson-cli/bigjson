@@ -769,6 +769,51 @@ describe('under a filter', () => {
     expect(windows.record(idOf(299))).toBeNull();
   });
 
+  it('a stopped search waits until it is wanted again', async () => {
+    const { backend, windows } = await openFiltered('n == 900');
+    backend.reply = (message) => (isWindow(message) ? answered([], 'pending', 100) : undefined);
+    const found = vi.fn();
+    windows.seek({ fraction: 0 }, 1, found);
+    await until(() => windows.checked === 100, 'the first answer');
+    expect([windows.searching, windows.stopped]).toEqual([true, null]);
+    windows.stopSearching();
+    await settle();
+    expect([windows.searching, windows.seeking, windows.stopped]).toEqual([false, false, 100]);
+    expect(backend.count('cancel')).toBe(1);
+    expect(found).not.toHaveBeenCalled();
+    windows.searchOn();
+    expect(windows.stopped).toBeNull();
+    windows.seek({ fraction: 0 }, 1, found);
+    expect(backend.count('view.window')).toBe(2);
+  });
+
+  it('stopped beyond what was found, nothing more is asked for by itself', async () => {
+    const { backend, windows, idOf, seek } = await openFiltered('n == 3 or n == 900');
+    const { root } = backend.server.file(1);
+    const { at, bytes, text } = root.record(3);
+    const match: ViewRecord = { id: idOf(3), at, bytes, text, number: 4, valid: true };
+    backend.reply = (message) => (isWindow(message) ? answered([match], 'pending', 100) : undefined);
+    await seek({ fraction: 0 });
+    windows.look(match.id, match.id, 1);
+    windows.stopSearching();
+    await settle();
+    backend.sent.length = 0;
+    // As the data view does with every frame.
+    windows.look(match.id, match.id, 1);
+    expect(windows.next(match.id, 1)).toBe('pending');
+    expect(backend.count('view.window')).toBe(0);
+    windows.searchOn();
+    expect(windows.next(match.id, 1)).toBe('pending');
+    expect(backend.count('view.window')).toBe(1);
+  });
+
+  it('without a search that runs, nothing is stopped', async () => {
+    const { windows, seek } = await openFiltered('n < 250');
+    await seek({ fraction: 0 });
+    windows.stopSearching();
+    expect([windows.stopped, windows.searching]).toEqual([null, false]);
+  });
+
   describe('a file that grew is searched again', () => {
     const grow = (backend: TestBackend) => {
       const { size } = backend.server.file(1).info;
