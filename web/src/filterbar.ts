@@ -1,10 +1,11 @@
 // The filter bar: the input with its colours, errors and completion list. What a
 // text means, only the server knows.
 import { CompletionList, cut, replaceText } from './completion.ts';
-import { $, h } from './dom.ts';
+import { $, h, icon } from './dom.ts';
 import type { Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
-import type { AnalyzeAnswer, Token, ViewCount } from './protocol/index.ts';
+import { arrowKeys, closePopover, openPopover, togglePopover } from './layers.ts';
+import type { AnalyzeAnswer, HistoryEntry, Token, ViewCount } from './protocol/index.ts';
 import type { Session } from './session.ts';
 
 /** So long an unfinished condition is not yet called an error. */
@@ -14,7 +15,7 @@ const PATIENCE = 800;
  * shows it by itself. A copy of it in spans, on each key, would stop the page.
  */
 const COLOURED_LENGTH = 20_000;
-/** So much of a message of the server is shown. */
+/** So much of a message of the server, and of a filter of the history, is shown. */
 const SHOWN_MESSAGE = 300;
 
 const PLACEHOLDER = 'Filter records, e.g. level == "error" and latency_ms > 500';
@@ -262,6 +263,8 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
     void applyFilter(session, '');
   };
 
+  mountHistory(session);
+  mountCheatSheet(session);
   session.on('filter', showState);
   session.on('count', showSummary);
   session.on('place', () => {
@@ -271,6 +274,208 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
     showState();
   });
 }
+
+/** A click on a filter of a list: it becomes the filter, with Shift it is added to it. */
+function use(session: Session, text: string, event: MouseEvent): void {
+  closePopover();
+  void applyFilter(session, text, event.shiftKey);
+}
+
+// ----------------------------------------------------------------- history
+
+function mountHistory(session: Session): void {
+  const anchor = $('filter-history');
+  let isAsking = false;
+
+  async function open(): Promise<void> {
+    if (isAsking) return;
+    isAsking = true;
+    const entries = await session.history();
+    isAsking = false;
+
+    const list = h('div.menu');
+    /** The rows by their text, so that a button that has the focus stays. */
+    const rows = new Map<string, HTMLElement>();
+    let shown = entries;
+
+    function rowOf({ text, starred }: HistoryEntry): HTMLElement {
+      let row = rows.get(text);
+      if (!row) {
+        row = h(
+          'div.item-row',
+          {},
+          h(
+            'button.item',
+            { type: 'button', onclick: (event: MouseEvent) => use(session, text, event) },
+            h('span.text.mono', {}, cut(text, SHOWN_MESSAGE)),
+          ),
+          h(
+            'button.icon-btn.star',
+            {
+              type: 'button',
+              onclick: () => void star(text),
+            },
+            icon('star'),
+          ),
+        );
+        rows.set(text, row);
+      }
+      const button = row.querySelector('.star') as HTMLElement;
+      button.classList.toggle('on', starred);
+      button.setAttribute('aria-pressed', String(starred));
+      button.setAttribute('aria-label', starred ? 'Remove star' : 'Star');
+      button.title = starred ? 'Remove star' : 'Keep at the top';
+      return row;
+    }
+
+    function fill(next: readonly HistoryEntry[]): void {
+      shown = next;
+      const focused = document.activeElement as HTMLElement | null;
+      const hadFocus = list.contains(focused);
+      // A sort keeps the order inside each half: newest first.
+      const sorted = [...next].sort((a, b) => Number(b.starred) - Number(a.starred));
+      const parts: HTMLElement[] = sorted.map(rowOf);
+      if (next.length === 0) parts.push(h('div.empty-note', {}, 'Filters you use appear here.'));
+      if (next.some(({ starred }) => !starred)) {
+        parts.push(
+          h('hr'),
+          h(
+            'button.item',
+            { type: 'button', onclick: () => void clear() },
+            h('span.text', {}, 'Clear history'),
+          ),
+        );
+      }
+      list.replaceChildren(...parts);
+      if (!hadFocus) return;
+      // A node that is moved loses the focus. One that is gone gives it to the list.
+      if (focused?.isConnected) focused.focus();
+      else (list.querySelector<HTMLElement>('button') ?? list.parentElement)?.focus();
+    }
+
+    async function change(run: () => Promise<void>): Promise<void> {
+      await run(); // the session tells what was refused
+      if (list.isConnected) fill(await session.history());
+    }
+    const star = (text: string) =>
+      change(() => session.star(text, !shown.find((entry) => entry.text === text)?.starred));
+    const clear = () => change(() => session.clearHistory());
+
+    fill(entries);
+    arrowKeys(list, 'button.item');
+    openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: 'Recent filters' });
+  }
+
+  anchor.onclick = () => togglePopover(anchor, () => void open());
+}
+
+// ------------------------------------------------------------- cheat sheet
+
+function mountCheatSheet(session: Session): void {
+  const anchor = $('filter-help');
+  function open(): void {
+    const groups = CHEAT_SHEET.map(([title, examples]) =>
+      h(
+        'section',
+        {},
+        h('h3', {}, title),
+        ...examples.map(([text, meaning]) =>
+          h(
+            'button.example',
+            {
+              type: 'button',
+              title: 'Click to use, Shift-click to add with "and"',
+              onclick: (event: MouseEvent) => use(session, text, event),
+            },
+            h('code', {}, text),
+            h('span', {}, meaning),
+          ),
+        ),
+      ),
+    );
+    const sheet = h('div.cheat', {}, ...groups);
+    openPopover(anchor, sheet, { align: 'right', width: 680, label: 'Filter syntax' });
+  }
+  anchor.onclick = () => togglePopover(anchor, open);
+}
+
+const CHEAT_SHEET: [string, [string, string][]][] = [
+  [
+    'Compare',
+    [
+      ['level == "error"', 'equals'],
+      ['status != 200', 'is not, or is missing'],
+      ['latency_ms > 500', 'also >= < <='],
+      ['ts >= 2026-12-15', 'dates need no quotes'],
+    ],
+  ],
+  [
+    'Text',
+    [
+      ['msg contains "timed out"', 'icontains ignores case'],
+      ['path startswith "/v1/orders"', 'also endswith'],
+      ['msg matches /time(d)? ?out/i', 'regular expression'],
+      ['"connection reset"', 'anywhere in the record'],
+    ],
+  ],
+  [
+    'Sets',
+    [
+      ['status in [500, 502, 503]', 'one of these'],
+      ['service not in ["auth"]', 'none of these'],
+    ],
+  ],
+  [
+    'Existence and types',
+    [
+      ['missing(trace_id)', 'also exists(…)'],
+      ['user.plan == null', 'present, but null'],
+      ['latency_ms is string', 'type of the value'],
+      ['type(tags) == "array"', 'type as text'],
+    ],
+  ],
+  [
+    'Formats',
+    [
+      ['not (user.email is email)', 'also uuid, date-time, url'],
+      ['trace_id is not uuid', 'also ipv4, json, int'],
+    ],
+  ],
+  [
+    'Arrays',
+    [
+      ['items[*].price > 100', 'any element'],
+      ['any(items, price > 100 and qty >= 2)', 'one element, both'],
+      ['count(items, qty > 1) >= 2', 'how many elements'],
+      ['tags contains "beta"', 'holds this value'],
+      ['len(tags) == 0', 'length'],
+    ],
+  ],
+  [
+    'Combine',
+    [
+      ['level == "warn" or level == "error"', 'either'],
+      ['not (level == "info")', 'opposite'],
+      ['(status >= 500 or latency_ms > 5000) and service == "api"', 'group'],
+    ],
+  ],
+  [
+    'Record info',
+    [
+      ['$line > 500000', 'record number'],
+      ['$bytes > 900', 'size of the record'],
+      ['$valid == false', 'broken lines'],
+      ['$raw contains "retry"', 'the raw text'],
+    ],
+  ],
+  [
+    'Calculate and names',
+    [
+      ['end_ms - start_ms > 1000', 'numbers, with spaces around the minus'],
+      ['$key startswith "user_"', 'the name, in an object'],
+    ],
+  ],
+];
 
 /** An error at the very end has no characters of its own: the last word is underlined. */
 function visibleSpan(text: string, start: number, end: number): { start: number; end: number } {

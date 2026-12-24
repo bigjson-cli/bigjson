@@ -156,3 +156,50 @@
   color: var(--text-faint);
   font-size: 11px;
 }
+
+/* ------------------------------------------------------------ the history */
+.item-row {
+  display: flex;
+  align-items: center;
+}
+.item-row .item {
+  flex: 1;
+  min-width: 0;
+}
+.star.on {
+  color: var(--accent);
+}
+.star.on .i {
+  fill: currentColor;
+}
+
+/* ------------------------------------------------- lists of filter examples */
+.cheat,
+.all-suggestions {
+  padding: 6px;
+  columns: 2;
+  column-gap: 16px;
+}
+.cheat section,
+.all-suggestions section {
+  margin-bottom: 12px;
+  break-inside: avoid;
+}
+.cheat h3,
+.all-suggestions h3 {
+  padding: 0 6px;
+}
+@media (max-width: 600px) {
+  .cheat,
+  .all-suggestions {
+    columns: 1;
+  }
+}
+
+button.example:hover,
+button.example:focus-visible {
+  background: var(--bg-active);
+}
+button.example:focus-visible {
+  outline-offset: -2px;
+}

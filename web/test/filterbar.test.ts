@@ -8,7 +8,7 @@ import { $ } from '../src/dom.ts';
 import type { RequestMessage } from '../src/protocol/index.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
-import { closePages, openPage, press, text } from './panels-page.ts';
+import { button, closePages, openPage, press, text } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
 const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
@@ -296,4 +296,160 @@ it('enter belongs to the input method', async () => {
     new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }),
   );
   expect(setFilter).not.toHaveBeenCalled();
+});
+
+// ---------------------------------------------------------- history and syntax
+
+const popover = () => document.querySelector<HTMLElement>('.popover[role="dialog"]');
+const entries = () => [...(popover()?.querySelectorAll('.item-row .text') ?? [])].map((el) => el.textContent);
+const star = (at: number) =>
+  popover()?.querySelectorAll<HTMLButtonElement>('button.star')[at] as HTMLButtonElement;
+const applied = (session: Awaited<ReturnType<typeof page>>['session'], filter: string) =>
+  until(() => session.place?.filter?.text === filter, filter);
+
+async function openHistory(): Promise<HTMLElement> {
+  $('filter-history').click();
+  await until(() => popover()?.getAttribute('aria-label') === 'Recent filters', 'the history');
+  return popover() as HTMLElement;
+}
+
+const click = (element: Element | null | undefined, shiftKey = false) =>
+  element?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey }));
+
+/** A page on which three filters were used, the oldest first. */
+async function withHistory() {
+  const shown = await page([few()]);
+  for (const filter of ['level == "a"', 'level == "b"', 'level == "c"']) {
+    await shown.session.setFilter(filter);
+  }
+  return shown;
+}
+
+it('the history has stars first', async () => {
+  const { session } = await withHistory();
+  await session.star('level == "a"', true);
+  await openHistory();
+  expect(entries()).toEqual(['level == "a"', 'level == "c"', 'level == "b"']);
+  expect(star(0).getAttribute('aria-pressed')).toBe('true');
+  expect(star(0).getAttribute('aria-label')).toBe('Remove star');
+  expect(star(1).getAttribute('aria-label')).toBe('Star');
+});
+
+it('the history is asked for each time', async () => {
+  const { backend, session } = await withHistory();
+  const asked = () => backend.count('prefs.get');
+  const before = asked();
+  await openHistory();
+  expect(asked()).toBe(before + 1);
+  // The button closes it again.
+  $('filter-history').click();
+  expect(popover()).toBeNull();
+  await session.setFilter('level == "d"');
+  await openHistory();
+  expect(asked()).toBe(before + 2);
+  expect(entries()[0]).toBe('level == "d"');
+});
+
+it('a click uses, shift adds', async () => {
+  const { session } = await withHistory();
+  const use = vi.spyOn(session, 'useCondition');
+  const set = vi.spyOn(session, 'setFilter');
+  await openHistory();
+  click(popover()?.querySelectorAll('.item-row button.item')[1]);
+  expect(popover()).toBeNull();
+  expect(set).toHaveBeenLastCalledWith('level == "b"');
+  await applied(session, 'level == "b"');
+  await openHistory();
+  click(popover()?.querySelectorAll('.item-row button.item')[0], true);
+  expect(use).toHaveBeenLastCalledWith('level == "b"', true);
+
+  await applied(session, 'level == "b" and level == "b"');
+  const example = () =>
+    [...(popover()?.querySelectorAll('button.example') ?? [])].find(
+      (el) => el.querySelector('code')?.textContent === 'status != 200',
+    );
+  $('filter-help').click();
+  click(example());
+  expect(popover()).toBeNull();
+  await applied(session, 'status != 200');
+  $('filter-help').click();
+  click(example(), true);
+  expect(use).toHaveBeenLastCalledWith('status != 200', true);
+  await applied(session, 'status != 200 and status != 200');
+});
+
+it('a star keeps the focus', async () => {
+  await withHistory();
+  await openHistory();
+  const pressed = star(2);
+  pressed.focus();
+  pressed.click(); // Enter on a button
+  await until(() => entries()[0] === 'level == "a"', 'the new order');
+  await settle();
+  expect(document.activeElement).toBe(star(0));
+  expect(document.activeElement).toBe(pressed);
+  expect(pressed.getAttribute('aria-pressed')).toBe('true');
+  pressed.click();
+  await until(() => entries()[2] === 'level == "a"', 'the order of before');
+  await settle();
+  expect(document.activeElement).toBe(pressed);
+});
+
+it('clear history keeps the stars', async () => {
+  const { session } = await withHistory();
+  await session.star('level == "b"', true);
+  const shown = await openHistory();
+  button('Clear history', shown).click();
+  await until(() => entries().length === 1, 'the cleared history');
+  expect(entries()).toEqual(['level == "b"']);
+  // Nothing is left that could be cleared.
+  expect(shown.textContent).not.toContain('Clear history');
+});
+
+it('an empty history says so', async () => {
+  await page([few()]);
+  const shown = await openHistory();
+  expect(shown.textContent).toBe('Filters you use appear here.');
+});
+
+it('a long entry is cut in the list and used whole', async () => {
+  const { session } = await page([few()]);
+  const long = `level == "${'x'.repeat(1_000_000)}"`;
+  await session.setFilter(long);
+  await session.setFilter('');
+  const shown = await openHistory();
+  expect((shown.textContent ?? '').length).toBeLessThan(2_000);
+  click(shown.querySelector('.item-row button.item'));
+  await applied(session, long);
+});
+
+it('every example is a condition', async () => {
+  const { session } = await page();
+  $('filter-help').click();
+  const groups = [...(popover()?.querySelectorAll('section') ?? [])].map((section) => ({
+    title: section.querySelector('h3')?.textContent,
+    examples: [...section.querySelectorAll('code')].map((code) => code.textContent ?? ''),
+  }));
+  expect(groups.map((group) => group.title)).toEqual([
+    'Compare',
+    'Text',
+    'Sets',
+    'Existence and types',
+    'Formats',
+    'Arrays',
+    'Combine',
+    'Record info',
+    'Calculate and names',
+  ]);
+  // The demo knows no arithmetic and no `$key` (plan, "The demo server in phase 2"): these two
+  // cannot be asked there. The language of the product has both.
+  const product = groups.pop()?.examples;
+  expect(product).toEqual(['end_ms - start_ms > 1000', '$key startswith "user_"']);
+  const examples = groups.flatMap((group) => group.examples);
+  expect(examples.length).toBeGreaterThan(25);
+  for (const example of examples) {
+    const answer = await session.analyze(example, example.length);
+    expect(answer, example).not.toBeNull();
+    expect(answer?.error, example).toBeNull();
+  }
 });
