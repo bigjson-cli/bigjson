@@ -28,6 +28,9 @@ thread_local! {
 
 /// The most memory that one compiled expression may need. This is the default of
 /// the crate, written down so that it cannot change without a sign.
+///
+/// It also bounds the time of a search, but not well: see
+/// [`Condition::test_within`](super::Condition::test_within).
 const COMPILED_MAX_BYTES: usize = 10 * 1024 * 1024;
 
 const NOT_VALID: &str = "This regular expression is not valid";

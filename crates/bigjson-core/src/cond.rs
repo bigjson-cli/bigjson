@@ -213,9 +213,10 @@ pub enum Content<'a> {
 /// [`STACK_BYTES`], because a condition can be nested 200 levels deep.
 ///
 /// The memory that this needs grows with the length of the text and not faster,
-/// whatever the text is: at most about 270 bytes for each byte of it, and up to
-/// 10 MiB for each of at most 100 regular expressions. So a caller sets a limit
-/// for the length.
+/// whatever the text is. The worst that was measured is about 470 bytes for each
+/// byte of the text, with `any(., a + b + c + …)` on 33 names, over and over.
+/// Up to 10 MiB for each of at most 100 regular expressions come on top. So a
+/// caller sets a limit for the length.
 ///
 /// # Errors
 ///
@@ -256,14 +257,27 @@ impl Condition {
 
     /// The same, and it can be stopped. It also tells whether the text is valid.
     ///
-    /// The signal is asked at least once for every
-    /// [`CHUNK_BYTES`](crate::limits::CHUNK_BYTES) of the text that are read, and
-    /// for every 4,096 pairs of values that are compared.
+    /// The signal is asked at least once
+    ///
+    /// - for every [`CHUNK_BYTES`](crate::limits::CHUNK_BYTES) of JSON that are
+    ///   read, also inside one value,
+    /// - for every 4,096 pairs of values that are compared or calculated,
+    /// - before each operation on a text of that size, and for every
+    ///   `CHUNK_BYTES` that such operations on shorter texts go through together.
+    ///
+    /// One operation on one text is not interrupted. To decode, compare or search
+    /// a text, and to change its case, takes at most a fraction of a second for
+    /// the largest record. **One regular expression on one text has no such
+    /// bound**: it needs time for the length of the text times the size of the
+    /// expression. Most need far less than a second for a record of any size, but
+    /// one with large repetitions, such as `/((a{0,20}){0,20}){0,300}[^ -~]/`,
+    /// which the limit of 10 MiB for its compiled size allows, was measured at
+    /// about 3 hours for each MiB of text. The signal is seen only after it.
     ///
     /// # Errors
     ///
-    /// [`Error::Cancelled`] when `cancel` is set, soon after that. It never fails
-    /// in another way.
+    /// [`Error::Cancelled`] when `cancel` is set, as soon as the signal is asked
+    /// again. It never fails in another way.
     pub fn test_within(&self, subject: &Subject<'_>, cancel: &Cancel) -> Result<Tested, Error> {
         eval::test::<Core>(&self.program, subject, cancel)
     }
