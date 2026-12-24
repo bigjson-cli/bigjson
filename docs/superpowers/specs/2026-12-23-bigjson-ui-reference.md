@@ -994,6 +994,7 @@ An error stands below the field at once when `Enter` or the button is pressed: `
 
 - Opening another session closes all files. The button in the top bar shows the new name at once, and the data view shows `Opening NAME…` until the first file is there.
 - When an export runs: title `An export is running`, text `Opening another session stops it.`, buttons `Cancel`, `Stop it and switch`.
+- When standard input is still arriving, or was piped in without a session: title `Standard input is open`, text `Opening another session ends the reading.` and, for a copy that no session has, `What was piped in is deleted. It cannot be opened again.`, buttons `Cancel`, `Switch`.
 - Every browser tab follows. One in which nobody asked for it shows the toast `Session NAME was opened in another tab`.
 - `Leave the session` closes all files and shows the empty screen. Toast: `Left NAME. Everything in it is saved.`
 
@@ -1041,6 +1042,12 @@ They stay in the file list, below the open ones, in the muted colour. They canno
 ### Closing a file
 
 With a session, closing a file takes it out of the session. When it has indexes on fields, bigjson asks: title `Take FILE out of the session?`, text `Its N indexes (SIZE) are deleted. The file stays as it is.`, buttons `Cancel`, `Take out`.
+
+For what was piped in, the question of the design document, section 14, comes instead (`Close stdin?`), with the sentence about the indexes added. `Close the others` and `Close N files` ask once for all files together: `Take N files out of the session?`, `The indexes of M of them (SIZE) are deleted. The files stay as they are.`
+
+### bigjson has stopped
+
+With a session, the message of a lost connection says `Start it again with --session NAME.` in place of the list of files.
 
 ---
 
