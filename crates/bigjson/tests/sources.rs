@@ -124,15 +124,15 @@ fn recursive_goes_into_subfolders() {
             "out/no.json",
         ],
     );
-    let mut wanted = vec!["z.json", "2.json", "3.json", "4.json"];
+    let wanted = ["z.json", "2.json", "3.json", "4.json"];
     #[cfg(unix)]
-    {
+    let wanted = {
         // A folder in a circle, one outside, and a file outside.
         std::os::unix::fs::symlink("..", place.path("d/b/up")).expect("a link");
         std::os::unix::fs::symlink("../out", place.path("d/out")).expect("a link");
         std::os::unix::fs::symlink("../../out/5.json", place.path("d/c/5.json")).expect("a link");
-        wanted.push("5.json");
-    }
+        [&wanted[..], &["5.json"]].concat()
+    };
     let server = place.start(&["--from-dir", "d", "--recursive"]);
     assert_eq!(names(&server), wanted);
 
@@ -147,12 +147,12 @@ fn recursive_goes_into_subfolders() {
 fn a_file_named_twice_opens_once() {
     let place = Place::new();
     write_all(&place, &["d/a.json", "d/b.json"]);
-    let mut entries = vec!["d/b.json", "./d/../d/a.json", "d/b.json"];
+    let entries = ["d/b.json", "./d/../d/a.json", "d/b.json"];
     #[cfg(unix)]
-    {
+    let entries = {
         std::os::unix::fs::symlink("d/a.json", place.path("link.json")).expect("a link");
-        entries.push("link.json");
-    }
+        [&entries[..], &["link.json"]].concat()
+    };
     place.write("m.json", json!(entries).to_string());
     let server = place.start(&["d/a.json", "--from-file", "m.json", "--from-dir", "d"]);
     assert_eq!(names(&server), ["a.json", "b.json"]);
