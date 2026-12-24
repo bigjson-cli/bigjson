@@ -2,17 +2,18 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use bigjson_core::limits::UPLOADED_COPY_MAX_AGE;
 use bigjson_core::saved::Seal;
 use directories::{ProjectDirs, UserDirs};
 
+use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::protocol::ErrorCode;
-use crate::saved_sessions::not_yet;
 
 /// For tests: everything of bigjson lies below the folder that it names.
 const DATA_DIR_VARIABLE: &str = "BIGJSON_DATA_DIR";
@@ -22,6 +23,14 @@ pub(crate) const NAME_FILE_EXTENSION: &str = "name";
 
 /// The lock file of a copy has the name of the copy and this extension.
 pub(crate) const LOCK_FILE_EXTENSION: &str = "lock";
+
+/// The secret of the user, in [`Folders::data`].
+const SECRET_FILE: &str = "key";
+
+const SECRET_BYTES: usize = 32;
+
+/// How long a secret may be incomplete, because another process is writing it.
+const SECRET_PATIENCE: Duration = Duration::from_millis(500);
 
 /// Where bigjson keeps its own files, and where it looks for files.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,13 +127,80 @@ impl Folders {
 
     /// The secret of this user, made at the first call: 32 random bytes in the file
     /// `key` of `data`, which only the user can read. Another process that makes it at
-    /// the same time gets the same one. So far there is none.
+    /// the same time gets the same one.
     ///
     /// # Errors
     ///
-    /// `internal` when it cannot be read or made.
+    /// `internal` when it cannot be read or made. One that is damaged is not
+    /// replaced: every session would then count as made by somebody else.
     pub fn seal(&self) -> Result<Seal, Failure> {
-        Err(not_yet())
+        let path = self.data.join(SECRET_FILE);
+        let failure = |reason: &str| {
+            Failure::new(
+                ErrorCode::Internal,
+                format!(
+                    "The secret for your sessions, {}, cannot be used: {reason}",
+                    shown_path(&path)
+                ),
+            )
+        };
+        let secret = match read_secret(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.make_secret(&path).and_then(|()| read_secret(&path))
+            }
+            read => read,
+        };
+        match secret {
+            Ok(Some(secret)) => {
+                self.remove_first_names();
+                Ok(Seal::new(secret))
+            }
+            Ok(None) => Err(failure(
+                "it is damaged. If you delete it, bigjson makes a new one, and your \
+                 sessions count as made by somebody else.",
+            )),
+            Err(error) => Err(failure(&error.to_string())),
+        }
+    }
+
+    /// Deletes what a crash has left of the making: the secret under its first name.
+    /// Another process that is just making it finds that it is there already.
+    fn remove_first_names(&self) {
+        for entry in fs::read_dir(&self.data).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let digits = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(SECRET_FILE)?.strip_prefix('.'));
+            let is_first = digits.is_some_and(|digits| {
+                digits.len() == 32
+                    && digits
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            });
+            if is_first && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// Makes the secret, unless another process is faster.
+    fn make_secret(&self, path: &Path) -> io::Result<()> {
+        let mut secret = [0; SECRET_BYTES];
+        getrandom::fill(&mut secret).map_err(|error| io::Error::other(error.to_string()))?;
+        create_private_folder(&self.data)?;
+        // Under another name first, so that nobody finds a part of it.
+        let new = self.data.join(format!("{SECRET_FILE}.{}", random_name()?));
+        let named = create_private_file(&new)
+            .and_then(|mut file| {
+                file.write_all(&secret)?;
+                file.sync_all()
+            })
+            .and_then(|()| name_if_empty(&new, path));
+        let _ = fs::remove_file(&new);
+        match named {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            named => named,
+        }
     }
 
     /// Empties `index`, `copies` and [`downloads`](Self::downloads). A folder
@@ -299,6 +375,112 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+/// `None` when it is damaged. One that stays empty is as good as none.
+fn read_secret(path: &Path) -> io::Result<Option<[u8; SECRET_BYTES]>> {
+    let start = Instant::now();
+    loop {
+        let file = File::open(path)?;
+        if !file.metadata()?.is_file() {
+            return Ok(None);
+        }
+        let mut secret = Vec::with_capacity(SECRET_BYTES + 1);
+        file.take(SECRET_BYTES as u64 + 1)
+            .read_to_end(&mut secret)?;
+        if let Ok(secret) = <[u8; SECRET_BYTES]>::try_from(secret.as_slice()) {
+            return Ok(Some(secret));
+        }
+        // See `name_with`: where a file has only one name, it is empty for a
+        // moment.
+        if !secret.is_empty() {
+            return Ok(None);
+        }
+        if start.elapsed() >= SECRET_PATIENCE {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Gives a complete file another name in the same folder, which must be free. What
+/// has the name, also an empty file or a link that leads to nothing, is never replaced.
+/// The first name may stay.
+pub(crate) fn name_if_free(file: &Path, name: &Path) -> io::Result<()> {
+    name_with(file, name, |file, name| fs::hard_link(file, name), || ())
+}
+
+/// The same, but an empty file with the name is replaced: a crash has left it.
+fn name_if_empty(file: &Path, name: &Path) -> io::Result<()> {
+    match name_if_free(file, name) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            replace_empty(file, name, error)
+        }
+        named => named,
+    }
+}
+
+/// `link`, and `reserved`, which is called when the name is taken and still empty, are
+/// for tests.
+fn name_with(
+    file: &Path,
+    name: &Path,
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    reserved: impl FnOnce(),
+) -> io::Result<()> {
+    match link(file, name) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+            // The file system may know no second names. Then an empty file takes the
+            // name, which is refused when it is taken, and is replaced at once.
+            drop(create_private_file(name)?);
+            reserved();
+            // Another process can have taken it for one that a crash has left.
+            replace_empty(file, name, io::ErrorKind::AlreadyExists.into())
+        }
+        named => {
+            named?;
+            sync_folder_of(name);
+            Ok(())
+        }
+    }
+}
+
+/// Replaces an empty file. Gives `taken` when it is not empty, or when another process is
+/// replacing it. When it cannot be replaced, it is deleted.
+fn replace_empty(file: &Path, name: &Path, taken: io::Error) -> io::Result<()> {
+    let is_empty =
+        || fs::symlink_metadata(name).is_ok_and(|facts| facts.is_file() && facts.len() == 0);
+    if !is_empty() {
+        return Err(taken);
+    }
+    let old = OpenOptions::new().write(true).open(name)?;
+    // Of several that find it, one after the other gets the lock, and looks again: the
+    // name then leads to another file, which has a content.
+    if matches!(old.try_lock(), Err(TryLockError::WouldBlock)) || !is_empty() {
+        return Err(taken);
+    }
+    fs::rename(file, name).inspect_err(|_| {
+        if is_empty() {
+            let _ = fs::remove_file(name);
+        }
+    })?;
+    sync_folder_of(name);
+    Ok(())
+}
+
+fn sync_folder_of(name: &Path) {
+    if let Some(folder) = name.parent() {
+        sync_folder(folder);
+    }
+}
+
+/// Brings new names in a folder to the disk. Not every file system can do this, and
+/// the files are complete without it.
+pub(crate) fn sync_folder(folder: &Path) {
+    #[cfg(unix)]
+    let _ = File::open(folder).and_then(|folder| folder.sync_all());
+    #[cfg(not(unix))]
+    let _ = folder;
+}
+
 /// 32 random hex digits: a file name that is not there yet.
 pub(crate) fn random_name() -> io::Result<String> {
     let mut bytes = [0; 16];
@@ -308,7 +490,7 @@ pub(crate) fn random_name() -> io::Result<String> {
 
 /// The canonical path, also when the last parts do not exist yet: then the
 /// parts that exist are made canonical.
-fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     for existing in path.ancestors() {
         if let (Ok(real), Ok(rest)) = (fs::canonicalize(existing), path.strip_prefix(existing)) {
             // `join` with nothing would add a separator.
@@ -329,7 +511,7 @@ pub(crate) fn is_real_folder(path: &Path) -> bool {
 }
 
 /// Whether a link or a file has the name of a folder.
-fn is_something_else(folder: &Path) -> bool {
+pub(crate) fn is_something_else(folder: &Path) -> bool {
     fs::symlink_metadata(folder).is_ok_and(|facts| !facts.is_dir())
 }
 
@@ -371,6 +553,69 @@ fn empty(folder: &Path, stays: impl Fn(&Path) -> bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On a file system that knows no second names.
+    #[test]
+    fn a_name_is_given_without_hard_links() {
+        let place = tempfile::tempdir().expect("a temporary folder");
+        let (file, name) = (place.path().join("file"), place.path().join("name"));
+        let give = || {
+            fs::write(&file, "new").expect("a file");
+            let refuse = |_: &Path, _: &Path| Err(io::ErrorKind::Unsupported.into());
+            name_with(&file, &name, refuse, || ()).map_err(|error| error.kind())
+        };
+        let content = || fs::read_to_string(&name).expect("it is there");
+        assert_eq!(give(), Ok(()));
+        assert_eq!((content().as_str(), file.exists()), ("new", false));
+
+        // What is there stays, also when it is empty.
+        for old in ["old", ""] {
+            fs::write(&name, old).expect("a file");
+            assert_eq!(give(), Err(io::ErrorKind::AlreadyExists));
+            assert_eq!(content(), old);
+        }
+        // For the secret, an empty one is what a crash has left, unless somebody is just
+        // replacing it.
+        let give = || name_if_empty(&file, &name).map_err(|error| error.kind());
+        let empty = File::create(&name).expect("a file");
+        empty.lock().expect("a lock");
+        assert_eq!(give(), Err(io::ErrorKind::AlreadyExists));
+        assert_eq!(content(), "");
+        drop(empty);
+        assert_eq!(give(), Ok(()));
+        assert_eq!(content(), "new");
+    }
+
+    /// One process has taken the name of the secret and waits. Another takes the empty
+    /// file for a leftover, and uses a secret of its own.
+    #[test]
+    fn a_secret_in_use_is_never_replaced() {
+        // Also when the first one's file is still there, because nobody has cleaned up.
+        for is_kept in [false, true] {
+            let place = tempfile::tempdir().expect("a temporary folder");
+            let folders = Folders::under(place.path(), place.path());
+            let key = place.path().join(SECRET_FILE);
+            let first = if is_kept {
+                "slow".to_owned()
+            } else {
+                format!("{SECRET_FILE}.{}", "a".repeat(32))
+            };
+            let slow = place.path().join(first);
+            fs::write(&slow, [7; SECRET_BYTES]).expect("a file");
+            let content = || {
+                let seal = folders.seal().map(|seal| seal.of(b"content"));
+                seal.expect("a secret")
+            };
+            let mut used = None;
+            let refuse = |_: &Path, _: &Path| Err(io::ErrorKind::Unsupported.into());
+            let named = name_with(&slow, &key, refuse, || used = Some(content()));
+            let named = named.map_err(|error| error.kind());
+            assert_eq!(named, Err(io::ErrorKind::AlreadyExists));
+            assert_eq!(slow.exists(), is_kept);
+            assert!(key.exists());
+            assert_eq!(Some(content()), used);
+        }
+    }
 
     #[test]
     fn the_variable_moves_everything() {

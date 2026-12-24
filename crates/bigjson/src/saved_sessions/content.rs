@@ -1,0 +1,878 @@
+//! The state of a session as it is in the file: one line of JSON, and one with its
+//! seal.
+//!
+//! What is read here can come from anybody. What is written here can always be read
+//! again: [`tidy`] and [`Content::fitted`] leave out the rest.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use bigjson_core::limits::{FIELD_INDEXES_MAX, MIB, SESSION_FILES_MAX, SESSION_PLACES_MAX};
+use bigjson_core::saved::Seal;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use serde_json::value::RawValue;
+use subtle::ConstantTimeEq;
+
+use super::entry::{Entry, values};
+use super::names::{is_copy_name, is_key};
+use super::project::{Place, is_full};
+use super::{
+    FileKey, FilePlace, IndexedFields, NamedContainer, Origin, SavedFile, State, checked_name,
+};
+use crate::browse::shown_path;
+use crate::failure::Failure;
+use crate::protocol::{
+    ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionPlace, SessionView,
+};
+
+const FORMAT: u64 = 1;
+
+/// The line with the seal, with both line ends.
+const SEAL_LINE_BYTES: usize = r#"{"seal":""}"#.len() + 64 + 2;
+
+/// The most values that a state holds: texts, numbers, lists and objects. Each takes
+/// room in memory, however short it is in the file. 500 files with 20 places and 20
+/// entries of `named` each, and 200 filters, have about 193,000 when the containers lie
+/// 2 steps deep, and about 433,000 with 10 steps.
+pub(super) const VALUES_MAX: usize = 500_000;
+
+/// The longest reason for a state that cannot be used.
+const REASON_MAX_CHARS: usize = 300;
+
+/// What a session remembers, with what is only in the file.
+#[derive(Clone, Default)]
+pub(super) struct Content {
+    pub state: State,
+    /// In milliseconds since 1970, UTC.
+    pub used_at: i64,
+    unknown: Unknown,
+}
+
+/// A state that has room in its file.
+pub(super) struct Fitted {
+    /// The first line of the file.
+    pub line: Vec<u8>,
+    pub content: Content,
+    /// Why files were left out.
+    pub refused: Vec<Failure>,
+    /// How often the whole state was written out for it.
+    pub rounds: usize,
+}
+
+/// What a state has too much.
+struct Over {
+    bytes: usize,
+    values: usize,
+}
+
+impl Over {
+    fn is_none(&self) -> bool {
+        self.bytes == 0 && self.values == 0
+    }
+
+    /// An entry of a list goes. It need not be exact: what is left is looked at again.
+    fn drop_entry(&mut self, entry: &impl Serialize) {
+        let text = serde_json::to_string(entry).unwrap_or_default();
+        // With its comma, which `values` counts already.
+        self.bytes = self.bytes.saturating_sub(text.len() + 1);
+        self.values = self.values.saturating_sub(values(&text));
+    }
+}
+
+impl Fitted {
+    /// Refuses a state in which a file has no room.
+    ///
+    /// # Errors
+    ///
+    /// `too_large`.
+    pub fn with_all_files(self) -> Result<Self, Failure> {
+        if self.refused.is_empty() {
+            return Ok(self);
+        }
+        Err(Failure::new(
+            ErrorCode::TooLarge,
+            "The session has no room for this name. Remove a file or a starred filter first.",
+        ))
+    }
+}
+
+/// A state that cannot be used.
+#[derive(Debug, Default)]
+pub(super) struct Damaged {
+    /// What can be read of it all the same.
+    pub name: Option<String>,
+    pub used_at: Option<i64>,
+    pub reason: String,
+}
+
+impl Damaged {
+    /// `reason` can quote what somebody else wrote.
+    pub fn new(reason: &str) -> Self {
+        let reason = reason.chars().take(REASON_MAX_CHARS);
+        Self {
+            reason: reason
+                .map(|letter| if letter.is_control() { ' ' } else { letter })
+                .collect(),
+            ..Self::default()
+        }
+    }
+}
+
+/// How a state names files: seen from the folder of its session.
+#[derive(Clone, Copy)]
+pub(super) struct Context<'a> {
+    pub place: &'a Place,
+    /// The folder of copies of the session.
+    pub copies: &'a Path,
+}
+
+/// Fields that this version does not know, as they are written.
+type Others = BTreeMap<String, Box<RawValue>>;
+
+/// The fields that this version does not know, by the entry in which they stand: its
+/// kind, and what tells it from others. They are written again with that entry.
+#[derive(Clone, Default)]
+struct Unknown(HashMap<Vec<String>, Others>);
+
+impl Unknown {
+    fn keep(&mut self, entry: &[&str], fields: Others) {
+        if !fields.is_empty() {
+            self.0.insert(owned(entry), fields);
+        }
+    }
+
+    fn of(&self, entry: &[&str]) -> Others {
+        if self.0.is_empty() {
+            return Others::new();
+        }
+        self.0.get(&owned(entry)).cloned().unwrap_or_default()
+    }
+}
+
+fn owned(entry: &[&str]) -> Vec<String> {
+    entry.iter().map(|&part| part.to_owned()).collect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Line {
+    format: u64,
+    name: String,
+    used_at: i64,
+    files: Vec<FileEntry>,
+    view: ViewEntry,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    named: Vec<NamedEntry>,
+    history: Vec<FilterEntry>,
+    #[serde(flatten)]
+    unknown: Others,
+}
+
+#[derive(Serialize)]
+struct FileEntry {
+    key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<FileKind>,
+    origin: OriginEntry,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    held: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    indexed: Vec<IndexedEntry>,
+    #[serde(flatten)]
+    unknown: Others,
+}
+
+#[derive(Serialize)]
+struct OriginEntry {
+    from: From,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(flatten)]
+    unknown: Others,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum From {
+    Named,
+    Manifest,
+    Folder,
+    Pipe,
+    Dropped,
+}
+
+#[derive(Serialize)]
+struct IndexedEntry {
+    container: ContainerPath,
+    fields: Vec<String>,
+    #[serde(flatten)]
+    unknown: Others,
+}
+
+#[derive(Default, Serialize)]
+struct ViewEntry {
+    active: Option<FileName>,
+    places: Vec<PlaceEntry>,
+    #[serde(flatten)]
+    unknown: Others,
+}
+
+/// A file in the view.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum FileName {
+    Path(String),
+    Copy { copy: String },
+}
+
+/// The fields in `anchor` that are not known are not kept: it is another one after
+/// each movement.
+#[derive(Serialize)]
+struct PlaceEntry {
+    file: FileName,
+    container: ContainerPath,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filter: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anchor: Option<SessionAnchor>,
+    fraction: f64,
+    #[serde(flatten)]
+    unknown: Others,
+}
+
+#[derive(Serialize)]
+struct NamedEntry {
+    /// The key of the file.
+    file: String,
+    container: ContainerPath,
+    names: Vec<String>,
+    #[serde(flatten)]
+    unknown: Others,
+}
+
+#[derive(Serialize)]
+struct FilterEntry {
+    text: String,
+    starred: bool,
+    #[serde(flatten)]
+    unknown: Others,
+}
+
+/// The first line of a file, and what the second one says that its seal is.
+pub(super) fn split(bytes: &[u8]) -> (&[u8], Option<String>) {
+    let end = bytes.iter().position(|&byte| byte == b'\n');
+    let (line, rest) = end.map_or((bytes, &[][..]), |end| (&bytes[..end], &bytes[end + 1..]));
+    // Git can have changed the line ends of a shared session.
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    #[derive(Deserialize)]
+    struct SealLine {
+        seal: String,
+    }
+    // With both line ends of Windows. More is no seal of bigjson.
+    let seal = (rest.len() <= SEAL_LINE_BYTES)
+        .then(|| serde_json::from_slice::<SealLine>(rest).ok())
+        .flatten();
+    (line, seal.map(|line| line.seal))
+}
+
+/// Both lines, as they are in the file.
+pub(super) fn sealed(line: &[u8], seal: &Seal) -> Vec<u8> {
+    let mut text = line.to_vec();
+    let seal = json!({ "seal": digits(seal, line) });
+    text.extend_from_slice(format!("\n{seal}\n").as_bytes());
+    text
+}
+
+pub(super) fn is_sealed(line: &[u8], given: Option<&str>, seal: &Seal) -> bool {
+    given.is_some_and(|given| {
+        let right = digits(seal, line);
+        given.as_bytes().ct_eq(right.as_bytes()).into()
+    })
+}
+
+fn digits(seal: &Seal, line: &[u8]) -> String {
+    let seal = seal.of(line);
+    seal.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+impl Content {
+    pub fn new(state: State, used_at: i64) -> Self {
+        Self {
+            state,
+            used_at,
+            unknown: Unknown::default(),
+        }
+    }
+
+    /// Reads the first line of a file.
+    pub fn read(line: &[u8], context: Context) -> Result<Self, Damaged> {
+        let entry = str::from_utf8(line)
+            .map_err(|error| format!("it is not UTF-8: {error}"))
+            .and_then(|line| {
+                if values(line) > VALUES_MAX {
+                    return Err(format!("it has more than {VALUES_MAX} values"));
+                }
+                Entry::read(line)
+            });
+        let mut entry = entry.map_err(|reason| Damaged::new(&reason))?;
+        // For a state that is of no use: which session it is.
+        let name = entry.peek::<String>("name");
+        let name = name.and_then(|name| checked_name(&name).ok());
+        let used_at = entry.peek("usedAt");
+        let read = match entry.peek::<u64>("format") {
+            Some(FORMAT) => Self::from_entry(&mut entry, context),
+            Some(1..) => Err("it was made by a newer version of bigjson".to_owned()),
+            _ => Err("it does not say its format".to_owned()),
+        };
+        read.map_err(|reason| Damaged {
+            name,
+            used_at,
+            ..Damaged::new(&reason)
+        })
+    }
+
+    fn from_entry(line: &mut Entry, context: Context) -> Result<Self, String> {
+        let mut unknown = Unknown::default();
+        let _: Option<u64> = line.take("format")?;
+        let name: String = line.need("name")?;
+        let name = checked_name(&name).map_err(|_| "its name is not allowed".to_owned())?;
+        let used_at = line.need("usedAt")?;
+        let entries: Vec<&RawValue> = line.need("files")?;
+        if entries.len() > SESSION_FILES_MAX {
+            return Err(format!("it has more than {SESSION_FILES_MAX} files"));
+        }
+        let mut keys = HashSet::new();
+        let mut files = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let file = file_of(Entry::read(entry.get())?, context, &mut unknown)?;
+            if !keys.insert(file.key.clone()) {
+                return Err("two files have the same key".to_owned());
+            }
+            files.push(file);
+        }
+        let view = match line.take::<&RawValue>("view")? {
+            Some(view) => view_of(Entry::read(view.get())?, context, &mut unknown)?,
+            None => SessionView::default(),
+        };
+        let mut history = Vec::new();
+        for mut entry in line.list("history")? {
+            let text: String = entry.need("text")?;
+            let starred = entry.need("starred")?;
+            unknown.keep(&["filter", &text], entry.others());
+            history.push(HistoryEntry { text, starred });
+        }
+        let mut named = Vec::new();
+        for mut entry in line.list("named")? {
+            let file = key_of(&mut entry, "file")?;
+            let container = entry.need("container")?;
+            let names = entry.need("names")?;
+            let others = entry.others();
+            unknown.keep(&["named", &file.0, &text_of(&container)], others);
+            named.push(NamedContainer {
+                file,
+                container,
+                names,
+            });
+        }
+        unknown.keep(&["state"], line.others());
+        let mut state = State {
+            name,
+            files,
+            view,
+            history,
+            named,
+        };
+        cut(&mut state);
+        Ok(Self {
+            state,
+            used_at,
+            unknown,
+        })
+    }
+
+    /// The bytes of the fields that are not known, with their names.
+    #[cfg(test)]
+    pub fn unknown_bytes(&self) -> usize {
+        let fields = self.unknown.0.values().flatten();
+        fields
+            .map(|(name, value)| name.len() + value.get().len())
+            .sum()
+    }
+
+    /// The first line of the file.
+    pub fn line(&self, context: Context) -> Result<Vec<u8>, serde_json::Error> {
+        let Self {
+            state,
+            used_at,
+            unknown,
+        } = self;
+        serde_json::to_vec(&Line {
+            format: FORMAT,
+            name: state.name.clone(),
+            used_at: *used_at,
+            files: state
+                .files
+                .iter()
+                .map(|file| file_entry(file, context, unknown))
+                .collect(),
+            view: ViewEntry {
+                active: state
+                    .view
+                    .active
+                    .as_deref()
+                    .map(|file| context.name_of(file)),
+                places: state
+                    .view
+                    .places
+                    .iter()
+                    .map(|place| place_entry(place, context, unknown))
+                    .collect(),
+                unknown: unknown.of(&["view"]),
+            },
+            named: state
+                .named
+                .iter()
+                .map(|named| NamedEntry {
+                    file: named.file.0.clone(),
+                    container: named.container.clone(),
+                    names: named.names.clone(),
+                    unknown: unknown.of(&["named", &named.file.0, &text_of(&named.container)]),
+                })
+                .collect(),
+            history: state
+                .history
+                .iter()
+                .map(|entry| FilterEntry {
+                    text: entry.text.clone(),
+                    starred: entry.starred,
+                    unknown: unknown.of(&["filter", &entry.text]),
+                })
+                .collect(),
+            unknown: unknown.of(&["state"]),
+        })
+    }
+
+    /// What there is room for. Until the whole file has at most `max` bytes, the oldest
+    /// filters without a star are dropped, then the oldest places, then the files that
+    /// were added last. This one stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// `write_failed`: it is too large without them, too.
+    pub fn fitted(&self, context: Context, max: u64) -> Result<Fitted, Failure> {
+        let max = usize::try_from(max).unwrap_or(usize::MAX);
+        let mut refused = Vec::new();
+        let mut content = self.clone();
+        let entries = |state: &State| state.history.len() + state.view.places.len();
+        let mut rounds = 0;
+        loop {
+            rounds += 1;
+            let line = content.line(context).map_err(|error| not_saved(&error))?;
+            let bytes = line.len() + SEAL_LINE_BYTES;
+            let values = str::from_utf8(&line).map_or(0, values);
+            let mut over = Over {
+                bytes: bytes.saturating_sub(max),
+                values: values.saturating_sub(VALUES_MAX),
+            };
+            if over.is_none() {
+                let dropped = entries(&self.state) - entries(&content.state);
+                if dropped > 0 {
+                    tracing::warn!(
+                        "The session {} is full. Dropped its {dropped} oldest filters and places",
+                        self.state.name
+                    );
+                }
+                return Ok(Fitted {
+                    line,
+                    content,
+                    refused,
+                    rounds,
+                });
+            }
+            let room = if over.bytes > 0 {
+                format!("{} MiB", max as u64 / MIB)
+            } else {
+                format!("{VALUES_MAX} values")
+            };
+            let state = &mut content.state;
+            let before = entries(state) + state.named.len();
+            drop_oldest(&mut state.history, &mut over, |entry| !entry.starred);
+            drop_oldest(&mut state.view.places, &mut over, |_| true);
+            drop_names(state, context);
+            if entries(state) + state.named.len() < before {
+                continue;
+            }
+            if state.files.is_empty() {
+                return Err(not_saved(&"its filters with a star take too much room"));
+            }
+            while !over.is_none()
+                && let Some(file) = state.files.pop()
+            {
+                over.drop_entry(&file_entry(&file, context, &content.unknown));
+                refused.push(not_remembered(
+                    ErrorCode::TooLarge,
+                    &file,
+                    &format!("a session has room for {room}"),
+                ));
+            }
+            drop_names(state, context);
+        }
+    }
+
+    /// Gives the files other keys: they are in another session now.
+    pub fn with_keys(
+        &mut self,
+        mut new: impl FnMut() -> std::io::Result<String>,
+    ) -> std::io::Result<()> {
+        let mut keys = HashMap::new();
+        for file in &mut self.state.files {
+            let key = new()?;
+            keys.insert(std::mem::replace(&mut file.key.0, key.clone()), key);
+        }
+        for named in &mut self.state.named {
+            if let Some(key) = keys.get(&named.file.0) {
+                named.file.0.clone_from(key);
+            }
+        }
+        let unknown = std::mem::take(&mut self.unknown.0);
+        for (mut entry, fields) in unknown {
+            let has_key = ["file", "origin", "indexed", "named"].contains(&entry[0].as_str());
+            if has_key && let Some(key) = keys.get(&entry[1]) {
+                entry[1].clone_from(key);
+            }
+            self.unknown.0.insert(entry, fields);
+        }
+        Ok(())
+    }
+}
+
+impl Context<'_> {
+    /// How the view names a file. `file` is a full path, as it is shown.
+    fn name_of(&self, file: &str) -> FileName {
+        let path = Path::new(file);
+        let copy = path.file_name().and_then(OsStr::to_str);
+        let is_copy = |name: &str| is_copy_name(name) && self.shown_copy(name) == file;
+        match copy.filter(|name| is_copy(name)) {
+            Some(name) => FileName::Copy {
+                copy: name.to_owned(),
+            },
+            None => FileName::Path(self.place.text_of(file)),
+        }
+    }
+
+    fn file_of(&self, name: FileName) -> Result<String, String> {
+        match name {
+            FileName::Path(text) => Ok(shown_path(&self.place.path_of(&text)?)),
+            FileName::Copy { copy } => Ok(self.shown_copy(&copy_name(copy)?)),
+        }
+    }
+
+    fn shown_copy(&self, name: &str) -> String {
+        shown_path(&self.copies.join(name))
+    }
+}
+
+fn copy_name(name: String) -> Result<String, String> {
+    if is_copy_name(&name) {
+        Ok(name)
+    } else {
+        Err("the name of a copy is not one of bigjson".to_owned())
+    }
+}
+
+/// To tell containers apart.
+fn text_of(container: &ContainerPath) -> String {
+    serde_json::to_string(container).unwrap_or_default()
+}
+
+fn key_of(entry: &mut Entry, name: &str) -> Result<FileKey, String> {
+    let key: String = entry.need(name)?;
+    if is_key(&key) {
+        Ok(FileKey(key))
+    } else {
+        Err("the key of a file is not one of bigjson".to_owned())
+    }
+}
+
+fn file_of(mut entry: Entry, context: Context, unknown: &mut Unknown) -> Result<SavedFile, String> {
+    let key = key_of(&mut entry, "key")?;
+    let path: Option<String> = entry.take("path")?;
+    let place = match (path, entry.take("copy")?) {
+        (Some(path), None) => FilePlace::Path(context.place.path_of(&path)?),
+        (None, Some(copy)) => FilePlace::Copy(copy_name(copy)?),
+        _ => return Err("a file has no path, or two".to_owned()),
+    };
+    let is_copy = matches!(place, FilePlace::Copy(_));
+    let mut from = Entry::read(entry.need::<&RawValue>("origin")?.get())?;
+    let path: Option<String> = from.take("path")?;
+    let path = path.map(|path| context.place.origin_of(&path));
+    let origin = match (from.need("from")?, path.transpose()?) {
+        (From::Named, None) => Origin::Named,
+        (From::Manifest, Some(path)) => Origin::Manifest(path),
+        (From::Folder, Some(path)) => Origin::Folder(path),
+        (From::Pipe, None) if is_copy => Origin::Pipe,
+        (From::Dropped, None) if is_copy => Origin::Dropped,
+        _ => return Err("it does not say where a file came from".to_owned()),
+    };
+    unknown.keep(&["origin", &key.0], from.others());
+    let mut indexed = Vec::new();
+    for mut entry in entry.list("indexed")? {
+        let container = entry.need("container")?;
+        let fields = entry.need("fields")?;
+        unknown.keep(&["indexed", &key.0, &text_of(&container)], entry.others());
+        indexed.push(IndexedFields { container, fields });
+    }
+    let kind = entry.take("kind")?;
+    let is_held = entry.take("held")?.unwrap_or(false);
+    unknown.keep(&["file", &key.0], entry.others());
+    Ok(SavedFile {
+        key,
+        place,
+        kind,
+        origin,
+        is_held,
+        indexed,
+    })
+}
+
+fn file_entry(file: &SavedFile, context: Context, unknown: &Unknown) -> FileEntry {
+    let key = &file.key.0;
+    // `tidy` has left out every path that is no text.
+    let text = |path: &PathBuf| Some(context.place.text_of(&path.to_string_lossy()));
+    let (path, copy) = match &file.place {
+        FilePlace::Path(path) => (text(path), None),
+        FilePlace::Copy(name) => (None, Some(name.clone())),
+    };
+    let origin = |path: &PathBuf| Some(context.place.origin_text_of(&path.to_string_lossy()));
+    let (from, origin) = match &file.origin {
+        Origin::Named => (From::Named, None),
+        Origin::Manifest(path) => (From::Manifest, origin(path)),
+        Origin::Folder(path) => (From::Folder, origin(path)),
+        Origin::Pipe => (From::Pipe, None),
+        Origin::Dropped => (From::Dropped, None),
+    };
+    FileEntry {
+        key: key.clone(),
+        path,
+        copy,
+        kind: file.kind,
+        origin: OriginEntry {
+            from,
+            path: origin,
+            unknown: unknown.of(&["origin", key]),
+        },
+        held: file.is_held,
+        indexed: file
+            .indexed
+            .iter()
+            .map(|indexed| IndexedEntry {
+                container: indexed.container.clone(),
+                fields: indexed.fields.clone(),
+                unknown: unknown.of(&["indexed", key, &text_of(&indexed.container)]),
+            })
+            .collect(),
+        unknown: unknown.of(&["file", key]),
+    }
+}
+
+fn view_of(
+    mut entry: Entry,
+    context: Context,
+    unknown: &mut Unknown,
+) -> Result<SessionView, String> {
+    let mut places = Vec::new();
+    for mut place in entry.list("places")? {
+        let file: FileName = place.need("file")?;
+        let container = place.need("container")?;
+        let name = place_name(&file);
+        places.push(SessionPlace {
+            file: context.file_of(file)?,
+            filter: place.take("filter")?,
+            anchor: place.take("anchor")?,
+            fraction: place.need("fraction")?,
+            container,
+        });
+        let container = places.last().map(|place| text_of(&place.container));
+        let entry = ["place", &name, &container.unwrap_or_default()];
+        unknown.keep(&entry, place.others());
+    }
+    let active: Option<FileName> = entry.take("active")?;
+    let active = active.map(|active| context.file_of(active));
+    unknown.keep(&["view"], entry.others());
+    Ok(SessionView {
+        active: active.transpose()?,
+        places,
+    })
+}
+
+fn place_entry(place: &SessionPlace, context: Context, unknown: &Unknown) -> PlaceEntry {
+    let file = context.name_of(&place.file);
+    let entry = ["place", &place_name(&file), &text_of(&place.container)];
+    PlaceEntry {
+        unknown: unknown.of(&entry),
+        file,
+        container: place.container.clone(),
+        filter: place.filter.clone(),
+        anchor: place.anchor.clone(),
+        fraction: place.fraction,
+    }
+}
+
+/// To tell the files of places apart. As they are written, so that it holds in another
+/// folder, too.
+fn place_name(file: &FileName) -> String {
+    match file {
+        FileName::Path(text) => text.clone(),
+        FileName::Copy { copy } => format!("copy:{copy}"),
+    }
+}
+
+/// Takes out of a state what could not be read again, and gives a sentence for each
+/// file that is left out. `name` is the one that the session had before.
+pub(super) fn tidy(state: &mut State, name: &str) -> Vec<Failure> {
+    let mut refused = Vec::new();
+    let mut keys = HashSet::new();
+    state.files.retain_mut(|file| {
+        let too_many = format!("a session has at most {SESSION_FILES_MAX} files");
+        let (code, reason) = match &file.place {
+            FilePlace::Path(path) if path.to_str().is_none() => {
+                (ErrorCode::WriteFailed, "its path is not valid UTF-8")
+            }
+            FilePlace::Path(path) if !path.to_str().is_some_and(is_full) => {
+                (ErrorCode::Internal, "its path is not a full one")
+            }
+            FilePlace::Copy(name) if !is_copy_name(name) => {
+                (ErrorCode::Internal, "it is not a copy of bigjson")
+            }
+            _ if !is_key(&file.key.0) || keys.contains(&file.key) => {
+                (ErrorCode::Internal, "it has no key of its own")
+            }
+            _ if keys.len() == SESSION_FILES_MAX => (ErrorCode::TooLarge, &*too_many),
+            _ => {
+                keys.insert(file.key.clone());
+                fit_origin(file);
+                return true;
+            }
+        };
+        refused.push(not_remembered(code, file, reason));
+        false
+    });
+    match checked_name(&state.name) {
+        Ok(name) => state.name = name,
+        Err(_) => name.clone_into(&mut state.name),
+    }
+    let view = &mut state.view;
+    view.active = view.active.take().filter(|file| is_full(file));
+    view.places.retain(|place| is_full(&place.file));
+    cut(state);
+    refused
+}
+
+/// An origin that cannot be written says nothing about the file, so the file stays.
+fn fit_origin(file: &mut SavedFile) {
+    let is_right = match &file.origin {
+        Origin::Named => true,
+        Origin::Manifest(path) | Origin::Folder(path) => path.to_str().is_some_and(is_full),
+        Origin::Pipe | Origin::Dropped => matches!(file.place, FilePlace::Copy(_)),
+    };
+    if !is_right {
+        file.origin = Origin::Named;
+    }
+}
+
+/// Holds the limits of lists, takes out what belongs to no file, and makes numbers right
+/// that say nothing.
+fn cut(state: &mut State) {
+    let mut places: HashMap<String, usize> = HashMap::new();
+    state.view.places.retain(|place| {
+        let count = places.entry(place.file.clone()).or_default();
+        *count += 1;
+        *count <= SESSION_PLACES_MAX
+    });
+    for place in &mut state.view.places {
+        // JSON has no such numbers, and `clamp` keeps them.
+        place.fraction = if place.fraction.is_nan() {
+            0.0
+        } else {
+            place.fraction.clamp(0.0, 1.0)
+        };
+        place.anchor = place.anchor.take().filter(|anchor| anchor.px.is_finite());
+    }
+    for file in &mut state.files {
+        // Several entries can be for one container.
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        file.indexed.retain_mut(|indexed| {
+            let count = counts.entry(text_of(&indexed.container)).or_default();
+            let was_empty = indexed.fields.is_empty();
+            indexed.fields.truncate(FIELD_INDEXES_MAX - *count);
+            *count += indexed.fields.len();
+            was_empty || !indexed.fields.is_empty()
+        });
+    }
+    let keys: HashSet<_> = state.files.iter().map(|file| &file.key).collect();
+    state.named.retain(|named| keys.contains(&named.file));
+}
+
+/// Drops the names of containers that are neither in the view nor indexed any more.
+fn drop_names(state: &mut State, context: Context) {
+    let mut used = HashSet::new();
+    let mut keys = HashMap::new();
+    for file in &state.files {
+        let shown = match &file.place {
+            FilePlace::Path(path) => shown_path(path),
+            FilePlace::Copy(name) => context.shown_copy(name),
+        };
+        keys.insert(shown, &file.key);
+        let indexed = file.indexed.iter();
+        used.extend(indexed.map(|indexed| (&file.key, &indexed.container)));
+    }
+    for place in &state.view.places {
+        if let Some(&key) = keys.get(&place.file) {
+            used.insert((key, &place.container));
+        }
+    }
+    state
+        .named
+        .retain(|named| used.contains(&(&named.file, &named.container)));
+}
+
+/// Drops entries from the end, until there is not too much any more.
+fn drop_oldest<T: Serialize>(entries: &mut Vec<T>, over: &mut Over, may: impl Fn(&T) -> bool) {
+    let mut stays: Vec<_> = entries
+        .iter()
+        .rev()
+        .map(|entry| {
+            if over.is_none() || !may(entry) {
+                return true;
+            }
+            over.drop_entry(entry);
+            false
+        })
+        .collect();
+    entries.retain(|_| stays.pop().unwrap_or(true));
+}
+
+fn not_remembered(code: ErrorCode, file: &SavedFile, reason: &str) -> Failure {
+    let name = match &file.place {
+        FilePlace::Path(path) => shown_path(path),
+        FilePlace::Copy(name) => name.clone(),
+    };
+    Failure::new(
+        code,
+        format!("The session does not remember {name}: {reason}"),
+    )
+}
+
+/// The state cannot be written.
+pub(super) fn not_saved(reason: &impl std::fmt::Display) -> Failure {
+    Failure::new(
+        ErrorCode::WriteFailed,
+        format!("The session cannot be saved: {reason}"),
+    )
+}
