@@ -66,7 +66,7 @@ Commit: together with task 4, because a plan that nobody reads is dead code to t
 
 ## Task 4: deciding
 
-Files: `src/cond/columns.rs`, new `src/cond/columns/{decide,sets,known}.rs`, `src/cond/{eval,fan}.rs`, `src/column/`.
+Files: `src/cond/columns.rs`, new `src/cond/columns/{decide,sets,known}.rs`, `chunks.rs` there for the tests, `src/cond/{eval,fan}.rs`, `src/column/`.
 
 The eleven tests of the phase plan by their names, with its inputs and results: `a_broken_record_is_unknown_and_not_missing`, `an_unread_record_is_open`, `false_is_not_unknown`, `line_numbers_when_they_are_known`, `a_summary_speaks_only_of_the_field_itself`, `a_value_too_long_to_keep_is_never_decided`, `any_on_an_indexed_list_opens_nothing`, `a_field_without_the_chunk_opens_only_itself`, `a_summary_saves_the_column`, `borders`, `it_can_be_stopped`. Each answer is compared with `test_within` on the records themselves, beside what the plan asks for. And:
 
