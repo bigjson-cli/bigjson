@@ -710,3 +710,43 @@ it('a notice outside an application is a toast at once', async () => {
   session.tell('Copied');
   expect(toasts()).toEqual(['Copied']);
 });
+
+/** `Enter` on a text while the server does not answer, then `Esc`. */
+async function escapeWhileApplied(before: string) {
+  const shown = await page();
+  const { backend, session } = shown;
+  if (before) {
+    type(before);
+    press('Enter', input());
+    await until(() => session.place?.filter !== null, 'the first filter');
+    await settle();
+  }
+  const view = session.place?.windows?.view.id;
+  const opened = backend.count('view.open');
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  type('level == "error"');
+  input().blur(); // the list closes
+  input().focus();
+  press('Enter', input());
+  await until(() => backend.count('view.open') > opened, 'the request');
+  press('Escape', input());
+  expect(input().value).toBe(before);
+  expect(text('filter-summary')).not.toContain('apply');
+  backend.release();
+  await until(() => backend.count('view.close') > 0, 'the view that is not wanted');
+  await settle();
+  expect(input().value).toBe(before);
+  expect(session.place?.filter?.text ?? '').toBe(before);
+  expect(session.place?.windows?.view.id).toBe(view);
+  expect(session.place?.isDraft).toBe(false);
+  expect((await session.history()).map(({ text }) => text)).toEqual(before ? [before] : []);
+  expect(toasts()).toEqual([]);
+}
+
+it('escape calls back a filter that is being applied', async () => {
+  await escapeWhileApplied('');
+});
+
+it('escape keeps the earlier filter when it calls back a newer one', async () => {
+  await escapeWhileApplied('level == "warn"');
+});

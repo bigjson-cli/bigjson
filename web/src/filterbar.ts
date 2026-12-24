@@ -307,7 +307,10 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
     } else if (event.key === 'Escape') {
       event.preventDefault();
       completion.close();
-      if (session.place?.isDraft) putText(session.place.filter?.text ?? '');
+      const applied = session.place?.filter?.text ?? '';
+      session.callBackFilter();
+      // The same key leaves the input when it shows the applied text already.
+      if (input.value.trim() !== applied) putText(applied);
       else $('viewport').focus();
     }
   });

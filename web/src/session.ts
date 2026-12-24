@@ -749,6 +749,20 @@ export class Session {
     this.tell(filterLost(this.client.state === 'open', !wanted));
   }
 
+  /**
+   * `Esc` while a filter is being applied: the view that is on its way is called back.
+   * The one of before stays, and the text does not go into the history.
+   */
+  callBackFilter(): void {
+    const place = this.#place;
+    const applying = place?.opening?.text;
+    // Removing a filter, or opening the applied one again, is nothing to call back.
+    if (!place || !applying || applying === (place.filter?.text ?? '')) return;
+    this.#wishes.delete(place);
+    place.opening = null;
+    this.emit('filter');
+  }
+
   /** `setFilter`, or with `add` the applied filter `and` this text (see `combine`). */
   useCondition(text: string, add: boolean): Promise<boolean> {
     return this.setFilter(add ? combine(this.place?.filter?.text ?? '', text) : text);
