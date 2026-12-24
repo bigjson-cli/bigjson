@@ -503,3 +503,36 @@ fn a_new_path_that_is_too_long() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn what_lies_behind_a_linked_folder_of_copies_is_not_allowed() {
+    let place = Place::new();
+    let copies = place.folders.copies.clone();
+    fs::create_dir_all(copies.parent().expect("the cache")).expect("a folder");
+    std::os::unix::fs::symlink(place.at("out"), &copies).expect("a link");
+    // The link is made after the start, and is there before.
+    let before = place.folders.clone();
+    let after = Folders::under(&place.at("data"), &place.path);
+    for folders in [before, after] {
+        let access = Access::new(&[place.at("in")], &folders).expect("the root is a folder");
+        for path in [
+            copies.join("a.json"),
+            place.at("out/a.json"),
+            copies.clone(),
+        ] {
+            assert_eq!(access.resolve(&path), outside(&path));
+        }
+        let new = copies.join("new.json");
+        assert_eq!(access.resolve_new(&new), outside(&new));
+        let inside = place.at("in").join("a.json");
+        assert_eq!(access.resolve(&inside), Ok(inside));
+    }
+    // A root that is there by the wish of the user counts as ever.
+    let folders = Folders::under(&place.at("data"), &place.path);
+    let access = Access::new(&[place.at("out")], &folders).expect("the root is a folder");
+    assert_eq!(
+        access.resolve(&copies.join("a.json")),
+        Ok(place.at("out/a.json"))
+    );
+}

@@ -135,6 +135,41 @@ impl Folders {
         self.index.with_file_name("downloads")
     }
 
+    /// `copies`, unless something else than a folder has its name: then what lies
+    /// behind it is not bigjson's. Also `None` when it was a link at the start:
+    /// `copies` then leads to where that led. A folder that is not there yet is
+    /// fine.
+    #[must_use]
+    pub fn own_copies(&self) -> Option<&Path> {
+        let named = self.named_copies();
+        (!is_something_else(&named) && canonical(&named) == self.copies).then_some(&self.copies)
+    }
+
+    /// A sentence for the user about each folder in the cache that is a link, or
+    /// no folder at all, and is left alone for that.
+    #[must_use]
+    pub fn left_alone(&self) -> Vec<String> {
+        [
+            (&self.index, "--clear-cache does not empty it"),
+            (
+                &self.named_copies(),
+                "nothing in it is used or deleted, and dropped files cannot be copied",
+            ),
+            (
+                &self.downloads(),
+                "nothing in it is used or deleted, and exports cannot be downloaded",
+            ),
+        ]
+        .into_iter()
+        .filter(|(folder, _)| is_something_else(folder))
+        .map(|(folder, effect)| {
+            let is_link = folder.is_symlink();
+            let kind = if is_link { "a link" } else { "not a folder" };
+            format!("{} is {kind}, so {effect}.", folder.display())
+        })
+        .collect()
+    }
+
     /// `copies` by its name in the cache, which may be a link.
     fn named_copies(&self) -> PathBuf {
         self.index.with_file_name("copies")
@@ -145,10 +180,7 @@ impl Folders {
     /// are not counted. A copy that cannot be deleted is skipped. Nothing is
     /// deleted when the folder is a link.
     pub fn remove_old_copies(&self, now: SystemTime) -> usize {
-        if !is_real_folder(&self.named_copies()) {
-            return 0;
-        }
-        let Ok(entries) = fs::read_dir(&self.copies) else {
+        let Some(Ok(entries)) = self.own_copies().map(fs::read_dir) else {
             return 0;
         };
         let mut removed = 0;
@@ -235,10 +267,15 @@ pub(crate) fn is_real_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|facts| facts.is_dir())
 }
 
+/// Whether a link or a file has the name of a folder.
+fn is_something_else(folder: &Path) -> bool {
+    fs::symlink_metadata(folder).is_ok_and(|facts| !facts.is_dir())
+}
+
 /// Deletes what is in a folder. Goes on after a failure and gives the first one.
 /// The folder itself must not be a link.
 fn empty(folder: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(folder).is_ok() && !is_real_folder(folder) {
+    if is_something_else(folder) {
         return Err(io::Error::other(format!(
             "{} is not a folder but a link or a file, so it is left as it is",
             folder.display()

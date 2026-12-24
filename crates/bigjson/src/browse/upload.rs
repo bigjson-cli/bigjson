@@ -44,7 +44,12 @@ impl Browser {
             Failure::new(ErrorCode::Upload, "The name of the file cannot be read")
         })?;
         let name = last_part(&name);
-        let copies = &self.folders.copies;
+        // Looked at each time: a link can have been put there since the start.
+        let copies = self.folders.own_copies().ok_or_else(|| {
+            failure(&io::Error::other(
+                "the folder for copies is a link or a file, so it is left alone",
+            ))
+        })?;
         let (path, file) = create(copies, extension(&name)).map_err(|error| failure(&error))?;
         Ok(Upload {
             path,

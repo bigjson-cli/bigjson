@@ -184,7 +184,8 @@ impl Running {
         self.address
     }
 
-    /// Files of the command line that could not be opened.
+    /// What to say in the terminal at the start: files of the command line that
+    /// could not be opened, and folders of the cache that are left alone.
     #[must_use]
     pub fn failures(&self) -> &[Failure] {
         &self.failures
@@ -261,6 +262,7 @@ fn prepare(
     }
     let old = folders.remove_old_copies(SystemTime::now());
     tracing::debug!("Deleted {old} old copies");
+    let left_alone = folders.left_alone();
     let downloads = Downloads::new(folders.downloads());
     downloads.remove_old(SystemTime::now());
     let access = Access::new(&options.root, &folders).map_err(StartError::Other)?;
@@ -293,6 +295,13 @@ fn prepare(
         return Err(StartError::NoFileOpened(failures));
     }
     files.report_to_first_tab(prefs_failure.into_iter().chain(failures.iter().cloned()));
+    // Only for the terminal: the page says it when somebody drops or exports a
+    // file.
+    failures.extend(
+        left_alone
+            .into_iter()
+            .map(|text| Failure::new(ErrorCode::Internal, text)),
+    );
     Ok(Prepared {
         open_dialog,
         browser,
