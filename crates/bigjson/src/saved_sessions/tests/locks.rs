@@ -1,10 +1,9 @@
 //! One bigjson at a time.
 
 use std::fs::TryLockError;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write as _};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
@@ -24,23 +23,8 @@ fn listed(sessions: &SavedSessions, id: &SessionId) -> SessionState {
 fn listing_does_not_refuse_an_opener() {
     let place = Place::new();
     let made = make(&place.of_user(), "a", State::default());
-    // The one that lists is slow, so that the opener meets it.
-    let mut settings = place.settings.clone();
-    settings.try_lock = Arc::new(|file, share| {
-        let locked = lock::try_lock(file, share);
-        thread::sleep(Duration::from_micros(500));
-        locked
-    });
-    let listing = place.with(None, settings);
-    let met = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&met);
-    let mut settings = place.settings.clone();
-    settings.try_lock = Arc::new(move |file, share| {
-        lock::try_lock(file, share).inspect_err(|_| {
-            count.fetch_add(1, Ordering::Relaxed);
-        })
-    });
-    let sessions = place.with(None, settings);
+    let listing = place.of_user();
+    let sessions = place.of_user();
     thread::scope(|scope| {
         let lists = scope.spawn(|| {
             for _ in 0..1_000 {
@@ -56,7 +40,76 @@ fn listing_does_not_refuse_an_opener() {
             opened += 1;
         }
     });
-    assert!(met.load(Ordering::Relaxed) > 0, "they never met");
+}
+
+/// The one that lists has the lock at the very moment at which the other one asks.
+#[test]
+fn an_opener_waits_for_one_that_lists() {
+    let place = Place::new();
+    let made = make(&place.of_user(), "a", State::default());
+    let (has_lock, lock_is_held) = mpsc::channel();
+    let (was_refused, refusal) = mpsc::channel();
+    let (has_listed, list_is_done) = mpsc::channel();
+
+    let mut settings = place.settings.clone();
+    let refusal = Mutex::new(refusal);
+    settings.try_lock = Arc::new(move |file, share| {
+        lock::try_lock(file, share)?;
+        has_lock.send(()).expect("somebody waits for it");
+        let refusal = refusal.lock().expect("no panic");
+        refusal.recv_timeout(PATIENCE).expect("the opener asks");
+        Ok(())
+    });
+    let listing = place.with(None, settings);
+
+    let mut settings = place.settings.clone();
+    let list_is_done = Mutex::new(list_is_done);
+    settings.try_lock = Arc::new(move |file, share| {
+        lock::try_lock(file, share).inspect_err(|_| {
+            was_refused.send(()).expect("somebody waits for it");
+            let done = list_is_done.lock().expect("no panic");
+            done.recv_timeout(PATIENCE).expect("the list ends");
+        })
+    });
+    let sessions = place.with(None, settings);
+
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            assert_eq!(listing.list().map(|list| list.len()), Ok(1));
+            has_listed.send(()).expect("somebody waits for it");
+        });
+        lock_is_held
+            .recv_timeout(PATIENCE)
+            .expect("the list is made");
+        assert_eq!(code(sessions.open(&made)), None);
+    });
+}
+
+/// Those that list hold on to a session for a moment after it was let go.
+#[test]
+fn a_session_opens_again_while_it_is_listed() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let made = make(&sessions, "a", State::default());
+    let locked = open(&sessions, &made);
+    let held = sessions.open_here(&made).expect("it is open");
+    drop(locked);
+    let again = open(&sessions, &made);
+    drop(held);
+    assert_eq!(code(sessions.open(&made)), Some(ErrorCode::SessionBusy));
+    assert_eq!(listed(&sessions, &made), SessionState::Open);
+    drop(again);
+
+    thread::scope(|scope| {
+        let opener = scope.spawn(|| {
+            for times in 0..500 {
+                assert_eq!(code(sessions.open(&made)), None, "after {times} times");
+            }
+        });
+        while !opener.is_finished() {
+            assert_eq!(sessions.list().map(|list| list.len()), Ok(1));
+        }
+    });
 }
 
 /// Between the first look at a session and its lock, whoever had it wrote it.
@@ -201,11 +254,7 @@ fn without_locks_it_works() {
     let sessions = place.of_user();
     let made = make(&sessions, "a", State::default());
     let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(move || writer.clone())
-        .finish();
-    let locked = tracing::subscriber::with_default(subscriber, || open(&sessions, &made));
+    let locked = log.during(|| open(&sessions, &made));
     let text = log.text();
     assert!(text.contains("WARN"), "{text}");
     assert!(text.contains("no locks"), "{text}");
@@ -218,24 +267,4 @@ fn without_locks_it_works() {
     assert_eq!(listed(&sessions, &made), SessionState::Free);
     assert_eq!(sessions.rename(&made, "b"), Ok(()));
     assert_eq!(sessions.delete(&made), Ok(()));
-}
-
-/// What was logged.
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
-
-impl Log {
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().expect("no panic").clone()).expect("text")
-    }
-}
-
-impl Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().expect("no panic").write(bytes)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }

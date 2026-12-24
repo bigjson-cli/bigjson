@@ -4,16 +4,18 @@
 //! What is read here can come from anybody. What is written here can always be read
 //! again: [`tidy`] and [`Content::fitted`] leave out the rest.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use bigjson_core::limits::{FIELD_INDEXES_MAX, MIB, SESSION_FILES_MAX, SESSION_PLACES_MAX};
 use bigjson_core::saved::Seal;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::json;
+use serde_json::value::RawValue;
 use subtle::ConstantTimeEq;
 
+use super::entry::{Entry, values};
 use super::names::{is_copy_name, is_key};
 use super::project::{Place, is_full};
 use super::{
@@ -30,6 +32,11 @@ const FORMAT: u64 = 1;
 /// The line with the seal, with both line ends.
 const SEAL_LINE_BYTES: usize = r#"{"seal":""}"#.len() + 64 + 2;
 
+/// The most values that a state holds: texts, numbers, lists and objects. The largest
+/// one that bigjson makes has far fewer. Each takes room in memory, however short it is
+/// in the file.
+pub(super) const VALUES_MAX: usize = 500_000;
+
 /// The longest reason for a state that cannot be used.
 const REASON_MAX_CHARS: usize = 300;
 
@@ -40,6 +47,32 @@ pub(super) struct Content {
     /// In milliseconds since 1970, UTC.
     pub used_at: i64,
     unknown: Unknown,
+}
+
+/// A state that has room in its file.
+pub(super) struct Fitted {
+    /// The first line of the file.
+    pub line: Vec<u8>,
+    pub content: Content,
+    /// Why files were left out.
+    pub refused: Vec<Failure>,
+}
+
+impl Fitted {
+    /// Refuses a state in which a file has no room.
+    ///
+    /// # Errors
+    ///
+    /// `too_large`.
+    pub fn with_all_files(self) -> Result<Self, Failure> {
+        if self.refused.is_empty() {
+            return Ok(self);
+        }
+        Err(Failure::new(
+            ErrorCode::TooLarge,
+            "The session has no room for this name. Remove a file or a starred filter first.",
+        ))
+    }
 }
 
 /// A state that cannot be used.
@@ -59,21 +92,24 @@ pub(super) struct Context<'a> {
     pub copies: &'a Path,
 }
 
+/// Fields that this version does not know, as they are written.
+type Others = BTreeMap<String, Box<RawValue>>;
+
 /// The fields that this version does not know, by the entry in which they stand: its
 /// kind, and what tells it from others. They are written again with that entry.
 #[derive(Clone, Default)]
-struct Unknown(HashMap<Vec<String>, Map<String, Value>>);
+struct Unknown(HashMap<Vec<String>, Others>);
 
 impl Unknown {
-    fn keep(&mut self, entry: &[&str], fields: Map<String, Value>) {
+    fn keep(&mut self, entry: &[&str], fields: Others) {
         if !fields.is_empty() {
             self.0.insert(owned(entry), fields);
         }
     }
 
-    fn of(&self, entry: &[&str]) -> Map<String, Value> {
+    fn of(&self, entry: &[&str]) -> Others {
         if self.0.is_empty() {
-            return Map::new();
+            return Others::new();
         }
         self.0.get(&owned(entry)).cloned().unwrap_or_default()
     }
@@ -83,48 +119,46 @@ fn owned(entry: &[&str]) -> Vec<String> {
     entry.iter().map(|&part| part.to_owned()).collect()
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Line {
     format: u64,
     name: String,
     used_at: i64,
     files: Vec<FileEntry>,
-    #[serde(default)]
     view: ViewEntry,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     named: Vec<NamedEntry>,
-    #[serde(default)]
     history: Vec<FilterEntry>,
     #[serde(flatten)]
-    unknown: Map<String, Value>,
+    unknown: Others,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct FileEntry {
     key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     copy: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<FileKind>,
     origin: OriginEntry,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     held: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     indexed: Vec<IndexedEntry>,
     #[serde(flatten)]
-    unknown: Map<String, Value>,
+    unknown: Others,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct OriginEntry {
     from: From,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
     #[serde(flatten)]
-    unknown: Map<String, Value>,
+    unknown: Others,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -137,21 +171,20 @@ enum From {
     Dropped,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct IndexedEntry {
     container: ContainerPath,
     fields: Vec<String>,
     #[serde(flatten)]
-    unknown: Map<String, Value>,
+    unknown: Others,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Serialize)]
 struct ViewEntry {
     active: Option<FileName>,
-    #[serde(default)]
     places: Vec<PlaceEntry>,
     #[serde(flatten)]
-    unknown: Map<String, Value>,
+    unknown: Others,
 }
 
 /// A file in the view.
@@ -164,35 +197,35 @@ enum FileName {
 
 /// The fields in `anchor` that are not known are not kept: it is another one after
 /// each movement.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct PlaceEntry {
     file: FileName,
     container: ContainerPath,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     filter: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     anchor: Option<SessionAnchor>,
     fraction: f64,
     #[serde(flatten)]
-    unknown: Map<String, Value>,
+    unknown: Others,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct NamedEntry {
     /// The key of the file.
     file: String,
     container: ContainerPath,
     names: Vec<String>,
     #[serde(flatten)]
-    unknown: Map<String, Value>,
+    unknown: Others,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct FilterEntry {
     text: String,
     starred: bool,
     #[serde(flatten)]
-    unknown: Map<String, Value>,
+    unknown: Others,
 }
 
 /// The first line of a file, and what the second one says that its seal is.
@@ -201,12 +234,15 @@ pub(super) fn split(bytes: &[u8]) -> (&[u8], Option<String>) {
     let (line, rest) = end.map_or((bytes, &[][..]), |end| (&bytes[..end], &bytes[end + 1..]));
     // Git can have changed the line ends of a shared session.
     let line = line.strip_suffix(b"\r").unwrap_or(line);
-    let seal = serde_json::from_slice::<Value>(rest).ok();
-    let seal = seal.and_then(|mut seal| match seal["seal"].take() {
-        Value::String(seal) => Some(seal),
-        _ => None,
-    });
-    (line, seal)
+    #[derive(Deserialize)]
+    struct SealLine {
+        seal: String,
+    }
+    // With both line ends of Windows. More is no seal of bigjson.
+    let seal = (rest.len() <= SEAL_LINE_BYTES)
+        .then(|| serde_json::from_slice::<SealLine>(rest).ok())
+        .flatten();
+    (line, seal.map(|line| line.seal))
 }
 
 /// Both lines, as they are in the file.
@@ -240,18 +276,24 @@ impl Content {
 
     /// Reads the first line of a file.
     pub fn read(line: &[u8], context: Context) -> Result<Self, Damaged> {
-        let value = serde_json::from_slice::<Value>(line).map_err(|error| Damaged {
-            reason: format!("it is not JSON: {error}"),
+        let entry = str::from_utf8(line)
+            .map_err(|error| format!("it is not UTF-8: {error}"))
+            .and_then(|line| {
+                if values(line) > VALUES_MAX {
+                    return Err(format!("it has more than {VALUES_MAX} values"));
+                }
+                Entry::read(line)
+            });
+        let mut entry = entry.map_err(|reason| Damaged {
+            reason,
             ..Damaged::default()
         })?;
         // For a state that is of no use: which session it is.
-        let name = value["name"].as_str();
-        let name = name.and_then(|name| checked_name(name).ok());
-        let used_at = value["usedAt"].as_i64();
-        let read = match value["format"].as_u64() {
-            Some(FORMAT) => serde_json::from_value(value)
-                .map_err(|error| error.to_string())
-                .and_then(|line| Self::from_line(line, context)),
+        let name = entry.peek::<String>("name");
+        let name = name.and_then(|name| checked_name(&name).ok());
+        let used_at = entry.peek("usedAt");
+        let read = match entry.peek::<u64>("format") {
+            Some(FORMAT) => Self::from_entry(&mut entry, context),
             Some(1..) => Err("it was made by a newer version of bigjson".to_owned()),
             _ => Err("it does not say its format".to_owned()),
         };
@@ -267,45 +309,50 @@ impl Content {
         })
     }
 
-    fn from_line(line: Line, context: Context) -> Result<Self, String> {
+    fn from_entry(line: &mut Entry, context: Context) -> Result<Self, String> {
         let mut unknown = Unknown::default();
-        unknown.keep(&["state"], line.unknown);
-        if line.files.len() > SESSION_FILES_MAX {
+        let _: Option<u64> = line.take("format")?;
+        let name: String = line.need("name")?;
+        let name = checked_name(&name).map_err(|_| "its name is not allowed".to_owned())?;
+        let used_at = line.need("usedAt")?;
+        let entries: Vec<&RawValue> = line.need("files")?;
+        if entries.len() > SESSION_FILES_MAX {
             return Err(format!("it has more than {SESSION_FILES_MAX} files"));
         }
-        let name = checked_name(&line.name).map_err(|_| "its name is not allowed".to_owned())?;
         let mut keys = HashSet::new();
-        let mut files = Vec::with_capacity(line.files.len());
-        for entry in line.files {
-            if !is_key(&entry.key) {
-                return Err("the key of a file is not one of bigjson".to_owned());
-            }
-            if !keys.insert(entry.key.clone()) {
+        let mut files = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let file = file_of(Entry::read(entry.get())?, context, &mut unknown)?;
+            if !keys.insert(file.key.clone()) {
                 return Err("two files have the same key".to_owned());
             }
-            files.push(file_of(entry, context, &mut unknown)?);
+            files.push(file);
         }
-        let view = view_of(line.view, context, &mut unknown)?;
-        let mut history = Vec::with_capacity(line.history.len());
-        for FilterEntry {
-            text,
-            starred,
-            unknown: fields,
-        } in line.history
-        {
-            unknown.keep(&["filter", &text], fields);
+        let view = match line.take::<&RawValue>("view")? {
+            Some(view) => view_of(Entry::read(view.get())?, context, &mut unknown)?,
+            None => SessionView::default(),
+        };
+        let mut history = Vec::new();
+        for mut entry in line.list("history")? {
+            let text: String = entry.need("text")?;
+            let starred = entry.need("starred")?;
+            unknown.keep(&["filter", &text], entry.others());
             history.push(HistoryEntry { text, starred });
         }
-        let mut named = Vec::with_capacity(line.named.len());
-        for entry in line.named {
-            let container = text_of(&entry.container);
-            unknown.keep(&["named", &entry.file, &container], entry.unknown);
+        let mut named = Vec::new();
+        for mut entry in line.list("named")? {
+            let file = key_of(&mut entry, "file")?;
+            let container = entry.need("container")?;
+            let names = entry.need("names")?;
+            let others = entry.others();
+            unknown.keep(&["named", &file.0, &text_of(&container)], others);
             named.push(NamedContainer {
-                file: FileKey(entry.file),
-                container: entry.container,
-                names: entry.names,
+                file,
+                container,
+                names,
             });
         }
+        unknown.keep(&["state"], line.others());
         let mut state = State {
             name,
             files,
@@ -316,9 +363,18 @@ impl Content {
         cut(&mut state);
         Ok(Self {
             state,
-            used_at: line.used_at,
+            used_at,
             unknown,
         })
+    }
+
+    /// The bytes of the fields that are not known, with their names.
+    #[cfg(test)]
+    pub fn unknown_bytes(&self) -> usize {
+        let fields = self.unknown.0.values().flatten();
+        fields
+            .map(|(name, value)| name.len() + value.get().len())
+            .sum()
     }
 
     /// The first line of the file.
@@ -374,37 +430,52 @@ impl Content {
         })
     }
 
-    /// The first line of the file, and why files are left out. Until the whole file has
-    /// at most `max` bytes, the oldest filters without a star are dropped, then the
-    /// oldest places, then the files that were added last.
+    /// What there is room for. Until the whole file has at most `max` bytes, the oldest
+    /// filters without a star are dropped, then the oldest places, then the files that
+    /// were added last. This one stays as it is.
     ///
     /// # Errors
     ///
     /// `write_failed`: it is too large without them, too.
-    pub fn fitted(
-        &mut self,
-        context: Context,
-        max: u64,
-    ) -> Result<(Vec<u8>, Vec<Failure>), Failure> {
+    pub fn fitted(&self, context: Context, max: u64) -> Result<Fitted, Failure> {
+        let max = usize::try_from(max).unwrap_or(usize::MAX);
         let mut refused = Vec::new();
+        let mut content = self.clone();
+        let entries = |state: &State| state.history.len() + state.view.places.len();
         loop {
-            let line = self.line(context).map_err(|error| not_saved(&error))?;
+            let line = content.line(context).map_err(|error| not_saved(&error))?;
             let bytes = line.len() + SEAL_LINE_BYTES;
-            let max = usize::try_from(max).unwrap_or(usize::MAX);
             let mut over = bytes.saturating_sub(max);
-            if over == 0 {
-                return Ok((line, refused));
+            let values = str::from_utf8(&line).map_or(0, values);
+            if values > VALUES_MAX {
+                // About the bytes of those that are too many.
+                over = over.max(bytes / values * (values - VALUES_MAX)).max(1);
             }
-            let state = &mut self.state;
-            let before = state.history.len() + state.view.places.len();
+            if over == 0 {
+                let dropped = entries(&self.state) - entries(&content.state);
+                if dropped > 0 {
+                    tracing::warn!(
+                        "The session {} is full. Dropped its {dropped} oldest filters and places",
+                        self.state.name
+                    );
+                }
+                return Ok(Fitted {
+                    line,
+                    content,
+                    refused,
+                });
+            }
+            let state = &mut content.state;
+            let before = entries(state);
             drop_oldest(&mut state.history, &mut over, |entry| !entry.starred);
             drop_oldest(&mut state.view.places, &mut over, |_| true);
-            if state.history.len() + state.view.places.len() < before {
+            if entries(state) < before {
                 continue;
             }
             let Some(file) = state.files.pop() else {
                 return Err(not_saved(&"its filters with a star take too much room"));
             };
+            state.named.retain(|named| named.file != file.key);
             refused.push(not_remembered(
                 ErrorCode::TooLarge,
                 &file,
@@ -479,16 +550,28 @@ fn text_of(container: &ContainerPath) -> String {
     serde_json::to_string(container).unwrap_or_default()
 }
 
-fn file_of(entry: FileEntry, context: Context, unknown: &mut Unknown) -> Result<SavedFile, String> {
-    let key = entry.key;
-    let place = match (entry.path, entry.copy) {
+fn key_of(entry: &mut Entry, name: &str) -> Result<FileKey, String> {
+    let key: String = entry.need(name)?;
+    if is_key(&key) {
+        Ok(FileKey(key))
+    } else {
+        Err("the key of a file is not one of bigjson".to_owned())
+    }
+}
+
+fn file_of(mut entry: Entry, context: Context, unknown: &mut Unknown) -> Result<SavedFile, String> {
+    let key = key_of(&mut entry, "key")?;
+    let path: Option<String> = entry.take("path")?;
+    let place = match (path, entry.take("copy")?) {
         (Some(path), None) => FilePlace::Path(context.place.path_of(&path)?),
         (None, Some(copy)) => FilePlace::Copy(copy_name(copy)?),
         _ => return Err("a file has no path, or two".to_owned()),
     };
     let is_copy = matches!(place, FilePlace::Copy(_));
-    let path = entry.origin.path.map(|path| context.place.origin_of(&path));
-    let origin = match (entry.origin.from, path.transpose()?) {
+    let mut from = Entry::read(entry.need::<&RawValue>("origin")?.get())?;
+    let path: Option<String> = from.take("path")?;
+    let path = path.map(|path| context.place.origin_of(&path));
+    let origin = match (from.need("from")?, path.transpose()?) {
         (From::Named, None) => Origin::Named,
         (From::Manifest, Some(path)) => Origin::Manifest(path),
         (From::Folder, Some(path)) => Origin::Folder(path),
@@ -496,24 +579,23 @@ fn file_of(entry: FileEntry, context: Context, unknown: &mut Unknown) -> Result<
         (From::Dropped, None) if is_copy => Origin::Dropped,
         _ => return Err("it does not say where a file came from".to_owned()),
     };
-    unknown.keep(&["file", &key], entry.unknown);
-    unknown.keep(&["origin", &key], entry.origin.unknown);
-    let mut indexed = Vec::with_capacity(entry.indexed.len());
-    for IndexedEntry {
-        container,
-        fields,
-        unknown: others,
-    } in entry.indexed
-    {
-        unknown.keep(&["indexed", &key, &text_of(&container)], others);
+    unknown.keep(&["origin", &key.0], from.others());
+    let mut indexed = Vec::new();
+    for mut entry in entry.list("indexed")? {
+        let container = entry.need("container")?;
+        let fields = entry.need("fields")?;
+        unknown.keep(&["indexed", &key.0, &text_of(&container)], entry.others());
         indexed.push(IndexedFields { container, fields });
     }
+    let kind = entry.take("kind")?;
+    let is_held = entry.take("held")?.unwrap_or(false);
+    unknown.keep(&["file", &key.0], entry.others());
     Ok(SavedFile {
-        key: FileKey(key),
+        key,
         place,
-        kind: entry.kind,
+        kind,
         origin,
-        is_held: entry.held,
+        is_held,
         indexed,
     })
 }
@@ -526,10 +608,11 @@ fn file_entry(file: &SavedFile, context: Context, unknown: &Unknown) -> FileEntr
         FilePlace::Path(path) => (text(path), None),
         FilePlace::Copy(name) => (None, Some(name.clone())),
     };
+    let origin = |path: &PathBuf| Some(context.place.origin_text_of(&path.to_string_lossy()));
     let (from, origin) = match &file.origin {
         Origin::Named => (From::Named, None),
-        Origin::Manifest(path) => (From::Manifest, text(path)),
-        Origin::Folder(path) => (From::Folder, text(path)),
+        Origin::Manifest(path) => (From::Manifest, origin(path)),
+        Origin::Folder(path) => (From::Folder, origin(path)),
         Origin::Pipe => (From::Pipe, None),
         Origin::Dropped => (From::Dropped, None),
     };
@@ -558,25 +641,29 @@ fn file_entry(file: &SavedFile, context: Context, unknown: &Unknown) -> FileEntr
 }
 
 fn view_of(
-    entry: ViewEntry,
+    mut entry: Entry,
     context: Context,
     unknown: &mut Unknown,
 ) -> Result<SessionView, String> {
-    unknown.keep(&["view"], entry.unknown);
-    let mut places = Vec::with_capacity(entry.places.len());
-    for place in entry.places {
-        let name = place_name(&place.file);
-        let container = text_of(&place.container);
-        unknown.keep(&["place", &name, &container], place.unknown);
+    let mut places = Vec::new();
+    for mut place in entry.list("places")? {
+        let file: FileName = place.need("file")?;
+        let container = place.need("container")?;
+        let name = place_name(&file);
         places.push(SessionPlace {
-            file: context.file_of(place.file)?,
-            container: place.container,
-            filter: place.filter,
-            anchor: place.anchor,
-            fraction: place.fraction,
+            file: context.file_of(file)?,
+            filter: place.take("filter")?,
+            anchor: place.take("anchor")?,
+            fraction: place.need("fraction")?,
+            container,
         });
+        let container = places.last().map(|place| text_of(&place.container));
+        let entry = ["place", &name, &container.unwrap_or_default()];
+        unknown.keep(&entry, place.others());
     }
-    let active = entry.active.map(|active| context.file_of(active));
+    let active: Option<FileName> = entry.take("active")?;
+    let active = active.map(|active| context.file_of(active));
+    unknown.keep(&["view"], entry.others());
     Ok(SessionView {
         active: active.transpose()?,
         places,
@@ -658,7 +745,8 @@ fn fit_origin(file: &mut SavedFile) {
     }
 }
 
-/// Holds the limits of lists, and makes numbers right that say nothing.
+/// Holds the limits of lists, takes out what belongs to no file, and makes numbers right
+/// that say nothing.
 fn cut(state: &mut State) {
     let mut places: HashMap<String, usize> = HashMap::new();
     state.view.places.retain(|place| {
@@ -675,9 +763,19 @@ fn cut(state: &mut State) {
         };
         place.anchor = place.anchor.take().filter(|anchor| anchor.px.is_finite());
     }
-    for indexed in state.files.iter_mut().flat_map(|file| &mut file.indexed) {
-        indexed.fields.truncate(FIELD_INDEXES_MAX);
+    for file in &mut state.files {
+        // Several entries can be for one container.
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        file.indexed.retain_mut(|indexed| {
+            let count = counts.entry(text_of(&indexed.container)).or_default();
+            let was_empty = indexed.fields.is_empty();
+            indexed.fields.truncate(FIELD_INDEXES_MAX - *count);
+            *count += indexed.fields.len();
+            was_empty || !indexed.fields.is_empty()
+        });
     }
+    let keys: HashSet<_> = state.files.iter().map(|file| &file.key).collect();
+    state.named.retain(|named| keys.contains(&named.file));
 }
 
 /// Drops entries from the end, until they make up for `over` bytes.

@@ -6,7 +6,7 @@
 
 Work is test-first: the tests of a task, see them fail, the code, see them pass, with a commit when a part stands by itself. Tasks 2 to 5 are one module, whose files need each other to compile, so they are one commit. Tests marked "added" are not in the phase plan. Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 
-Files, all in `crates/bigjson/`: `src/saved_sessions.rs`, new `src/saved_sessions/{content,disk,lock,locked,names,project,sizes}.rs`, new `src/saved_sessions/tests.rs` with `src/saved_sessions/tests/{names,state,locks,folder}.rs`, `src/folders.rs`, `tests/folders.rs`.
+Files, all in `crates/bigjson/`: `src/saved_sessions.rs`, new `src/saved_sessions/{content,disk,entry,lock,locked,names,project,sizes}.rs`, new `src/saved_sessions/tests.rs` with `src/saved_sessions/tests/{names,state,locks,folder}.rs`, `src/folders.rs`, `tests/folders.rs`.
 
 ## Decisions
 
@@ -126,3 +126,38 @@ Files: `src/saved_sessions.rs`, `src/saved_sessions/disk.rs`.
 | `a_file_that_vanishes_is_no_failure` (added name) | `list` on one thread while files and whole sessions come and go on another | no failure |
 
 Commit of tasks 2 to 5: `feat: keep sessions on the disk`
+
+## After the review
+
+Mended test-first: each test below failed on the code before, unless it says otherwise.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_session_opens_again_while_it_is_listed` | a session let go while somebody still looks at it; 500 times `open` beside `list`, in one `SavedSessions` | it opens |
+| `an_opener_waits_for_one_that_lists` (passed before; fails without the patience) | the lister has the lock until the opener was refused, by gates | it opens |
+| `a_full_state_drops_the_oldest` | also: `write` of a state that cannot fit | `write_failed`, and the memory is as before |
+| `a_new_name_costs_no_file` | `rename` and `duplicate` with a name for which a file would have to go | `too_large`; nothing has changed |
+| `a_refused_file_leaves_no_names` | a file without room, with an entry in `named` | the entry goes with it |
+| `a_large_state_of_somebody_else_costs_little` | an unknown list with as many values as allowed, and with more; a long second line | kept as the same text; damaged; no seal |
+| `the_keys_in_named_are_those_of_files` | `../../../outside`; the key of no file | damaged; left out |
+| `every_step_can_crash` | also: the answer | `Ok` exactly when the new state is there |
+| `a_session_that_cannot_be_opened_is_not_made` | `create`, and the new session is broken before it is opened | the failure, and no session |
+| `a_failure_leaves_nothing_half` | one step of `create` and `duplicate` fails, the next ones work | nothing is left |
+| `a_name_that_is_taken_during_a_copy_is_taken` (passed before; fails without the second look) | another session gets the name while `duplicate` copies | `exists` |
+| `a_session_is_locked_until_its_name_is_gone` (not on Windows) | `open` at each step of `delete` | `session_busy`, then `not_found` |
+| `a_copy_that_grows_is_copied_as_it_was` | a file that grows between the look at its length and the copying | the old length |
+| `a_file_at_the_place_of_the_project_is_absolute` | a file and `active` at the project folder itself | absolute; the origin stays `.` |
+| `a_change_that_panics_is_none` | a panic in the closure of `change` | the state as before |
+| `what_was_refused_is_told_at_the_end` | nobody asks `refused` | a line in the log |
+| `without_a_project_all_files_are_held` | also: a folder around, and one inside the data folder | held |
+| `a_project_keeps_values_out_of_git` | also: `open` without a `.gitignore`, and with an empty one | it is made |
+| `what_a_crash_left_of_the_secret_goes` (`tests/folders.rs`) | an empty `key`; `key.<32 hex>` and names beside it | a new secret; only that one goes |
+| `a_name_is_given_without_hard_links` (`src/folders.rs`) | the way without second names; a name with content, an empty one, an empty one that is locked | given; refused; given; refused |
+
+**Decisions**
+
+- A state holds at most 500,000 values (texts, numbers, lists, objects), counted before anything is taken apart, on reading and on writing. That is a private limit that only protects the program. Fields that are not known stay text (`RawValue`; the feature was on already). A state of 64 MiB of `{"":0}` took 7.4 GB; now `list` takes 135 MB more, also in a debug build.
+- A field that stands twice in an object is damage.
+- No project is also a folder around the data folder, and one inside it.
+- A new session has its `lock` from the start.
+- An empty `key` or `.gitignore` counts as not there: the way without hard links can leave one. While it is being replaced it is locked.

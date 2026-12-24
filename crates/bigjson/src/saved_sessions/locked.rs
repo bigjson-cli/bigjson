@@ -90,11 +90,13 @@ impl Locked {
     /// asks nothing of this session.
     pub fn change(&self, change: impl FnOnce(&mut State)) {
         let mut memory = self.inner.memory();
-        let before = memory.content.state.clone();
-        change(&mut memory.content.state);
-        let refused = tidy(&mut memory.content.state, &before.name);
+        // A panic in `change` must not leave half of it.
+        let mut new = memory.content.state.clone();
+        change(&mut new);
+        let refused = tidy(&mut new, &memory.content.state.name);
         memory.refused.extend(refused);
-        memory.is_changed |= memory.content.state != before;
+        memory.is_changed |= memory.content.state != new;
+        memory.content.state = new;
     }
 
     /// Why files were left out of the state since the last call, a sentence for each:
@@ -117,7 +119,7 @@ impl Locked {
     pub fn write(&self) -> Result<(), Failure> {
         // While somebody else writes, this waits: what is written then can be older.
         let lock = self.inner.lock();
-        self.inner.write(&lock)
+        self.inner.write(&lock, Files::MayGo)
     }
 
     /// Whether this user's bigjson wrote what was read.
@@ -157,7 +159,11 @@ impl Locked {
 impl Drop for Locked {
     fn drop(&mut self) {
         let mut lock = self.inner.lock();
-        if let Err(failure) = self.inner.write(&lock) {
+        if let Err(failure) = self.inner.write(&lock, Files::MayGo) {
+            tracing::warn!("{failure}");
+        }
+        // Nobody has asked for these.
+        for failure in self.refused() {
             tracing::warn!("{failure}");
         }
         *lock = None;
@@ -191,7 +197,7 @@ impl Inner {
             memory.is_changed = true;
             std::mem::replace(&mut memory.content.state.name, name.to_owned())
         };
-        let written = self.write(&lock);
+        let written = self.write(&lock, Files::Stay);
         if written.is_err() {
             self.memory().content.state.name = before;
         }
@@ -199,7 +205,7 @@ impl Inner {
     }
 
     /// Needs the lock, so that one after the other writes. Nothing is written without.
-    fn write(&self, lock: &MutexGuard<'_, Option<Lock>>) -> Result<(), Failure> {
+    fn write(&self, lock: &MutexGuard<'_, Option<Lock>>, files: Files) -> Result<(), Failure> {
         if lock.is_none() {
             return Ok(());
         }
@@ -215,15 +221,28 @@ impl Inner {
                 place: &self.place,
                 copies: &copies,
             };
-            let (line, refused) = memory.content.fitted(context, max)?;
-            memory.refused.extend(refused);
+            let mut fitted = memory.content.fitted(context, max)?;
+            if files == Files::Stay {
+                fitted = fitted.with_all_files()?;
+            }
+            memory.content = fitted.content;
+            memory.refused.extend(fitted.refused);
             // Before the writing: what is changed from here on is not in it.
             memory.is_changed = false;
-            line
+            fitted.line
         };
         let written = write_state(&self.settings, &self.folder, &line, &self.seal);
         written.inspect_err(|_| self.memory().is_changed = true)
     }
+}
+
+/// What happens to files that have no room in the state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Files {
+    /// They are left out, and the caller is told.
+    MayGo,
+    /// Nothing is written then.
+    Stay,
 }
 
 /// Replaces the state of a session. `seal` is that of the session.

@@ -171,8 +171,23 @@ fn a_project_keeps_values_out_of_git() {
         assert!(!end.exists());
     }
 
+    // A shared project that came without one, or with what a crash left of it.
+    let sessions = place.in_project();
+    let made = sessions.find("a").expect("a list").expect("a session");
+    for is_empty in [false, true] {
+        fs::remove_file(ignored(&sessions)).expect("it was there");
+        if is_empty {
+            fs::write(ignored(&sessions), "").expect("a file");
+        }
+        open(&sessions, &made);
+        let left = fs::read_to_string(ignored(&sessions)).ok();
+        assert_eq!(left.as_deref(), Some(text));
+        assert_eq!(names_in(sessions.folder()), [".gitignore", &made.0]);
+    }
+
     let sessions = place.of_user();
-    make(&sessions, "a", State::default());
+    let made = make(&sessions, "a", State::default());
+    open(&sessions, &made);
     assert!(!ignored(&sessions).exists());
     // Nothing is left of the making.
     assert_eq!(names_in(sessions.folder()).len(), 1);
@@ -273,6 +288,12 @@ fn every_step_can_crash() {
 
             let sessions = place.in_project();
             let found = states(&sessions);
+            // Whoever is told of a failure can try again.
+            assert_eq!(
+                result.is_ok(),
+                found == new,
+                "{what} after {steps}: {result:?}"
+            );
             if found == new {
                 were_new += 1;
             } else {
@@ -472,7 +493,7 @@ fn a_duplicate_has_no_indexes() {
     drop(locked);
 
     let folder = sessions.folder().join(&duplicate.0);
-    assert_eq!(names_in(&folder), ["copies", STATE_FILE]);
+    assert_eq!(names_in(&folder), ["copies", "lock", STATE_FILE]);
     assert_eq!(
         names_in(&folder.join("copies")),
         [COPY, &format!("{COPY}.name")]
@@ -503,6 +524,117 @@ fn a_duplicate_has_no_indexes() {
     expected.view.places[0].file.clone_from(&active);
     expected.view.active = Some(active);
     assert_eq!(new, expected);
+}
+
+/// Something goes wrong, and the disk works again.
+#[test]
+fn a_failure_leaves_nothing_half() {
+    let mut place = Place::new();
+    let made = rich(&place.of_user(), "a");
+    for step in 1..8 {
+        type Request = fn(&SavedSessions, &SessionId) -> Result<(), Failure>;
+        let requests: [Request; 2] = [
+            |sessions, _| sessions.create("b", State::default()).map(drop),
+            |sessions, id| sessions.duplicate(id, "b").map(drop),
+        ];
+        for request in requests {
+            let count = AtomicUsize::new(0);
+            place.settings.disk.before_step = Some(Arc::new(move || {
+                if count.fetch_add(1, Ordering::Relaxed) == step {
+                    Err(io::Error::other("only once"))
+                } else {
+                    Ok(())
+                }
+            }));
+            let sessions = place.of_user();
+            assert!(request(&sessions, &made).is_err(), "{step}");
+            assert_eq!(names_in(sessions.folder()), std::slice::from_ref(&made.0));
+        }
+    }
+}
+
+/// It has its name already when it turns out that it cannot be opened.
+#[test]
+fn a_session_that_cannot_be_opened_is_not_made() {
+    let mut place = Place::new();
+    let folder = place.of_user().folder().to_owned();
+    let is_first = AtomicBool::new(true);
+    let end = folder.clone();
+    place.settings.try_lock = Arc::new(move |file, share| {
+        if is_first.swap(false, Ordering::Relaxed) {
+            let made = names_in(&end).remove(0);
+            fs::write(end.join(made).join(STATE_FILE), "broken").expect("written");
+        }
+        lock::try_lock(file, share)
+    });
+    let sessions = place.of_user();
+    let failed = sessions.create("a", State::default());
+    assert_eq!(code(failed), Some(ErrorCode::SessionDamaged));
+    assert_eq!(names_in(&folder), NONE);
+    assert_eq!(code(sessions.create("a", State::default())), None);
+}
+
+#[test]
+fn a_name_that_is_taken_during_a_copy_is_taken() {
+    let mut place = Place::new();
+    let others = place.of_user();
+    let made = rich(&others, "a");
+    let is_first = AtomicBool::new(true);
+    place.settings.disk.before_step = Some(Arc::new(move || {
+        if is_first.swap(false, Ordering::Relaxed) {
+            make(&others, "B", State::default());
+        }
+        Ok(())
+    }));
+    let sessions = place.of_user();
+    assert_eq!(
+        code(sessions.duplicate(&made, "b")),
+        Some(ErrorCode::Exists)
+    );
+    assert_eq!(names_in(sessions.folder()).len(), 2);
+}
+
+/// On Windows the lock has to go before the name.
+#[cfg(not(windows))]
+#[test]
+fn a_session_is_locked_until_its_name_is_gone() {
+    let mut place = Place::new();
+    let others = place.of_user();
+    let made = make(&others, "a", State::default());
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let (codes, id) = (Arc::clone(&opened), made.clone());
+    place.settings.disk.before_step = Some(Arc::new(move || {
+        let opened = code(others.open(&id));
+        codes.lock().expect("no panic").push(opened);
+        Ok(())
+    }));
+    assert_eq!(place.of_user().delete(&made), Ok(()));
+    let opened = opened.lock().expect("no panic");
+    assert_eq!(opened[0], Some(ErrorCode::SessionBusy));
+    assert_eq!(opened[1], Some(ErrorCode::NotFound));
+}
+
+/// The copy of a pipe can grow faster than it is copied.
+#[test]
+fn a_copy_that_grows_is_copied_as_it_was() {
+    use std::io::Write;
+
+    let place = Place::new();
+    let (from, to) = (place.file("grows"), place.root.join("copy"));
+    let more = from.clone();
+    let asked = AtomicUsize::new(0);
+    let disk = disk::Disk {
+        before_step: Some(Arc::new(move || {
+            // Between the look at its length and the copying.
+            if asked.fetch_add(1, Ordering::Relaxed) == 1 {
+                let mut file = fs::File::options().append(true).open(&more)?;
+                file.write_all(b"[2]\n")?;
+            }
+            Ok(())
+        })),
+    };
+    disk.copy_file(&from, &to).expect("it is copied");
+    assert_eq!(fs::read_to_string(&to).ok().as_deref(), Some("[1]\n"));
 }
 
 /// Copying can take long. The session is still free, and nobody can change it.
@@ -599,6 +731,10 @@ fn a_link_is_no_session() {
         assert!(!outside.join("none").exists());
         sessions.delete(&made).expect("it is deleted");
     }
+    // No state can be written where a folder has the name of the new one.
+    let made = make(&sessions, "folder", State::default());
+    fs::create_dir(state_file(&sessions, &made).with_extension("jsonl.new")).expect("a folder");
+    assert_eq!(code(sessions.open(&made)), Some(ErrorCode::SessionDamaged));
     let locked = sessions
         .create("copies", State::default())
         .expect("a session");

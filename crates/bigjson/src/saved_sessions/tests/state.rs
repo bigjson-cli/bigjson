@@ -406,6 +406,8 @@ fn without_a_project_all_files_are_held() {
         (Some(place.root.join("sessions")), true),
         (Some(place.project().join("sessions")), false),
         (Some(home.join("project/sessions")), false),
+        // The secret lies below the folder around it, or it lies in the data folder.
+        (Some(place.root.join("data/more/sessions")), true),
     ] {
         let sessions = place.with(given.as_deref(), place.settings.clone());
         write_state(&sessions.folder().join(&made.0), &near(sessions.folder()));
@@ -422,6 +424,17 @@ fn without_a_project_all_files_are_held() {
     assert_eq!(around(root), None);
     let below = root.join("work");
     assert_eq!(around(&below.join("sessions")), Some(below));
+    let data = place.root.join("a/b/data");
+    let folders = Folders::under(&data, &place.root);
+    let project = |folder: &str| {
+        let folder = place.root.join(folder);
+        let place = project::Place::new(folder, true, &folders, None);
+        place.project().is_some()
+    };
+    assert!(!project("a/sessions"));
+    assert!(!project("a/b/sessions"));
+    assert!(!project("a/b/data/c/sessions"));
+    assert!(project("a/c/sessions"));
 }
 
 #[cfg(unix)]
@@ -699,10 +712,199 @@ fn a_full_state_drops_the_oldest() {
     // Filters with a star alone: nothing can be dropped, and nothing is written.
     let before = fs::read(state_file(&sessions, &made)).expect("the state");
     let locked = open(&sessions, &made);
-    locked.change(|state| state.history = vec![filter("s".repeat(20_000), true)]);
+    locked.change(|state| {
+        state.history = vec![filter("s".repeat(20_000), true)];
+        state.view.places = places(1).collect();
+    });
+    let full = locked.state();
+    assert_eq!((full.files.len(), full.view.places.is_empty()), (1, false));
     assert_eq!(code(locked.write()), Some(ErrorCode::WriteFailed));
+    // Nothing is lost in memory either: the user can take the star away.
+    assert_eq!(locked.state(), full);
+    assert_eq!(locked.refused(), []);
     drop(locked);
     assert_eq!(fs::read(state_file(&sessions, &made)).ok(), Some(before));
+}
+
+/// A name that leaves no room for a file is refused, and changes nothing.
+#[test]
+fn a_new_name_costs_no_file() {
+    let mut place = Place::new();
+    let files = |count| (1..=count).map(|number| named(number, format!("/data/{number}")));
+    let made = {
+        let sessions = place.of_user();
+        let made = make(&sessions, "a", with_files(files(5)));
+        let bytes = fs::metadata(state_file(&sessions, &made)).expect("the state");
+        // Room for some letters more, but not for 60.
+        place.settings.state_max = bytes.len() + 10;
+        made
+    };
+    let sessions = place.of_user();
+    let long = "n".repeat(60);
+    let before = everything(sessions.folder());
+    let too_large = Some(ErrorCode::TooLarge);
+    assert_eq!(code(sessions.duplicate(&made, &long)), too_large);
+    assert_eq!(code(sessions.rename(&made, &long)), too_large);
+    assert_eq!(everything(sessions.folder()), before);
+    let locked = open(&sessions, &made);
+    let state = locked.state();
+    assert_eq!(code(sessions.rename(&made, &long)), too_large);
+    assert_eq!(code(sessions.duplicate(&made, &long)), too_large);
+    assert_eq!(locked.state(), state);
+    assert_eq!(sessions.rename(&made, "bc"), Ok(()));
+    assert_eq!((locked.state().files.len(), locked.refused()), (5, vec![]));
+}
+
+/// What a file has left behind in the state goes with it.
+#[test]
+fn a_refused_file_leaves_no_names() {
+    let mut place = Place::new();
+    place.settings.state_max = 600;
+    let sessions = place.of_user();
+    let locked = sessions.create("a", State::default()).expect("a session");
+    locked.change(|state| {
+        state.files = vec![
+            named(1, "/data/a"),
+            named(2, format!("/{}", "b".repeat(500))),
+        ];
+        state.named = [1, 2]
+            .map(|number| NamedContainer {
+                file: key(number),
+                container: inside(&["0"]),
+                names: vec!["a".to_owned()],
+            })
+            .into();
+    });
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(locked.refused().len(), 1);
+    let state = locked.state();
+    assert_eq!((state.files.len(), state.named.len()), (1, 1));
+    assert_eq!(state.named[0].file, key(1));
+}
+
+/// Of a state that names more things than any of bigjson, nothing is taken apart, and
+/// what this version does not know stays one piece of text.
+#[test]
+fn a_large_state_of_somebody_else_costs_little() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = id("a-12345678");
+    let with_later = |later: &str| {
+        let state = small("a").to_string();
+        let state = state.strip_suffix('}').expect("an object");
+        let text = format!("{state},\"later\":{later}}}\n");
+        write(&state_file(&sessions, &made), text);
+    };
+    let list = |entry: &str, count: usize| format!("[{}0]", format!("{entry},").repeat(count));
+
+    let later = list(r#"{"":0}"#, content::VALUES_MAX / 2 - 100);
+    with_later(&later);
+    let locked = open(&sessions, &made);
+    let content = locked.inner.content();
+    assert_eq!(content.unknown_bytes(), "later".len() + later.len());
+    drop(locked);
+    // Also in what is written.
+    assert!(open(&sessions, &made).is_own());
+
+    for later in [
+        list(r#"{"":0}"#, content::VALUES_MAX / 2),
+        list("[]", content::VALUES_MAX / 2),
+        list("0", content::VALUES_MAX),
+        // The sign in a text is none.
+        format!("[{}\",\"]", "0,".repeat(content::VALUES_MAX)),
+    ] {
+        with_later(&later);
+        let failure = sessions.open(&made).err().expect("it is damaged");
+        assert_eq!(failure.code, ErrorCode::SessionDamaged);
+        assert!(failure.message.contains("values"), "{}", failure.message);
+    }
+    with_later(&format!("\"{}\"", r#",[{\","#.repeat(content::VALUES_MAX)));
+    assert_eq!(code(sessions.open(&made)), None);
+
+    // What stands behind the first line is read only as far as a seal is long.
+    let state = small("a");
+    let sealed = fs::read_to_string(state_file(&sessions, &made)).expect("the state");
+    let seal = sealed.lines().nth(1).expect("a seal");
+    let text = format!("{state}\n{seal}{}\n", " ".repeat(200));
+    assert_eq!(content::split(text.as_bytes()).1, None);
+    let text = format!("{state}\n{seal}\r\n");
+    assert!(content::split(text.as_bytes()).1.is_some());
+}
+
+/// The key of a file is the name of a folder.
+#[test]
+fn the_keys_in_named_are_those_of_files() {
+    let place = Place::new();
+    let entry = |file: &str| json!({"file": file, "container": ["0"], "names": ["a"]});
+    let mut state = one_file(json!({"key": key(1).0, "path": "./a", "origin": {"from": "named"}}));
+    state["named"] = json!([entry("../../../outside")]);
+    let message = assert_damaged(&place, state.to_string());
+    assert!(message.contains("key"), "{message}");
+
+    state["named"] = json!([entry(&key(2).0), entry(&key(1).0)]);
+    let read = opened(&place, state.to_string()).expect("it is sound");
+    let files: Vec<_> = read.named.iter().map(|named| &named.file).collect();
+    assert_eq!(files, [&key(1)]);
+
+    let sessions = place.of_user();
+    let locked = sessions.create("a", read.clone()).expect("a session");
+    locked.change(|state| {
+        for file in [FileKey("../x".to_owned()), key(3)] {
+            let named = state.named[0].clone();
+            state.named.push(NamedContainer { file, ..named });
+        }
+    });
+    assert_eq!(locked.state().named, read.named);
+    // A file that is closed takes them with it.
+    locked.change(|state| state.files.clear());
+    assert_eq!(locked.state().named, []);
+}
+
+#[test]
+fn a_file_at_the_place_of_the_project_is_absolute() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let project = place.project();
+    let mut state = with_files([named(1, &project)]);
+    state.files[0].origin = Origin::Folder(project.clone());
+    state.view.active = Some(shown_path(&project));
+    let made = make(&sessions, "a", state);
+    let written = stored(&sessions, &made);
+    assert_eq!(written["files"][0]["path"], shown_path(&project));
+    assert_eq!(written["files"][0]["origin"]["path"], ".");
+    let state = open(&sessions, &made).state();
+    assert_eq!(state.view.active, Some(shown_path(&project)));
+    assert_eq!(state.files[0].place, FilePlace::Path(project));
+}
+
+#[test]
+fn a_change_that_panics_is_none() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let made = make(&sessions, "a", with_files([named(1, "/data/a")]));
+    let locked = open(&sessions, &made);
+    let before = locked.state();
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        locked.change(|state| {
+            state.files.push(named(1, "/data/b"));
+            panic!("in the middle");
+        });
+    }));
+    assert!(ended.is_err());
+    assert_eq!(locked.state(), before);
+    drop(locked);
+    assert_eq!(open(&sessions, &made).state(), before);
+}
+
+#[test]
+fn what_was_refused_is_told_at_the_end() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let locked = sessions.create("a", State::default()).expect("a session");
+    locked.change(|state| state.files.push(named(1, "relative.jsonl")));
+    let log = Log::default();
+    log.during(|| drop(locked));
+    assert!(log.text().contains("relative.jsonl"), "{}", log.text());
 }
 
 #[test]
@@ -810,14 +1012,24 @@ fn what_was_written_can_be_read() {
     let place = json!({"file": "/data/a.jsonl", "container": [], "fraction": -3});
     forged["view"]["places"] = vec![place; 21].into();
     let fields: Vec<_> = (0..17).map(|number| number.to_string()).collect();
-    forged["files"][0]["indexed"] = json!([{"container": [], "fields": fields}]);
+    // Two entries for one container count together.
+    forged["files"][0]["indexed"] = json!([
+        {"container": [], "fields": fields[..10]},
+        {"container": ["0"], "fields": fields},
+        {"container": [], "fields": fields[..10]},
+        {"container": [], "fields": fields},
+    ]);
     write_state(&sessions.folder().join(&made.0), &forged);
     let state = open(&sessions, &made).state();
     assert_eq!(
         (state.view.places.len(), state.view.places[0].fraction),
         (20, 0.0)
     );
-    assert_eq!(state.files[0].indexed[0].fields.len(), 16);
+    let indexed = state.files[0].indexed.iter();
+    assert_eq!(
+        indexed.map(|entry| entry.fields.len()).collect::<Vec<_>>(),
+        [10, 16, 6]
+    );
 }
 
 #[test]

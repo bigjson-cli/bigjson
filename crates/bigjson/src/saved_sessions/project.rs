@@ -43,13 +43,16 @@ impl Place {
     pub fn new(folder: PathBuf, is_given: bool, folders: &Folders, home: Option<&Path>) -> Self {
         let around = folder.parent().map(Path::to_path_buf);
         let home = home.map(canonical);
+        let data = canonical(&folders.data);
         let is_project = is_given
             && around.as_ref().is_some_and(|around| {
                 // The root of a drive has nothing around it.
                 around.parent().is_some()
                     // Everything of the user lies below these, and the secret.
                     && !home.is_some_and(|home| home.starts_with(around))
-                    && *around != canonical(&folders.data)
+                    && !data.starts_with(around)
+                    // What bigjson keeps is no project.
+                    && !around.starts_with(&data)
             });
         Self {
             folder,
@@ -72,14 +75,15 @@ impl Place {
         self.around.as_deref().filter(|_| self.is_project)
     }
 
-    /// How a path is written in a state: relative to the folder around the one that
-    /// was given, or as it is. `.` is that folder itself.
+    /// How the path of a file is written in a state: relative to the folder around the
+    /// one that was given, or as it is. That folder itself is written as it is.
     pub fn text_of(&self, path: &str) -> String {
         let relative = self
             .around
             .as_deref()
             .filter(|_| self.is_given)
             .and_then(|around| below(around, Path::new(path)));
+        let relative = relative.filter(|relative| !relative.as_os_str().is_empty());
         let Some(relative) = relative else {
             return path.to_owned();
         };
@@ -95,6 +99,17 @@ impl Place {
             text.push_str(part);
         }
         text
+    }
+
+    /// The same for where files came from, which can also be the folder itself: `.`.
+    pub fn origin_text_of(&self, path: &str) -> String {
+        let around = self.around.as_deref().filter(|_| self.is_given);
+        let relative = around.and_then(|around| below(around, Path::new(path)));
+        if relative.is_some_and(|relative| relative.as_os_str().is_empty()) {
+            ".".to_owned()
+        } else {
+            self.text_of(path)
+        }
     }
 
     /// The path of a file that a state names. The other way round.
@@ -124,8 +139,7 @@ impl Place {
         path.ok_or_else(|| "a path in it leads outside of its project".to_owned())
     }
 
-    /// [`path_of`](Self::path_of) for what can also be the folder itself: where files
-    /// came from.
+    /// The path in [`origin_text_of`](Self::origin_text_of).
     pub fn origin_of(&self, text: &str) -> Result<PathBuf, String> {
         match &self.around {
             Some(around) if text == "." => Ok(around.clone()),

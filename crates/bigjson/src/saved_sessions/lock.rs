@@ -66,9 +66,14 @@ pub(super) fn take(
     try_lock: &TryLock,
     disk: &Disk,
 ) -> io::Result<Option<Lock>> {
-    let file = match disk.make_file(path, b"") {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-        _ => OpenOptions::new().read(true).write(true).open(path)?,
+    let open = || OpenOptions::new().read(true).write(true).open(path);
+    let file = match open() {
+        // It is made with its session, but Git leaves it out.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => match disk.make_file(path, b"") {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+            _ => open()?,
+        },
+        file => file?,
     };
     let start = Instant::now();
     for times in 1.. {

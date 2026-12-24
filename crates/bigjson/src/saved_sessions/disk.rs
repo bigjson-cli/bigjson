@@ -4,7 +4,7 @@
 //! [`Disk`], so that a test can end it after each step, as a crash does.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 #[cfg(windows)]
@@ -61,17 +61,17 @@ impl Disk {
         replaced
     }
 
-    /// Copies a file with its time of change. The new one is private.
+    /// Copies a file with its time of change, as long as it is now: it can go on
+    /// growing. The new one is private.
     pub fn copy_file(&self, from: &Path, to: &Path) -> io::Result<()> {
         self.step()?;
         let mut old = File::open(from)?;
+        let facts = old.metadata()?;
         let mut new = create_private_file(to)?;
         self.step()?;
-        io::copy(&mut old, &mut new)?;
+        io::copy(&mut (&mut old).take(facts.len()), &mut new)?;
         // Not every file system keeps every time, and nothing depends on it here.
-        let _ = old
-            .metadata()
-            .and_then(|facts| new.set_modified(facts.modified()?));
+        let _ = facts.modified().and_then(|time| new.set_modified(time));
         new.sync_all()
     }
 

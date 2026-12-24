@@ -21,6 +21,7 @@
 
 mod content;
 mod disk;
+mod entry;
 mod lock;
 mod locked;
 mod names;
@@ -52,7 +53,7 @@ use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::folders::{
     Folders, NAME_FILE_EXTENSION, canonical, create_private_folder, is_real_folder,
-    is_something_else, name_file,
+    is_something_else, name_file, sync_folder,
 };
 use crate::protocol::{
     ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionId, SessionInfo, SessionState,
@@ -248,16 +249,23 @@ impl SavedSessions {
         let mut refused = tidy(&mut state, name);
         let secret = self.secret()?;
         let id = new_id(&state.name)?;
-        let mut content = Content::new(state, self.settings.now_ms());
+        let content = Content::new(state, self.settings.now_ms());
         let naming = self.naming();
         self.check_free(&content.state.name, None)?;
         let copies = self.path_of(&id).join(COPIES);
         let context = self.context(&copies);
-        let (line, more) = content.fitted(context, self.settings.state_max)?;
-        refused.extend(more);
-        self.build(|new| self.finish(new, &id, &line, &secret))?;
+        let fitted = content.fitted(context, self.settings.state_max)?;
+        refused.extend(fitted.refused);
+        self.build(|new| self.finish(new, &id, &fitted.line, &secret))?;
         drop(naming);
-        let locked = self.open_as(&id, false)?;
+        let locked = self.open_as(&id, false).inspect_err(|failure| {
+            // Else the name would be taken when the user tries again.
+            if failure.code != ErrorCode::SessionBusy
+                && let Err(failure) = self.delete(&id)
+            {
+                tracing::warn!("{failure}");
+            }
+        })?;
         locked.add_refused(refused);
         Ok(locked)
     }
@@ -277,7 +285,9 @@ impl SavedSessions {
     ///
     /// # Errors
     ///
-    /// As [`open`](Self::open), and `bad_name`, `exists`, `write_failed`.
+    /// As [`open`](Self::open), and `bad_name`, `exists`, `write_failed`; `too_large`
+    /// when the state is full, and a file would have to go for the name. Nothing has
+    /// changed then.
     pub fn rename(&self, id: &SessionId, name: &str) -> Result<(), Failure> {
         let folder = self.session_folder(id)?;
         let name = checked_name(name)?;
@@ -293,7 +303,8 @@ impl SavedSessions {
         // The time stays: this is no use of the session.
         let copies = folder.join(COPIES);
         let max = self.settings.state_max;
-        let (line, _) = content.fitted(self.context(&copies), max)?;
+        let fitted = content.fitted(self.context(&copies), max)?;
+        let line = fitted.with_all_files()?.line;
         write_state(&self.settings, &folder, &line, &session_seal(&secret, id))
     }
 
@@ -326,7 +337,8 @@ impl SavedSessions {
         let copies = folder.join(COPIES);
         // As seen from the old folder. The text names a copy without its folder.
         let max = self.settings.state_max;
-        let (line, _) = content.fitted(self.context(&copies), max)?;
+        let fitted = content.fitted(self.context(&copies), max)?;
+        let line = fitted.with_all_files()?.line;
         self.build(|new| {
             self.copy_copies(&content.state, &copies, &new.join(COPIES))
                 .map_err(|error| not_saved(&error))?;
@@ -380,6 +392,9 @@ impl SavedSessions {
             let is_taken = lock::is_taken(&folder.join(LOCK_FILE), &self.settings.try_lock);
             return Err(if is_taken {
                 self.busy(id)
+            } else if error.kind() == io::ErrorKind::NotFound {
+                // Another bigjson was faster.
+                missing()
             } else {
                 not_deleted(&error)
             });
@@ -515,7 +530,9 @@ impl SavedSessions {
             (Look::Damaged(damaged), Vec::new(), None)
         };
         if let Some(name) = link_in(&folder) {
-            return damaged(format!("what has the name {name} in its folder is a link"));
+            return damaged(format!(
+                "{name} in its folder is a link, or of another kind"
+            ));
         }
         let bytes = match read_state(&folder.join(STATE_FILE), self.settings.state_max) {
             Ok(Some(bytes)) => bytes,
@@ -582,9 +599,14 @@ impl SavedSessions {
         let (content, is_own) = self.load(id, &secret)?;
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         // Where there are no locks, only this tells it.
-        if open.get(id).is_some_and(|open| open.strong_count() > 0) {
+        // One that was let go can still be held by who looks at it.
+        let here = open.get(id).and_then(Weak::upgrade);
+        if here.is_some_and(|here| here.is_open()) {
             drop(open);
             return Err(self.busy(id));
+        }
+        if let Err(error) = self.mend_ignored() {
+            tracing::warn!("The values in the sessions are not kept out of Git: {error}");
         }
         let locked = Locked::new(Opened {
             id: id.clone(),
@@ -620,7 +642,10 @@ impl SavedSessions {
             Ok(None) => Err(self.busy(id)),
             // Another bigjson has deleted the session since it was looked for.
             Err(error) if error.kind() == io::ErrorKind::NotFound => Err(missing()),
-            Err(error) => Err(not_saved(&error)),
+            Err(error) => Err(Failure::new(
+                ErrorCode::WriteFailed,
+                format!("The session {} cannot be locked: {error}", self.name_of(id)),
+            )),
         }
     }
 
@@ -695,23 +720,52 @@ impl SavedSessions {
     ) -> Result<(), Failure> {
         let text = sealed(line, &state_seal(&session_seal(secret, id)));
         let disk = &self.settings.disk;
-        disk.make_file(&new.join(STATE_FILE), &text)
-            .and_then(|()| disk.rename(new, &self.path_of(id)))
+        // With its lock, so that nothing is left to be made when it has its name.
+        disk.make_file(&new.join(LOCK_FILE), b"")
+            .and_then(|()| disk.make_file(&new.join(STATE_FILE), &text))
+            .and_then(|()| {
+                sync_folder(new);
+                disk.rename(new, &self.path_of(id))
+            })
             .map_err(|error| not_saved(&error))
     }
 
     /// Keeps the values of the user's files out of a project's repository. `new` is a
     /// folder in which the file is written, so that nobody finds a part of it.
     fn ignore_values(&self, new: &Path) -> io::Result<()> {
-        let ignore = self.folder().join(IGNORE_FILE);
-        if !self.place.is_given() || fs::symlink_metadata(&ignore).is_ok() {
+        if !self.has_values_open_to_git() {
             return Ok(());
         }
+        let ignore = self.folder().join(IGNORE_FILE);
         let disk = &self.settings.disk;
         let file = new.join(NEW_IGNORE_FILE);
         disk.make_file(&file, IGNORED.as_bytes())?;
         disk.name_if_free(&file, &ignore)?;
         disk.remove_file(&file)
+    }
+
+    /// Whether nothing has the name of the `.gitignore`. An empty one is what a crash can
+    /// have left.
+    fn has_values_open_to_git(&self) -> bool {
+        self.place.is_given()
+            && match fs::symlink_metadata(self.folder().join(IGNORE_FILE)) {
+                Ok(facts) => facts.is_file() && facts.len() == 0,
+                Err(error) => error.kind() == io::ErrorKind::NotFound,
+            }
+    }
+
+    /// For sessions that came without a `.gitignore`.
+    fn mend_ignored(&self) -> io::Result<()> {
+        if !self.has_values_open_to_git() {
+            return Ok(());
+        }
+        let new = self.folder().join(names::new_passing_name(NEW)?);
+        let disk = &self.settings.disk;
+        let mended = disk
+            .make_folder(&new)
+            .and_then(|()| self.ignore_values(&new));
+        let _ = disk.remove_session(&new);
+        mended
     }
 
     /// Copies the copies that a state names, with their name files. One that is not
@@ -730,6 +784,7 @@ impl SavedSessions {
                 }
             }
         }
+        sync_folder(to);
         Ok(())
     }
 
@@ -836,6 +891,10 @@ fn is_something_else_than_file(path: &Path) -> bool {
 fn link_in(folder: &Path) -> Option<&'static str> {
     if is_something_else_than_file(&folder.join(LOCK_FILE)) {
         return Some(LOCK_FILE);
+    }
+    // No state could be written. A link of this name does no harm: it is deleted.
+    if is_real_folder(&folder.join(NEW_STATE_FILE)) {
+        return Some(NEW_STATE_FILE);
     }
     if let Some(name) = OWN_FOLDERS
         .into_iter()
