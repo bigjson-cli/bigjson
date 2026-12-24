@@ -18,6 +18,7 @@
 //! | [`cond`] | The filter language |
 //! | [`pass`] | Tests all records of a container and keeps which ones match |
 //! | [`save`] | Writes the matching records |
+//! | [`saved`] | Seals what a session keeps of a file, and knows where it lies |
 //! | [`schema`], [`overlay`] | Defined in later phases |
 
 #![warn(missing_docs)]
@@ -40,6 +41,7 @@ pub mod path;
 pub mod profile;
 pub mod record;
 pub mod save;
+pub mod saved;
 pub mod scan;
 pub mod schema;
 pub mod source;
