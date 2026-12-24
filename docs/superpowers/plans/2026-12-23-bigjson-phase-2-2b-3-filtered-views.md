@@ -170,3 +170,14 @@ Further decisions:
 
 - **Three times the limit is possible for a moment**: the open filter, the one that is being compiled, and the next one.
 - **The lexer of the core cannot be used itself**: it gives its tokens only with the compiled expressions.
+
+## After the fourth review
+
+| Point | Test | Result |
+|---|---|---|
+| Nothing behind the hundredth expression was counted, so a long text behind it was guessed at a third | `each_expression_and_each_range_counts` | words count wherever they stand |
+| A choice in a group that is repeated without end overflowed a number in a debug build | `whatever_is_in_an_expression_it_ends` | it stays at the highest number |
+
+- **The guess can be too low, against what stands above.** It was measured at a tenth to a twentieth for a class or an optional character behind a separator in a repeated group, such as `/\/a(\/[a-z]+){12}x/`, `/-1(-\d){30}x/` and `/aa(b?a){30}c/`, on texts made of such pieces. A hundred of these in one filter took 831 MB where 101 MB were guessed. `the_guess_is_near_the_real_memory` does not see it, because its texts hold no such pieces. Also low: the flag `x` on a part of an expression only (`/#|(?x: a . {200} b )/`, an eighth), and one expression of 100,000 words (two fifths). Not mended here.
+- **"For a moment" is a promise of the page, not of the server.** The page closes a replaced view when the new one is answered. An export keeps a replaced filter as long as it writes, and a client that closes nothing keeps all three. Small filters come on top.
+- **A `view.open` that is given up gives its room back while its expressions are still being compiled**, on at most two threads.

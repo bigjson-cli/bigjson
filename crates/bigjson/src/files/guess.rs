@@ -94,9 +94,9 @@ fn scan(text: &str) -> (Vec<(&str, &str)>, u64) {
                 };
                 let flags = rest[end..].bytes().take_while(u8::is_ascii_alphabetic);
                 length = end + flags.count();
-                patterns.push((&rest[1..end - 1], &rest[end..length]));
-                if patterns.len() == PATTERNS_MAX {
-                    break;
+                // The words behind the last expression that counts still count.
+                if patterns.len() < PATTERNS_MAX {
+                    patterns.push((&rest[1..end - 1], &rest[end..length]));
                 }
                 before = Before::Operand;
             }
@@ -389,8 +389,8 @@ fn measure(pattern: &str, flags: Flags) -> Part {
                 let mut group = groups.pop().unwrap_or_default();
                 // One of several is as good as a class.
                 if group.is_choice {
-                    group.wide += 1;
-                    group.doublings += 1;
+                    group.wide = group.wide.saturating_add(1);
+                    group.doublings = group.doublings.saturating_add(1);
                 }
                 group.is_choice = false;
                 group
@@ -733,6 +733,14 @@ mod tests {
         assert!(all(100) > 99 * all(1));
         // The language refuses the next one.
         assert!(all(101) - all(100) < all(1) / 2);
+        // What stands behind the hundredth counts as it does behind the first.
+        let behind = " or any(b, c)".repeat(1_000);
+        let with = |count: usize| {
+            let text = vec!["a matches /x/"; count].join(" or ");
+            filter_bytes(&format!("{text}{behind}"), 1) - filter_bytes(&text, 1)
+        };
+        assert_eq!(with(100), with(1));
+        assert!(with(100) > 3_000 * WORD_BYTES, "{}", with(100));
 
         // Neighbours are one range.
         let class = |step: usize| -> u64 {
@@ -764,6 +772,7 @@ mod tests {
             "{3}",
             "a{99999999999999999999}",
             "((a{9999}){9999}){9999}{9999}{9999}",
+            "((((a|b){4000000000}){4000000000}){9}|x)",
             "^",
             ".",
             "|",
