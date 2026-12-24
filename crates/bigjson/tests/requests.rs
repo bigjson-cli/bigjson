@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bigjson::server::testing::{Gate, Hooks, Load, load, waiting_for_profiles};
+use bigjson::server::testing::{Gate, Hooks, Load, load, opening, waiting_for_profiles};
 use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
     RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
@@ -14,7 +14,7 @@ use bigjson_core::limits::{
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
 use serde_json::{Value, json};
-use support::server::{OpenAtEnd, Place, Server, numbered_lines};
+use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
 use support::tab::{Tab, each, window};
 
 /// Long enough for a message that should not come.
@@ -325,6 +325,46 @@ fn a_failed_reload_keeps_the_file() {
 }
 
 #[test]
+fn closing_ends_a_file_that_is_being_opened() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        open_gate: Some(gate.clone()),
+        ..with_profile()
+    };
+    let place = Place::new();
+    place.write("a.jsonl", numbered_lines(3));
+    place.write("b.jsonl", numbered_lines(3));
+    let server = place.start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let at_work = |jobs: usize| {
+        wait_until("the files that are being opened", || {
+            opening(server.running()) == jobs
+        });
+    };
+    let mut other = server.tab();
+    other.send("file.open", json!({ "path": "b.jsonl" }));
+    at_work(1);
+    drop(other);
+    at_work(0);
+
+    gate.open();
+    let mut tab = server.tab();
+    let file = tab.open("a.jsonl");
+    // The file that nobody waited for is not there.
+    let (_, hello) = server.greeted_tab();
+    assert_eq!(hello["files"].as_array().map(Vec::len), Some(1));
+    tab.ask("file.reload", json!({ "file": file["id"] }));
+
+    gate.close();
+    let id = tab.send("file.reload", json!({ "file": file["id"] }));
+    at_work(1);
+    let mut other = server.tab();
+    other.ask("file.close", json!({ "file": file["id"] }));
+    assert_eq!(tab.answer(id)["code"], "not_open");
+    at_work(0);
+}
+
+#[test]
 fn progress_ends_with_done() {
     let server = Server::new();
     let lines = numbered_lines(1_000);
@@ -521,15 +561,9 @@ fn requests_of_later_phases_are_refused() {
     let mut tab = server.tab();
     let file = tab.open(&path);
     let id = file["id"].clone();
-    let spec = json!({ "mode": "filter", "text": "a = 1" });
     let action = json!({ "op": "delete" });
     let change = json!({ "kind": "delete", "container": [], "id": "0" });
     for (op, fields) in [
-        ("export", json!({ "view": 1, "format": "json" })),
-        (
-            "view.open",
-            json!({ "file": id, "container": [], "spec": spec }),
-        ),
         ("change.add", json!({ "file": id, "change": change })),
         ("change.undo", json!({ "file": id })),
         ("change.redo", json!({ "file": id })),

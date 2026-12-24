@@ -1,19 +1,22 @@
 //! A server in the test process, with a folder of its own.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
 use bigjson::cli::Options;
 use bigjson::folders::Folders;
-use bigjson::server::testing::{Gate, Hooks, runtime, start_with};
+use bigjson::server::testing::{Gate, Hooks, PassGate, runtime, start_with};
 use bigjson::server::{Running, StartError};
+use bigjson_core::limits::{CACHED_INDEX_MIN_FILE_BYTES, CHUNK_BYTES};
 use clap::Parser;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 
+use super::PATIENCE;
 use super::http::{Answer, send};
 use super::tab::Tab;
 
@@ -98,6 +101,13 @@ impl Server {
     /// Ends the server and gives its folder back, for the next run.
     pub fn stop(mut self) -> Place {
         std::mem::replace(&mut self.place, Place::new())
+    }
+
+    /// Ends the server as the program does, and leaves its runtime running.
+    pub fn stop_running(&mut self) {
+        if let Some(running) = self.running.take() {
+            self.runtime.block_on(running.stop());
+        }
     }
 
     pub fn running(&self) -> &Running {
@@ -187,15 +197,61 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if let Some(running) = self.running.take() {
-            self.runtime.block_on(running.stop());
-        }
+        self.stop_running();
     }
 }
 
 /// Lines such as `{"n":1}`, from 1 on.
 pub fn numbered_lines(count: u64) -> String {
     (1..=count).map(|n| format!("{{\"n\":{n}}}\n")).collect()
+}
+
+/// So many chunks of a pass (`CHUNK_BYTES`) with `LINES_PER_CHUNK` lines each:
+/// `{"n":1}` with blanks behind it, so that all lines have the same length.
+pub fn chunks_of_lines(chunks: usize) -> Vec<u8> {
+    let size = CHUNK_BYTES as usize / LINES_PER_CHUNK;
+    let mut text = vec![b' '; chunks * CHUNK_BYTES as usize];
+    for (line, n) in text.chunks_mut(size).zip(1..) {
+        let record = format!("{{\"n\":{n}}}");
+        line[..record.len()].copy_from_slice(record.as_bytes());
+        line[size - 1] = b'\n';
+    }
+    text
+}
+
+pub const LINES_PER_CHUNK: usize = 8;
+
+/// A file of the smallest size whose index is saved. Its first and last 64 KiB,
+/// which the identity covers, are always the same: lines of 64 bytes. Between
+/// them the lines have `length` bytes.
+pub fn saved_file(length: usize) -> Vec<u8> {
+    let end = [&[b'1'; 63][..], b"\n"].concat().repeat(1024);
+    let size = usize::try_from(CACHED_INDEX_MIN_FILE_BYTES).expect("it fits");
+    let line = [&vec![b'2'; length - 1][..], b"\n"].concat();
+    let mut middle = line.repeat(size / length);
+    middle.truncate(size - 2 * end.len());
+    *middle.last_mut().expect("it is not empty") = b'\n';
+    [&end[..], &middle, &end].concat()
+}
+
+/// Replaces the text of a file so that its identity stays the same.
+pub fn replace_unnoticed(server: &Place, content: &[u8]) {
+    let path = server.path("a.jsonl");
+    let time = fs::metadata(&path).and_then(|facts| facts.modified());
+    let time = time.expect("the time of the file");
+    fs::write(&path, content).expect("it is written");
+    let file = OpenOptions::new().write(true).open(&path);
+    let file = file.expect("the file is there");
+    file.set_modified(time).expect("the time is set");
+}
+
+/// Waits until something is so. A test that waits in vain says for what.
+pub fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+    let until = Instant::now() + PATIENCE;
+    while !is_so() {
+        assert!(Instant::now() < until, "{what}: not in time");
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// Whether a folder holds nothing, or is not there.
@@ -208,6 +264,15 @@ pub fn is_empty(folder: &Path) -> bool {
 pub struct OpenAtEnd(pub Gate);
 
 impl Drop for OpenAtEnd {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+/// The same for the gate of the passes.
+pub struct OpenPassesAtEnd(pub PassGate);
+
+impl Drop for OpenPassesAtEnd {
     fn drop(&mut self) {
         self.0.open();
     }

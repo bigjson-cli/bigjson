@@ -22,6 +22,13 @@ const FOLDER_TIME_MAX: Duration = Duration::from_secs(10);
 /// gigabyte, and it cannot be stopped, so there are never many at once.
 const READERS: usize = 2;
 
+/// The files that are opened at once.
+const OPENS: usize = 16;
+
+/// The exports that run at once, downloads included. Each one reads and writes as
+/// fast as the disk allows, so more would only take turns.
+const EXPORTS: usize = 2;
+
 /// How many jobs of each kind run at the same time, for all tabs together. They
 /// are apart so that a drive that hangs holds up only its own kind. All
 /// together stay far below the number of blocking threads of the runtime.
@@ -46,6 +53,8 @@ pub(crate) struct Work {
     pub answers: Arc<Semaphore>,
     /// Indexes of containers inside a value. A file has its own thread always.
     pub inner_indexes: Arc<Semaphore>,
+    /// Exports. The others wait, and can be stopped.
+    pub exports: Arc<Semaphore>,
     /// Reading the text of conditions: one place for each of the [`READERS`]. To
     /// be used through [`Typed::run`] and [`Work::compile`] only.
     pub conditions: Arc<Semaphore>,
@@ -66,12 +75,13 @@ impl Work {
             pages: limit(16),
             prefs: limit(16),
             checks: limit(32),
-            opens: limit(16),
+            opens: limit(OPENS),
             uploads: limit(16),
             searches: limit(2),
             profiles: limit(2),
             answers: limit(16),
             inner_indexes: limit(32),
+            exports: limit(EXPORTS),
             conditions: limit(READERS),
             readers: Readers::start(),
             typing: Arc::default(),
@@ -85,10 +95,27 @@ impl Work {
         Counted(Arc::clone(&self.busy))
     }
 
+    #[cfg(test)]
+    pub fn busy(&self) -> usize {
+        *self.busy.borrow()
+    }
+
     /// Waits until no job runs, but not longer than `most`.
     pub async fn idle(&self, most: Duration) {
         let mut jobs = self.busy.subscribe();
         let _ = tokio::time::timeout(most, jobs.wait_for(|jobs| *jobs == 0)).await;
+    }
+
+    /// How many files are being opened or read again.
+    pub fn opening(&self) -> usize {
+        OPENS - self.opens.available_permits()
+    }
+
+    /// Waits until no export runs, but not longer than `most`. The caller has
+    /// stopped all of them.
+    pub async fn exports_ended(&self, most: Duration) {
+        let all = self.exports.acquire_many(EXPORTS as u32);
+        let _ = tokio::time::timeout(most, all).await;
     }
 
     /// Runs a job when one of `limit` is free. A job that panics gives
@@ -119,10 +146,6 @@ impl Work {
     ///
     /// `filter` and `regex` with their span, and `filter` for a text that is too
     /// long, which is not compiled.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "`view.open` uses it from package 2b-3 on")
-    )]
     pub async fn compile(&self, text: String) -> Result<Condition, Failure> {
         check_length(&text)?;
         let compiled = self.read(move || cond::compile(&text)).await?;
@@ -357,6 +380,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+    use crate::prefs::FILTER_MAX_BYTES;
     use crate::server::program::tests::use_the_stack;
     use crate::server::testing::{Gate, runtime};
     use bigjson_core::cancel::Cancel;
@@ -574,6 +598,38 @@ mod tests {
             gate.0.open();
             let compiled = soon("the condition", of_view).await.expect("no panic");
             assert!(compiled.is_ok());
+        });
+    }
+
+    /// Its length is looked at first: it would compile, and it never waits.
+    #[test]
+    fn a_long_text_does_not_wait_for_a_thread() {
+        let runtime = runtime().expect("a runtime");
+        let gate = OpenAtEnd(Gate::new());
+        runtime.block_on(async {
+            let work = Work::new();
+            let (begun, mut names) = mpsc::unbounded_channel();
+            let jobs: Vec<_> = (0..READERS as u64)
+                .map(|tab| {
+                    let (text, job) = (work.typed(tab, 1), held(&gate.0, &begun, tab));
+                    tokio::spawn(async move { text.run(job).await })
+                })
+                .collect();
+            for _ in &jobs {
+                soon("a job", names.recv()).await;
+            }
+            assert_eq!(work.conditions.available_permits(), 0);
+            let text = |bytes: usize| format!("a > 1{}", " ".repeat(bytes - 5));
+            let failure = work.compile(text(FILTER_MAX_BYTES + 1)).now_or_never();
+            let failure = failure.expect("it waits").err().expect("it is too long");
+            assert_eq!(
+                failure,
+                Failure::new(ErrorCode::Filter, "This filter is too long")
+            );
+            let mut longest = Box::pin(work.compile(text(FILTER_MAX_BYTES)));
+            assert!((&mut longest).now_or_never().is_none());
+            gate.0.open();
+            assert!(soon("the condition", longest).await.is_ok());
         });
     }
 

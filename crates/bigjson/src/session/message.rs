@@ -43,10 +43,7 @@ pub(super) fn read(text: &str, read_only: bool) -> Received {
     let op = op.unwrap_or_default();
     let refused = read_only && id.is_some() && changes_something(&op);
     let request = if refused {
-        Err(Failure::new(
-            ErrorCode::ReadOnly,
-            "bigjson was started with --read-only, so nothing can be changed",
-        ))
+        Err(refused_in_read_only())
     } else {
         serde_json::from_str::<RequestMessage>(text)
             .map(|message| message.request)
@@ -59,6 +56,14 @@ pub(super) fn read(text: &str, read_only: bool) -> Received {
 /// refused whatever is in it.
 fn changes_something(op: &str) -> bool {
     op.starts_with("change.") || op == "save" || op == "save.as"
+}
+
+/// For a request that would write something. An `export` does so only with a path.
+pub(super) fn refused_in_read_only() -> Failure {
+    Failure::new(
+        ErrorCode::ReadOnly,
+        "bigjson was started with --read-only, so nothing can be changed",
+    )
 }
 
 pub(super) fn bad_request(reason: &str) -> Failure {

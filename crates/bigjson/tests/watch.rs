@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use bigjson::server::testing::{COLLECT_TIME, Gate, Hooks};
 use bigjson_core::profile::{Profile, profile};
 use serde_json::{Value, json};
-use support::server::{OpenAtEnd, Place, Server, numbered_lines};
+use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
 use support::tab::{Tab, each};
 
 /// Long enough for a change to be noticed, and for a second event about it.
@@ -404,6 +404,9 @@ fn a_file_that_grows_during_its_profile() {
     tab.ask("hello", json!({}));
     assert_eq!(calls(), [10, 20]);
     gate.open();
+    // The second one can have read the last lines already, so what it has sampled
+    // does not tell that it is the third.
+    wait_until("the third profile", || calls().len() >= 3);
     // A tab that has not read the first event gets only the second one.
     let whole = json!({ "file": file["id"], "container": [] });
     loop {

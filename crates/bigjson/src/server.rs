@@ -27,6 +27,9 @@ pub mod testing;
 mod upload;
 pub(crate) mod work;
 
+#[cfg(test)]
+pub(crate) use program::tests::use_the_stack;
+
 use access::{Hosts, Token};
 use connection::{Closer, Connections};
 use download::Downloads;
@@ -44,6 +47,11 @@ use crate::protocol::ErrorCode;
 /// How long each step of [`Running::stop`] waits for what does not end by
 /// itself. What still runs then hangs in the system.
 const STOP_TIME_MAX: Duration = Duration::from_millis(700);
+
+/// How much longer it waits for exports that were stopped. One that is bringing
+/// its last bytes to the disk ends only then, and until it has ended its
+/// unfinished file is still there.
+const EXPORT_STOP_TIME_MAX: Duration = Duration::from_secs(10);
 
 /// What all requests share.
 pub(crate) struct App {
@@ -202,6 +210,7 @@ impl Running {
         {
             self.server.abort();
         }
+        self.app.work.exports_ended(EXPORT_STOP_TIME_MAX).await;
         self.app.work.idle(STOP_TIME_MAX).await;
     }
 }

@@ -19,18 +19,19 @@ use futures_util::FutureExt;
 use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
+use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
-use super::tab::{Call, Kind, Tab};
+use super::tab::{Call, Holder, Kind, Tab};
 use super::{analyze, export, records, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::convert::record_offset;
-use crate::files::{File, Track};
+use crate::files::{Ended, File, Hub, Track, View};
 use crate::prefs::Store;
 use crate::protocol::{
     ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
     FileReload, FsLocate, HelloAnswer, Limits, ProfileGet, ViewClose, ViewHint, ViewOpen,
-    ViewOpenAnswer,
+    ViewOpenAnswer, ViewSpec,
 };
 use crate::server::work::internal;
 use crate::server::{App, remember};
@@ -96,8 +97,10 @@ impl Reader {
         charge: Option<OwnedSemaphorePermit>,
     ) {
         // Done here and at once: it must get through when all others wait.
-        if let ClientRequest::Cancel(cancel) = &request {
-            self.tab.stop(cancel.target);
+        if let ClientRequest::Cancel(cancel) = &request
+            && !self.tab.stop(cancel.target)
+        {
+            filter::stop_counts(&self.app.files, &self.tab, cancel.target);
         }
         let is_stoppable = matches!(
             request,
@@ -105,6 +108,7 @@ impl Reader {
                 | ClientRequest::ViewOpen(_)
                 | ClientRequest::RecordGet(_)
                 | ClientRequest::ProfileGet(_)
+                | ClientRequest::Export(_)
         );
         let Some(call) = self.tab.begin(id, is_stoppable) else {
             return;
@@ -132,8 +136,9 @@ impl Reader {
                     // It is closed, not sent.
                     let _ = before.await;
                 }
-                if let Some(hook) = &context.app.hooks.before_request {
-                    hook(&op);
+                if let Some(hook) = context.app.hooks.before_request.clone() {
+                    let op = op.clone();
+                    apart(move || hook(&op)).await;
                 }
                 context.work(request, charge).await
             };
@@ -197,7 +202,7 @@ impl Context {
             ClientRequest::ViewOpen(request) => self.open_view(request).await,
             ClientRequest::ViewWindow(request) => windows::answer(self, request, charge).await,
             ClientRequest::ViewHint(request) => self.hint(&request),
-            ClientRequest::ViewClose(request) => self.close_view(&request),
+            ClientRequest::ViewClose(request) => self.close_view(&request).await,
             ClientRequest::RecordGet(request) => records::answer(self, request).await,
             ClientRequest::ProfileGet(request) => self.profile(request, charge).await,
             ClientRequest::Analyze(request) => analyze::answer(self, request).await,
@@ -220,6 +225,17 @@ impl Context {
         &self,
         job: impl FnOnce(&App) -> Result<T, Failure> + Send + 'static,
     ) -> Result<(), Failure> {
+        let result = self.look_at_folders(job).await?;
+        self.answer(&result);
+        Ok(())
+    }
+
+    /// Runs a job that asks for files by their path. It is given up when it takes
+    /// too long.
+    pub async fn look_at_folders<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&App) -> Result<T, Failure> + Send + 'static,
+    ) -> Result<T, Failure> {
         let _turn = self.tab.turn(Kind::Folder).await;
         let app = Arc::clone(&self.app);
         let work = &self.app.work;
@@ -229,12 +245,10 @@ impl Context {
             }
             job(&app)
         });
-        let result = result.await??;
-        self.answer(&result);
-        Ok(())
+        result.await?
     }
 
-    /// The same for the preferences.
+    /// [`in_folders`](Self::in_folders) for the preferences.
     async fn in_prefs<T: Serialize + Send + 'static>(
         &self,
         job: impl FnOnce(&Store) -> Result<T, Failure> + Send + 'static,
@@ -287,9 +301,12 @@ impl Context {
     async fn open(&self, request: FileOpen) -> Result<(), Failure> {
         let _turn = self.tab.turn(Kind::Open).await;
         let app = Arc::clone(&self.app);
+        // Set when the tab goes.
+        let cancel = self.call.cancel.clone();
         let work = &self.app.work;
         let opened = work.run(&work.opens, move || {
-            let (file, is_new) = app.files.add(Path::new(&request.path), request.kind)?;
+            let path = Path::new(&request.path);
+            let (file, is_new) = app.files.add(path, request.kind, &cancel)?;
             remember(&app.store, file.path());
             Ok::<_, Failure>((file, is_new))
         });
@@ -318,16 +335,23 @@ impl Context {
             hub.tell_files();
             gone
         };
-        files.closed(&gone.file);
+        files.closed(gone);
         Ok(())
     }
 
     async fn reload(&self, request: FileReload) -> Result<(), Failure> {
         let _turn = self.tab.turn(Kind::Open).await;
+        {
+            let hub = self.app.files.hub();
+            hub.file(request.file)?;
+            // One that is closed need not be read again.
+            self.call.end_with(Holder::AnyStateOf(request.file));
+        }
         let app = Arc::clone(&self.app);
+        let cancel = self.call.cancel.clone();
         let work = &self.app.work;
         let read = work.run(&work.opens, move || {
-            app.files.read_again(request.file, request.kind)
+            app.files.read_again(request.file, request.kind, &cancel)
         });
         let file = read.await??;
         let files = &self.app.files;
@@ -339,7 +363,7 @@ impl Context {
             hub.tell_files();
             gone
         };
-        drop(gone);
+        files.let_go_of_file(gone);
         files.start_again(&file);
         Ok(())
     }
@@ -372,19 +396,42 @@ impl Context {
     }
 
     async fn open_view(&self, request: ViewOpen) -> Result<(), Failure> {
-        if request.spec.is_some() {
-            return Err(not_yet());
-        }
+        let condition = match request.spec {
+            None => None,
+            Some(ViewSpec::Schema { .. }) => return Err(not_yet()),
+            Some(ViewSpec::Filter { text }) if filter::is_blank(&text) => None,
+            Some(ViewSpec::Filter { text }) => {
+                Some(CompiledFilter::new(&self.app.files, &self.app.work, text).await?)
+            }
+        };
         let (file, track) = self.track(request.file, request.container).await?;
         let files = &self.app.files;
-        {
+        // Everything that is opened here is also dropped here, without the lock
+        // of the hub, when the request has ended meanwhile.
+        let filter = match condition {
+            Some(condition) => Some(Filter::open(files, &track, condition, file.rev())?),
+            None => None,
+        };
+        let (view, is_wanted) = {
             let mut hub = files.hub();
-            let (view, shown) = hub.new_view(&self.tab, file, Arc::clone(&track))?;
-            if self.answer(&ViewOpenAnswer { view: shown }) {
-                hub.add_view(view);
-            }
+            let id = hub.new_view(&self.tab, &file)?;
+            let view = View {
+                id,
+                tab: self.tab.id,
+                opened_by: self.call.id(),
+                file,
+                track: Arc::clone(&track),
+                filter,
+            };
+            show(&mut hub, &self.tab, &self.call, view)
+        };
+        if !is_wanted {
+            drop(view);
+            return Ok(());
         }
+        // After the pass was opened: an index that fails ends it.
         files.start_track(&track);
+        filter::follow_count(files, &self.tab, &view);
         Ok(())
     }
 
@@ -394,6 +441,9 @@ impl Context {
         let view = files.hub().view(&self.tab, request.view)?;
         if let Some(offset) = request.anchor.as_ref().and_then(record_offset) {
             view.track.focus(offset);
+            if let Some(filter) = &view.filter {
+                filter.focus(offset);
+            }
         }
         if request.focus {
             files.check(&view.file);
@@ -402,12 +452,20 @@ impl Context {
         Ok(())
     }
 
-    fn close_view(&self, request: &ViewClose) -> Result<(), Failure> {
+    async fn close_view(&self, request: &ViewClose) -> Result<(), Failure> {
         let view = self.app.files.hub().remove_view(&self.tab, request.view)?;
+        // Without the lock of the hub: this can be the last use of a file. And
+        // before the answer: after it, the pass of the view reads nothing more.
+        self.give_back(view).await;
         self.answer(&Empty {});
-        // Without the lock of the hub: this can be the last use of a file.
-        drop(view);
         Ok(())
+    }
+
+    async fn give_back(&self, ended: Ended) {
+        if let Some(gate) = self.app.hooks.end_gate.clone() {
+            apart(move || gate.wait(&Cancel::new())).await;
+        }
+        drop(ended);
     }
 
     async fn profile(
@@ -423,6 +481,34 @@ impl Context {
         self.call.ended().await;
         Ok(())
     }
+}
+
+/// Runs a hook of a test on a thread that may block. One that answers may not:
+/// another task can wait for just this thread. A panic goes on here.
+async fn apart(hook: impl FnOnce() + Send + 'static) {
+    if let Err(error) = tokio::task::spawn_blocking(hook).await
+        && error.is_panic()
+    {
+        std::panic::resume_unwind(error.into_panic());
+    }
+}
+
+/// Answers a `view.open` and adds the view, in one step: no event about the view
+/// comes before the answer, and no `cancel` between the two. When the request has
+/// ended meanwhile, nothing is added. In both cases the view is given back, so that
+/// it is not dropped under the lock of the hub.
+pub(super) fn show(hub: &mut Hub, tab: &Tab, call: &Call, view: View) -> (Arc<View>, bool) {
+    let mut shown = view.track.shown(view.id);
+    if let Some(filter) = &view.filter {
+        shown.highlights = filter.highlights();
+    }
+    let view = Arc::new(view);
+    let is_wanted = tab.answer(call, &ViewOpenAnswer { view: shown });
+    if is_wanted {
+        hub.add_view(Arc::clone(&view));
+        filter::tell_first_count(tab, &view);
+    }
+    (view, is_wanted)
 }
 
 /// For the requests of later phases.

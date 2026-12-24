@@ -4,19 +4,21 @@
 use std::sync::Arc;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Direction, End, Place, Query};
+use bigjson_core::container::{Container, Direction, End, Found, Place, Query};
 use bigjson_core::doc::draw;
 use bigjson_core::error::{Error, ErrorCode as CoreCode};
 use bigjson_core::limits::{WINDOW_MAX_RECORDS, WINDOW_MAX_TEXT_BYTES};
 use tokio::sync::OwnedSemaphorePermit;
+use tokio::time::{Instant, sleep_until};
 
+use super::filter::{Filter, Looks, Pace};
 use super::requests::Context;
-use super::tab::Kind;
+use super::tab::{Holder, Kind};
 use crate::failure::Failure;
-use crate::files::Waiter;
 use crate::files::convert::{document_error, record_offset, view_record};
+use crate::files::{Track, View, Waiter, not_open};
 use crate::protocol::{
-    self, DocumentError, RecordId, ServerEvent, ViewRecord, ViewRecords, ViewWindow,
+    self, DocumentError, RecordId, ServerEvent, ViewId, ViewRecord, ViewRecords, ViewWindow,
     ViewWindowAnswer, WindowEnd, WindowFrom,
 };
 
@@ -41,6 +43,17 @@ struct Part {
     rest: Search,
 }
 
+impl Part {
+    fn empty(end: Option<WindowEnd>, rest: Search) -> Self {
+        Self {
+            records: Vec::new(),
+            end,
+            syntax_error: None,
+            rest,
+        }
+    }
+}
+
 pub(super) async fn answer(
     context: &Context,
     request: ViewWindow,
@@ -49,10 +62,10 @@ pub(super) async fn answer(
     let view = {
         let hub = context.app.files.hub();
         let view = hub.view(&context.tab, request.view)?;
-        context.call.end_with(view.id);
+        context.call.end_with(Holder::View(view.id));
         view
     };
-    let mut search = Search {
+    let search = Search {
         from: place(&request.from, &*view.track)?,
         direction: match request.dir {
             protocol::Direction::Forward => Direction::Forward,
@@ -67,56 +80,221 @@ pub(super) async fn answer(
     // It may wait for minutes from here on, and needs its message no longer.
     drop((request, charge));
 
-    let rev = view.file.rev();
-    let work = &context.app.work;
+    let mut parts = Parts {
+        context,
+        view: view.id,
+        rev: view.file.rev(),
+        is_first: true,
+    };
+    match &view.filter {
+        None => every_record(context, &view, search, &mut parts).await,
+        Some(filter) => matching_records(context, &view, filter, search, &mut parts).await,
+    }
+}
+
+/// Sends what is found of a window: the first part as the answer, the others as
+/// `view.records`.
+struct Parts<'a> {
+    context: &'a Context,
+    view: ViewId,
+    rev: u64,
+    is_first: bool,
+}
+
+impl Parts<'_> {
+    /// Returns whether this was the last part.
+    fn send(&mut self, part: Part, checked: u64) -> bool {
+        let Self {
+            context, view, rev, ..
+        } = *self;
+        let is_last = part.end != Some(WindowEnd::Pending);
+        if std::mem::take(&mut self.is_first) {
+            let answer = ViewWindowAnswer {
+                rev,
+                records: part.records,
+                end: part.end,
+                checked,
+                syntax_error: part.syntax_error,
+            };
+            if is_last {
+                context.answer(&answer);
+            } else {
+                context.tab.answer_in_part(&context.call, &answer);
+            }
+        } else {
+            let event = ServerEvent::ViewRecords(ViewRecords {
+                view,
+                re: context.call.id(),
+                records: part.records,
+                end: part.end,
+                checked,
+                rev,
+                syntax_error: part.syntax_error,
+            });
+            context.tab.event_of(&context.call, &event, is_last);
+        }
+        is_last
+    }
+}
+
+/// A window of a view without a filter.
+async fn every_record(
+    context: &Context,
+    view: &View,
+    mut search: Search,
+    parts: &mut Parts<'_>,
+) -> Result<(), Failure> {
     let mut waiter = Waiter::new(&view.track);
-    let mut is_first = true;
     loop {
-        let part = {
+        {
             let _turn = context.tab.turn(Kind::Window).await;
             waiter.mark();
-            let track = Arc::clone(&view.track);
             let cancel = context.call.cancel.clone();
-            let part = work.run(&work.windows, move || find(&*track, search, &cancel));
-            let part = part.await?.map_err(Failure::from);
-            // The question can have shown that the index does not fit.
-            view.track.job().keep_indexing(&context.app.files);
-            context.note_change(&view.file, &part);
-            let part = part?;
-            let is_last = part.end != Some(WindowEnd::Pending);
-            if is_first {
-                let answer = ViewWindowAnswer {
-                    rev,
-                    records: part.records,
-                    end: part.end,
-                    checked: 0,
-                    syntax_error: part.syntax_error,
-                };
-                if is_last {
-                    context.answer(&answer);
-                } else {
-                    context.tab.answer_in_part(&context.call, &answer);
-                }
-            } else if is_last || !part.records.is_empty() {
-                let event = ServerEvent::ViewRecords(ViewRecords {
-                    view: view.id,
-                    re: context.call.id(),
-                    records: part.records,
-                    end: part.end,
-                    checked: 0,
-                    rev,
-                    syntax_error: part.syntax_error,
-                });
-                context.tab.event_of(&context.call, &event, is_last);
-            }
-            if is_last {
+            let part = ask(context, view, move |track| find(track, search, &cancel));
+            let part = part.await?;
+            search = part.rest;
+            let says_nothing = part.end == Some(WindowEnd::Pending) && part.records.is_empty();
+            if (parts.is_first || !says_nothing) && parts.send(part, 0) {
                 return Ok(());
             }
-            part.rest
-        };
-        is_first = false;
-        search = part;
+        }
         waiter.wait(&context.app.files).await?;
+    }
+}
+
+/// Puts a question to the container of a view, on a thread that may block.
+async fn ask<T: Send + 'static>(
+    context: &Context,
+    view: &View,
+    question: impl FnOnce(&Track) -> Result<T, Error> + Send + 'static,
+) -> Result<T, Failure> {
+    let track = Arc::clone(&view.track);
+    let work = &context.app.work;
+    let answer = work.run(&work.windows, move || question(&track)).await?;
+    // The question can have shown that the index does not fit.
+    view.track.job().keep_indexing(&context.app.files);
+    answer.map_err(|error| {
+        if matches!(error, Error::Changed) {
+            context.app.files.check(&view.file);
+        }
+        match &view.filter {
+            Some(filter) => filter.failure_of(&view.track, error),
+            None => error.into(),
+        }
+    })
+}
+
+/// A window of a view with a filter: first the record at which the search starts,
+/// as in a view without one, and then the matches from there.
+async fn matching_records(
+    context: &Context,
+    view: &View,
+    filter: &Filter,
+    mut search: Search,
+    parts: &mut Parts<'_>,
+) -> Result<(), Failure> {
+    if search.left == 0 {
+        parts.send(Part::empty(None, search), 0);
+        return Ok(());
+    }
+    let mut waiter = Waiter::new(&view.track);
+    let start = loop {
+        {
+            let _turn = context.tab.turn(Kind::Window).await;
+            waiter.mark();
+            let cancel = context.call.cancel.clone();
+            let start = ask(context, view, move |track| start_of(track, search, &cancel));
+            match start.await? {
+                Start::At(offset) => break offset,
+                Start::Nowhere(part) => {
+                    parts.send(part, 0);
+                    return Ok(());
+                }
+                Start::Ahead if parts.is_first => {
+                    parts.send(Part::empty(Some(WindowEnd::Pending), search), 0);
+                }
+                Start::Ahead => {}
+            }
+        }
+        waiter.wait(&context.app.files).await?;
+    };
+
+    let mut news = filter.news();
+    let mut matches = filter.search(start, search.direction, search.inclusive)?;
+    let (mut looks, mut pace) = (Looks::new(), Pace::new());
+    let mut told = 0;
+    loop {
+        looks.next().await;
+        // Until when the tab is not told that more records were checked.
+        let mut later = None;
+        {
+            let _turn = context.tab.turn(Kind::Window).await;
+            news.mark_unchanged();
+            let cancel = context.call.cancel.clone();
+            let asked = ask(context, view, move |track| {
+                let found = matches.pass.next(search.left, &cancel)?;
+                let part = drawn(track, search, found, &cancel)?;
+                Ok((part, matches))
+            });
+            let part: Part;
+            (part, matches) = asked.await?;
+            search = part.rest;
+            let checked = matches.pass.checked();
+            let now = Instant::now();
+            let says_nothing = part.end == Some(WindowEnd::Pending) && part.records.is_empty();
+            if parts.is_first || !says_nothing {
+                if parts.send(part, checked) {
+                    return Ok(());
+                }
+                pace.told(now);
+                told = checked;
+            } else if checked != told {
+                later = pace.due(now, false);
+                if later.is_none() {
+                    parts.send(part, checked);
+                    pace.told(now);
+                    told = checked;
+                }
+            }
+        }
+        let changed = async {
+            match later {
+                Some(due) => tokio::select! {
+                    changed = news.changed() => changed,
+                    () = sleep_until(due) => Ok(()),
+                },
+                None => news.changed().await,
+            }
+        };
+        // Its view has ended, and with it this request.
+        changed.await.map_err(|_| not_open("list"))?;
+    }
+}
+
+/// Where the search of a window starts.
+enum Start {
+    At(u64),
+    /// There is no record at all. This is the whole answer.
+    Nowhere(Part),
+    /// The index has to go on first.
+    Ahead,
+}
+
+/// Finds the record that a window names. Blocks.
+fn start_of(container: &dyn Container, search: Search, cancel: &Cancel) -> Result<Start, Error> {
+    let one = Search {
+        left: 1,
+        direction: Direction::Forward,
+        inclusive: true,
+        ..search
+    };
+    let Some(found) = records(container, one, cancel)? else {
+        return Ok(Start::Ahead);
+    };
+    match (found.records.first(), found.end) {
+        (Some(record), _) => Ok(Start::At(record.start)),
+        (None, End::End) => Ok(Start::Nowhere(drawn(container, search, found, cancel)?)),
+        (None, _) => Ok(Start::Ahead),
     }
 }
 
@@ -151,15 +329,22 @@ pub(super) fn is_ahead(
 
 /// Finds the next part of a window. Blocks.
 fn find(container: &dyn Container, search: Search, cancel: &Cancel) -> Result<Part, Error> {
-    let part = |records, end, rest| Part {
-        records,
-        end,
-        syntax_error: None,
-        rest,
-    };
     if search.left == 0 {
-        return Ok(part(Vec::new(), None, search));
+        return Ok(Part::empty(None, search));
     }
+    match records(container, search, cancel)? {
+        Some(found) => drawn(container, search, found, cancel),
+        None => Ok(Part::empty(Some(WindowEnd::Pending), search)),
+    }
+}
+
+/// Asks the container. `None` when its index has to go on before anybody knows
+/// the record that is named.
+fn records(
+    container: &dyn Container,
+    search: Search,
+    cancel: &Cancel,
+) -> Result<Option<Found>, Error> {
     if let Place::Offset(offset) | Place::Record(offset) = search.from {
         // A running index goes on where the user looks.
         container.focus(offset);
@@ -171,14 +356,22 @@ fn find(container: &dyn Container, search: Search, cancel: &Cancel) -> Result<Pa
         count: search.left,
         inclusive: search.inclusive,
     };
-    let found = match (container.records(&query, cancel), search.from) {
-        (Ok(found), _) => found,
+    match (container.records(&query, cancel), search.from) {
+        (Ok(found), _) => Ok(Some(found)),
         (Err(error), Place::Record(offset)) if is_ahead(&error, offset, before, container) => {
-            return Ok(part(Vec::new(), Some(WindowEnd::Pending), search));
+            Ok(None)
         }
-        (Err(error), _) => return Err(error),
-    };
+        (Err(error), _) => Err(error),
+    }
+}
 
+/// Makes the rows of what was found for a window. Blocks.
+fn drawn(
+    container: &dyn Container,
+    search: Search,
+    found: Found,
+    cancel: &Cancel,
+) -> Result<Part, Error> {
     // From the place that was asked for outwards: what has no room is left out
     // at the far end.
     let is_forward = search.direction == Direction::Forward;
@@ -235,7 +428,7 @@ fn find(container: &dyn Container, search: Search, cancel: &Cancel) -> Result<Pa
 #[cfg(test)]
 mod tests {
     use bigjson_core::container::{
-        Chunk, Chunks, Extent, Found, Progress, Record, SyntaxError, Walk, Walked,
+        Chunk, Chunks, Extent, Progress, Record, SyntaxError, Walk, Walked,
     };
     use bigjson_core::kind::ContainerKind;
     use bigjson_core::record::RecordNumber;

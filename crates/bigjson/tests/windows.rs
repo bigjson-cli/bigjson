@@ -3,15 +3,14 @@
 
 mod support;
 
-use std::fs::{self, OpenOptions};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bigjson::server::testing::{Gate, Hooks};
-use bigjson_core::limits::{CACHED_INDEX_MIN_FILE_BYTES, COPY_MAX_BYTES, MIB};
+use bigjson_core::limits::{COPY_MAX_BYTES, MIB};
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
-use support::server::{Place, Server, numbered_lines};
+use support::server::{Place, Server, numbered_lines, replace_unnoticed, saved_file};
 use support::tab::{Tab, each, window};
 
 /// 1 MiB as a length in memory.
@@ -213,30 +212,6 @@ fn a_number_waits_for_the_index() {
     let late = tab.event("view.records");
     assert_eq!((&late["re"], &late["view"]), (&json!(id), &view["id"]));
     assert_eq!((numbers(&late), &late["end"]), (vec![900], &Value::Null));
-}
-
-/// A file of the smallest size whose index is saved. Its first and last 64 KiB,
-/// which the identity covers, are always the same: lines of 64 bytes. Between
-/// them the lines have `length` bytes.
-fn saved_file(length: usize) -> Vec<u8> {
-    let end = [&[b'1'; 63][..], b"\n"].concat().repeat(1024);
-    let size = usize::try_from(CACHED_INDEX_MIN_FILE_BYTES).expect("it fits");
-    let line = [&vec![b'2'; length - 1][..], b"\n"].concat();
-    let mut middle = line.repeat(size / length);
-    middle.truncate(size - 2 * end.len());
-    *middle.last_mut().expect("it is not empty") = b'\n';
-    [&end[..], &middle, &end].concat()
-}
-
-/// Replaces the text of a file so that its identity stays the same.
-fn replace_unnoticed(server: &Place, content: &[u8]) {
-    let path = server.path("a.jsonl");
-    let time = fs::metadata(&path).and_then(|facts| facts.modified());
-    let time = time.expect("the time of the file");
-    fs::write(&path, content).expect("it is written");
-    let file = OpenOptions::new().write(true).open(&path);
-    let file = file.expect("the file is there");
-    file.set_modified(time).expect("the time is set");
 }
 
 #[test]

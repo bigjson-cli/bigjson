@@ -9,6 +9,7 @@ use futures_util::{SinkExt, StreamExt};
 
 mod analyze;
 mod export;
+pub(crate) mod filter;
 mod message;
 mod records;
 mod requests;
