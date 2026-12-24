@@ -506,8 +506,10 @@ While a save runs, the file can be read and scrolled, and changes to it are refu
 - **Save as** writes to a path the user gives, with the same writer and no swap, then opens that file. **Decision:** the new file takes the place of the old one in the UI; the old one is closed without being changed. If the target exists, the UI asks before replacing it, and the replacement uses the temporary file and rename above.
 - **Save as after a change on disk. Decision:** it is offered only if bigjson's open handle still reads the original bytes, that is, if the file was deleted or replaced by another file. If it was changed in place, the original bytes are gone and a copy would be damaged. Then only "Export pending changes" and Reload are offered.
 - **Export** writes only the records that match the current filter or schema check, with pending changes applied and without records marked deleted. It goes to a path or a download, in one of two formats:
-  - **JSONL:** one record per line. A broken record is written as it is.
+  - **JSONL:** one record per line. A record that spans several lines gets one line: each newline in it becomes a space. Otherwise a broken record is written as it is.
   - **JSON array:** broken records are left out, because they would break the file. The dialog says before the export how many that will be; the result says how many it was. **Decision:** while that number is still being counted, the dialog says "Broken records are left out".
+
+  An export of the members of an object writes their values, without the names. An export never replaces a file that is open in bigjson, whatever path or link leads to it: it is refused with `write_failed`, and the user chooses another name.
 
 ## 12. Server and protocol
 
@@ -1272,3 +1274,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 12 | The history is stored as one list | It changes in steps: a used filter, a star, "Clear history" | Two tabs could overwrite each other |
 | 12 | `index.progress` without the size of the container; `error` without a place in the filter text | `size?` and `span?` | The page shows a percentage for a zoomed container, and underlines what is wrong in a filter |
 | 8, 12 | Nothing about the profile of a file that grows | It is taken again after growth by a tenth, or by any amount if it covered the whole file and had fewer than 1,000 records; `profile.ready` tells it | In a small file each new record can change the profile much; a log that grows all the time costs one sample for each tenth |
+| 11 | Nothing about exporting records that span several lines, members, or to a file that is open | One line for each record; only the values of members; never over an open file | JSONL has one record per line; the names would need an object, which is no list; the export holds only a part of the file |
