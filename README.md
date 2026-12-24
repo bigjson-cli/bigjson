@@ -6,9 +6,9 @@ one at a time or in bulk. It is one Rust program.
 
 ## State
 
-In development. Version 0.1, the read-only viewer, is built but not published yet:
-there is nothing to install from npm. To run it, build it as under
-"For contributors".
+In development. Version 0.1, the read-only viewer, and the filter and export of
+version 0.2 are built but not published yet: there is nothing to install from npm.
+To run it, build it as under "For contributors".
 
 ## Start
 
@@ -45,6 +45,28 @@ kubectl logs -f my-pod | bigjson --from-pipe    # what another program writes
   `git ls-files '*.json' | bigjson --from-pipe=paths`. With `=paths0` they end with
   a zero byte, as from `find -print0`.
 - More than 100 files need `--yes`. More than 500 are refused, except by name.
+
+## Filter and export
+
+Press `/`, type a condition and press `Enter`. While the list of completions is
+open, `Enter` takes the chosen one, and a second `Enter` applies the filter.
+
+```text
+level == "error" and latency_ms > 500
+msg contains "timed out"
+status in [500, 502, 503]
+missing(trace_id)
+```
+
+The status bar shows the matches as they are counted; `Cancel` there stops the
+count. The two buttons beside the input show your recent filters and the syntax,
+and the suggested conditions below can be clicked (Shift-click adds one with
+`and`). The [conditions reference](docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md)
+describes the whole language.
+
+`Export…` writes the matching records to a path, or downloads them, as JSONL or as
+a JSON array. A JSON array leaves broken records out and says how many. With
+`--read-only` there is only the download.
 
 ## Layout
 

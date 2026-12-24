@@ -137,7 +137,7 @@ fn as_container(track: &Arc<Track>) -> Arc<dyn Container> {
 }
 
 /// All cores but [`PASS_SPARE_CORES`], and at least one.
-fn threads() -> usize {
+pub(crate) fn threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     cores.saturating_sub(PASS_SPARE_CORES).max(1)
 }

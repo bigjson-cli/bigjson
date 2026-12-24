@@ -4,9 +4,9 @@
 // Both need `cargo build --release -p bigjson` and, for the program to hold the
 // page, `npm run build` before it.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { existsSync, renameSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, renameSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
@@ -48,6 +48,26 @@ export function generate(name: string, { dataset = 'events', records, size }: Ge
   return path;
 }
 
+/**
+ * A copy of a generated file with one line more at its end. It is made once, under
+ * another name, so that the tests that share the file do not see the line.
+ */
+export function withLastLine(path: string, name: string, line: string): string {
+  const copy = join(dirname(path), name);
+  if (existsSync(copy)) return copy;
+  const half = `${copy}.${process.pid}`;
+  copyFileSync(path, half);
+  appendFileSync(half, `${line}\n`);
+  renameSync(half, copy);
+  return copy;
+}
+
+/** Takes a file out of the page cache. Only Linux can be asked for that. */
+export function dropFromMemory(path: string): void {
+  const dd = [`of=${path}`, 'oflag=nocache', 'conv=notrunc,fdatasync', 'count=0', 'status=none'];
+  execFileSync('dd', dd);
+}
+
 export interface Program {
   /** The link that it printed, with the token. */
   readonly url: string;
@@ -69,15 +89,17 @@ export interface StartOptions {
   text?: string;
   /** `null`: the program chooses, as for a user. */
   port?: number | null;
+  /** Further options of the command line, such as `--read-only`. */
+  args?: string[];
 }
 
 export async function startProgram(options: StartOptions): Promise<Program> {
-  const { data, files = [], port = 0 } = options;
+  const { data, files = [], port = 0, args: more = [] } = options;
   if (!existsSync(PROGRAM)) throw new Error(`No program at ${PROGRAM}: cargo build --release -p bigjson`);
   const cwd = options.cwd ?? join(data, 'start');
   await mkdir(cwd, { recursive: true });
   // Port 0: the system gives a free port, and none that a browser refuses.
-  const args = ['--no-open', ...(port === null ? [] : ['--port', String(port)]), ...files];
+  const args = ['--no-open', ...(port === null ? [] : ['--port', String(port)]), ...more, ...files];
   const child = spawn(PROGRAM, args, {
     cwd,
     env: { ...process.env, BIGJSON_DATA_DIR: join(data, 'data') },

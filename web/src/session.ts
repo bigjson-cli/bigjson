@@ -520,10 +520,12 @@ export class Session {
     const { client } = this;
     const { limits } = client.hello ?? {};
     if (client.state !== 'open' || !limits) return false; // done when the connection is back
-    const request = Symbol('view.open');
+    const request = { text };
     place.opening = request;
     place.failed = null;
     const { draft } = place;
+    // The bar says that the filter is being applied: this can take seconds.
+    if (place === this.#place) this.emit('filter');
     const { info } = place.file;
     const isWanted = () => place.opening === request;
     const spec = text ? ({ mode: 'filter', text } as const) : null;
@@ -613,7 +615,11 @@ export class Session {
       return;
     }
     // `not_open`: the file was closed, and `files.updated` tells it.
-    if (code === 'disconnected' || code === 'not_open') return;
+    if (code === 'disconnected' || code === 'not_open') {
+      // Nothing is being applied any more.
+      if (place === this.#place) this.emit('filter');
+      return;
+    }
     this.#wishes.delete(place); // it is answered, and what is wrong is told here
     this.#act(() => {
       const isOnScreen = place === this.#place;
@@ -628,8 +634,9 @@ export class Session {
         // What was typed meanwhile is another text.
         if (place.draft.trim() === text) {
           const before = place.draft.indexOf(text);
-          const { start, end } = span ?? { start: 0, end: text.length };
-          place.refused = { message, start: before + start, end: before + end };
+          place.refused = span
+            ? { message, start: before + span.start, end: before + span.end }
+            : { message };
         }
         if (!place.windows) void this.#open(place);
       } else if (!place.windows) {

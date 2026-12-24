@@ -130,12 +130,29 @@ Further decisions:
 | A test judged a thread by its end, another one a window that the server did not know yet | `a_gate_lets_so_many_through`, `numbers_are_exact_when_the_index_is_done` | both wait for the state that they need |
 | A pass that fails had no last count | `a_filter_on_a_file_that_was_cut_off_has_a_last_count`, `a_failed_pass_has_one_last_count`, and the tests of faults | one last count with `cancelled`, before the reason |
 | A view was dropped under the lock of the hub | `a_view_of_a_request_that_has_ended_is_given_back` | it is given back |
-| Compiled conditions had no limit, and closed filters kept theirs | `a_closed_filter_keeps_no_condition`, `open_filters_have_a_limit_together`, `a_guess_is_not_below_what_was_measured` | see below |
+| Compiled conditions had no limit, and closed filters kept theirs | `a_closed_filter_keeps_no_condition`, `open_filters_have_a_limit_together` | see below |
 | Results of closed files and lists stayed | `the_results_of_a_closed_file_are_dropped`, `the_results_of_a_closed_list_are_dropped` | dropped at once |
 | Up to 12 counts in a second while a file grows | `a_count_waits_for_its_turn` | at most 9, and one more that the user stops |
 | An old failure of the index was given as the reason | `an_old_failure_is_no_reason` | only one after the filter was opened counts |
 | Rules without a test | `a_view_is_closed_before_the_answer`, `the_end_of_the_server_waits_for_an_export`, `a_hint_moves_the_pass`, `a_pipe_is_no_target`, `a_stopped_download_is_not_offered`, `a_search_learns_why_the_index_has_failed`, `the_first_count_follows_the_answer`, `a_closed_view_gives_its_pass_back_at_once`, `a_count_is_told_once_and_only_to_an_open_view`, `counts_are_not_too_frequent` (searches, too) | as the names say |
 
 - **A condition is there once for each text** (`src/files/conditions.rs`), for all tabs and files, as long as a view, a window or an export uses it. What the passes keep of a closed filter has only its place; opening it again compiles it again.
-- **The limit is 1 GiB for all tabs**, by a guess from the text and the expressions, because the core does not tell the size. Two conditions are always allowed: the page opens the new view before it closes the old one. A refused view gets `filter`, the nearest code that the protocol has.
+- **The limit is 1 GiB for all tabs**, by a guess from the text alone (`src/files/guess.rs`), because the core does not tell the size. A refused view gets `filter`, the nearest code that the protocol has. The rules are in the next section.
 - **An unfinished file of an export that was killed stays.** Its name does not tell which bigjson wrote it, or whether that one still runs, so no other one may delete it.
+
+## After the second review
+
+| Point | Test | Result |
+|---|---|---|
+| The guess did not know `\pL`, nor what each thread keeps for its searches | `the_guess_is_near_the_real_memory` (`tests/memory.rs`, only on Linux) | measured in a process of its own for each expression, with as many threads as the machine has: never below half |
+| A small filter could be refused | `a_small_filter_is_always_allowed`, `heavy_filters_have_a_limit` | below 16 MiB it is always allowed |
+| So could the next filter of the same tab | `a_filter_may_replace_another`, `heavy_filters_have_a_limit` | the filter of the tab's newest view on the same list does not count, unless another view needs it |
+| A filter above the whole limit was told to wait for others | `one_that_is_too_large_alone_is_refused` | a message of its own |
+| It was compiled before it was refused | `a_filter_counts_before_it_is_compiled`, `a_filter_that_is_too_heavy_is_not_compiled` | the room is taken before, from the text |
+| A count that was done became `cancelled` when the file changed | `a_count_that_is_done_stays_when_the_file_changes`, `a_count_that_is_done_survives_a_change` | it stays |
+| Rules without a test | `open_filters_have_a_limit_together` (the constants), `a_long_text_counts`, `a_failed_pass_has_one_last_count` and `a_first_count_can_be_done_in_a_pass_that_was_given_up` (the first count), `a_count_that_the_user_has_stopped_tells_no_fault`, `a_condition_outlives_its_pass` | as the names say |
+| Three tests counted on the order in which threads reach the gate | `numbers_are_exact_when_the_index_is_done`, `a_hint_moves_the_pass`, `a_window_far_away_is_answered_first` | they let two chunks of each thread through |
+| The name of a filter lost a "next line" character | `a_name_has_no_blanks_around_it` | what is a blank, the language says |
+
+- **The guess can be far too high, not too low.** Whether an expression fills the caches depends on the texts. It is taken as if it did, except for forms that never do, such as `\w{40}`, `[a-c]{3,20}x` and `[0-9a-f]{8}-[0-9a-f]{4}`.
+- **Twice the limit is possible for a moment**, while a large filter replaces another one, and as long as an export still writes the replaced one.
