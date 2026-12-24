@@ -481,7 +481,9 @@ export class Session {
     const place = this.#place;
     if (!place) return;
     this.#recent = [...this.#recent.filter((other) => other !== place), place];
-    if (this.#recent.length > OPEN_VIEWS) this.#drop(this.#recent[0] as TabPlace);
+    // A place that waits for a view stays: the filter of the user may be on its way there.
+    const idle = this.#recent.filter((other) => other !== place && !other.opening);
+    for (const oldest of idle.slice(0, Math.max(0, this.#recent.length - OPEN_VIEWS))) this.#drop(oldest);
     this.#view.show(place);
     this.emit('place');
     this.emit('filter');
