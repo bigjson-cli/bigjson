@@ -1,13 +1,16 @@
 // The one floating group of actions. It follows the line under the pointer, else
 // the current line. The data view handles everything else in a row.
+import { conditionsFor, type Picked } from './conditions.ts';
 import { $, h, icon } from './dom.ts';
 import type { LineKind, LineRef } from './files.ts';
 import { keyOf } from './folds.ts';
-import { type MenuItem, openMenu } from './layers.ts';
+import { type Token, tokensOf } from './jsontext.ts';
+import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
+import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
-import type { ValuePath } from './protocol/index.ts';
+import type { OutlinePart, Stub, ValuePath } from './protocol/index.ts';
 import type { Session } from './session.ts';
-import type { Windows } from './windows.ts';
+import type { Opened, Windows } from './windows.ts';
 
 /** So long without scrolling before the actions come back. */
 const SETTLE = 140;
@@ -21,9 +24,10 @@ const TOKEN = /\s*("(?:[^"\\]|\\.)*"?|[{}[\]:,]|[^\s{}[\]:,"]+)/y;
 
 /**
  * Whether the value at a path in the text of a record is an array or object that
- * is not empty. The text may be cut: what is not in it gives `false`.
+ * is not empty. When the text is cut behind its bracket, nobody knows: it counts as
+ * filled. What is not in the text at all gives `false`.
  */
-export function isFilled(text: string, path: ValuePath): boolean {
+export function isFilled(text: string, path: ValuePath, isCut = false): boolean {
   let at = 0;
   const next = (): string => {
     TOKEN.lastIndex = at;
@@ -67,7 +71,82 @@ export function isFilled(text: string, path: ValuePath): boolean {
   }
   if (token !== '{' && token !== '[') return false;
   const first = next();
-  return first !== '' && first !== '}' && first !== ']';
+  return first === '' ? isCut : first !== '}' && first !== ']';
+}
+
+/** A value of which only this is known. */
+const partOf = ({ kind, children }: Pick<Stub, 'kind' | 'children'>): Picked => ({
+  is: 'part',
+  kind,
+  children,
+});
+const isWhole = ({ kind, text, isCut }: Token) =>
+  !isCut ||
+  (kind === 'string' ? /^"(?:[^"\\]|\\.)*"$/s.test(text) : ['true', 'false', 'null'].includes(text));
+
+/**
+ * The value at a path, as it is written in a text or an outline. When it is in a
+ * stub, or is one: the stub, and how many steps lead to it. Of a name that occurs
+ * twice the last value counts.
+ */
+function valueIn(
+  parts: string | readonly OutlinePart[],
+  isCut: boolean,
+  path: ValuePath,
+): Picked | { stub: Stub; steps: number } | null {
+  let found: ReturnType<typeof valueIn> = null;
+  /** The array or object that is being read. */
+  let opened: { token: Token; texts: string[]; hasStub: boolean } | null = null;
+  for (const token of tokensOf(parts, isCut)) {
+    const { kind, at, text } = token;
+    if (opened) {
+      opened.texts.push(text);
+      if (kind === 'stub') opened.hasStub = true;
+      if (kind !== 'close' || at !== opened.token.at) continue;
+      if (!opened.hasStub) found = { is: 'text', text: opened.texts.join('') };
+      opened = null;
+    } else if (kind === 'stub') {
+      if (isOnPath(at, path)) found = { stub: token.stub as Stub, steps: at.depth };
+    } else if (at.depth !== path.length || !isOnPath(at, path)) {
+      // another value
+    } else if (kind === 'open') {
+      opened = { token, texts: [text], hasStub: false };
+      found = partOf({ kind: text === '[' ? 'array' : 'object', children: null });
+    } else if (['string', 'number', 'bool', 'null'].includes(kind)) {
+      found = isWhole(token) ? { is: 'text', text } : partOf({ kind: 'string', children: null });
+    }
+  }
+  return found;
+}
+
+/** What "Filter by this" is about. Nothing is asked of the server for it: only what is here counts. */
+function pickedValue(session: Session, line: LineRef, path: ValuePath): Picked | null {
+  const windows = session.place?.windows;
+  const record = windows?.record(line.id);
+  if (!windows || !record) return null;
+  if (record.valid === false) return { is: 'broken' };
+  if (line.kind === 'lazy' && line.path.length === 0) {
+    const member = session.place?.profile?.members?.find(({ id }) => id === line.id);
+    return partOf({ kind: 'array', children: member?.children ?? null });
+  }
+  const read = (opened: Opened, steps: ValuePath) => {
+    if (opened.state === 'text') return valueIn(opened.text, opened.cut, steps);
+    if (opened.state === 'outline') return valueIn(opened.outline.parts, opened.outline.cut, steps);
+    return null;
+  };
+  // The lines of an open record were made from its opened text, so that is here.
+  const isOpen = line.path.length > 0 || line.kind === 'open' || line.kind === 'close';
+  let found = isOpen ? read(windows.opened(line.id), path) : valueIn(record.text, record.cut ?? false, path);
+  let steps = path;
+  while (found && 'stub' in found) {
+    const { stub } = found;
+    if (steps.length === found.steps && line.kind === 'stub') return partOf(stub);
+    steps = steps.slice(found.steps);
+    const inside = read(windows.opened(line.id, path.slice(0, path.length - steps.length)), steps);
+    if (!inside) return partOf(stub);
+    found = inside;
+  }
+  return found;
 }
 
 export function mountRowActions(session: Session): void {
@@ -77,6 +156,11 @@ export function mountRowActions(session: Session): void {
   let picked: { line: LineRef; path: ValuePath; element: Element } | null = null;
   let settling: ReturnType<typeof setTimeout> | undefined;
 
+  const filter = h(
+    'button.icon-btn',
+    { type: 'button', 'aria-label': 'Filter by this', title: 'Filter by this', 'aria-haspopup': 'menu' },
+    icon('filter'),
+  );
   const copy = h(
     'button.icon-btn',
     { type: 'button', 'aria-label': 'Copy value', title: 'Copy value' },
@@ -90,6 +174,7 @@ export function mountRowActions(session: Session): void {
   const group = h(
     'div.row-actions',
     { role: 'group', 'aria-label': 'Actions for this line', hidden: true },
+    filter,
     copy,
     more,
   );
@@ -122,6 +207,40 @@ export function mountRowActions(session: Session): void {
 
   const current = () => session.place?.current ?? null;
 
+  filter.onclick = () => togglePopover(filter, openConditions);
+
+  function openConditions(): void {
+    if (!target) return;
+    const path = pathOf(target);
+    const picked = pickedValue(session, target, path);
+    const use = (text: string) => (event: MouseEvent) => {
+      closePopover(false);
+      session.view.focus(); // the button goes away with its line
+      void session.useCondition(text, event.shiftKey);
+    };
+    const items = (picked ? conditionsFor(picked, path) : []).map((text) =>
+      h(
+        'button.item',
+        { type: 'button', role: 'menuitem', title: text, onclick: use(text) },
+        h('span.text.mono', {}, text),
+      ),
+    );
+    const list = h(
+      'div.menu',
+      { role: 'menu' },
+      items.length > 0
+        ? h('p.menu-title', {}, 'Click to use, Shift-click to add with "and"')
+        : h('p.empty-note', {}, 'Click on a value in the record to filter by it.'),
+      ...items,
+    );
+    arrowKeys(list);
+    // As in every menu: Tab goes on from the button.
+    list.addEventListener('keydown', (event) => {
+      if (event.key === 'Tab') closePopover();
+    });
+    openPopover(filter, list, { cls: 'has-menu conditions', align: 'right', label: 'Filter by this' });
+  }
+
   copy.onclick = () => {
     if (!target) return;
     if (target.kind === 'lazy') session.tell('Zoom in to copy from this list');
@@ -144,7 +263,8 @@ export function mountRowActions(session: Session): void {
     }
     // A closed record is not empty, or it would not fold.
     if (path.length === 0) return true;
-    return isFilled(windows()?.record(line.id)?.text ?? '', path);
+    const record = windows()?.record(line.id);
+    return record ? isFilled(record.text, path, record.cut) : false;
   }
 
   more.onclick = () => {
@@ -164,6 +284,7 @@ export function mountRowActions(session: Session): void {
         run: () => session.copyValue(line.id, [], 'json'),
       },
     ];
+    const views: MenuItem[] = [];
     if (canZoom(line, path)) {
       const zoomed: LineRef = {
         id: line.id,
@@ -171,8 +292,16 @@ export function mountRowActions(session: Session): void {
         path,
         kind: line.kind,
       };
-      items.push('-', { label: 'Zoom in', run: () => session.zoomIn(zoomed) });
+      views.push({ label: 'Zoom in', run: () => session.zoomIn(zoomed) });
     }
+    if (session.place?.filter) {
+      const show = () => {
+        session.view.focus();
+        void session.showInContext(line);
+      };
+      views.push({ label: 'Show in context', hint: 'clears the filter', run: show });
+    }
+    if (views.length > 0) items.push('-', ...views);
     openMenu(more, items, { align: 'right', label: 'More' });
   };
 

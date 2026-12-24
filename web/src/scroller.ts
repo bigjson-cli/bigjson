@@ -24,6 +24,8 @@ export const LINE = 22;
 const OVERSCAN = 3 * LINE;
 /** Elements kept for reuse. */
 const POOL = 400;
+/** Milliseconds for which a record is pointed out. */
+const FLASH_TIME = 900;
 /** Milliseconds a search may take before the rows on screen count as out of date. */
 const PATIENCE = 150;
 
@@ -83,6 +85,9 @@ interface Layout {
   bottom: number;
 }
 
+/** How a record is pointed out: with a movement, or without. The rules are in data.css. */
+const LOOKS = ['flash', 'found'] as const;
+
 const NO_ROWS: Layout = { rows: [], tail: null, bottom: 0 };
 
 const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === undefined;
@@ -128,6 +133,7 @@ export class Scroller {
   #digits = 0;
   readonly #pool = new Map<string, { line: Line; element: HTMLElement }>();
   #heights = new WeakMap<Line, number>();
+  #flashing: { id: RecordId; look: (typeof LOOKS)[number] } | null = null;
   #isScheduled = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -506,6 +512,18 @@ export class Scroller {
     }
   }
 
+  /** Points a record out for a moment. */
+  flash(id: RecordId, look: (typeof LOOKS)[number]): void {
+    const flashing = { id, look };
+    this.#flashing = flashing;
+    this.schedule();
+    setTimeout(() => {
+      if (this.#flashing !== flashing) return;
+      this.#flashing = null;
+      this.schedule();
+    }, FLASH_TIME);
+  }
+
   // ---------------------------------------------------------------- drawing
 
   schedule(): void {
@@ -644,6 +662,12 @@ export class Scroller {
     let cursor = this.#rowsEl.firstChild;
     shown.forEach((element, index) => {
       element.classList.toggle('current', rows[index]?.line === this.#current);
+      for (const look of LOOKS) {
+        element.classList.toggle(
+          look,
+          this.#flashing?.look === look && rows[index]?.id === this.#flashing.id,
+        );
+      }
       if (element === cursor) cursor = cursor.nextSibling;
       else this.#rowsEl.insertBefore(element, cursor);
     });

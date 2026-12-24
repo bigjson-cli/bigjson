@@ -553,6 +553,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return line && refOf(line);
     },
     elementOf: (line) => scroller.elementOf(line),
-    flash() {}, // package 2e
+    flash(id) {
+      const isCalm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      scroller.flash(id, isCalm ? 'found' : 'flash');
+    },
   };
 }

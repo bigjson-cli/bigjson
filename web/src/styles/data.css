@@ -36,6 +36,19 @@
 .row.current {
   background: var(--bg-hover);
 }
+/* Where "Show in context" has led. With reduced motion it is `found`, and stands still. */
+.row.found {
+  background: var(--accent-soft);
+}
+.row.flash {
+  animation: flash 900ms ease-in;
+}
+@keyframes flash {
+  from,
+  40% {
+    background: var(--accent-soft);
+  }
+}
 .gut {
   position: relative;
   display: flex;

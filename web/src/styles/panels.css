@@ -190,6 +190,10 @@
   width: 26px;
   height: 24px;
 }
+/* The conditions for a value: a long one is cut, and its tooltip has it whole. */
+.conditions {
+  max-width: min(420px, calc(100vw - 16px));
+}
 /* The value that the actions are about. */
 .picked {
   border-radius: 2px;

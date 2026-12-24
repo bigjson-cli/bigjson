@@ -137,7 +137,7 @@ export function findLine(lines: readonly Line[], { key, path }: LineRef): number
 }
 
 /** The place is that of the path, or of a value around it. */
-function isOnPath(at: At, path: ValuePath): boolean {
+export function isOnPath(at: At, path: ValuePath): boolean {
   if (at.depth > path.length) return false;
   for (let place = at; place.parent; place = place.parent) {
     if (place.step !== path[place.depth - 1]) return false;

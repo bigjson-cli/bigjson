@@ -53,10 +53,10 @@ Commit: `feat: say how a search goes`
 
 Files: `src/{rowactions,dataview,scroller}.ts`, `src/styles/{data,panels}.css`; `test/{rowactions,scroller}.test.ts`.
 
-- [ ] `filter by a value`: `n == 9007199254740993` from a closed record; `filter by a broken line`: `$valid == false`
-- [ ] **+** `a click uses a condition, Shift adds it`; `filter by a value that is not here as a whole`; `filter by a value of an open record`, also in an opened part; `filter by a member of an object`
-- [ ] `show in context flashes`: the same height on the screen, the class for 900 ms, none with reduced motion; **+** `show in context needs a filter`
-- [ ] `no control of a later phase` names those of phases 3 and 4 only
+- [x] `filter by a value`: `n == 9007199254740993` from a closed record; `filter by a broken line`: `$valid == false`
+- [x] **+** `a click uses a condition, Shift adds it`; `filter by a value that is not here as a whole`; `filter by a value of an open record`, also in an opened part; `filter by a member of an object`
+- [x] `show in context flashes`: the same height on the screen, the class for 900 ms, none with reduced motion; **+** `show in context needs a filter`
+- [x] `no control of a later phase` names those of phases 3 and 4 only
 
 Commit: `feat: filter by a value and show a match in context`
 

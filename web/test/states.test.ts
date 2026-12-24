@@ -276,12 +276,14 @@ describe('the place stays', () => {
   });
 
   it('a filter keeps the place, and so does removing it', async () => {
-    const { session, places, numbers, line, anchor } = await show();
+    const { session, places, numbers, line, anchor, wheel } = await show();
     session.goTo({ number: 401 });
     await until(() => numbers()[0] === '401', 'the jump');
     session.toggleFold(line(0));
     await settle();
-    session.view.update(() => {});
+    wheel(LINE + 6); // in the middle of an open record
+    await settle();
+    expect(anchor()).toMatchObject({ line: 1, px: 6 });
     const top = () => [places()[0], { ...anchor() }];
     const before = top();
     const tops: unknown[] = [];

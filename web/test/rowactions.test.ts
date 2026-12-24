@@ -3,13 +3,21 @@
 // "Clicks inside a row" of the plan says.
 import { readFile } from 'node:fs/promises';
 import { afterEach, expect, it, vi } from 'vitest';
+import { mountDataView } from '../src/dataview.ts';
 import type { SampleFile } from '../src/demo/data.ts';
+import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
 import { $, h } from '../src/dom.ts';
 import type { LineKind, LineRef } from '../src/files.ts';
 import { keyOf } from '../src/folds.ts';
+import { buildLayout } from '../src/layout.ts';
+import { mountPanels } from '../src/panels.ts';
 import type { ValuePath } from '../src/protocol/index.ts';
-import { until } from './backend.ts';
+import { isFilled } from '../src/rowactions.ts';
+import { Session } from '../src/session.ts';
+import { TestBackend, testClient, until } from './backend.ts';
+import { settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
+import { fileOf, giveSizes, LINE } from './view.ts';
 
 afterEach(closePages);
 
@@ -180,7 +188,7 @@ it('no control of a later phase', async () => {
       control.getAttribute('aria-label'),
       control.getAttribute('title'),
     ]);
-  const later = ['Filter', 'Schema check', 'Bulk edit', 'Save', 'Undo', 'Delete record', 'Edit value'];
+  const later = ['Schema check', 'Bulk edit', 'Save', 'Undo', 'Delete record', 'Edit', 'Edit record as JSON'];
   const check = () => {
     for (const name of later) expect(controls()).not.toContain(name);
   };
@@ -222,4 +230,255 @@ it('the picked value has the accent outline', async () => {
   expect([...row.querySelectorAll('.picked')].map((value) => value.textContent)).toEqual(['5']);
   const css = await readFile('src/styles/panels.css', 'utf8');
   expect(/\.picked \{([^}]*)\}/.exec(css)?.[1]).toMatch(/outline: 1px solid var\(--accent\)/);
+});
+
+/** The rows of the real data view under the panels. */
+async function withRecords(file: SampleFile, options: DemoOptions = {}) {
+  vi.unstubAllGlobals();
+  giveSizes();
+  document.body.replaceChildren();
+  const backend = new TestBackend(new DemoServer({ samples: [file], ...options }));
+  buildLayout(document.body);
+  const session = new Session(testClient(backend));
+  session.attach(mountDataView($('viewport'), session));
+  mountPanels(session);
+  open.push(session);
+  await session.start();
+  const rows = () => [...document.querySelectorAll<HTMLElement>('.flow .row')];
+  await until(() => rows().length > 0, 'the rows');
+  await settle();
+  /** Clicks on a row, or on the value with this text in it. */
+  const pick = async (row: number, path?: ValuePath) => {
+    const element = rows()[row] as HTMLElement;
+    const value = path && element.querySelector<HTMLElement>(`[data-path='${keyOf(path)}']`);
+    (value ?? (element.querySelector('.num') as HTMLElement)).click();
+    await settle();
+  };
+  const items = () => [...document.querySelectorAll<HTMLButtonElement>('.popover [role="menuitem"]')];
+  /** The conditions that are offered for what was picked. */
+  const offered = async (row: number, path?: ValuePath) => {
+    await pick(row, path);
+    button('Filter by this').click();
+    const texts = items().map(({ textContent }) => textContent);
+    button('Filter by this').click(); // closes it
+    expect(items()).toEqual([]);
+    return texts;
+  };
+  const y = (line: LineRef) => {
+    const element = session.view.elementOf(line) as HTMLElement;
+    const flow = element.closest('.flow') as HTMLElement;
+    const shift = Number(/-?[\d.]+/.exec(flow.style.transform)?.[0]);
+    return shift + LINE * rows().indexOf(element);
+  };
+  return { backend, session, rows, pick, items, offered, y };
+}
+const open: Session[] = [];
+afterEach(() => {
+  for (const { client } of open.splice(0)) client.close();
+});
+
+it('filter by a value', async () => {
+  const texts = ['{"n":9007199254740993,"s":"a","t":["x"]}', '{"n":1}'];
+  const { offered } = await withRecords(fileOf(texts));
+  expect(await offered(0, ['n'])).toEqual([
+    'n == 9007199254740993',
+    'n != 9007199254740993',
+    'n > 9007199254740993',
+    'n < 9007199254740993',
+    'exists(n)',
+    'missing(n)',
+  ]);
+  expect((await offered(0, ['t', 0]))[0]).toBe('t contains "x"');
+  expect((await offered(0, ['t']))[0]).toBe('len(t) == 1');
+  expect(await offered(0)).toEqual(['n == 9007199254740993', 's == "a"']);
+});
+
+it('filter by a broken line', async () => {
+  const { offered } = await withRecords(fileOf(['{"a":'], false));
+  expect(await offered(0)).toEqual(['$valid == false']);
+});
+
+it('a click uses a condition, Shift adds it', async () => {
+  const { session, pick, items } = await withRecords(fileOf(['{"n":1,"s":"a"}', '{"n":1,"s":"b"}']));
+  const use = async (path: ValuePath, text: string, shiftKey: boolean) => {
+    await pick(0, path);
+    button('Filter by this').click();
+    const title = document.querySelector('.popover .menu-title');
+    expect(title?.textContent).toBe('Click to use, Shift-click to add with "and"');
+    const item = items().find(({ textContent }) => textContent === text);
+    item?.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey }));
+    await until(() => session.place?.count?.done === true && !session.place.isDraft, 'the filter');
+    await settle();
+    return session.place?.filter?.text;
+  };
+  expect(await use(['n'], 'n == 1', false)).toBe('n == 1');
+  expect(document.querySelector('.popover')).toBeNull();
+  expect(document.activeElement).toBe($('viewport'));
+  expect(await use(['s'], 's == "a"', true)).toBe('n == 1 and s == "a"');
+  expect(await use(['s'], 's == "a"', false)).toBe('s == "a"');
+});
+
+it('the arrow keys walk the conditions', async () => {
+  const { pick, items } = await withRecords(fileOf(['{"n":1}']));
+  await pick(0, ['n']);
+  button('Filter by this').click();
+  expect(document.activeElement).toBe(items()[0]);
+  press('ArrowDown');
+  expect(document.activeElement).toBe(items()[1]);
+  press('Tab');
+  expect(items()).toEqual([]);
+});
+
+it('filter by a value that is not here as a whole', async () => {
+  const long = 'x'.repeat(5_000);
+  const { offered, rows } = await withRecords(
+    fileOf([`{"n":12,"s":"${long}"}`, `{"n":12,"l":[1,"${long}"]}`, `"${long}"`]),
+  );
+  expect(rows()).toHaveLength(3);
+  expect((await offered(0, ['n']))[0]).toBe('n == 12');
+  expect(await offered(0, ['s'])).toEqual(['exists(s)', 'missing(s)']);
+  expect(await offered(1, ['l'])).toEqual(['exists(l)', 'missing(l)']);
+  // The record itself is always there, and nothing else can be said about it.
+  expect(await offered(2)).toEqual([]);
+});
+
+it('filter by a value of an open record', async () => {
+  const long = 'x'.repeat(5_000);
+  const text = `{"s":"${long}","o":{"deep":[{"n":1.50}]},"n":null}`;
+  const { session, offered, rows } = await withRecords(fileOf([text]));
+  session.foldAll(true, Number.POSITIVE_INFINITY);
+  const rowOf = (part: string) => rows().findIndex(({ textContent }) => textContent.includes(part));
+  await until(() => rowOf('"deep"') >= 0, 'the members');
+  await settle();
+  expect((await offered(rowOf('1.50')))[0]).toBe('o.deep[].n == 1.50');
+  expect((await offered(rowOf('"n": null')))[0]).toBe('n == null');
+  expect((await offered(rowOf('"s"')))[0]).toBe(`s startswith "${'x'.repeat(60)}"`);
+  expect(await offered(rowOf('"o"'))).toEqual(['exists(o)', 'missing(o)']);
+});
+
+it('filter by a value of a part that was opened', async () => {
+  const stub = { path: ['big'], kind: 'object' as const, bytes: 9_000, children: 2 };
+  const list = { path: ['list'], kind: 'array' as const, bytes: 9_000_000, children: 7 };
+  const outline = { parts: ['{"a":1,"big":', stub, ',"list":', list, '}'], cut: false };
+  const { session, backend, offered, rows } = await withRecords(
+    fileOf([`{"a":1,"big":"${'x'.repeat(5_000)}"}`]),
+  );
+  backend.reply = (message) => {
+    if (message.op !== 'record.get') return undefined;
+    const facts = { rev: 0, bytes: 9_000, valid: true };
+    return message.path ? { ...facts, text: '{"in":{"n":7},"m":2}' } : { ...facts, outline };
+  };
+  session.foldAll(true, 3);
+  const rowOf = (part: string) => rows().findIndex(({ textContent }) => textContent.includes(part));
+  await until(() => rowOf('"list"') >= 0, 'the outline');
+  await settle();
+  expect(await offered(rowOf('"list"'))).toEqual([
+    'len(list) == 7',
+    'len(list) > 7',
+    'exists(list)',
+    'missing(list)',
+  ]);
+  expect(await offered(rowOf('"big"'))).toEqual(['exists(big)', 'missing(big)']);
+  expect(backend.requests('record.get')).toHaveLength(1); // looking asks for nothing
+  rows()[rowOf('"big"')]?.querySelector<HTMLElement>('.stub')?.click();
+  await until(() => rowOf('"n"') >= 0, 'the part');
+  await settle();
+  expect((await offered(rowOf('"n"')))[0]).toBe('big.in.n == 7');
+});
+
+it('filter by a member of an object', async () => {
+  const file: SampleFile = {
+    ...sample,
+    kind: 'json',
+    content: [
+      { key: 'meta', value: '{"v":2}' },
+      { key: 'n', value: '5' },
+    ],
+  };
+  const { offered } = await withRecords(file);
+  expect((await offered(0, ['v']))[0]).toBe('v == 2');
+  expect((await offered(1))[0]).toBe('. == 5');
+});
+
+/** Lines with the numbers from 0. */
+const numbered = (count: number) =>
+  fileOf(Array.from({ length: count }, (_, n) => `{"n":${n},"odd":${n % 2 === 1}}`));
+
+it('show in context flashes', async () => {
+  const { session, rows, pick, items, y } = await withRecords(numbered(500));
+  await session.setFilter('odd == true');
+  session.goTo({ number: 202 });
+  await until(() => rows()[0]?.querySelector('.num')?.textContent === '202', 'the jump');
+  await settle();
+  const show = async () => {
+    await pick(5);
+    const line = session.view.lineAt(rows()[5] as Element) as LineRef;
+    const place = y(line);
+    button('More', $('viewport')).click();
+    const entry = items().find((item) => item.textContent.startsWith('Show in context'));
+    expect(entry?.querySelector('.hint')?.textContent).toBe('clears the filter');
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+    entry?.click();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(session.place?.filter).toBeNull();
+    expect(y(line)).toBe(place);
+    return session.view.elementOf(line);
+  };
+  const row = await show();
+  expect(row?.classList.contains('flash')).toBe(true);
+  expect(rows().filter((other) => other.classList.contains('flash'))).toEqual([row]);
+  await vi.advanceTimersByTimeAsync(780);
+  expect(row?.classList.contains('flash')).toBe(true);
+  await vi.advanceTimersByTimeAsync(60);
+  expect(row?.classList.contains('flash')).toBe(false);
+  vi.useRealTimers();
+
+  // Without movement, when the system asks for that.
+  vi.spyOn(window, 'matchMedia').mockImplementation(
+    (query) => ({ matches: query === '(prefers-reduced-motion: reduce)' }) as MediaQueryList,
+  );
+  await session.setFilter('odd == true');
+  await settle();
+  const still = await show();
+  expect([...(still?.classList ?? [])]).toEqual(expect.arrayContaining(['found']));
+  expect(still?.classList.contains('flash')).toBe(false);
+  await vi.advanceTimersByTimeAsync(900);
+  expect(still?.classList.contains('found')).toBe(false);
+  vi.useRealTimers();
+});
+
+it('show in context needs a filter', async () => {
+  const { pick, items } = await withRecords(numbered(5));
+  await pick(0);
+  button('More', $('viewport')).click();
+  expect(items().map(({ textContent }) => textContent)).not.toContain('Show in contextclears the filter');
+});
+
+it('a picked list behind the cut can be zoomed', async () => {
+  expect(isFilled('{"a":[', ['a'], true)).toBe(true);
+  expect(isFilled('{"a":[ ', ['a'], true)).toBe(true);
+  expect(isFilled('{"a":[]', ['a'], true)).toBe(false);
+  expect(isFilled('{"a":[', ['a'], false)).toBe(false);
+  expect(isFilled('{"a":"', ['a'], true)).toBe(false);
+  // The text of a closed record ends after 4 KiB: here right behind the bracket.
+  const start = '{"s":"';
+  const middle = '","list":[';
+  const filled = 'x'.repeat(4_096 - start.length - middle.length);
+  const zoom = async (list: string) => {
+    const { session, pick, items, rows } = await withRecords(fileOf([`${start}${filled}${middle}${list}]}`]));
+    session.toggleLook('wrap'); // or the list would not be on the line
+    await settle();
+    await pick(0, ['list']);
+    button('More', $('viewport')).click();
+    const entry = items().find(({ textContent }) => textContent === 'Zoom in');
+    expect(entry).toBeDefined();
+    entry?.click();
+    await until(() => session.place?.path.length === 2 && Boolean(session.place.windows), 'the list');
+    await settle();
+    return { session, rows };
+  };
+  expect((await zoom('1,2')).rows()).toHaveLength(2);
+  const empty = await zoom('');
+  expect(empty.rows()).toEqual([]);
+  expect(empty.session.view.nothing).toBe('empty');
 });
