@@ -87,14 +87,12 @@ test('every shortcut', async ({ page, run }) => {
     await expect(dialog('Sessions')).toHaveCount(0);
   });
 
-  // The panel is package g's: until it is merged, `I` opens nothing. Take `.skip` away then.
-  await test.step
-    .skip('I opens the indexes, and closes them', async () => {
-      await press('i');
-      await expect(page.locator('#drawer')).toBeVisible();
-      await press('i');
-      await expect(page.locator('#drawer')).toBeHidden();
-    });
+  await test.step('I opens the indexes, and closes them', async () => {
+    await press('i');
+    await expect(page.locator('#drawer')).toBeVisible();
+    await press('i');
+    await expect(page.locator('#drawer')).toBeHidden();
+  });
 
   await zoomIntoOrders(page);
   await page.locator('#viewport').focus();
