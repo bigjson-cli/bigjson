@@ -215,21 +215,35 @@ it('the result is told after the dialog has closed', async () => {
 });
 
 it('an export can be stopped', async () => {
+  const written = { records: 20, skipped: 0, path: '/data/a.jsonl' };
+  const cancelled = failure('cancelled', 'The request was stopped.');
+  const ends = [
+    [cancelled, null],
+    // It was done before the server read the `cancel`.
+    [written, 'Exported 20 records to /data/a.jsonl before it was stopped'],
+  ] as const;
   for (const stop of ['Cancel', 'Close', 'Escape']) {
-    const { backend, click, dialogs, dialog, says, path, toast } = await exporting();
-    backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
-    expect(says()).not.toContain('Exporting…');
-    await click('Export');
-    expect(says()).toContain('Exporting…');
-    expect(path().disabled).toBe(true);
-    for (const name of ['Export', 'Download']) expect(button(name, dialog()).disabled).toBe(true);
-    const [request] = backend.requests('export');
-    if (stop === 'Escape') press('Escape', dialog());
-    else await click(stop);
-    await settle();
-    expect(backend.requests('cancel').map(({ target }) => target)).toEqual([request?.id]);
-    expect([dialogs().length, toast()]).toEqual([0, null]);
-    closePages();
+    for (const [end, told] of ends) {
+      const { backend, click, dialogs, dialog, says, path, toast } = await exporting();
+      backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
+      expect(says()).not.toContain('Exporting…');
+      await click('Export');
+      expect(says()).toContain('Exporting…');
+      expect(path().disabled).toBe(true);
+      for (const name of ['Export', 'Download']) expect(button(name, dialog()).disabled).toBe(true);
+      const [request] = backend.requests('export');
+      if (stop === 'Escape') press('Escape', dialog());
+      else await click(stop);
+      await settle();
+      expect(backend.requests('cancel').map(({ target }) => target)).toEqual([request?.id]);
+      // Until the server says how it ended, "Cancel" leaves the dialog there.
+      expect([stop, dialogs().length, toast()]).toEqual([stop, stop === 'Cancel' ? 1 : 0, null]);
+      if (stop === 'Cancel') expect(says()).toContain('Stopping…');
+      backend.push({ ...end, re: request?.id });
+      await settle();
+      expect([stop, dialogs().length, toast()]).toEqual([stop, 0, told]);
+      closePages();
+    }
   }
 });
 

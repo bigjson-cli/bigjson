@@ -80,6 +80,13 @@ Branch `claude/p2-2w-growth`.
 
 A request remembers how often the file had grown when it was asked for. When its answer comes after that, the end that it tells is not believed, and the records from the old end on are read again.
 
+## Task 7: a stopped export says how it ended
+
+Branch `claude/p2-2w-export-cancel`.
+
+- [x] `test/client.test.ts`: `a request whose end is waited for`: after an abort the answer, `cancelled` or a lost connection ends it; one that was stopped before is not sent
+- [x] `test/filter-session.test.ts`: `a stopped export says how it ended`; in the demo a stopped export leaves no file
+
 ## At the end
 
 - [x] The page of the demo in Chromium, both themes, 1280 px and 380 px, with a filter applied through the session; no message in the console
