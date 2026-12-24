@@ -4,7 +4,7 @@
 //! A file can hold any number of names, and nest its values without end. So
 //! everything here has a limit: see the constants.
 
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap};
 
 use super::number::{Equal, Number};
 use super::suggest::{self, Evidence, NumberEvidence, Suggestions};
@@ -141,8 +141,9 @@ struct Node {
     zeros: u64,
     negatives: u64,
     /// The different numbers, until there are more than a field needs to be
-    /// measured: then `None`. Counted for every number, as `zeros`.
-    different: Option<HashSet<Equal>>,
+    /// measured: then `None`. Counted for every number, as `zeros`. A list is
+    /// faster than a set at this length.
+    different: Option<Vec<Equal>>,
     /// The numbers that are too long to be kept, without their text.
     long_numbers: Vec<Equal>,
     empty_strings: u64,
@@ -164,7 +165,7 @@ impl Node {
             numbers: None,
             zeros: 0,
             negatives: 0,
-            different: Some(HashSet::new()),
+            different: Some(Vec::new()),
             long_numbers: Vec::new(),
             empty_strings: 0,
             empty_arrays: 0,
@@ -551,8 +552,10 @@ impl Tree {
     }
 
     fn tell_apart(&mut self, node: usize, number: Equal) {
-        if let Some(different) = &mut self.nodes[node].different {
-            different.insert(number);
+        if let Some(different) = &mut self.nodes[node].different
+            && !different.contains(&number)
+        {
+            different.push(number);
             if different.len() > suggest::MEASURED_ABOVE {
                 self.nodes[node].different = None;
             }
