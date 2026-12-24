@@ -4,7 +4,7 @@ import type { ClientState } from './client.ts';
 import { $, h } from './dom.ts';
 import { plural } from './format.ts';
 import { openDialog } from './layers.ts';
-import type { FileId } from './protocol/index.ts';
+import type { FileId, MendHow } from './protocol/index.ts';
 import type { Session } from './session.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
@@ -72,6 +72,32 @@ function mountDiskBanner(session: Session): void {
   }
 }
 
+/** The files that a request to mend is out for. */
+const mending = new WeakMap<Session, Set<string>>();
+
+/**
+ * Mends files, each with one request at a time, from wherever it is asked: those that
+ * one is out for are left out. `false`: that left nothing to send.
+ */
+export async function mendOnce(
+  session: Session,
+  paths: readonly string[],
+  how: MendHow,
+  path?: string,
+): Promise<boolean> {
+  const out = mending.get(session) ?? new Set();
+  mending.set(session, out);
+  const free = paths.filter((each) => !out.has(each));
+  if (free.length === 0) return false;
+  for (const each of free) out.add(each);
+  try {
+    await session.mendFiles(free, how, path);
+    return true;
+  } finally {
+    for (const each of free) out.delete(each);
+  }
+}
+
 /**
  * Files of a session that somebody else made are not opened on sight. The banner
  * stands above the records, or on the empty screen when there are none.
@@ -81,7 +107,6 @@ function mountHeldBanner(session: Session): void {
   const show = h('button.btn', { type: 'button', onclick: showThem }, 'Show them');
   const openAll = h('button.btn', { type: 'button', onclick: () => void open() }, 'Open them all');
   const banner = h('div.banner.held', { role: 'status', hidden: true }, text, show, openAll);
-  let isOpening = false;
 
   const held = () => session.saved?.missing.filter(({ why }) => why === 'held').map(({ path }) => path) ?? [];
 
@@ -94,16 +119,12 @@ function mountHeldBanner(session: Session): void {
   }
 
   async function open(): Promise<void> {
-    const paths = held();
-    if (isOpening || paths.length === 0) return;
-    isOpening = true;
     openAll.disabled = true;
     try {
-      await session.mendFiles(paths, 'open');
+      await mendOnce(session, held(), 'open');
     } catch (error) {
       session.tell((error as Error).message);
     }
-    isOpening = false;
     openAll.disabled = false;
   }
 
@@ -148,6 +169,8 @@ export function quoted(path: string): string | null {
  * plain characters are in it, else between double quotes, which every shell reads.
  */
 function quotedName(name: string): string | null {
+  // A mark of the direction of writing can make a command look like another one.
+  if (/[\u202a-\u202e\u2066-\u2069]/.test(name)) return null;
   if (/^[\p{L}\p{N}_./:-]+$/u.test(name)) return name;
   return /[\p{Cc}$`%!"\\]/u.test(name) || CURLY.test(name) ? null : `"${name}"`;
 }

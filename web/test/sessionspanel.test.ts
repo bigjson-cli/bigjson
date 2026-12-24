@@ -271,6 +271,83 @@ describe.each([
     expect(backend.requests('session.create').at(-1)).toMatchObject({ files: 'current', force: true });
   });
 
+  it('a new session with the open files asks before data is left out, and keeps them', async () => {
+    const question = 'Data is still coming through the pipe. Save without it?';
+    const { backend, session } = await open();
+    const files = session.files.length;
+    backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
+      op === 'session.create' && !force ? failure('busy') : undefined;
+    await pick('New session…');
+    type(input(), 'kept');
+    enter();
+    await until(() => primary().textContent === 'Save without it', 'the question');
+    expect([title(), primary().disabled]).toEqual(['New session', false]);
+    expect(dialog()?.querySelector('[role="status"]:not([hidden])')?.textContent).toBe(question);
+    // Who chooses another start is not asked to leave anything out.
+    const choices = [...(dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? [])];
+    choices[1]?.click();
+    expect([primary().textContent, dialog()?.querySelector('[role="status"]:not([hidden])')]).toEqual([
+      'Create',
+      null,
+    ]);
+    choices[0]?.click();
+    enter();
+    await until(() => dialog() === undefined, 'the dialog to close');
+    expect(backend.requests('session.create').map(({ files: kind, force }) => [kind, force])).toEqual([
+      ['current', undefined],
+      ['current', true],
+    ]);
+    expect(session.files).toHaveLength(files);
+  });
+
+  it('an empty new session asks before the others are closed', async () => {
+    const { backend } = await open({ ...three(), exporting: true });
+    await pick('New session…');
+    dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]?.click();
+    type(input(), 'fresh');
+    enter();
+    await until(() => title() === 'An export is running', 'the question');
+    expect(document.querySelectorAll('dialog')).toHaveLength(1);
+    enter();
+    await until(() => shownName() === 'fresh', 'the session');
+    expect(backend.requests('session.create').at(-1)).toMatchObject({ files: 'none', force: true });
+  });
+
+  it('a `busy` that comes after the dialog was closed asks nothing', async () => {
+    const { backend } = await open({ ...three(), exporting: true });
+    await pick('New session…');
+    dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]?.click();
+    type(input(), 'fresh');
+    backend.keepsBack = (message) => 'ev' in message && message.ev === 'error';
+    enter();
+    await until(() => backend.count('session.create') === 1, 'the request');
+    await settle();
+    button('Cancel', dialog() as HTMLElement).click();
+    await pick('Rename…');
+    backend.letIn();
+    await settle();
+    expect([title(), document.querySelectorAll('dialog').length]).toEqual(['Rename session', 1]);
+  });
+
+  it('a menu that comes late is dropped when the user has gone elsewhere', async () => {
+    const { backend } = await open(three());
+    const elsewhere = $('toggle-theme');
+    for (const go of [
+      () => elsewhere.focus(),
+      () => elsewhere.dispatchEvent(new Event('pointerdown', { bubbles: true })),
+      () => press('Tab', elsewhere),
+    ]) {
+      backend.reply = ({ op }) => (op === 'session.list' ? 'hold' : undefined);
+      sessionButton().click();
+      go();
+      backend.release();
+      await settle();
+      expect(menu()).toBeNull();
+    }
+    elsewhere.focus();
+    await openMenuOfButton();
+  });
+
   it('an export asks first', async () => {
     const { backend } = await open({ ...three(), exporting: true });
     await pick('march import');
@@ -614,6 +691,21 @@ describe.each([
     enter();
     await until(() => toasts() === 'Deleted long', 'the toast');
     expect(backend.requests('session.delete')).toMatchObject([{ session: 'l' }]);
+  });
+
+  it('the menu of a row opens that session, also when another tab has deleted it', async () => {
+    const { backend } = await open({ sessions: many(3) });
+    await openList();
+    const row = options()[1]?.closest('.session-row') as HTMLElement;
+    const id = (await (async () => backend.server.sessions.list())())[1]?.id ?? '';
+    button('More', row).click();
+    backend.server.sessions.delete(id);
+    // Another tab has done it, and the list is read again while the menu is open.
+    backend.push({ ev: 'session.updated', session: null });
+    await until(() => names().length === 2, 'the list');
+    item('Open').click();
+    await until(() => backend.count('session.open') === 1, 'the request');
+    expect(backend.requests('session.open')[0]?.session).toBe(id);
   });
 
   it('the focus goes to the next row', async () => {

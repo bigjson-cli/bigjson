@@ -100,7 +100,8 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     }
     if (event.altKey || isTyping(event.target)) return null;
     if (event.key === '?') return openHelp;
-    if (event.key === 'S' && event.shiftKey) return actions.openSessions;
+    // With Caps Lock, `Shift S` gives a small letter.
+    if (event.key.toLowerCase() === 's' && event.shiftKey) return actions.openSessions;
     if (event.key === 'i' || event.key === 'I') return session.active ? actions.openIndexes : null;
     if (event.key === '/') return session.active ? focusFilter : null;
     if (event.key === 'g' || event.key === 'G') return session.active ? actions.goTo : null;

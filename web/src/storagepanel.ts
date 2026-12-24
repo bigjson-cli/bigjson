@@ -70,9 +70,12 @@ function showStorage(session: Session, ended: () => void): void {
     },
   });
 
-  const tell = (message: string) => {
-    error.textContent = message;
-    error.hidden = message === '';
+  /** Why the sizes could not be read, and why something that was asked for was not done. */
+  let loadFailure = '';
+  let actionFailure = '';
+  const tell = () => {
+    error.textContent = actionFailure || loadFailure;
+    error.hidden = error.textContent === '';
   };
 
   function ask(kind: StorageKind): void {
@@ -80,17 +83,35 @@ function showStorage(session: Session, ended: () => void): void {
       void clear(kind);
       return;
     }
-    openDialog({
+    const question = openDialog({
       title: `Delete the copies (${formatBytes(answer?.copies ?? 0)})?`,
       body: h('p', {}, 'Copies of dropped files are deleted. Your own files stay as they are.'),
-      actions: [{ label: 'Cancel' }, { label: 'Delete', primary: true, run: () => void clear(kind) }],
+      actions: [
+        { label: 'Cancel' },
+        {
+          label: 'Delete',
+          primary: true,
+          run: () => {
+            // First, so that the focus is back on `Clear` when clearing takes it over.
+            question.close();
+            void clear(kind);
+            return false;
+          },
+        },
+      ],
     });
   }
 
   async function clear(kind: StorageKind): Promise<void> {
     if (clearing.has(kind)) return;
     clearing.add(kind);
-    tell('');
+    actionFailure = '';
+    tell();
+    // A button that is disabled cannot keep the focus.
+    const button = values.get(kind)?.clear;
+    const close = dialog.buttons[0] as HTMLButtonElement;
+    const hadFocus = document.activeElement === button;
+    if (hadFocus) close.focus();
     showOutside();
     try {
       const freed = await session.clearStorage(kind);
@@ -99,10 +120,12 @@ function showStorage(session: Session, ended: () => void): void {
       if (answer) answer = { ...answer, [kind]: 0 };
     } catch (failure) {
       if (isClosed) session.tell(messageOf(failure));
-      else tell(messageOf(failure));
+      actionFailure = messageOf(failure);
+      tell();
     }
     clearing.delete(kind);
     showOutside();
+    if (hadFocus && !button?.disabled && document.activeElement === close) button?.focus();
     if (!isClosed) void load();
   }
 
@@ -126,7 +149,8 @@ function showStorage(session: Session, ended: () => void): void {
       if (found) confirmDelete(session, found, () => void load());
       else void load();
     } catch (failure) {
-      if (!isClosed) tell(messageOf(failure));
+      actionFailure = messageOf(failure);
+      tell();
     } finally {
       isAsking = false;
     }
@@ -208,12 +232,14 @@ function showStorage(session: Session, ended: () => void): void {
       answer = next;
       waiting.hidden = true;
       sizes.hidden = false;
-      tell('');
+      loadFailure = '';
+      tell();
       show(next);
     } catch (failure) {
       if (own !== asked || isClosed) return;
       waiting.hidden = true;
-      tell(messageOf(failure));
+      loadFailure = messageOf(failure);
+      tell();
     }
   }
 

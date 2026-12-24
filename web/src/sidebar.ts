@@ -1,5 +1,7 @@
 // The sidebar: the open files, the fields of the container on screen, and the
 // card with the details of a field.
+import { mendOnce } from './banner.ts';
+import { RequestError } from './client.ts';
 import { cut } from './completion.ts';
 import { $, h, icon } from './dom.ts';
 import type { FileTab, Place } from './files.ts';
@@ -181,31 +183,25 @@ function mountFiles(session: Session, to: SidebarActions): void {
   const rows = new Map<FileTab, FileRow>();
   /** The rows of the files of the session that are not open, by their path. */
   const gone = new Map<string, MissingRow>();
-  /** The paths that a request to mend is out for: a second press sends nothing. */
-  const mending = new Set<string>();
-
-  async function mend(paths: readonly string[], how: MendHow, path?: string): Promise<void> {
-    if (paths.some((each) => mending.has(each))) return;
-    for (const each of paths) mending.add(each);
-    try {
-      await session.mendFiles(paths, how, path);
-    } finally {
-      for (const each of paths) mending.delete(each);
-    }
-  }
-  const tryMend = (paths: readonly string[], how: MendHow) => {
-    mend(paths, how).catch((error: Error) => session.tell(error.message));
+  const tryMend = (path: string, how: MendHow) => {
+    mendOnce(session, [path], how).catch((error: Error) => session.tell(error.message));
   };
+
+  /** `Find it…` has picked a file. The picker stays with the reason when nothing is sent. */
+  async function move(from: string, to: string): Promise<void> {
+    if (await mendOnce(session, [from], 'move', to)) return;
+    throw new RequestError('busy', 'bigjson is still opening this file. Try again in a moment.');
+  }
 
   function showMenu(row: MissingRow, anchor: HTMLElement): void {
     const { path, why } = row.file;
     openMenu(
       anchor,
       [
-        { label: why === 'held' ? 'Open' : 'Try again', run: () => tryMend([path], 'open') },
-        { label: 'Find it…', run: () => pickFile(session, path, (to) => mend([path], 'move', to)) },
+        { label: why === 'held' ? 'Open' : 'Try again', run: () => tryMend(path, 'open') },
+        { label: 'Find it…', run: () => pickFile(session, path, (found) => move(path, found)) },
         '-',
-        { label: 'Take out of the session', run: () => tryMend([path], 'remove') },
+        { label: 'Take out of the session', run: () => tryMend(path, 'remove') },
       ],
       { label: row.file.name },
     );
@@ -258,6 +254,9 @@ function mountFiles(session: Session, to: SidebarActions): void {
         run: () => {
           session.activate(file);
           if (session.place && session.place.path.length > 0) session.zoomTo([]);
+          // The panel closes when its key is pressed again, but never for a choice of a
+          // menu: it knows one by the focus on the button of that menu.
+          more.focus();
           to.openIndexes();
         },
       });
@@ -457,6 +456,8 @@ function mountFields(session: Session): void {
 /** The card beside a field. It opens after a rest, and closes after a moment away. */
 function fieldCard(session: Session) {
   let shown: HTMLElement | null = null;
+  /** The field of the card that is shown. */
+  let of: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const close = () => {
@@ -492,6 +493,7 @@ function fieldCard(session: Session) {
     });
     arrowKeys(el);
     shown = el;
+    of = field.path;
     document.body.append(el);
     const at = button.getBoundingClientRect();
     // In a narrow window there is no room beside the sidebar: the card lies over the field.
@@ -522,6 +524,15 @@ function fieldCard(session: Session) {
     });
   }
 
+  // The indexes can change while the card is open. Only their line is drawn again.
+  session.on('indexes session', () => {
+    const line = shown?.querySelector('.card-index');
+    if (!line || !of) return;
+    const hadFocus = line.contains(document.activeElement);
+    line.replaceWith(indexLine(session, of));
+    if (hadFocus) shown?.focus();
+  });
+
   return { close, follow };
 }
 
@@ -532,6 +543,12 @@ function conditionsOf({ path, inArray }: Field, suggestions: readonly Suggestion
     .slice(0, CARD_CONDITIONS);
   if (found.length < 2) found.push(inArray ? `${path} is not null` : `exists(${path})`, `missing(${path})`);
   return found;
+}
+
+/** The place of the card for what is said about the index of its field. */
+function indexLine(session: Session, path: string): HTMLElement {
+  const entry = indexEntry(session, path);
+  return h('div.card-index', {}, entry);
 }
 
 /** What the card says. */
@@ -594,6 +611,6 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
     ...section('In numbers', facts),
     ...section('Top values', values),
     ...section('Conditions', conditions),
-    ...[indexEntry(session, field.path)].filter((entry) => entry !== null),
+    indexLine(session, field.path),
   ];
 }

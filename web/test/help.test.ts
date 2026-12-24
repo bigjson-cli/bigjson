@@ -136,6 +136,9 @@ it('the keys of sessions and indexes', async () => {
   expect(key('i', {}, field)).toBe(false);
   expect(sessions()).toBeNull();
 
+  // With Caps Lock, `Shift S` gives a small letter.
+  expect(key('s', { shiftKey: true })).toBe(true);
+  closeAll();
   expect(key('S', { shiftKey: true })).toBe(true);
   expect(sessions()).not.toBeNull();
   // Not while a dialog is open.

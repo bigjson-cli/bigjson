@@ -11,6 +11,7 @@ import type { Session } from './session.ts';
 /** A session's name has so many characters at most: design spec, section 14a. */
 const NAME_CHARS = 64;
 const NAME_RULE = 'A name has 1 to 64 characters, without / and \\';
+const PIPE_QUESTION = 'Data is still coming through the pipe. Save without it?';
 /** The menu offers so many sessions, the ones used last. */
 const MENU_SESSIONS = 5;
 /** With so many sessions, they can be found by name. */
@@ -123,6 +124,9 @@ function askBusy(session: Session, go: () => void): void {
   });
 }
 
+/** The sessions that a switch is out for, so that a second press sends nothing. */
+const going = new WeakMap<Session, Set<SessionId | null>>();
+
 /** Opens a session from anywhere, or leaves it with `null`: it asks, and tells what fails. */
 export async function switchTo(
   session: Session,
@@ -131,9 +135,13 @@ export async function switchTo(
 ): Promise<void> {
   const left = session.saved;
   if ((to?.id ?? null) === (left?.id ?? null)) return;
-  const error = await switchesOf(session).during(to?.name ?? null, () =>
-    session.openSession(to?.id ?? null, force),
-  );
+  const id = to?.id ?? null;
+  const out = going.get(session) ?? new Set();
+  going.set(session, out);
+  if (out.has(id)) return;
+  out.add(id);
+  const error = await switchesOf(session).during(to?.name ?? null, () => session.openSession(id, force));
+  out.delete(id);
   if (!error) {
     if (!to && left) toast(`Left ${left.name}. Everything in it is saved.`);
     return;
@@ -283,7 +291,7 @@ function openSaveAs(session: Session): void {
     explain(error) {
       if (error.code !== 'busy' || force) return field.explain(error);
       force = true;
-      question.textContent = 'Data is still coming through the pipe. Save without it?';
+      question.textContent = PIPE_QUESTION;
       question.hidden = false;
       form.button.textContent = 'Save without it';
       return null;
@@ -295,29 +303,43 @@ function openSaveAs(session: Session): void {
 function openNewSession(session: Session): void {
   const field = nameField();
   const radio = (value: 'current' | 'none', text: Text, checked: boolean) => {
-    const input = h('input', { type: 'radio', name: 'start', value, checked });
+    const input = h('input', { type: 'radio', name: 'start', value, checked, onchange: () => showForce() });
     return { input, label: h('label.choice', {}, input, text) };
   };
   const keptText = document.createTextNode('');
   const kept = radio('current', keptText, true);
   const empty = radio('none', document.createTextNode('Start empty'), false);
   const choices = h('div.choices', {}, kept.label, empty.label);
+  const question = h('p', { role: 'status', hidden: true }, PIPE_QUESTION);
+  /** What the request that is out, or the last one, has asked for. */
+  let sent: 'current' | 'none' = 'current';
+  /** The open files are kept, without the data that still comes through the pipe. */
+  let force = false;
+  let button: HTMLButtonElement | null = null;
+  const chosen = () => (!choices.hidden && kept.input.checked ? 'current' : 'none');
+  const showForce = () => {
+    const isAsked = force && chosen() === 'current';
+    question.hidden = !isAsked;
+    if (button) button.textContent = isAsked ? 'Save without it' : 'Create';
+  };
   const showChoices = () => {
     const count = session.files.length;
     choices.hidden = count === 0;
     keptText.textContent = count === 1 ? 'Keep the open file' : `Keep the ${formatCount(count)} open files`;
+    showForce();
   };
   showChoices();
   const stop = session.on('files', showChoices);
-  openForm(session, {
+  const form = openForm(session, {
     title: 'New session',
-    body: [field.label, choices],
+    body: [field.label, choices, question],
     primary: 'Create',
     onClose: stop,
     send(complain) {
       const name = field.read(complain);
       if (name === null) return null;
-      if (!choices.hidden && kept.input.checked) return session.createSession(name, 'current', false);
+      sent = chosen();
+      if (sent === 'current') return session.createSession(name, 'current', force);
       return switchesOf(session)
         .during(name, () => session.createSession(name, 'none', false))
         .then((error) => {
@@ -325,10 +347,17 @@ function openNewSession(session: Session): void {
         });
     },
     explain(error) {
-      if (error.code !== 'busy') return field.explain(error);
+      if (error.code !== 'busy' || (sent === 'current' && force)) return field.explain(error);
+      // Who has closed the dialog is asked nothing.
+      if (!form.dialog.el.isConnected) return null;
+      if (sent === 'current') {
+        force = true;
+        showForce();
+        return null;
+      }
       const name = field.input.value.trim();
       // The question takes the place of this dialog.
-      document.querySelector<HTMLButtonElement>('dialog[open] .dialog-close')?.click();
+      form.dialog.close();
       askBusy(session, () => {
         void switchesOf(session)
           .during(name, () => session.createSession(name, 'none', true))
@@ -339,6 +368,7 @@ function openNewSession(session: Session): void {
       return null;
     },
   });
+  button = form.button;
   field.select();
 }
 
@@ -515,7 +545,11 @@ function openList(session: Session, ended: () => void): void {
 
   function openSelected(): void {
     const row = current();
-    if (!row || !canOpen(session, row.info)) return;
+    if (row) openRow(row);
+  }
+
+  function openRow(row: Row): void {
+    if (!canOpen(session, row.info)) return;
     dialog.close();
     void switchTo(session, row.info);
   }
@@ -545,7 +579,7 @@ function openList(session: Session, ended: () => void): void {
       info.state === 'damaged'
         ? [remove]
         : [
-            { label: 'Open', disabled: !canOpen(session, info), run: openSelected },
+            { label: 'Open', disabled: !canOpen(session, info), run: () => openRow(row) },
             { label: 'Rename…', run: () => openRename(session, info, () => change(info.id)) },
             { label: 'Duplicate…', run: () => openDuplicate(session, info, change) },
             '-',
@@ -746,10 +780,18 @@ export function mountSessions(
     const own = Symbol();
     asked = own;
     let sessions: SessionInfo[] = [];
+    // Who goes elsewhere while the list is read does not want the menu any more.
+    const elsewhere = (event: Event) => {
+      if (!button.contains(event.target as Node) && asked === own) asked = null;
+    };
+    const signs = ['pointerdown', 'keydown', 'focusin'] as const;
+    for (const sign of signs) document.addEventListener(sign, elsewhere, true);
     try {
       sessions = (await session.sessions()).sessions;
     } catch (error) {
       if (asked === own) session.tell(asError(error).message);
+    } finally {
+      for (const sign of signs) document.removeEventListener(sign, elsewhere, true);
     }
     if (asked !== own || signal.aborted) return;
     asked = null;

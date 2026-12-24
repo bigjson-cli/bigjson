@@ -8,7 +8,7 @@ import { $ } from '../src/dom.ts';
 import type { StorageGetAnswer } from '../src/protocol/index.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
-import { button, closePages, openPage } from './panels-page.ts';
+import { button, closePages, openPage, press } from './panels-page.ts';
 
 afterEach(closePages);
 
@@ -186,8 +186,12 @@ describe.each([
     await shown();
     backend.reply = ({ op }) =>
       op === 'storage.clear' ? failure('internal', 'It cannot be cleared.') : undefined;
+    const reads = backend.count('storage.get');
     clear(1).click();
-    await until(() => complaint() === 'It cannot be cleared.', 'the reason');
+    await until(() => backend.count('storage.get') > reads, 'the sizes to be read again');
+    await settle();
+    // Still there after that answer.
+    expect(complaint()).toBe('It cannot be cleared.');
     expect([clear(1).textContent, clear(1).disabled]).toEqual(['Clear', false]);
     backend.reply = ({ op }) => (op === 'storage.clear' ? 'hold' : undefined);
     clear(1).click();
@@ -245,7 +249,70 @@ describe.each([
     expect(backend.count('session.delete')).toBe(1);
     (row('old audit').querySelector('.more') as HTMLElement).click();
     expect(item('Open').disabled).toBe(true);
-    await session.client.request('session.list', {});
+    press('Escape');
+    await settle();
+    expect(row('old audit').querySelector<HTMLElement>('.name')?.title).toBe('old audit');
+    await session.openSession(null);
+    await until(
+      () => stored().length === 2 && !row('api errors').querySelector<HTMLElement>('.more')?.hidden,
+      'the list',
+    );
+    (row('api errors').querySelector('.more') as HTMLElement).click();
+    item('Open').click();
+    await until(() => session.saved?.name === 'api errors', 'the session');
+    expect(dialog()).toBeUndefined();
+    expect(backend.requests('session.open').at(-1)?.session).not.toBeNull();
+  });
+
+  it('an older answer about the sizes does not take the place of a newer one', async () => {
+    let sizes = 0;
+    const { backend, session } = await open(three(), (b) => {
+      b.reply = ({ op }) => {
+        if (op !== 'storage.get') return undefined;
+        sizes += 1;
+        return { ...answer, cache: sizes * 1e6 };
+      };
+    });
+    await shown();
+    // The answer to the first of two reads comes last.
+    backend.reply = ({ op }) => {
+      if (op !== 'storage.get') return undefined;
+      sizes += 1;
+      return sizes === 2 ? 'hold' : { ...answer, cache: 3e6 };
+    };
+    session.emit('session');
+    session.emit('session');
+    await until(() => outside()[4] === '3.0 MB', 'the newer one');
+    backend.reply = () => undefined;
+    backend.release();
+    await settle();
+    expect(outside()[4]).toBe('3.0 MB');
+  });
+
+  it('clearing by keyboard keeps the focus in the dialog', async () => {
+    const { backend } = await open(three());
+    await shown();
+    const close = button('Close', dialog()?.querySelector('footer') as HTMLElement);
+    clear(1).focus();
+    clear(1).click();
+    expect(document.activeElement).toBe(close);
+    await until(() => outside()[4] === '0 B', 'the row');
+    expect(document.activeElement).toBe(close);
+    // Refused: the button is there again, and has the focus.
+    backend.reply = ({ op }) => (op === 'storage.clear' ? failure('internal', 'No.') : undefined);
+    clear(0).focus();
+    clear(0).click();
+    await until(() => complaint() === 'No.', 'the reason');
+    expect(document.activeElement).toBe(clear(0));
+    // The same after the question about copies.
+    backend.reply = () => undefined;
+    clear(2).focus();
+    clear(2).click();
+    // A browser gives the button that is pressed the focus.
+    const remove = button('Delete', dialog() as HTMLElement);
+    remove.focus();
+    remove.click();
+    expect([document.activeElement, document.querySelectorAll('dialog').length]).toEqual([close, 1]);
   });
 });
 
