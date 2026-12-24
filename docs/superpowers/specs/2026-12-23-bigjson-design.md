@@ -467,7 +467,7 @@ So `level == "error" and msg contains "lock"` with an index on `level` reads onl
 | Changed in any other way, and read again | They are deleted, and those on the same fields are built again. Until then the pass reads the file. **Decision:** this holds for the file's own container and for containers that are reached by names alone, such as `orders`. Any other container is named by a place in the old file, which can be another record now: its indexes are dropped. |
 | Gone | They stay as long as the file is in the session |
 
-**Lost growth.** What was indexed after the file had grown counts only when the grown state was saved too. If bigjson is killed in between, and the file is cut back and grows in another way, the parts of the lost growth are never used, also not when the file has the same size again. Each part carries a number of the run that wrote it, and the saved state says for each run up to which size its parts count.
+**Lost growth.** What was indexed after the file had grown counts only when the grown state was saved too. If bigjson is killed in between, and the file is cut back and grows in another way, the parts of the lost growth are never used, also not when the file has the same size again. Each part carries a number of the run that wrote it, and the saved state says for each run up to which size its parts count. It has room for 1,024 runs; when it is full, all numbers go and the indexes on fields are built anew.
 
 **Rebuild.** The user can have all indexes of a file built again, the record index and those on fields. It deletes them and then reads the file again as "Reload" does, so views open anew and nothing old stays in memory. **Decision:** always all of them. They describe the same bytes, so if one is wrong, the others are too, and building them together costs one pass.
 
@@ -763,11 +763,12 @@ Sessions, indexes and storage:
 - **`session.create`** with `current` closes nothing: the open files, and the views, stay as they are ([section 14a](#14a-sessions), "A session from open files").
 - **`id`** of a session is the name of its folder. bigjson takes it from the page only when it has the form of a name that it makes itself. Anything else is `not_found`, before the disk is touched.
 - **`session.rename`** and **`session.duplicate`** fail with `bad_name` or `exists`. **`session.delete`** of the session that is open here fails with `busy`, and of one that is open elsewhere with `session_busy`. A duplicate has the same files, filters, copies and indexed fields. The indexes themselves are built when it is opened.
-- **`session.save`** carries what a tab shows. The page sends it 2 seconds after the last change, at most every 5 seconds, and when it becomes hidden. Without an open session it fails with `no_session`. Files in it that are not open are left out.
+- **`session.save`** carries what a tab shows. The page sends it 2 seconds after the last change, at most every 5 seconds, and when it becomes hidden. The tab that made a session sends it at once after the answer to `session.create`, because nothing else would tell the server what is on the screen. Without an open session it fails with `no_session`. Files in it that are not open are left out.
 - **`missing`** lists the files of the session that are not open: `path`, `name`, `why`, `message`. `why` is the code of the failure, or `held` for a file that somebody else named. **`session.mend`** is for any number of them: `open` tries again, or opens held ones; `remove` takes them out; `move`, for one file only, opens it from `path`. The answer comes when all are done, followed by one `files.updated` and one `session.updated`. What could not be opened is still in `missing`, with its reason.
 - **`index.list`** works without a session too. `records` and each entry of `fields` have `state` (`building`, `ready`, `stopped`, `failed`), `share`, `bytes`, `builtAt` and `message?`; an entry of `fields` also has its `path`. `refused` says why no field can be indexed: `session` (none is open), `small` (below 256 MiB) or `inside` (a container inside a line).
 - **`index.create`** starts the building and answers at once; `index.updated` tells the progress. A field whose index was stopped or has failed goes on; for one that is ready nothing happens. It fails with `no_session`, or with `index_refused` and a sentence: too small, more than 16 fields, no field path, no room.
 - **`index.rebuild`** deletes all indexes of the file and reads it again. For the pages it is a `file.reload`: the answer, then `files.updated`, and views answer `not_open`. The fields that had an index get a new one. Without a session it fails with `no_session`.
+- **`indexes?`** of an open file (`hello`, `file.open`, `files.updated`) is what its field indexes take, in bytes. It is left out when there are none. The page asks before it closes such a file.
 - **`index.stop`** and **`index.delete`** do nothing for a field that is not being built, or has no index.
 - **`unindexed`** of a view are the fields that its filter reads, that have no index and could have one, at most 4. It is left out when there are none.
 - **`storage.clear`** never touches what an open file uses, and answers with the bytes that it freed.
@@ -874,7 +875,7 @@ While a session is open ([section 14a](#14a-sessions)), the history of `prefs.ge
 
 - A folder in place of a file opens the file dialog there. Without files the page shows its empty screen.
 - **Decisions:** a file that cannot be opened is reported in the terminal and on the page, and the others open. If none of the given files can be opened, bigjson exits with code 1. A wrong option exits with code 2. `--clear-cache` without files empties the cache and exits with code 0.
-- **With `--session`** the files on the command line, and those of the `--from-…` options, are added to the session, and the last of them is on the screen. A file that is in it already is not added twice. Without files, the session opens as it was left. That files cannot be opened, even all of them, is no reason to exit: the page shows them as missing. The options `--as`, `--root` and `--read-only` hold for one run and are not stored; the kind of a file that `--as` gave is.
+- **With `--session`** the files on the command line, and those of `--from-file`, `--from-dir` and `--from-pipe`, are added to the session, and the last of them is on the screen. A file that is in it already is not added twice. The limits of 100 and 500 files count only what the command line names. Without files, the session opens as it was left. That files cannot be opened, even all of them, is no reason to exit: the page shows them as missing. The options `--as`, `--root` and `--read-only` hold for one run and are not stored; the kind of a file that `--as` gave is.
 - `--session` needs a name. **Decision:** `--session` alone does not list the sessions, because the next word on the line could be a file; `--sessions` does. It prints name, files, size and last use, one session on a line, the one used last first.
 - `--session-dir` makes the folder if it is not there. Without `--session` it only sets the folder that the page lists.
 - Exit code 1 with a sentence: the session is open in another bigjson, is damaged, or was made by a newer version; the folder of `--session-dir` cannot be used. Exit code 2: a name that is not allowed.
@@ -980,16 +981,16 @@ A file that is opened while a session is open belongs to it. Closing a file take
 `Save as session…` makes a session from what is open. Nothing is closed.
 
 - The record indexes that are complete are saved into it at once, the others when they are.
-- Dropped copies are copied into the session. The open file goes on reading the old copy, which is deleted like any other after 7 days; the next start opens the one in the session. **Decision:** it is copied and not moved, because an open file cannot be moved on every system.
-- Data that is still coming through a pipe cannot be copied yet: the answer is `busy`. With `force` that file is left out.
-- When another session is open, that one is written and let go first, with its files, and its building stops. The new one gets the same files, filters and places and the names of the indexed fields. The indexes on fields are built again.
+- Dropped copies, and the copy of standard input when that has ended, are copied into the session, with their names and their modification times. The open file goes on reading the old copy; "Reload" and the next start read the one in the session. **Decision:** it is copied and not moved, because an open file cannot be moved on every system. The old copy goes as it would without the session. When it lies in the folder of an earlier session it stays there, because that session still has it, and that folder stays allowed as long as the file is open.
+- Standard input that is still arriving cannot be copied yet: the answer is `busy`. With `force` that file stays open but is not in the session.
+- When another session is open, that one is written and let go as soon as the new one is on the disk. It keeps its files, and its building stops. The new one gets the same files, filters and places and the names of the indexed fields. The indexes on fields are built again.
 
 ### Switching
 
 A session can be opened, made and left in the page without a new start of bigjson. All browser tabs follow, because they share the open files.
 
 1. The other session is locked and read first. If that fails, nothing changes.
-2. A running export is a reason to ask. Without `force`, the answer is `busy`. From phase 3 on, pending changes are too.
+2. Without `force`, the answer is `busy` when something would be lost or cut off: a running export, standard input that is still arriving, and its copy when no session has it. From phase 3 on, pending changes too. With `force` the export is stopped and the reading ends. A copy that belongs to the session stays in it with what has arrived; one that belongs to none is deleted, as when its file is closed.
 3. The state of the old session is written. Its passes and the building of its indexes stop. What was built is used the next time.
 4. All files are closed, and the views in every browser tab with them. The files of the other session are opened.
 
@@ -1005,12 +1006,12 @@ A session folder can come from somebody else: in a shared project, or from the i
   - A link inside the project counts by where it ends. bigjson reads the link itself, step by step, and never follows one that leads outside the project to find out.
 - **Copies.** A forged state cannot name a copy outside of the session's own folder, so nothing else is ever deleted as a copy.
 - Every path goes through the check of `--root` ([section 12](#12-server-and-protocol), "File access"), whoever wrote it.
-- bigjson writes only below the session's own folder, under names that it makes itself. A session folder, or a folder in it, that is a link is not used.
+- bigjson writes only below the session's own folder, under names that it makes itself. The one exception is the `.gitignore`, which is made only when nothing has that name, not even a link. A session folder, or a folder in it, that is a link is not used.
 - Every size, count and offset read from a session is checked against the limits of [section 20](#20-limits) and the size of the file before it is used.
 
 ### Copies in a session
 
-Data from a pipe and dropped files are copied into the folder `copies` of the open session. They are not deleted after 7 days and not by `--clear-cache`. They go when the file is taken out of the session or the session is deleted. When a session is made from the open files, their copies move into it.
+While a session is open, standard input and dropped files are copied into its folder `copies`. These copies are not deleted after 7 days, not by `--clear-cache`, and **not when bigjson ends**: that rule of [section 14](#14-opening-files) for standard input holds only without a session. Their record index is saved as for any file of the session. They go when the file is closed, which takes it out of the session, or when the session is deleted. The page asks before it closes what came through a pipe, also after a new start: `input` of the file is `ended` then. When a session is made from the open files, their copies are copied into it.
 
 ### Storage
 
@@ -1029,6 +1030,8 @@ What is deleted, and when:
 | An index | The same, and: when the user deletes or rebuilds it or clears the storage; when it no longer fits its file, is damaged or has a wrong seal; when it turns out to be too large ([section 8a](#8a-field-indexes), "Building") |
 
 Deleting a session first renames its folder to `.deleted-<8 hex digits>`. Then `session.jsonl`, `lock`, `indexes` and `copies` in it are deleted, and the folder itself if it is empty then. What a crash leaves behind under such a name is deleted in the same way at the next start. Anything else that somebody has put there stays.
+
+A new session is built under the name `.new-<8 hex digits>` and gets its real name as the last step, when its state is on the disk. The seals use the real name from the start, and the lock is taken after the renaming. What a crash leaves behind is deleted at a start like `.deleted-…`, but only when nothing in it has changed for a day: another bigjson may be building it.
 
 ## 15. UI
 
@@ -1440,13 +1443,13 @@ Acceptance:
 | The name that a copy was dropped with is kept up to 255 bytes | Section 12, "Transport". A longer name is cut between characters; this changes only the name shown. |
 | Folders with more than 10,000 entries are listed in part | The path field reaches the others |
 | A session is open in one bigjson at a time | Section 14a |
-| A session has at most 10,000 files, and its state at most 64 MiB | More are refused |
+| A session has at most 500 files, and its state at most 64 MiB | The same number as for the ways to give many files ([section 13](#13-command-line)), and for the same reason: every open file takes a handle. Further files can be opened but are not remembered. When a session opens and the system gives no more handles, the other files are missing with that reason. |
 | At most 20 places are remembered for each file | The oldest are dropped |
 | Pending changes are not kept in a session | Approved limit 2 |
 | Field indexes: from 256 MiB on, at most 16 fields in a container, all in one folder of sessions together at most 50 GB | Section 8a. bigjson stops building and never deletes one by itself. |
 | Values above 1 KiB are not in a field index | Such records are read. A filter on a field of long texts gains little. |
 | No field indexes for a container inside a line of a JSONL file | The line itself is a record, and its fields can be indexed |
-| A change in the middle of a file is not noticed when size and time are the same, or when the file has grown as well: then only its first 64 KiB and the 64 KiB before the old end are compared | Section 6, "Bytes and identity" and "Changes on disk". Then filters and record numbers can be wrong, and with saved indexes also after a new start. "Rebuild" reads the whole file again. |
+| A change in the middle of a file is not noticed when size and time are the same, or when the file has grown as well: then only its first 64 KiB and the 64 KiB before the old end are compared | Section 6, "Bytes and identity" and "Changes on disk". Then filters and record numbers can be wrong, and with saved indexes also after a new start. "Rebuild" reads the whole file again. It is there only with a session; without one, a start with `--clear-cache` does the same for the saved index of a file of 256 MiB or more. |
 | A session is not encrypted | It holds paths, filters and values of the files. Only the permission bits protect it. |
 | English only; one user | Section 1 |
 
@@ -1613,8 +1616,8 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 4 | No modules for either | `saved`, `column`, `fields` in the core; `saved_sessions` in the program | They hold sections 8a and 14a. `session` is the name of a tab's connection already |
 | 6 | The index is saved for files of 256 MiB or more, in the cache | The same without a session. In a session, for every file of 1 MiB or more, in the session, and it goes on after the file has grown | Reopening a session is to be instant. Below 1 MiB a saved index saves nothing |
 | 11 | Save starts the passes again | In a session it also builds the field indexes again | An index describes one state of the file |
-| 12 | No messages for sessions, indexes and storage | 15 requests, 2 events, `session` in `hello`, `unindexed` in a view, `fromIndex` in `view.count`, 6 codes | The page manages them |
+| 12 | No messages for sessions, indexes and storage | 15 requests, 2 events, `session` in `hello`, `indexes` of a file, `unindexed` in a view, `fromIndex` in `view.count`, 6 codes | The page manages them |
 | 12 | The filter history belongs to the user | While a session is open, the history is the session's | The owner wants it so |
 | 13 | No options for sessions | `--session`, `--session-dir`, `--sessions` | Section 14a |
-| 14 | Copies are deleted after 7 days | Not those in a session | The session would lose its file |
+| 14 | Copies are deleted after 7 days, and that of standard input when bigjson ends | Not those in a session | The session would lose its file |
 | 17, 18, 20 | Nothing about sessions and indexes | Rows for their faults, tests, targets and limits | They follow from sections 8a and 14a |
