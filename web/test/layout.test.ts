@@ -6,7 +6,34 @@ import demoPage from '../demo.html?raw';
 import page from '../index.html?raw';
 import { boot } from '../src/boot.ts';
 import { h } from '../src/dom.ts';
+import { mountHelp } from '../src/help.ts';
+import { mountIndexes } from '../src/indexpanel.ts';
 import { buildLayout } from '../src/layout.ts';
+import { mountPanels } from '../src/panels.ts';
+import type { Session } from '../src/session.ts';
+import { mountSessions } from '../src/sessionspanel.ts';
+import { mountSidebar } from '../src/sidebar.ts';
+import { mountStatusBar } from '../src/statusbar.ts';
+import { mountStorage } from '../src/storagepanel.ts';
+import { mountTopbar } from '../src/topbar.ts';
+
+// Stand-ins for all that `panels.ts` mounts.
+vi.mock('../src/banner.ts', () => ({ mountBanners: vi.fn() }));
+vi.mock('../src/bulk.ts', () => ({ mountExport: vi.fn() }));
+vi.mock('../src/drop.ts', () => ({ mountDrop: vi.fn() }));
+vi.mock('../src/filterbar.ts', () => ({ mountFilterBar: vi.fn(), showNotices: vi.fn() }));
+vi.mock('../src/help.ts', () => ({ mountHelp: vi.fn() }));
+vi.mock('../src/indexpanel.ts', () => ({ mountIndexes: vi.fn() }));
+vi.mock('../src/layers.ts', () => ({ resetLayers: vi.fn(), toast: vi.fn() }));
+vi.mock('../src/openfiles.ts', () => ({ mountOpenFiles: vi.fn(() => ({ open: vi.fn() })) }));
+vi.mock('../src/rowactions.ts', () => ({ mountRowActions: vi.fn() }));
+vi.mock('../src/sessionspanel.ts', () => ({ mountSessions: vi.fn() }));
+vi.mock('../src/sidebar.ts', () => ({ mountSidebar: vi.fn() }));
+vi.mock('../src/statusbar.ts', () => ({ mountStatusBar: vi.fn(() => ({ goTo: vi.fn() })) }));
+vi.mock('../src/storagepanel.ts', () => ({ mountStorage: vi.fn() }));
+vi.mock('../src/suggestbar.ts', () => ({ mountSuggestBar: vi.fn() }));
+vi.mock('../src/topbar.ts', () => ({ mountTopbar: vi.fn() }));
+vi.mock('../src/viewbar.ts', () => ({ mountViewbar: vi.fn() }));
 
 const root = document.documentElement;
 const systemPrefers = (theme: 'light' | 'dark') =>
@@ -49,20 +76,23 @@ it('the theme of the system counts without a choice', () => {
 });
 
 describe('the layout', () => {
-  const LATER = ['modes', 'schema-bar', 'edit-schema', 'pending', 'drawer'];
+  const LATER = ['modes', 'schema-bar', 'edit-schema', 'pending'];
 
   it('the page has every element', () => {
     const preview = new DOMParser().parseFromString(
       previewPage.slice(previewPage.indexOf('<body>')), // its head wants to load files
       'text/html',
     );
-    for (const later of preview.querySelectorAll('#modes, .schema-bar, #pending, #drawer')) later.remove();
+    for (const later of preview.querySelectorAll('#modes, .schema-bar, #pending')) later.remove();
     const wanted = [...preview.querySelectorAll('[id]')].map(({ id }) => id);
     expect(wanted.length).toBeGreaterThan(55);
 
     buildLayout(document.body);
     const ids = [...document.querySelectorAll('[id]')].map(({ id }) => id);
-    const added = ['empty-command', 'file-search', 'close-listed'];
+    const added = [
+      ...['empty-command', 'file-search', 'close-listed'],
+      ...['session-button', 'go-on', 'st-from-index', 'st-index-hint', 'i-layers'],
+    ];
     expect(ids.toSorted()).toEqual([...wanted, ...added].toSorted());
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of LATER) expect(ids).not.toContain(id);
@@ -78,6 +108,20 @@ describe('the layout', () => {
     }
   });
 
+  it('the elements of sessions and indexes wait', () => {
+    buildLayout(document.body);
+    for (const id of ['session-button', 'go-on', 'st-from-index', 'st-index-hint', 'drawer']) {
+      expect(document.getElementById(id), id).toMatchObject({ hidden: true });
+    }
+    const button = document.getElementById('session-button');
+    expect(button?.previousElementSibling?.className).toBe('wordmark');
+    expect(button?.nextElementSibling?.className).toBe('vr');
+    expect([button?.getAttribute('aria-haspopup'), button?.getAttribute('aria-expanded')]).toEqual([
+      'menu',
+      'false',
+    ]);
+  });
+
   it('has no style attribute and no script', () => {
     buildLayout(document.body);
     expect(document.body.querySelectorAll('[style], script, style')).toHaveLength(0);
@@ -88,8 +132,8 @@ it('the tag for the theme is there once', () => {
   expect(page.split('<html lang="en">')).toHaveLength(2);
 });
 
-it('both pages link the six style sheets, in the same order', () => {
-  const sheets = ['tokens', 'layout', 'data', 'panels', 'filter', 'layers'].map(
+it('both pages link the eight style sheets, in the same order', () => {
+  const sheets = ['tokens', 'layout', 'data', 'panels', 'filter', 'sessions', 'indexes', 'layers'].map(
     (name) => `/src/styles/${name}.css`,
   );
   for (const html of [page, demoPage]) {
@@ -113,4 +157,46 @@ it('`h` sets properties, attributes and texts, and makes no HTML out of a text',
   expect([button.className, button.getAttribute('aria-label')]).toEqual(['btn primary', text]);
   expect([button.childElementCount, button.textContent]).toEqual([0, text]);
   expect(button.hasAttribute('title')).toBe(false);
+});
+
+it('every way leads to its place', () => {
+  const session = {} as Session;
+  const open = { sessions: vi.fn(), indexes: vi.fn(), storage: vi.fn(), saveAs: vi.fn(), add: vi.fn() };
+  const mounts = { mountTopbar, mountSidebar, mountStatusBar, mountStorage, mountSessions, mountIndexes };
+  const early: string[] = [];
+  vi.mocked(mountStorage).mockImplementation(() => {
+    early.push('storage');
+    return { open: open.storage };
+  });
+  vi.mocked(mountSessions).mockImplementation(() => {
+    early.push('sessions');
+    return { open: open.sessions, saveAs: open.saveAs };
+  });
+  vi.mocked(mountIndexes).mockImplementation(() => {
+    early.push('indexes');
+    return { open: open.indexes, add: open.add };
+  });
+  // The top bar is still the first one, before what it opens is there.
+  vi.mocked(mountTopbar).mockImplementation(() => {
+    expect(early).toEqual([]);
+  });
+  mountPanels(session);
+  for (const [name, mount] of Object.entries(mounts)) expect(mount, name).toHaveBeenCalledOnce();
+
+  /** What the second argument of a mount leads to. */
+  const leads = (mount: unknown, name: string, ...given: unknown[]) => {
+    for (const one of Object.values(open)) one.mockClear();
+    const to = vi.mocked(mount as (...all: unknown[]) => unknown).mock.calls[0]?.[1];
+    (to as Record<string, (...all: unknown[]) => void>)[name]?.(...given);
+    return Object.entries(open).flatMap(([key, { mock }]) => mock.calls.map((call) => [key, ...call]));
+  };
+  expect(leads(mountTopbar, 'openSessions')).toEqual([['sessions']]);
+  expect(leads(mountSidebar, 'openIndexes')).toEqual([['indexes']]);
+  expect(leads(mountStatusBar, 'openIndexes')).toEqual([['indexes']]);
+  expect(leads(mountStatusBar, 'addIndexes', ['level'])).toEqual([['add', ['level']]]);
+  expect(leads(mountSessions, 'openStorage')).toEqual([['storage']]);
+  expect(leads(mountIndexes, 'openStorage')).toEqual([['storage']]);
+  expect(leads(mountIndexes, 'saveAs')).toEqual([['saveAs']]);
+  expect(leads(mountHelp, 'openSessions')).toEqual([['sessions']]);
+  expect(leads(mountHelp, 'openIndexes')).toEqual([['indexes']]);
 });

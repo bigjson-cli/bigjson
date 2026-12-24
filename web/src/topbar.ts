@@ -7,7 +7,9 @@ import type { Session } from './session.ts';
 /** Below this width the sidebar lies over the records. */
 export const NARROW = '(max-width: 900px)';
 
-export function mountTopbar(session: Session, signal: AbortSignal): void {
+export type TopbarActions = { openSessions(): void };
+
+export function mountTopbar(session: Session, _to: TopbarActions, signal: AbortSignal): void {
   const main = $('main');
   const content = $('content');
   const empty = $('empty');

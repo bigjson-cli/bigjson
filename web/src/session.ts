@@ -8,6 +8,7 @@ import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
 import { pathInside } from './paths.ts';
 import type {
   AnalyzeAnswer,
+  ContainerIndexes,
   ContainerPath,
   ErrorReport,
   ExportAnswer,
@@ -25,6 +26,9 @@ import type {
   RecordId,
   SessionFiles,
   SessionId,
+  SessionListAnswer,
+  StorageGetAnswer,
+  StorageKind,
   Theme,
   ValuePath,
   View,
@@ -53,7 +57,9 @@ export type Topic =
   | 'count'
   | 'history'
   /** The named session that is open, its name, its files that are missing. */
-  | 'session';
+  | 'session'
+  /** The indexes of the container on the screen. */
+  | 'indexes';
 
 export type GoTarget = { number: number } | { fraction: number } | 'first' | 'last';
 
@@ -194,6 +200,7 @@ export class Session {
     client.on('session.updated', ({ session }) => this.#takeSession(session));
     client.on('index.progress', (event) => this.#indexed(event));
     client.on('file.changed', (event) => this.#changedOnDisk(event));
+    client.on('index.updated', (event) => this.#indexesUpdated(event));
     client.on('profile.ready', (event) => this.#profileReady(event));
     client.on('view.count', (count) => this.#counted(count));
     client.on('error', (error) => this.#failed(error));
@@ -223,6 +230,10 @@ export class Session {
   /** The named session that is open. `null`: bigjson runs without one. */
   get saved(): OpenSession | null {
     return this.#saved;
+  }
+  /** The indexes of the container on screen. `null` until they are known. */
+  get indexes(): ContainerIndexes | null {
+    return this.#place?.indexes ?? null;
   }
   get theme(): Theme {
     return this.#theme;
@@ -517,6 +528,8 @@ export class Session {
         this.#unsentSince = null;
         clearTimeout(this.#saveTimer);
       }
+      if (isOther) for (const file of this.#files) for (const place of file.places) place.indexes = null;
+      const shown = this.#place;
       const restored = new Set<TabFile>();
       for (const file of saved ? this.#fresh : []) if (this.#restore(file, saved)) restored.add(file);
       const active = this.#active;
@@ -528,6 +541,8 @@ export class Session {
         else if (first && restored.has(first)) this.#show();
       }
       this.#fresh.clear();
+      // A place that is shown only now asks by itself.
+      if (isOther && shown && shown === this.#place) void this.#loadIndexes(shown);
       if (isOther && saved && !isStart && this.#switching === 0) {
         this.tell(`Session ${saved.name} was opened in another tab`);
       }
@@ -560,6 +575,32 @@ export class Session {
       // Nothing else tells the server what is on the screen.
       if (files === 'current') void this.#sendView();
     }, true);
+  }
+
+  sessions(): Promise<SessionListAnswer> {
+    return this.client.request('session.list', {});
+  }
+
+  /** The name of the open one comes with the topic `session`. */
+  async renameSession(id: SessionId, name: string): Promise<void> {
+    await this.client.request('session.rename', { session: id, name });
+  }
+
+  async duplicateSession(id: SessionId, name: string): Promise<SessionId> {
+    return (await this.client.request('session.duplicate', { session: id, name })).id;
+  }
+
+  async deleteSession(id: SessionId): Promise<void> {
+    await this.client.request('session.delete', { session: id });
+  }
+
+  storage(): Promise<StorageGetAnswer> {
+    return this.client.request('storage.get', {});
+  }
+
+  /** Gives the bytes that are free now. */
+  async clearStorage(what: StorageKind): Promise<number> {
+    return (await this.client.request('storage.clear', { what })).freed;
   }
 
   // ------------------------------------------------------- saving what is shown
@@ -655,10 +696,14 @@ export class Session {
       if (!place) return;
       place.progress(bytes, records, done, size);
       if (place === this.#place) this.emit('index');
-      return;
+    } else {
+      file.progress(bytes, records, done);
+      this.emit('index');
     }
-    file.progress(bytes, records, done);
-    this.emit('index');
+    // `index.updated` is about fields. That the index of the records is saved, the list tells.
+    const place = this.#place;
+    const isShown = place !== null && place === file.knownPlace(container);
+    if (done && isShown && place.indexes?.records.state === 'building') void this.#loadIndexes(place);
   }
 
   // ------------------------------------------------------------------- places
@@ -728,8 +773,10 @@ export class Session {
     } else if (!place.opening) {
       void this.#open(place);
     }
+    this.emit('indexes');
     this.#loadProfile(place);
     this.#loadName(place);
+    this.#loadIndexes(place);
   }
 
   #drop(place: TabPlace): void {
@@ -1110,6 +1157,59 @@ export class Session {
     if (!this.#isPartGone) return;
     this.#isPartGone = false;
     this.tell(PART_GONE);
+  }
+
+  // ------------------------------------------------------- indexes on fields
+
+  /** The container on the screen, as the requests about indexes name it. */
+  #container(): { file: FileId; container: ContainerPath } {
+    const place = this.#place;
+    if (!place) throw new RequestError('not_open', 'No file is open.');
+    return { file: place.file.info.id, container: place.path };
+  }
+
+  /** Paths as in the field list. One that was stopped or has failed goes on. */
+  async createIndex(fields: readonly string[]): Promise<void> {
+    await this.client.request('index.create', { ...this.#container(), fields: [...fields] });
+  }
+
+  async stopIndexes(): Promise<void> {
+    await this.client.request('index.stop', this.#container());
+  }
+
+  async deleteIndex(fields: readonly string[]): Promise<void> {
+    await this.client.request('index.delete', { ...this.#container(), fields: [...fields] });
+  }
+
+  /** Of the active file. Its places stay, as after `reload`. */
+  async rebuildIndexes(): Promise<void> {
+    const { file: id } = this.#container();
+    await this.client.request('index.rebuild', { file: id });
+    const file = this.#fileOf(id);
+    if (file) this.#act(() => this.#reloaded(file, file.info));
+  }
+
+  async #loadIndexes(place: TabPlace): Promise<void> {
+    if (this.client.state !== 'open') return;
+    const request = Symbol('index.list');
+    place.indexesRequest = request;
+    try {
+      const fields = { file: place.file.info.id, container: place.path };
+      const indexes = await this.client.request('index.list', fields);
+      if (place.indexesRequest === request) this.#takeIndexes(place, indexes);
+    } catch {
+      // They stay unknown. What is wrong with the container, the view tells.
+    }
+  }
+
+  #indexesUpdated(indexes: ContainerIndexes): void {
+    const place = this.#fileOf(indexes.file)?.knownPlace(indexes.container);
+    if (place) this.#takeIndexes(place, indexes);
+  }
+
+  #takeIndexes(place: TabPlace, indexes: ContainerIndexes): void {
+    place.indexes = indexes;
+    if (place === this.#place) this.emit('indexes');
   }
 
   // ----------------------------------------------------------------- profiles

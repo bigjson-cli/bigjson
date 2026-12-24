@@ -4,6 +4,7 @@ import type { RequestError } from './client.ts';
 import { FoldState, keyOf } from './folds.ts';
 import { formatCount } from './format.ts';
 import type {
+  ContainerIndexes,
   ContainerPath,
   FileChanged,
   Highlight,
@@ -92,6 +93,8 @@ export interface Place {
   readonly folds: FoldState;
   /** `null` until the sample is read. */
   profile: ProfileGetAnswer | null;
+  /** The indexes of the container. `null` until they are known. */
+  readonly indexes: ContainerIndexes | null;
   /** `null`: all records are shown. */
   readonly filter: AppliedFilter | null;
   /** What stands in the input. It stays with the container, as the anchor does. */
@@ -134,6 +137,7 @@ export class TabPlace implements Place {
   fraction = 0;
   current: LineRef | null = null;
   profile: ProfileGetAnswer | null = null;
+  indexes: ContainerIndexes | null = null;
   found = 0;
   filter: AppliedFilter | null = null;
   draft = '';
@@ -151,6 +155,8 @@ export class TabPlace implements Place {
   opening: { readonly text: string } | null = null;
   /** The newest request for the profile. */
   profileRequest: symbol | null = null;
+  /** The newest request for the indexes. */
+  indexesRequest: symbol | null = null;
 
   constructor(file: TabFile, path: ContainerPath, depth: number) {
     this.file = file;
