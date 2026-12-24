@@ -64,7 +64,7 @@ Smaller limits are in [section 20](#20-limits).
 - No SolidJS and no CodeMirror. The approved preview works without them, so it is carried over as it is, with fewer parts from outside.
 - The server analyses the filter text (colours, errors, completions), so the language is written once.
 
-**Changed after your approval:** corrections found while phase 0 was planned in detail. [Section 23](#23-changed-after-approval) lists each one.
+**Changed after your approval:** corrections found while phase 0 was planned in detail, and while phases 1 and 2 were planned and built. [Section 23](#23-changed-after-approval) lists each one.
 
 ---
 
@@ -174,6 +174,8 @@ Modules of `crates/bigjson`: `cli`, `server` (HTTP routes and access checks), `p
 Intended crates: clap, axum (with its WebSocket support), tokio, serde, serde_json (with raw values), rayon, memchr, regex, jsonschema, notify, rust-embed, directories, open, ts-rs, sha2, mimalloc (the musl allocator is slow with many threads; a benchmark must confirm this), proptest, criterion. Names and versions were checked on 2026-12-23. See section 22.
 
 Added for phase 1: `if-addrs` 0.16.0, used by `crates/bigjson` to list the computer's network addresses for `--host 0.0.0.0` and `--host ::`. Checked on 2026-12-23: it is the newest version, its licence is MIT OR BSD-3-Clause, and it builds with Rust 1.96.0 on macOS arm64. Linux and Windows are not checked.
+
+Added for phase 2: `regex-automata` 0.4.19, a part of `regex`, used by `bigjson-core` so that a search with a regular expression can be stopped.
 
 ## 5. Records, containers, ids
 
@@ -372,7 +374,7 @@ UI                                      server                     pass threads
  | <------------------- view.count, done  | <------ last chunk ------- |
 ```
 
-Memory is at most 1 bit per record for each kept result. The current result and up to 2 earlier ones of the same container are kept, within 256 MB (256,000,000 bytes) for all files together. **Decisions:** earlier results are dropped first, oldest first; results in use are always kept, even if they alone pass that size. An earlier result is reused only if no change was made since. Passes of several tabs take turns, chunk by chunk.
+A kept result holds the matches, and for each chunk its density and a few numbers. Its memory, without the filter itself, is at most 1 bit per record, 256 KiB, and about 200 bytes for each 4 MiB of the container. The current result and up to 2 earlier ones of the same container are kept, within 256 MB (256,000,000 bytes) for all files together. **Decisions:** earlier results are dropped first, oldest first; results in use are always kept, even if they alone pass that size. An earlier result is reused only if no change was made since. Passes of several tabs take turns, chunk by chunk.
 
 There are no search or count limits. A search for the next match runs until it finds one or reaches the end of the file. It shows how many records were checked and can be cancelled. Cancelling a count stops the pass; windows then test only the chunks they need.
 
@@ -383,8 +385,8 @@ There are no search or count limits. A search for the next match runs until it f
 - **Small files. Decision:** a container under 64 MiB is indexed first. It is then read whole if it has 20,000 records or fewer, and sampled otherwise. A larger JSONL file is sampled at once.
 - **Large documents. Decision:** a place in a document needs the index. While a container of 64 MiB or more is still being indexed, the first sample is its first 20,000 records. The even sample replaces it when indexing ends.
 - From the sample it derives the field list (path, types, share of records that have it), value statistics, and suggested conditions: rare values, missing fields, type outliers, format outliers, numbers above the 95th percentile, nulls and empties, broken records, very large records (above the 99th percentile of sizes).
-- Every share from the sample is marked `≈`, with one exception: when the sample holds every record of the container (a small container read whole), the shares are exact and are not marked.
-- The profile is taken again after a bulk change, an undo of one, and Save. It is also taken again when the file has grown by at least a tenth since the last profile, or by any amount if that profile covered the whole file and had fewer than 1,000 records.
+- Every share from the sample is marked `≈`, with one exception: when the sample holds every record of the container (a small container read whole), the shares are exact and are not marked. Even then, the median and the 95th percentile of a field are estimates when the numbers of all fields take too much memory to keep them all, and so is the share of a suggestion for numbers above that percentile. These stay marked.
+- The profile is taken again after a bulk change, an undo of one, and Save. It is also taken again when the file has grown by at least a tenth since the last profile, or by any amount if that profile covered the whole file, had fewer than 1,000 records, and the file was smaller than 4 MiB.
 
 ### Object containers
 
@@ -632,7 +634,8 @@ Details:
 - **`records`** are in file order in both directions. **`end`** is `null` (there may be more), `"end"` (nothing further that way) or `"pending"` (the rest follows as `view.records`).
 - **`syntaxError`** is `{offset, reason, context}`: the error row of a document. `context` is the text of the next 200 bytes. It is present when `end` is `"end"` in direction 1 and a syntax error ended the container.
 - **`view`.** `records` and `end` are `null` until known. With `done: true`, `bytes` of `index.progress` is the size of the container, so the `end` of the view is its `start` plus that.
-- **`whole`** in `view.window` asks for whole texts instead of one-line texts, for records up to 1 MiB. The UI uses it when records start open ("Expand all"). In the answer to `profile.get`, `whole` says that the sample holds every record, so its shares are exact. **`partly`** says that the field list leaves fields out ([section 20](#20-limits)).
+- **`whole`** in `view.window` asks for whole texts instead of one-line texts, for records up to 1 MiB. The UI uses it when records start open ("Expand all"). In the answer to `profile.get`, `whole` says that the sample holds every record, so its shares are exact, except those of suggestions that rest on an estimated number (`estimated` below). **`partly`** says that the field list leaves fields out ([section 20](#20-limits)).
+- **`numbers?`** of a field in `fields` is `{min, median, p95, max, estimated?}`. `estimated` says that `median` and `p95` are estimates. The page then shows `≈` before them, and before the share of the suggestion for numbers above the 95th percentile, also when `whole` is true.
 - **`members`.** `type` is the type of the member's value, and `children` its number of items or members (section 8, "Object containers").
 - **`record.get`.** The record's id is in `record`, because `id` is the number of the request. In the answer, `bytes` is the size of the whole record or value. `cut` says that `text` is only the start: of a text value above 1 MiB, or of a broken record too large to send. `valid` and `reason` are as in a window record; opening a large record is what checks it.
 - **`keep`** lists up to 1,000 record ids that the tab wants translated at the next Save, because the user folded them by hand. **`focus`** tells the server that the page got the focus, so it checks the file's identity.
@@ -1086,7 +1089,7 @@ Acceptance:
 |---|---|
 | 3 | An inserted record in `change.list` can be recognised only by the `+` in its id. |
 | 3 | The error code for renaming a key to a name that exists. |
-| 3 | Section 8 takes the profile again after a bulk change, an undo of one, and Save. No message tells the page that a new profile is there. |
+| 3 | Section 8 takes the profile again after a bulk change, an undo of one, and Save. `profile.ready` tells the page of a new profile after the file has grown; nothing says yet that it also does so in these three cases. |
 | 3 | `file.reload` drops the pending changes of the file. Nothing says yet that "Reopen as JSON" and "Reopen as JSONL" ask first, as closing a file does. |
 
 ## 20. Limits
@@ -1174,7 +1177,7 @@ These points come from memory or have not been tried. Check each before use, and
 
 ## 23. Changed after approval
 
-The owner approved this document on 2026-12-23. The corrections below were found the same day, while phase 0 was planned in detail with compiled code.
+The owner approved this document on 2026-12-23. The corrections below were found while phase 0 was planned in detail with compiled code, and while phases 1 and 2 were planned and built.
 
 | Section | It said | It says now | Why |
 |---|---|---|---|
@@ -1275,7 +1278,13 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 12 | `prefs.set` stores the whole `history`; `view.open` and `profile.get` without `highlights` and `partly`; few rules for views with a filter | Three keys for the history; the two fields; rules for `analyze`, for opening a filter, for its windows, its count and its export, and for a pass that is stopped, has a fault or meets a changed file | The core had the texts to mark, and no message carried them; the page and the server need the same rules |
 | 12 | The history is stored as one list | It changes in steps: a used filter, a star, "Clear history" | Two tabs could overwrite each other |
 | 12 | `index.progress` without the size of the container; `error` without a place in the filter text | `size?` and `span?` | The page shows a percentage for a zoomed container, and underlines what is wrong in a filter |
-| 8, 12 | Nothing about the profile of a file that grows | It is taken again after growth by a tenth, or by any amount if it covered the whole file and had fewer than 1,000 records; `profile.ready` tells it | In a small file each new record can change the profile much; a log that grows all the time costs one sample for each tenth |
+| 8, 12 | Nothing about the profile of a file that grows | It is taken again after growth by a tenth, or by any amount if it covered the whole file, had fewer than 1,000 records, and the file was smaller than 4 MiB; `profile.ready` tells it | In a small file each new record can change the profile much, and a sample costs next to nothing; a log that grows all the time costs one sample for each tenth |
 | 11 | Nothing about exporting records that span several lines, members, or to a file that is open | One line for each record; only the values of members; never over an open file | JSONL has one record per line; the names would need an object, which is no list; the export holds only a part of the file |
 | 19 | Two open points for phase 2: the texts to mark, and the filter history of two tabs | They are gone | Section 12 settles both |
 | 20 | No limits for the regular expressions, the length of a filter, the size of the history and the number of fields | 100 regular expressions; 1 MiB for a filter, 4 MiB for the history; 10,000 fields, 1,000 names in one field, 64 steps and 4 KiB for a path | Each regular expression takes memory; the history must fit in one message; a file can have any number of names |
+| 8 | A kept result takes at most 1 bit per record | That holds for the matches; the density and the fixed data of the chunks have a bound of their own | A container with few large records has more fixed data than matches |
+| 8, 12 | All shares are exact when the sample holds every record; nothing about estimated numbers | The median, the 95th percentile and the suggestion that rests on it can still be estimates; `estimated?` tells it | With very many numbers only a part of them is kept |
+| 19 | No message tells the page that a new profile is there | `profile.ready` does after growth; open are a bulk change, an undo of one, and Save | Phase 2 takes the profile again after growth |
+| First page, 23 | All corrections come from planning phase 0 | They come from phases 0, 1 and 2 | The table has rows from all three |
+| Conditions reference, 14.5, 14.6 | No error for too many regular expressions or a very long filter | Both, with their messages | The limits of section 20 need them |
+| 4 | `regex-automata` was not among the intended crates | It is | `regex` cannot be stopped during a search, and a search in a long text can take hours |

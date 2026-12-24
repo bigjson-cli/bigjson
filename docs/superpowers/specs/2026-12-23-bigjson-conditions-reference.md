@@ -791,6 +791,7 @@ The syntax is that of the Rust `regex` crate. Flags:
 | a flag other than `i m s x`; the first one is named | `The flag "g" is not supported. Use i, m, s or x` |
 | `(?=` `(?!` `(?<=` `(?<!` | `Look-around such as (?=…) is not supported` |
 | `\1` and the like | `Back-references such as \1 are not supported` |
+| more than 100 regular expressions in one condition: the one that is too many (code `regex`) | `This filter has more than 100 regular expressions` |
 | the compiled pattern is over the size limit of the crate | `This regular expression is too large` |
 | anything else the crate refuses, or a repeated flag | `This regular expression is not valid` |
 
@@ -819,6 +820,7 @@ What this changes against the preview, besides the errors:
 | Bytes that are not UTF-8 | the record is broken. For `$raw` and text search each bad sequence is read as U+FFFD; `$bytes` counts the bytes of the file |
 | `\ud800` without its partner in a JSON string | the record stays valid; the escape is read as U+FFFD. The preview keeps the half |
 | Very deep nesting of parentheses, calls, `not` or unary minus | more than 200 levels is the error `This condition is nested too deeply`, at the token that goes too deep. The preview has no limit but its stack |
+| Very long text | more than 1 MiB is the error `This filter is too long` (code `filter`), without a span. The text is not read. The preview has no limit |
 | Error offsets | stay UTF-16 units, because the browser uses them on its own text |
 
 ### 14.7 Dates must exist in the calendar
