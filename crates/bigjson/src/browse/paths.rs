@@ -39,7 +39,7 @@ fn without_prefix(text: &str) -> String {
 }
 
 /// What the system said about a path, in the words of the core.
-pub(super) fn path_failure(path: &Path, error: io::Error) -> Failure {
+pub(crate) fn path_failure(path: &Path, error: io::Error) -> Failure {
     let shown = || shown_path(path).into();
     match error.kind() {
         io::ErrorKind::PermissionDenied => Error::NoPermission { path: shown() },

@@ -2,7 +2,7 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use bigjson::cli::Options;
+use bigjson::cli::{Input, Options, Source, Sources};
 use bigjson::protocol::FileKind;
 use clap::Parser;
 
@@ -22,13 +22,24 @@ fn every_option_has_its_long_and_short_form() {
         no_cache: true,
         clear_cache: true,
         verbose: true,
-        files: vec!["x.json".into(), "y".into()],
+        sources: Sources {
+            list: vec![
+                Source::File("x.json".into()),
+                Source::Folder("d".into()),
+                Source::File("y".into()),
+            ],
+            recursive: true,
+            yes: true,
+        },
     };
     let rest = "--host 0.0.0.0 --no-open --read-only --root a --root b --as jsonl \
-                --no-cache --clear-cache";
-    let short = read(&format!("-p 5000 {rest} -v x.json y")).expect("short forms");
+                --no-cache --clear-cache --recursive --yes";
+    let short = read(&format!("-p 5000 {rest} -v x.json --from-dir d y")).expect("short forms");
     assert_eq!(short, all);
-    let long = read(&format!("--port 5000 {rest} --verbose x.json y")).expect("long forms");
+    let long = read(&format!(
+        "--port 5000 {rest} --verbose x.json --from-dir d y"
+    ))
+    .expect("long forms");
     assert_eq!(long, all);
 
     let json = read("--as json").expect("the other kind");
@@ -49,7 +60,7 @@ fn nothing_given_is_the_default() {
             no_cache: false,
             clear_cache: false,
             verbose: false,
-            files: Vec::new(),
+            sources: Sources::default(),
         }
     );
 }
@@ -80,6 +91,14 @@ fn help_lists_every_option() {
             "jsonl",
             "--no-cache",
             "--clear-cache",
+            "--from-file <MANIFEST>",
+            "--from-dir <DIR>",
+            "--recursive",
+            "--from-pipe[=<WHAT>]",
+            "data",
+            "paths",
+            "paths0",
+            "--yes",
             "-v, --verbose",
             "-V, --version",
             "-h, --help",
@@ -100,4 +119,61 @@ fn version_has_exit_code_0() {
             format!("bigjson {}", env!("CARGO_PKG_VERSION"))
         );
     }
+}
+
+#[test]
+fn sources_keep_their_order() {
+    let line = "a --from-dir d b --from-file m --from-pipe c --from-dir e";
+    let sources = read(line).expect("they go together").sources;
+    let wanted = [
+        Source::File("a".into()),
+        Source::Folder("d".into()),
+        Source::File("b".into()),
+        Source::Manifest("m".into()),
+        Source::Input(Input::Data),
+        Source::File("c".into()),
+        Source::Folder("e".into()),
+    ];
+    assert_eq!(sources.list, wanted);
+    assert!(!sources.recursive && !sources.yes);
+}
+
+#[test]
+fn standard_input_is_read_once() {
+    let forms = ["--from-pipe", "--from-pipe=data", "--from-pipe=paths"];
+    for first in forms {
+        for second in forms {
+            let line = format!("{first} a.json {second}");
+            let error = read(&line).expect_err(&line);
+            assert_eq!(error.exit_code(), 2, "{line}");
+            assert!(error.to_string().contains("--from-pipe"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn the_word_after_from_pipe_is_joined() {
+    let list = |line: &str| read(line).expect(line).sources.list;
+    assert_eq!(
+        list("--from-pipe paths"),
+        [Source::Input(Input::Data), Source::File("paths".into())]
+    );
+    for (word, input) in [
+        ("data", Input::Data),
+        ("paths", Input::Paths),
+        ("paths0", Input::Paths0),
+    ] {
+        let line = format!("--from-pipe={word}");
+        assert_eq!(list(&line), [Source::Input(input)]);
+    }
+    for wrong in ["--from-pipe=csv", "--from-pipe="] {
+        assert_eq!(read(wrong).expect_err(wrong).exit_code(), 2, "{wrong}");
+    }
+}
+
+#[test]
+fn recursive_needs_a_folder() {
+    let error = read("--recursive a.json").expect_err("there is no folder");
+    assert_eq!(error.exit_code(), 2);
+    assert!(read("--from-dir d --recursive").is_ok());
 }

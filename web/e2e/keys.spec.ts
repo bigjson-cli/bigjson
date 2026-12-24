@@ -1,7 +1,20 @@
 // Every shortcut of the shortcuts dialog does what the dialog says.
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, openPage, record, rows, screen, test, zoomIntoOrders } from './page.ts';
+import {
+  answered,
+  applyTyped,
+  count,
+  expect,
+  matches,
+  openPage,
+  query,
+  record,
+  rows,
+  screen,
+  test,
+  zoomIntoOrders,
+} from './page.ts';
 import { generate } from './program.ts';
 
 /** The keys that the dialog lists. A new one needs a step below. */
@@ -160,6 +173,77 @@ test('every shortcut', async ({ page, run }) => {
     await press('ArrowLeft');
     await expect(field).toBeFocused();
     await expect(card).toHaveCount(0);
+  });
+
+  const input = query(page);
+  const list = page.getByRole('listbox', { name: 'Completions' });
+  const applied = 'status == "paid"';
+
+  await test.step('/ focuses the filter', async () => {
+    await page.locator('#viewport').focus();
+    await press('/');
+    await expect(input).toBeFocused();
+  });
+
+  await test.step('Tab accepts a completion, Enter applies the filter', async () => {
+    await page.keyboard.type('stat');
+    await answered(page, 'stat');
+    await expect(list.getByRole('option').first()).toContainText('status');
+    await press('Tab');
+    await expect(input).toHaveValue(/^status ?$/);
+    await page.keyboard.type(' == "paid"');
+    await expect(input).toHaveValue(applied);
+    await applyTyped(page);
+    await matches(page);
+  });
+
+  for (const open of ['ArrowDown', 'Control+Space']) {
+    await test.step(`${open} opens completion`, async () => {
+      await input.fill('');
+      await expect(list).toBeHidden();
+      await press(open);
+      await expect(list).toBeVisible();
+      await press('Escape');
+      await expect(list).toBeHidden();
+    });
+  }
+
+  await test.step('↑ ↓ Enter move in the list and accept', async () => {
+    await press('ArrowDown');
+    const options = list.getByRole('option');
+    await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+    await press('ArrowDown');
+    await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await press('ArrowDown');
+    await press('ArrowUp');
+    await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+    const label = (await options.nth(1).locator('.text').textContent()) ?? '';
+    expect(label).not.toBe('');
+    await press('Enter');
+    // The list of what may come next can open at once, so it is not looked at.
+    await expect(input).toHaveValue(new RegExp(`^${label.replaceAll('.', '\\.')} ?$`));
+    await input.blur();
+    await page.locator('#viewport').focus();
+  });
+
+  await test.step('Esc goes back to the applied filter', async () => {
+    await input.fill('total > 1');
+    // With the list closed; with it open, `Esc` only closes it.
+    await input.blur();
+    await input.focus();
+    await press('Escape');
+    await expect(input).toHaveValue(applied);
+  });
+
+  await test.step('Shift click adds a condition with "and"', async () => {
+    const chip = page
+      .locator('#chips button.chip', { has: page.locator('.est', { hasNotText: 'Zoom in' }) })
+      .first();
+    const text = (await chip.locator('.text').textContent()) ?? '';
+    await chip.click({ modifiers: ['Shift'] });
+    await expect(input).toHaveValue(`${applied} and ${text}`);
+    await page.locator('#filter-clear').click();
+    await expect(count(page)).toBeHidden();
   });
 
   await test.step('Backspace goes back to the parent', async () => {

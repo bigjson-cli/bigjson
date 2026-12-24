@@ -9,114 +9,160 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
-use bigjson_core::cond::{Condition, Highlight};
-use bigjson_core::limits::{GIB, KIB, MIB};
+use bigjson_core::cond::Condition;
+use bigjson_core::limits::{GIB, MIB};
 
+use super::guess::filter_bytes;
 use super::lock;
+use super::passes::threads;
 use crate::failure::Failure;
 use crate::protocol::ErrorCode;
 
-/// The most memory that the conditions of all tabs may take, as far as it can be
-/// guessed. Two may always be there, whatever they take: the page closes the old
-/// view only when the new one is open.
+/// The most memory that the conditions of all tabs may take, by the guess of
+/// [`filter_bytes`]. One that replaces another may come on top until that one is
+/// closed, so for a moment it can be twice as much.
 const ALL_MAX_BYTES: u64 = GIB;
-const ALWAYS_ALLOWED: usize = 2;
 
-/// What a condition was measured to take at most for each byte of its text,
-/// without its regular expressions.
-const BYTES_FOR_TEXT_BYTE: u64 = 470;
+/// A condition that takes less is always allowed: nobody has to clear the large
+/// filter of another tab to look for a number.
+const SMALL_BYTES: u64 = 16 * MIB;
 
-/// What a regular expression was measured to take, rounded up: for itself, for a
-/// character, for a class such as `\d`, and for one of very many characters such
-/// as `\w`. The core allows none that takes more than about [`PATTERN_MAX_BYTES`].
-const PATTERN_BYTES: u64 = 120 * KIB;
-const CHARACTER_BYTES: u64 = KIB / 2;
-const CLASS_BYTES: u64 = 25 * KIB;
-const LARGE_CLASS_BYTES: u64 = 90 * KIB;
-const PATTERN_MAX_BYTES: u64 = 20 * MIB;
-
-/// The conditions that are in use, by the names of their filters.
+/// The conditions that are in use, by the names of their filters. Clones share
+/// them.
+#[derive(Clone)]
 pub(crate) struct Conditions {
-    slots: Mutex<HashMap<String, Weak<Slot>>>,
+    uses: Arc<Mutex<HashMap<String, Use>>>,
     max_bytes: u64,
+    small_bytes: u64,
+}
+
+/// What is known of a filter that is open, will be, or has a kept result.
+struct Use {
+    slot: Weak<Slot>,
+    /// How many are about to compile it.
+    pending: usize,
+    /// The guess.
+    bytes: u64,
+}
+
+impl Use {
+    fn is_live(&self) -> bool {
+        self.pending > 0 || self.slot.upgrade().is_some_and(|slot| slot.is_taken())
+    }
 }
 
 impl Default for Conditions {
     fn default() -> Self {
-        Self::with_limit(ALL_MAX_BYTES)
+        Self::with_limits(ALL_MAX_BYTES, SMALL_BYTES)
     }
 }
 
 /// The place of a condition. Two filters with one name share it.
 #[derive(Default)]
 pub(crate) struct Slot {
-    condition: Mutex<Weak<InPlace>>,
-}
-
-struct InPlace {
-    condition: Condition,
-    bytes: u64,
+    condition: Mutex<Weak<Condition>>,
 }
 
 /// Keeps a condition in its place.
 #[derive(Clone)]
 pub(crate) struct Placed {
     slot: Arc<Slot>,
-    held: Arc<InPlace>,
+    condition: Arc<Condition>,
+}
+
+/// The room for a condition that is not compiled yet. Dropped, it is given back.
+pub(crate) struct Room {
+    conditions: Conditions,
+    name: String,
 }
 
 impl Conditions {
-    fn with_limit(max_bytes: u64) -> Self {
+    fn with_limits(max_bytes: u64, small_bytes: u64) -> Self {
         Self {
-            slots: Mutex::default(),
+            uses: Arc::default(),
             max_bytes,
+            small_bytes,
         }
     }
 
     /// The condition of this name, if somebody uses it.
     pub fn find(&self, name: &str) -> Option<Placed> {
-        let slot = lock(&self.slots).get(name)?.upgrade()?;
+        let slot = lock(&self.uses).get(name)?.slot.upgrade()?;
         slot.placed()
     }
 
-    /// Puts a condition into the place for its name, or drops it when there is
-    /// one already.
+    /// Makes room for the condition of a filter with this text, before it is
+    /// compiled. `replaced` is the name of the filter whose view the page is
+    /// likely to close when this one is open: it does not count.
     ///
     /// # Errors
     ///
-    /// `filter` when all conditions together would take too much. The protocol has
-    /// no code of its own for this, and with this one the page keeps the old view
-    /// and says it at the filter.
-    pub fn place(&self, name: &str, condition: Condition) -> Result<Placed, Failure> {
-        let bytes = guessed_bytes(name.len(), condition.highlights());
-        let mut slots = lock(&self.slots);
-        // Those that neither a view nor a kept result needs any more.
-        slots.retain(|_, slot| slot.strong_count() > 0);
-        let known = slots.get(name).and_then(Weak::upgrade);
-        if let Some(placed) = known.as_ref().and_then(|slot| slot.placed()) {
-            return Ok(placed);
+    /// `filter` when it, or all conditions together, would take too much. The
+    /// protocol has no code of its own for this, and with this one the page keeps
+    /// the old view and says it at the filter.
+    pub fn room(&self, name: &str, text: &str, replaced: Option<&str>) -> Result<Room, Failure> {
+        self.room_for(name, filter_bytes(text, threads()), replaced)
+    }
+
+    fn room_for(&self, name: &str, bytes: u64, replaced: Option<&str>) -> Result<Room, Failure> {
+        let refused = |message: &str| Err(Failure::new(ErrorCode::Filter, message));
+        if bytes > self.max_bytes {
+            return refused(
+                "This filter needs too much memory. Use fewer or simpler regular expressions.",
+            );
         }
-        let used = slots.values().filter_map(Weak::upgrade);
-        let used: Vec<u64> = used
-            .filter_map(|slot| slot.placed().map(|placed| placed.held.bytes))
-            .collect();
-        if used.len() >= ALWAYS_ALLOWED && used.iter().sum::<u64>() + bytes > self.max_bytes {
-            return Err(Failure::new(
-                ErrorCode::Filter,
-                "The open filters need too much memory. Clear one of them first.",
-            ));
+        let mut uses = lock(&self.uses);
+        // Those that neither a view nor a kept result needs any more.
+        uses.retain(|_, one| one.pending > 0 || one.slot.strong_count() > 0);
+        let others = uses.iter().filter(|(other, one)| {
+            *other != name && Some(other.as_str()) != replaced && one.is_live()
+        });
+        let others: u64 = others.map(|(_, one)| one.bytes).sum();
+        if bytes >= self.small_bytes && others + bytes > self.max_bytes {
+            return refused("The open filters need too much memory. Clear one of them first.");
+        }
+        let one = uses.entry(name.to_owned()).or_insert_with(|| Use {
+            slot: Weak::new(),
+            pending: 0,
+            bytes,
+        });
+        one.pending += 1;
+        Ok(Room {
+            conditions: self.clone(),
+            name: name.to_owned(),
+        })
+    }
+}
+
+impl Room {
+    /// Puts the condition into its place, or drops it when there is one already.
+    pub fn place(self, condition: Condition) -> Placed {
+        let mut uses = lock(&self.conditions.uses);
+        let known = uses.get(&self.name).and_then(|one| one.slot.upgrade());
+        if let Some(placed) = known.as_ref().and_then(|slot| slot.placed()) {
+            return placed;
         }
         let slot = known.unwrap_or_default();
-        let held = Arc::new(InPlace { condition, bytes });
-        *lock(&slot.condition) = Arc::downgrade(&held);
-        slots.insert(name.to_owned(), Arc::downgrade(&slot));
-        Ok(Placed { slot, held })
+        let condition = Arc::new(condition);
+        *lock(&slot.condition) = Arc::downgrade(&condition);
+        if let Some(one) = uses.get_mut(&self.name) {
+            one.slot = Arc::downgrade(&slot);
+        }
+        Placed { slot, condition }
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        if let Some(one) = lock(&self.conditions.uses).get_mut(&self.name) {
+            one.pending -= 1;
+        }
     }
 }
 
 impl Placed {
     pub fn condition(&self) -> &Condition {
-        &self.held.condition
+        &self.condition
     }
 
     pub fn slot(&self) -> Arc<Slot> {
@@ -142,11 +188,15 @@ impl Drop for ChunkEnd {
 
 impl Slot {
     fn placed(self: &Arc<Self>) -> Option<Placed> {
-        let held = lock(&self.condition).upgrade()?;
+        let condition = lock(&self.condition).upgrade()?;
         Some(Placed {
             slot: Arc::clone(self),
-            held,
+            condition,
         })
+    }
+
+    fn is_taken(&self) -> bool {
+        lock(&self.condition).strong_count() > 0
     }
 
     /// Asks the condition about a record. `None` when nobody uses it any more:
@@ -165,192 +215,86 @@ impl Slot {
     }
 }
 
-/// About how much memory a condition takes. The core does not tell it.
-fn guessed_bytes(text_bytes: usize, highlights: &[Highlight]) -> u64 {
-    let patterns = highlights.iter().map(|highlight| match highlight {
-        Highlight::Pattern { pattern, .. } => pattern_bytes(pattern),
-        Highlight::Text { .. } => 0,
-    });
-    patterns.fold(text_bytes as u64 * BYTES_FOR_TEXT_BYTE, u64::saturating_add)
-}
-
-/// The same for a regular expression that compiles: what is repeated counts as
-/// often as it is repeated.
-fn pattern_bytes(pattern: &str) -> u64 {
-    // For each open group what is in it so far, and at last what is outside.
-    let mut groups = vec![0_u64];
-    let mut last = 0_u64;
-    let mut rest = pattern;
-    while let Some(character) = rest.chars().next() {
-        let mut length = character.len_utf8();
-        let mut part = CHARACTER_BYTES * length as u64;
-        match character {
-            '(' => {
-                groups.push(0);
-                part = 0;
-            }
-            ')' => {
-                part = if groups.len() > 1 {
-                    groups.pop().unwrap_or(0)
-                } else {
-                    0
-                }
-            }
-            '{' => {
-                length = rest.find('}').map_or(rest.len(), |end| end + 1);
-                let counts = rest[1..length].split(|other: char| !other.is_ascii_digit());
-                let most = counts.filter_map(|count| count.parse::<u64>().ok()).max();
-                // It was counted once.
-                part = last.saturating_mul(most.unwrap_or(1).saturating_sub(1));
-            }
-            '\\' => (length, part) = escaped(rest),
-            '[' => {
-                (length, part) = class(rest);
-            }
-            _ => {}
-        }
-        if let Some(group) = groups.last_mut() {
-            *group = group.saturating_add(part);
-        }
-        last = part;
-        rest = &rest[length..];
-    }
-    let all = groups.into_iter().fold(PATTERN_BYTES, u64::saturating_add);
-    all.min(PATTERN_MAX_BYTES)
-}
-
-/// The length and the memory of what begins with a backslash.
-fn escaped(text: &str) -> (usize, u64) {
-    let Some(kind) = text[1..].chars().next() else {
-        return (text.len(), 0);
-    };
-    let mut length = 1 + kind.len_utf8();
-    // `\p{Greek}`, `\x{e9}`: this is no repetition.
-    if "pPxuU".contains(kind) && text[length..].starts_with('{') {
-        length += text[length..].find('}').map_or(0, |end| end + 1);
-    }
-    let bytes = match kind {
-        'w' | 'W' | 'p' | 'P' => LARGE_CLASS_BYTES,
-        'd' | 'D' | 's' | 'S' | 'b' | 'B' => CLASS_BYTES,
-        _ => CHARACTER_BYTES,
-    };
-    (length, bytes)
-}
-
-/// The same for `[…]`, with the classes in it.
-fn class(text: &str) -> (usize, u64) {
-    let (mut depth, mut length, mut bytes) = (0_usize, 0, CHARACTER_BYTES);
-    while let Some(character) = text[length..].chars().next() {
-        let (step, part) = match character {
-            '\\' => escaped(&text[length..]),
-            other => (other.len_utf8(), CHARACTER_BYTES),
-        };
-        // They become one class.
-        bytes = bytes.max(part);
-        // A `]` that comes first stands for itself.
-        let is_first = text[1..length.max(1)].chars().all(|other| other == '^');
-        length += step;
-        match character {
-            '[' => depth += 1,
-            ']' if !(depth == 1 && is_first) => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            break;
-        }
-    }
-    (length, bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use bigjson_core::cond::compile;
 
     use super::*;
 
-    fn place(conditions: &Conditions, name: &str, patterns: &str) -> Result<Placed, Failure> {
-        let condition = compile(patterns).expect("it compiles");
-        conditions.place(name, condition)
+    /// The one after another, or why not.
+    fn open(all: &Conditions, name: &str, bytes: u64, replaced: Option<&str>) -> Option<Placed> {
+        let room = all.room_for(name, bytes, replaced).ok()?;
+        Some(room.place(compile("a = 1").expect("it compiles")))
     }
 
-    /// Guessed at more than half of `LIMIT`.
-    const LARGE: &str = r"a matches /\w{10}/";
-    const LIMIT: u64 = 3 * MIB / 2;
+    fn refusal(all: &Conditions, bytes: u64) -> String {
+        let failure = all.room_for("other", bytes, None).err().expect("no room");
+        assert_eq!(failure.code, ErrorCode::Filter);
+        failure.message
+    }
 
     #[test]
     fn open_filters_have_a_limit_together() {
-        assert!(pattern_bytes(r"\w{10}") > LIMIT / 2);
-        let conditions = Conditions::with_limit(LIMIT);
-        // The page opens the new one before it closes the old one.
-        let first = place(&conditions, "1", LARGE).expect("the first");
-        let second = place(&conditions, "2", LARGE).expect("the second");
-        for _ in 0..2 {
-            let failure = place(&conditions, "3", LARGE).err().expect("no room");
-            assert_eq!(failure.code, ErrorCode::Filter);
-            assert!(failure.message.contains("memory"), "{failure}");
-        }
+        assert_eq!(Conditions::default().max_bytes, 1 << 30);
+        assert_eq!(Conditions::default().small_bytes, 16 << 20);
+        let all = Conditions::with_limits(100, 10);
+        let first = open(&all, "1", 60, None).expect("the first");
+        assert!(refusal(&all, 41).contains("Clear one of them"));
+        let second = open(&all, "2", 40, None).expect("it just fits");
         // One that is open takes no more memory for another view.
-        assert!(place(&conditions, "2", "a = 1").is_ok());
-        assert!(conditions.find("2").is_some() && conditions.find("3").is_none());
+        assert!(open(&all, "1", 60, None).is_some());
+        // Its result is kept, without the condition.
+        let kept = first.slot();
         drop(first);
-        // The slot of the first one stays, as with a kept result.
-        let kept = second.slot();
-        drop(second);
-        assert!(conditions.find("2").is_none());
-        let small: Vec<_> = (0..5)
-            .map(|name| place(&conditions, &format!("s{name}"), "a matches /^x\\d+/i"))
-            .collect();
-        assert!(small.iter().all(Result::is_ok));
-        let again = place(&conditions, "2", "a = 1").expect("there is room");
+        assert!(all.find("1").is_none());
+        let again = open(&all, "1", 60, None).expect("there is room again");
         assert!(Arc::ptr_eq(&again.slot(), &kept));
+        drop((second, again));
+        assert!(open(&all, "3", 100, None).is_some());
     }
 
-    /// The memory was measured for 40 such expressions each, after three threads
-    /// had used them.
     #[test]
-    fn a_guess_is_not_below_what_was_measured() {
-        for (pattern, measured) in [
-            ("time out", 64_000),
-            ("foo|bar|baz", 57_000),
-            (r"\w+", 129_000),
-            (r"\w{40}", 3_220_000),
-            (r"\W{10}", 824_000),
-            (".{10}", 72_000),
-            (".*x.*y", 107_000),
-            (r"\d{10}", 231_000),
-            (r"\p{L}{10}", 759_000),
-            (r"\p{Greek}{40}", 387_000),
-            (r"[\w\p{L}]{40}x{50}\p{Greek}{40}", 2_781_000),
-            ("x{1000}", 272_000),
-            ("[a-z]{1000}", 466_000),
-            (r"(\w{5}){5}", 2_073_000),
-            (r"(\w{20}){9}", 11_350_000),
-            (r"\bword\b", 70_000),
-            ("^[a-z0-9]+(-[a-z0-9]+)*$", 115_000),
-            (r"[\p{L}\p{N}\p{S}]{10}", 917_000),
-            ("(a{0,20}){0,20}", 119_000),
-        ] {
-            let guessed = pattern_bytes(pattern);
-            assert!(guessed >= measured, "{pattern}: {guessed}");
-            // Nor far above it, or everyday filters would be refused.
-            assert!(guessed <= 10 * measured, "{pattern}: {guessed}");
-        }
-        assert_eq!(pattern_bytes(r"(\w{1000}){1000}"), PATTERN_MAX_BYTES);
-        // Whatever is in it, it ends.
-        for pattern in [
-            "",
-            "[]a]",
-            "[^]]{3}",
-            "[[a]&&[b]]",
-            r"\",
-            "a{",
-            "é{2}",
-            ")",
-            "[",
-            r"\p{",
-            "{3}",
-        ] {
-            assert!(pattern_bytes(pattern) < MIB, "{pattern}");
-        }
+    fn a_small_filter_is_always_allowed() {
+        let all = Conditions::with_limits(100, 10);
+        let _large = open(&all, "1", 100, None).expect("the first");
+        assert!(open(&all, "2", 9, None).is_some());
+        assert!(refusal(&all, 10).contains("Clear one of them"));
+    }
+
+    #[test]
+    fn one_that_is_too_large_alone_is_refused() {
+        let all = Conditions::with_limits(100, 10);
+        let alone = refusal(&all, 101);
+        assert!(
+            alone.starts_with("This filter needs too much memory"),
+            "{alone}"
+        );
+        let failure = all.room_for("2", 101, Some("1")).err();
+        assert_eq!(failure.expect("no room").message, alone);
+    }
+
+    #[test]
+    fn a_filter_may_replace_another() {
+        let all = Conditions::with_limits(100, 10);
+        let _first = open(&all, "1", 90, None).expect("the first");
+        let second = open(&all, "2", 90, Some("1"));
+        let _second = second.expect("the first one goes when this one is there");
+        // But it did not go.
+        assert!(open(&all, "3", 90, Some("2")).is_none());
+    }
+
+    /// Many come at once: they are refused before they are compiled.
+    #[test]
+    fn a_filter_counts_before_it_is_compiled() {
+        let all = Conditions::with_limits(100, 10);
+        let room = all.room_for("1", 60, None).expect("there is room");
+        assert!(all.room_for("2", 60, None).is_err());
+        // The same one counts once.
+        let same = all.room_for("1", 60, None).expect("there is room");
+        drop(room);
+        assert!(all.room_for("2", 60, None).is_err());
+        // It did not compile.
+        drop(same);
+        assert!(all.room_for("2", 60, None).is_ok());
     }
 }

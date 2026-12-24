@@ -14,7 +14,11 @@ import type {
   ErrorCode,
   FileId,
   RequestMessage,
+  ViewCount,
   ViewOpenAnswer,
+  ViewRecord,
+  ViewWindowAnswer,
+  WindowFrom,
 } from '../src/protocol/index.ts';
 import type { Fields, Op, ServerMessage, Transport } from '../src/transport.ts';
 
@@ -25,24 +29,45 @@ const WAIT_TIME_MAX = 30_000;
 
 export type Name = 'events' | 'users' | 'orders';
 
+export type End = ViewWindowAnswer['end'];
+
 export class Refused extends Error {
   readonly code: ErrorCode;
-  constructor(code: ErrorCode, message: string) {
+  readonly span: unknown;
+  constructor(code: ErrorCode, message: string, span?: unknown) {
     super(message);
     this.code = code;
+    this.span = span;
   }
 }
 
 export interface Tab {
+  /** Waits until a container is indexed. Gives the number of its records. */
+  indexed(file: FileId, container: ContainerPath): Promise<number>;
   ask<O extends Op>(op: O, fields: Fields<O>): Promise<Answers[O]>;
   /** Opens one of the three files and waits until it is indexed. */
   open(name: Name): Promise<FileId>;
   /** Opens a view on a container, and waits until its number of records is known. */
   view(file: FileId, container: ContainerPath): Promise<ViewOpenAnswer['view']>;
+  /** Opens a view with a filter. */
+  filtered(file: FileId, container: ContainerPath, text: string): Promise<ViewOpenAnswer['view']>;
+  /** All records of a window, with those that come later, until the server says why it stops. */
+  window(
+    view: number,
+    from: WindowFrom,
+    dir: 1 | -1,
+    count: number,
+  ): Promise<{ records: ViewRecord[]; end: End }>;
+  /** The count of a filtered view that is done. */
+  counted(view: number): Promise<ViewCount>;
 }
 
 export interface Server {
   tab: Tab;
+  /** The file name under which a download arrives. Only the program makes a file. */
+  downloadName?(id: string): Promise<string>;
+  /** Opens a file of a test by its path, and waits until it is indexed. */
+  openPath?(path: string): Promise<FileId>;
   stop(): Promise<void>;
 }
 
@@ -83,8 +108,44 @@ function tabOf(transport: Transport, paths: Record<Name, string>): Tab {
     const message = await wait(`answer to ${op}`, (other) =>
       'ev' in other ? other.ev === 'error' && other.re === re : other.re === re,
     );
-    if ('ev' in message && message.ev === 'error') throw new Refused(message.code, message.message);
+    if ('ev' in message && message.ev === 'error') {
+      throw new Refused(message.code, message.message, message.span);
+    }
     return message as unknown as Answers[O];
+  }
+
+  async function filtered(file: FileId, container: ContainerPath, text: string) {
+    const { view } = await ask('view.open', { file, container, spec: { mode: 'filter', text } });
+    return view;
+  }
+
+  async function window(view: number, from: WindowFrom, dir: 1 | -1, count: number) {
+    const answer = await ask('view.window', { view, from, dir, count, inclusive: true });
+    // The request number is that of the answer just given.
+    const re = id;
+    const records = [...answer.records];
+    let { end } = answer;
+    for (let late = 1; end === 'pending'; late++) {
+      let left = late;
+      const message = await wait(`late records ${late}`, (other) => {
+        if (!('ev' in other) || other.ev !== 'view.records' || other.re !== re) return false;
+        left -= 1;
+        return left === 0;
+      });
+      if (!('ev' in message) || message.ev !== 'view.records') throw new Error('unreachable');
+      records.push(...message.records);
+      ({ end } = message);
+    }
+    return { records, end };
+  }
+
+  async function counted(view: number) {
+    const done = await wait(
+      `count of view ${view}`,
+      (message) => 'ev' in message && message.ev === 'view.count' && message.view === view && message.done,
+    );
+    if (!('ev' in done) || done.ev !== 'view.count') throw new Error('unreachable');
+    return done;
   }
 
   /** Until the index of a container is done. Gives the number of its records. */
@@ -111,8 +172,12 @@ function tabOf(transport: Transport, paths: Record<Name, string>): Tab {
   }
 
   return {
+    indexed,
     ask,
     view,
+    filtered,
+    window,
+    counted,
     open: async (name) => {
       const { file } = await ask('file.open', { path: paths[name] });
       if (file.records === null) await indexed(file.id, []);
@@ -168,10 +233,27 @@ function cookieOf(url: string): Promise<string> {
   });
 }
 
+/** The name in the `Content-Disposition` of a download, decoded. */
+function nameOfDownload(url: string, id: string, cookie: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const { origin } = new URL(url);
+    const options = { agent: false, timeout: WAIT_TIME_MAX, headers: { cookie } };
+    const request = http.get(`${origin}/download/${id}`, options, (response) => {
+      response.resume();
+      const header = response.headers['content-disposition'] ?? '';
+      const encoded = /filename\*=UTF-8''(.*)$/.exec(header)?.[1];
+      if (encoded === undefined) reject(new Error(`No name: status ${response.statusCode}, ${header}`));
+      else resolve(decodeURIComponent(encoded));
+    });
+    request.on('timeout', () => request.destroy(new Error(`No download from ${origin}`)));
+    request.on('error', reject);
+  });
+}
+
 /** A connection to the program, as the page makes it, with Node's `WebSocket`. */
-async function connect(url: string): Promise<Transport> {
+async function connect(url: string, cookie: string): Promise<Transport> {
   const { host, origin } = new URL(url);
-  const headers = { cookie: await cookieOf(url), origin };
+  const headers = { cookie, origin };
   // The types are those of a browser, which has no option for headers.
   const Socket = WebSocket as unknown as new (url: string, init: object) => WebSocket;
   const socket = new Socket(`ws://${host}/ws`, { headers });
@@ -212,12 +294,19 @@ export async function program(): Promise<Server> {
     await rm(data, { recursive: true, force: true, maxRetries: 5 });
   };
   try {
-    const transport = await connect(running.url);
+    const cookie = await cookieOf(running.url);
+    const transport = await connect(running.url, cookie);
     const tab = tabOf(transport, paths);
     // A tab says hello first, or it gets no events.
     await tab.ask('hello', {});
     return {
       tab,
+      downloadName: (id) => nameOfDownload(running.url, id, cookie),
+      openPath: async (path) => {
+        const { file } = await tab.ask('file.open', { path });
+        if (file.records === null) await tab.indexed(file.id, []);
+        return file.id;
+      },
       stop: async () => {
         transport.close();
         await remove();

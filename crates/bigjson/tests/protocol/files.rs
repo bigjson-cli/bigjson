@@ -48,7 +48,11 @@ fn hello() {
             "limits": {"windowRecords": 1, "openWhole": 2, "copy": 3, "rawEdit": 4,
                        "duplicate": 5, "keepIds": 6, "hash": 7, "message": 8},
             "files": [{"id": 1, "path": "/data/a.jsonl", "name": "a.jsonl", "kind": "jsonl",
-                       "size": 52, "pending": 0, "records": 4}],
+                       "size": 52, "pending": 0, "records": 4},
+                      {"id": 2, "path": "/cache/7f", "name": "stdin", "kind": "jsonl",
+                       "size": 9, "pending": 0, "records": null, "input": "arriving"},
+                      {"id": 3, "path": "/cache/7e", "name": "stdin", "kind": "json",
+                       "size": 9, "pending": 0, "records": 1, "input": "ended"}],
             "openDialog": "/data"}"#,
     );
     assert_eq!(hello.open_dialog.as_deref(), Some("/data"));

@@ -19,18 +19,19 @@ use crate::protocol::{
 const JSON_EXTENSIONS: [&str; 3] = ["json", "jsonl", "ndjson"];
 
 /// Something in a folder.
-struct Found {
+pub(super) struct Found {
     /// As text. When it is not UTF-8, no path in a message can name it.
-    name: String,
+    pub name: String,
     is_utf8: bool,
-    path: PathBuf,
+    pub path: PathBuf,
     /// After following links.
-    is_folder: bool,
+    pub is_folder: bool,
+    pub is_link: bool,
 }
 
 impl Found {
     /// Folders first, then by name without regard to case.
-    fn order(&self) -> impl Ord + use<> {
+    pub fn order(&self) -> impl Ord + use<> {
         (
             Reverse(self.is_folder),
             self.name.to_lowercase(),
@@ -38,7 +39,7 @@ impl Found {
         )
     }
 
-    fn is_json(&self) -> bool {
+    pub fn is_json(&self) -> bool {
         self.path.extension().is_some_and(|extension| {
             JSON_EXTENSIONS
                 .iter()
@@ -166,7 +167,7 @@ impl Browser {
 
     /// What is in a folder, without the links that lead to a place that is not
     /// allowed.
-    fn entries(
+    pub(super) fn entries(
         &self,
         folder: &Path,
     ) -> io::Result<impl Iterator<Item = io::Result<Found>> + use<'_>> {
@@ -177,7 +178,8 @@ impl Browser {
     fn found(&self, entry: &DirEntry) -> Option<Found> {
         let path = entry.path();
         let kind = entry.file_type().ok();
-        let is_folder = if kind.is_some_and(|kind| kind.is_symlink()) {
+        let is_link = kind.is_some_and(|kind| kind.is_symlink());
+        let is_folder = if is_link {
             match self.access.resolve(&path) {
                 Ok(real) => real.is_dir(),
                 Err(failure) if failure.code == ErrorCode::OutsideRoot => return None,
@@ -192,6 +194,7 @@ impl Browser {
             is_utf8: name.to_str().is_some(),
             path,
             is_folder,
+            is_link,
         })
     }
 }

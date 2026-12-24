@@ -122,6 +122,12 @@ impl Watcher {
         self.send(file.parent().map(|folder| Command::Unwatch(folder.into())));
     }
 
+    /// As if the system had told of a change of this file.
+    pub fn mark(&self, file: &File) {
+        lock(&file.disk).is_marked = true;
+        self.marked.notify_one();
+    }
+
     pub fn stop(&self) {
         self.send(Some(Command::Stop));
     }
@@ -300,7 +306,11 @@ impl Files {
             },
         }
         let source = Arc::clone(&lock(&file.disk).source);
-        match compare(&file.path, source.identity(), to_core(file.kind)) {
+        let state = {
+            let _still = self.shared.own_copy.hold(&file.path);
+            compare(&file.path, source.identity(), to_core(file.kind))
+        };
+        match state {
             Ok(DiskState::Same) => lock(&file.disk).told = None,
             Ok(DiskState::Grown(now)) => self.grow(file, now),
             Ok(DiskState::Changed) => self.tell_disk(file, FileChange::Changed),
@@ -355,5 +365,63 @@ impl Files {
         }
         file.grown.fetch_add(1, Ordering::AcqRel);
         file.root.job().start_index(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    use std::time::{Instant, SystemTime};
+
+    use super::*;
+    use crate::browse::Access;
+    use crate::folders::Folders;
+    use crate::pipe::Place;
+    use crate::server::testing::{Hooks, runtime};
+    use crate::server::work::Work;
+
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// The system changes the time of a file first and its size after that. A look
+    /// between the two would tell the pages that the file is another one.
+    #[test]
+    fn a_file_is_not_compared_while_it_is_written() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let path = folders.start.join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+        files.set_own_copy(&path, Place::default());
+        let file = files.open(&path, None).expect("it opens");
+        let is_looked_at = || lock(&file.disk).look != Look::Idle;
+        let wait_until = |what: &str, most: Duration, is_so: &dyn Fn() -> bool| {
+            let until = Instant::now() + most;
+            while !is_so() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(is_so() || most < PATIENCE, "{what}: not in time");
+        };
+        files.write_own_copy(&path, || {
+            let mut writer = OpenOptions::new().append(true).open(&path).expect("a file");
+            let time = SystemTime::now() + Duration::from_secs(60);
+            writer.set_modified(time).expect("another time");
+            files.check(&file);
+            // It waits for the end of this. One that does not wait is over soon.
+            let moment = Duration::from_millis(300);
+            wait_until("a look", moment, &|| !is_looked_at());
+            writer.write_all(b"2\n").expect("the size");
+        });
+        wait_until("the look", PATIENCE, &|| !is_looked_at());
+        assert_eq!(lock(&file.disk).told, None);
+        assert_eq!(lock(&file.disk).source.identity().size, 4);
+        files.stop();
     }
 }

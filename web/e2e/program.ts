@@ -4,9 +4,10 @@
 // Both need `cargo build --release -p bigjson` and, for the program to hold the
 // page, `npm run build` before it.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { existsSync, renameSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, renameSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 /** The root of the repository. */
@@ -47,9 +48,31 @@ export function generate(name: string, { dataset = 'events', records, size }: Ge
   return path;
 }
 
+/**
+ * A copy of a generated file with one line more at its end. It is made once, under
+ * another name, so that the tests that share the file do not see the line.
+ */
+export function withLastLine(path: string, name: string, line: string): string {
+  const copy = join(dirname(path), name);
+  if (existsSync(copy)) return copy;
+  const half = `${copy}.${process.pid}`;
+  copyFileSync(path, half);
+  appendFileSync(half, `${line}\n`);
+  renameSync(half, copy);
+  return copy;
+}
+
+/** Takes a file out of the page cache. Only Linux can be asked for that. */
+export function dropFromMemory(path: string): void {
+  const dd = [`of=${path}`, 'oflag=nocache', 'conv=notrunc,fdatasync', 'count=0', 'status=none'];
+  execFileSync('dd', dd);
+}
+
 export interface Program {
   /** The link that it printed, with the token. */
   readonly url: string;
+  /** Its standard input, if it was started with `piped`. The caller ends it. */
+  readonly input: Writable | null;
   /** Asks it to end, and waits until it has. A second call does nothing. */
   stop(): Promise<void>;
 }
@@ -60,22 +83,31 @@ export interface StartOptions {
   /** The folder in which it is started. */
   cwd?: string;
   files?: string[];
+  /** Something is piped into it. */
+  piped?: boolean;
+  /** All of what is piped into it. */
+  text?: string;
   /** `null`: the program chooses, as for a user. */
   port?: number | null;
+  /** Further options of the command line, such as `--read-only`. */
+  args?: string[];
 }
 
 export async function startProgram(options: StartOptions): Promise<Program> {
-  const { data, files = [], port = 0 } = options;
+  const { data, files = [], port = 0, args: more = [] } = options;
   if (!existsSync(PROGRAM)) throw new Error(`No program at ${PROGRAM}: cargo build --release -p bigjson`);
   const cwd = options.cwd ?? join(data, 'start');
   await mkdir(cwd, { recursive: true });
   // Port 0: the system gives a free port, and none that a browser refuses.
-  const args = ['--no-open', ...(port === null ? [] : ['--port', String(port)]), ...files];
+  const args = ['--no-open', ...(port === null ? [] : ['--port', String(port)]), ...more, ...files];
   const child = spawn(PROGRAM, args, {
     cwd,
     env: { ...process.env, BIGJSON_DATA_DIR: join(data, 'data') },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [options.piped ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
+  // It may end before it has read everything.
+  child.stdin?.on('error', () => {});
+  if (options.text !== undefined) child.stdin?.end(options.text);
   const ended = new Promise<void>((resolve) => child.once('close', () => resolve()));
   const stop = () => end(child, ended);
   // A test run that is stopped leaves no program behind.
@@ -83,7 +115,7 @@ export async function startProgram(options: StartOptions): Promise<Program> {
   process.once('exit', kill);
   void ended.then(() => process.off('exit', kill));
   try {
-    return { url: await linkOf(child), stop };
+    return { url: await linkOf(child), input: child.stdin, stop };
   } catch (error) {
     await stop();
     throw error;

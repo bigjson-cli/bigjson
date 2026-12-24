@@ -262,6 +262,19 @@ pub struct OpenFile {
     /// The number of records in the file, without pending changes. `null` until
     /// the file is indexed; `index.progress` has the number so far.
     pub records: Option<u64>,
+    /// Only for the copy of standard input. Closing that one deletes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub input: Option<InputState>,
+}
+
+/// Whether more of standard input can come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum InputState {
+    Arriving,
+    /// It has ended, or it cannot be read or stored any further.
+    Ended,
 }
 
 /// `file.close`: closes a file for all tabs. Its pending changes are lost. Phase 1.

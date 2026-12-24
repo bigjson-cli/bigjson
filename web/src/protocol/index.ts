@@ -707,6 +707,11 @@ records: number, done: boolean,
 size?: number, };
 
 /**
+ * Whether more of standard input can come.
+ */
+export type InputState = "arriving" | "ended";
+
+/**
  * A kind of violation and the number of records that have it.
  */
 export type KindCount = { 
@@ -815,7 +820,11 @@ pending: number,
  * The number of records in the file, without pending changes. `null` until
  * the file is indexed; `index.progress` has the number so far.
  */
-records: number | null, };
+records: number | null, 
+/**
+ * Only for the copy of standard input. Closing that one deletes it.
+ */
+input?: InputState, };
 
 /**
  * A large record in parts.
