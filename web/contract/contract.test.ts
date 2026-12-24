@@ -4,7 +4,11 @@
 //
 // Not compared are ids, `at` and `bytes`: the demo gives every record the same
 // room in a file that does not exist.
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { suggestedName } from '../src/paths.ts';
 import type {
   ContainerPath,
   FileId,
@@ -301,6 +305,26 @@ describe('the demo server and the program', () => {
     expect(starred).toContainEqual({ text: 'b == 2', starred: true });
     const cleared = await history((tab) => tab.ask('prefs.set', { key: 'historyClear', value: {} }));
     expect(cleared).toEqual([{ text: 'b == 2', starred: true }]);
+  });
+
+  it('a download has the name that the page suggests', async () => {
+    const program = servers[1];
+    if (!program?.openPath || !program.downloadName) throw new Error('unreachable');
+    const folder = await mkdtemp(join(tmpdir(), 'bigjson-names-'));
+    try {
+      for (const name of ['events.log', 'a.b.jsonl', 'data', '.hidden', 'Data.NDJSON']) {
+        const path = join(folder, name);
+        await writeFile(path, '{"a":1}\n');
+        const file = await program.openPath(path);
+        const view = await program.tab.filtered(file, [], 'a == 1');
+        const answer = await program.tab.ask('export', { view: view.id, format: 'jsonl' });
+        if (!('download' in answer)) throw new Error('No download');
+        const stored = await program.downloadName(answer.download);
+        expect(stored, name).toBe(suggestedName(name));
+      }
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 
   it('the profile has the same fields and types', async () => {

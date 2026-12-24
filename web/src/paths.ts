@@ -34,3 +34,12 @@ export function pathText(steps: ValuePath): string {
   }
   return text || '.';
 }
+
+/**
+ * The name of an export of the matches of a file, as the server calls a download: the
+ * last extension is cut, whatever it is, but not that of a name that is only one.
+ */
+export function suggestedName(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return `${dot > 0 ? name.slice(0, dot) : name}.filtered.jsonl`;
+}

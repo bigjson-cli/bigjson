@@ -5,6 +5,7 @@ import { $, h } from './dom.ts';
 import type { Place } from './files.ts';
 import { formatCount, plural } from './format.ts';
 import { type Dialog, openDialog } from './layers.ts';
+import { suggestedName } from './paths.ts';
 import type { ExportAnswer, FileKind, OpenFile } from './protocol/index.ts';
 import type { Session } from './session.ts';
 
@@ -15,7 +16,7 @@ const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path
 function suggestedPath({ path, name }: OpenFile): string {
   const own = nameOf(path);
   const folder = own === name ? path.slice(0, path.length - own.length) : '';
-  return `${folder}${name.replace(/\.(jsonl|ndjson|json)$/i, '')}.filtered.jsonl`;
+  return `${folder}${suggestedName(name)}`;
 }
 
 /** `null`: the user has stopped it. A download is written under a path that means nothing to the user. */
