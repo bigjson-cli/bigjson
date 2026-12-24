@@ -13,7 +13,8 @@ test('zooms in and back', async ({ page, run }) => {
   // Two records below the top are opened, so that there is something to keep.
   const closed = await screen(page);
   const second = Number((await rows(page).nth(2).locator('.num').textContent())?.replaceAll(',', ''));
-  for (const number of [second, second + 1]) {
+  // The lower one first: opening the other pushes it out of the view, and only the page scrolls there.
+  for (const number of [second + 1, second]) {
     await record(page, number.toLocaleString('en-US')).locator('.gut .fold').click();
   }
   const before = await screen(page);
