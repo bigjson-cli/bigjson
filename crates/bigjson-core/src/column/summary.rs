@@ -6,6 +6,10 @@ use super::{Column, Summary};
 use crate::cond::figures;
 use crate::kind::ValueKind;
 
+// All of this is a part of the format that lies on the disk: a filter that was made in
+// another way says that a value is not there, and its records are lost without a sign.
+// See `the_bytes_on_the_disk_stay_the_same`.
+
 /// Bits of the filter for each value.
 const BITS_EACH: usize = 10;
 /// How many of them a value sets. With [`BITS_EACH`] this lets through about one
@@ -52,10 +56,17 @@ fn wider<T: PartialOrd + Copy>(range: Option<(T, T)>, value: T) -> Option<(T, T)
 }
 
 impl Summary {
+    /// Whether it was made of so many records.
+    pub(crate) fn is_for(&self, records: u32) -> bool {
+        self.records == records
+    }
+
     /// `missing` and `too_long`: whether a record has no value, or one that was not
     /// kept.
     pub(super) fn of(column: &Column, missing: bool, too_long: bool) -> Self {
         let mut summary = Self {
+            // No chunk has more.
+            records: u32::try_from(column.records()).unwrap_or(u32::MAX),
             kinds: 0,
             missing,
             too_long,
@@ -115,6 +126,7 @@ impl Summary {
                 | mark(self.numbers.is_some(), NUMBERS)
                 | mark(self.moments.is_some(), MOMENTS),
         );
+        bytes.extend(self.records.to_le_bytes());
         if let Some((low, high)) = self.numbers {
             bytes.extend(low.to_le_bytes());
             bytes.extend(high.to_le_bytes());
@@ -138,6 +150,7 @@ impl Summary {
         if kinds >= 64 || marks >= 32 {
             return None;
         }
+        let records = reader.u32()?;
         let has = |mark| marks & mark != 0;
         let numbers = if has(NUMBERS) {
             let (low, high) = (reader.u64()?, reader.u64()?);
@@ -158,6 +171,7 @@ impl Summary {
         let words = usize::try_from(reader.u32()?).ok()?;
         let (filter, _) = reader.pieces(words, 8)?.as_chunks::<8>();
         reader.end(Self {
+            records,
             kinds,
             missing: has(MISSING),
             too_long: has(TOO_LONG),

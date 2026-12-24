@@ -60,6 +60,8 @@ pub struct Column {
 /// long to keep: that one is in none of its figures.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
+    /// The number of records of the column.
+    records: u32,
     /// The types that occur, one bit for each.
     kinds: u8,
     /// Whether a valid record does not have the field.

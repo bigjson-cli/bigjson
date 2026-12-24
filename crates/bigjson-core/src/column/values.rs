@@ -212,7 +212,7 @@ impl Column {
         self.records() == records as usize
     }
 
-    fn records(&self) -> usize {
+    pub(super) fn records(&self) -> usize {
         match &self.numbers {
             Numbers::InOrder => self.ends.len(),
             Numbers::One(numbers) => numbers.len(),
@@ -292,8 +292,9 @@ impl Column {
 
     /// `None` when the bytes are not those of a column of so many records.
     ///
-    /// The texts are not checked to be JSON: that they are those that were kept is
-    /// for a seal around the bytes to say.
+    /// Of the texts only the first and the last byte are looked at. That they are the
+    /// JSON texts that were kept, a seal around the bytes must say. A condition on a
+    /// column with other texts gives a wrong answer, but it does not panic.
     #[must_use]
     pub fn read(records: u32, bytes: &[u8]) -> Option<Self> {
         let records = usize::try_from(records).ok()?;

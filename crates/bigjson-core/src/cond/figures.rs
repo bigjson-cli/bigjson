@@ -83,6 +83,10 @@ fn key_of_null() -> u64 {
     key(3, &[])
 }
 
+/// `moment`, `Number::written`, `decode_string` and `day_exists` are a part of the format
+/// as well: what they make of a text is in the key, and in the smallest and the largest
+/// value.
+///
 /// FNV-1a, mixed at the end as SplitMix64 does it. Keys lie on the disk, so this
 /// never changes without a new format of the summary.
 fn key(kind: u8, content: &[u8]) -> u64 {

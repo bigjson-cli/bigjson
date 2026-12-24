@@ -2,6 +2,7 @@ use super::chunks::{Asked, TestChunk};
 use super::sets::Sets;
 use super::{Plan, field_path};
 use crate::cancel::Cancel;
+use crate::column::Column;
 use crate::cond::{Condition, ConditionError, compile};
 use crate::error::Error;
 use crate::path::{FieldPath, FieldStep};
@@ -288,6 +289,12 @@ fn false_is_not_unknown() {
     assert_eq!((matches, open), (vec![], vec![]), "unknown or false");
     let (matches, open) = decided("not (a[*].b or \"ppp\")", &chunk);
     assert_eq!((matches, open), (vec![], vec![0, 2]));
+
+    // The same for the early end of `or`: every valid record is true on the left.
+    let chunk = TestChunk::of(&["{\"a\":1}", "ppp", "oops", "{\"a\":2}"], "a");
+    for text in ["exists(a) or \"ppp\"", "not (missing(a) and not \"ppp\")"] {
+        assert_eq!(decided(text, &chunk), (vec![0, 3], vec![1, 2]), "{text}");
+    }
 }
 
 #[test]
@@ -385,6 +392,17 @@ fn a_value_too_long_to_keep_is_never_decided() {
         let chunk = TestChunk::of_values(&[values[0], long, values[1]]);
         assert!(long.len() > crate::limits::FIELD_VALUE_MAX_BYTES, "{text}");
         let matches: Vec<_> = matches.into_iter().map(|at| 2 * at).collect();
+        assert_eq!(decided(text, &chunk), (matches, vec![1]), "{text}");
+    }
+    // Asked record by record.
+    let long = format!("{{\"a\":{digits},\"b\":1}}");
+    let chunk = TestChunk::of(&["{\"a\":1,\"b\":1}", &long, "{\"b\":3}"], "a b");
+    for (text, matches) in [
+        ("a != b", vec![2]),
+        ("missing(a) == ($line > 0)", vec![2]),
+        ("a + $line > 5", vec![0]),
+        ("a > $bytes", vec![]),
+    ] {
         assert_eq!(decided(text, &chunk), (matches, vec![1]), "{text}");
     }
 }
@@ -485,6 +503,16 @@ fn a_summary_saves_the_column() {
         let texts = [&record(dates[0])[..], &record(dates[1]), other];
         let chunk = TestChunk::of(&texts, "x");
         assert_eq!(decided(around, &chunk), (vec![0, 1], vec![]), "{other}");
+        assert!(chunk.asked().contains(&Asked::Column(0)), "{other}");
+    }
+    for (other, text) in [
+        ("{}", "x > 0"),
+        ("{\"x\":\"7\"}", "x > 0"),
+        ("{\"x\":null}", "x < 9"),
+        ("{\"x\":[7]}", "x >= 0"),
+    ] {
+        let chunk = TestChunk::of(&["{\"x\":1}", "{\"x\":2.5}", other], "x");
+        assert_eq!(decided(text, &chunk), (vec![0, 1], vec![]), "{other}");
         assert!(chunk.asked().contains(&Asked::Column(0)), "{other}");
     }
     // Broken records say nothing about the others.
@@ -629,7 +657,7 @@ fn a_plan_of_another_condition_is_a_fault() {
 
 #[test]
 fn a_column_of_another_chunk_is_not_used() {
-    let mut chunk = TestChunk::of_values(&["1", "2", "1"]);
+    let mut chunk = TestChunk::of_values(&["1", "2", "7"]);
     for values in [
         &["1", "2"][..],
         &["1", "1", "1", "1"],
@@ -637,7 +665,128 @@ fn a_column_of_another_chunk_is_not_used() {
         &[],
     ] {
         chunk.columns = TestChunk::of_values(values).columns;
-        assert_eq!(decided("exists(x)", &chunk), (vec![], vec![0, 1, 2]));
+        // The second and the third ask the summary first.
+        for text in ["exists(x)", "x == 7", "x < 0"] {
+            assert_eq!(
+                decided(text, &chunk),
+                (vec![], vec![0, 1, 2]),
+                "{text}, {values:?}"
+            );
+        }
+    }
+}
+
+/// The number of a text needs one byte up to 253 different texts, and then two or four.
+#[test]
+fn many_different_values_are_decided() {
+    for (different, count) in [(300, 700), (70_000, 72_000)] {
+        let record = |at: usize| {
+            // Not in the order of the records, and the last ones come again.
+            let value = at * 7_919 % different;
+            match at % 100 {
+                7 => format!("{{\"b\":{value}}}"),
+                8 => format!("{{\"a\":{value}"),
+                _ => format!("{{\"a\":{value},\"b\":{}}}", at * 31 % different),
+            }
+        };
+        let texts: Vec<_> = (0..count).map(record).collect();
+        let texts: Vec<_> = texts.iter().map(|text| &text[..]).collect();
+        let chunk = TestChunk::of(&texts, "a b");
+        let values = chunk.different_values();
+        assert!(
+            values.iter().all(|&found| found > different * 9 / 10),
+            "{values:?}"
+        );
+        for text in [
+            format!("a > {}", different / 3),
+            "a > b".to_owned(),
+            "a + 101 > $line".to_owned(),
+        ] {
+            let (matches, open) = decided(&text, &chunk);
+            assert!(open.is_empty(), "{text}");
+            assert!(
+                matches.len() > count / 10 && matches.len() < count * 9 / 10,
+                "{text}"
+            );
+        }
+    }
+}
+
+/// A seal keeps such columns away. Without one the answer is wrong, and nothing worse.
+#[test]
+fn texts_that_are_no_json_do_not_panic() {
+    let texts = [
+        "5+80",
+        "- 7",
+        "-",
+        "1e",
+        "1..2",
+        "7é",
+        "t",
+        "nope",
+        "\"\\\"",
+        "\"\\u00\"",
+        "\"a\"b\"",
+        "[5+80]",
+        "[,]",
+        "[}]",
+        "[\"]",
+        "{\"a\"}",
+        "{:}",
+        "{\"a\":5+80}",
+        "{{}",
+        "[[]",
+        "[:-]",
+    ];
+    let mut bytes = vec![0];
+    bytes.extend(
+        u32::try_from(texts.len())
+            .expect("it is small")
+            .to_le_bytes(),
+    );
+    for text in texts {
+        bytes.extend(
+            u16::try_from(text.len())
+                .expect("it is short")
+                .to_le_bytes(),
+        );
+    }
+    bytes.extend(texts.concat().bytes());
+    let count = u32::try_from(texts.len()).expect("it is small");
+    let column = Column::read(count, &bytes).expect("it has the form of a column");
+    let mut chunk = TestChunk::of_values(&vec!["1"; texts.len()]);
+    // One that never decides by itself.
+    let long = format!("\"{}\"", "a".repeat(2_000));
+    let mut values = vec!["1"; texts.len()];
+    values[0] = &long;
+    let summary = TestChunk::of_values(&values)
+        .columns
+        .remove(0)
+        .expect("it is there")
+        .0;
+    chunk.columns = vec![Some((summary, column))];
+    for text in [
+        "x > 0",
+        "x == x",
+        "x + 1 > 2",
+        "-x < 5",
+        "x is unique",
+        "x is integer",
+        "x is json",
+        "x is empty",
+        "len(x) > 1",
+        "lower(x) == \"a\"",
+        "x.a == 5",
+        "x[0] > 1",
+        "x[-1] == x[*]",
+        "any(x, . == 5 or a > 1 or \"5\")",
+        "x contains 5",
+        "x matches /a/",
+        "x == 1",
+        "x >= 2026-12-15",
+    ] {
+        let decided = chunk.decide(&condition(text)).expect("it is served");
+        assert!(decided.is_ok(), "{text}");
     }
 }
 

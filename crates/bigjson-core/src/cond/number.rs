@@ -41,7 +41,8 @@ impl Number {
             None => (digits, 0),
         };
         let (before, after) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-        let digit = |byte: u8| i128::from(byte - b'0');
+        // A text that is no number gives any number, and no panic.
+        let digit = |byte: u8| i128::from(byte.wrapping_sub(b'0'));
         let all = || before.bytes().chain(after.bytes());
 
         // The number is `kept` digits, read as an integer, times ten to the

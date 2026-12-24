@@ -124,6 +124,7 @@ impl<'a> Chunk<'a> {
         if let Some(question) = Question::of(&test.kind, self.served) {
             let summary = self.columns.summary(question.field)?;
             self.go_on()?;
+            let summary = summary.filter(|summary| summary.is_for(self.records.len()));
             let Some(summary) = summary else {
                 return Ok(self.open(broken_is_unknown));
             };

@@ -52,6 +52,11 @@ pub trait ChunkColumns {
     /// `None`: the index of this field does not have the chunk. Every test that reads
     /// the field is then as if it had no index.
     ///
+    /// It must be the summary of [`column`](Self::column), and both must describe the
+    /// chunk of [`records`](Self::records). It is asked first, and often the column is
+    /// not asked for at all. Here only the number of records is compared: a summary of
+    /// another chunk with as many records is believed, and gives wrong results.
+    ///
     /// # Errors
     ///
     /// Any error ends [`Condition::on_columns`] with it.
@@ -83,8 +88,9 @@ impl Condition {
         plan::plan(&self.program, fields)
     }
 
-    /// What the columns of a chunk say about its records. `plan` is that of this
-    /// condition.
+    /// What the columns of a chunk say about its records. `plan` must be that of
+    /// this condition. One of another condition of the same form is not noticed and
+    /// gives wrong results: that of `a == 1` used for `b == 1` looks at `a`.
     ///
     /// # Errors
     ///
