@@ -72,12 +72,17 @@ export function mountOpenFiles(session: Session): OpenFiles {
   return { open };
 }
 
+/** Starts at a root: `/`, `C:\` or `\\server`. */
+const ABSOLUTE = /^(?:\/|[a-z]:[\\/]|\\\\)/i;
+
 /** One showing of the dialog. It starts fresh every time. */
 function showBrowser(session: Session, closed: () => void): void {
   const { client } = session;
   const chosen = new Set<string>();
   /** The folder that is listed; empty before the first answer. */
   let folder = '';
+  /** What this page has written into the path field, until the user changes it. */
+  let written = '';
   let entries: FsEntry[] = [];
   let all = false;
   let listed = 0;
@@ -222,9 +227,14 @@ function showBrowser(session: Session, closed: () => void): void {
 
   /** Goes to a folder by a click: the path field follows. */
   async function show(path: string): Promise<void> {
+    const before = input.value;
     const result = await load(path);
     if (result === true) {
-      input.value = withSeparator(folder);
+      // What was typed since then is newer.
+      if (input.value === before) {
+        written = withSeparator(folder);
+        input.value = written;
+      }
       tell([]);
     } else if (result && result.code !== 'bad_request') tell([result.message]);
   }
@@ -315,6 +325,11 @@ function showBrowser(session: Session, closed: () => void): void {
   }
 
   input.oninput = () => {
+    // A whole path that is put behind the folder, all at once, is meant alone. The
+    // folder can appear just before a paste.
+    const added = written && input.value.startsWith(written) ? input.value.slice(written.length) : '';
+    if (added.length > 1 && ABSOLUTE.test(added)) input.value = added;
+    written = '';
     // What was selected does not stand for another path: `Enter` must not open it.
     if (chosen.size > 0) {
       chosen.clear();
