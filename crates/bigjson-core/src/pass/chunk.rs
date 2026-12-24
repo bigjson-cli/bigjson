@@ -69,6 +69,11 @@ impl Job {
             alone,
         };
         let records = self.container.walk(&self.chunk, how, &mut |walked| {
+            // Also here, because a test can be slow and ignore the signal, and one
+            // read can hold very many records.
+            if self.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
             last_end = walked.record.text_end;
             if walked.text.is_some_and(|text| self.test.cannot_match(text)) {
                 return Ok(());

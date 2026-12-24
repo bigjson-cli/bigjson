@@ -6,7 +6,7 @@ use crate::cancel::Cancel;
 use crate::limits::CHUNK_BYTES;
 
 /// How much work is done between two questions, in units.
-const UNITS: usize = 4_096;
+pub(super) const UNITS: usize = 4_096;
 
 /// So many bytes of a scan are one unit. A comparison of two values is one, too.
 const UNIT_BYTES: usize = CHUNK_BYTES as usize / UNITS;
@@ -15,6 +15,8 @@ const UNIT_BYTES: usize = CHUNK_BYTES as usize / UNITS;
 thread_local! {
     /// How often this thread has asked a signal.
     pub(super) static ASKED: Cell<usize> = const { Cell::new(0) };
+    /// After so many questions the signal that is asked is set.
+    pub(super) static SET_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 /// The signal, and how much was done since it was last asked.
@@ -65,7 +67,15 @@ impl<'c> Watch<'c> {
     #[cold]
     fn ask(&self) -> bool {
         #[cfg(test)]
-        ASKED.with(|asked| asked.set(asked.get() + 1));
+        {
+            ASKED.set(ASKED.get() + 1);
+            if let Some(left) = SET_AFTER.get() {
+                SET_AFTER.set(left.checked_sub(1));
+                if left <= 1 {
+                    self.cancel.cancel();
+                }
+            }
+        }
         let stop = self.cancel.is_cancelled();
         self.left.set(if stop { 0 } else { UNITS });
         !stop
