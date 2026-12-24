@@ -412,21 +412,22 @@ impl Files {
 
     /// Tells all pages which files are open, a moment later and once for all calls
     /// that come until then. When many files are closed, the whole list would
-    /// otherwise go out for each of them.
-    pub(crate) fn tell_files_soon(&self) {
+    /// otherwise go out for each of them. Whether this call is the first of them.
+    pub(crate) fn tell_files_soon(&self) -> bool {
         if self.shared.is_list_due.swap(true, Ordering::AcqRel) {
-            return;
+            return false;
         }
         let shared = Arc::downgrade(&self.shared);
         self.shared.runtime.spawn(async move {
             tokio::time::sleep(LIST_PAUSE).await;
             if let Some(shared) = shared.upgrade() {
-                // Before the list is made: a file that is closed after this is
-                // told by the next task.
+                let hub = lock(&shared.hub);
+                // A file that is closed after this is told by the next task.
                 shared.is_list_due.store(false, Ordering::Release);
-                lock(&shared.hub).tell_files();
+                hub.tell_files();
             }
         });
+        true
     }
 
     /// Tells the pages of a failure that no request has caused. Without a page
@@ -685,6 +686,30 @@ mod tests {
 
     use super::*;
     use crate::server::testing::runtime;
+
+    #[test]
+    fn the_list_is_told_once_for_many_closes() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let folders = Folders::under(folder.path(), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let files = Files::new(folders, access, false, Work::new(), Hooks::default());
+        let hub = files.hub();
+        // Nothing is told as long as the hub is held.
+        let first = [(); 3].map(|()| files.tell_files_soon());
+        assert_eq!(first, [true, false, false]);
+        drop(hub);
+        let tab = files.hub().add_tab().expect("it runs");
+        tab.is_greeted.store(true, Ordering::Release);
+        files.tell_files_soon();
+        let told = async { tokio::time::timeout(Duration::from_secs(20), tab.next()).await };
+        let told = runtime.block_on(told).expect("no list came");
+        assert!(told.expect("the tab is open").contains("files.updated"));
+        // The next close is told again.
+        assert!(files.tell_files_soon());
+        files.stop();
+    }
 
     #[test]
     fn opening_a_document_can_be_stopped() {
