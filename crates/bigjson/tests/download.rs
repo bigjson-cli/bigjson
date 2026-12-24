@@ -9,7 +9,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use bigjson::server::testing::offer_download;
+use bigjson::server::testing::{Hooks, offer_download, running_downloads};
 use percent_encoding::percent_decode_str;
 use support::http::{Answer, connect, read_head, write_head};
 use support::server::{Place, Server, is_empty};
@@ -232,6 +232,26 @@ fn a_download_that_breaks_off_leaves_no_file() {
     drop(begin(&server, &id));
     wait_until("the file is deleted", || is_empty(&folder(&server.place)));
     assert_nothing(&server, &get(&server, &id));
+}
+
+#[test]
+fn a_download_that_nobody_reads_is_ended() {
+    let hooks = Hooks {
+        download_pause_max: Some(Duration::from_millis(100)),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let id = offer(&server, &vec![7; LARGE / 4], "a.json");
+    let (mut stream, length) = begin(&server, &id);
+    // The client is still there, and reads nothing.
+    wait_until("the download is ended", || {
+        running_downloads(server.running()) == 0
+    });
+    assert!(is_empty(&folder(&server.place)));
+    let mut rest = Vec::new();
+    // The connection may also be reset.
+    let _ = stream.read_to_end(&mut rest);
+    assert!((rest.len() as u64) < length);
 }
 
 #[test]

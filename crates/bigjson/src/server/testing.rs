@@ -37,6 +37,8 @@ pub struct Hooks {
     pub profile: Option<Arc<MakeProfile>>,
     /// How long an upload may send nothing.
     pub upload_pause_max: Option<Duration>,
+    /// How long the browser may take nothing of a download.
+    pub download_pause_max: Option<Duration>,
 }
 
 /// How long changes on disk are collected before a file is looked at.
@@ -65,6 +67,12 @@ pub fn offer_download(
         None => downloads.offer(file, name.to_owned()),
     };
     id.expect("the file is offered")
+}
+
+/// How many downloads are being sent.
+#[must_use]
+pub fn running_downloads(server: &Running) -> usize {
+    server.app.downloads.running()
 }
 
 /// How many `profile.get` wait for the first profile of an open file.
