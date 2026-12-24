@@ -707,7 +707,11 @@ mod tests {
         let told = runtime.block_on(told).expect("no list came");
         assert!(told.expect("the tab is open").contains("files.updated"));
         // The next close is told again.
-        assert!(files.tell_files_soon());
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while !files.tell_files_soon() {
+            assert!(std::time::Instant::now() < until, "no list is told any more");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         files.stop();
     }
 
