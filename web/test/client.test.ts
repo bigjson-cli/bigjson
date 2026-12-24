@@ -142,6 +142,50 @@ it('an abort sends cancel', async () => {
   expect(connection.sent).toHaveLength(3);
 });
 
+describe('a request whose end is waited for', () => {
+  /** An export that was sent and then stopped, and what became of it. */
+  function stopped() {
+    const { client, connection } = opened();
+    const stop = new AbortController();
+    const fields = { view: 1, format: 'jsonl' } as const;
+    const ended = vi.fn();
+    const answer = client.request('export', fields, stop.signal, { waitsForEnd: true });
+    answer.then(ended, ended);
+    const target = connection.sent[1]?.id;
+    stop.abort();
+    expect(connection.sent.slice(2)).toEqual([{ id: expect.any(Number), op: 'cancel', target }]);
+    return { client, connection, stop, answer, ended, target };
+  }
+
+  it('gives the answer that came all the same', async () => {
+    const { connection, answer, ended, target } = stopped();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ended).not.toHaveBeenCalled(); // still waiting
+    connection.receive({ re: connection.sent[2]?.id }); // that of the `cancel`
+    connection.receive({ re: target, records: 5, skipped: 0, path: '/a' });
+    expect(await answer).toMatchObject({ records: 5, path: '/a' });
+  });
+
+  it('rejects when the server has stopped it', async () => {
+    const { connection, answer, target } = stopped();
+    connection.receive({ ev: 'error', re: target, code: 'cancelled', message: 'It was stopped.' });
+    await expect(answer).rejects.toMatchObject({ code: 'cancelled', message: 'It was stopped.' });
+  });
+
+  it('rejects when the connection is lost', async () => {
+    const { connection, answer } = stopped();
+    connection.close();
+    await expect(answer).rejects.toMatchObject({ code: 'disconnected' });
+  });
+
+  it('is not sent when it was stopped before', async () => {
+    const { client, connection } = opened();
+    const answer = client.request('fs.recent', {}, AbortSignal.abort(), { waitsForEnd: true });
+    await expect(answer).rejects.toMatchObject({ code: 'cancelled' });
+    expect(connection.ops).toEqual(['hello']);
+  });
+});
+
 it('an error keeps its span', async () => {
   const { client, connection } = opened();
   const answer = client.openView({ file: 1, container: [], spec: { mode: 'filter', text: 'a ==' } });

@@ -28,7 +28,8 @@ export default {
     let skipped = 0;
     for (let at = 0; !index.done || at < container.count; ) {
       await (at < index.records ? server.pace.next() : index.next(signal));
-      if (signal.aborted) break; // answered with `cancelled` already
+      // It is answered with this already. No file is left.
+      if (signal.aborted) throw new Refusal('cancelled', 'The request was stopped.');
       for (const end = Math.min(at + server.pace.records, index.records); at < end; at++) {
         const record = container.record(at);
         if (filter && !matches(filter, record, at)) continue;

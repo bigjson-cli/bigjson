@@ -802,14 +802,17 @@ export class Session {
     this.emit('history');
   }
 
-  /** Rejects with a `RequestError`; an aborted `signal` stops the writing. */
+  /**
+   * Rejects with a `RequestError`; an aborted `signal` stops the writing. The export may
+   * be done by then, so also after an abort this settles with what the server says.
+   */
   async exportMatches(
     to: { format: FileKind; path?: string; overwrite?: boolean },
     signal: AbortSignal,
   ): Promise<ExportAnswer> {
     const view = this.place?.windows?.view.id;
     if (view === undefined) throw new RequestError('not_open', 'These records are not open.');
-    return this.client.request('export', { view, ...to }, signal);
+    return this.client.request('export', { view, ...to }, signal, { waitsForEnd: true });
   }
 
   /** The server has closed a view, because the file was reloaded. */

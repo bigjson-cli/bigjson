@@ -781,6 +781,34 @@ it('an export names the view', async () => {
   await expect(session.exportMatches(to, signal)).rejects.toMatchObject({ code: 'not_open' });
 });
 
+it('a stopped export says how it ended', async () => {
+  const step = new Stepper();
+  const { session, backend } = await show(undefined, { filtering: { records: 1_000, step } });
+  await session.setFilter('n < 10');
+  const path = '/tmp/out.jsonl';
+  const start = () => {
+    const stop = new AbortController();
+    return { stop, answer: session.exportMatches({ format: 'jsonl', path }, stop.signal) };
+  };
+  // Stopped in the middle: there is no file, so the next one finds none.
+  const first = start();
+  const refused = expect(first.answer).rejects.toMatchObject({ code: 'cancelled' });
+  await settle();
+  first.stop.abort();
+  await refused;
+  step.next();
+  await settle();
+
+  // The last record was written already when the user stopped it.
+  const second = start();
+  await settle();
+  backend.reply = ({ op }) => (op === 'cancel' ? 'hold' : undefined);
+  second.stop.abort();
+  step.next();
+  expect(await second.answer).toMatchObject({ records: 10, path });
+  backend.release();
+});
+
 it('the strip stays folded', async () => {
   const server = new DemoServer({ samples: [] });
   const { session, backend } = await showView({ samples: [numbered(10)] });

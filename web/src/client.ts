@@ -58,8 +58,16 @@ export interface Client {
    * Rejects with a `RequestError`. An aborted `signal` sends `cancel`; the promise
    * then rejects with `cancelled`. While there is no connection, a request is
    * refused with `disconnected`; only one from before the first `hello` waits.
+   *
+   * With `waitsForEnd` an abort sends `cancel` too, but the promise settles only with
+   * what the server says: the answer, if the request was done all the same, or its error.
    */
-  request<O extends Op>(op: O, fields: Fields<O>, signal?: AbortSignal): Promise<Answers[O]>;
+  request<O extends Op>(
+    op: O,
+    fields: Fields<O>,
+    signal?: AbortSignal,
+    options?: { waitsForEnd?: boolean },
+  ): Promise<Answers[O]>;
   /** Like `request('view.open')`; `stopCount` works as long as the view is open. */
   openView(fields: Fields<'view.open'>): Promise<{ view: View; stopCount(): void }>;
   /**
@@ -136,7 +144,12 @@ class ProtocolClient implements Client {
     this.#connect();
   }
 
-  request<O extends Op>(op: O, fields: Fields<O>, signal?: AbortSignal): Promise<Answers[O]> {
+  request<O extends Op>(
+    op: O,
+    fields: Fields<O>,
+    signal?: AbortSignal,
+    options: { waitsForEnd?: boolean } = {},
+  ): Promise<Answers[O]> {
     return new Promise((resolve, reject) => {
       const cancelled = () => reject(new RequestError('cancelled', 'The request was stopped.'));
       if (signal?.aborted) {
@@ -144,6 +157,10 @@ class ProtocolClient implements Client {
         return;
       }
       const stop = () => {
+        if (options.waitsForEnd) {
+          this.#sendCancel(id);
+          return;
+        }
         this.#cancel(id);
         cancelled();
       };
