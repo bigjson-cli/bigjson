@@ -41,9 +41,9 @@ missing(trace_id)
 ```
 
 The status bar shows the matches as they are counted; `Cancel` there stops the
-count. The clock beside the input lists your recent filters, the `?` shows the
-syntax, and the suggested conditions below can be clicked (Shift-click adds one
-with `and`). The [conditions reference](docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md)
+count. The two buttons beside the input show your recent filters and the syntax,
+and the suggested conditions below can be clicked (Shift-click adds one with
+`and`). The [conditions reference](docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md)
 describes the whole language.
 
 `Export…` writes the matching records to a path, or downloads them, as JSONL or as
