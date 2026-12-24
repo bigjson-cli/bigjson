@@ -137,6 +137,11 @@ pub struct Reads {
     /// The meta fields, each once, in the order of [`MetaField`].
     pub meta: Vec<MetaField>,
     /// `fields` was cut: the condition reads more than are listed.
+    ///
+    /// A caller must look at it before it draws anything from a field that is
+    /// not in `fields`. When it is true, any field can matter: a change of any
+    /// value can change the result, and a message must not name `fields` as all
+    /// that is read. It is only about fields: `meta` is always whole.
     pub more: bool,
 }
 
@@ -206,6 +211,11 @@ pub enum Content<'a> {
 ///
 /// A thread that compiles, analyses or tests conditions has a stack of
 /// [`STACK_BYTES`], because a condition can be nested 200 levels deep.
+///
+/// The memory that this needs grows with the length of the text and not faster,
+/// whatever the text is: at most about 270 bytes for each byte of it, and up to
+/// 10 MiB for each of at most 100 regular expressions. So a caller sets a limit
+/// for the length.
 ///
 /// # Errors
 ///

@@ -130,12 +130,19 @@ impl<'a> Record<'a> {
             MetaField::Line => self.subject.number.map_or(Val::Missing, count),
             MetaField::Bytes => count(self.bytes),
             MetaField::Valid => Val::Boolean(self.valid),
-            MetaField::Raw => Val::Text(self.readable().clone()),
+            MetaField::Raw if self.is_worked_on() => Val::Text(self.readable().clone()),
+            MetaField::Raw => Val::Missing,
             MetaField::Key => {
                 let key = self.subject.key.map(Cow::Borrowed);
                 key.map_or(Val::Missing, Val::Text)
             }
         }
+    }
+
+    /// Notes that the whole text is about to be gone through, and says whether to
+    /// do it.
+    fn is_worked_on(&self) -> bool {
+        self.watch.scans(self.text.unwrap_or_default())
     }
 
     /// Whether the text holds `needle`. A text that is valid UTF-8 is found in
@@ -144,9 +151,10 @@ impl<'a> Record<'a> {
     fn contains(&self, needle: &memchr::memmem::Finder<'_>) -> bool {
         let found = |text: &[u8]| needle.find(text).is_some();
         let replaced = "\u{fffd}".as_bytes();
-        found(self.text.unwrap_or_default())
-            || (memchr::memmem::find(needle.needle(), replaced).is_some()
-                && found(self.readable().as_bytes()))
+        self.is_worked_on()
+            && (found(self.text.unwrap_or_default())
+                || (memchr::memmem::find(needle.needle(), replaced).is_some()
+                    && found(self.readable().as_bytes())))
     }
 }
 
@@ -256,10 +264,12 @@ impl<'a> Place<'_, 'a> {
                 negated,
                 list,
             } => self.is_in::<O>(value, *negated, list),
-            TestKind::Matches(value, regex) => self.read::<O>(value).some::<O>(
-                self.watch(),
-                |value| matches!(value, Val::Text(text) if regex.is_match(text)),
-            ),
+            TestKind::Matches(value, regex) => {
+                self.read::<O>(value).some::<O>(self.watch(), |value| {
+                    matches!(value, Val::Text(text)
+                        if self.watch().scans(text.as_bytes()) && regex.is_match(text))
+                })
+            }
             TestKind::Is {
                 value,
                 negated,
@@ -314,16 +324,17 @@ impl<'a> Place<'_, 'a> {
     fn finds<O: Outside>(self, needle: &memchr::memmem::Finder<'_>) -> bool {
         match self.start.item {
             None => self.record.contains(needle),
-            Some(item) => {
-                item_text::<O>(item).is_some_and(|text| needle.find(text.as_bytes()).is_some())
-            }
+            Some(item) => item_text::<O>(item, self.watch())
+                .is_some_and(|text| needle.find(text.as_bytes()).is_some()),
         }
     }
 
     fn finds_pattern<O: Outside>(self, regex: &regex::Regex) -> bool {
         match self.start.item {
-            None => regex.is_match(self.record.readable()),
-            Some(item) => item_text::<O>(item).is_some_and(|text| regex.is_match(&text)),
+            None => self.record.is_worked_on() && regex.is_match(self.record.readable()),
+            Some(item) => {
+                item_text::<O>(item, self.watch()).is_some_and(|text| regex.is_match(&text))
+            }
         }
     }
 
@@ -392,8 +403,8 @@ impl<'a> Place<'_, 'a> {
                     value.kind().map_or("missing", ValueKind::name),
                 )),
             },
-            Function::Lower => |value, _| change_text::<O>(value, str::to_lowercase),
-            Function::Upper => |value, _| change_text::<O>(value, str::to_uppercase),
+            Function::Lower => |value, watch| change_text::<O>(value, watch, str::to_lowercase),
+            Function::Upper => |value, watch| change_text::<O>(value, watch, str::to_uppercase),
             Function::Any | Function::All | Function::Count => |_, _| Val::Missing,
         };
         values.map(watch, change)
@@ -420,10 +431,12 @@ impl<'a> Place<'_, 'a> {
         let mut found = Vec::new();
         let mut values = O::items(&items.scope.picker, array, self.watch());
         let mut tally = Tally::new(items.function);
+        // Each item, and the places for its fields.
+        let work = 1 + items.scope.paths.len();
         while let Some(item) = values.next(&mut found) {
             let item = picked(array, Some(item));
             let passes = self.item::<O>(items, &item, Found::In(array, &found));
-            if tally.is_decided_by(passes) || !self.watch().go_on(1) {
+            if tally.is_decided_by(passes) || !self.watch().go_on(work) {
                 break;
             }
         }
@@ -436,6 +449,7 @@ impl<'a> Place<'_, 'a> {
         let is_deep = paths.iter().any(|path| !path.is_empty());
         let mut found = Vec::new();
         let mut tally = Tally::new(items.function);
+        let work = 1 + paths.len();
         for item in fan.iter::<O>(self.watch()) {
             let places = match item {
                 Val::Json(ValueKind::Array | ValueKind::Object, json) if is_deep => {
@@ -447,7 +461,7 @@ impl<'a> Place<'_, 'a> {
                 _ => Found::Item,
             };
             let passes = self.item::<O>(items, &item, places);
-            if tally.is_decided_by(passes) || !self.watch().go_on(1) {
+            if tally.is_decided_by(passes) || !self.watch().go_on(work) {
                 break;
             }
         }
@@ -512,8 +526,8 @@ impl Tally {
 
 // ------------------------------------------------------- tests on single values
 
-fn read<'a, O: Outside>(value: Val<'a>, _: &'a Watch<'a>) -> Val<'a> {
-    value.read::<O>()
+fn read<'a, O: Outside>(value: Val<'a>, watch: &'a Watch<'a>) -> Val<'a> {
+    value.read::<O>(watch)
 }
 
 /// Both values have been read.
@@ -526,7 +540,7 @@ fn compare<O: Outside>(
     if matches!(a, Val::NoNumber) || matches!(b, Val::NoNumber) {
         return false;
     }
-    let order = || order::<O>(a, b);
+    let order = || order::<O>(a, b, watch);
     match comparison {
         Comparison::Equal => equal::<O>(a, b, watch),
         Comparison::NotEqual => !equal::<O>(a, b, watch),
@@ -547,11 +561,17 @@ fn test_text<'a, O: Outside>(
     if test == TextTest::Contains
         && let Some(mut items) = a.items::<O>(watch)
     {
-        return items.any(|item| equal::<O>(&item.read::<O>(), b, watch));
+        return items.any(|item| equal::<O>(&item.read::<O>(watch), b, watch));
     }
     let (Val::Text(a), Val::Text(b)) = (a, b) else {
         return false;
     };
+    // The other text is only gone through when it is changed, but it can be the
+    // longer one then.
+    let changed = test == TextTest::Icontains;
+    if !watch.scans(a.as_bytes()) || (changed && !watch.scans(b.as_bytes())) {
+        return false;
+    }
     match test {
         TextTest::Contains => a.contains(&**b),
         TextTest::Icontains => a.to_lowercase().contains(&b.to_lowercase()),
@@ -563,7 +583,8 @@ fn test_text<'a, O: Outside>(
 fn is_kind<O: Outside>(value: &Val<'_>, kind: Kind, watch: &Watch<'_>) -> bool {
     let text = |test: &dyn Fn(&str) -> bool| match value.kind() {
         Some(ValueKind::String) => {
-            matches!(value.clone().read::<O>(), Val::Text(text) if test(&text))
+            matches!(value.clone().read::<O>(watch), Val::Text(text)
+                if watch.scans(text.as_bytes()) && test(&text))
         }
         _ => false,
     };
@@ -571,7 +592,7 @@ fn is_kind<O: Outside>(value: &Val<'_>, kind: Kind, watch: &Watch<'_>) -> bool {
         Kind::Type(kind) => value.kind() == Some(kind),
         Kind::Integer => {
             value.kind() == Some(ValueKind::Number)
-                && matches!(value.clone().read::<O>(), Val::Number(number) if number.is_whole())
+                && matches!(value.clone().read::<O>(watch), Val::Number(number) if number.is_whole())
         }
         Kind::Format(format) => text(&|text| O::has_format(format, text)),
         Kind::Json => text(&|text| O::is_json(text.as_bytes(), watch)),
@@ -585,17 +606,21 @@ fn is_kind<O: Outside>(value: &Val<'_>, kind: Kind, watch: &Watch<'_>) -> bool {
     }
 }
 
-fn change_text<O: Outside>(value: Val<'_>, change: fn(&str) -> String) -> Val<'_> {
-    match value.read::<O>() {
-        Val::Text(text) => Val::Text(Cow::Owned(change(&text))),
+fn change_text<'a, O: Outside>(
+    value: Val<'a>,
+    watch: &'a Watch<'a>,
+    change: fn(&str) -> String,
+) -> Val<'a> {
+    match value.read::<O>(watch) {
+        Val::Text(text) if watch.scans(text.as_bytes()) => Val::Text(Cow::Owned(change(&text))),
         Val::NoNumber => Val::NoNumber,
         _ => Val::Missing,
     }
 }
 
 fn length<'a, O: Outside>(value: Val<'a>, watch: &'a Watch<'a>) -> Val<'a> {
-    let length = match value.read::<O>() {
-        Val::Text(text) => text.chars().count(),
+    let length = match value.read::<O>(watch) {
+        Val::Text(text) if watch.scans(text.as_bytes()) => text.chars().count(),
         Val::Json(ValueKind::Array, json) => O::children(json, watch).count(),
         Val::Json(_, json) => {
             let names = O::children(json, watch).filter_map(|child| child.key);
@@ -611,7 +636,16 @@ fn length<'a, O: Outside>(value: Val<'a>, watch: &'a Watch<'a>) -> Val<'a> {
 
 /// The text that a search inside `any`, `all` and `count` looks at (Conditions
 /// reference, section 9). `None` when the item is missing.
-fn item_text<'t, O: Outside>(item: &'t Val<'_>) -> Option<Cow<'t, str>> {
+fn item_text<'t, O: Outside>(item: &'t Val<'_>, watch: &Watch<'_>) -> Option<Cow<'t, str>> {
+    // Once to read the text, and once for what is done with it.
+    let bytes = match item {
+        Val::Text(text) => text.as_bytes(),
+        Val::Json(_, json) => json,
+        _ => &[],
+    };
+    if !(watch.scans(bytes) && watch.scans(bytes)) {
+        return None;
+    }
     Some(match item {
         Val::Missing | Val::NoNumber | Val::Moment(_) => return None,
         Val::Text(text) => Cow::Borrowed(text),
@@ -636,7 +670,9 @@ mod tests {
     use crate::cond::parse;
     use crate::cond::program::program;
     use crate::cond::stand_in::StandIn;
+    use crate::cond::watch::ASKED;
     use crate::formats::Format;
+    use crate::limits::CHUNK_BYTES;
     use crate::scan::Child;
 
     /// The result with the real modules, which is that with the stand-in.
@@ -1267,6 +1303,72 @@ mod tests {
                 matches!(found, Err(Error::Cancelled)),
                 "{condition}: {found:?}"
             );
+        }
+    }
+
+    /// Each operation on a text of a chunk asks the signal, however few tests
+    /// there are. The numbers say how many operations a test has.
+    #[test]
+    fn work_on_long_texts_asks_the_signal() {
+        const TIMES: usize = 3;
+        let long = "x".repeat(usize::try_from(CHUNK_BYTES).expect("it is small"));
+        let record = format!(r#"{{"a":"{long}y","b":"{long}z","c":["{long}y"],"d":["{long}z"]}}"#);
+        for (condition, operations) in [
+            ("a icontains \"q\"", 2),
+            ("a contains \"q\"", 2),
+            ("a startswith \"q\"", 1),
+            ("a == b", 3),
+            ("a > b", 3),
+            ("a matches /q/", 2),
+            ("\"q\"", 1),
+            ("/q/", 1),
+            ("$raw contains \"q\"", 2),
+            ("$raw matches /q/", 2),
+            ("lower($raw) contains \"q\"", 3),
+            ("lower(upper(a)) == \"q\"", 3),
+            ("len(a) == 1", 2),
+            ("len($raw) == 1", 2),
+            ("a is email", 2),
+            ("a is empty", 1),
+            ("any(c, \"q\")", 2),
+            ("any(c, /q/)", 2),
+            ("c contains \"q\"", 2),
+            ("c == d", 2),
+        ] {
+            let text = [condition; TIMES].join(" or ");
+            let program = program::<Core>(&parse::<Core>(&text).expect("it compiles"));
+            let before = ASKED.get();
+            let found = test::<Core>(&program, &subject(record.as_bytes()), &Cancel::new());
+            assert_eq!(
+                found.expect("it goes on").truth,
+                Truth::False,
+                "{condition}"
+            );
+            let asked = ASKED.get() - before;
+            assert!(
+                asked >= TIMES * operations,
+                "{condition}: asked {asked} times"
+            );
+        }
+    }
+
+    /// The fields of each item are cleared before it is read, which is work too.
+    #[test]
+    fn many_fields_of_small_items_ask_the_signal() {
+        const FIELDS: usize = 4_096;
+        let fields: Vec<_> = (0..FIELDS).map(|at| format!("f{at}")).collect();
+        let items = format!("[{}{{}}]", "{},".repeat(99));
+        for (array, record) in [
+            ("a", format!(r#"{{"a":{items}}}"#)),
+            ("a[*][*]", format!(r#"{{"a":[{items}]}}"#)),
+        ] {
+            // The first field decides.
+            let text = format!("any({array}, {})", fields.join(" and "));
+            let program = program::<Core>(&parse::<Core>(&text).expect("it compiles"));
+            let before = ASKED.get();
+            let found = test::<Core>(&program, &subject(record.as_bytes()), &Cancel::new());
+            assert_eq!(found.expect("it goes on").truth, Truth::False);
+            assert!(ASKED.get() - before >= 100, "{array}");
         }
     }
 }

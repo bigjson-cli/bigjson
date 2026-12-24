@@ -42,8 +42,11 @@ impl<'a> Val<'a> {
     }
 
     /// The same value, read from its JSON unless it is an array or an object.
-    pub(super) fn read<O: Outside>(self) -> Self {
+    pub(super) fn read<O: Outside>(self, watch: &Watch<'_>) -> Self {
         match self {
+            Self::Json(ValueKind::String | ValueKind::Number, json) if !watch.scans(json) => {
+                Self::Missing
+            }
             Self::Json(ValueKind::String, json) => Self::Text(O::decode(json)),
             Self::Json(ValueKind::Number, json) => Self::Number(number(json)),
             Self::Json(ValueKind::Boolean, json) => Self::Boolean(json.starts_with(b"t")),
@@ -91,22 +94,29 @@ impl<'a> Val<'a> {
         }
     }
 
-    fn moment<O: Outside>(&self) -> Option<i64> {
+    fn moment<O: Outside>(&self, watch: &Watch<'_>) -> Option<i64> {
         match self {
             Self::Moment(value) => Some(*value),
-            Self::Text(text) => moment(text, O::DAY_EXISTS),
+            Self::Text(text) if watch.scans(text.as_bytes()) => moment(text, O::DAY_EXISTS),
             _ => None,
         }
     }
+}
+
+/// Whether two texts have the same bytes.
+#[inline]
+fn is_same(a: &[u8], b: &[u8], watch: &Watch<'_>) -> bool {
+    a.len() == b.len() && watch.scans(a) && a == b
 }
 
 /// Whether two values are equal by `==`. Both have been [read](Val::read).
 pub(super) fn equal<O: Outside>(a: &Val<'_>, b: &Val<'_>, watch: &Watch<'_>) -> bool {
     match (a, b) {
         (Val::Moment(_), _) | (_, Val::Moment(_)) => {
-            a.moment::<O>().is_some_and(|a| b.moment::<O>() == Some(a))
+            let a = a.moment::<O>(watch);
+            a.is_some_and(|a| b.moment::<O>(watch) == Some(a))
         }
-        (Val::Text(a), Val::Text(b)) => a == b,
+        (Val::Text(a), Val::Text(b)) => is_same(a.as_bytes(), b.as_bytes(), watch),
         (Val::Number(a), Val::Number(b)) => a.equals(*b),
         (Val::Boolean(a), Val::Boolean(b)) => a == b,
         (Val::Null, Val::Null) => true,
@@ -117,11 +127,13 @@ pub(super) fn equal<O: Outside>(a: &Val<'_>, b: &Val<'_>, watch: &Watch<'_>) -> 
 
 /// Which of two values is larger. `None` when they have no order. Both have been
 /// [read](Val::read).
-pub(super) fn order<O: Outside>(a: &Val<'_>, b: &Val<'_>) -> Option<Ordering> {
+pub(super) fn order<O: Outside>(a: &Val<'_>, b: &Val<'_>, watch: &Watch<'_>) -> Option<Ordering> {
     match (a, b) {
-        (Val::Moment(_), _) | (_, Val::Moment(_)) => Some(a.moment::<O>()?.cmp(&b.moment::<O>()?)),
+        (Val::Moment(_), _) | (_, Val::Moment(_)) => {
+            Some(a.moment::<O>(watch)?.cmp(&b.moment::<O>(watch)?))
+        }
         // UTF-8 has the order of the code points.
-        (Val::Text(a), Val::Text(b)) => Some(a.cmp(b)),
+        (Val::Text(a), Val::Text(b)) => watch.scans(a.as_bytes()).then(|| a.cmp(b)),
         (Val::Number(a), Val::Number(b)) => a.order(*b),
         _ => None,
     }
@@ -187,6 +199,9 @@ impl<'a> Iterator for Pieces<'a> {
             b']' | b'}' => Piece::Close,
             b'"' => {
                 let (string, _) = rest.split_at(string_length(rest));
+                if !self.watch.scans(string) {
+                    return None;
+                }
                 self.at += string.len();
                 return Some(if self.skip() {
                     Piece::Key(string)
@@ -250,7 +265,7 @@ fn equal_scalars<O: Outside>(a: &[u8], b: &[u8]) -> bool {
 /// Whether two JSON texts say the same. Arrays are compared while they are read.
 /// Only objects are kept in memory, because their members have no order.
 fn equal_json<O: Outside>(a: &[u8], b: &[u8], watch: &Watch<'_>) -> bool {
-    if a == b {
+    if is_same(a, b, watch) {
         return true;
     }
     let (mut a, mut b) = (Pieces::new(a, watch), Pieces::new(b, watch));
