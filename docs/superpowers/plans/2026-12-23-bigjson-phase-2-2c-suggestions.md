@@ -105,3 +105,16 @@ After thinning, no kept number may lie above the kept 95th percentile. The condi
 | Test (in `suggest.rs`) | Input | Result |
 |---|---|---|
 | `large_records_are_those_above_the_99th_percentile` | 200 records of 200 different sizes | `$bytes > N`, `N` the second largest size, share 0.005 |
+
+### After the second review
+
+No share of `path > x` is guessed. When the numbers were thinned and none that was kept lies above the kept 95th percentile, `x` is the next kept number below it, and the share is that of the kept numbers above `x`. This replaces the rule with `m + 1` above. Dropping the condition instead, as the exact rule does, was not chosen: it would take the group from columns of wide tables again, and the counted share is a plain estimate from a selection.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_share_above_a_repeated_maximum_is_counted` | three tables with a repeated largest number | each share within a factor of 1.5 of what the condition finds |
+| `an_estimated_share_is_near_what_the_condition_finds` (property, `fields.rs`) | columns with repeated largest numbers, thinned | each share within `5 * sqrt(s * (1 - s) / m) + 1 / m` of the true `s`, `m` the kept numbers |
+| `a_field_is_measured_from_51_different_numbers_on` | 50 and 51 different numbers, each three times, 1 in three spellings | no conditions on numbers; some |
+| `escapes_and_what_stands_beside_the_texts_count_in_the_bytes` | 1,000 conditions on a name of quotes and backslashes | below 1 MiB as JSON |
+
+**For the page.** A suggestion of the group `numbers` whose text starts with `<field> > ` is an estimate when that field has `numbers.estimated`, also when the profile is `whole`; the page must show `≈` for it. Its `x` need not be the field's `p95`. The share can be off by a few hundredths when each column keeps thousands of numbers, and by several times when a table has so many columns that each keeps about ten.
