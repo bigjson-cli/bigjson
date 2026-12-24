@@ -293,3 +293,21 @@ mark {
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* The search was stopped: a line below the records says so. */
+.search-stopped {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.search-stopped[hidden] {
+  display: none;
+}

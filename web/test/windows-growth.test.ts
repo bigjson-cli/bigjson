@@ -160,8 +160,13 @@ class Model {
   }
 }
 
-/** One run. Gives what is wrong at its end, or `null`. */
-function run(seed: number): string | null {
+/**
+ * One run. Gives what is wrong at its end, or `null`. With `isStopping` the user also
+ * stops the search, searches on and moves, at times of their own, so that the orders
+ * of a run without it stay as they are.
+ */
+function run(seed: number, isStopping = false): string | null {
+  const user = randomFrom(seed + 7);
   const model = new Model(seed);
   const { random } = model;
   const records = model.isIndexed ? model.lines.length : null;
@@ -174,6 +179,12 @@ function run(seed: number): string | null {
   const direction = (): Direction => (random(2) === 0 ? 1 : -1);
 
   for (let i = random(40); i >= 0; i--) {
+    if (isStopping) {
+      const act = user(10);
+      if (act < 2) windows.stopSearching();
+      else if (act === 2) windows.searchOn();
+      else if (act === 3) windows.moved();
+    }
     const what = random(10);
     const known = cached();
     if (what === 0) {
@@ -191,6 +202,7 @@ function run(seed: number): string | null {
   }
 
   // Now the file stays as it is, and everything arrives.
+  windows.searchOn();
   if (!model.isIndexed) model.finish();
   const settle = () => {
     for (let i = 0; i < 1_000; i++) if (!model.step()) return true;
@@ -239,3 +251,12 @@ it('a file that grows at any moment is shown as it is', () => {
 it.each([158_484, 1_021_908, 1_033_957, 1_094_641, 1_143_123, 2_128_599])('the order %i', (seed) => {
   expect(run(seed)).toBeNull();
 });
+
+it('a file that grows while the search is stopped and taken up again is shown as it is', () => {
+  const wrong: string[] = [];
+  for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
+    const fault = run(seed, true);
+    if (fault) wrong.push(`${seed}: ${fault}`);
+  }
+  expect(wrong.slice(0, 5), `${wrong.length} of ${RUNS} runs`).toEqual([]);
+}, 120_000);

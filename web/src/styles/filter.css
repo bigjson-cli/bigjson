@@ -290,3 +290,22 @@ button.example:focus-visible {
     columns: 1;
   }
 }
+
+/* Beside the input the summary would hide most of the filter, so it has a line of its own. */
+@media (max-width: 480px) {
+  .query {
+    flex-wrap: wrap;
+    height: auto;
+  }
+  .query-field {
+    height: 26px;
+  }
+  .query .summary {
+    order: 1;
+    flex-basis: 100%;
+    padding: 0 8px 3px;
+  }
+  .query .summary:empty {
+    display: none;
+  }
+}

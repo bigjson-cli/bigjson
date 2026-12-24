@@ -32,6 +32,19 @@ it('the banner of a changed file', async () => {
   expect(document.querySelector('.toast')?.textContent).toBe('5 records were added.');
 });
 
+// A half-written last line was completed: no record is new.
+it('a file that grew by no record is not told', async () => {
+  const { backend, session } = await openPage({ samples: [events] });
+  const tell = vi.spyOn(session, 'tell');
+  const grown = (added: number) =>
+    backend.push({ ev: 'file.changed', file: 1, what: 'grown', added, canSaveAs: true });
+  grown(0);
+  expect(tell).not.toHaveBeenCalled();
+  // And it starts no pause: what comes next is told at once.
+  grown(5);
+  expect(tell).toHaveBeenCalledExactlyOnceWith('5 records were added.');
+});
+
 /** The server tells of a file that grows all the time up to five times a second. */
 it('a file that goes on growing is told in sums', async () => {
   const [, , users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];

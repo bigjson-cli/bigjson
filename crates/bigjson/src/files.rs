@@ -418,8 +418,12 @@ impl Files {
             return false;
         }
         let shared = Arc::downgrade(&self.shared);
+        let gate = self.shared.hooks.list_gate.clone();
         self.shared.runtime.spawn(async move {
             tokio::time::sleep(LIST_PAUSE).await;
+            if let Some(gate) = gate {
+                let _ = tokio::task::spawn_blocking(move || gate.wait(&Cancel::new())).await;
+            }
             if let Some(shared) = shared.upgrade() {
                 let hub = lock(&shared.hub);
                 // A file that is closed after this is told by the next task.

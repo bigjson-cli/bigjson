@@ -769,6 +769,22 @@ export class Session {
     this.tell(filterLost(this.client.state === 'open', !wanted));
   }
 
+  /**
+   * `Esc` while a filter is being applied: the view that is on its way is called back.
+   * The one of before stays, and the text does not go into the history.
+   */
+  callBackFilter(): void {
+    const place = this.#place;
+    const applying = place?.opening?.text;
+    // Opening the applied filter again is nothing to call back. Removing it is.
+    if (!place || applying === undefined || applying === (place.filter?.text ?? '')) return;
+    this.#wishes.delete(place);
+    place.opening = null;
+    // Before the first view there is nothing to stay with, so it is asked for again.
+    if (place.windows) this.emit('filter');
+    else void this.#open(place);
+  }
+
   /** `setFilter`, or with `add` the applied filter `and` this text (see `combine`). */
   useCondition(text: string, add: boolean): Promise<boolean> {
     return this.setFilter(add ? combine(this.place?.filter?.text ?? '', text) : text);
@@ -782,9 +798,12 @@ export class Session {
     await this.#open(place, '', line);
   }
 
+  /** Stops the count of the view, and with it what still searches for its records. */
   stopCount(): void {
     const place = this.#place;
-    if (place?.filter) place.stopCount();
+    if (!place?.filter) return;
+    place.stopCount();
+    place.windows?.stopSearching();
   }
 
   /** Opens the view again, after a fault or a stopped count. */

@@ -17,6 +17,7 @@ beforeEach(giveSizes);
 afterEach(() => {
   for (const { client } of open) client.close();
   open = [];
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -148,12 +149,27 @@ it('the tip', async () => {
   expect(texts).toEqual(['record 1,204,331 · 60%', 'record ≈1,204,000 · 60%', '60%']);
 });
 
-it('a document stops at its indexed part', async () => {
-  const shown = await showView({ samples: [orders], indexing: { steps: 4, every: 80 } });
+/**
+ * The list of orders in a document that is indexed in `steps`, after the first of them.
+ * The test takes the further steps with `indexOn`: with a clock of its own, a busy
+ * machine would index on while the test still looks.
+ */
+async function ordersHalfIndexed(steps: number) {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const shown = await showView({ samples: [orders], indexing: { steps, every: 100 } });
   open.push(shown);
-  await until(() => shown.rows().length === 3);
+  const indexOn = (by: number) => vi.advanceTimersByTime(100 * by);
+  indexOn(steps); // the document itself, whose members are the rows
+  await until(() => shown.rows().length === 3, 'the members');
   shown.session.zoomIn(shown.line(2));
-  await until(() => shown.texts()[0]?.startsWith('{"id"') === true);
+  await settle();
+  indexOn(1);
+  await until(() => shown.texts()[0]?.startsWith('{"id"') === true, 'the orders');
+  return { shown, indexOn };
+}
+
+it('a document stops at its indexed part', async () => {
+  const { shown, indexOn } = await ordersHalfIndexed(4);
   const { press, move, release } = pointerOn(shown.host);
   press(5);
   move(5 + 0.9 * (HEIGHT - 28));
@@ -165,6 +181,7 @@ it('a document stops at its indexed part', async () => {
   const last = shown.line(shown.rows().length - 1);
   expect(shown.y(last)).toBeLessThanOrEqual(HEIGHT - 2 * LINE); // the note is in the view
   release();
+  indexOn(3);
   await until(() => shown.place().windows?.view.records === 250_000);
   await settle();
   expect(shown.notes()).toEqual([]);
@@ -174,11 +191,7 @@ it('a document stops at its indexed part', async () => {
 });
 
 it('the end of the indexed part can be asked for again', async () => {
-  const shown = await showView({ samples: [orders], indexing: { steps: 2, every: 2_500 } });
-  open.push(shown);
-  await until(() => shown.rows().length === 3);
-  shown.session.zoomIn(shown.line(2));
-  await until(() => shown.texts()[0]?.startsWith('{"id"') === true);
+  const { shown } = await ordersHalfIndexed(2);
   const last = () => shown.numbers().at(-1);
   shown.key('End');
   await until(() => shown.numbers()[0] !== '1', 'the last indexed record');
@@ -214,7 +227,7 @@ it('the end of the indexed part can be asked for again', async () => {
         .filter(({ from }) => 'number' in from),
     ).toHaveLength(1);
   }
-}, 10_000);
+});
 
 it('the track pages', async () => {
   const shown = await show({ samples: [events] });
