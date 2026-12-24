@@ -12,13 +12,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use support::PATIENCE;
-use support::program::Program;
-use support::server::{Place, numbered_lines, wait_until};
+use support::program::{Program, tab_at};
+use support::server::{Place, is_empty, numbered_lines, saved_file, wait_until};
 use support::tab::{Tab, window};
 
 const PIPE: [&str; 3] = ["--port", "0", "--from-pipe"];
 
-/// The copies and their name files.
+/// The copies and the files beside them: one with the name, one that is locked.
 fn copies(place: &Place) -> Vec<PathBuf> {
     let entries = fs::read_dir(place.folders().copies).into_iter().flatten();
     entries.flatten().map(|entry| entry.path()).collect()
@@ -157,7 +157,7 @@ fn closing_an_input_that_has_ended_deletes_it() {
     let file = opened(&mut tab, &hello);
     assert_eq!(file["input"], "ended");
     tab.ask("file.reload", json!({ "file": file["id"], "as": "jsonl" }));
-    assert_eq!(copies(&program.place).len(), 2);
+    assert_eq!(copies(&program.place).len(), 3);
     tab.ask("file.close", json!({ "file": file["id"] }));
     wait_until("the end of the copy", || copies(&program.place).is_empty());
 }
@@ -195,11 +195,17 @@ fn a_late_input_does_not_hold_up_the_page() {
     let file = opened_later(&mut tab);
     let view = tab.view(&file);
     assert_eq!(first(&mut tab, &view, 9)[0]["valid"], false);
-    // One that cannot be opened is told to the page, and the program goes on.
+    // One that cannot be opened is told to all pages, and the program goes on.
     let (program, mut input) = Program::piped(Place::new(), &PIPE);
-    let (mut tab, _) = program.greeted_tab();
+    let link = program.line();
+    let mut tab = tab_at(&link);
+    let mut other = tab_at(&link);
+    for tab in [&mut tab, &mut other] {
+        tab.ask("hello", json!({}));
+    }
     write(&mut input, b"\xff\xfe{\0}\0");
     let error = tab.event("error");
+    assert_eq!(other.event("error"), error);
     assert_eq!(error["code"], "encoding");
     assert!(
         program
@@ -261,21 +267,29 @@ fn the_copy_goes_when_the_program_ends() {
     let (program, mut input) = Program::piped(Arc::clone(&place), &PIPE);
     write(&mut input, numbered_lines(9));
     let _tab = program.greeted_tab();
-    assert_eq!(copies(&place).len(), 2);
+    assert_eq!(copies(&place).len(), 3);
     program.interrupt();
     let (code, _, errors) = program.end();
     assert_eq!((code, errors.as_str()), (Some(0), ""));
     assert_eq!(copies(&place), [] as [PathBuf; 0]);
 
+    // Ctrl+\\ in a terminal.
+    let program = Program::fed(Arc::clone(&place), &PIPE, b"[1]");
+    program.line();
+    assert_eq!(copies(&place).len(), 3);
+    program.signal("QUIT");
+    assert_eq!(program.end().0, Some(0));
+    assert_eq!(copies(&place), [] as [PathBuf; 0]);
+
     let program = Program::fed(Arc::clone(&place), &PIPE, b"[1]");
     let _tab = program.greeted_tab();
-    assert_eq!(copies(&place).len(), 2);
+    assert_eq!(copies(&place).len(), 3);
     program.interrupt();
     assert_eq!(program.end().0, Some(0));
     assert_eq!(copies(&place), [] as [PathBuf; 0]);
 
     let (program, _input) = Program::piped(Arc::clone(&place), &PIPE);
-    wait_until("the copy", || copies(&place).len() == 2);
+    wait_until("the copy", || copies(&place).len() == 3);
     program.interrupt();
     assert_eq!(program.end().0, Some(0));
     assert_eq!(copies(&place), [] as [PathBuf; 0]);
@@ -385,8 +399,7 @@ fn a_terminal_is_no_pipe() {
     }
 }
 
-/// The copy is bigjson's own, and it is needed. An index is saved only for a file
-/// of 256 MiB or more: see the test by hand in the plan.
+/// The copy is bigjson's own, and it is needed.
 #[test]
 fn read_only_and_no_cache_write_the_copy_all_the_same() {
     let args = [&PIPE[..], &["--read-only", "--no-cache", "--root", "."]].concat();
@@ -394,5 +407,57 @@ fn read_only_and_no_cache_write_the_copy_all_the_same() {
     let (mut tab, hello) = program.greeted_tab();
     assert_eq!(hello["readOnly"], true);
     assert_eq!(opened(&mut tab, &hello)["name"], "stdin");
-    assert_eq!(copies(&program.place).len(), 2);
+    assert_eq!(copies(&program.place).len(), 3);
+}
+
+/// Its copy goes at the end, so its index would only take room.
+#[test]
+fn the_index_of_the_copy_is_not_saved() {
+    let content = saved_file(1 << 16);
+    let size = content.len();
+    let (program, mut input) = Program::piped(Place::new(), &PIPE);
+    let writer = std::thread::spawn(move || input.write_all(&content));
+    let (mut tab, _) = program.greeted_tab();
+    writer.join().expect("no panic").expect("somebody reads");
+    // An index is saved before the pages are told of its end.
+    tab.next_that("the end of the index", |message| {
+        message["ev"] == "index.progress" && message["done"] == true && message["bytes"] == size
+    });
+    assert!(is_empty(&program.place.folders().index));
+}
+
+/// Another bigjson of the same user, at its start and with `--clear-cache`.
+#[test]
+fn a_copy_in_use_is_deleted_by_nobody_else() {
+    let place = Arc::new(Place::new());
+    let (program, mut input) = Program::piped(Arc::clone(&place), &PIPE);
+    write(&mut input, "ready\n");
+    let (mut tab, hello) = program.greeted_tab();
+    let file = opened(&mut tab, &hello);
+    // Nothing came for eight days.
+    let old = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    let age_all = || {
+        for path in copies(&place) {
+            let file = fs::OpenOptions::new().write(true).open(path);
+            file.and_then(|file| file.set_modified(old))
+                .expect("an old file");
+        }
+    };
+    age_all();
+    let left = copies(&place).len();
+    let folders = place.folders();
+    assert_eq!(folders.remove_old_copies(std::time::SystemTime::now()), 0);
+    let (code, _, errors) = Program::start(Arc::clone(&place), &["--clear-cache"]).end();
+    assert_eq!((code, errors.as_str()), (Some(0), ""));
+    assert_eq!((copies(&place).len(), left), (3, 3));
+    drop(tab);
+
+    // After a crash the lock is gone, and the copy is like any other.
+    let mut program = program;
+    program.child.kill().expect("it runs");
+    program.child.wait().expect("it ends");
+    assert_eq!(copies(&place).len(), 3);
+    assert_eq!(folders.remove_old_copies(std::time::SystemTime::now()), 1);
+    assert_eq!(copies(&place), [] as [PathBuf; 0]);
+    assert_eq!(file["name"], "stdin");
 }

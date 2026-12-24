@@ -181,7 +181,7 @@ fn complain(text: impl Display) {
 /// Ctrl+C, and what else asks a program to end.
 struct Interrupts {
     #[cfg(unix)]
-    signals: [tokio::signal::unix::Signal; 3],
+    signals: [tokio::signal::unix::Signal; 4],
     #[cfg(windows)]
     ctrl_c: tokio::signal::windows::CtrlC,
     #[cfg(windows)]
@@ -197,6 +197,8 @@ impl Interrupts {
                 signal(SignalKind::interrupt())?,
                 signal(SignalKind::terminate())?,
                 signal(SignalKind::hangup())?,
+                // Ctrl+\ in a terminal.
+                signal(SignalKind::quit())?,
             ],
         })
     }
@@ -211,11 +213,12 @@ impl Interrupts {
 
     #[cfg(unix)]
     async fn next(&mut self) {
-        let [interrupt, terminate, hangup] = &mut self.signals;
+        let [interrupt, terminate, hangup, quit] = &mut self.signals;
         tokio::select! {
             _ = interrupt.recv() => {}
             _ = terminate.recv() => {}
             _ = hangup.recv() => {}
+            _ = quit.recv() => {}
         }
     }
 

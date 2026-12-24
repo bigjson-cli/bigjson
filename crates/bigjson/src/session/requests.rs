@@ -332,9 +332,9 @@ impl Context {
             let mut hub = files.hub();
             let gone = hub.remove_file(request.file)?;
             self.answer(&Empty {});
-            hub.tell_files();
             gone
         };
+        files.tell_files_soon();
         files.closed(gone);
         Ok(())
     }

@@ -1,6 +1,7 @@
 //! `--from-dir`: the files of a folder that the Open dialog shows as JSON-like.
 
 use std::io;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use super::list::Found;
@@ -13,13 +14,13 @@ use crate::protocol::ErrorCode;
 const MODULES: &str = "node_modules";
 
 impl Browser {
-    /// The JSON-like files in a folder, in the order of the dialog. With
-    /// `recursive`, those of its subfolders follow, folder by folder. A
-    /// subfolder that cannot be read has its failure in its place.
+    /// Hands over the JSON-like files in a folder, in the order of the dialog.
+    /// With `recursive`, those of its subfolders follow, folder by folder. A
+    /// subfolder that cannot be read has its failure in its place. Looks no
+    /// further when `each` breaks.
     ///
     /// Links to folders are not followed, so there are no loops. Subfolders with
-    /// a dot in front and `node_modules` are left out. Looks no further when
-    /// there are more than `most` files.
+    /// a dot in front and `node_modules` are left out.
     ///
     /// # Errors
     ///
@@ -29,11 +30,10 @@ impl Browser {
         &self,
         asked: &Path,
         recursive: bool,
-        most: usize,
-    ) -> Result<Vec<Result<PathBuf, Failure>>, Failure> {
+        each: &mut dyn FnMut(Result<PathBuf, Failure>) -> ControlFlow<()>,
+    ) -> Result<(), Failure> {
         let first = real_folder(self.access(), asked)?;
-        let mut files = Vec::new();
-        let mut count = 0;
+        let mut is_any = false;
         // The next folder is the last one.
         let mut folders = vec![first.clone()];
         while let Some(folder) = folders.pop() {
@@ -44,7 +44,10 @@ impl Browser {
                 Ok(entries) => entries,
                 Err(error) if folder == first => return Err(path_failure(asked, error)),
                 Err(error) => {
-                    files.push(Err(path_failure(&folder, error)));
+                    is_any = true;
+                    if each(Err(path_failure(&folder, error))).is_break() {
+                        return Ok(());
+                    }
                     continue;
                 }
             };
@@ -52,10 +55,9 @@ impl Browser {
             let (inner, found): (Vec<_>, Vec<_>) =
                 entries.into_iter().partition(|entry| entry.is_folder);
             for entry in found.into_iter().filter(Found::is_json) {
-                files.push(Ok(entry.path));
-                count += 1;
-                if count > most {
-                    return Ok(files);
+                is_any = true;
+                if each(Ok(entry.path)).is_break() {
+                    return Ok(());
                 }
             }
             if recursive {
@@ -63,13 +65,13 @@ impl Browser {
                 folders.extend(inner.map(|entry| entry.path));
             }
         }
-        if files.is_empty() {
+        if !is_any {
             return Err(Failure::new(
                 ErrorCode::NotFound,
                 format!("No JSON or JSONL files in {}", shown_path(asked)),
             ));
         }
-        Ok(files)
+        Ok(())
     }
 }
 

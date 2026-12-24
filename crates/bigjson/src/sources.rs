@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use bigjson_core::limits::{SOURCE_FILES_MAX, SOURCE_FILES_UNASKED_MAX, SOURCE_LIST_MAX_BYTES};
@@ -54,13 +55,16 @@ pub(crate) fn steps(
     start: &Path,
     input: &mut dyn Read,
 ) -> Result<Vec<Step>, TooMany> {
-    let mut steps = Vec::new();
-    let mut names = Names::new(browser, start);
+    let mut steps = Steps {
+        list: Vec::new(),
+        names: Names::new(browser, start),
+        kind,
+    };
     for source in &sources.list {
         let named = match source {
             Source::File(path) => {
-                names.is_new(path);
-                steps.push(Step::Open {
+                steps.names.is_new(path);
+                steps.list.push(Step::Open {
                     path: path.clone(),
                     kind,
                     is_plain: true,
@@ -68,43 +72,75 @@ pub(crate) fn steps(
                 continue;
             }
             Source::Input(Input::Data) => {
-                steps.push(Step::Data);
+                steps.list.push(Step::Data);
+                continue;
+            }
+            Source::Folder(path) => {
+                // Only new files count, so the folder is read until there are too
+                // many of those, and not cut before.
+                let mut too_many = None;
+                let read = browser.json_files(path, sources.recursive, &mut |file| {
+                    let named = file.map(|path| Named { path, kind: None });
+                    match steps.add(named) {
+                        Ok(()) => ControlFlow::Continue(()),
+                        Err(error) => {
+                            too_many = Some(error);
+                            ControlFlow::Break(())
+                        }
+                    }
+                });
+                if let Some(too_many) = too_many {
+                    return Err(too_many);
+                }
+                if let Err(failure) = read {
+                    steps.list.push(Step::Failed(failure));
+                }
                 continue;
             }
             Source::Manifest(path) => manifest(path, browser, start),
-            Source::Folder(path) => browser
-                .json_files(path, sources.recursive, SOURCE_FILES_MAX)
-                .map(|files| {
-                    let files = files.into_iter();
-                    files
-                        .map(|file| file.map(|path| Named { path, kind: None }))
-                        .collect()
-                }),
             Source::Input(Input::Paths) => list(input, b'\n'),
             Source::Input(Input::Paths0) => list(input, 0),
         };
-        for named in named.unwrap_or_else(|failure| vec![Err(failure)]) {
-            match named {
-                Ok(named) if names.is_new(&named.path) => {
-                    names.count += 1;
-                    if names.count > SOURCE_FILES_MAX {
-                        return Err(TooMany::Refused);
-                    }
-                    steps.push(Step::Open {
-                        path: named.path,
-                        kind: named.kind.or(kind),
-                        is_plain: false,
-                    });
-                }
-                Ok(_) => {}
-                Err(failure) => steps.push(Step::Failed(failure)),
-            }
+        match named {
+            Ok(named) => named
+                .into_iter()
+                .try_for_each(|named| steps.add(Ok(named)))?,
+            Err(failure) => steps.list.push(Step::Failed(failure)),
         }
     }
-    if names.count > SOURCE_FILES_UNASKED_MAX && !sources.yes {
-        return Err(TooMany::Unasked(names.count));
+    if steps.names.count > SOURCE_FILES_UNASKED_MAX && !sources.yes {
+        return Err(TooMany::Unasked(steps.names.count));
     }
-    Ok(steps)
+    Ok(steps.list)
+}
+
+struct Steps<'a> {
+    list: Vec<Step>,
+    names: Names<'a>,
+    /// That of `--as`.
+    kind: Option<FileKind>,
+}
+
+impl Steps<'_> {
+    /// Adds a file that is not a plain argument, unless it was named before.
+    fn add(&mut self, named: Result<Named, Failure>) -> Result<(), TooMany> {
+        match named {
+            Ok(named) if self.names.is_new(&named.path) => {
+                self.names.count += 1;
+                if self.names.count > SOURCE_FILES_MAX {
+                    return Err(TooMany::Refused);
+                }
+                self.list.push(Step::Open {
+                    path: named.path,
+                    kind: named.kind.or(self.kind),
+                    is_plain: false,
+                });
+            }
+            Ok(_) => {}
+            Err(failure) => self.list.push(Step::Failed(failure)),
+        }
+        Ok(())
+    }
 }
 
 /// A file that a source names.
@@ -172,11 +208,7 @@ fn read_short(from: impl Read) -> Result<Vec<u8>, String> {
 
 // ---------------------------------------------------------------- a manifest
 
-fn manifest(
-    path: &Path,
-    browser: &Browser,
-    start: &Path,
-) -> Result<Vec<Result<Named, Failure>>, Failure> {
+fn manifest(path: &Path, browser: &Browser, start: &Path) -> Result<Vec<Named>, Failure> {
     let real = browser.access().resolve(path)?;
     let wrong = |reason: String| {
         Failure::new(
@@ -193,8 +225,7 @@ fn manifest(
     // The folder as it was named: a link to a manifest stands for one there.
     let given = start.join(path);
     let folder = given.parent().unwrap_or(start);
-    let named = read_manifest(&bytes, folder).map_err(wrong)?;
-    Ok(named.into_iter().map(Ok).collect())
+    read_manifest(&bytes, folder).map_err(wrong)
 }
 
 /// # Errors
@@ -253,7 +284,7 @@ fn read_entry(entry: &Value) -> Option<(&str, Option<FileKind>)> {
 
 // ------------------------------------------------------------ a list of paths
 
-fn list(input: &mut dyn Read, end: u8) -> Result<Vec<Result<Named, Failure>>, Failure> {
+fn list(input: &mut dyn Read, end: u8) -> Result<Vec<Named>, Failure> {
     let paths = read_short(input).and_then(|bytes| read_list(&bytes, end));
     let paths = paths.map_err(|reason| {
         Failure::new(
@@ -261,7 +292,7 @@ fn list(input: &mut dyn Read, end: u8) -> Result<Vec<Result<Named, Failure>>, Fa
             format!("Standard input is not a list of paths: {reason}"),
         )
     })?;
-    let named = paths.into_iter().map(|path| Ok(Named { path, kind: None }));
+    let named = paths.into_iter().map(|path| Named { path, kind: None });
     Ok(named.collect())
 }
 

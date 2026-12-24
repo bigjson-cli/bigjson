@@ -17,7 +17,7 @@ pub use access::Access;
 pub(crate) use paths::path_failure;
 pub use paths::shown_path;
 pub use upload::Upload;
-pub(crate) use upload::remove_copy;
+pub(crate) use upload::{NamedCopy, remove_copy};
 
 use crate::folders::{Folders, name_file};
 use locate::Running;

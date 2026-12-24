@@ -13,7 +13,7 @@ use bigjson_core::scan::{JsonFault, validate};
 use bigjson_core::source::{SourceFile, first_record_offset};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::browse::{Browser, remove_copy};
+use crate::browse::{Browser, NamedCopy, remove_copy};
 use crate::failure::Failure;
 use crate::files::{Files, lock};
 use crate::protocol::{ErrorCode, FileKind};
@@ -35,7 +35,11 @@ pub(crate) struct Place(Arc<Mutex<State>>);
 enum State {
     #[default]
     Empty,
-    There(PathBuf),
+    There {
+        path: PathBuf,
+        /// Keeps other programs of bigjson from deleting it.
+        lock: File,
+    },
     /// Nothing is made or read any more.
     Ended,
 }
@@ -47,18 +51,23 @@ impl Place {
         if matches!(*state, State::Ended) {
             return Err(io::Error::other("bigjson has stopped"));
         }
-        let (path, file) = browser.begin_named_copy(NAME)?;
-        *state = State::There(path.clone());
+        let NamedCopy { path, file, lock } = browser.begin_named_copy(NAME)?;
+        *state = State::There {
+            path: path.clone(),
+            lock,
+        };
         Ok((path, file))
     }
 
     fn put(&self, new: State) {
         let mut state = lock(&self.0);
-        if let State::There(path) = &*state {
-            remove_copy(path);
+        if matches!(*state, State::Ended) {
+            return;
         }
-        if !matches!(*state, State::Ended) {
-            *state = new;
+        if let State::There { path, lock } = std::mem::replace(&mut *state, new) {
+            // Windows deletes no file that is locked.
+            drop(lock);
+            remove_copy(&path);
         }
     }
 
@@ -408,7 +417,7 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
-    use crate::folders::{Folders, name_file};
+    use crate::folders::{Folders, lock_file, name_file};
     use crate::server::testing::{Hooks, runtime};
     use crate::server::work::Work;
 
@@ -548,7 +557,7 @@ mod tests {
         /// In the terminal, and for the next page.
         notices: Vec<String>,
         failures: Vec<Failure>,
-        /// The copy and its name file.
+        /// The copy, its name file and its lock file.
         left: Vec<bool>,
     }
 
@@ -578,7 +587,8 @@ mod tests {
         };
         copying.run(input, Small(file, room), None);
         let there = |path: &Path| std::fs::metadata(path).is_ok();
-        let left = vec![there(&path), there(&name_file(&path))];
+        let beside = [name_file(&path), lock_file(&path)];
+        let left = vec![there(&path), there(&beside[0]), there(&beside[1])];
         let list = files.list().into_iter();
         let found = Outcome {
             files: list.map(|file| (file.name, file.kind, file.size)).collect(),
@@ -589,7 +599,7 @@ mod tests {
         };
         files.stop();
         drop(place);
-        assert!(!there(&path) && !there(&name_file(&path)), "it is deleted");
+        assert!(!there(&path) && !beside.iter().any(|path| there(path)));
         found
     }
 
@@ -606,7 +616,7 @@ mod tests {
         ] {
             let found = read(Broken(parts), usize::MAX);
             assert_eq!(found.files, one(kind, size));
-            assert_eq!((found.opened, found.left), (Ok(()), vec![true, true]));
+            assert_eq!((found.opened, found.left), (Ok(()), vec![true; 3]));
             let message = "Standard input cannot be read any further: the cable is gone. \
                            What came until then stays open.";
             assert_eq!(found.notices, [message]);
@@ -630,7 +640,7 @@ mod tests {
         let (name, kind, size) = &found.files[0];
         assert_eq!((name.as_str(), *kind), ("stdin", FileKind::Jsonl));
         assert!((1..=200_000).contains(size));
-        assert_eq!(found.left, [true, true]);
+        assert_eq!(found.left, [true; 3]);
     }
 
     /// The start waits for this one, so it is not told a second time.
@@ -640,7 +650,7 @@ mod tests {
         let failure = found.opened.expect_err("it is no text");
         assert_eq!(failure.code, ErrorCode::Encoding);
         assert_eq!((found.files, found.notices), (Vec::new(), Vec::new()));
-        assert_eq!((found.failures, found.left), (Vec::new(), vec![false; 2]));
+        assert_eq!((found.failures, found.left), (Vec::new(), vec![false; 3]));
     }
 
     #[test]

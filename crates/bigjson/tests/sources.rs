@@ -121,6 +121,7 @@ fn recursive_goes_into_subfolders() {
             "d/node_modules/p/no.json",
             "d/b/node_modules/no.json",
             "out/5.json",
+            "out/no.json",
         ],
     );
     let mut wanted = vec!["z.json", "2.json", "3.json", "4.json"];
@@ -155,6 +156,16 @@ fn a_file_named_twice_opens_once() {
     place.write("m.json", json!(entries).to_string());
     let server = place.start(&["d/a.json", "--from-file", "m.json", "--from-dir", "d"]);
     assert_eq!(names(&server), ["a.json", "b.json"]);
+
+    // A manifest that is a link: its paths count from the folder of the link.
+    #[cfg(unix)]
+    {
+        let place = Place::new();
+        write_all(&place, &["a.json", "real/a.jsonl"]);
+        place.write("real/m.json", "[\"a.json\"]");
+        std::os::unix::fs::symlink("real/m.json", place.path("m.json")).expect("a link");
+        assert_eq!(names(&place.start(&["--from-file", "m.json"])), ["a.json"]);
+    }
 
     // One that is missing is told once.
     let place = Place::new();
@@ -299,9 +310,28 @@ fn numbered(place: &Place, folder: &str, count: usize) {
     }
 }
 
+/// How many files a program of its own opens, with those that it says it has
+/// left out, because the system gave it no more handles.
+fn count_opened(place: Place, args: &[&str]) -> usize {
+    let program = Program::start(place, &[&["--port", "0"], args].concat());
+    let (mut tab, hello) = program.greeted_tab();
+    // Everything that the page is told at its start has come before the answer.
+    tab.ask("hello", json!({}));
+    let told = tab
+        .waiting
+        .iter()
+        .filter_map(|event| event["message"].as_str());
+    let left_out = told.map(|message| {
+        let (_, rest) = message.split_once("no more files, so ").expect(message);
+        let count = rest.split(' ').next().expect("a number");
+        count.parse::<usize>().expect("a number")
+    });
+    each(&hello, "id").len() + left_out.sum::<usize>()
+}
+
 #[test]
 fn more_than_100_files_need_yes() {
-    let open = |place: Place, args: &[&str]| names(&place.start(args)).len();
+    let open = count_opened;
     let place = || {
         let place = Place::new();
         numbered(&place, "d100", 100);
@@ -315,6 +345,10 @@ fn more_than_100_files_need_yes() {
     assert_eq!(open(place(), &twice), 100);
     // Plain arguments do not count.
     assert_eq!(open(place(), &["d1/0.json", "--from-dir", "d100"]), 101);
+
+    // Nor when they are named again.
+    let again = ["d1/0.json", "--from-dir", "d1", "--from-dir", "d100"];
+    assert_eq!(open(place(), &again), 101);
 
     let more = [&hundred[..], &["--from-dir", "d1"]].concat();
     let refused = refusal(place(), &more);
@@ -335,7 +369,7 @@ fn plain_files_are_never_too_many() {
     numbered(&place, "d", 101);
     let files: Vec<String> = (0..101).map(|number| format!("d/{number}.json")).collect();
     let args: Vec<&str> = files.iter().map(String::as_str).collect();
-    assert_eq!(names(&place.start(&args)).len(), 101);
+    assert_eq!(count_opened(place, &args), 101);
 }
 
 #[test]
@@ -355,6 +389,35 @@ fn more_than_500_files_are_refused() {
     let args = ["--from-pipe=paths", "--yes"];
     let (code, _, errors) = Program::fed(Place::new(), &args, list.as_bytes()).end();
     assert_eq!(code, Some(2), "{errors}");
+}
+
+/// Names that are no new files do not hide the others: all are opened, or it is
+/// said that there are too many.
+#[test]
+fn no_file_is_left_out_without_a_word() {
+    let place = Place::new();
+    numbered(&place, "d", 600);
+    let plain: Vec<String> = (0..501).map(|number| format!("d/{number}.json")).collect();
+    let plain = plain.iter().map(String::as_str);
+    let args: Vec<&str> = plain.chain(["--from-dir", "d", "--yes"]).collect();
+    assert_eq!(count_opened(place, &args), 600);
+
+    #[cfg(unix)]
+    {
+        let links = |files| {
+            let place = Place::new();
+            numbered(&place, "d", files);
+            for number in 0..110 {
+                let link = place.path(&format!("d/-{number}.json"));
+                std::os::unix::fs::symlink("0.json", link).expect("a link");
+            }
+            place
+        };
+        let args = ["--from-dir", "d", "--yes"];
+        assert_eq!(count_opened(links(481), &args), 481);
+        let refused = refusal(links(501), &args);
+        assert!(matches!(refused, StartError::TooManyFiles), "{refused}");
+    }
 }
 
 #[test]

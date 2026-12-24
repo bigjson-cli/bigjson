@@ -111,8 +111,14 @@ impl Program {
 
     #[cfg(unix)]
     pub fn interrupt(&self) {
+        self.signal("INT");
+    }
+
+    /// Sends a signal, such as `INT`.
+    #[cfg(unix)]
+    pub fn signal(&self, name: &str) {
         let id = self.child.id().to_string();
-        let sent = Command::new("kill").args(["-INT", &id]).status();
+        let sent = Command::new("kill").args(["-s", name, &id]).status();
         // It fails when the program has ended.
         sent.expect("kill is there");
     }

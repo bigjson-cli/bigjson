@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
@@ -52,6 +53,9 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How long closed files are collected before the pages are told.
+const LIST_PAUSE: Duration = Duration::from_millis(20);
+
 /// All open files. Clones share them.
 #[derive(Clone)]
 pub struct Files {
@@ -74,6 +78,8 @@ struct Shared {
     runtime: Handle,
     watcher: Watcher,
     own_copy: OwnCopy,
+    /// A task is about to tell the list of files.
+    is_list_due: AtomicBool,
 }
 
 /// The one file that bigjson itself writes while it is open: the copy of
@@ -176,6 +182,7 @@ impl Files {
             hooks,
             runtime,
             own_copy: OwnCopy::default(),
+            is_list_due: AtomicBool::new(false),
         });
         let files = Arc::downgrade(&shared);
         shared.runtime.spawn(passes::tidy(files, links));
@@ -401,6 +408,25 @@ impl Files {
             self.shared.watcher.mark(&file);
         }
         written
+    }
+
+    /// Tells all pages which files are open, a moment later and once for all calls
+    /// that come until then. When many files are closed, the whole list would
+    /// otherwise go out for each of them.
+    pub(crate) fn tell_files_soon(&self) {
+        if self.shared.is_list_due.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let shared = Arc::downgrade(&self.shared);
+        self.shared.runtime.spawn(async move {
+            tokio::time::sleep(LIST_PAUSE).await;
+            if let Some(shared) = shared.upgrade() {
+                // Before the list is made: a file that is closed after this is
+                // told by the next task.
+                shared.is_list_due.store(false, Ordering::Release);
+                lock(&shared.hub).tell_files();
+            }
+        });
     }
 
     /// Tells the pages of a failure that no request has caused. Without a page
