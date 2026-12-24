@@ -478,7 +478,8 @@ export class Session {
     this.emit('count');
     if (place.windows) {
       this.#tellPartGone();
-      if (place.count?.cancelled) void this.#open(place); // it goes on when the user comes back
+      // It goes on when the user comes back, unless a newer filter is on its way.
+      if (place.count?.cancelled && !place.opening) void this.#open(place);
     } else if (!place.opening) {
       void this.#open(place);
     }
@@ -726,7 +727,8 @@ export class Session {
   /** Opens the view again, after a fault or a stopped count. */
   tryAgain(): void {
     const place = this.#place;
-    if (place && (place.isBroken || place.count?.cancelled || place.failed)) void this.#open(place);
+    if (!place || place.opening) return; // a newer view is on its way
+    if (place.isBroken || place.count?.cancelled || place.failed) void this.#open(place);
   }
 
   /** For the text in the input. `null` when a newer call was made or it failed. */

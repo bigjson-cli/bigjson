@@ -234,6 +234,58 @@ describe('a count', () => {
   });
 });
 
+describe('a newer filter on its way is not thrown away', () => {
+  /** `odd == true` is applied, and the answer to the next filter is held back. */
+  const holding = async (samples?: SampleFile[]) => {
+    const step = new Stepper();
+    const shown = await show(samples, { filtering: { records: 100, step } });
+    await shown.session.setFilter('odd == true');
+    await settle();
+    const hold = () => {
+      shown.backend.reply = (message) => (message.op === 'view.open' ? 'hold' : undefined);
+      return shown.session.setFilter('n > 5');
+    };
+    return { ...shown, hold };
+  };
+
+  it('when the user comes back to a stopped count', async () => {
+    const { session, backend, file, filters, hold, numbers } = await holding([
+      numbered(500),
+      numbered(10, 'other.jsonl'),
+    ]);
+    session.stopCount();
+    await until(() => session.place?.count?.cancelled === true, 'the stop');
+    session.activate(file(1));
+    await until(() => Boolean(session.place?.windows), 'the other file');
+    session.activate(file(0));
+    await until(() => session.place?.count?.cancelled === undefined, 'the new count');
+    session.stopCount();
+    await until(() => session.place?.count?.cancelled === true, 'the second stop');
+
+    const newer = hold();
+    session.activate(file(1));
+    session.activate(file(0));
+    await until(() => numbers()[0] === '2', 'the records of before');
+    backend.release();
+    expect(await newer).toBe(true);
+    expect(session.place?.filter?.text).toBe('n > 5');
+    await until(() => numbers()[0] === '7', 'the newer filter');
+    expect(filters().at(-1)).toBe('n > 5');
+  });
+
+  it('by "Try again" after a fault', async () => {
+    const { session, backend, filters, hold } = await holding();
+    backend.push({ ...failure('internal'), view: viewOf(session.place as Place) });
+    expect(session.place?.isBroken).toBe(true);
+    const newer = hold();
+    session.tryAgain();
+    backend.release();
+    expect(await newer).toBe(true);
+    expect(session.place).toMatchObject({ filter: { text: 'n > 5' }, isBroken: false });
+    expect(filters()).toEqual(['odd == true', 'n > 5']);
+  });
+});
+
 it('add joins with parentheses', async () => {
   const { session, history, filters } = await show();
   await session.setFilter('n == 1 or n == 2');
