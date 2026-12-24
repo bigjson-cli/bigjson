@@ -4,9 +4,9 @@
 
 **Goal:** sessions can be made, listed, opened, renamed, duplicated and deleted in a folder, by one bigjson at a time; a crash at any moment leaves the old or the new state; and nothing that somebody else wrote can lead bigjson outside of it.
 
-Work is test-first: the tests of a task, see them fail, the code, see them pass, one commit for each task. Tests marked "added" are not in the phase plan. Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+Work is test-first: the tests of a task, see them fail, the code, see them pass, with a commit when a part stands by itself. Tasks 2 to 5 are one module, whose files need each other to compile, so they are one commit. Tests marked "added" are not in the phase plan. Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 
-Files, all in `crates/bigjson/`: `src/saved_sessions.rs`, new `src/saved_sessions/{content,disk,lock,locked,names,project}.rs`, new `src/saved_sessions/tests.rs` with `src/saved_sessions/tests/{names,state,locks,folder}.rs`, `src/folders.rs`, `tests/folders.rs`.
+Files, all in `crates/bigjson/`: `src/saved_sessions.rs`, new `src/saved_sessions/{content,disk,lock,locked,names,project,sizes}.rs`, new `src/saved_sessions/tests.rs` with `src/saved_sessions/tests/{names,state,locks,folder}.rs`, `src/folders.rs`, `tests/folders.rs`.
 
 ## Decisions
 
@@ -50,7 +50,7 @@ Files: `src/saved_sessions.rs`, `src/saved_sessions/{names,disk}.rs`, `src/folde
 | `a_damaged_secret_is_not_replaced` (`tests/folders.rs`) | a file `key` of 31 bytes | `internal` with a sentence; the file is unchanged |
 | `without_a_session_nothing_is_made` (added) | `new`, `list` and `find` without `--session-dir` | no folder, no `key` |
 
-Three of these need a session on the disk, so they come with task 4. Commit: `feat: name the folders of sessions, and make the secret of the user`
+Three of these need a session on the disk, so they come with task 4. Commit for the secret: `feat: make the secret of the user`. The names come with the module.
 
 ## Task 2: the state
 
@@ -71,11 +71,14 @@ Files: `src/saved_sessions/{content,project,locked}.rs`.
 | `a_full_state_drops_the_oldest` | filters and places that would pass the limit; then a file that still does not fit | the oldest filters without a star, then the oldest places; the file is refused with a sentence, and the state stays readable |
 | `at_most_500_files_are_remembered` (added) | 501 files | 500, and a sentence |
 | `what_was_written_can_be_read` (added) | a place with a fraction that is no number, 21 places, a relative path in the view, a name with a line break | a sound state without these |
+| `a_full_state_fits_to_the_byte` (added) | 50 limits, one byte apart | never above it, and one of them is full |
+| `a_state_is_written_only_when_it_changed` (added) | `write` twice, a change that changes nothing, a change and the end | one write, none, one |
+| `a_state_that_cannot_be_written_is_tried_again` (added) | a disk that fails and works again; a rename while it fails | `write_failed`, then written; the old name stays |
+| `a_copy_that_is_a_link_is_held` (added, Unix) | a link in the place of a copy, in a session of this user | `is_held` |
+| `other_line_ends_change_no_seal` (added) | a state with `\r\n`, as Git makes it | `is_own` |
 | `a_held_file_stays_held` | such a session is opened, changed and written | sealed by this user now; the files are still held |
 | `what_cannot_be_read_is_not_written_over` | no JSON; `format` 2; 64 MiB + 1 byte; 501 files; two files with one key; a key that is not 16 hex digits | `session_damaged`, with the reason; the file is as before |
 | `unknown_fields_stay` | `"later":{"a":1}` in the state and in a file | still there after a write |
-
-Commit: `feat: write the state of a session, and read it with care`
 
 ## Task 3: one at a time
 
@@ -85,10 +88,9 @@ File: `src/saved_sessions/lock.rs`.
 |---|---|---|
 | `listing_does_not_refuse_an_opener` | 1,000 times `list` on one thread and `open` on another, for a session that nobody has | never `session_busy`: `open` tries for 200 ms |
 | `a_session_is_open_once` | open it twice, from two `SavedSessions` and from two programs | the second gets `session_busy`; the list says `elsewhere` |
+| `what_is_opened_is_read_under_the_lock` (added) | another holder writes and lets go just before `open` gets the lock | the last state |
 | `a_dead_program_holds_no_lock` | the other program is killed | it opens |
 | `without_locks_it_works` | a system that answers `Unsupported`, by a hook | it opens, and a line is logged |
-
-Commit: `feat: keep a session open in one bigjson at a time`
 
 ## Task 4: making, renaming, duplicating, deleting
 
@@ -104,13 +106,15 @@ Files: `src/saved_sessions.rs`, `src/saved_sessions/disk.rs`.
 | `a_new_session_is_sealed_for_its_real_name` | `create`, then a new start | `is_own` |
 | `a_rename_keeps_the_folder` | rename an open and a closed session | the same id |
 | `a_duplicate_has_no_indexes` | a session with indexes and copies | files, view, history, indexed fields and copies; new keys; no index files; `origin` and paths of copies lead into the new folder |
+| `a_copy_that_is_a_link_is_not_copied` (added, Unix) | `duplicate` with a link in the place of a copy | nothing in its place |
+| `a_session_can_be_listed_while_it_is_copied` (added) | `list` and `open` from another `SavedSessions` during `duplicate` | `free`; `session_busy` |
+| `what_lies_in_the_way_of_a_new_state_goes` (added) | half a `session.jsonl.new`, and a link of that name | the state is written; the end of the link is as before |
+| `a_session_can_go_at_any_moment` (added) | `open` and `delete` on two threads | it opens, `session_busy` or `not_found`; nothing is left |
 | `deleting_touches_only_the_session` | a link inside the folder to a folder with files; a file of the user in the session's list | both are still there |
 | `a_link_is_no_session` | a link among the sessions; `sessions` itself a link in the user's folder; `--session-dir` a link | not listed; refused; the last one is followed once, and its real path is used |
 | `the_session_that_is_open_here` (added) | `list`, `rename`, `duplicate`, `delete` and `open` for it | `open`; the new name in memory and on the disk; what is in memory; `busy`; `session_busy` |
 | `a_newer_session_is_found_by_its_name` (added) | `format` 2 with a name | `find` gives it, `open` says that it is newer, `create` with the name `exists`; it can be deleted |
 | `the_list_is_quick` | 200 sessions, two of them damaged, one with 500 files | all are listed, the one used last first |
-
-Commit: `feat: make, rename, duplicate and delete sessions`
 
 ## Task 5: sizes
 
@@ -121,4 +125,4 @@ Commit: `feat: make, rename, duplicate and delete sessions`
 | `sizes_count_each_file_once` (added name) | record indexes, field indexes, copies, another file, a link to a large file, a hard link | the four sums |
 | `a_file_that_vanishes_is_no_failure` (added name) | `list` on one thread while files and whole sessions come and go on another | no failure |
 
-Commit: `feat: tell what each session takes on the disk`
+Commit of tasks 2 to 5: `feat: keep sessions on the disk`

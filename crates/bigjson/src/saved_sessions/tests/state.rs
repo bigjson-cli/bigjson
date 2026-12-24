@@ -1,0 +1,1047 @@
+//! What a session remembers: written, read again, and not believed.
+
+use super::*;
+
+/// The name of a copy.
+const COPY: &str = "0123456789abcdef0123456789abcdef.jsonl";
+
+fn inside(steps: &[&str]) -> ContainerPath {
+    ContainerPath(
+        steps
+            .iter()
+            .map(|step| PathStep::Key((*step).to_owned()))
+            .collect(),
+    )
+}
+
+fn copy(number: usize, name: &str, origin: Origin) -> SavedFile {
+    SavedFile {
+        place: FilePlace::Copy(name.to_owned()),
+        origin,
+        ..named(number, "/")
+    }
+}
+
+/// A state with every field set. `folder` is where its files are.
+fn full(folder: &Path) -> State {
+    let odd = folder.join("a \"b\"\n𝄞.jsonl");
+    State {
+        name: "quote \" and 𝄞".to_owned(),
+        files: vec![
+            SavedFile {
+                kind: Some(FileKind::Jsonl),
+                origin: Origin::Folder(folder.to_owned()),
+                is_held: true,
+                indexed: vec![
+                    IndexedFields {
+                        container: ContainerPath(Vec::new()),
+                        fields: vec!["level".to_owned(), "\"a\nb\".𝄞".to_owned()],
+                    },
+                    IndexedFields {
+                        container: inside(&["0", "orders"]),
+                        fields: vec!["id".to_owned()],
+                    },
+                ],
+                ..named(1, odd.clone())
+            },
+            SavedFile {
+                kind: Some(FileKind::Json),
+                origin: Origin::Manifest(folder.join("list\n.json")),
+                ..named(2, folder.join("b.json"))
+            },
+            SavedFile {
+                kind: Some(FileKind::Jsonl),
+                ..copy(3, COPY, Origin::Pipe)
+            },
+            copy(4, &COPY[..32], Origin::Dropped),
+        ],
+        view: SessionView {
+            active: Some(shown_path(&odd)),
+            places: vec![
+                SessionPlace {
+                    container: ContainerPath(vec![
+                        PathStep::Key("8421376".to_owned()),
+                        PathStep::Key("items".to_owned()),
+                        PathStep::Position(3),
+                    ]),
+                    filter: Some("a == \"\n𝄞\"".to_owned()),
+                    anchor: Some(SessionAnchor {
+                        id: RecordId("12+1".to_owned()),
+                        line: 7,
+                        px: -3.25,
+                    }),
+                    ..place_in(&odd)
+                },
+                place_in(&folder.join("b.json")),
+            ],
+        },
+        history: vec![filter("level == \"error\"", true), filter("𝄞\n", false)],
+        named: vec![NamedContainer {
+            file: key(1),
+            container: inside(&["0", "orders"]),
+            names: vec!["orders".to_owned(), "\"\n".to_owned()],
+        }],
+    }
+}
+
+#[test]
+fn a_state_comes_back() {
+    let place = Place::new();
+    let many = (0..500).map(|number| named(number, format!("/data/{number}.jsonl")));
+    let states = [
+        State::default(),
+        full(&place.root.join("outside")),
+        full(&place.project()),
+        with_files(many),
+    ];
+    for sessions in [place.of_user(), place.in_project()] {
+        for (number, state) in states.iter().enumerate() {
+            let name = format!("state {number}");
+            let expected = State {
+                name: name.clone(),
+                ..state.clone()
+            };
+            let made = make(&sessions, &name, state.clone());
+            let locked = open(&sessions, &made);
+            assert!(locked.is_own());
+            assert_eq!(locked.state(), expected);
+
+            // And through `change`, with the name of a copy in the view.
+            let copied = shown_path(&locked.copies().expect("a folder").join(COPY));
+            let mut expected = expected;
+            expected.view.active = Some(copied.clone());
+            let new = expected.view.clone();
+            locked.change(|state| state.view = new);
+            assert_eq!(locked.write(), Ok(()));
+            assert_eq!(locked.refused(), []);
+            drop(locked);
+            assert_eq!(open(&sessions, &made).state(), expected);
+            assert_eq!(
+                stored(&sessions, &made)["view"]["active"],
+                json!({"copy": COPY})
+            );
+        }
+    }
+}
+
+#[test]
+fn a_state_is_written_as_in_the_plan() {
+    let place = Place::new();
+    let mut settings = place.settings.clone();
+    settings.now = Arc::new(|| SystemTime::UNIX_EPOCH + Duration::from_millis(1_798_114_000_000));
+    let sessions = place.with(Some(&place.project().join("sessions")), settings);
+    let logs = place.project().join("logs");
+    let made = make(
+        &sessions,
+        "api errors",
+        State {
+            files: vec![SavedFile {
+                key: FileKey("9c1e5b0a77d2f413".to_owned()),
+                kind: Some(FileKind::Jsonl),
+                origin: Origin::Folder(logs.clone()),
+                is_held: true,
+                indexed: vec![IndexedFields {
+                    container: ContainerPath(Vec::new()),
+                    fields: vec!["level".to_owned(), "ts".to_owned()],
+                }],
+                ..named(1, logs.join("events.jsonl"))
+            }],
+            view: SessionView {
+                active: Some(shown_path(&logs.join("events.jsonl"))),
+                places: Vec::new(),
+            },
+            history: vec![filter("level == \"error\"", true)],
+            ..State::default()
+        },
+    );
+    let text = fs::read_to_string(state_file(&sessions, &made)).expect("the state");
+    let line = r#"{"format":1,"name":"api errors","usedAt":1798114000000,"files":[{"key":"9c1e5b0a77d2f413","path":"./logs/events.jsonl","kind":"jsonl","origin":{"from":"folder","path":"./logs"},"held":true,"indexed":[{"container":[],"fields":["level","ts"]}]}],"view":{"active":"./logs/events.jsonl","places":[]},"history":[{"text":"level == \"error\"","starred":true}]}"#;
+    let mut lines = text.split_inclusive('\n');
+    assert_eq!(lines.next(), Some(&*format!("{line}\n")));
+    // As it is written down under "Seals have a purpose".
+    let seal = place.folders().seal().expect("the secret");
+    let seal = seal.within("session", &made.0).within("state", "");
+    let digits: String = seal
+        .of(line.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(lines.next(), Some(&*format!("{{\"seal\":\"{digits}\"}}\n")));
+    assert_eq!(lines.next(), None);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let bits = |path: &Path| {
+            let facts = fs::metadata(path).expect("it is there");
+            facts.permissions().mode() & 0o777
+        };
+        assert_eq!(bits(&state_file(&sessions, &made)), 0o600);
+        assert_eq!(bits(&sessions.folder().join(&made.0)), 0o700);
+        assert_eq!(bits(sessions.folder()), 0o700);
+    }
+}
+
+#[test]
+fn paths_in_a_project_are_relative() {
+    let place = Place::new();
+    let files = [
+        place.file("project/a.jsonl"),
+        place.file("project/a/b/c.jsonl"),
+        // Its name starts like that of the project.
+        place.file("project-2/d.jsonl"),
+    ];
+    let mut state = with_files((1..).zip(&files).map(|(number, file)| named(number, file)));
+    state.files[0].origin = Origin::Folder(place.project());
+    state.view.active = Some(shown_path(&files[1]));
+    let made = {
+        let sessions = place.in_project();
+        let made = make(&sessions, "a", state.clone());
+        let stored = stored(&sessions, &made);
+        let paths = [0, 1, 2].map(|at| stored["files"][at]["path"].clone());
+        assert_eq!(paths[..2], [json!("./a.jsonl"), json!("./a/b/c.jsonl")]);
+        assert_eq!(paths[2], shown_path(&files[2]));
+        assert_eq!(stored["files"][0]["origin"]["path"], ".");
+        assert_eq!(stored["view"]["active"], "./a/b/c.jsonl");
+        made
+    };
+
+    let moved = place.root.join("moved");
+    fs::rename(place.project(), &moved).expect("it can be moved");
+    let sessions = place.at(&moved.join("sessions"));
+    let locked = open(&sessions, &made);
+    assert!(locked.is_own());
+    let state = locked.state();
+    let places: Vec<_> = state.files.iter().map(|file| file.place.clone()).collect();
+    let paths = [
+        moved.join("a.jsonl"),
+        moved.join("a/b/c.jsonl"),
+        files[2].clone(),
+    ];
+    assert_eq!(places, paths.map(FilePlace::Path));
+    assert_eq!(state.files[0].origin, Origin::Folder(moved.clone()));
+    assert_eq!(
+        state.view.active,
+        Some(shown_path(&moved.join("a/b/c.jsonl")))
+    );
+}
+
+#[test]
+fn paths_in_the_users_folder_are_absolute() {
+    let place = Place::new();
+    // Also below the folder around that of the sessions.
+    let file = place.file("data/a.jsonl");
+    let sessions = place.of_user();
+    let made = make(&sessions, "a", with_files([named(1, &file)]));
+    assert_eq!(
+        stored(&sessions, &made)["files"][0]["path"],
+        shown_path(&file)
+    );
+}
+
+fn one_file(file: Value) -> Value {
+    let mut state = small("a");
+    state["files"] = json!([file]);
+    state
+}
+
+/// Puts a state that somebody wrote into a session, and opens it.
+fn opened(place: &Place, text: impl AsRef<[u8]>) -> Result<State, Failure> {
+    let sessions = place.in_project();
+    let folder = sessions.folder().join("a-12345678");
+    write(&folder.join(STATE_FILE), text);
+    sessions
+        .open(&id("a-12345678"))
+        .map(|locked| locked.state())
+}
+
+#[track_caller]
+fn assert_damaged(place: &Place, text: impl AsRef<[u8]>) -> String {
+    let text = text.as_ref();
+    let failure = opened(place, text).expect_err("it is damaged");
+    assert_eq!(failure.code, ErrorCode::SessionDamaged);
+    let sessions = place.in_project();
+    let list = sessions.list().expect("a list");
+    assert_eq!(list[0].info.state, SessionState::Damaged);
+    assert_eq!(list[0].info.name, "a-12345678");
+    let made = id("a-12345678");
+    let damaged = Some(ErrorCode::SessionDamaged);
+    assert_eq!(code(sessions.rename(&made, "b")), damaged);
+    assert_eq!(code(sessions.duplicate(&made, "b")), damaged);
+    let left = fs::read(state_file(&sessions, &made)).expect("it is there");
+    assert!(left == text, "the file is as before");
+    failure.message
+}
+
+#[test]
+fn a_relative_path_cannot_climb() {
+    let place = Place::new();
+    let paths = [
+        "./../x",
+        "./a/../../x",
+        "./",
+        ".",
+        "..",
+        "./a/./b",
+        "./a//b",
+        "./a/",
+        "a",
+        "",
+    ];
+    for path in paths {
+        let entry = json!({"key": key(1).0, "path": path, "origin": {"from": "named"}});
+        let message = assert_damaged(&place, format!("{}\n", one_file(entry)));
+        assert!(
+            message.starts_with("The session a cannot be read: "),
+            "{message}"
+        );
+        // The same where nothing is opened from it.
+        let mut state = small("a");
+        state["view"]["active"] = json!(path);
+        assert_damaged(&place, state.to_string());
+    }
+    let good = json!({"key": key(1).0, "path": "./a/..b", "origin": {"from": "named"}});
+    let state = opened(&place, one_file(good).to_string()).expect("it is sound");
+    let path = place.project().join("a").join("..b");
+    assert_eq!(state.files[0].place, FilePlace::Path(path));
+}
+
+#[test]
+fn other_line_ends_change_no_seal() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = make(&sessions, "a", State::default());
+    let file = state_file(&sessions, &made);
+    let text = fs::read_to_string(&file).expect("the state");
+    fs::write(&file, text.replace('\n', "\r\n")).expect("written");
+    assert!(open(&sessions, &made).is_own());
+}
+
+fn held(state: &State) -> Vec<bool> {
+    state.files.iter().map(|file| file.is_held).collect()
+}
+
+#[test]
+fn a_state_of_somebody_else_holds_files() {
+    let place = Place::new();
+    let files = [place.file("project/a.jsonl"), place.file("outside/b.jsonl")];
+    let state = with_files((1..).zip(&files).map(|(number, file)| named(number, file)));
+
+    // Each changes the sessions of a project, and says which one to open.
+    type Forge = fn(&Place, &SavedSessions, &SessionId) -> SessionId;
+    let forgeries: [(&str, Forge); 6] = [
+        ("another secret", |place, _, made| {
+            fs::write(place.root.join("data/key"), [9; 32]).expect("another secret");
+            made.clone()
+        }),
+        ("no second line", |_, sessions, made| {
+            let file = state_file(sessions, made);
+            let text = fs::read_to_string(&file).expect("the state");
+            fs::write(&file, text.lines().next().expect("a line")).expect("written");
+            made.clone()
+        }),
+        ("a second line that is no seal", |_, sessions, made| {
+            let file = state_file(sessions, made);
+            let text = fs::read_to_string(&file).expect("the state");
+            let line = text.lines().next().expect("a line");
+            fs::write(&file, format!("{line}\n{{\"seal\":\"é\"}}\n")).expect("written");
+            made.clone()
+        }),
+        ("one byte", |_, sessions, made| {
+            let file = state_file(sessions, made);
+            let text = fs::read_to_string(&file).expect("the state");
+            let changed = text.replacen("\"name\":\"a\"", "\"name\":\"b\"", 1);
+            assert_ne!(changed, text);
+            fs::write(&file, changed).expect("written");
+            made.clone()
+        }),
+        ("another session", |_, sessions, made| {
+            let other = make(sessions, "other", State::default());
+            fs::copy(state_file(sessions, made), state_file(sessions, &other)).expect("copied");
+            other
+        }),
+        ("another folder", |_, sessions, made| {
+            let other = id("other-12345678");
+            let folder = sessions.folder();
+            fs::rename(folder.join(&made.0), folder.join(&other.0)).expect("renamed");
+            other
+        }),
+    ];
+    for (what, forge) in forgeries {
+        fs::remove_dir_all(place.project().join("sessions")).ok();
+        let sessions = place.in_project();
+        let made = make(&sessions, "a", state.clone());
+        {
+            let locked = open(&sessions, &made);
+            assert!(locked.is_own(), "{what}");
+            assert_eq!(held(&locked.state()), [false, false], "{what}");
+        }
+        let forged = forge(&place, &sessions, &made);
+        let locked = open(&sessions, &forged);
+        assert!(!locked.is_own(), "{what}");
+        assert_eq!(held(&locked.state()), [false, true], "{what}");
+    }
+}
+
+#[test]
+fn without_a_project_all_files_are_held() {
+    let place = Place::new();
+    let near = |folder: &Path| {
+        let sessions = folder.parent().expect("a folder around it");
+        let mut state = small("a");
+        state["files"] = json!([
+            {"key": key(1).0, "path": "./a.jsonl", "origin": {"from": "named"}},
+            {"key": key(2).0, "path": shown_path(&sessions.join("b.jsonl")), "origin": {"from": "named"}},
+            {"key": key(3).0, "copy": COPY, "origin": {"from": "dropped"}},
+        ]);
+        state
+    };
+    let made = id("a-12345678");
+    let home = place.root.join("home");
+    for (given, all) in [
+        (None, true),
+        // The same folder, named.
+        (Some(place.root.join("data/sessions")), true),
+        (Some(home.join("sessions")), true),
+        // The home folder lies in the folder around it.
+        (Some(place.root.join("sessions")), true),
+        (Some(place.project().join("sessions")), false),
+        (Some(home.join("project/sessions")), false),
+    ] {
+        let sessions = place.with(given.as_deref(), place.settings.clone());
+        write_state(&sessions.folder().join(&made.0), &near(sessions.folder()));
+        let state = open(&sessions, &made).state();
+        assert_eq!(held(&state), [all; 3], "{given:?}");
+    }
+    // A test cannot put a folder at the root of a drive.
+    let root = place.root.ancestors().last().expect("a root");
+    let around = |folder: &Path| {
+        let place = project::Place::new(folder.to_owned(), true, &place.folders(), None);
+        place.project().map(Path::to_path_buf)
+    };
+    assert_eq!(around(&root.join("sessions")), None);
+    assert_eq!(around(root), None);
+    let below = root.join("work");
+    assert_eq!(around(&below.join("sessions")), Some(below));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_counts_by_its_end() {
+    use std::os::unix::fs::symlink;
+
+    let mut place = Place::new();
+    let project = place.project();
+    place.file("project/logs/a.jsonl");
+    let outside = place.file("outside/b.jsonl");
+    symlink("../outside", project.join("way-out")).expect("a link");
+    symlink("two", project.join("one")).expect("a link");
+    symlink("one", project.join("two")).expect("a link");
+    symlink("a.jsonl", project.join("logs/near")).expect("a link");
+    symlink(project.join("logs"), project.join("folder")).expect("a link");
+    let mut ends = vec![
+        // The end, and whether the file is held.
+        ("logs/a.jsonl".into(), false),
+        ("./logs/../logs/near".into(), false),
+        (project.join("folder/near"), false),
+        ("none.jsonl".into(), false),
+        (outside.clone(), true),
+        ("way-out/b.jsonl".into(), true),
+        ("logs/../../project/logs/a.jsonl".into(), true),
+        ("//server/x".into(), true),
+        ("one".into(), true),
+    ];
+    for (number, (end, _)) in ends.iter().enumerate() {
+        symlink(end, project.join(format!("link-{number}"))).expect("a link");
+    }
+    let mut entries: Vec<_> = (0..ends.len())
+        .map(|number| format!("./link-{number}"))
+        .collect();
+    // Paths that lead through a link, or are written in another way.
+    for (path, is_held) in [
+        ("./folder/a.jsonl".to_owned(), false),
+        ("./way-out/b.jsonl".to_owned(), true),
+        (format!("{}/logs/a.jsonl", project.display()), false),
+        (format!("{}/../outside/b.jsonl", project.display()), true),
+        (format!("{}-2/a.jsonl", project.display()), true),
+        ("//server/x".to_owned(), true),
+        (r"\\server\x".to_owned(), true),
+        (r"C:\logs\a.jsonl".to_owned(), true),
+    ] {
+        entries.push(path);
+        ends.push((PathBuf::new(), is_held));
+    }
+    let files: Vec<_> = (1..)
+        .zip(&entries)
+        .map(|(number, path)| json!({"key": key(number).0, "path": path, "origin": {"from": "named"}}))
+        .collect();
+    let mut state = small("a");
+    state["files"] = files.into();
+
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let questions = Arc::clone(&asked);
+    let real = Arc::clone(&place.settings.read_link);
+    place.settings.read_link = Arc::new(move |path| {
+        questions.lock().expect("no panic").push(path.to_owned());
+        real(path)
+    });
+    let sessions = place.in_project();
+    write_state(&sessions.folder().join("a-12345678"), &state);
+    let state = open(&sessions, &id("a-12345678")).state();
+    let expected: Vec<_> = ends.iter().map(|(_, is_held)| *is_held).collect();
+    for ((path, held), expected) in entries.iter().zip(held(&state)).zip(expected) {
+        assert_eq!(held, expected, "{path}");
+    }
+    let asked = asked.lock().expect("no panic");
+    assert!(!asked.is_empty());
+    for path in asked.iter() {
+        assert!(path.starts_with(&project), "{path:?}");
+        let climbs = path.components().any(|part| part.as_os_str() == "..");
+        assert!(!climbs, "{path:?}");
+        assert!(
+            !path.starts_with(project.join("way-out/b.jsonl")),
+            "{path:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_that_is_a_link_is_held() {
+    let place = Place::new();
+    let secret = place.file("outside/secret");
+    for sessions in [place.of_user(), place.in_project()] {
+        let made = make(&sessions, "a", with_files([copy(1, COPY, Origin::Pipe)]));
+        let copies = open(&sessions, &made).copies().expect("a folder");
+        fs::write(copies.join(COPY), "[1]").expect("a copy");
+        assert_eq!(held(&open(&sessions, &made).state()), [false]);
+        fs::remove_file(copies.join(COPY)).expect("it was there");
+        std::os::unix::fs::symlink(&secret, copies.join(COPY)).expect("a link");
+        let locked = open(&sessions, &made);
+        assert!(locked.is_own());
+        assert_eq!(held(&locked.state()), [true]);
+    }
+}
+
+#[test]
+fn a_copy_is_only_a_name() {
+    let place = Place::new();
+    let made = id("a-12345678");
+    let victim = place.file("project/sessions/a-12345678/x");
+    let long = format!("{}.{}", &COPY[..32], "a".repeat(17));
+    for name in [
+        "../x",
+        "/x",
+        "a/b",
+        "notes.txt",
+        "",
+        "0123456789ABCDEF0123456789abcdef",
+        &format!("{}.name", &COPY[..32]),
+        &format!("{}.lock", &COPY[..32]),
+        &format!("{}.", &COPY[..32]),
+        &format!("{}.a.b", &COPY[..32]),
+        &long,
+    ] {
+        let entry = json!({"key": key(1).0, "copy": name, "origin": {"from": "dropped"}});
+        assert_damaged(&place, one_file(entry).to_string());
+        let mut state = small("a");
+        state["view"]["active"] = json!({"copy": name});
+        assert_damaged(&place, state.to_string());
+        assert!(victim.exists());
+    }
+    for entry in [
+        json!({"path": "./x", "origin": {"from": "pipe"}}),
+        json!({"path": "./x", "origin": {"from": "dropped"}}),
+        json!({"copy": COPY, "origin": {"from": "pipe", "path": "./x"}}),
+        json!({"copy": COPY, "path": "./x", "origin": {"from": "pipe"}}),
+        json!({"origin": {"from": "pipe"}}),
+        json!({"path": "./x", "origin": {"from": "folder"}}),
+        json!({"path": "./x", "origin": {"from": "elsewhere"}}),
+    ] {
+        let mut entry = entry;
+        entry["key"] = json!(key(1).0);
+        assert_damaged(&place, one_file(entry).to_string());
+    }
+    // A sound one is taken out: the store deletes nothing by itself.
+    let entry = json!({"key": key(1).0, "copy": COPY, "origin": {"from": "pipe"}});
+    write_state(
+        &place.project().join("sessions").join(&made.0),
+        &one_file(entry),
+    );
+    let before = everything(&place.root.join("outside"));
+    let sessions = place.in_project();
+    let locked = open(&sessions, &made);
+    let copied = locked.copies().expect("a folder").join(COPY);
+    fs::write(&copied, "1").expect("a copy");
+    locked.change(|state| state.files.clear());
+    assert_eq!(locked.write(), Ok(()));
+    assert!(copied.exists() && victim.exists());
+    assert_eq!(everything(&place.root.join("outside")), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_utf8_is_not_remembered() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let place = Place::new();
+    let sessions = place.of_user();
+    let first = with_files([named(1, "/data/a.jsonl")]);
+    let made = make(&sessions, "a", first);
+    let locked = open(&sessions, &made);
+    let before = locked.state();
+    let odd = Path::new("/data").join(OsStr::from_bytes(b"b\xff.jsonl"));
+    locked.change(|state| state.files.push(named(2, odd.clone())));
+    assert_eq!(locked.state(), before);
+    let refused = locked.refused();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].code, ErrorCode::WriteFailed);
+    assert_eq!(
+        refused[0].message,
+        "The session does not remember /data/b\u{fffd}.jsonl: its path is not valid UTF-8"
+    );
+    // It is told once.
+    assert_eq!(locked.refused(), []);
+    drop(locked);
+    assert_eq!(open(&sessions, &made).state(), before);
+
+    // The file stays when only the folder that it came from has such a name.
+    let locked = open(&sessions, &made);
+    locked.change(|state| state.files[0].origin = Origin::Manifest(odd));
+    assert_eq!(locked.state(), before);
+    assert_eq!(locked.refused(), []);
+
+    let place = Place::new();
+    let sessions = place.of_user();
+    let odd = Path::new("/data").join(OsStr::from_bytes(b"b\xff.jsonl"));
+    let locked = sessions
+        .create("a", with_files([named(1, odd)]))
+        .expect("the session is made");
+    assert_eq!((locked.state().files.len(), locked.refused().len()), (0, 1));
+}
+
+#[test]
+fn a_full_state_drops_the_oldest() {
+    let mut place = Place::new();
+    place.settings.state_max = 10_000;
+    let sessions = place.of_user();
+    let made = make(&sessions, "a", with_files([named(1, "/data/a.jsonl")]));
+    let locked = open(&sessions, &made);
+    let on_disk = || {
+        fs::metadata(state_file(&sessions, &made))
+            .expect("the state")
+            .len()
+    };
+
+    // Newest first. Every third one has a star.
+    let texts = |count: usize| {
+        (0..count).map(|number| {
+            let text = format!("{number:03}{}", "x".repeat(400));
+            filter(text, number % 3 == 0)
+        })
+    };
+    let places = |count: u64| {
+        (0..count).map(|number| SessionPlace {
+            container: ContainerPath(vec![PathStep::Position(number)]),
+            filter: Some("y".repeat(100)),
+            ..place_in(Path::new("/data/a.jsonl"))
+        })
+    };
+    locked.change(|state| {
+        state.history = texts(30).collect();
+        state.view.places = places(5).collect();
+    });
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(locked.refused(), []);
+    assert!((9_500..=10_000).contains(&on_disk()), "{}", on_disk());
+    let state = locked.state();
+    assert_eq!(state.view.places.len(), 5);
+    assert_eq!((state.files.len(), state.history.len() < 30), (1, true));
+    // All with a star, and the others from the newest on without a gap.
+    let (starred, others): (Vec<_>, Vec<_>) = state.history.iter().partition(|entry| entry.starred);
+    assert_eq!(starred.len(), 10);
+    assert!(!others.is_empty());
+    let expected: Vec<_> = texts(30).filter(|entry| !entry.starred).collect();
+    assert!(
+        others
+            .iter()
+            .zip(&expected)
+            .all(|(one, other)| **one == *other)
+    );
+
+    // No filter without a star is left to drop: the oldest places go.
+    locked.change(|state| {
+        state.history = texts(66).filter(|entry| entry.starred).collect();
+        state.view.places = places(5).collect();
+    });
+    assert_eq!(locked.write(), Ok(()));
+    let state = locked.state();
+    assert_eq!(state.history.len(), 22);
+    assert!((1..5).contains(&state.view.places.len()));
+    let expected: Vec<_> = places(5).take(state.view.places.len()).collect();
+    assert_eq!(state.view.places, expected);
+    assert_eq!(locked.refused(), []);
+
+    // A file that does not fit then.
+    let long = format!("/data/{}", "z".repeat(3_000));
+    locked.change(|state| state.files.push(named(2, &long)));
+    assert_eq!(locked.write(), Ok(()));
+    let refused = locked.refused();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].code, ErrorCode::TooLarge);
+    assert!(refused[0].message.contains(&long), "{}", refused[0].message);
+    let state = locked.state();
+    assert_eq!((state.files.len(), state.history.len()), (1, 22));
+    assert!(on_disk() <= 10_000);
+    drop(locked);
+    assert_eq!(open(&sessions, &made).state(), state);
+
+    // Filters with a star alone: nothing can be dropped, and nothing is written.
+    let before = fs::read(state_file(&sessions, &made)).expect("the state");
+    let locked = open(&sessions, &made);
+    locked.change(|state| state.history = vec![filter("s".repeat(20_000), true)]);
+    assert_eq!(code(locked.write()), Some(ErrorCode::WriteFailed));
+    drop(locked);
+    assert_eq!(fs::read(state_file(&sessions, &made)).ok(), Some(before));
+}
+
+#[test]
+fn a_full_state_fits_to_the_byte() {
+    let mut place = Place::new();
+    let mut fullest = 0;
+    for max in 1_000..1_050 {
+        place.settings.state_max = max;
+        let sessions = place.of_user();
+        let state = State {
+            history: (0..100).map(|_| filter("a", false)).collect(),
+            ..State::default()
+        };
+        let made = make(&sessions, "a", state);
+        let bytes = fs::metadata(state_file(&sessions, &made)).expect("the state");
+        assert!(bytes.len() <= max, "{} of {max}", bytes.len());
+        fullest = fullest.max(bytes.len() + 1_000 - max);
+        assert_eq!(code(sessions.open(&made)), None);
+        assert_eq!(sessions.delete(&made), Ok(()));
+    }
+    assert_eq!(fullest, 1_000, "one of them is full");
+}
+
+#[test]
+fn at_most_500_files_are_remembered() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let files = (0..501).map(|number| named(number, format!("/data/{number}.jsonl")));
+    let locked = sessions.create("a", with_files(files)).expect("a session");
+    let refused = locked.refused();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(
+        refused[0].message,
+        "The session does not remember /data/500.jsonl: a session has at most 500 files"
+    );
+    let state = locked.state();
+    assert_eq!((state.files.len(), &state.files[499].key), (500, &key(499)));
+    // One is closed: there is room again.
+    locked.change(|state| {
+        state.files.remove(0);
+        state.files.push(named(500, "/data/500.jsonl"));
+    });
+    assert_eq!(
+        (locked.state().files.len(), locked.refused()),
+        (500, vec![])
+    );
+}
+
+#[test]
+fn what_was_written_can_be_read() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let made = make(&sessions, "a", with_files([named(1, "/data/a.jsonl")]));
+    let locked = open(&sessions, &made);
+    let file = Path::new("/data/a.jsonl");
+    locked.change(|state| {
+        state.name = "a\nb".to_owned();
+        state.view.active = Some("b.jsonl".to_owned());
+        state.view.places = vec![SessionPlace {
+            fraction: f64::NAN,
+            anchor: Some(SessionAnchor {
+                id: RecordId("1".to_owned()),
+                line: 0,
+                px: f64::INFINITY,
+            }),
+            ..place_in(file)
+        }];
+        let other = place_in(Path::new("/data/b.jsonl"));
+        state.view.places.push(SessionPlace {
+            fraction: 7.0,
+            ..other
+        });
+        state.view.places.extend((0..20).map(|_| place_in(file)));
+        state.view.places.push(place_in(Path::new("relative")));
+        state.files[0].indexed = vec![IndexedFields {
+            container: ContainerPath(Vec::new()),
+            fields: (0..17).map(|number| number.to_string()).collect(),
+        }];
+        // Not of the form of a key; the key of another file; no sound place.
+        state.files.push(SavedFile {
+            key: FileKey("../x".to_owned()),
+            ..named(1, "/data/b")
+        });
+        state.files.push(named(1, "/data/c"));
+        state.files.push(named(2, "relative"));
+        state.files.push(copy(3, "../x", Origin::Pipe));
+    });
+    assert_eq!(locked.refused().len(), 4);
+    let state = locked.state();
+    assert_eq!(state.name, "a");
+    assert_eq!(state.view.active, None);
+    assert_eq!(state.view.places.len(), 21);
+    assert_eq!(
+        (state.view.places[0].fraction, state.view.places[1].fraction),
+        (0.0, 1.0)
+    );
+    assert_eq!(state.view.places[0].anchor, None);
+    assert_eq!(state.files.len(), 1);
+    assert_eq!(state.files[0].indexed[0].fields.len(), 16);
+    drop(locked);
+    assert_eq!(open(&sessions, &made).state(), state);
+
+    // The same numbers in a state that somebody else wrote.
+    let mut forged = stored(&sessions, &made);
+    let place = json!({"file": "/data/a.jsonl", "container": [], "fraction": -3});
+    forged["view"]["places"] = vec![place; 21].into();
+    let fields: Vec<_> = (0..17).map(|number| number.to_string()).collect();
+    forged["files"][0]["indexed"] = json!([{"container": [], "fields": fields}]);
+    write_state(&sessions.folder().join(&made.0), &forged);
+    let state = open(&sessions, &made).state();
+    assert_eq!(
+        (state.view.places.len(), state.view.places[0].fraction),
+        (20, 0.0)
+    );
+    assert_eq!(state.files[0].indexed[0].fields.len(), 16);
+}
+
+#[test]
+fn a_held_file_stays_held() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = id("a-12345678");
+    let mut state = small("a");
+    state["files"] = json!([
+        {"key": key(1).0, "path": "./a.jsonl", "origin": {"from": "named"}},
+        {"key": key(2).0, "path": "/outside/b.jsonl", "origin": {"from": "named"}},
+        {"key": key(3).0, "path": "/outside/c.jsonl", "origin": {"from": "named"}},
+    ]);
+    write_state(&sessions.folder().join(&made.0), &state);
+    {
+        let locked = open(&sessions, &made);
+        // The user has opened the last one.
+        locked.change(|state| {
+            state.files[2].is_held = false;
+            state.history.push(filter("a", false));
+        });
+        assert_eq!(locked.write(), Ok(()));
+        assert!(!locked.is_own(), "what was read is still not ours");
+    }
+    let locked = open(&sessions, &made);
+    assert!(locked.is_own());
+    assert_eq!(held(&locked.state()), [false, true, false]);
+    drop(locked);
+
+    // The same through the requests that write a state without opening it.
+    let mut again = state.clone();
+    again["name"] = json!("b");
+    write_state(&sessions.folder().join("b-12345678"), &again);
+    assert_eq!(sessions.rename(&id("b-12345678"), "c"), Ok(()));
+    write_state(&sessions.folder().join("d-12345678"), &again);
+    let duplicate = sessions
+        .duplicate(&id("d-12345678"), "e")
+        .expect("a session");
+    for made in [id("b-12345678"), duplicate] {
+        let locked = open(&sessions, &made);
+        assert!(locked.is_own());
+        assert_eq!(held(&locked.state()), [false, true, true]);
+    }
+}
+
+#[test]
+fn what_cannot_be_read_is_not_written_over() {
+    let place = Place::new();
+    let files = |keys: Vec<String>| {
+        let mut state = small("a");
+        let files: Vec<_> = keys
+            .into_iter()
+            .map(|key| json!({"key": key, "path": "./a", "origin": {"from": "named"}}))
+            .collect();
+        state["files"] = files.into();
+        state.to_string()
+    };
+    let mut newer = small("a");
+    newer["format"] = json!(2);
+    newer["files"] = json!("of another kind");
+    let mut no_format = small("a");
+    no_format
+        .as_object_mut()
+        .expect("an object")
+        .remove("format");
+    let mut control = small("a");
+    control["name"] = json!("a\u{1b}[2J");
+    let mut origin = one_file(
+        json!({"key": key(1).0, "path": "./a", "origin": {"from": "\u{1b}[2J".repeat(1_000)}}),
+    );
+    origin["name"] = json!("a");
+    let mut zero = small("a");
+    zero["format"] = json!(0);
+    for (text, reason) in [
+        ("no JSON".to_owned(), ""),
+        (String::new(), ""),
+        ("[1]\n".to_owned(), ""),
+        (
+            newer.to_string(),
+            "it was made by a newer version of bigjson",
+        ),
+        (no_format.to_string(), "format"),
+        (zero.to_string(), "format"),
+        (control.to_string(), "name"),
+        (origin.to_string(), "unknown variant"),
+        (
+            files((0..501).map(|number| key(number).0).collect()),
+            "500 files",
+        ),
+        (files(vec![key(1).0, key(1).0]), "the same key"),
+        (files(vec!["123".to_owned()]), "key"),
+        (files(vec!["../../../../../..".to_owned()]), "key"),
+        (files(vec![key(1).0.replace('0', "A")]), "key"),
+    ] {
+        let message = assert_damaged(&place, &text);
+        assert!(message.contains(reason), "{message}: {reason}");
+        assert!(!message.contains('\u{1b}'));
+        assert!(message.len() < 400, "{message}");
+    }
+    let made = id("a-12345678");
+    let sessions = place.in_project();
+    let file = state_file(&sessions, &made);
+    // Sound but for its size. A file with a hole, so that it is there at once.
+    write_state(&sessions.folder().join(&made.0), &small("a"));
+    let long = fs::File::options()
+        .write(true)
+        .open(&file)
+        .expect("the state");
+    long.set_len(64 * 1024 * 1024 + 1).expect("it gets longer");
+    let failure = sessions.open(&made).err().expect("it is too large");
+    assert_eq!(failure.code, ErrorCode::SessionDamaged);
+    assert!(failure.message.contains("64 MiB"), "{}", failure.message);
+    assert_eq!(
+        fs::metadata(&file).expect("the state").len(),
+        64 * 1024 * 1024 + 1
+    );
+    // It can be deleted.
+    assert_eq!(sessions.delete(&made), Ok(()));
+    assert_eq!(ids(&sessions), Vec::<String>::new());
+}
+
+#[test]
+fn unknown_fields_stay() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = id("a-12345678");
+    let later = json!({"a": 1});
+    let mut state = json!({
+        "format": 1, "name": "a", "usedAt": 5, "later": later,
+        "files": [
+            {
+                "key": key(1).0, "path": "./a.jsonl", "later": later,
+                "origin": {"from": "named", "later": later},
+                "indexed": [{"container": [], "fields": ["a"], "later": later}],
+            },
+            {"key": key(2).0, "copy": COPY, "origin": {"from": "pipe"}, "later": later},
+        ],
+        "view": {
+            "active": "./a.jsonl", "later": later,
+            "places": [
+                {"file": "./a.jsonl", "container": [], "fraction": 0.5, "later": later},
+                {"file": {"copy": COPY}, "container": [], "fraction": 0.5, "later": later},
+            ],
+        },
+        "named": [{"file": key(1).0, "container": ["0", "a"], "names": ["a"], "later": later}],
+        "history": [{"text": "a", "starred": false, "later": later}],
+    });
+    write_state(&sessions.folder().join(&made.0), &state);
+    let locked = open(&sessions, &made);
+    locked.change(|state| state.history.insert(0, filter("b", true)));
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    let mut written = stored(&sessions, &made);
+    assert!(written["usedAt"].as_i64() > Some(5));
+    state["usedAt"] = written["usedAt"].clone();
+    state["history"] = json!([{"text": "b", "starred": true}, state["history"][0]]);
+    assert_eq!(written, state);
+
+    // Also in a duplicate, where the keys are others.
+    let duplicate = sessions.duplicate(&made, "b").expect("a session");
+    let mut copied = stored(&sessions, &duplicate);
+    assert_ne!(copied["files"][0]["key"], state["files"][0]["key"]);
+    assert_eq!(copied["named"][0]["file"], copied["files"][0]["key"]);
+    for state in [&mut copied, &mut written] {
+        state["name"] = json!("");
+        state["usedAt"] = json!(0);
+        state["named"][0]["file"] = json!("");
+        for at in [0, 1] {
+            state["files"][at]["key"] = json!("");
+        }
+    }
+    assert_eq!(copied, written);
+}
+
+#[test]
+fn a_state_is_written_only_when_it_changed() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let made = make(&sessions, "a", State::default());
+    let file = state_file(&sessions, &made);
+    let locked = open(&sessions, &made);
+    // That it was opened is stored with the first write.
+    assert_eq!(locked.write(), Ok(()));
+    fs::write(&file, "seen").expect("written");
+    assert_eq!(locked.write(), Ok(()));
+    locked.change(|state| state.history.clear());
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("seen"));
+    locked.change(|state| state.history.push(filter("a", false)));
+    assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("seen"));
+    // The end writes what is not written yet.
+    drop(locked);
+    assert_eq!(stored(&sessions, &made)["history"][0]["text"], "a");
+}
+
+#[test]
+fn a_state_that_cannot_be_written_is_tried_again() {
+    let mut place = Place::new();
+    let works = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let asked = Arc::clone(&works);
+    place.settings.disk.before_step = Some(Arc::new(move || {
+        if asked.load(std::sync::atomic::Ordering::Relaxed) {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("the disk is gone"))
+        }
+    }));
+    let sessions = place.of_user();
+    let locked = sessions.create("a", State::default()).expect("a session");
+    locked.change(|state| state.history.push(filter("a", false)));
+    works.store(false, std::sync::atomic::Ordering::Relaxed);
+    let failure = locked.write().expect_err("it cannot be written");
+    assert_eq!(failure.code, ErrorCode::WriteFailed);
+    assert_eq!(
+        failure.message,
+        "The session cannot be saved: the disk is gone"
+    );
+    // A new name that cannot be stored is not the name.
+    assert_eq!(
+        code(sessions.rename(locked.id(), "b")),
+        Some(ErrorCode::WriteFailed)
+    );
+    assert_eq!(locked.state().name, "a");
+    works.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(stored(&sessions, locked.id())["history"][0]["text"], "a");
+}
