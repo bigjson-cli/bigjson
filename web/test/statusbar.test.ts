@@ -1,17 +1,19 @@
 // @vitest-environment happy-dom
 // The status bar and "Go to".
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { layOut } from '../src/demo/containers.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
-import { Stepper } from '../src/demo/server.ts';
+import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import { $, h } from '../src/dom.ts';
 import type { AppliedFilter } from '../src/files.ts';
 import { Marks } from '../src/marks.ts';
 import type { ViewCount, ViewRecord } from '../src/protocol/index.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget } from '../src/session.ts';
-import { until } from './backend.ts';
+import { failure, until } from './backend.ts';
+import { settle } from './connect.ts';
 import { button, closePages, openPage, press, text } from './panels-page.ts';
+import { fileOf } from './view.ts';
 
 const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 
@@ -251,4 +253,205 @@ it('a zoomed container shows a percentage', async () => {
   expect(tell({ bytes: 400, size: 1_000 })).toBe('indexing 40%');
   expect(session.place?.indexed).toBe(0.4);
   expect(tell({ bytes: 1_000, size: 1_000, done: true })).toBe('indexed');
+});
+
+// ------------------------------------------------------------ what indexes did
+
+const logLine = (n: number) => JSON.stringify({ level: n % 2 ? 'info' : 'error', msg: `m${n}` });
+const LOG: SampleFile = {
+  ...fileOf(Array.from({ length: 100 }, (_, n) => logLine(n))),
+  name: 'log.jsonl',
+};
+
+describe.each([
+  ['the events in the turn of their answer', false],
+  ['each message in a turn of its own', true],
+])('%s', (_, inTurns) => {
+  /** A page with a session and an applied filter whose count is done. */
+  async function filtered(text: string, more: DemoOptions = {}) {
+    const shown = await openPage(
+      {
+        ...{ samples: [LOG], indexableFrom: 100 },
+        sessions: [{ name: 'work', files: ['/log.jsonl'], state: 'open' }],
+        ...more,
+      },
+      (backend) => {
+        backend.inTurns = inTurns;
+      },
+    );
+    const { session, backend } = shown;
+    const apply = async (filter: string) => {
+      await session.setFilter(filter);
+      await until(() => !filter || session.place?.count?.done === true, 'the count');
+      await until(() => session.indexes !== null, 'the indexes');
+      await settle();
+    };
+    await apply(text);
+    /** The server says what it has counted, with these facts. */
+    const counted = (facts: { [K in keyof ViewCount]?: ViewCount[K] | undefined }) =>
+      backend.push({ ...session.place?.count, ...facts, ev: 'view.count' });
+    const indexes = (fields: { path: string; state: string; share?: number }[], refused?: string) =>
+      backend.push({
+        ev: 'index.updated',
+        ...{ file: session.active?.info.id, container: [] },
+        records: { state: 'ready', share: 1, bytes: 0, builtAt: null },
+        fields: fields.map((one) => ({ share: 1, ...one, bytes: 1, builtAt: null })),
+        ...(refused && { refused }),
+      });
+    return { ...shown, apply, counted, indexes };
+  }
+
+  const offer = () => $('st-index-hint');
+  const fromIndex = () => $('st-from-index');
+
+  it('the count says that an index helped', async () => {
+    const { counted, indexes } = await filtered('level == "error" and msg contains "level"');
+    const built = (path: string, state: string, share: number) => ({ path, state, share });
+    indexes([built('level', 'ready', 1), built('latency_ms', 'ready', 1)]);
+    const seen: (string | null)[] = [];
+    for (const share of [1, 0.5, 0.49, undefined]) {
+      counted({ fromIndex: share });
+      await settle();
+      seen.push(fromIndex().hidden ? null : (fromIndex().textContent ?? ''));
+    }
+    expect(seen).toEqual(['· index', '· index', null, null]);
+    counted({ fromIndex: 1 });
+    await settle();
+    expect(fromIndex().title).toBe('Answered from the index on level');
+    const titled = async (fields: ReturnType<typeof built>[], title: string) => {
+      indexes(fields);
+      await until(() => fromIndex().title === title, title);
+    };
+    const both = 'Answered from the indexes on level, msg';
+    await titled([built('level', 'ready', 1), built('msg', 'ready', 1)], both);
+    // What is built answers too, whatever stopped the rest.
+    await titled([built('level', 'building', 0.9), built('msg', 'ready', 1)], both);
+    await titled(
+      [built('level', 'building', 0), built('msg', 'stopped', 0.3)],
+      'Answered from the index on msg',
+    );
+    await titled(
+      [built('level', 'failed', 0.2), built('msg', 'failed', 0)],
+      'Answered from the index on level',
+    );
+    // None that the filter reads is built: none is named.
+    await titled([built('level', 'building', 0), built('latency_ms', 'ready', 1)], 'Answered from indexes');
+    // Not before the count is done.
+    counted({ fromIndex: 1, done: false });
+    await settle();
+    expect(fromIndex().hidden).toBe(true);
+  });
+
+  it('a slow filter offers an index', async () => {
+    const { apply, counted } = await filtered('level == "error"');
+    counted({ elapsed: 1_000 });
+    await settle();
+    expect(offer().hidden).toBe(true);
+    counted({ elapsed: 1_001 });
+    await until(() => !offer().hidden, 'the offer');
+    expect(offer().textContent).toBe('Index level');
+    // It stays while the count is the same one.
+    counted({ elapsed: 1_200 });
+    await settle();
+    expect(offer().hidden).toBe(false);
+
+    await apply('level == "error" and msg == "m2"');
+    counted({ elapsed: 1_001 });
+    await until(() => offer().textContent === 'Index 2 fields', 'two fields');
+    expect(offer().hidden).toBe(false);
+
+    await apply('');
+    await apply('level == "error"');
+    counted({ elapsed: 2_000 });
+    await settle();
+    expect(offer().hidden).toBe(true);
+  });
+
+  it('the offer is once for each filter of each file', async () => {
+    const other = { ...LOG, name: 'other.jsonl' };
+    const { apply, counted, session } = await filtered('level == "error"', {
+      samples: [LOG, other],
+      sessions: [{ name: 'work', files: ['/log.jsonl', '/other.jsonl'], state: 'open' }],
+    });
+    counted({ elapsed: 2_000 });
+    await until(() => !offer().hidden, 'the offer');
+    session.activate(session.files[1] as NonNullable<(typeof session.files)[number]>);
+    await until(() => session.place?.windows != null, 'the other file');
+    await apply('level == "error"');
+    counted({ elapsed: 2_000 });
+    await until(() => !offer().hidden, 'the offer again');
+  });
+
+  it('a zoomed list has its own offer', async () => {
+    const list = `[${Array.from({ length: 100 }, (_, n) => logLine(n)).join(', ')}]`;
+    const document: SampleFile = {
+      ...{ dir: '/', name: 'lists.json', kind: 'json', sizeLabel: '' },
+      content: [
+        { key: 'a', value: list },
+        { key: 'b', value: list },
+      ],
+    };
+    const root = new DemoServer({ samples: [document] }).rootOf('/lists.json');
+    const { apply, counted, session } = await filtered('', {
+      samples: [document],
+      sessions: [{ name: 'work', files: ['/lists.json'], state: 'open' }],
+    });
+    for (const [at, key] of ['a', 'b'].entries()) {
+      session.zoomTo([root?.record(at).id ?? ''], key);
+      await until(() => session.place?.windows != null, key);
+      await apply('level == "error"');
+      counted({ elapsed: 2_000 });
+      await until(() => !offer().hidden, `the offer in ${key}`);
+    }
+  });
+
+  it('the offer goes away when the index is made', async () => {
+    const { counted, indexes } = await filtered('level == "error" and msg == "m2"');
+    counted({ elapsed: 2_000 });
+    await until(() => !offer().hidden, 'the offer');
+    offer().focus();
+    indexes([{ path: 'level', state: 'building' }]);
+    await until(() => offer().textContent === 'Index msg', 'one is left');
+    indexes([
+      { path: 'level', state: 'ready' },
+      { path: 'msg', state: 'ready' },
+    ]);
+    await until(() => offer().hidden === true, 'gone');
+    expect(document.activeElement).toBe($('viewport'));
+  });
+
+  it('nothing is offered where nothing can be indexed', async () => {
+    const { counted, indexes, session } = await filtered('level == "error"');
+    counted({ elapsed: 2_000, cancelled: true });
+    await settle();
+    expect(offer().hidden).toBe(true);
+    indexes([], 'small');
+    counted({ elapsed: 2_000, cancelled: false });
+    await settle();
+    expect(offer().hidden).toBe(true);
+    indexes([], 'inside');
+    counted({ elapsed: 2_100, cancelled: false });
+    await settle();
+    expect(offer().hidden).toBe(true);
+    indexes(Array.from({ length: 16 }, (_, n) => ({ path: `f${n}`, state: 'ready' })));
+    counted({ elapsed: 2_200, cancelled: false });
+    await settle();
+    expect(offer().hidden).toBe(true);
+    expect(session.place?.filter?.unindexed).toEqual(['level']);
+    indexes([]);
+    await until(() => !offer().hidden, 'the offer');
+  });
+
+  it('a program that knows no indexes is offered none', async () => {
+    const shown = await openPage({ samples: [LOG], indexableFrom: 100 }, (backend) => {
+      backend.inTurns = inTurns;
+      backend.reply = (message) => (message.op === 'index.list' ? failure('internal') : undefined);
+    });
+    await shown.session.setFilter('level == "error"');
+    await until(() => shown.session.place?.count?.done === true, 'the count');
+    shown.backend.push({ ...shown.session.place?.count, ev: 'view.count', elapsed: 2_000, fromIndex: 1 });
+    await settle();
+    expect(offer().hidden).toBe(true);
+    expect(fromIndex().title).toBe('Answered from indexes');
+  });
 });
