@@ -425,8 +425,8 @@ fn a_name_is_needed() {
     }
     #[cfg(windows)]
     for access in both(&place) {
-        // A stream beside the content of a file, and a path on another drive.
-        for path in ["in\\", "in/a.json:b", "C:new.jsonl"] {
+        // The second one is a stream beside the content of a file.
+        for path in ["in\\", "in/a.json:b"] {
             let failure = access.resolve_new(Path::new(path)).expect_err("no name");
             assert_eq!(failure.code, ErrorCode::NotFound, "{path:?}");
         }

@@ -122,6 +122,8 @@ impl<'a> Target<'a> {
 
     #[cfg(not(unix))]
     fn keep_bits(&self, _temporary: &Path) -> io::Result<()> {
+        // Windows has no such bits, and rights come from the folder.
+        let _ = &self.old;
         Ok(())
     }
 
