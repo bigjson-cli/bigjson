@@ -3,10 +3,14 @@
 import type { ClientState } from './client.ts';
 import { $, h } from './dom.ts';
 import { plural } from './format.ts';
+import type { FileId } from './protocol/index.ts';
 import type { Session } from './session.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
 export const START_COMMAND = 'npx bigjson';
+
+/** A file that goes on growing is told once in so many milliseconds. */
+const GROWTH_PAUSE = 10_000;
 
 export function mountBanners(session: Session): void {
   mountDiskBanner(session);
@@ -34,15 +38,35 @@ function mountDiskBanner(session: Session): void {
 
   session.on('disk files', show);
   session.client.on('file.changed', ({ file, what, added }) => {
-    const grown = session.files.find(({ info }) => info.id === file);
-    if (what !== 'grown' || !grown) return;
-    const said =
-      added === undefined
-        ? 'Records were added.'
-        : `${plural(added, 'record')} ${added === 1 ? 'was' : 'were'} added.`;
-    // A file that is not on screen is named.
-    session.tell(grown === session.active ? said : `${grown.info.name}: ${said}`);
+    if (what === 'grown') grew(file, added ?? Number.NaN);
   });
+
+  /**
+   * The files that were told a short time ago, with the records that came since. Not
+   * a number: some were added, and nobody knows how many.
+   */
+  const lately = new Map<FileId, number>();
+
+  function grew(id: FileId, added: number): void {
+    const before = lately.get(id);
+    if (before !== undefined) {
+      lately.set(id, before + added);
+      return;
+    }
+    const file = session.files.find(({ info }) => info.id === id);
+    if (!file) return;
+    const said = Number.isNaN(added)
+      ? 'Records were added.'
+      : `${plural(added, 'record')} ${added === 1 ? 'was' : 'were'} added.`;
+    // A file that is not on screen is named.
+    session.tell(file === session.active ? said : `${file.info.name}: ${said}`);
+    lately.set(id, 0);
+    setTimeout(() => {
+      const more = lately.get(id);
+      lately.delete(id);
+      if (more !== 0 && more !== undefined) grew(id, more);
+    }, GROWTH_PAUSE);
+  }
 }
 
 /** PowerShell reads each of these as a quote, so none of them may stand between quotes. */
