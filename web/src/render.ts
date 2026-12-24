@@ -7,19 +7,40 @@ import { keyOf } from './folds.ts';
 import { formatBytes, formatCount, plural } from './format.ts';
 import { pathOf, ROOT, type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import { type Action, closedTokens, type Line } from './lines.ts';
+import type { LineOfMarks, Marks } from './marks.ts';
 import type { ViewRecord } from './protocol/index.ts';
 
 /** Guides further to the right than this are outside every view. */
 const MOST_GUIDES = 100;
 
-/** @param record  the record of the line; `null` if it is not there */
-export function renderLine(line: Line, record: ViewRecord | null, wrap: boolean): HTMLElement {
+/** Puts the text of a value into its element. */
+type Put = (element: HTMLElement, text: string, after?: string) => HTMLElement;
+
+/**
+ * @param record  the record of the line; `null` if it is not there
+ * @param marks   those of the filter, inside values and in the text of broken records
+ */
+export function renderLine(
+  line: Line,
+  record: ViewRecord | null,
+  wrap: boolean,
+  marks: Marks | null = null,
+): HTMLElement {
   const isFirst = line.at === ROOT && !['close', 'more', 'waiting', 'syntax-error'].includes(line.kind);
   const row = h('div', { role: 'listitem' });
   row.className = `row k-${line.kind}`;
-  row.append(gutter(line, record, isFirst), code(line, wrap));
+  row.append(gutter(line, record, isFirst), code(line, wrap, putter(marks)));
   if (line.reason !== undefined && line.kind === 'raw') row.append(h('span.why', {}, line.reason));
   return row;
+}
+
+function putter(marks: Marks | null): Put {
+  const places: LineOfMarks | undefined = marks?.newLine();
+  return (element, text, after = '') => {
+    if (marks && places) marks.put(element, text, places, after);
+    else element.textContent = text + after;
+    return element;
+  };
 }
 
 /** The number as it is shown in the gutter. */
@@ -42,7 +63,7 @@ function arrow(line: Line): HTMLElement {
   return element;
 }
 
-function code(line: Line, wrap: boolean): HTMLElement {
+function code(line: Line, wrap: boolean, put: Put): HTMLElement {
   const element = h('div.code');
   element.style.setProperty('--d', String(line.depth));
   for (let level = 0; level < Math.min(line.depth, MOST_GUIDES); level++) {
@@ -52,7 +73,7 @@ function code(line: Line, wrap: boolean): HTMLElement {
   }
   if (line.at !== ROOT && line.foldable) element.append(arrow(line));
   if (line.name !== undefined) element.append(h('span.k', {}, line.name), h('span.p', {}, ': '));
-  element.append(...content(line, wrap));
+  element.append(...content(line, wrap, put));
   if (line.comma && line.kind !== 'open') element.append(h('span.p', {}, ','));
   element.append(...remarks(line));
   return element;
@@ -62,11 +83,11 @@ const note = (text: string) => h('span.note', {}, text);
 const button = (act: Action, text: string) =>
   h('button.link', { type: 'button', 'data-act': act, tabindex: -1 }, text);
 
-function content(line: Line, wrap: boolean): HTMLElement[] {
+function content(line: Line, wrap: boolean, put: Put): HTMLElement[] {
   const { kind, text, isList, isCut } = line;
   switch (kind) {
     case 'compact':
-      return closedTokens(text, isCut, wrap).map(closedToken);
+      return closedTokens(text, isCut, wrap).map((token) => closedToken(token, put));
     case 'open':
       return [h('span.p', {}, isList ? '[' : '{')];
     case 'close':
@@ -78,9 +99,9 @@ function content(line: Line, wrap: boolean): HTMLElement[] {
       return [h('span.p.stub', { 'data-act': act }, text || (isList ? '[…]' : '{…}'))];
     }
     case 'value':
-      return [...tokensOf(text, isCut)].map((token) => valueToken(line, token));
+      return [...tokensOf(text, isCut)].map((token) => valueToken(line, token, put));
     case 'raw':
-      return [h('span.raw', {}, isCut ? `${text}…` : text)];
+      return [put(h('span.raw'), text, isCut ? '…' : '')];
     case 'waiting':
       return [line.reason === undefined ? note(text) : h('span.fault', {}, line.reason)];
     case 'more':
@@ -119,17 +140,20 @@ const CLASSES: Partial<Record<TokenKind, string>> = {
 
 const isPartOfValue = ({ kind }: Token) => !['name', 'comma', 'colon', 'other'].includes(kind);
 
-function closedToken(token: Token): HTMLElement {
-  const element = h('span', {}, token.text);
+/** Texts, numbers and words. Brackets and names have no marks. */
+const isMarked = (kind: TokenKind) => ['string', 'number', 'bool', 'null'].includes(kind);
+
+function closedToken(token: Token, put: Put): HTMLElement {
+  const element = isMarked(token.kind) ? put(h('span'), token.text) : h('span', {}, token.text);
   element.className = CLASSES[token.kind] ?? 'p';
   if (token.kind === 'comma' || token.kind === 'colon') element.classList.add('gap');
   if (isPartOfValue(token)) element.dataset.path = keyOf(pathOf(token.at));
   return element;
 }
 
-function valueToken(line: Line, token: Token): HTMLElement {
+function valueToken(line: Line, token: Token, put: Put): HTMLElement {
   // The tokens were read from the text of the value alone, so their place is not that of the line.
-  const element = h('span', { 'data-path': keyOf(line.path) }, token.isCut ? `${token.text}…` : token.text);
+  const element = put(h('span', { 'data-path': keyOf(line.path) }), token.text, token.isCut ? '…' : '');
   element.className = CLASSES[token.kind] ?? 'p';
   return element;
 }

@@ -3,6 +3,7 @@
 import { expect, it } from 'vitest';
 import { FoldState } from '../src/folds.ts';
 import { buildLines, errorLine, type Line } from '../src/lines.ts';
+import { Marks } from '../src/marks.ts';
 import type { ViewRecord } from '../src/protocol/index.ts';
 import { renderLine } from '../src/render.ts';
 import source from '../src/render.ts?raw';
@@ -159,4 +160,39 @@ it('each action has its mark', () => {
   const row = rowOf(errorLine('7', error, true));
   expect(actionsOf(row)).toEqual(['reopen']);
   expect(codeOf(row)).toBe('Syntax error at byte 1,234: unexpected characterReopen as JSONL}}');
+});
+
+/** The rows of a record with a filter that looks for these texts. */
+function markedRows(record: ViewRecord, isOpen: boolean, ...texts: string[]): HTMLElement[] {
+  const highlights = texts.map((text) => ({ kind: 'text', text, ignoreCase: false }) as const);
+  const marks = new Marks({ text: 'a filter', highlights });
+  const folds = new FoldState();
+  folds.expanded = isOpen;
+  const opened: Opened = { state: 'text', text: record.text, bytes: 1, cut: false };
+  const source = { record, folds, isMember: false, children: null, openWhole: 1_000, opened: () => opened };
+  return buildLines(source).map((line) => renderLine(line, record, false, marks));
+}
+const marksOf = (rows: HTMLElement[]) =>
+  rows.flatMap((row) => [...row.querySelectorAll('mark')].map((mark) => mark.textContent));
+
+it('names are not marked', () => {
+  const record = recordOf('{"a":"an a","b":[1,true,null]}');
+  for (const isOpen of [false, true]) {
+    expect(marksOf(markedRows(record, isOpen, 'a', '1'))).toEqual(['a', 'a', '1']);
+    expect(marksOf(markedRows(record, isOpen, 'true', 'null'))).toEqual(['true', 'null']);
+  }
+  expect(marksOf(markedRows(recordOf('{"a":', { valid: false }), false, 'a'))).toEqual(['a']);
+});
+
+it('marks are text', () => {
+  const evil = '<img src=x>';
+  const [row] = markedRows(recordOf(JSON.stringify(`x${evil}y`)), false, evil);
+  expect(marksOf([row as HTMLElement])).toEqual([evil]);
+  expect(codeOf(row)).toBe(`"x${evil}y"`);
+  expect(row?.querySelector('img')).toBeNull();
+  // The value is still one to click on.
+  expect(row?.querySelector('mark')?.closest('[data-path]')?.getAttribute('data-path')).toBe('[]');
+  // A text that is cut keeps its sign, also when marks come later.
+  const [cut] = markedRows(recordOf('{"a', { valid: false, cut: true }), false, 'a');
+  expect(codeOf(cut)).toBe('{"a…');
 });

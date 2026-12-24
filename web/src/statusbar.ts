@@ -2,6 +2,7 @@
 import { $, h } from './dom.ts';
 import { formatBytes, formatCount, formatPercent, formatSeconds, plural } from './format.ts';
 import { closePopover, openPopover, togglePopover } from './layers.ts';
+import { isGivenUp } from './marks.ts';
 import type { ViewCount } from './protocol/index.ts';
 import type { GoTarget, Session } from './session.ts';
 
@@ -50,6 +51,9 @@ export function mountStatusBar(session: Session): StatusBar {
   const count = $('st-count');
   const stop = $('st-cancel');
   const progress = $('count-progress');
+
+  const unmarked = h('span', { hidden: true }, 'Matches of the pattern are not marked');
+  stop.after(unmarked);
 
   const waitingText = h('span');
   const cancel = h('button', { type: 'button', onclick: () => session.stopGoing() }, 'Cancel');
@@ -113,6 +117,11 @@ export function mountStatusBar(session: Session): StatusBar {
     progress.style.width = isRunning ? `${100 * facts.share}%` : '0';
   }
 
+  function showUnmarked(): void {
+    const applied = session.place?.filter;
+    unmarked.hidden = !applied || !isGivenUp(applied);
+  }
+
   function openGoTo(): void {
     const input = h('input.text-input', {
       placeholder: '1204331, 60%, first or last',
@@ -152,6 +161,7 @@ export function mountStatusBar(session: Session): StatusBar {
   stop.onclick = () => session.stopCount();
   session.on('files index place', showFacts);
   session.on('count place files', showCount);
+  session.on('frame filter place files', showUnmarked);
   session.on('frame place files', showPosition);
   session.on('going', showGoing);
   return { goTo };

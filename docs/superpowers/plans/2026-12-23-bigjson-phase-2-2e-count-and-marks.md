@@ -23,16 +23,16 @@ Commit: `feat: show the count and where the matches are`
 
 ## Task 2: marks in the records
 
-Files: `src/{marks,render,dataview,statusbar}.ts`, `src/markworker.ts` (new), `src/styles/data.css`; `test/marks.test.ts` (new), `test/render.test.ts`.
+Files: `src/{marks,render,dataview,statusbar}.ts`, `src/markworker.ts` (new), `src/styles/data.css`; `test/{marks,markworker}.test.ts` (new; the second runs without a page), `test/{render,statusbar}.test.ts`.
 
-- [ ] `plain text`: every place, also as it is written in JSON (`"` as `\"`); `case ignored`; `marks that touch are one`; **+** `at most 1,000 places in a line`
-- [ ] `a pattern with flags`, `a pattern that the browser does not know` (`(?x) a`: no marks, no message), `an empty match marks nothing`: asked of the worker's own module
-- [ ] `a pattern runs only in the worker`, `a pattern that takes too long is given up`, `a late answer changes nothing`, `a new filter gets a new worker`: as in the plan, with a stand-in for the worker
-- [ ] **+** `an answer in time is not given up`: the limit is for each text, from the moment at which it is sent to a worker that is loaded
-- [ ] **+** `a worker that does not load is given up`: the note, no message
-- [ ] **+** `long texts are not sent`: 4 KiB are, one byte more is not
-- [ ] **+** `names are not marked` and `marks are text` (`test/render.test.ts`)
-- [ ] **+** `the build has the worker as a file`: below `assets/`, and no `blob:` or `data:` in the call
+- [x] `plain text`: every place, also as it is written in JSON (`"` as `\"`); `case ignored`; `marks that touch are one`; **+** `at most 1,000 places in a line`
+- [x] `a pattern with flags`, `a pattern that the browser does not know` (`(?x) a`: no marks, no message), `an empty match marks nothing`: asked of the worker's own module
+- [x] `a pattern runs only in the worker`, `a pattern that takes too long is given up`, `a late answer changes nothing`, `a new filter gets a new worker`: as in the plan, with a stand-in for the worker
+- [x] **+** `an answer in time is not given up`: the limit is for each text, from the moment at which it is sent to a worker that is loaded
+- [x] **+** `a worker that does not load is given up`: the note, no message
+- [x] **+** `long texts are not sent`: 4 KiB are, one byte more is not
+- [x] **+** `names are not marked` and `marks are text` (`test/render.test.ts`)
+- [x] **+** `the build has the worker as a file`: below `assets/`, and no `blob:` or `data:` in the call
 
 Commit: `feat: mark what the filter looks for`
 

@@ -4,7 +4,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { layOut } from '../src/demo/containers.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
-import { $ } from '../src/dom.ts';
+import { $, h } from '../src/dom.ts';
+import type { AppliedFilter } from '../src/files.ts';
+import { Marks } from '../src/marks.ts';
 import type { ViewCount, ViewRecord } from '../src/protocol/index.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget } from '../src/session.ts';
@@ -212,4 +214,25 @@ it('the line under the bar shows the progress', async () => {
   tell({ share: 0.9 });
   await session.setFilter('');
   expect(line.hidden).toBe(true);
+});
+
+it('the status bar says that a pattern is not marked', async () => {
+  const { session, tell } = await counting();
+  await session.setFilter('msg matches /a/');
+  tell(DONE);
+  const said = () =>
+    [...$('st-filter').querySelectorAll<HTMLElement>(':scope > :not([hidden])')]
+      .map(({ textContent }) => textContent)
+      .join(' ');
+  expect(said()).not.toContain('not marked');
+  const marks = new Marks(session.place?.filter as AppliedFilter, () => {
+    throw new Error('no worker here');
+  });
+  const value = h('div.flow', {}, h('span.raw'));
+  marks.put(value.firstElementChild as HTMLElement, 'a', marks.newLine());
+  marks.look(value);
+  session.emit('frame');
+  expect(said()).toContain('Matches of the pattern are not marked');
+  await session.setFilter('msg matches /b/');
+  expect(said()).not.toContain('not marked');
 });

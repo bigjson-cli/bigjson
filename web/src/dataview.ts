@@ -4,6 +4,7 @@
 import type { LineRef, Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
 import { buildLines, errorLine, type Line } from './lines.ts';
+import { Marks } from './marks.ts';
 import type { Direction, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { numberText, renderLine } from './render.ts';
 import { Scroller, type Source } from './scroller.ts';
@@ -39,6 +40,7 @@ class Rows implements Source {
   readonly #session: Session;
   readonly #place: Place;
   readonly windows: Windows;
+  readonly #marks: Marks | null;
   /** The oldest first. */
   readonly #entries = new Map<RecordId, Entry>();
   #lineCount = 0;
@@ -49,6 +51,19 @@ class Rows implements Source {
     this.#session = session;
     this.#place = place;
     this.windows = windows;
+    // The status bar tells that a pattern was given up. It looks with every frame.
+    const tell = () => session.emit('frame');
+    this.#marks = place.filter && new Marks(place.filter, undefined, tell);
+  }
+
+  /** Rows were drawn into this element. */
+  drawn(host: HTMLElement): void {
+    this.#marks?.look(host);
+  }
+
+  /** Other rows are shown instead of these. */
+  stop(): void {
+    this.#marks?.stop();
   }
 
   /** Something in the cache is new: every entry is looked at again before it is used. */
@@ -143,7 +158,7 @@ class Rows implements Source {
   }
 
   draw(line: Line): HTMLElement {
-    return renderLine(line, this.windows.record(line.id), this.#session.look.wrap);
+    return renderLine(line, this.windows.record(line.id), this.#session.look.wrap, this.#marks);
   }
 
   next(id: RecordId, dir: Direction): RecordId | 'pending' | 'end' {
@@ -245,6 +260,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         place.anchor = { ...anchor };
         place.fraction = rows.fraction(anchor.id, 0);
       }
+      const flow = host.querySelector<HTMLElement>('.flow');
+      if (flow) rows?.drawn(flow);
       session.emit('frame');
     },
     current() {
@@ -276,6 +293,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     place = next;
     drag = null;
     const { windows } = next;
+    rows?.stop();
     const shown = windows && new Rows(session, next, windows);
     rows = shown;
     stopListening =
@@ -310,6 +328,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (session.place) return;
     stopListening(); // the last file was closed
     place = null;
+    rows?.stop();
     rows = null;
     scroller.show(null, { anchor: null, fraction: 0, current: null }, false);
   });
