@@ -273,6 +273,32 @@ describe('a newer filter on its way is not thrown away', () => {
     expect(filters().at(-1)).toBe('n > 5');
   });
 
+  it('when four other places are shown before the answer', async () => {
+    const others = [1, 2, 3, 4, 5].map((n) => numbered(10, `${n}.jsonl`));
+    const { session, backend, file, hold, topics } = await holding([numbered(500), ...others]);
+    topics.length = 0;
+    const newer = hold();
+    backend.reply = () => undefined;
+    for (const n of [1, 2, 3, 4, 5]) {
+      session.activate(file(n));
+      await until(() => Boolean(session.place?.windows), 'the other file');
+    }
+    // Of the others only as many stay open as ever.
+    expect(session.files.map(({ place }) => place.windows !== null)).toEqual([
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+    ]);
+    backend.release();
+    expect(await newer).toBe(true);
+    session.activate(file(0));
+    expect(session.place?.filter?.text).toBe('n > 5');
+    expect(topics).not.toContain('notice');
+  });
+
   it('by "Try again" after a fault', async () => {
     const { session, backend, filters, hold } = await holding();
     backend.push({ ...failure('internal'), view: viewOf(session.place as Place) });
@@ -584,6 +610,32 @@ describe('a filter that got lost says so', () => {
     await until(() => Boolean(session.place?.windows), 'the view of before');
     expect([session.notice, notices()]).toEqual([AGAIN, 1]);
     expect(session.place).toMatchObject(LEFT);
+  });
+
+  it('and a filter that was to be removed is told as that', async () => {
+    const { session, client, backend, file } = await held();
+    const NOT_REMOVED = 'The filter was not removed';
+    backend.reply = (message) => (message.op === 'view.open' ? 'hold' : undefined);
+    const lost = session.setFilter(' ');
+    await session.reload(file(0));
+    backend.release();
+    expect(await lost).toBe(false);
+    expect(session.notice).toBe(
+      `${NOT_REMOVED}, because the records were opened again. Press Enter to remove it.`,
+    );
+    expect(session.place).toMatchObject({ filter: { text: 'odd == true' }, isDraft: true, refused: null });
+    await until(() => Boolean(session.place?.windows), 'the view');
+    backend.lose();
+    expect(client.state).toBe('reconnecting');
+    expect(await session.setFilter('')).toBe(false);
+    expect(session.notice).toBe(`${NOT_REMOVED}: the connection to bigjson was lost.`);
+  });
+
+  it('but not when there was none to remove', async () => {
+    const { session, backend } = await show();
+    backend.lose();
+    await session.setFilter('');
+    expect(session.notice).toBeNull();
   });
 
   it('but not when a newer one took its place', async () => {

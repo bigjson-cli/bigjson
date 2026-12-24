@@ -837,6 +837,27 @@ describe('under a filter', () => {
       expect(backend.count('view.window')).toBe(1);
     });
 
+    it('and what was wrong with its last line is forgotten', async () => {
+      const { backend, windows, last, tell, push } = await growAfterLast();
+      // Too large to be checked just to draw it. Opening it has told that it is broken.
+      const unchecked = { ...last, valid: null };
+      tell();
+      await settle();
+      push([unchecked], 'end');
+      const half = { rev: 0, bytes: 9, text: '{"n":999,', valid: false, reason: 'the value is not complete' };
+      backend.reply = ({ op }) => (op === 'record.get' ? half : undefined);
+      windows.opened(last.id, ['n']);
+      await until(() => windows.record(last.id)?.valid === false, 'the check');
+      expect(windows.record(last.id)?.reason).toBe(half.reason);
+
+      backend.reply = (message) => (isWindow(message) ? answered([unchecked], 'end', 1) : undefined);
+      const { size } = backend.server.file(1).info;
+      const facts = { bytes: size + 20, records: 1_002, done: true };
+      backend.push({ ev: 'index.progress', file: 1, container: [], ...facts });
+      await until(() => windows.record(last.id)?.valid === null, 'the longer line');
+      expect(windows.record(last.id)).not.toHaveProperty('reason');
+    });
+
     it('and its last line may not match any more', async () => {
       const { windows, idOf, last, added, tell, push, next } = await growAfterLast();
       expect(await next(999, -1)).toMatchObject({ id: idOf(3) });
@@ -872,8 +893,14 @@ describe('under a filter', () => {
       const { size } = backend.server.file(1).info;
       const facts = { bytes: size + 20, records: 1_002, done: true };
       backend.push({ ev: 'index.progress', file: 1, container: [], ...facts });
-      expect(backend.count('view.window')).toBe(2);
-      expect(backend.count('cancel')).toBe(1);
+      // The answer that is on its way still counts, so that a file that grows all the time is read.
+      expect(backend.count('view.window')).toBe(1);
+      push([last], 'end');
+      expect(backend.requests('view.window').at(-1)).toMatchObject({
+        from: { id: last.id },
+        inclusive: true,
+      });
+      expect([backend.count('view.window'), windows.next(last.id, 1)]).toEqual([2, 'pending']);
       await settle();
       push([longer(last)], 'end');
       expect(windows.record(last.id)?.text).toBe('{"n":999,"more":1}');

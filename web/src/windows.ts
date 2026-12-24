@@ -61,6 +61,10 @@ interface Edge {
 interface Running {
   stop(): void;
   checked: number;
+  /** How often the file had grown when it was asked for … */
+  readonly growth: number;
+  /** … and where it ended then. */
+  readonly end: number;
 }
 
 interface Wish {
@@ -84,6 +88,8 @@ interface Opening {
 }
 
 const nothing = () => {};
+/** The longest line end. It is no part of a record. */
+const LINE_END = 2;
 const noEdge = (): Edge => ({ ended: false, blocked: false, fetch: null });
 /**
  * The index had not reached the record yet, or not its end: the number or the size
@@ -91,6 +97,9 @@ const noEdge = (): Edge => ({ ended: false, blocked: false, fetch: null });
  */
 const isIncomplete = ({ number, bytes, state }: ViewRecord) =>
   (number === null || bytes === null) && state !== 'inserted';
+
+/** Whether a record may be the last line of a file that ended there. Then its line may go on. */
+const reaches = ({ at, bytes }: ViewRecord, end: number) => bytes === null || at + bytes + LINE_END >= end;
 
 export class Windows {
   /** With `records` and `end` filled in as soon as they are known. */
@@ -110,8 +119,10 @@ export class Windows {
   #records: ViewRecord[] = [];
   #positions = new Map<RecordId, number>();
   readonly #edges: Record<Direction, Edge> = { 1: noEdge(), [-1]: noEdge() };
-  /** The fetch that reads the last match again, after the file grew. */
-  #rereading: Running | null = null;
+  /** How often the file grew, or its end became known, since the view was opened. */
+  #growth = 0;
+  /** The fetch that reads the end again, and where it begins, until its first records are there. */
+  #rereading: { fetch: Running; at: number } | null = null;
   #syntaxError: DocumentError | null = null;
 
   #search: Search | null = null;
@@ -248,11 +259,13 @@ export class Windows {
     return this.#search !== null;
   }
 
-  #start(wish: Wish, options: Partial<Pick<Search, 'isOtherWay' | 'isFresh'>> = {}): void {
+  #start(wish: Wish, options: Partial<Pick<Search, 'isOtherWay' | 'isFresh' | 'growth'>> = {}): void {
     const search: Search = {
       ...wish,
       isOtherWay: false,
       isFresh: false,
+      growth: this.#growth,
+      end: this.#endOfFile,
       ...options,
       waits: false,
       checked: 0,
@@ -275,7 +288,7 @@ export class Windows {
 
   /** Reads the answer to a search. Gives what still runs after a record was found. */
   #searched(search: Search, part: WindowPart): Running | null {
-    const { dir, isOtherWay, isFresh } = search;
+    const { dir, isOtherWay, isFresh, growth } = search;
     const { records, end } = part;
     search.checked = part.checked;
     search.waits = end === 'pending' && records.length === 0;
@@ -290,7 +303,7 @@ export class Windows {
     }
     if (part.syntaxError) this.#syntaxError = part.syntaxError;
     if (records.length === 0 && !isOtherWay && this.view.records !== 0) {
-      this.#start({ ...search, dir: dir === 1 ? -1 : 1 }, { isOtherWay: true, isFresh });
+      this.#start({ ...search, dir: dir === 1 ? -1 : 1 }, { isOtherWay: true, isFresh, growth });
       return null;
     }
 
@@ -301,7 +314,7 @@ export class Windows {
     if (found) {
       const isAtEdge = this.#merge(records, dir, end === 'end');
       if (end === 'pending' && isAtEdge) {
-        fetch = { stop: search.stop, checked: part.checked };
+        fetch = { ...search, checked: part.checked };
         this.#edges[dir].fetch?.stop();
         this.#edges[dir].fetch = fetch;
       } else {
@@ -309,12 +322,17 @@ export class Windows {
       }
       // Nothing was found the way that was asked for, so there is nothing beyond this one.
       const outermost = dir === 1 ? this.#records[0] : this.#records.at(-1);
-      if (isOtherWay && outermost?.id === found.id) this.#edges[dir === 1 ? -1 : 1].ended = true;
+      if (isOtherWay && outermost?.id === found.id) {
+        // Unless the file has grown since the search began: below there may be something now.
+        // And a fraction may lead to another record by now, with some above it.
+        const isSure = dir === 1 ? 'id' in search.from : growth === this.#growth;
+        this.#edges[dir === 1 ? -1 : 1].ended = isSure;
+      }
       this.#cursor = found.id;
       this.#fraction = this.#fractionOf(found);
       this.#trim();
     } else {
-      this.#edges[1].ended = true;
+      this.#edges[1].ended = growth === this.#growth;
       this.#edges[-1].ended = true;
     }
     search.found(found);
@@ -369,10 +387,15 @@ export class Windows {
     this.#whole = whole;
   }
 
+  /** The end of the container, or of the file as long as that is not known. */
+  get #endOfFile(): number {
+    return this.view.end ?? this.#size;
+  }
+
   /** The place of a record in the bytes of the container, from 0 to 1. */
   #fractionOf({ at }: ViewRecord): number {
-    const { start, end } = this.view;
-    const length = (end ?? this.#size) - start;
+    const { start } = this.view;
+    const length = this.#endOfFile - start;
     return length > 0 ? Math.min(1, Math.max(0, (at - start) / length)) : 0;
   }
 
@@ -589,10 +612,12 @@ export class Windows {
     const { view } = this;
     const end = view.start + bytes;
     if (view.records === records && view.end === end) return;
+    const before = this.#endOfFile;
     view.records = records;
     view.end = end;
+    this.#growth += 1;
     this.#completeRecords();
-    this.#readEndAgain();
+    this.#readEndAgain(before);
     this.#changed();
   }
 
@@ -622,8 +647,14 @@ export class Windows {
     const last = this.#records.findLastIndex(isIncomplete);
     if (!first || first.id === before) return;
     const count = Math.min(this.#limits.windowRecords, last - (this.#positions.get(first.id) ?? 0) + 1);
-    this.#ask({ id: first.id }, 1, count, true, {
-      part: ({ records, end }) => {
+    const again = this.#ask({ id: first.id }, 1, count, true, {
+      part: ({ records, end }, isOld) => {
+        if (isOld) {
+          // It may hold an older text of the last record than the cache does.
+          again.stop();
+          this.#askAgain();
+          return;
+        }
         for (const record of records) {
           const position = this.#positions.get(record.id);
           if (position !== undefined) this.#records[position] = this.#withCheck(record);
@@ -636,65 +667,85 @@ export class Windows {
   }
 
   /**
-   * The end was reached before the index was done, or before the file grew. Text may
-   * have been added since: more records, or a longer last one.
+   * Text was added behind `end`: more records, or a longer last one. So the end that
+   * was found is none any more, and what reached it is read again.
    */
-  #readEndAgain(): void {
-    const last = this.#records.at(-1);
+  #readEndAgain(end: number): void {
     const edge = this.#edges[1];
-    const isReading = edge.fetch !== null && edge.fetch === this.#rereading;
-    if (!edge.ended && !isReading) return;
+    let from = edge.ended ? this.#records.at(-1) : undefined;
     edge.ended = false;
-    if (!last) return;
-    if (this.#isFiltered) {
-      this.#readLastAgain(last);
-      return;
+    // Not only the last one: an answer can bring records of the new part before the page
+    // is told of it, and one from before that can put an older line back above them.
+    for (let at = this.#records.length - 1; at >= 0; at--) {
+      const record = this.#records[at] as ViewRecord;
+      if (!reaches(record, end)) break;
+      from = record;
     }
-    this.#ask({ id: last.id }, 1, this.#limits.windowRecords, true, {
-      part: ({ records, end }) => {
-        if (!records[0] || !this.#positions.has(records[0].id)) return;
-        this.#forgetOpened(last.id);
-        this.#merge(records, 1, end === 'end');
-        this.#trim();
-        this.#changed();
-      },
-      failed: (error) => this.#rereadFailed(error),
-    });
+    if (from) this.#readAgainFrom(from);
   }
 
   /**
-   * Searches from the last match on, itself included: its line may have become longer,
-   * and then it may not match any more. The next match can be far away, so the answer
+   * An answer to a request from before the file grew has come. What it says about the
+   * end of the file may be out of date, and it may have put an older text into the cache.
+   */
+  #checkOldAnswer({ end }: Running, isEnd: boolean): void {
+    if (this.#isOver) return;
+    const last = this.#records.at(-1);
+    if ((isEnd && this.#edges[1].ended) || (last && reaches(last, end))) this.#readEndAgain(end);
+  }
+
+  /**
+   * Asks from a record on, itself included: its line may have become longer, and under a
+   * filter it may then not match any more. The next match can be far away, so the answer
    * may come in parts.
    */
-  #readLastAgain(last: ViewRecord): void {
+  #readAgainFrom(first: ViewRecord): void {
     const edge = this.#edges[1];
-    edge.fetch?.stop(); // it began before the file grew
+    // One that is on its way and begins here or above does this too. If the file has
+    // grown since it was asked for, its answer is looked at again. So a file that grows
+    // all the time is read all the same.
+    if (edge.fetch && edge.fetch === this.#rereading?.fetch && this.#rereading.at <= first.at) return;
+    edge.fetch?.stop(); // it would go on behind what is read again
     let isRead = false;
-    const fetch = this.#ask({ id: last.id }, 1, this.#limits.windowRecords, true, {
+    const fetch = this.#ask({ id: first.id }, 1, this.#limits.windowRecords, true, {
       part: (part) => {
         if (edge.fetch !== fetch) return;
-        // Records come in file order. So the first one tells whether the last match still is one.
+        // Records come in file order. So the first one tells whether `first` still is one.
         if (!isRead && (part.records.length > 0 || part.end !== 'pending')) {
           isRead = true;
-          this.#takeLast(last.id, part.records);
+          this.#rereading = null;
+          this.#takeFrom(first, part.records);
         }
         // Without any record left the search is over, and the next `seek` begins anew.
         if (edge.fetch === fetch) this.#extend(1, fetch, part);
         else this.#changed();
       },
-      failed: (error) => this.#fetchFailed(1, fetch, error),
+      failed: (error) => {
+        if (this.#rereading?.fetch === fetch) this.#rereading = null;
+        this.#fetchFailed(1, fetch, error);
+      },
     });
     edge.fetch = fetch;
-    this.#rereading = fetch;
+    this.#rereading = { fetch, at: first.at };
   }
 
-  /** Puts what was read in the place of the last match. Without it there, the record is gone. */
-  #takeLast(id: RecordId, read: ViewRecord[]): void {
+  /** A search that ended below may have taken the place of the fetch that reads again. */
+  #goOnRereading(): void {
+    if (!this.#rereading || this.#edges[1].fetch === this.#rereading.fetch) return;
+    const { at } = this.#rereading;
+    this.#rereading = null;
+    const first = this.#records.find((record) => record.at >= at);
+    if (first) this.#readAgainFrom(first);
+  }
+
+  /** Puts what was read in the place of a record and all below it. */
+  #takeFrom({ id, at }: ViewRecord, read: ViewRecord[]): void {
     this.#forgetOpened(id);
     this.#checks.delete(id);
-    const others = this.#records.filter((record) => record.id !== id);
-    this.#setRecords([...others, ...read.map((record) => this.#withCheck(record))]);
+    // A search may have found the end meanwhile, but what is below goes now.
+    this.#edges[1].ended = false;
+    const above = this.#records.filter((record) => record.at < at);
+    this.#setRecords([...above, ...read.map((record) => this.#withCheck(record))]);
     this.#checkComplete(read);
   }
 
@@ -710,15 +761,21 @@ export class Windows {
     dir: Direction,
     count: number,
     inclusive: boolean,
-    on: { part(part: WindowPart): void; failed(error: RequestError): void },
+    // `isOld`: the file has grown since the request.
+    on: { part(part: WindowPart, isOld: boolean): void; failed(error: RequestError): void },
   ): Running {
-    const running: Running = { stop: nothing, checked: 0 };
+    const running: Running = { stop: nothing, checked: 0, growth: this.#growth, end: this.#endOfFile };
     if (this.#isOver) return running;
     const fields = { view: this.view.id, from, dir, count, inclusive, ...(this.#whole && { whole: true }) };
     const cancel = this.#client.window(fields, {
       part: (part) => {
         if (part.end !== 'pending') this.#running.delete(running);
-        on.part(part);
+        const isOld = running.growth !== this.#growth;
+        on.part(part, isOld);
+        // First, because it may begin higher up than what this answer has brought.
+        if (!this.#isOver) this.#goOnRereading();
+        const hasNews = part.records.length > 0 || part.end !== 'pending';
+        if (isOld && hasNews) this.#checkOldAnswer(running, dir === 1 && part.end === 'end');
       },
       failed: (error) => {
         this.#running.delete(running);

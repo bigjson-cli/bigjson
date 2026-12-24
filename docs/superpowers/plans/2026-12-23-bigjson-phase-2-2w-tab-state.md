@@ -69,6 +69,17 @@ Branch `claude/p2-2w-races`. One commit for each point; each test was seen to fa
 - [x] `a full history is told once, and is no fault of the filter`; in the demo `the history has room for 4 MiB of text`
 - [x] `test/demo-query.test.ts`: `two hundred levels`, as in the engine
 
+## Task 6: growth at any moment
+
+Branch `claude/p2-2w-growth`.
+
+- [x] `test/windows-growth.test.ts`: `a file that grows at any moment is shown as it is`: a model of the server; growth, events and answers in any order; 3,000 runs, more with `BIGJSON_RUNS` and `BIGJSON_SEED`
+- [x] `test/windows.test.ts`: `and what was wrong with its last line is forgotten`
+- [x] `test/filter-session.test.ts`: `and a filter that was to be removed is told as that`; `when four other places are shown before the answer`
+- [x] `test/demo-filter.test.ts`: `what is blank is what the program calls blank`, every code point
+
+A request remembers how often the file had grown when it was asked for. When its answer comes after that, the end that it tells is not believed, and the records from the old end on are read again.
+
 ## At the end
 
 - [x] The page of the demo in Chromium, both themes, 1280 px and 380 px, with a filter applied through the session; no message in the console
