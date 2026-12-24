@@ -35,7 +35,8 @@ function mountDiskBanner(session: Session): void {
   session.on('disk files', show);
   session.client.on('file.changed', ({ file, what, added }) => {
     const grown = session.files.find(({ info }) => info.id === file);
-    if (what !== 'grown' || !grown) return;
+    // None is new when a half-written last line was completed: that goes without a word.
+    if (what !== 'grown' || !grown || added === 0) return;
     const said =
       added === undefined
         ? 'Records were added.'

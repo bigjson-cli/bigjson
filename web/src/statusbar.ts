@@ -32,7 +32,7 @@ function describe({ matched, checked, share, done, cancelled, elapsed, skipped }
   if (cancelled) facts.push(`counting stopped at ${formatPercent(share, 0)}`);
   else if (!done) facts.push(`counting… ${Math.floor(share * 100)}%`);
   else {
-    const part = formatPercent(matched / Math.max(1, checked), 2).replace(/(\.\d)0%$/, '$1%');
+    const part = formatPercent(matched / Math.max(1, checked), 2);
     facts.push(`${formatCount(matched)} match`, part);
     facts.push(`counted in ${formatSeconds(elapsed)}`);
   }

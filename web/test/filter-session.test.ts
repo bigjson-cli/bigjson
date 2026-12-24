@@ -928,3 +928,15 @@ describe('when a view cannot be opened, nothing is applied any more', () => {
     expect(applying()).toBeNull();
   });
 });
+
+it('when all matches fit on the screen, the position is that of the top record', async () => {
+  const shown = await show();
+  const { session, numbers } = shown;
+  expect(await session.setFilter('n >= 620 and n < 623')).toBe(true);
+  await until(() => numbers()[0] === '621', 'the matches');
+  await settle();
+  expect(shown.thumb().isHidden).toBe(true);
+  expect(session.view.top?.record.number).toBe(621);
+  expect(session.view.top?.fraction).toBeGreaterThan(0.5);
+  expect(session.view.top?.fraction).toBeLessThan(0.7);
+});

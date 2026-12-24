@@ -730,7 +730,8 @@ export class Scroller {
     const isAtEnd = tail === 'end' && bottom <= this.#height + 0.5;
     const isAll = isAtEnd && first.index === 0 && first.y === 0 && source.next(first.id, -1) === 'end';
     const top = source.fraction(first.id, first.index / first.lines.length);
-    this.#fraction = isAll ? 0 : isAtEnd ? 1 : top;
+    // Where all fits, the top is still somewhere: a filter can leave records far down only.
+    this.#fraction = isAtEnd && !isAll ? 1 : top;
     this.#bar.update(this.#fraction, this.#shareOnScreen(rows.slice(0, rows.indexOf(last) + 1)), isAll);
   }
 

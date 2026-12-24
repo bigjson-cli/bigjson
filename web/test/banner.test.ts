@@ -34,6 +34,10 @@ it('the banner of a changed file', async () => {
   expect(session.notice).toBe('1 record was added.');
   changed('grown');
   expect(session.notice).toBe('Records were added.');
+  // A half-written last line was completed: no record is new.
+  const tell = vi.spyOn(session, 'tell');
+  changed('grown', { added: 0 });
+  expect(tell).not.toHaveBeenCalled();
 });
 
 it('the server stopped', async () => {
