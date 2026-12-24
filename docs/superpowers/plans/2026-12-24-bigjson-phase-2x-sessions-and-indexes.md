@@ -81,7 +81,7 @@ This plan holds no production code. It fixes what crosses the border between two
 - **Your work ends with a pushed branch and a report.** You open no pull request. The coordinator (the session that started the packages) opens it, has it reviewed by a separate session on Opus, sends the findings back to you, and merges it with a merge commit.
 - "Spec" is `docs/superpowers/specs/2026-12-23-bigjson-design.md`. "UI reference" and "Conditions reference" are the two documents beside it. "Phase 2 plan" is `docs/superpowers/plans/2026-12-23-bigjson-phase-2-filter.md`.
 - "Decision:" marks a point that the spec leaves open and that this plan settles.
-- **Package 2h of phase 2** (branch `claude/p2-2h-sources`, read at `9eb5698`) brings `--from-file`, `--from-dir`, `--from-pipe` and the list for many files. Package s starts only after it is merged. What this plan uses of it, all in `crates/bigjson/`:
+- **Package 2h of phase 2** (on `main` since `edec165`) brought `--from-file`, `--from-dir`, `--from-pipe` and the list for many files. What this plan uses of it, all in `crates/bigjson/`:
 
   | Name | What for |
   |---|---|
@@ -91,21 +91,10 @@ This plan holds no production code. It fixes what crosses the border between two
   | `pipe::{follow, Place, DeletedAtEnd}`, `Browser::begin_named_copy`, `remove_copy` | The copy of standard input, and what deletes it |
   | `Files::{set_own_copy, own_copy_is_complete, write_own_copy, report}` | The open copy while it grows |
   | `OpenFile::input` (`arriving`, `ended`) | How the page knows it |
+  | `lock_file` in `folders.rs`, `NamedCopy::lock` | Outside of sessions: keeps another bigjson from deleting the copy of standard input |
+  | `Files::tell_files_soon` | One list for the files that are closed within 20 ms |
   | `Store::add_all_recent` | Recent files in one write |
   | `Session.closeAll`, `closeFiles` in `sidebar.ts`, `#file-search`, `#close-listed` | Closing many files, with one question |
-
-  Both branches change the spec, and Git reports a conflict there in eight places. They do not contradict each other. Whoever merges the second one does this:
-
-  | Place in the spec | Result |
-  |---|---|
-  | Section 4, modules of `crates/bigjson` | One sentence with `saved_sessions`, `sources` and `pipe` |
-  | Section 6, "Grown by appending" | Both: "also for the field indexes (section 8a)" and "one every 10 seconds gives the sum" |
-  | Section 12, `--root` | Both additions: the folder of the open session, and what a manifest, a folder or standard input names |
-  | Section 12, events | The two new rows of this phase, then the row `error` as 2h has it |
-  | Section 13, below the options | The points on sessions, then the point of 2h on `--clear-cache` |
-  | Section 14, the decision on copies | Both last sentences. "Standard input" of 2h stays as it is; section 14a names the two exceptions: in a session the copy stays when bigjson ends, and its record index is saved |
-  | Section 14, end | "Standard input", then section 14a |
-  | Section 23, end of the table | The rows of both |
 
 **Words of this plan**
 
@@ -1867,7 +1856,8 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `a_pipe_goes_into_the_session` | `--session a --from-pipe`, some lines, the end of the input, the end of bigjson; start again without a pipe | the copy lies in the session from its first byte and is still there; the file opens as `stdin`, indexed, with `input: "ended"`. With a first line `Starting server`, and with one JSON line that was opened with `--as jsonl`: the same kind after the new start |
 | `two_pipes_in_one_session` | the same session, a second run with a new pipe; then one of the two files is closed | both have `input`, the first one `ended`; only the copy of the closed one is deleted |
 | `the_kind_of_a_manifest_comes_back` | a manifest entry with `as`, for a file whose text says another kind; start again without the manifest | the same kind |
-| `copies_that_nobody_names_go` | input that never opens (a document that is cut off by the end of bigjson, text in UTF-16); a session with a copy that its state names, one that it does not, and the name files of both | no copy is left; the named copy and its name file stay, the other two are gone |
+| `a_copy_in_a_session_has_no_lock_file` | `--session a --from-pipe`, while it arrives | the copy and its name file, no `.lock`; without a session it is there |
+| `copies_that_nobody_names_go` | input that never opens (a document that is cut off by the end of bigjson, text in UTF-16); a session with a copy that its state names, one that it does not, the name files of both, and a `.lock` beside the first | no copy is left; the named copy and its name file stay, the others are gone |
 | `a_pipe_without_a_session_leaves_nothing` | the tests of 2h | unchanged |
 | `sessions_are_listed` | `--sessions` with none and with two, one with a control character in a file name | exit code 0; the lines, the character replaced |
 | `a_busy_session_ends_the_program` | the session is open in another server | exit code 1 and the sentence of spec 17 |
@@ -1896,8 +1886,9 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 |---|---|---|
 | `a_new_file_is_written_within_a_second` | `file.open` | the state on the disk has it after `SESSION_WRITE_DELAY` of the clock |
 | `closing_a_file_takes_it_out` | `file.close` | not in the state; its index folder is gone, and its copy if it had one |
+| `many_files_are_closed_together` | 300 `file.close` at once, 3 of them copies; the same with a stop between the writing and the deleting, then a new start | fewer than 10 `files.updated`, no `session.updated`, and at most two states written, by the clock of the test; the copies are gone, in the second case after the start |
 | `a_view_is_written_every_five_seconds` | 50 `session.save` | one write for each interval, the last one with the last view |
-| `the_end_writes` | `Running::stop` | the newest state |
+| `the_end_writes` | `Running::stop`; the program with SIGTERM, SIGHUP and SIGQUIT (Unix) | the newest state |
 | `a_folder_that_cannot_be_written_is_told_once` | permission taken away | one `error` without `re`, `write_failed`; the server goes on; after it comes back, the state is written |
 | `the_history_goes_into_the_session` (`tests/prefs.rs`) | the three history keys, with and without a session | in the state; the preferences file is unchanged |
 | `a_place_of_a_strange_file_is_left_out` | `session.save` with 21 places of one file, a path that is not open, a fraction of 7 | 20 places; left out; 1 |
@@ -1910,6 +1901,8 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 - `clear` gives a new `IndexFolder`. A `Lines` that still has the old one must not be the one that is shown.
 - The secret must not be in the log.
 - `DeletedAtEnd` deletes the copy of standard input when the server ends. In a session it must only end the reading. A build of the record index is refused for that copy today (`is_kept` in `Files::read`): in a session it is kept.
+- `begin_named_copy` makes a lock file and writes to the folder of the cache. In a session it makes none and writes to `Locked::copies`: `lock` in `NamedCopy` and in `pipe::State::There` becomes an `Option`.
+- Copies and index folders are deleted after the state is written, by the task that writes it. `Place` deletes the copy at once, so in a session it does that only for one that was never opened.
 - `OwnCopy` knows one copy. `input` of a restored copy comes from its origin in the state (`Pipe`) and is `ended`; `OwnCopy` stays for the one that arrives now.
 - Files in `copies` are deleted only after the state was read without a fault and the lock is held, and before new input gets its copy.
 
@@ -1951,6 +1944,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `standard_input_is_a_reason_to_ask` | `session.open` while it arrives, in a session and in none; after its end, in none and in a session; each with `force` | `busy` three times, not the fourth; with `force` the reading ends; the copy in the session stays with what has arrived, the other is deleted |
 | `an_export_is_a_reason_to_ask` | an export held at a gate | `busy`; with `force` it ends with `cancelled` and leaves no file |
 | `leaving_opens_nothing` | `id: null` | no files; the user's own history again; the state has all files |
+| `a_close_just_before_a_switch` | `file.close` and `session.open` within 20 ms | no page gets a list with a file of the old session after `session.updated`; the state of the old session does not have the closed file |
 | `the_same_session_again_does_nothing` | `open` with the id of the open one | the answer; no event; the views stay |
 | `two_switches_at_once` | two tabs ask for two sessions | one after the other; the last one is open; no lock is left behind |
 
@@ -1978,7 +1972,7 @@ In `tests/upload.rs`:
 | Test (`tests/storage.rs`) | Input | Result |
 |---|---|---|
 | `sizes_are_those_on_the_disk` | known files in all places | the sums |
-| `clearing_spares_what_is_open` | a dropped copy that is open, one that is not | one is gone; `freed` is its size |
+| `clearing_spares_what_is_open` | a dropped copy that is open, one that is not, and the copy of standard input of another running bigjson | the second is gone; `freed` is its size, and the third was not in the sizes |
 | `unused_is_old_or_orphaned` | sessions used 29 and 31 days ago; an index folder that no file names; one session open elsewhere | the indexes of the second, and the orphan; nothing of the one that is open elsewhere |
 
 **Decisions left to the package:** how a long copying is told and stopped (planned: `cancel` works as for `file.open`).
@@ -1986,6 +1980,7 @@ In `tests/upload.rs`:
 **Pitfalls**
 
 - Closing the file of standard input ends its `pipe::Place`, which deletes the copy. Leaving a session closes files too, and must not do that for a copy of the session.
+- `tell_files_soon` tells what is open when it fires, up to 20 ms after a close, so it can fall into a switch. It must not see half of one: change the hub in one step under its lock, and call `tell_files` for the switch itself.
 - An export must end with `cancelled`. The way that ends the requests of a closed file answers `not_open`: stop the exports first, in `src/session/tab.rs`.
 - `Files::stop` ends everything. Switching must end files, but not the watcher, the threads of the passes or the tabs.
 - The new lock is taken before the old session is let go.
@@ -2037,10 +2032,11 @@ In `tests/upload.rs`:
 | `files of somebody else wait for a word` | two that are held | the banner with the number; `Open them all` sends one request with both |
 | `the empty screen goes on` | none, two, seven sessions | no list; two; five and `All sessions…` |
 | `closing many files asks once` | `Close the others` and `Close N files` with 3 files, 2 of them with indexes; the same with `stdin` among them | one question with the sum; the question of 2h with the sentence about the indexes |
+| `several pipes are closed with one question` | a session with two files that have `input`, both `ended`; then one still `arriving`; with another file (`closeFiles` looks for one only) | the texts of UI reference 15; one `closeAll` with all |
 | `a stopped bigjson names the session` | the connection is lost, without a session; with the names `a`, `my logs`, `x; rm -rf ~` and `$(x)`; with `folder` | the files as before; `--session=a`, `--session="my logs"`, `--session="x; rm -rf ~"`, and `Start it again with this session.` without a command; also `--session-dir=…`, quoted |
 | `the menu of a file leads to its indexes` | `Indexes…`, after `Close the others`, for a file that is not active | the file is active, the file itself is on the screen, `openIndexes` was called |
 | `the empty screen leads to all sessions` | `All sessions…` | `openSessions` was called |
-| `closing asks only for indexes` | a file with and without field indexes, with and without a session | asks only in the first case |
+| `closing asks only for indexes` | a file with and without field indexes, with and without a session; a dropped copy with an index | asks only for those with an index; the sentence about the copy |
 | `the row tells of an index` | `buildingText` gives a text | shown in place of the records |
 
 *Task 4: storage.* `test/storagepanel.test.ts`: `the figures of all parts`, `clearing tells what it freed`, `copies are asked about`, `nothing to clear is disabled`, `waits for the sizes`.

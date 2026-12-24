@@ -1045,9 +1045,9 @@ They stay in the file list, below the open ones, in the muted colour. They canno
 
 ### Closing a file
 
-With a session, closing a file takes it out of the session. When it has indexes on fields, bigjson asks: title `Take FILE out of the session?`, text `Its N indexes (SIZE) are deleted. The file stays as it is.`, buttons `Cancel`, `Take out`.
+With a session, closing a file takes it out of the session. When it has indexes on fields, bigjson asks: title `Take FILE out of the session?`, text `Its N indexes (SIZE) are deleted. The file stays as it is.`, buttons `Cancel`, `Take out`. For the copy of a dropped file the text ends with `The copy is deleted too. The file that you dropped stays as it is.`
 
-For what was piped in, the question of the design document, section 14, comes instead (`Close stdin?`), with the sentence about the indexes added. `Close the others` and `Close N files` ask once for all files together: `Take N files out of the session?`, `The indexes of M of them (SIZE) are deleted. The files stay as they are.`
+For what was piped in, the question of section 8 comes instead (`Close stdin?`, `Close stdin and N other files?`), with the sentence about the indexes added. A session can hold several of them. When more than one is to be closed: title `Close N files that were piped in?`, or `Close N files that were piped in and M other files?`, and the text `Their copies are deleted. What was piped in cannot be opened again.` The sentence that bigjson stops reading comes first when one of them is still arriving. `Close the others` and `Close N files` ask once for all files together: `Take N files out of the session?`, `The indexes of M of them (SIZE) are deleted. The files stay as they are.`
 
 ### bigjson has stopped
 

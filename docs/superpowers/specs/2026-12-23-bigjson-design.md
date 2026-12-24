@@ -838,7 +838,7 @@ An entry in `change.list` has `seq`, `kind`, and what the Changes drawer shows: 
 | `files.updated` | `files` | to all tabs, when a file was opened, closed, reloaded or saved under another name (closes that come within 20 milliseconds are told together), when the new part of a file that grew is indexed (section 6, "Changes on disk"), and when standard input has ended. `files` is the list of all open files, as in `hello`. If a request caused it, it comes after the answer to that request, and the asking tab gets it too. Phase 1. |
 | `file.changed` | `file`, `what`: `grown`, `changed` or `gone`; `added?`, `canSaveAs` | A pass that stops because the file changed sends no `error` of its own. |
 | `save.progress` | `file`, `written`, `total`, `done`, `anchors?` | to all tabs. The last one has `done: true` and the tab's own `anchors`. |
-| `session.updated` | `session` or `null` | to all tabs, when a session was opened, made, left or renamed, or its `missing` has changed; after `files.updated`. The asking tab gets it after its answer. Phase 2x. |
+| `session.updated` | `session` or `null` | to all tabs, when a session was opened, made, left or renamed, or its `missing` has changed; after the `files.updated` that belongs to it. Closing files that are open does not change it, so nothing is sent then. The asking tab gets it after its answer. Phase 2x. |
 | `index.updated` | as the answer to `index.list` | to the tabs that have a view on the container. At most 10 a second for each container; the last one, when nothing is being built any more, is always sent. The progress of a record index stays in `index.progress`. Phase 2x. |
 | `error` | `re?`, `code`, `message`, `view?`, `file?`, `span?` | `message` is a sentence for the user. `span` (`start`, `end`) is the part of the filter text to underline, only with the codes `filter` and `regex`. An `error` that answers a request carries `re` and neither `view` nor `file`. One that answers no request carries `view` or `file` when it is about one, and neither otherwise: a file from the command line that cannot be opened, preferences that cannot be read. These two are sent to the first tab only, right after its answer to `hello`. Of the files that cannot be opened, the first tab hears of at most 3 and of the number of the others; the terminal names all. A fault of standard input that shows later goes to all tabs (section 14). A message whose `id` cannot be read is answered with `bad_request` without `re`. |
 
@@ -1024,7 +1024,7 @@ sessions/
 - **Paths** are absolute. **Decision:** with `--session-dir`, the path of a file below the folder around the session folder is stored relative to that folder, as `./logs/a.jsonl`, with `/` on every system. So a project with its sessions in it can be moved. A copy is stored by its name only and is looked for only in the folder `copies` of its session. A file whose path is not valid UTF-8 can be opened but not remembered; bigjson says so once.
 - **With `--session-dir`** bigjson writes a `.gitignore` into the folder of sessions, unless there is one: it leaves out `indexes`, `copies` and `lock` of every session, because they hold values of the files. The state is not left out: whoever wants to share a session can.
 - Folders are made with the permission bits `700` and files with `600`. A session is private: it holds paths, filters, and in the indexes and copies the values of the files.
-- **When it is written.** A change of the files, the name, the indexes or the history: within a second. What is on the screen: at most every 5 seconds while it changes, and when the session is closed or bigjson ends. After a crash at most the last 5 seconds are missing.
+- **When it is written.** A change of the files, the name, the indexes or the history: within a second. What is on the screen: at most every 5 seconds while it changes, and when the session is closed or bigjson ends, in each of the ways that [section 14](#14-opening-files) names. After a crash at most the last 5 seconds are missing.
 - **Too large a state.** When it would pass 64 MiB, the oldest filters without a star are dropped first, then the oldest places. A file that still does not fit is opened but not remembered; bigjson says so once.
 - **Damaged state.** The session is listed as damaged, cannot be opened, and can be deleted. bigjson never writes over it.
 
@@ -1063,7 +1063,7 @@ A session can be opened, made and left in the page without a new start of bigjso
 1. The other session is locked and read first. If that fails, nothing changes.
 2. Without `force`, the answer is `busy` when something would be lost or cut off: a running export, standard input that is still arriving, and its copy when no session has it. From phase 3 on, pending changes too. With `force` the export is stopped and the reading ends. A copy that belongs to the session stays in it with what has arrived; one that belongs to none is deleted, as when its file is closed.
 3. The state of the old session is written. Its passes and the building of its indexes stop. What was built is used the next time.
-4. All files are closed, and the views in every browser tab with them. The files of the other session are opened.
+4. All files are closed, and the views in every browser tab with them. The files of the other session are opened. The list of open files changes in one step, so no page is told a list that mixes the two sessions. `session.updated` follows the new list.
 
 ### What is trusted
 
@@ -1086,11 +1086,15 @@ While a session is open, standard input and dropped files are copied into its fo
 
 A copy that was not opened is deleted when the reading ends. When a session is opened, files in `copies` that its state does not name are deleted. The name file of a copy that is named stays.
 
+- **No lock file. Decision:** the copy of standard input gets no `<stored name>.lock` in a session. The lock of the session already keeps every other bigjson away, and nothing outside of the session deletes in its folder. When such a copy is copied into a session, its lock file is not. One that lies there all the same, because somebody copied it by hand, is deleted as a file that nobody names.
+- **Order.** The copies and indexes of files that were closed are deleted after the state that no longer names them is on the disk, for all of them together. After a crash between the two, copies that nobody names go when the session is opened, and indexes of files that are not in the session count as unused (below).
+- **Copies of dropped files** are deleted when the file is closed too, but the page does not ask for that alone: the file that was dropped is still where it was.
+
 ### Storage
 
 The page shows what sessions, indexes and the cache take, and clears on request:
 
-- the index cache, and the copies outside of sessions that no open file uses
+- the index cache, and the copies outside of sessions that no open file uses. The copy of standard input that another bigjson still has is neither counted nor deleted ([section 14](#14-opening-files), "Another bigjson")
 - **Unused indexes:** those of sessions that were not opened for 30 days, and those of files that are no longer in their session. The sessions stay, and build their indexes again when they are opened.
 
 What is deleted, and when:
