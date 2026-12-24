@@ -289,27 +289,36 @@ fn memory(name: &str) -> usize {
     kib * 1024
 }
 
-/// Each level of `any` starts at the end of the paths around it. They may not be
-/// written out at each level: that needs gigabytes here. The tests beside this
-/// one need far less than what is left.
+/// The memory of `compile` grows with the length of the text and not faster. The
+/// tests beside this one need far less than what is left.
 #[cfg(target_os = "linux")]
 #[test]
 fn nested_paths_need_memory_as_the_text_is_long() {
-    // More than any shape of a text was seen to need. See `compile`.
-    const FOR_EACH_BYTE: usize = 400;
+    // The worst shape that is known, `calls` here, needs about 470. See `compile`.
+    const FOR_EACH_BYTE: usize = 550;
+    // Each level of `any` starts at the end of the paths around it. They may not
+    // be written out at each level: that needs gigabytes here.
     let path = vec!["a"; 1_000].join(".");
-    let text = format!(
+    let nested = format!(
         "{}a{}",
         format!("any({path}, ").repeat(190),
         ")".repeat(190)
     );
-    let before = memory("VmRSS");
-    let compiled = condition(&text);
-    let added = memory("VmHWM").saturating_sub(before);
-    assert!(compiled.reads().more);
-    assert!(
-        added < FOR_EACH_BYTE * text.len(),
-        "{added} bytes for a text of {}",
-        text.len()
-    );
+    // A `Picker` of its own for a few short names, again and again.
+    let names: Vec<_> = ('a'..='z').chain('A'..='G').map(String::from).collect();
+    let call = format!("any(.,{})", names.join("+"));
+    let calls = vec![call; nested.len() / 74].join("||");
+    // Memory that the first text gave back can hide some of what the second one
+    // needs. To write the paths out needs far more than that.
+    for (text, more) in [(calls, false), (nested, true)] {
+        let before = memory("VmRSS");
+        let compiled = condition(&text);
+        let added = memory("VmHWM").saturating_sub(before);
+        assert_eq!(compiled.reads().more, more);
+        assert!(
+            added < FOR_EACH_BYTE * text.len(),
+            "{added} bytes for a text of {}",
+            text.len()
+        );
+    }
 }

@@ -86,6 +86,13 @@ All in `crates/bigjson-core/`.
 - [x] The paths of a condition are held as a tree while its fields are listed, and only listed fields are written out. `nested_paths_need_memory_as_the_text_is_long` (`tests/usage_cond.rs`): 190 nested `any` with long paths need less than 400 bytes for each byte of the text. `long_paths_are_not_written_out_for_each_name` (`src/cond/facts.rs`): names below a long path add no more than their own steps.
 - [x] `Reads::more` says what a caller must do.
 
+## After the second review (branch `claude/p2-2a-2-regex`)
+
+- [x] A regular expression cannot be stopped with what is allowed. The crate `regex` 1.13.2 gives no way to end a search or to go on with one: `is_match_at` and its like only move the start, and a match can be as long as the text. `regex-automata` 0.4.19, which `regex` uses, can go through a text byte by byte, but to name it needs a new entry in the manifests. The code stays as it is.
+- [x] The time of a search is measured for four limits of the compiled size. The limit stays; the owner decides.
+- [x] The doc comment of `test_within` says what can be stopped and what cannot.
+- [x] `nested_paths_need_memory_as_the_text_is_long` has the worst shape that is known, `any(., a + b + …)` with 33 names, again and again, and `compile` names its figure.
+
 ## Decisions left to the package
 
 - **How names are looked up.** A hash of the engine's own in an open table that is at most half full. Its key is random for each `Picker`. The table holds only the names of the condition, so a file with chosen names cannot make it longer.
