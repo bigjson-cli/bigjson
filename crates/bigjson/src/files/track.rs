@@ -99,6 +99,26 @@ struct IndexRun {
     is_running: bool,
     /// Why the last run ended early.
     failure: Option<Failure>,
+    /// The pages were told of `failure`. Set only under the hub: a tab hears of
+    /// it with the others, or after its `hello`.
+    is_told: bool,
+}
+
+/// When the pages are told how far an index is.
+struct Pace {
+    told_at: Instant,
+}
+
+impl Pace {
+    /// Whether an event is due. If so, the next one is due only after
+    /// [`EVENT_INTERVAL`].
+    fn is_due(&mut self, now: Instant) -> bool {
+        let is_due = now.duration_since(self.told_at) >= EVENT_INTERVAL;
+        if is_due {
+            self.told_at = now;
+        }
+        is_due
+    }
 }
 
 /// The facts of an index that is complete.
@@ -297,9 +317,22 @@ impl Job {
         }
         run.is_running = true;
         run.failure = None;
+        run.is_told = false;
         drop(run);
         let runtime = files.shared.runtime.clone();
         runtime.spawn(index(files.clone(), Arc::clone(self)));
+    }
+
+    fn progress_event(&self, extent: Extent, progress: Progress) -> IndexProgress {
+        let size = extent.span.len();
+        IndexProgress {
+            file: self.file,
+            container: self.path.clone(),
+            bytes: if progress.done { size } else { progress.bytes },
+            records: progress.records,
+            done: progress.done,
+            size: extent.end_known.then_some(size),
+        }
     }
 
     /// Tells the pages how far the index is. When it is complete, also what
@@ -310,19 +343,10 @@ impl Job {
             return;
         }
         let progress = self.container.progress();
-        let span = self.container.extent().span;
-        let event = Event::new(ServerEvent::IndexProgress(IndexProgress {
-            file: self.file,
-            container: self.path.clone(),
-            bytes: if progress.done {
-                span.len()
-            } else {
-                progress.bytes
-            },
-            records: progress.records,
-            done: progress.done,
-            size: None,
-        }));
+        let extent = self.container.extent();
+        let span = extent.span;
+        let event = self.progress_event(extent, progress);
+        let event = Event::new(ServerEvent::IndexProgress(event));
         let now = progress.done.then_some(Told {
             records: progress.records,
             end: span.end,
@@ -372,20 +396,37 @@ impl Job {
     /// Tells the pages that show the container why its index has ended early.
     /// Otherwise they would show an estimate for ever and not say why.
     fn report_failure(&self, files: &Files, failure: &Failure) {
-        let event = Event::new(ServerEvent::Error(ErrorReport {
+        let event = self.failure_event(failure);
+        let hub = files.hub();
+        {
+            let mut run = lock(&self.index);
+            // Not when the index was started again meanwhile.
+            run.is_told = run.failure.as_ref() == Some(failure);
+        }
+        if self.is_root() {
+            hub.tell_all(&event);
+        } else {
+            hub.tell_viewers(&event, self);
+        }
+    }
+
+    fn failure_event(&self, failure: &Failure) -> Event {
+        Event::new(ServerEvent::Error(ErrorReport {
             re: None,
             code: failure.code,
             message: failure.message.clone(),
             view: None,
             file: Some(self.file),
             span: None,
-        }));
-        let hub = files.hub();
-        if self.is_root() {
-            hub.tell_all(&event);
-        } else {
-            hub.tell_viewers(&event, self);
-        }
+        }))
+    }
+
+    /// What the other tabs were told when the index ended early, for a tab that
+    /// was not there. The caller holds the hub.
+    pub(super) fn missed_failure(&self) -> Option<Event> {
+        let run = lock(&self.index);
+        let failure = run.failure.as_ref().filter(|_| run.is_told)?;
+        Some(self.failure_event(failure))
     }
 
     /// Blocks. Runs on a thread that does nothing else.
@@ -472,7 +513,9 @@ async fn index_once(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
     }
     let mut interval = FIRST_LOOK;
     let mut seen = job.container.progress();
-    let mut told_at = Instant::now();
+    let mut pace = Pace {
+        told_at: Instant::now(),
+    };
     loop {
         tokio::select! {
             result = &mut result => return result.unwrap_or_else(|_| Err(internal())),
@@ -486,8 +529,7 @@ async fn index_once(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
         seen = progress;
         job.tell_waiting();
         // The end is told when the thread has ended.
-        if !progress.done && told_at.elapsed() >= EVENT_INTERVAL {
-            told_at = Instant::now();
+        if !progress.done && pace.is_due(Instant::now()) {
             job.report(files);
         }
     }
@@ -702,5 +744,42 @@ mod tests {
 
         let picked = track.pick(&chunk, &[1, 4], &Cancel::new());
         assert_eq!(picked.expect("it reads"), [record(11), record(14)]);
+    }
+
+    #[test]
+    fn a_progress_event_tells_the_size() {
+        let track = Track::root(Weak::new(), FileId(1), Arc::new(Chunked));
+        let progress = Progress {
+            bytes: 5,
+            records: 2,
+            done: false,
+            reach: 25,
+        };
+        let event = |end_known| {
+            let span = Span::new(20, 50);
+            track
+                .job()
+                .progress_event(Extent { span, end_known }, progress)
+        };
+        assert_eq!((event(true).size, event(true).bytes), (Some(30), 5));
+        assert_eq!(event(false).size, None);
+    }
+
+    #[test]
+    fn progress_is_not_too_frequent() {
+        let begun = Instant::now();
+        let mut pace = Pace { told_at: begun };
+        // An index that is asked every other millisecond, for ten seconds.
+        let asked = (1..=5_000).map(|step| begun + Duration::from_millis(2 * step));
+        let told: Vec<Instant> = asked.filter(|now| pace.is_due(*now)).collect();
+        for (at, first) in told.iter().enumerate() {
+            let in_a_second = told[at..].iter();
+            let count = in_a_second
+                .take_while(|time| time.duration_since(*first) < Duration::from_secs(1))
+                .count();
+            assert!(count <= PROGRESS_EVENTS_PER_SECOND as usize, "{count}");
+        }
+        // And they do not stop.
+        assert!(told.len() >= 50, "{}", told.len());
     }
 }

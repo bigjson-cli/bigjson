@@ -196,10 +196,14 @@ impl Hub {
     }
 
     /// What a tab has missed that has just learned which files are open: those
-    /// that are no longer the ones on the disk.
+    /// that are no longer the ones on the disk, and those whose index has ended
+    /// early.
     pub fn tell_missed(&self, tab: &Tab) {
-        for event in self.files.iter().filter_map(|file| file.disk_event()) {
-            tab.tell(&event);
+        for file in &self.files {
+            let events = [file.disk_event(), file.root.job().missed_failure()];
+            for event in events.iter().flatten() {
+                tab.tell(event);
+            }
         }
     }
 
