@@ -896,6 +896,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 | Keyboard | "Show more", "Unfold a record fully" and picking a value in a closed record need a pointer | Everything has a key or a menu entry; the UI reference, section 13, lists the gaps to close (phase 5 at the latest) |
 | Changes during a save | Insert, duplicate, delete, restore, bulk edit and revert still work | Every change to that file is refused until the save ends |
 | Messages of a dialog that closes at once ("Added to pending changes", the export result) | Never seen, because they close with the dialog | Shown after the dialog has closed |
+| Many open files | The list of files pushes the fields out of the sidebar | The list takes at most 45% of the sidebar and scrolls. The message that bigjson stopped, which names all files, takes at most 40% of the window and scrolls. |
 | Click on a field in Schema check | Writes into the hidden filter text | No effect on the filter |
 | Shortcuts dialog | Leaves out some shortcuts that work | Lists every shortcut of the UI reference, section 10 |
 | Double-click on a file in the Open dialog | Not certain to work: the row is rebuilt between the clicks | Opens the file; an end-to-end test covers it |
@@ -1206,7 +1207,7 @@ Acceptance:
 | The copy of standard input is deleted when bigjson ends | Section 14 |
 | Standard input that is a JSON document opens only when all of it is here | Section 14 |
 | A pipe that never ends fills the disk | The reading then ends with a message |
-| More than 100 files from a manifest, folders and a list need `--yes`; more than 500 are refused | Measured on 2026-12-24 on Linux with 4 cores and files of 20 lines: 1,000 files took 1.3 seconds, 31 MB of memory and 1,013 handles; 10,000 files took 34 seconds, and then the server did not answer in time |
+| More than 100 files from a manifest, folders and a list need `--yes`; more than 500 are refused | Measured on 2026-12-24 on Linux with 4 cores and files of 20 lines: 500 files took 0.2 seconds, 20 MB of memory and 513 handles; 1,000 files 1.3 seconds, 31 MB and 1,013 handles; 10,000 files 34 seconds, and then the server did not answer in time |
 | A manifest or a list of paths has at most 4 MiB | Section 13 |
 | The name that a copy was dropped with is kept up to 255 bytes | Section 12, "Transport". A longer name is cut between characters; this changes only the name shown. |
 | Folders with more than 10,000 entries are listed in part | The path field reaches the others |
@@ -1375,3 +1376,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 4 | No modules `sources` and `pipe` in `crates/bigjson` | They are listed | The new ways need them |
 | 6 | A notice for each growth of a file | One at once, then one every 10 seconds with the sum | A file that grows all the time would fill the page with messages |
 | 19 | Nothing about Save on a copy that goes at the end | An open point for phase 3 | Save comes with phase 3 |
+| 15 | Nothing about many open files | The list of files and the message that bigjson stopped have a largest height | With 500 files there was no field left on the screen |
