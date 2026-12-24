@@ -368,3 +368,22 @@ it('an estimated median has the sign', async () => {
   const facts = [...(card()?.querySelectorAll('.fact') ?? [])].map((f) => f.textContent);
   expect(facts).toEqual(expect.arrayContaining(['minimum1', 'median≈2,000', 'p95≈3,000', 'maximum4,000']));
 });
+
+it('using a condition of the card gives the focus to the filter', async () => {
+  const { session } = await withProfile(profile([field('a')]));
+  await until(() => rows().length === 1, 'the fields');
+  vi.spyOn(session, 'setFilter').mockResolvedValue(true);
+  const [row] = rows() as [HTMLButtonElement];
+  vi.useFakeTimers();
+  row.focus();
+  vi.advanceTimersByTime(350);
+  press('ArrowRight', row);
+  press('ArrowDown');
+  const chosen = document.activeElement as HTMLButtonElement;
+  expect(chosen.textContent).toContain('exists(a)');
+  chosen.click(); // Enter on a button
+  expect(card()).toBeNull();
+  expect(document.activeElement).toBe($('query'));
+  vi.advanceTimersByTime(1_000);
+  expect(card()).toBeNull();
+});

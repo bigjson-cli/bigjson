@@ -200,3 +200,29 @@ it('very many suggestions are cut', async () => {
   expect(popover()?.querySelectorAll('button.example')).toHaveLength(1_000);
   expect(popover()?.textContent).toContain('99,001 more are not listed.');
 });
+
+it('every group has its share of the popover', async () => {
+  const all = [
+    ...Array.from({ length: 100_000 }, (_, i) => suggestion('values', `a == ${i}`)),
+    suggestion('missing', 'missing(a)'),
+    suggestion('missing', 'missing(b)'),
+    ...Array.from({ length: 5_000 }, (_, i) => suggestion('numbers', `a > ${i}`)),
+    suggestion('broken', '$valid == false', 0.01, null),
+  ];
+  await withProfile(profile(all));
+  await shown();
+  click(chips().at(-1));
+  const sections = [...(popover()?.querySelectorAll('section') ?? [])];
+  expect(
+    sections.map((section) => [
+      section.querySelector('h3')?.textContent,
+      section.querySelectorAll('button.example').length,
+    ]),
+  ).toEqual([
+    ['Values', 499],
+    ['Missing fields', 2],
+    ['Numbers', 498],
+    ['Broken lines', 1],
+  ]);
+  expect(popover()?.textContent).toContain('104,003 more are not listed.');
+});

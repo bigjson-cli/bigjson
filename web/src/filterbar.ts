@@ -23,22 +23,36 @@ const PLACEHOLDER = 'Filter records, e.g. level == "error" and latency_ms > 500'
 /** A refusal that the session does not keep, because nothing is wrong with the text itself. */
 const failures = new WeakMap<Place, { draft: string; message: string }>();
 
+/** The newest application in each place: an older one has nothing to tell any more. */
+const newestCalls = new WeakMap<Place, symbol>();
+
 /**
  * Applies a condition, or with `add` joins it to the applied filter. A refusal
  * that is about no place in the text is kept here, so that the bar can show it.
+ * The session tells such a reason as a notice, which the page also shows as a toast.
  */
 export async function applyFilter(session: Session, text: string, add = false): Promise<void> {
   const { place } = session;
   if (!place) return;
-  failures.delete(place);
+  const call = Symbol('apply');
+  newestCalls.set(place, call);
+  if (failures.delete(place)) session.emit('filter');
   let told: string | null = null;
   const stop = session.on('notice', () => {
     told = session.notice;
+    // The reason of this call comes in the same turn as its result. Anything
+    // told in an earlier turn is about something else.
+    setTimeout(() => {
+      told = null;
+    });
   });
-  const isApplied = await (add ? session.useCondition(text, true) : session.setFilter(text));
+  const applying = add ? session.useCondition(text, true) : session.setFilter(text);
+  const { draft } = place; // the text that is applied
+  const isApplied = await applying;
   stop();
-  if (isApplied || told === null || place.refused) return;
-  failures.set(place, { draft: place.draft, message: told });
+  const isStale = newestCalls.get(place) !== call || place.draft !== draft;
+  if (isApplied || isStale || place.refused || told === null) return;
+  failures.set(place, { draft, message: told });
   session.emit('filter');
 }
 
@@ -77,6 +91,8 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
   /** `Enter` or leaving the input: a message is not held back any more. */
   let isImpatient = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** What the message under the input is about; `null` while there is none. */
+  let shown: { text: string; isFailure: boolean } | null = null;
 
   input.placeholder = PLACEHOLDER;
   const completion = new CompletionList(input, {
@@ -105,10 +121,19 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
     const { place } = session;
     const text = input.value;
     if (!place || text.length > COLOURED_LENGTH || (!text.trim() && !isListWanted)) return;
-    asked = { place, text };
+    const wanted = { place, text };
+    asked = wanted;
     const cursor = input.selectionStart ?? text.length;
     const answer = await session.analyze(text, cursor);
-    if (!answer || session.place !== place || input.value !== text) return;
+    const isDropped = !answer || session.place !== place || input.value !== text;
+    // Nothing more comes for this request: the text may be asked again.
+    if (isDropped && asked === wanted) asked = null;
+    if (session.place !== place || input.value !== text) return;
+    if (!answer) {
+      // A message about another text does not stay.
+      if (shown && shown.text !== text) hideError();
+      return;
+    }
     analysis = { place, text, answer };
     paint();
     showError();
@@ -179,6 +204,8 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
       messageLine.textContent = message;
       messageLine.hidden = !wrong;
       box.classList.toggle('invalid', Boolean(wrong));
+      const { place } = session;
+      shown = wrong && { text: input.value, isFailure: Boolean(place && failures.has(place)) };
     };
     // Half a condition is not a mistake while it is still being typed.
     const isUnfinished =
@@ -198,6 +225,7 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
 
   function hideError(): void {
     clearTimeout(timer);
+    shown = null;
     messageLine.hidden = true;
     messageLine.textContent = '';
     box.classList.remove('invalid');
@@ -214,10 +242,12 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
     const { place } = session;
     if (place && input.value !== place.draft) input.value = place.draft;
     const failure = place && failures.get(place);
-    if (failure && failure.draft !== place.draft) {
-      failures.delete(place);
-      hideError(); // it was about another text
-    }
+    if (failure && failure.draft !== place.draft) failures.delete(place);
+    // A refusal that is gone, or a message about another text once this one is
+    // applied: neither waits for an answer.
+    const isGone = shown?.isFailure && !(place && failures.has(place));
+    const isOld = place && !place.isDraft && shown !== null && shown.text !== input.value;
+    if (isGone || isOld) hideError();
     $('viewport').classList.toggle('stale', Boolean(place?.refused || (place && failures.has(place))));
     paint();
     showError();
@@ -230,6 +260,7 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
 
   input.addEventListener('input', () => {
     isImpatient = false;
+    clearTimeout(timer); // a message that still waits was about the text before
     session.draftFilter(input.value);
   });
   input.addEventListener('scroll', followScroll);
@@ -292,8 +323,13 @@ function mountHistory(session: Session): void {
   async function open(): Promise<void> {
     if (isAsking) return;
     isAsking = true;
+    const input = $('query') as HTMLInputElement;
+    const focused = document.activeElement;
+    const typed = input.value;
     const entries = await session.history();
     isAsking = false;
+    // Who has typed on or gone elsewhere meanwhile is not called back.
+    if (document.activeElement !== focused || input.value !== typed) return;
 
     const list = h('div.menu');
     /** The rows by their text, so that a button that has the focus stays. */

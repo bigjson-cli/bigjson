@@ -295,6 +295,8 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
       {
         type: 'button',
         onclick: (event: MouseEvent) => {
+          // The card goes, and the button with it: the focus goes to the filter.
+          $('query').focus();
           close();
           void applyFilter(session, text, event.shiftKey);
         },

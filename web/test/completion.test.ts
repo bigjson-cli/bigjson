@@ -195,3 +195,22 @@ it('a long label is cut, and accepted whole', async () => {
   keydown('Enter');
   expect(input().value).toBe(long);
 });
+
+it('a key of the input method is left to it', async () => {
+  await openOn('lev');
+  expect(keydown('Enter', { isComposing: true })).toBe(false);
+  expect(keydown('ArrowDown', { isComposing: true })).toBe(false);
+  expect(input().value).toBe('lev');
+  expect(isOpen()).toBe(true);
+});
+
+it('a closed list is no popover', async () => {
+  await openPage({ samples: [events] });
+  expect(document.querySelector('.popover')).toBeNull();
+  type('lev');
+  await opened();
+  expect(document.querySelector('.popover')).toBe(list());
+  keydown('Escape');
+  expect(document.querySelector('.popover')).toBeNull();
+  expect(list().hidden).toBe(true);
+});

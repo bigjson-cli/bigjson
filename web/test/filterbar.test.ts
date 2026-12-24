@@ -115,21 +115,32 @@ it('an unfinished text has patience', async () => {
     for (let turn = 0; turn < 40; turn++) await vi.advanceTimersByTimeAsync(0);
   };
   type('level ==');
-  await vi.advanceTimersByTimeAsync(50);
-  await turns();
+  // Turns of the event loop only: the clock stands, so the wait begins at 0.
+  for (let turn = 0; turn < 200 && wrong() !== '=='; turn++) await vi.advanceTimersByTimeAsync(0);
   // The underline is there at once, the message waits.
   expect(wrong()).toBe('==');
   expect(message()).toBe('');
   expect(isRed()).toBe(false);
-  // The completion list is open: the message waits again, also after 800 ms.
   expect(input().getAttribute('aria-expanded')).toBe('true');
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(message()).toBe('');
   press('Escape', input());
-  expect(input().getAttribute('aria-expanded')).toBe('false');
-  await vi.advanceTimersByTimeAsync(800);
+  await vi.advanceTimersByTimeAsync(799);
+  expect(message()).toBe('');
+  await vi.advanceTimersByTimeAsync(1);
   expect(message()).toMatch(/ \(column 9\)$/);
   expect(isRed()).toBe(true);
+
+  // While the completion list is open, the wait begins again.
+  type('status ==');
+  for (let turn = 0; turn < 200 && mirror().textContent !== 'status =='; turn++) {
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  await turns();
+  expect(input().getAttribute('aria-expanded')).toBe('true');
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(message()).toMatch(/ \(column 9\)$/); // the earlier one stays
+  press('Escape', input());
+  await vi.advanceTimersByTimeAsync(800);
+  expect(message()).toMatch(/ \(column 10\)$/);
   expect(backend.count('analyze')).toBeGreaterThan(0);
 });
 
@@ -464,4 +475,147 @@ it('a count that broke is not shown as running', async () => {
   backend.push({ ev: 'error', code: 'internal', message: 'Something went wrong while filtering', view });
   await until(() => session.place?.isBroken === true, 'the fault');
   expect(text('filter-summary')).toBe('');
+});
+
+// ------------------------------------------------ messages that no answer ends
+
+const refuseAnalyze = ({ op }: RequestMessage) =>
+  op === 'analyze' ? { ev: 'error', code: 'internal', message: 'No.' } : undefined;
+
+it('an old error goes when the new text gets no answer', async () => {
+  const { backend, session } = await page([few()]);
+  type('a === 1');
+  await until(() => message() !== '', 'the message');
+  backend.reply = refuseAnalyze;
+  type('level == "x"');
+  await until(() => message() === '', 'the old message to go');
+  expect(isRed()).toBe(false);
+  expect(wrong()).toBe('');
+  press('Enter', input());
+  await until(() => session.place?.filter !== null, 'the filter');
+  await settle();
+  expect([message(), isRed()]).toEqual(['', false]);
+});
+
+it('an applied text is coloured, and keeps no old message', async () => {
+  const { backend, session } = await page([few()]);
+  type('a === 1');
+  await until(() => message() !== '', 'the message');
+  backend.reply = refuseAnalyze;
+  const asked = backend.count('analyze');
+  type('level == "x"');
+  await until(() => backend.count('analyze') > asked, 'the request');
+  await settle();
+  backend.reply = () => undefined;
+  press('Enter', input());
+  await until(() => session.place?.filter?.text === 'level == "x"', 'the filter');
+  await coloured(); // asked again
+  expect([message(), isRed()]).toEqual(['', false]);
+});
+
+it('an answer that was dropped is asked again', async () => {
+  const other = { ...few(), name: 'other.jsonl' };
+  const { backend, session } = await page([few(), other]);
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('level == 1');
+  await until(() => backend.count('analyze') === 1, 'the request');
+  const [first, second] = session.files;
+  session.activate(second as NonNullable<typeof session.active>);
+  backend.release();
+  await settle();
+  session.activate(first as NonNullable<typeof session.active>);
+  await coloured();
+});
+
+it('a message that still waits goes with its text', async () => {
+  const { backend } = await page([few()]);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  type('level ==');
+  for (let turn = 0; turn < 200 && wrong() !== '=='; turn++) await vi.advanceTimersByTimeAsync(0);
+  press('Escape', input()); // the list
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('level == 1');
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect([message(), isRed()]).toEqual(['', false]);
+});
+
+it('colours come back after a reconnect', async () => {
+  const { backend, session } = await page([few()]);
+  type('a === 1');
+  await until(() => message() !== '', 'the message');
+  backend.lose();
+  type('level == "x"');
+  press('Enter', input());
+  // The session may say why this `Enter` did nothing; the error of the text before goes.
+  await until(() => !message().includes('(column'), 'the old message to go');
+  await coloured(); // by itself, once the connection is back
+  press('Enter', input());
+  await until(() => session.place?.filter?.text === 'level == "x"', 'the filter');
+  expect([message(), isRed()]).toEqual(['', false]);
+  expect(mirror().textContent).toBe('level == "x"');
+});
+
+it('a refusal goes when the same text is applied again', async () => {
+  const { backend, session } = await page([few()]);
+  backend.reply = (request) => {
+    if (request.op === 'analyze') return 'hold';
+    return request.op === 'view.open' ? { ev: 'error', code: 'internal', message: 'Not now.' } : undefined;
+  };
+  type('level == "x"');
+  press('Enter', input());
+  await until(() => message() === 'Not now.', 'the refusal');
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  press('Enter', input());
+  await until(() => session.place?.filter !== null, 'the filter');
+  expect([message(), isRed()]).toEqual(['', false]);
+});
+
+it('a notice that is not about the filter is not its refusal', async () => {
+  const { backend, session } = await page([few()]);
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  type('level == "x"');
+  press('Enter', input());
+  session.tell('Copied');
+  await new Promise((resolve) => setTimeout(resolve));
+  backend.lose();
+  await settle();
+  expect(message()).not.toBe('Copied');
+});
+
+it('the coloured copy follows the scrolling of the input', async () => {
+  await page();
+  type('level == "error"');
+  input().scrollLeft = 40;
+  input().dispatchEvent(new Event('scroll'));
+  expect(mirror().style.transform).toBe('translateX(-40px)');
+});
+
+it('a slow history does not take the focus from who goes on', async () => {
+  const { backend } = await page([few()]);
+  const holdPrefs = () => {
+    backend.reply = ({ op }) => (op === 'prefs.get' ? 'hold' : undefined);
+  };
+  // Typing on.
+  holdPrefs();
+  input().focus();
+  $('filter-history').click();
+  type('level');
+  backend.release();
+  await settle();
+  expect(popover()).toBeNull();
+  expect(document.activeElement).toBe(input());
+  // Going elsewhere.
+  holdPrefs();
+  $('filter-history').focus();
+  $('filter-history').click();
+  $('viewport').focus();
+  backend.release();
+  await settle();
+  expect(popover()).toBeNull();
+  // Waiting.
+  holdPrefs();
+  $('filter-history').focus();
+  $('filter-history').click();
+  backend.release();
+  await until(() => popover() !== null, 'the history');
 });

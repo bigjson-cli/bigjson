@@ -48,6 +48,27 @@ export function shareWriter(profile: ProfileGetAnswer, total: number): (suggesti
 /** The records of the container, as far as they are known. */
 export const totalOf = (place: Place): number => Math.max(place.found, place.profile?.sampled ?? 0);
 
+/**
+ * The conditions of each group that the popover lists. When there are too many, the
+ * small groups stay whole and the large ones share the rest.
+ */
+function byGroup(all: readonly Suggestion[]): [string, Suggestion[]][] {
+  const groups = GROUPS.map(([group, title]) => ({
+    title,
+    items: all.filter((suggestion) => suggestion.group === group),
+  })).filter(({ items }) => items.length > 0);
+  let room = IN_POPOVER;
+  let left = groups.length;
+  const takes = new Map<string, number>();
+  for (const { title, items } of [...groups].sort((a, b) => a.items.length - b.items.length)) {
+    const take = Math.min(items.length, Math.floor(room / left));
+    takes.set(title, take);
+    room -= take;
+    left -= 1;
+  }
+  return groups.map(({ title, items }) => [title, items.slice(0, takes.get(title))]);
+}
+
 /** One of each group in turn. */
 function pick(all: readonly Suggestion[]): Suggestion[] {
   const queues = new Map(GROUPS.map(([group]) => [group, [] as Suggestion[]]));
@@ -148,10 +169,9 @@ export function mountSuggestBar(session: Session): void {
     if (!place?.profile) return;
     const { suggestions } = place.profile;
     const write = shareWriter(place.profile, totalOf(place));
-    const shown = suggestions.slice(0, IN_POPOVER);
-    const sections = GROUPS.flatMap(([group, title]) => {
-      const items = shown.filter((suggestion) => suggestion.group === group);
-      if (items.length === 0) return [];
+    let shown = 0;
+    const sections = byGroup(suggestions).map(([title, items]) => {
+      shown += items.length;
       const examples = items.map((suggestion) =>
         h(
           'button.example',
@@ -160,9 +180,9 @@ export function mountSuggestBar(session: Session): void {
           h('span', {}, write(suggestion)),
         ),
       );
-      return [h('section', {}, h('h3', {}, title), ...examples)];
+      return h('section', {}, h('h3', {}, title), ...examples);
     });
-    const rest = suggestions.length - shown.length;
+    const rest = suggestions.length - shown;
     const all = h('div.all-suggestions', {}, ...sections);
     const body = h(
       'div',

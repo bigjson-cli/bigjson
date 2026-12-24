@@ -60,7 +60,7 @@ export class CompletionList {
   constructor(input: HTMLInputElement, source: CompletionSource) {
     this.#input = input;
     this.#source = source;
-    this.#list = h('div.popover.completion', { role: 'listbox', id: 'completion', hidden: true });
+    this.#list = h('div.completion', { role: 'listbox', id: 'completion', hidden: true });
     this.#list.setAttribute('aria-label', 'Completions');
     document.getElementById('completion')?.remove();
     document.body.append(this.#list);
@@ -126,6 +126,8 @@ export class CompletionList {
         ),
       ),
     );
+    // A popover only while it shows: who looks for an open popover does not find it.
+    this.#list.classList.add('popover');
     this.#list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     this.#place(this.#offer);
@@ -135,6 +137,7 @@ export class CompletionList {
   #hide(): void {
     this.#offer = null;
     this.#list.hidden = true;
+    this.#list.classList.remove('popover');
     this.#input.setAttribute('aria-expanded', 'false');
     this.#input.removeAttribute('aria-activedescendant');
   }

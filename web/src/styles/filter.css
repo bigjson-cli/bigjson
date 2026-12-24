@@ -141,7 +141,8 @@
 }
 
 /* -------------------------------------------------------------- completion */
-.completion {
+.popover.completion {
+  /* Named with `.popover`: `layers.css` comes later and would win otherwise. */
   /* Above the card of a field, which a click on the field leaves open beside it. */
   z-index: 41;
   width: 420px;
