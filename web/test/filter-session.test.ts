@@ -896,3 +896,35 @@ it('cancel stops the search too, and search on takes it up', async () => {
     session.client.close();
   }
 });
+
+describe('when a view cannot be opened, nothing is applied any more', () => {
+  /** What the filter bar would read, at the last time it was told to look. */
+  const lastLook = async () => {
+    const shown = await show();
+    let applying: string | null | undefined;
+    shown.session.on('filter', () => {
+      applying = shown.session.place?.applying;
+    });
+    return { ...shown, applying: () => applying };
+  };
+
+  it('because the connection broke', async () => {
+    const { session, backend, applying } = await lastLook();
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const lost = session.setFilter('n > 5');
+    expect(applying()).toBe('n > 5');
+    backend.lose();
+    expect(await lost).toBe(false);
+    expect(applying()).toBeNull();
+  });
+
+  it('because the file is not open', async () => {
+    const { session, backend, applying } = await lastLook();
+    backend.reply = ({ op }) =>
+      op === 'view.open' ? { ev: 'error', code: 'not_open', message: 'This file is not open.' } : undefined;
+    const lost = session.setFilter('n > 5');
+    expect(applying()).toBe('n > 5');
+    expect(await lost).toBe(false);
+    expect(applying()).toBeNull();
+  });
+});

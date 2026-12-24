@@ -711,6 +711,34 @@ it('a notice outside an application is a toast at once', async () => {
   expect(toasts()).toEqual(['Copied']);
 });
 
+it('a refusal about no place names no column', async () => {
+  const { backend, session } = await page();
+  const refusal = 'This filter is too long';
+  backend.reply = ({ op }) =>
+    op === 'view.open' ? { ev: 'error', code: 'filter', message: refusal } : undefined;
+  type('level == "warn"');
+  press('Enter', input());
+  await until(() => message() !== '', 'the refusal');
+  expect(message()).toBe(refusal);
+  expect(wrong()).toBe('');
+  expect(isRed()).toBe(true);
+  expect(session.place?.refused).toEqual({ message: refusal });
+});
+
+it('the summary says that a filter is being applied', async () => {
+  const { backend } = await page();
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  type('level == "warn"');
+  press('Enter', input());
+  expect(text('filter-summary')).toBe('applying…');
+  type('level == "warn" or $line == 1');
+  expect(text('filter-summary')).toBe('Enter to apply');
+  type('level == "warn"');
+  expect(text('filter-summary')).toBe('applying…');
+  backend.release();
+  await until(() => /so far|match/.test(text('filter-summary')), 'the count');
+});
+
 /** `Enter` on a text while the server does not answer, then `Esc`. */
 async function escapeWhileApplied(before: string) {
   const shown = await page();
