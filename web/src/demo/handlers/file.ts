@@ -3,6 +3,10 @@ import { type Call, type Handlers, Refusal } from '../handler.ts';
 /** Tells every tab about the open files, after the answer. */
 const tellAll = ({ server, afterAnswer }: Call) => afterAnswer(() => server.tellFiles());
 
+/** Its missing files are others now. */
+const tellSession = ({ server, afterAnswer }: Call) =>
+  afterAnswer(() => server.sendToAll({ ev: 'session.updated', session: server.sessions.opened }));
+
 export default {
   'file.open': ({ path, as }, call) => {
     const open = call.server.files.find((file) => file.path === path);
@@ -15,8 +19,9 @@ export default {
       throw new Refusal('internal', `The demo server reads \`${sample.name}\` only as ${sample.kind}.`);
     }
     const file = call.server.openFile(path);
-    call.server.sessions.added(path);
+    const wasMissing = call.server.sessions.added(path);
     tellAll(call);
+    if (wasMissing) tellSession(call);
     return { file: call.server.infoOf(file) };
   },
 

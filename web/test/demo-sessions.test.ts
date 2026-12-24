@@ -1,5 +1,5 @@
 // Sessions, indexes on fields and storage of the demo server.
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile, type SampleList } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { ContainerIndexes, OpenSession, SessionId, SessionView } from '../src/protocol/index.ts';
@@ -14,6 +14,7 @@ const tabs: TestTab[] = [];
 // A count over a million records would go on under the tests that follow.
 afterEach(() => {
   for (const { transport } of tabs.splice(0)) transport.close();
+  vi.useRealTimers();
 });
 
 /** Two tabs of one server. */
@@ -531,4 +532,200 @@ it('indexes that were not used for 30 days can be cleared', async () => {
   expect(after.sessions).toEqual([sessions[0], { ...sessions[1], recordIndexes: 0 }]);
   await open(tab, 'old');
   expect((await tab.ask('storage.get', {})).sessions[0]).toMatchObject({ recordIndexes: unused });
+});
+
+/** Fields of the first file, as `index.list` gives them. */
+const fieldsAt = async (tab: TestTab, path = EVENTS) =>
+  (await tab.ask('index.list', { file: await fileId(tab, path), container: [] })).fields;
+const star = (tab: TestTab, text: string) =>
+  tab.ask('prefs.set', { key: 'historyStar', value: { text, starred: true } });
+
+it('a session from an open session takes over what it has', async () => {
+  const step = new Stepper();
+  const gone = '/gone.jsonl';
+  const place = { file: EVENTS, container: [], filter: 'level == "error"', fraction: 0.5 };
+  const { tab } = start({
+    indexing: { steps: 1, step },
+    sessions: [{ name: 'one', files: [EVENTS, gone], state: 'open' }],
+  });
+  await tab.ask('session.save', { view: { active: EVENTS, places: [place] } });
+  await tab.ask('index.create', { file: await fileId(tab), container: [], fields: ['level'] });
+  for (let n = 0; n < 2; n++) {
+    step.next();
+    await settle();
+  }
+  expect(await fieldsAt(tab)).toMatchObject([{ path: 'level', state: 'ready' }]);
+  await use(tab, 'plain == 1');
+  await use(tab, 'starred == 1');
+  await star(tab, 'starred == 1');
+
+  const { session } = await tab.ask('session.create', { name: 'two', files: 'current' });
+  expect(session?.view).toEqual({ active: EVENTS, places: [place] });
+  expect(session?.missing.map(({ path }) => path)).toEqual([gone]);
+  expect(await history(tab)).toEqual(['starred == 1']);
+  // The name of the field, but not the index.
+  expect(await fieldsAt(tab)).toMatchObject([{ path: 'level', state: 'building', share: 0 }]);
+  step.next();
+  await settle();
+  expect(await fieldsAt(tab)).toMatchObject([{ state: 'ready' }]);
+  // The old one keeps its own.
+  await tab.ask('index.delete', { file: await fileId(tab), container: [], fields: ['level'] });
+  await open(tab, 'one');
+  expect(await fieldsAt(tab)).toMatchObject([{ path: 'level', state: 'ready' }]);
+});
+
+it('a duplicate is a copy of its own', async () => {
+  const { tab } = start();
+  await open(tab, 'api errors');
+  await tab.ask('index.create', { file: await fileId(tab), container: [], fields: ['level'] });
+  await settle();
+  await use(tab, 'plain == 1');
+  await tab.ask('session.duplicate', { session: await idOf(tab, 'api errors'), name: 'copy' });
+  const { sessions } = await tab.ask('storage.get', {});
+  expect(sessions.find(({ name }) => name === 'copy')).toMatchObject({ recordIndexes: 0, fieldIndexes: 0 });
+
+  // What happens to the first one does not reach the second.
+  await tab.ask('index.delete', { file: await fileId(tab), container: [], fields: ['level'] });
+  await tab.ask('file.close', { file: await fileId(tab, USERS) });
+  await use(tab, 'later == 1');
+  await open(tab, 'copy');
+  await settle();
+  expect(await paths(tab)).toEqual([EVENTS, USERS]);
+  expect(await history(tab)).toEqual(['plain == 1']);
+  expect(await fieldsAt(tab)).toMatchObject([{ path: 'level', state: 'ready' }]);
+});
+
+it('a damaged session tells nothing, and can only be deleted', async () => {
+  const { tab } = start({ sessions: [{ name: 'broken', files: [EVENTS], state: 'damaged' }] });
+  const [session] = (await tab.ask('session.list', {})).sessions;
+  expect(session).toMatchObject({ state: 'damaged', files: 0, first: [] });
+  const id = session?.id ?? '';
+  await expect(tab.ask('session.rename', { session: id, name: 'a' })).rejects.toEqual(
+    refusal('session_damaged'),
+  );
+  await expect(tab.ask('session.duplicate', { session: id, name: 'a' })).rejects.toEqual(
+    refusal('session_damaged'),
+  );
+  await tab.ask('session.delete', { session: id });
+  expect((await tab.ask('session.list', {})).sessions).toEqual([]);
+});
+
+it('a move is for one file and needs its place', async () => {
+  const [one, two] = ['/gone/a.jsonl', '/gone/b.jsonl'];
+  const place = { file: one, container: [], fraction: 0.5 };
+  const { tab } = start({
+    sessions: [
+      { name: 'moved', files: [EVENTS, one, two], view: { active: one, places: [place] }, state: 'open' },
+    ],
+  });
+  const missing = async () => (await tab.ask('hello', {})).session?.missing.map(({ path }) => path);
+  await expect(tab.ask('session.mend', { files: [one, two], how: 'move', path: USERS })).rejects.toEqual(
+    refusal('bad_request'),
+  );
+  await expect(tab.ask('session.mend', { files: [one], how: 'move' })).rejects.toEqual(
+    refusal('bad_request'),
+  );
+  // `path` is only for `move`.
+  await tab.ask('session.mend', { files: [one], how: 'open', path: USERS });
+  expect([await paths(tab), await missing()]).toEqual([[EVENTS], [one, two]]);
+
+  await tab.ask('session.mend', { files: [one], how: 'move', path: USERS });
+  expect((await tab.ask('hello', {})).session?.view).toEqual({
+    active: USERS,
+    places: [{ ...place, file: USERS }],
+  });
+  // One that is open already is not opened twice.
+  await tab.ask('session.mend', { files: [two], how: 'move', path: EVENTS });
+  expect([await paths(tab), await missing()]).toEqual([[EVENTS, USERS], []]);
+  expect((await tab.ask('session.list', {})).sessions[0]?.files).toBe(2);
+});
+
+it('an active file that is not open is not kept', async () => {
+  const { tab } = start({ sessions: [{ name: 'one', files: [EVENTS], state: 'open' }] });
+  await tab.ask('session.save', { view: { active: ORDERS, places: [] } });
+  expect((await tab.ask('hello', {})).session?.view.active).toBeNull();
+});
+
+it('a missing file that is opened is not missing any more', async () => {
+  const { tab, other } = start({
+    sessions: [{ name: 'one', files: [EVENTS, USERS], held: [USERS], state: 'open' }],
+  });
+  await tab.ask('file.open', { path: USERS });
+  await settle();
+  for (const { events: told } of [tab, other]) {
+    expect(told.map(({ ev }) => ev)).toEqual(['files.updated', 'session.updated']);
+    expect(told[1]).toMatchObject({ session: { missing: [] } });
+  }
+  await tab.ask('file.open', { path: ORDERS }); // it was not in the session
+  await settle();
+  expect(names(tab)).toEqual(['files.updated', 'session.updated', 'files.updated']);
+});
+
+it('a session that is in use has nothing unused', async () => {
+  const age = 40 * 24 * 60 * 60 * 1_000;
+  const { tab } = start({
+    sessions: [
+      { name: 'here', files: [EVENTS], state: 'open', age },
+      { name: 'there', files: [EVENTS], state: 'elsewhere', age },
+    ],
+  });
+  const { sessions, unused } = await tab.ask('storage.get', {});
+  expect(sessions.map(({ recordIndexes }) => recordIndexes > 0)).toEqual([true, true]);
+  expect(unused).toBe(0);
+  await tab.ask('storage.clear', { what: 'unused' });
+  expect((await tab.ask('storage.get', {})).sessions).toEqual(sessions);
+
+  // Also when it has been open for that long.
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + age });
+  await tab.ask('session.duplicate', { session: await idOf(tab, 'here'), name: 'copy' });
+  expect((await tab.ask('storage.get', {})).unused).toBe(0);
+});
+
+it('an index that is ready stays as it is', async () => {
+  const step = new Stepper();
+  const { tab, of } = await indexed({ indexing: { steps: 2, step } });
+  const told = () => names(tab).filter((ev) => ev === 'files.updated').length;
+  const next = async () => {
+    step.next();
+    await settle();
+  };
+  await next();
+  await next();
+  await tab.ask('index.create', { ...of, fields: ['level'] });
+  await next();
+  expect(told()).toBe(0); // only the end of a build is told
+  await next();
+  expect(told()).toBe(1);
+  const ready = await tab.ask('index.list', of);
+  await tab.ask('index.create', { ...of, fields: ['level'] });
+  await tab.ask('index.stop', of);
+  await next();
+  const { fields } = await tab.ask('index.list', of);
+  expect(fields).toEqual(ready.fields);
+  expect(fields[0]).toMatchObject({ state: 'ready', share: 1 });
+});
+
+it('the reason that a session would not change comes first', async () => {
+  const { tab } = start();
+  const refused = async (path: string, container: string[] = []) =>
+    (await tab.ask('index.list', { file: await fileId(tab, path), container })).refused;
+  expect(await refused(EVENTS)).toBe('session');
+  expect(await refused(USERS)).toBe('small');
+  expect(await refused(USERS, ['0'])).toBe('inside');
+  await expect(
+    tab.ask('index.create', { file: await fileId(tab, USERS), container: [], fields: ['id'] }),
+  ).rejects.toEqual(refusal('index_refused'));
+});
+
+it('what could be indexed is told without a session, and not when there is no room', async () => {
+  const { tab } = start();
+  const unindexed = async () => {
+    const spec = { mode: 'filter', text: 'level == "error"' } as const;
+    return (await tab.ask('view.open', { file: await fileId(tab), container: [], spec })).view.unindexed;
+  };
+  expect(await unindexed()).toEqual(['level']);
+  await open(tab, 'api errors');
+  const fields = Array.from({ length: 16 }, (_, n) => `f${n}`);
+  await tab.ask('index.create', { file: await fileId(tab), container: [], fields });
+  expect(await unindexed()).toBeUndefined();
 });

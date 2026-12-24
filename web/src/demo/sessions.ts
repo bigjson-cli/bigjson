@@ -144,12 +144,13 @@ export class DemoSessions {
     return this.#current?.files.find((file) => file.path === path) ?? null;
   }
 
-  /** A file was opened: it belongs to the open session. */
-  added(path: string): void {
-    if (!this.#current) return;
+  /** A file was opened: it belongs to the open session. Says whether it was missing there. */
+  added(path: string): boolean {
     const known = this.fileAt(path);
+    if (!known) this.#current?.files.push(storedFile(path));
+    const wasMissing = Boolean(known?.missing);
     if (known) Object.assign(known, { missing: null, isHeld: false });
-    else this.#current.files.push(storedFile(path));
+    return wasMissing;
   }
 
   /** A file was closed: the session has it no longer. */
@@ -261,7 +262,7 @@ export class DemoSessions {
         continue;
       }
       file.isHeld = false;
-      const path = to ?? file.path;
+      const path = how === 'move' && to !== undefined ? to : file.path;
       if (isOpen(path)) {
         this.removed(file.path);
       } else if (this.#openFile(file, path) && path !== file.path) {
@@ -281,7 +282,9 @@ export class DemoSessions {
   /** The one that was used last comes first. */
   list(): SessionInfo[] {
     return this.#sorted().map((session) => {
-      const { id, files, usedAt } = session;
+      const { id, usedAt } = session;
+      // What a damaged one has in it, nobody can read.
+      const files = session.state === 'damaged' ? [] : session.files;
       const { recordIndexes, fieldIndexes, copies, name, state } = this.#storageOf(session);
       return {
         ...{ id, name, state, usedAt, files: files.length },

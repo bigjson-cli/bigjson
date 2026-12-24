@@ -178,11 +178,11 @@ export class FieldIndexes {
     return indexed?.find((container) => isSamePath(container.path, path)) ?? null;
   }
 
-  /** Why no field can be indexed. The size comes last: a list in a line is always small. */
+  /** Why no field can be indexed. The session comes last: it would not help a small file. */
   #refusal({ info }: DemoFile, path: ContainerPath, { start, end }: Container): IndexRefused | null {
-    if (!this.#server.sessions.isOpen) return 'session';
     if (info.kind === 'jsonl' && path.length > 0) return 'inside';
-    return end - start < this.#server.indexableFrom ? 'small' : null;
+    if (end - start < this.#server.indexableFrom) return 'small';
+    return this.#server.sessions.isOpen ? null : 'session';
   }
 
   /** What indexes have to do with a filter. */
@@ -194,7 +194,7 @@ export class FieldIndexes {
     );
     // Without a session a field could still be indexed: in one that is made for it.
     const refusal = this.#refusal(file, path, container);
-    const couldBe = refusal === null || (refusal === 'session' && this.#isLarge(file, path, container));
+    const couldBe = (refusal === null || refusal === 'session') && known.length < FIELD_INDEXES;
     const unindexed = couldBe
       ? fields.filter((wanted) => !known.some(({ names }) => serves(names, wanted))).map(pathText)
       : [];
@@ -202,10 +202,6 @@ export class FieldIndexes {
       unindexed: unindexed.slice(0, UNINDEXED_FIELDS),
       fromIndex: isWhole || best.length === 0 ? 0 : Math.min(1, Math.min(...best) / this.#steps),
     };
-  }
-
-  #isLarge({ info }: DemoFile, path: ContainerPath, { start, end }: Container): boolean {
-    return (info.kind === 'json' || path.length === 0) && end - start >= this.#server.indexableFrom;
   }
 
   // -------------------------------------------------------------- the actions
