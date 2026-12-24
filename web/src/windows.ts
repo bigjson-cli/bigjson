@@ -129,6 +129,8 @@ export class Windows {
   #nextSearch: Wish | null = null;
   /** Set while the user has stopped the search: the records that it had tested. */
   #stopped: number | null = null;
+  /** From where on the file grew while the search was stopped, so that it has to be read again. */
+  #missed: number | null = null;
   /** A record outside the cache that `next` has looked for. */
   #lookedFor: RecordId | null = null;
 
@@ -194,8 +196,7 @@ export class Windows {
 
   /**
    * `null`, or how many records were tested when the user stopped the search. Nothing
-   * is asked for beyond the records that are here, until `seek`, `searchOn`, or a `look`
-   * at another place.
+   * is asked for beyond the records that are here, until `seek`, `searchOn`, or `moved`.
    */
   get stopped(): number | null {
     return this.#stopped;
@@ -209,6 +210,7 @@ export class Windows {
     this.#search?.stop();
     this.#search = null;
     this.#nextSearch = null;
+    if (this.#rereading) this.#miss(this.#rereading.at);
     this.#rereading = null;
     for (const edge of Object.values(this.#edges)) {
       edge.fetch?.stop();
@@ -219,9 +221,26 @@ export class Windows {
 
   searchOn(): void {
     if (this.#stopped === null) return;
-    this.#stopped = null;
     this.#lookedFor = null;
+    this.#unstop();
     this.#changed();
+  }
+
+  /** The user has moved: a stopped search is taken up with the next request. */
+  moved(): void {
+    this.#unstop();
+  }
+
+  #miss(from: number): void {
+    this.#missed = Math.min(from, this.#missed ?? from);
+  }
+
+  #unstop(): void {
+    if (this.#stopped === null) return;
+    this.#stopped = null;
+    const missed = this.#missed;
+    this.#missed = null;
+    if (missed !== null) this.#readEndAgain(missed);
   }
 
   /** A record that is in the cache. */
@@ -267,7 +286,7 @@ export class Windows {
       return;
     }
     this.#unblock();
-    this.#stopped = null;
+    this.#unstop();
     const wish = { from, dir, found };
     const search = this.#search;
     // One that waits for the index may wait for minutes.
@@ -411,11 +430,7 @@ export class Windows {
 
   /** Tells what is on screen. Fetches ahead, forgets far records, and sends `view.hint`. */
   look(top: RecordId, bottom: RecordId, dir: Direction): void {
-    if (this.#screen?.top !== top || this.#screen.bottom !== bottom) {
-      // The user has moved on. The first look after a view opened is no move.
-      if (this.#screen) this.#stopped = null;
-      this.#unblock();
-    }
+    if (this.#screen?.top !== top || this.#screen.bottom !== bottom) this.#unblock();
     this.#screen = { top, bottom };
     this.#hint(top);
     const first = this.#positions.get(top);
@@ -719,7 +734,10 @@ export class Windows {
     const edge = this.#edges[1];
     let from = edge.ended ? this.#records.at(-1) : undefined;
     edge.ended = false;
-    if (this.#stopped !== null) return;
+    if (this.#stopped !== null) {
+      this.#miss(end);
+      return;
+    }
     // Not only the last one: an answer can bring records of the new part before the page
     // is told of it, and one from before that can put an older line back above them.
     for (let at = this.#records.length - 1; at >= 0; at--) {

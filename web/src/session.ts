@@ -756,11 +756,13 @@ export class Session {
   callBackFilter(): void {
     const place = this.#place;
     const applying = place?.opening?.text;
-    // Removing a filter, or opening the applied one again, is nothing to call back.
-    if (!place || !applying || applying === (place.filter?.text ?? '')) return;
+    // Opening the applied filter again is nothing to call back. Removing it is.
+    if (!place || applying === undefined || applying === (place.filter?.text ?? '')) return;
     this.#wishes.delete(place);
     place.opening = null;
-    this.emit('filter');
+    // Before the first view there is nothing to stay with, so it is asked for again.
+    if (place.windows) this.emit('filter');
+    else void this.#open(place);
   }
 
   /** `setFilter`, or with `add` the applied filter `and` this text (see `combine`). */

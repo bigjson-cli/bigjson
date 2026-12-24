@@ -778,3 +778,22 @@ it('escape calls back a filter that is being applied', async () => {
 it('escape keeps the earlier filter when it calls back a newer one', async () => {
   await escapeWhileApplied('level == "warn"');
 });
+
+it('escape calls back the removal of a filter, too', async () => {
+  const { backend, session } = await page();
+  type('level == "warn"');
+  press('Enter', input());
+  await until(() => session.place?.filter != null, 'the filter');
+  await settle();
+  const view = session.place?.windows?.view.id;
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  $('filter-clear').click();
+  input().focus();
+  press('Escape', input());
+  expect(input().value).toBe('level == "warn"');
+  backend.release();
+  await until(() => backend.count('view.close') > 0, 'the view that is not wanted');
+  await settle();
+  expect(session.place?.filter?.text).toBe('level == "warn"');
+  expect(session.place?.windows?.view.id).toBe(view);
+});

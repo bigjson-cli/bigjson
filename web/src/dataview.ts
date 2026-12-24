@@ -225,6 +225,14 @@ class Rows implements Source {
     return this.windows.stopped !== null;
   }
 
+  moved(): void {
+    this.windows.moved();
+  }
+
+  isFirstRecord(id: RecordId): boolean {
+    return this.windows.record(id)?.number === 1;
+  }
+
   get note(): string {
     if (this.stopped) return ''; // the line with `Search on` tells it
     const { checked } = this.windows;
@@ -317,8 +325,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   const stoppedLine = h('div.search-stopped', { role: 'status', hidden: true }, stoppedText, searchOn);
 
   function resume(): void {
-    rows?.windows.searchOn();
+    // First the search for a place, which the stopped one may have been.
     scroller.resume();
+    rows?.windows.searchOn();
     host.focus();
   }
 
@@ -331,11 +340,33 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     stoppedText.textContent = said;
     // Without any record on screen, the message in their place tells it.
     stoppedLine.hidden = checked === null || scroller.nothing === 'stopped';
-    if (!stoppedLine.hidden && !stoppedLine.isConnected) host.append(stoppedLine);
+    // Not in the view: it would lie over the last rows.
+    if (!stoppedLine.hidden && !stoppedLine.isConnected) host.after(stoppedLine);
+  }
+
+  /** Whether `Search on` showed when it was last looked at. */
+  let isOffered = false;
+
+  /** `Cancel` goes away when it is pressed. The focus goes on to what takes it back. */
+  function handFocusOn(): void {
+    const button = !stoppedLine.hidden
+      ? searchOn
+      : !message.hidden && scroller.nothing === 'stopped'
+        ? remedy
+        : null;
+    const { activeElement } = document;
+    const isLost = activeElement === null || activeElement === document.body;
+    if (button && !isOffered && (isLost || activeElement?.id === 'st-cancel')) button.focus();
+    isOffered = button !== null;
   }
 
   function tellState(): void {
     tellStopped();
+    tellNothing();
+    handFocusOn();
+  }
+
+  function tellNothing(): void {
     if (session.place?.isBroken) {
       tellInstead('Something went wrong while filtering', 'Try again', () => session.tryAgain());
     } else if (place === session.place && scroller.nothing === 'stopped') {

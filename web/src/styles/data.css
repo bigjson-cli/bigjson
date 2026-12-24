@@ -294,19 +294,16 @@ mark {
   pointer-events: none;
 }
 
-/* The search was stopped: it says so below what it has found. */
+/* The search was stopped: a line below the records says so. */
 .search-stopped {
-  position: absolute;
-  bottom: 4px;
-  left: 50%;
   display: flex;
+  flex: none;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  padding: 2px 4px 2px 10px;
-  transform: translateX(-50%);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-float);
+  padding: 2px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
   color: var(--text-muted);
   font-size: 12px;
   white-space: nowrap;

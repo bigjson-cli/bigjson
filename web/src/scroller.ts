@@ -45,6 +45,10 @@ export interface Source {
   readonly seeking: boolean;
   /** The user has stopped the search: no record is looked for by itself. */
   readonly stopped: boolean;
+  /** The user has moved through the records. */
+  moved(): void;
+  /** The first record of the container. */
+  isFirstRecord(id: RecordId): boolean;
   /** Whether there are no records at all, as far as is known. */
   readonly isEmpty: boolean;
   /** Tells what is on screen. */
@@ -123,7 +127,9 @@ export class Scroller {
   #dir: Direction = 1;
   /** The last line goes to the bottom as soon as it is certain which one that is. */
   #toEnd = false;
-  #search: { since: number } | null = null;
+  #search: { since: number; again: () => void } | null = null;
+  /** The search that the user has stopped, to be made again. */
+  #again: (() => void) | null = null;
   #isDim = false;
   #nothing: 'empty' | 'failed' | 'stopped' | null = null;
   /** Records above or below are waited for since then. */
@@ -217,6 +223,7 @@ export class Scroller {
   ): void {
     this.#source = source;
     this.#search = null;
+    this.#again = null;
     this.#anchor = null;
     this.#isPlaceWaiting = false;
     this.#isDrawn = false;
@@ -315,13 +322,15 @@ export class Scroller {
   changed(): void {
     const source = this.#source;
     if (!source) return;
+    if (!source.stopped) this.#again = null;
     if (this.#search && !source.seeking) {
+      if (source.stopped) this.#again = this.#search.again;
       this.#search = null; // it has failed, or it was stopped
       if (!this.#anchor) this.#nothing = source.stopped ? 'stopped' : 'failed';
     }
     if (this.#anchor && !source.has(this.#anchor.id)) {
       // The server does not know it any more, and the cache has started anew.
-      if (!source.seeking) this.#lookAgain();
+      if (!source.seeking && !source.stopped) this.#lookAgain();
     } else if (this.#nothing === 'empty' && !source.isEmpty && !this.#search) {
       this.#seek({ fraction: 0 }, 1, (id) => this.#place(id, 0, 0));
     } else {
@@ -330,10 +339,14 @@ export class Scroller {
     this.schedule();
   }
 
-  /** Goes on where the user has stopped a search. */
+  /**
+   * After the user has stopped a search: a search for a place is made again, from where
+   * it started. What waits beside the rows is asked for with the next frame.
+   */
   resume(): void {
-    if (this.#nothing !== 'stopped') this.schedule();
-    else this.#seek({ fraction: this.#fraction }, 1, (id) => this.#place(id, 0, 0));
+    const again = this.#again;
+    this.#again = null;
+    again?.();
     this.schedule();
   }
 
@@ -404,6 +417,8 @@ export class Scroller {
       this.#search = null;
       this.#source.stopSeek();
     }
+    this.#again = null;
+    this.#source.moved();
     this.#isPlaceWaiting = false;
     this.#toEnd = false;
     this.#wheel += pixels;
@@ -418,8 +433,10 @@ export class Scroller {
   /** Starts looking for a record. `then` places the anchor. */
   #seek(from: WindowFrom, dir: Direction, then: (id: RecordId) => void): void {
     // Another target does not make the rows any fresher.
-    const search = { since: this.#search?.since ?? performance.now() };
+    const since = this.#search?.since ?? performance.now();
+    const search = { since, again: () => this.#seek(from, dir, then) };
     this.#search = search;
+    this.#again = null;
     if (this.#nothing === 'stopped') this.#nothing = null;
     this.#source?.seek(from, dir, (id) => {
       if (this.#search !== search) return;
@@ -731,7 +748,9 @@ export class Scroller {
     const isAll = isAtEnd && first.index === 0 && first.y === 0 && source.next(first.id, -1) === 'end';
     const top = source.fraction(first.id, first.index / first.lines.length);
     // Where all fits, the top is still somewhere: a filter can leave records far down only.
-    this.#fraction = isAtEnd && !isAll ? 1 : top;
+    // A list that fits and begins at the start of the container is at 0.
+    if (isAll) this.#fraction = source.isFirstRecord(first.id) ? 0 : top;
+    else this.#fraction = isAtEnd ? 1 : top;
     this.#bar.update(this.#fraction, this.#shareOnScreen(rows.slice(0, rows.indexOf(last) + 1)), isAll);
   }
 
@@ -780,6 +799,8 @@ export class Scroller {
     if (row) {
       this.#reveal(row.y, row.height);
     } else if (this.#source?.has(line.id)) {
+      this.#again = null;
+      this.#source.moved();
       this.#wheel = 0;
       this.#place(line.id, findLine(this.#source.lines(line.id), line), this.#height / 3);
     }

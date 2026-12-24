@@ -807,6 +807,19 @@ describe('under a filter', () => {
     expect(backend.count('view.window')).toBe(1);
   });
 
+  it.each<[string, (windows: Windows) => void]>([
+    ['moves on', (windows) => windows.moved()],
+    ['searches for another record', (windows) => windows.seek({ fraction: 1 }, -1, () => {})],
+  ])('a search is no longer stopped when the user %s', async (_, act) => {
+    const { backend, windows } = await openFiltered('n == 900');
+    backend.reply = (message) => (isWindow(message) ? answered([], 'pending', 100) : undefined);
+    windows.seek({ fraction: 0 }, 1, () => {});
+    await until(() => windows.checked === 100, 'the first answer');
+    windows.stopSearching();
+    act(windows);
+    expect(windows.stopped).toBeNull();
+  });
+
   it('without a search that runs, nothing is stopped', async () => {
     const { windows, seek } = await openFiltered('n < 250');
     await seek({ fraction: 0 });

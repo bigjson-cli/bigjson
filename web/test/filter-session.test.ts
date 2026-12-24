@@ -940,3 +940,136 @@ it('when all matches fit on the screen, the position is that of the top record',
   expect(session.view.top?.fraction).toBeGreaterThan(0.5);
   expect(session.view.top?.fraction).toBeLessThan(0.7);
 });
+
+describe('a stopped search', () => {
+  const pending = { records: [], end: 'pending', checked: 100, rev: 0 };
+
+  /** The line below the records; `null` while it does not show. */
+  const line = () => document.querySelector<HTMLElement>('.search-stopped:not([hidden])');
+  const searchOn = () => line()?.querySelector('button')?.click();
+
+  /** A filtered view with rows on screen, whose next windows find nothing for long. */
+  async function searching(filter: string) {
+    const shown = await show();
+    expect(await shown.session.setFilter(filter)).toBe(true);
+    await drawn(shown);
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? pending : undefined);
+    shown.backend.sent.length = 0;
+    const asked = () => shown.backend.requests('view.window');
+    const stop = async () => {
+      await until(() => asked().length > 0, 'the search');
+      await settle();
+      const waiting = asked().map(({ id }) => id);
+      shown.session.stopCount();
+      await until(() => line() !== null, 'the line');
+      // The window itself is stopped on the server, not only the count.
+      const stopped = shown.backend.requests('cancel').map(({ target }) => target);
+      expect(stopped).toContain(waiting.at(-1));
+      shown.backend.reply = () => undefined;
+      shown.backend.sent.length = 0;
+    };
+    return { ...shown, asked, stop };
+  }
+
+  it('beyond the records on screen is told below them, and search on asks again', async () => {
+    const shown = await searching('n >= 0');
+    shown.wheel(500 * LINE);
+    await shown.stop();
+    expect(shown.rows().length).toBeGreaterThan(0);
+    expect(line()?.textContent).toBe('search stopped · 100 records checkedSearch on');
+    // It has room of its own: the rows are in the view, and it is not.
+    expect(shown.host.contains(line())).toBe(false);
+    expect(shown.host.nextElementSibling).toBe(line());
+    await settle();
+    expect(shown.asked()).toEqual([]);
+    searchOn();
+    await until(() => shown.asked().length > 0, 'the request');
+    expect(line()).toBeNull();
+  });
+
+  it('is taken up by moving on', async () => {
+    const shown = await searching('n >= 0');
+    shown.wheel(500 * LINE);
+    await shown.stop();
+    shown.wheel(LINE);
+    await until(() => shown.asked().length > 0, 'the request');
+    await until(() => line() === null, 'no line');
+  });
+
+  it('by a jump goes to where the jump was to', async () => {
+    const shown = await searching('n < 600 or n == 999');
+    shown.session.goTo('last');
+    await shown.stop();
+    expect(shown.numbers()[0]).toBe('1');
+    searchOn();
+    await until(() => shown.numbers().includes('1,000'), 'the last record');
+    expect(shown.asked()[0]).toMatchObject({ from: { fraction: 1 }, dir: -1 });
+  });
+
+  it('with no record on screen starts from the same place in the same direction', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    backend.reply = ({ op }) => (op === 'view.window' ? pending : undefined);
+    session.goTo({ fraction: 0.5 });
+    await settle();
+    backend.sent.length = 0;
+    expect(await session.setFilter('n == 700')).toBe(true);
+    const asked = () => backend.requests('view.window');
+    await until(() => asked().length > 0, 'the search');
+    const { from, dir } = asked()[0] as { from: object; dir: number };
+    await settle();
+    session.stopCount();
+    const button = () =>
+      [...shown.host.querySelectorAll('button')].find(({ textContent }) => textContent === 'Search on');
+    await until(() => button() !== undefined, 'the message');
+    backend.reply = () => undefined;
+    backend.sent.length = 0;
+    button()?.click();
+    await until(() => asked().length > 0, 'the request');
+    expect(asked()[0]).toMatchObject({ from, dir });
+  });
+});
+
+it('Cancel is offered while a search runs after the count is done, and hands the focus on', async () => {
+  const backend = new TestBackend(new DemoServer({ samples: [numbered(1_000)] }));
+  const session = startApp(document.body, backend);
+  try {
+    const view = () => document.getElementById('viewport') as HTMLElement;
+    const cancel = () => document.getElementById('st-cancel') as HTMLButtonElement;
+    await until(() => view().querySelector('.flow .row') !== null, 'the rows');
+    expect(await session.setFilter('n >= 0')).toBe(true);
+    await until(() => session.place?.count?.done === true, 'the end of the count');
+    await settle();
+    expect(cancel().hidden).toBe(true);
+    backend.reply = ({ op }) =>
+      op === 'view.window' ? { records: [], end: 'pending', checked: 100, rev: 0 } : undefined;
+    session.goTo('last');
+    await until(() => !cancel().hidden, 'the button');
+    cancel().focus();
+    cancel().click();
+    await until(() => document.activeElement?.textContent === 'Search on', 'the focus');
+  } finally {
+    session.client.close();
+  }
+});
+
+it('a small document that fits is at its start', async () => {
+  const shown = await show([LISTS]);
+  await settle();
+  expect(shown.session.view.top?.fraction).toBe(0);
+});
+
+it('Esc before the first view has arrived leaves the records', async () => {
+  const shown = await showView({ samples: [numbered(100)] }, {}, (backend) => {
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  });
+  shownViews.push(shown);
+  const { session, backend } = shown;
+  await until(() => backend.count('view.open') === 1, 'the first view');
+  void session.setFilter('n > 5');
+  session.callBackFilter();
+  backend.release();
+  await until(() => shown.rows().length > 0, 'the rows');
+  expect(shown.numbers()[0]).toBe('1');
+  expect(session.place?.filter).toBeNull();
+});
