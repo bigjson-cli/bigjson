@@ -166,8 +166,40 @@ fn the_secret_is_made_once() {
 }
 
 #[test]
+fn what_a_crash_left_of_the_secret_goes() {
+    let data = tempfile::tempdir().expect("a temporary folder");
+    let folders = Folders::under(data.path(), data.path());
+    let content = || {
+        let seal = folders.seal().map(|seal| seal.of(b"content"));
+        seal.expect("a secret")
+    };
+    // An empty file: the name was taken, and nothing was written yet.
+    fs::write(data.path().join("key"), "").expect("a file");
+    let made = content();
+    assert_eq!(
+        fs::read(data.path().join("key"))
+            .expect("it is there")
+            .len(),
+        32
+    );
+
+    // The same secret under the name that it had first.
+    let first = data.path().join(format!("key.{}", "0a".repeat(16)));
+    fs::hard_link(data.path().join("key"), &first).expect("a name");
+    for mine in ["key.old", "key.0a0a", "other"] {
+        fs::write(data.path().join(mine), "mine").expect("a file");
+    }
+    assert_eq!(content(), made);
+    let left = names(data.path());
+    assert_eq!(
+        left,
+        ["key", "key.0a0a", "key.old", "other"].map(PathBuf::from)
+    );
+}
+
+#[test]
 fn a_damaged_secret_is_not_replaced() {
-    for length in [0, 31, 33] {
+    for length in [1, 31, 33] {
         let data = tempfile::tempdir().expect("a temporary folder");
         let key = data.path().join("key");
         fs::write(&key, vec![7; length]).expect("a file");
