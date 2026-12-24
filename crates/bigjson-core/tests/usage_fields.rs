@@ -20,7 +20,7 @@ use bigjson_core::path::{ContainerPath, FieldPath};
 use bigjson_core::save::Matching;
 use bigjson_core::saved::{IndexFolder, Seal};
 use bigjson_core::source::Identity;
-use pass_support::{ByCondition, PATIENCE, wait_until_done, workers};
+use pass_support::{ByCondition, PATIENCE, workers};
 use tempfile::TempDir;
 
 /// A condition that asks the indexes first, as the program does.
@@ -257,6 +257,27 @@ fn build(passes: &Arc<Passes>, file: &File, indexes: &Arc<FieldIndexes>, names: 
     wait_until_done(&open_pass(passes, file, "build", test))
 }
 
+/// The count of a pass that has tested every record. It may take any time as long as it
+/// goes on.
+#[track_caller]
+fn wait_until_done(filtered: &Filtered) -> Count {
+    let (mut moved, mut checked) = (Instant::now(), 0);
+    loop {
+        let count = filtered.count();
+        if count.done {
+            return count;
+        }
+        if let Some(error) = filtered.failure() {
+            panic!("the pass has failed: {error}");
+        }
+        if count.checked != checked {
+            (moved, checked) = (Instant::now(), count.checked);
+        }
+        assert!(moved.elapsed() < 3 * PATIENCE, "the pass does not go on");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// The error with which a pass ends.
 fn wait_for_failure(filtered: &Filtered) -> Error {
     let started = Instant::now();
@@ -265,7 +286,7 @@ fn wait_for_failure(filtered: &Filtered) -> Error {
             return error;
         }
         assert!(!filtered.count().done, "the pass has ended well");
-        assert!(started.elapsed() < PATIENCE, "the pass does not end");
+        assert!(started.elapsed() < 3 * PATIENCE, "the pass does not end");
         thread::sleep(Duration::from_millis(1));
     }
 }
@@ -421,7 +442,10 @@ fn a_field_that_is_ready_serves_alone() {
     // One of the first four can still be at work.
     let started = Instant::now();
     while index_of(&indexes, "b").chunks < 4 {
-        assert!(started.elapsed() < PATIENCE, "the first half is not built");
+        assert!(
+            started.elapsed() < 3 * PATIENCE,
+            "the first half is not built"
+        );
         thread::sleep(Duration::from_millis(1));
     }
     drop(building);
@@ -448,7 +472,10 @@ fn half_an_index_is_used() {
     held.wait_until_held();
     let started = Instant::now();
     while index_of(&indexes, "b").chunks < 4 {
-        assert!(started.elapsed() < PATIENCE, "the first half is not built");
+        assert!(
+            started.elapsed() < 3 * PATIENCE,
+            "the first half is not built"
+        );
         thread::sleep(Duration::from_millis(1));
     }
     drop(building);

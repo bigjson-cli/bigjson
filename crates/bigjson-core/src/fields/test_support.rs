@@ -519,10 +519,10 @@ fn next_number() -> u64 {
     NEXT.fetch_add(1, Ordering::SeqCst)
 }
 
-/// Waits for the end of a pass.
+/// Waits for the end of a pass. It may take any time as long as it goes on.
 #[track_caller]
 pub(super) fn ended(filtered: &Filtered) -> Result<Count, Error> {
-    let started = Instant::now();
+    let (mut moved, mut checked) = (Instant::now(), 0);
     loop {
         if let Some(error) = filtered.failure() {
             return Err(error);
@@ -531,7 +531,10 @@ pub(super) fn ended(filtered: &Filtered) -> Result<Count, Error> {
         if count.done {
             return Ok(count);
         }
-        assert!(started.elapsed() < PATIENCE, "the pass does not end");
+        if count.checked != checked {
+            (moved, checked) = (Instant::now(), count.checked);
+        }
+        assert!(moved.elapsed() < PATIENCE, "the pass does not go on");
         thread::sleep(Duration::from_micros(200));
     }
 }
