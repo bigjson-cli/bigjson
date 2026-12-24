@@ -4,6 +4,7 @@ import { type Client, RequestError } from './client.ts';
 import { combine } from './conditions.ts';
 import { type FileTab, type LineRef, type Place, TabFile, type TabPlace } from './files.ts';
 import { formatCount } from './format.ts';
+import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
 import { pathInside } from './paths.ts';
 import type {
   AnalyzeAnswer,
@@ -31,7 +32,7 @@ import type {
   ViewId,
   ViewRecord,
 } from './protocol/index.ts';
-import { placesFor } from './savestate.ts';
+import { placesFor, viewOf } from './savestate.ts';
 import type { Fields } from './transport.ts';
 import { Windows } from './windows.ts';
 
@@ -99,6 +100,9 @@ const filterLost = (isConnected: boolean, isRemoval: boolean): string => {
   return `${what}, because the records were opened again. Press Enter to ${isRemoval ? 'remove' : 'apply'} it.`;
 };
 
+/** What tells that something else may be on the screen. */
+const SCREEN_TOPICS: readonly Topic[] = ['frame', 'files', 'place', 'filter'];
+
 const nothing = () => {};
 const asError = (error: unknown): RequestError =>
   error instanceof RequestError ? error : new RequestError('internal', String(error));
@@ -155,6 +159,14 @@ export class Session {
   #switching = 0;
   /** Files that came since the last word about a session, while nothing was done in this tab. */
   readonly #fresh = new Set<TabFile>();
+  /** The user did something in this tab since the session was opened. Only then it saves. */
+  #isUsed = false;
+  /** What was on the screen when it was last looked at: see `#noteScreen`. */
+  #screen = '';
+  /** Since when something is on the screen that the session does not know. */
+  #unsentSince: number | null = null;
+  #sentAt = Number.NEGATIVE_INFINITY;
+  #saveTimer: ReturnType<typeof setTimeout> | undefined;
   /** The file to show first, when the preferences are there. */
   #first: TabFile | null = null;
 
@@ -189,6 +201,7 @@ export class Session {
     window.addEventListener('focus', () => this.#focused());
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') this.#focused();
+      else void this.#saveNow();
     });
     // Scrolling goes past this class. In a tab in which nobody does anything, a session
     // may still move what is shown.
@@ -310,6 +323,7 @@ export class Session {
     const told = new Set<string>(this.#topics);
     this.#topics.clear();
     if (told.size === 0) return;
+    if (SCREEN_TOPICS.some((topic) => told.has(topic))) this.#noteScreen();
     for (const { topics, run } of [...this.#listeners]) {
       if (topics.some((topic) => told.has(topic))) run();
     }
@@ -330,6 +344,7 @@ export class Session {
 
   /** Opens files one after the other; the last one that opens becomes active. Returns the errors by path. */
   async openFiles(paths: readonly string[], as?: FileKind): Promise<{ path: string; error: RequestError }[]> {
+    this.#used();
     const errors: { path: string; error: RequestError }[] = [];
     let last: FileId | null = null;
     this.#openings += 1;
@@ -372,6 +387,7 @@ export class Session {
 
   /** One that cannot be closed is told, and the others go on. */
   async closeAll(files: readonly FileTab[]): Promise<void> {
+    this.#used();
     // Otherwise one that is about to be closed could become active and be read.
     const stays = this.#files.find((file) => !files.includes(file));
     if (files.length > 1 && stays && this.#active && files.includes(this.#active)) this.activate(stays);
@@ -478,6 +494,7 @@ export class Session {
 
   /** The user does something in this tab: from now on nobody else moves what it shows. */
   #used(): void {
+    this.#isUsed = true;
     // Files of a session that is just being opened wait for their places.
     if (this.#held === 0) this.#fresh.clear();
   }
@@ -495,6 +512,10 @@ export class Session {
         this.#history = [];
         this.#isHistoryFull = false;
         this.emit('history');
+        // What was not sent belongs to the session of before.
+        this.#isUsed = false;
+        this.#unsentSince = null;
+        clearTimeout(this.#saveTimer);
       }
       const restored = new Set<TabFile>();
       for (const file of saved ? this.#fresh : []) if (this.#restore(file, saved)) restored.add(file);
@@ -526,13 +547,67 @@ export class Session {
   async openSession(id: SessionId | null, force = false): Promise<void> {
     // The server would do nothing, and send no event.
     if (id === (this.#saved?.id ?? null)) return;
+    await this.#saveNow();
     const fields = { session: id, ...(force && { force }) };
     await this.#untilTold(() => this.client.request('session.open', fields), true);
   }
 
   async createSession(name: string, files: SessionFiles, force = false): Promise<void> {
+    await this.#saveNow();
     const fields = { name, files, ...(force && { force }) };
-    await this.#untilTold(() => this.client.request('session.create', fields), true);
+    await this.#untilTold(async () => {
+      await this.client.request('session.create', fields);
+      // Nothing else tells the server what is on the screen.
+      if (files === 'current') void this.#sendView();
+    }, true);
+  }
+
+  // ------------------------------------------------------- saving what is shown
+
+  /**
+   * Looks whether something else is on the screen: a file, a container, a filter or a
+   * top line. Not the share: it changes while a file grows, also where nobody looks.
+   */
+  #noteScreen(): void {
+    const place = this.#place;
+    const screen = place
+      ? JSON.stringify([place.file.info.path, place.path, place.filter?.text, place.anchor])
+      : '';
+    if (screen === this.#screen) return;
+    this.#screen = screen;
+    if (!this.#saved || !this.#isUsed) return;
+    this.#unsentSince ??= performance.now();
+    this.#planSave();
+  }
+
+  /** After a pause; also without one when the change goes on for long. */
+  #planSave(): void {
+    if (this.#unsentSince === null) return;
+    const now = performance.now();
+    const wanted = Math.min(now + SESSION_VIEW_DELAY, this.#unsentSince + SESSION_VIEW_INTERVAL);
+    const due = Math.max(wanted, this.#sentAt + SESSION_VIEW_INTERVAL);
+    clearTimeout(this.#saveTimer);
+    this.#saveTimer = setTimeout(() => void this.#saveNow(), Math.ceil(due - now));
+  }
+
+  /** Sends what the session does not know yet, if there is anything. Never rejects. */
+  async #saveNow(): Promise<void> {
+    // Without a connection it waits for the next one.
+    if (this.#unsentSince !== null && this.client.state === 'open') await this.#sendView();
+  }
+
+  async #sendView(): Promise<void> {
+    clearTimeout(this.#saveTimer);
+    this.#unsentSince = null;
+    this.#sentAt = performance.now();
+    const session = this.#saved?.id;
+    const view = viewOf(this.#files, this.#active);
+    await this.client.request('session.save', { view }).catch((error: RequestError) => {
+      // Any other failure would come again. The server tells when it cannot write.
+      if (error.code === 'disconnected' && session === this.#saved?.id) {
+        this.#unsentSince ??= performance.now();
+      }
+    });
   }
 
   /** Missing files, in one request. `path` only with `move`. */
@@ -590,6 +665,7 @@ export class Session {
 
   /** Shows a container. `label` names it in the breadcrumb, if it is new. */
   zoomTo(path: ContainerPath, label?: string): void {
+    this.#used();
     const file = this.#active;
     if (!file) return;
     const place = file.placeAt(path, this.#depth);
@@ -872,6 +948,7 @@ export class Session {
    * nearest before.
    */
   async setFilter(text: string): Promise<boolean> {
+    this.#used();
     const place = this.#place;
     if (!place) return false;
     this.draftFilter(text);
@@ -930,6 +1007,7 @@ export class Session {
 
   /** Removes the filter and keeps the record of this line where it is on the screen. */
   async showInContext(line: LineRef): Promise<void> {
+    this.#used();
     const place = this.#place;
     if (!place?.filter) return;
     this.#wishes.delete(place);
@@ -1093,6 +1171,7 @@ export class Session {
       this.#takeSession(client.hello?.session ?? null);
       if (active && active === this.#active) this.#show();
       else this.#showAny();
+      this.#planSave();
     });
   }
 
@@ -1177,6 +1256,7 @@ export class Session {
   // ---------------------------------------------------------------- positions
 
   goTo(target: GoTarget): void {
+    this.#used();
     const place = this.#place;
     if (!place) return;
     const waits =

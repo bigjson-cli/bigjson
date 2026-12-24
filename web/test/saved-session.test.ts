@@ -353,3 +353,209 @@ it('a file that is opened again starts anew', async () => {
   expect(session.place).toMatchObject({ filter: null, path: [] });
   expect(numbers()[0]).toBe('1');
 });
+
+// ------------------------------------------------------------------- saving
+
+/** What was sent to the session, with the time of each. The clock is that of the test. */
+function clock(backend: TestBackend) {
+  vi.useFakeTimers();
+  const sent: { at: number; view: SessionView }[] = [];
+  const start = Date.now();
+  const before = backend.reply;
+  backend.reply = (message) => {
+    if (message.op === 'session.save') sent.push({ at: Date.now() - start, view: message.view });
+    return before(message);
+  };
+  return { sent, now: () => Date.now() - start, pass: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
+}
+
+const hide = (state: 'hidden' | 'visible') => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+  document.dispatchEvent(new Event('visibilitychange'));
+};
+
+async function scroll(shown: Shown, pass: (ms: number) => Promise<unknown>): Promise<void> {
+  for (let step = 0; step < 1_000; step++) {
+    shown.wheel(5);
+    await pass(20);
+  }
+}
+
+it('scrolling sends little', async () => {
+  const shown = await show();
+  const { sent, pass, now } = clock(shown.backend);
+  await scroll(shown, pass);
+  const end = now();
+  expect(sent.length).toBeGreaterThanOrEqual(3); // a crash loses 5 seconds at most
+  await pass(20_000);
+  expect(sent.length).toBeLessThanOrEqual(5);
+  expect(sent.at(-1)?.at).toBeGreaterThanOrEqual(end);
+  for (const [index, { at }] of sent.entries()) {
+    expect(at - (sent[index - 1]?.at ?? Number.NEGATIVE_INFINITY)).toBeGreaterThanOrEqual(5_000);
+  }
+  expect(sent.at(-1)?.view.active).toBe(DOCUMENT);
+  expect(sent.at(-1)?.view.places.find(({ container }) => container.length > 0)).toMatchObject({
+    ...{ container: listA, filter: 'n >= 100', anchor: shown.anchor() },
+  });
+  // The other file was not looked at since. Its place is still told.
+  expect(sent.at(-1)?.view.places).toContainEqual(VIEW.places[0]);
+});
+
+it('a single change is sent after two seconds', async () => {
+  const shown = await show();
+  const { sent, pass } = clock(shown.backend);
+  shown.wheel(100);
+  await pass(1_900);
+  expect(sent).toEqual([]);
+  await pass(300);
+  expect(sent).toHaveLength(1);
+  await pass(20_000);
+  expect(sent).toHaveLength(1);
+});
+
+it('without a session nothing is sent', async () => {
+  const shown = await show({ sessions: [WORK] });
+  const { sent, pass } = clock(shown.backend);
+  await scroll(shown, pass);
+  hide('hidden');
+  await pass(20_000);
+  expect(shown.anchor().id).not.toBe(idIn(NUMBERS, 0));
+  expect(sent).toEqual([]);
+});
+
+it('a hidden page sends at once', async () => {
+  const shown = await show();
+  const { sent, pass } = clock(shown.backend);
+  hide('hidden'); // nothing has changed
+  await pass(0);
+  expect(sent).toEqual([]);
+  hide('visible');
+  shown.wheel(100);
+  await pass(50);
+  hide('hidden');
+  await pass(0);
+  expect(sent).toHaveLength(1);
+  await pass(20_000);
+  expect(sent).toHaveLength(1);
+});
+
+it('a restored place is not sent back', async () => {
+  const shown = await show({ sessions: [WORK, EMPTY] });
+  const id = await shown.idOf('work');
+  const { sent, pass } = clock(shown.backend);
+  shown.wheel(100);
+  await pass(20);
+  const opened = shown.session.openSession(id);
+  await pass(20_000);
+  await opened;
+  expect(shown.session.place?.filter?.text).toBe('n >= 100');
+  expect(sent).toEqual([]);
+});
+
+it('a new session gets the view at once', async () => {
+  const shown = await show({ sessions: [WORK] });
+  const { session, backend, file, numbers } = shown;
+  const tab = await second(shown);
+  await session.setFilter('n >= 10');
+  await until(() => numbers()[0] === '11', 'the filter');
+  session.activate(file(DOCUMENT));
+  await until(() => Boolean(session.place?.anchor), 'the document');
+  session.zoomTo(listA);
+  await until(() => Boolean(session.place?.windows), 'the list');
+  session.goTo({ number: 300 });
+  await until(() => numbers()[0] === '300', 'the jump');
+  await settle();
+  backend.sent.length = 0;
+  await session.createSession('mine', 'current');
+  await settle();
+  expect(backend.requests('session.save').map(({ view }) => view)).toEqual([
+    {
+      active: DOCUMENT,
+      places: [
+        {
+          ...{ file: NUMBERS, container: [], filter: 'n >= 10', fraction: expect.any(Number) },
+          anchor: { id: idIn(NUMBERS, 10), line: 0, px: 0 },
+        },
+        {
+          ...{ file: DOCUMENT, container: listA, fraction: expect.any(Number) },
+          anchor: { id: idIn(DOCUMENT, 299, true), line: 0, px: 0 },
+        },
+        { file: DOCUMENT, container: [], anchor: expect.anything(), fraction: expect.any(Number) },
+      ],
+    },
+  ]);
+  expect(backend.server.sessions.opened?.view.active).toBe(DOCUMENT);
+  expect(tab.backend.count('session.save')).toBe(0);
+});
+
+it('an old tab does not write', async () => {
+  const shown = await show();
+  const { session, backend } = shown;
+  shown.wheel(100);
+  await settle();
+  const tab = await second(shown);
+  const id = await shown.idOf('empty');
+  const { sent, pass } = clock(backend);
+  hide('hidden');
+  await pass(10);
+  sent.length = 0; // that was the old session
+  const opened = tab.session.openSession(id);
+  await pass(20_000);
+  await opened;
+  hide('visible');
+  await pass(20_000);
+  hide('hidden');
+  await pass(20_000);
+  expect(session.saved?.name).toBe('empty');
+  expect(sent).toEqual([]);
+  hide('visible');
+  void session.setFilter('n == 2');
+  await pass(20_000);
+  expect(sent.map(({ view }) => view.active)).toEqual([OTHER]);
+});
+
+it('what is on the screen is sent before a switch', async () => {
+  const shown = await show();
+  const { session, backend } = shown;
+  const id = await shown.idOf('empty');
+  await session.setFilter('n >= 300');
+  await settle();
+  backend.sent.length = 0;
+  await session.openSession(id);
+  const ops = backend.sent.map(({ op }) => op).filter((op) => op.startsWith('session.'));
+  expect(ops).toEqual(['session.save', 'session.open']);
+  await session.openSession(await shown.idOf('work'));
+  expect(session.place?.filter?.text).toBe('n >= 300');
+});
+
+it('what could not be sent is sent later', async () => {
+  const shown = await show();
+  const { session, backend } = shown;
+  const { sent, pass } = clock(backend);
+  shown.wheel(100);
+  await pass(50);
+  backend.lose();
+  expect(session.client.state).toBe('reconnecting');
+  await pass(20_000);
+  expect(session.client.state).toBe('open');
+  expect(sent).toHaveLength(1);
+});
+
+it('a file that grows in a tab that nobody uses is nothing new', async () => {
+  const shown = await show({ sessions: [{ ...WORK, view: { ...VIEW, active: NUMBERS }, state: 'open' }] });
+  const { session, backend } = shown;
+  const { sent, pass } = clock(backend);
+  shown.wheel(100);
+  await pass(20_000);
+  expect(sent).toHaveLength(1);
+  const place = session.place;
+  const before = place?.fraction;
+  const size = (session.active?.info.size ?? 0) * 2;
+  backend.push({
+    ...{ ev: 'index.progress', file: session.active?.info.id, container: [] },
+    ...{ bytes: size, records: 1_000, done: true, size },
+  });
+  await pass(20_000);
+  expect(place?.fraction).not.toBe(before);
+  expect(sent).toHaveLength(1);
+});
