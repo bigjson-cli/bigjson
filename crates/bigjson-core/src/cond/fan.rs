@@ -475,8 +475,8 @@ mod tests {
         Box::leak(Box::new(Watch::new(Box::leak(Box::default()))))
     }
 
-    fn read<'a>(value: Val<'a>, _: &'a Watch<'a>) -> Val<'a> {
-        value.read::<StandIn>()
+    fn read<'a>(value: Val<'a>, watch: &'a Watch<'a>) -> Val<'a> {
+        value.read::<StandIn>(watch)
     }
 
     /// As in the product.
@@ -516,9 +516,9 @@ mod tests {
         let (long, short, longer) = (list(20 * HELD), list(HELD), list(HELD + 1));
         let fan = |list: &'static str| {
             let array = Val::Json(ValueKind::Array, list.as_bytes());
-            walk::<StandIn>(array, &EACH, watch()).map(watch(), |value, _| {
+            walk::<StandIn>(array, &EACH, watch()).map(watch(), |value, watch| {
                 READ.set(READ.get() + 1);
-                value.read::<StandIn>()
+                value.read::<StandIn>(watch)
             })
         };
         let leak = |list: String| -> &'static str { Box::leak(list.into_boxed_str()) };
