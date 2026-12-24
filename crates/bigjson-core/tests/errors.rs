@@ -82,6 +82,13 @@ fn every_error_has_its_code_and_its_sentence() {
             "data/big.jsonl cannot be written: the disk is gone",
         ),
         (
+            Error::IndexRefused {
+                reason: "The index on level would save too little.".to_owned(),
+            },
+            "index_refused",
+            "The index on level would save too little.",
+        ),
+        (
             Error::Fault,
             "internal",
             "Something went wrong while filtering",

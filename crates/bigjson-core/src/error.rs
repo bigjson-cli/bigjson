@@ -41,6 +41,8 @@ pub enum ErrorCode {
     NoSpace,
     /// `write_failed`: the system reports another error while writing.
     WriteFailed,
+    /// `index_refused`: an index cannot be made or kept.
+    IndexRefused,
     /// `internal`: a fault in the program. It stays the last code: the test of
     /// [`ErrorCode::ALL`] then notices a new code that is missing there.
     Internal,
@@ -48,7 +50,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// All codes, in the order of the enum.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::NotFound,
         Self::NoPermission,
         Self::IsFolder,
@@ -64,6 +66,7 @@ impl ErrorCode {
         Self::Exists,
         Self::NoSpace,
         Self::WriteFailed,
+        Self::IndexRefused,
         Self::Internal,
     ];
 
@@ -86,6 +89,7 @@ impl ErrorCode {
             Self::Exists => "exists",
             Self::NoSpace => "no_space",
             Self::WriteFailed => "write_failed",
+            Self::IndexRefused => "index_refused",
             Self::Internal => "internal",
         }
     }
@@ -168,6 +172,13 @@ pub enum Error {
         /// What the system says.
         reason: io::Error,
     },
+    /// An index that cannot be made or kept: too large for what it saves, or no room
+    /// for it.
+    #[error("{reason}")]
+    IndexRefused {
+        /// A whole sentence.
+        reason: String,
+    },
     /// A fault in the program ended a pass, or an export.
     #[error("Something went wrong while filtering")]
     Fault,
@@ -191,6 +202,7 @@ impl Error {
             Self::Exists { .. } => ErrorCode::Exists,
             Self::NoSpace { .. } => ErrorCode::NoSpace,
             Self::Write { .. } => ErrorCode::WriteFailed,
+            Self::IndexRefused { .. } => ErrorCode::IndexRefused,
             Self::Fault => ErrorCode::Internal,
         }
     }

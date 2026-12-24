@@ -313,6 +313,72 @@ pub const PIPE_FIRST_LINE_MAX_BYTES: u64 = 4 * MIB;
 /// "Standard input").
 pub const PIPE_START_WAIT: Duration = Duration::from_secs(1);
 
+// ------------------------------------------------------- sessions, section 14a
+
+/// A file of this size or more has its record index saved in its session, and so has
+/// a container of this size in a document (spec section 6, "Index cache").
+pub const SESSION_INDEX_MIN_FILE_BYTES: u64 = MIB;
+
+/// Least time between two saves of the index of a file that keeps growing (spec
+/// section 6, "Index cache").
+pub const SESSION_INDEX_SAVE_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Longest name of a session, in characters (spec section 14a).
+pub const SESSION_NAME_MAX_CHARS: usize = 64;
+
+/// Most files of a session: as many as can be given at once, because each keeps a
+/// handle (spec section 20).
+pub const SESSION_FILES_MAX: usize = SOURCE_FILES_MAX;
+
+/// Largest state of a session (spec section 20).
+pub const SESSION_STATE_MAX_BYTES: u64 = 64 * MIB;
+
+/// Containers of one file whose place a session remembers (spec section 14a).
+pub const SESSION_PLACES_MAX: usize = 20;
+
+/// Most time until a change of the files, the name, the indexes or the history of a
+/// session is written (spec section 14a).
+pub const SESSION_WRITE_DELAY: Duration = Duration::from_secs(1);
+
+/// Least time between two writes of what is on the screen (spec section 14a).
+pub const SESSION_VIEW_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The page sends what it shows this long after the last change (spec section 12).
+pub const SESSION_VIEW_DELAY: Duration = Duration::from_secs(2);
+
+/// A folder of a new session that nobody has changed for this long was left behind by a
+/// crash (spec section 14a).
+pub const SESSION_LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A session that was not opened for this long has unused indexes (spec section 14a).
+pub const SESSION_UNUSED_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+// --------------------------------------------------- field indexes, section 8a
+
+/// Smallest container whose fields can be indexed (spec section 8a).
+pub const FIELD_INDEX_MIN_BYTES: u64 = 256 * MIB;
+
+/// Most indexed fields of one container (spec section 8a).
+pub const FIELD_INDEXES_MAX: usize = 16;
+
+/// Most bytes that all field indexes take together. The spec writes GB, so this is
+/// decimal (spec section 8a).
+pub const FIELD_INDEXES_MAX_BYTES: u64 = 50_000_000_000;
+
+/// A longer JSON text of a value is not kept in an index (spec section 8a).
+pub const FIELD_VALUE_MAX_BYTES: usize = 1_024;
+
+/// An index that takes more than this share of the chunks it covers is given up,
+/// once it covers [`FIELD_INDEX_MIN_CHUNKS`] (spec section 8a).
+pub const FIELD_INDEX_MAX_SHARE: f64 = 0.5;
+
+/// Fewest chunks after which an index can be given up for its size (spec section
+/// 8a).
+pub const FIELD_INDEX_MIN_CHUNKS: u64 = 64;
+
+/// Fields that a view names in `unindexed` (spec section 12).
+pub const UNINDEXED_FIELDS_MAX: usize = 4;
+
 // --------------------------------------------------------------- UI, section 15
 
 /// Characters of the one-line text that the UI draws without Wrap (spec

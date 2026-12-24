@@ -93,3 +93,27 @@ fn listed_values_are_a_part_of_the_distinct_values() {
 fn the_ports_are_a_range_of_one_hundred() {
     const { assert!(LAST_PORT - FIRST_PORT == 99) }
 }
+
+#[test]
+fn what_is_shown_is_sent_before_it_is_written_again() {
+    const { assert!(SESSION_VIEW_DELAY.as_nanos() < SESSION_VIEW_INTERVAL.as_nanos()) }
+}
+
+#[test]
+fn an_index_is_judged_only_where_one_is_allowed() {
+    // Whether a field index is too large is asked after so many chunks.
+    const { assert!(FIELD_INDEX_MIN_BYTES >= FIELD_INDEX_MIN_CHUNKS * CHUNK_BYTES) }
+}
+
+#[test]
+fn a_state_holds_two_filter_histories() {
+    /// `HISTORY_MAX_BYTES` in `prefs.rs` of the program: the texts of a history.
+    const HISTORY_TEXT_BYTES: u64 = 4 * MIB;
+    /// For each filter the names of the fields, a flag and the signs around.
+    const FIELDS_OF_A_FILTER: u64 = 64;
+    const {
+        let fields = FILTER_HISTORY_MAX as u64 * FIELDS_OF_A_FILTER;
+        let history = HISTORY_TEXT_BYTES * WORST_GROWTH + fields;
+        assert!(2 * history <= SESSION_STATE_MAX_BYTES);
+    }
+}
