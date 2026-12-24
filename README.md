@@ -41,7 +41,7 @@ missing(trace_id)
 ```
 
 The status bar shows the matches as they are counted; `Cancel` there stops the
-count. The two buttons beside the input show your recent filters and the syntax,
+count and the search, and `Search on` takes the search up again. The two buttons beside the input show your recent filters and the syntax,
 and the suggested conditions below can be clicked (Shift-click adds one with
 `and`). The [conditions reference](docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md)
 describes the whole language.
@@ -110,6 +110,8 @@ npm run e2e        # in Chromium, Firefox and WebKit
 
 The browsers come from `npx playwright install`; one is chosen with
 `npm run e2e -- --project=chromium`.
+Where the installed Chromium is another build than the one Playwright asks for,
+name its program: `BIGJSON_CHROMIUM=<path to chrome> npm run e2e -- --project=chromium`.
 
 Test files are written by a developer command:
 
