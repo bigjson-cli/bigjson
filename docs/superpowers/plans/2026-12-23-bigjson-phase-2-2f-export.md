@@ -146,3 +146,11 @@ After the second review:
 | The connection of a download that nobody reads | `a_download_that_nobody_reads_is_ended`, `a_write_that_waits_ends_when_the_connection_is_closed` | the server closes it, with `src/server/connection.rs` |
 
 **Decision:** after the rename, Windows knows the file only by its size. The time at which it was made is not kept with a name that was free less than 15 seconds ago.
+
+A linked folder of copies, on the branch `claude/p2-2f-linked-copies`:
+
+| Test | Input | Result |
+|---|---|---|
+| `nothing_is_copied_behind_a_link` (Unix) | `copies` is a link to a folder, to nothing, to a file; a file | a dropped file is refused with `upload`; nothing is written, no bits change |
+| `what_lies_behind_a_linked_folder_of_copies_is_not_allowed` (Unix) | a root, and `copies` as a link to a folder outside | `outside_root`, also for a new file |
+| `a_link_in_the_cache_is_named_once_in_the_terminal` (Unix) | `copies` and `downloads` are links | one line for each on a start; nothing without links |

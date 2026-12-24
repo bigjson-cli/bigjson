@@ -197,3 +197,53 @@ fn only_the_user_can_read_it() {
     assert_eq!(bits(&name_file(&copy)), 0o600);
     assert_eq!(bits(&place.folders.copies), 0o700);
 }
+
+/// The folder of copies is a link to a folder of the user, or a file.
+#[cfg(unix)]
+#[test]
+fn nothing_is_copied_behind_a_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let data = tempfile::tempdir().expect("a temporary folder");
+    let home = tempfile::tempdir().expect("a temporary folder");
+    let theirs = home.path().join("theirs");
+    let missing = home.path().join("missing");
+    let file = home.path().join("file");
+    fs::create_dir(&theirs).expect("a folder");
+    fs::set_permissions(&theirs, fs::Permissions::from_mode(0o755)).expect("a mode");
+    fs::write(&file, "1").expect("a file");
+    let cache = data.path().join("cache");
+    fs::create_dir(&cache).expect("a folder");
+    let copies = cache.join("copies");
+    let assert_refused = |folders: &Folders| {
+        let access = Access::new(&[], folders).expect("no roots");
+        let browser = Browser::new(folders.clone(), access);
+        let failure = browser.begin_upload("a.json").expect_err("it is refused");
+        assert_eq!(failure.code, ErrorCode::Upload);
+        assert!(
+            failure
+                .message
+                .starts_with("The file could not be copied: ")
+        );
+        assert!(!failure.message.contains("theirs"), "{}", failure.message);
+        assert_eq!(fs::read_dir(&theirs).expect("the folder").count(), 0);
+        let mode = fs::metadata(&theirs).expect("it is there").permissions();
+        assert_eq!(mode.mode() & 0o777, 0o755);
+        assert!(!missing.exists());
+    };
+    // The link is made while bigjson runs, and is there before it starts.
+    let before = Folders::under(data.path(), data.path());
+    for target in [&theirs, &missing, &file] {
+        symlink(target, &copies).expect("a link");
+        assert_refused(&before);
+        let linked = Folders::under(data.path(), data.path());
+        assert_refused(&linked);
+        fs::remove_file(&copies).expect("the link goes");
+        // It still leads there, as far as this run knows.
+        if target == &theirs {
+            assert_refused(&linked);
+        }
+    }
+    fs::write(&copies, "a file").expect("a file");
+    assert_refused(&before);
+}

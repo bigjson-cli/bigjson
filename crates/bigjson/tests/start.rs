@@ -310,3 +310,40 @@ fn verbose_never_logs_a_record() {
     assert!(!log.contains("secret-value"), "{log}");
     assert!(!log.contains(&token), "{log}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_cache_is_named_once_in_the_terminal() {
+    let place = Place::new();
+    let home = place.path("home");
+    let cache = place.data().join("cache");
+    fs::create_dir_all(&home).expect("a folder");
+    fs::create_dir_all(cache.join("index")).expect("a folder");
+    for name in ["copies", "downloads"] {
+        std::os::unix::fs::symlink(&home, cache.join(name)).expect("a link");
+    }
+    let program = Program::start(place, &["--port", "0"]);
+    program.line();
+    program.interrupt();
+    let (code, _, errors) = program.end();
+    assert_eq!(code, Some(0));
+    let lines: Vec<&str> = errors.lines().collect();
+    assert_eq!(lines.len(), 2, "{errors}");
+    for (line, name, effect) in [
+        (lines[0], "copies", "dropped files cannot be copied"),
+        (lines[1], "downloads", "exports cannot be downloaded"),
+    ] {
+        let path = cache.join(name).display().to_string();
+        assert!(line.starts_with(&path), "{line}");
+        assert!(
+            line.contains("is a link") && line.contains(effect),
+            "{line}"
+        );
+    }
+
+    // Without one there is nothing to say.
+    let program = Program::start(Place::new(), &["--port", "0"]);
+    program.line();
+    program.interrupt();
+    assert_eq!(program.end().2, "");
+}

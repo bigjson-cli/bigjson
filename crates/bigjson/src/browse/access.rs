@@ -24,14 +24,17 @@ const PATH_MAX_BYTES: usize = if cfg!(windows) { 32_767 } else { 4_096 };
 pub struct Access {
     /// Canonical. Empty: every path is allowed.
     roots: Vec<PathBuf>,
-    /// Canonical. Always allowed.
-    copies: PathBuf,
+    /// Canonical. Always allowed. `None` when it is a link: what lies behind it
+    /// is not bigjson's. One that is made later leads elsewhere, and a canonical
+    /// path then no longer starts with this.
+    copies: Option<PathBuf>,
     /// Where relative paths start.
     start: PathBuf,
 }
 
 impl Access {
-    /// Without roots every path is allowed. `folders.copies` is always allowed.
+    /// Without roots every path is allowed. `folders.copies` is always allowed,
+    /// unless it is a link.
     /// A relative root is taken from `folders.start`.
     ///
     /// # Errors
@@ -53,7 +56,7 @@ impl Access {
             .collect::<Result<_, _>>()?;
         Ok(Self {
             roots,
-            copies: folders.copies.clone(),
+            copies: folders.own_copies().map(Path::to_path_buf),
             start: folders.start.clone(),
         })
     }
@@ -201,7 +204,10 @@ impl Access {
     /// `in2` is not in `in`.
     pub(super) fn allows(&self, real: &Path) -> bool {
         self.roots.is_empty()
-            || real.starts_with(&self.copies)
+            || self
+                .copies
+                .as_ref()
+                .is_some_and(|copies| real.starts_with(copies))
             || self.roots.iter().any(|root| real.starts_with(root))
     }
 
