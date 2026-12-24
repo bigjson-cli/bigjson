@@ -2009,16 +2009,20 @@ fn what_panics_at_its_end_ends_no_thread() {
 
     // The thread is the last to hold this test.
     let began = Arc::new(AtomicBool::new(false));
+    let is_dropped = Arc::new(AtomicBool::new(false));
+    let go_on = Arc::clone(&is_dropped);
     let (reached, own) = (Arc::clone(&began), PanicsAtItsEnd);
     let test = Asks::new(move |_, cancel| {
         let _ = &own;
         reached.store(true, Ordering::SeqCst);
         wait_for("the signal", || cancel.is_cancelled());
+        wait_for("the hold to be dropped", || go_on.load(Ordering::SeqCst));
         Err(Error::Cancelled)
     });
     let filtered = open(&passes, &file, "y", test);
     wait_for("the first record", || began.load(Ordering::SeqCst));
     drop(filtered);
+    is_dropped.store(true, Ordering::SeqCst);
     another_pass_runs(&passes);
 
     let test = Asks::new(|_, _| std::panic::panic_any(PanicsAtItsEnd));
