@@ -1084,8 +1084,6 @@ Acceptance:
 
 | Phase | To settle |
 |---|---|
-| 2 | Which message carries the texts to mark in the records. The Conditions reference, section 9, says that compiling returns them; the core has `Condition::highlights`. |
-| 2 | The filter history is stored as one list through `prefs.set`, so two tabs can overwrite each other. |
 | 3 | An inserted record in `change.list` can be recognised only by the `+` in its id. |
 | 3 | The error code for renaming a key to a name that exists. |
 | 3 | Section 8 takes the profile again after a bulk change, an undo of one, and Save. No message tells the page that a new profile is there. |
@@ -1275,3 +1273,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 12 | `index.progress` without the size of the container; `error` without a place in the filter text | `size?` and `span?` | The page shows a percentage for a zoomed container, and underlines what is wrong in a filter |
 | 8, 12 | Nothing about the profile of a file that grows | It is taken again after growth by a tenth, or by any amount if it covered the whole file and had fewer than 1,000 records; `profile.ready` tells it | In a small file each new record can change the profile much; a log that grows all the time costs one sample for each tenth |
 | 11 | Nothing about exporting records that span several lines, members, or to a file that is open | One line for each record; only the values of members; never over an open file | JSONL has one record per line; the names would need an object, which is no list; the export holds only a part of the file |
+| 19 | Two open points for phase 2: the texts to mark, and the filter history of two tabs | They are gone | Section 12 settles both |
