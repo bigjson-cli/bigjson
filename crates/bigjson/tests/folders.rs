@@ -2,9 +2,12 @@
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Barrier};
+use std::thread;
 use std::time::{Duration, SystemTime};
 
 use bigjson::folders::Folders;
+use bigjson::protocol::ErrorCode;
 use tempfile::TempDir;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -112,6 +115,73 @@ fn no_folder_of_copies_is_no_error() {
     let data = tempfile::tempdir().expect("a temporary folder");
     let folders = Folders::under(data.path(), data.path());
     assert_eq!(folders.remove_old_copies(SystemTime::now()), 0);
+}
+
+#[test]
+fn the_secret_is_made_once() {
+    let place = tempfile::tempdir().expect("a temporary folder");
+    // The race is short, so there are many.
+    for round in 0..50 {
+        let data = place.path().join(round.to_string()).join("data");
+        let start = Barrier::new(4);
+        let sealed: Vec<_> = thread::scope(|scope| {
+            // Two of the threads share their `Folders`.
+            let shared = Arc::new(Folders::under(&data, place.path()));
+            let threads: Vec<_> = (0..4)
+                .map(|number| {
+                    let (start, data, place) = (&start, &data, &place);
+                    let folders = if number < 2 {
+                        Arc::clone(&shared)
+                    } else {
+                        Arc::new(Folders::under(data, place.path()))
+                    };
+                    scope.spawn(move || {
+                        start.wait();
+                        folders.seal().map(|seal| seal.of(b"content"))
+                    })
+                })
+                .collect();
+            let ended = threads.into_iter().map(|thread| thread.join());
+            ended.map(|seal| seal.expect("no panic")).collect()
+        });
+        assert!(sealed[0].is_ok(), "{sealed:?}");
+        assert!(sealed.iter().all(|seal| *seal == sealed[0]), "{sealed:?}");
+
+        // Nothing is left beside it.
+        assert_eq!(names(&data), [PathBuf::from("key")]);
+        let key = fs::metadata(data.join("key")).expect("the secret");
+        assert_eq!(key.len(), 32);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(key.permissions().mode() & 0o777, 0o600);
+        }
+        let later = Folders::under(&data, place.path()).seal();
+        assert_eq!(later.map(|seal| seal.of(b"content")), sealed[0]);
+    }
+    let secrets: Vec<_> = ["0", "1"]
+        .map(|round| fs::read(place.path().join(round).join("data/key")).expect("the secret"))
+        .into();
+    assert_ne!(secrets[0], secrets[1]);
+}
+
+#[test]
+fn a_damaged_secret_is_not_replaced() {
+    for length in [0, 31, 33] {
+        let data = tempfile::tempdir().expect("a temporary folder");
+        let key = data.path().join("key");
+        fs::write(&key, vec![7; length]).expect("a file");
+        let folders = Folders::under(data.path(), data.path());
+        let failure = folders.seal().err().expect("it is damaged");
+        assert_eq!(failure.code, ErrorCode::Internal);
+        assert!(
+            failure.message.contains(&key.display().to_string()),
+            "{}",
+            failure.message
+        );
+        assert_eq!(fs::read(&key).expect("it is there"), vec![7; length]);
+        assert_eq!(names(data.path()), [PathBuf::from("key")]);
+    }
 }
 
 /// The user has put a link in the place of one of the three folders in the

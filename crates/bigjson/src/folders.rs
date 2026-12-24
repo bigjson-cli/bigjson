@@ -2,17 +2,18 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use bigjson_core::limits::UPLOADED_COPY_MAX_AGE;
 use bigjson_core::saved::Seal;
 use directories::{ProjectDirs, UserDirs};
 
+use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::protocol::ErrorCode;
-use crate::saved_sessions::not_yet;
 
 /// For tests: everything of bigjson lies below the folder that it names.
 const DATA_DIR_VARIABLE: &str = "BIGJSON_DATA_DIR";
@@ -22,6 +23,14 @@ pub(crate) const NAME_FILE_EXTENSION: &str = "name";
 
 /// The lock file of a copy has the name of the copy and this extension.
 pub(crate) const LOCK_FILE_EXTENSION: &str = "lock";
+
+/// The secret of the user, in [`Folders::data`].
+const SECRET_FILE: &str = "key";
+
+const SECRET_BYTES: usize = 32;
+
+/// How long a secret may be incomplete, because another process is writing it.
+const SECRET_PATIENCE: Duration = Duration::from_millis(500);
 
 /// Where bigjson keeps its own files, and where it looks for files.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,13 +127,57 @@ impl Folders {
 
     /// The secret of this user, made at the first call: 32 random bytes in the file
     /// `key` of `data`, which only the user can read. Another process that makes it at
-    /// the same time gets the same one. So far there is none.
+    /// the same time gets the same one.
     ///
     /// # Errors
     ///
-    /// `internal` when it cannot be read or made.
+    /// `internal` when it cannot be read or made. One that is damaged is not
+    /// replaced: every session would then count as made by somebody else.
     pub fn seal(&self) -> Result<Seal, Failure> {
-        Err(not_yet())
+        let path = self.data.join(SECRET_FILE);
+        let failure = |reason: &str| {
+            Failure::new(
+                ErrorCode::Internal,
+                format!(
+                    "The secret for your sessions, {}, cannot be used: {reason}",
+                    shown_path(&path)
+                ),
+            )
+        };
+        let secret = match read_secret(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.make_secret(&path).and_then(|()| read_secret(&path))
+            }
+            read => read,
+        };
+        match secret {
+            Ok(Some(secret)) => Ok(Seal::new(secret)),
+            Ok(None) => Err(failure(
+                "it is damaged. If you delete it, bigjson makes a new one, and your \
+                 sessions count as made by somebody else.",
+            )),
+            Err(error) => Err(failure(&error.to_string())),
+        }
+    }
+
+    /// Makes the secret, unless another process is faster.
+    fn make_secret(&self, path: &Path) -> io::Result<()> {
+        let mut secret = [0; SECRET_BYTES];
+        getrandom::fill(&mut secret).map_err(|error| io::Error::other(error.to_string()))?;
+        create_private_folder(&self.data)?;
+        // Under another name first, so that nobody finds a part of it.
+        let new = self.data.join(format!("{SECRET_FILE}.{}", random_name()?));
+        let named = create_private_file(&new)
+            .and_then(|mut file| {
+                file.write_all(&secret)?;
+                file.sync_all()
+            })
+            .and_then(|()| name_if_free(&new, path));
+        let _ = fs::remove_file(&new);
+        match named {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            named => named,
+        }
     }
 
     /// Empties `index`, `copies` and [`downloads`](Self::downloads). A folder
@@ -299,6 +352,59 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+/// `None` when it is damaged.
+fn read_secret(path: &Path) -> io::Result<Option<[u8; SECRET_BYTES]>> {
+    let start = Instant::now();
+    loop {
+        let file = File::open(path)?;
+        if !file.metadata()?.is_file() {
+            return Ok(None);
+        }
+        let mut secret = Vec::with_capacity(SECRET_BYTES + 1);
+        file.take(SECRET_BYTES as u64 + 1)
+            .read_to_end(&mut secret)?;
+        if let Ok(secret) = <[u8; SECRET_BYTES]>::try_from(secret.as_slice()) {
+            return Ok(Some(secret));
+        }
+        // See `name_if_free`: where a file has only one name, it is empty for a
+        // moment.
+        if !secret.is_empty() || start.elapsed() >= SECRET_PATIENCE {
+            return Ok(None);
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Gives a complete file another name in the same folder, which must be free. What
+/// has the name, also a link that leads to nothing, is never replaced. The first
+/// name may stay.
+pub(crate) fn name_if_free(file: &Path, name: &Path) -> io::Result<()> {
+    match fs::hard_link(file, name) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+            // The file system may know no second names. Then an empty file takes the
+            // name, which is refused when it is taken, and is replaced at once.
+            drop(create_private_file(name)?);
+            fs::rename(file, name).inspect_err(|_| {
+                let _ = fs::remove_file(name);
+            })?;
+        }
+        named => named?,
+    }
+    if let Some(folder) = name.parent() {
+        sync_folder(folder);
+    }
+    Ok(())
+}
+
+/// Brings new names in a folder to the disk. Not every file system can do this, and
+/// the files are complete without it.
+pub(crate) fn sync_folder(folder: &Path) {
+    #[cfg(unix)]
+    let _ = File::open(folder).and_then(|folder| folder.sync_all());
+    #[cfg(not(unix))]
+    let _ = folder;
+}
+
 /// 32 random hex digits: a file name that is not there yet.
 pub(crate) fn random_name() -> io::Result<String> {
     let mut bytes = [0; 16];
@@ -308,7 +414,7 @@ pub(crate) fn random_name() -> io::Result<String> {
 
 /// The canonical path, also when the last parts do not exist yet: then the
 /// parts that exist are made canonical.
-fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     for existing in path.ancestors() {
         if let (Ok(real), Ok(rest)) = (fs::canonicalize(existing), path.strip_prefix(existing)) {
             // `join` with nothing would add a separator.
@@ -329,7 +435,7 @@ pub(crate) fn is_real_folder(path: &Path) -> bool {
 }
 
 /// Whether a link or a file has the name of a folder.
-fn is_something_else(folder: &Path) -> bool {
+pub(crate) fn is_something_else(folder: &Path) -> bool {
     fs::symlink_metadata(folder).is_ok_and(|facts| !facts.is_dir())
 }
 
