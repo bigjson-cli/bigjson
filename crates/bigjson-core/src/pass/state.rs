@@ -1,9 +1,11 @@
 //! What all passes know, and which chunk is tested next.
 //!
-//! All of this is behind one lock. Nothing here reads the file, tests a record or
-//! calls [`News`]: what has to be called or dropped is handed to the caller, who
-//! does it when the lock is free. Containers are only asked questions that they
-//! answer at once.
+//! All of this is behind one lock. Nothing here reads the file, asks a
+//! [`RecordTest`] or calls [`News`]. Nor is one of them dropped here, or an error
+//! that somebody else made: they can own anything, also something that asks the
+//! passes when it goes. So what a function here takes out or does not need, it
+//! hands back, and it is dropped when the lock is free. Containers are only asked
+//! questions that they answer at once.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
@@ -27,6 +29,12 @@ pub(super) struct State {
     pub(super) passes: BTreeMap<u64, Pass>,
     /// Counts passes, holds, wishes and turns.
     clock: u64,
+    /// How far the line of the searches has come: where the one that got the last
+    /// chunk stands since then. It never goes down, also when nobody waits.
+    floor: u64,
+    /// The threads that wait until something is to be tested.
+    #[cfg(test)]
+    pub(super) sleeping: usize,
 }
 
 /// What a thread finds to do.
@@ -96,7 +104,17 @@ pub(super) struct Tally {
     bytes: u64,
 }
 
-struct Hold {
+/// What a pass asks its test for once and for all, asked before the lock was
+/// taken.
+pub(super) struct Asked {
+    pub(super) test: Arc<dyn RecordTest>,
+    pub(super) needs_number: bool,
+}
+
+/// What is to be dropped without the lock.
+pub(super) type Gone = (Option<Hold>, Vec<Pass>);
+
+pub(super) struct Hold {
     news: News,
     counts: bool,
 }
@@ -111,8 +129,14 @@ pub(super) struct Wish {
     pub(super) cursor: Option<Cursor>,
     /// How many matches the search still wants. 0: it has enough for now.
     pub(super) wanted: usize,
-    /// The chunks that were tested for it.
+    /// Its place in the line: the search with the lowest one goes first, and each
+    /// chunk that it gets moves it back by one. One that joins the line, because it
+    /// is new or was not waiting for a while, begins at [`State::floor`] or, when
+    /// that is further back, where it was. So nobody makes up for a time in which
+    /// it did not wait, and a stream of new searches does not hold up a long one.
     served: u64,
+    /// Whether there was a chunk for it when a thread last looked.
+    is_in_line: bool,
     /// The records that were tested since it began and lie in its direction.
     pub(super) checked: u64,
     /// The chunk at `origin` was tested since then, and it is not known yet how
@@ -196,16 +220,16 @@ impl State {
     }
 
     /// The pass for this container, name and `rev`, with one more hold: its number
-    /// and that of the hold.
+    /// and that of the hold. The test comes back when it is not needed.
     pub(super) fn open(
         &mut self,
         container: &Arc<dyn Container>,
         name: &str,
-        test: Arc<dyn RecordTest>,
+        test: Asked,
         rev: u64,
         focus: u64,
         news: News,
-    ) -> (u64, u64) {
+    ) -> (u64, u64, Option<Asked>) {
         let hold = self.tick();
         let known = self.passes.iter().find(|(_, pass)| {
             pass.is_for(container)
@@ -214,8 +238,12 @@ impl State {
                 // To open again after a fault is to try again.
                 && pass.failure.is_none()
         });
+        let mut spare = None;
         let id = match known {
-            Some((&id, _)) => id,
+            Some((&id, _)) => {
+                spare = Some(test);
+                id
+            }
             None => {
                 let id = self.tick();
                 let pass = Pass::new(container, name.to_owned(), test, rev);
@@ -231,34 +259,42 @@ impl State {
             pass.focus = focus;
             pass.refresh(&**container);
         }
-        (id, hold)
+        (id, hold, spare)
     }
 
-    /// Ends a hold or a wish. What must be dropped without the lock is returned.
-    pub(super) fn leave(&mut self, id: u64, hold_or_wish: u64, limit: u64) -> Vec<Pass> {
+    /// Ends a hold or a wish.
+    pub(super) fn leave(&mut self, id: u64, hold_or_wish: u64, limit: u64) -> Gone {
         let now = self.tick();
+        let mut hold = None;
         if let Some(pass) = self.passes.get_mut(&id) {
-            pass.holds.remove(&hold_or_wish);
+            hold = pass.holds.remove(&hold_or_wish);
             pass.wishes.remove(&hold_or_wish);
             if !pass.is_used() {
                 pass.cancel.cancel();
                 pass.last_use = now;
             }
         }
-        self.clean(limit)
+        (hold, self.clean(limit))
     }
 
     /// Takes out the results that are no longer kept.
     pub(super) fn clean(&mut self, limit: u64) -> Vec<Pass> {
         let mut unused: Vec<(u64, u64)> = Vec::new();
         let mut gone = Vec::new();
+        // The newest `rev` of each container, also of a pass in use.
+        let mut newest: BTreeMap<*const (), u64> = BTreeMap::new();
+        for pass in self.passes.values() {
+            let rev = newest.entry(pass.address()).or_default();
+            *rev = pass.rev.max(*rev);
+        }
         for (&id, pass) in &self.passes {
             if pass.is_used() {
                 continue;
             }
             let is_useless = pass.failure.is_some()
                 || pass.tally.done == 0
-                || pass.container.strong_count() == 0;
+                || pass.container.strong_count() == 0
+                || pass.rev < newest[&pass.address()];
             if is_useless {
                 gone.push(id);
             } else {
@@ -292,12 +328,6 @@ impl State {
 
     pub(super) fn bytes(&self) -> u64 {
         self.passes.values().map(Pass::bytes).sum()
-    }
-
-    /// The unused results for older changes of a container are of no use any more.
-    pub(super) fn drop_older(&mut self, container: &Arc<dyn Container>, rev: u64) -> Vec<Pass> {
-        let older = |pass: &Pass| !pass.is_used() && pass.is_for(container) && pass.rev < rev;
-        self.take_out(older)
     }
 
     fn take_out(&mut self, is_gone: impl Fn(&Pass) -> bool) -> Vec<Pass> {
@@ -349,9 +379,10 @@ impl State {
     pub(super) fn next(&mut self) -> (Next, Vec<News>) {
         let mut news = Vec::new();
         let mut asks_again = false;
-        // The search that got the fewest chunks goes first, so that a long one
-        // does not hold up the others. Then the oldest one.
+        // The search that is first in line, and of several the oldest: its place and
+        // number, its pass, and the chunk.
         let mut wished: Option<((u64, u64), u64, u64)> = None;
+        let floor = self.floor;
         let mut counted: Option<(u64, u64, u64)> = None;
         for (&id, pass) in &mut self.passes {
             if !pass.is_used() || pass.failure.is_some() {
@@ -367,14 +398,22 @@ impl State {
                 news.extend(pass.news());
             }
             let ready = pass.ready(&*container);
-            for (&wish, waiting) in &pass.wishes {
-                let rank = (waiting.served, wish);
-                if wished.is_none_or(|(best, ..)| rank < best)
-                    && let Some(chunk) = pass.wished_chunk(waiting, ready)
-                {
+            let mut wishes = std::mem::take(&mut pass.wishes);
+            for (&number, wish) in &mut wishes {
+                let chunk = pass.wished_chunk(wish, ready);
+                let was_in_line = std::mem::replace(&mut wish.is_in_line, chunk.is_some());
+                let Some(chunk) = chunk else {
+                    continue;
+                };
+                if !was_in_line {
+                    wish.served = wish.served.max(floor);
+                }
+                let rank = (wish.served, number);
+                if wished.is_none_or(|(best, ..)| rank < best) {
                     wished = Some((rank, id, chunk));
                 }
             }
+            pass.wishes = wishes;
             let counts = pass.holds.values().any(|hold| hold.counts);
             if counts
                 && counted.is_none_or(|(turn, ..)| pass.turn < turn)
@@ -386,13 +425,12 @@ impl State {
             asks_again |= is_waited_for && (!pass.is_complete || ready < pass.slots.len() as u64);
         }
         let job = match (wished, counted) {
-            (Some(((_, wish), id, chunk)), _) => {
-                if let Some(wish) = self
-                    .passes
-                    .get_mut(&id)
-                    .and_then(|pass| pass.wishes.get_mut(&wish))
-                {
-                    wish.served += 1;
+            (Some(((served, number), id, chunk)), _) => {
+                // Nobody in the line stands before the floor, so it never goes down.
+                self.floor = served + 1;
+                let pass = self.passes.get_mut(&id);
+                if let Some(wish) = pass.and_then(|pass| pass.wishes.get_mut(&number)) {
+                    wish.served = served + 1;
                 }
                 self.begin(id, chunk)
             }
@@ -433,7 +471,7 @@ impl State {
         })
     }
 
-    /// Takes in what became of a chunk.
+    /// Takes in what became of a chunk. An error is one that [`again`] made.
     pub(super) fn commit(&mut self, job: &Job, result: Result<Checked, Error>) -> Vec<News> {
         self.version += 1;
         // A kept result can be dropped while its last chunks end.
@@ -475,18 +513,13 @@ impl State {
 }
 
 impl Pass {
-    fn new(
-        container: &Arc<dyn Container>,
-        name: String,
-        test: Arc<dyn RecordTest>,
-        rev: u64,
-    ) -> Self {
+    fn new(container: &Arc<dyn Container>, name: String, test: Asked, rev: u64) -> Self {
         Self {
             container: Arc::downgrade(container),
             name,
             rev,
-            needs_number: test.needs_number(),
-            test,
+            needs_number: test.needs_number,
+            test: test.test,
             focus: 0,
             slots: Vec::new(),
             open: BTreeSet::new(),
@@ -769,6 +802,7 @@ impl Wish {
             cursor: None,
             wanted,
             served: 0,
+            is_in_line: false,
             checked: 0,
             origin_was_tested: false,
         }
