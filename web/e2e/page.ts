@@ -122,10 +122,19 @@ export async function wheel(page: Page, pixels: number, times = 1): Promise<void
 /** The input of the filter. */
 export const query = (page: Page): Locator => page.locator('#query');
 
+/**
+ * Presses `Enter` in the filter with the completion list closed. With the list open,
+ * `Enter` takes a completion, and whether it has opened yet is a matter of time.
+ */
+export async function applyTyped(page: Page): Promise<void> {
+  await query(page).blur();
+  await query(page).press('Enter');
+}
+
 /** Writes a condition into the filter and applies it. */
 export async function filterBy(page: Page, text: string): Promise<void> {
   await query(page).fill(text);
-  await query(page).press('Enter');
+  await applyTyped(page);
 }
 
 /** The count of the filtered view in the status bar. */

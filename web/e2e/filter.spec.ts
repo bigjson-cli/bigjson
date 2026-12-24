@@ -4,6 +4,7 @@ import { appendFileSync, copyFileSync, existsSync, readFileSync, statSync, trunc
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
 import {
+  applyTyped,
   count,
   expect,
   filterBy,
@@ -64,7 +65,7 @@ test('filters by typing', async ({ page, run }) => {
   await expect(query(page)).toHaveValue(/^level ?$/);
   await page.keyboard.type(' == "error"');
   await expect(query(page)).toHaveValue('level == "error"');
-  await page.keyboard.press('Enter');
+  await applyTyped(page);
 
   const expected = lines(twoThousand()).filter((line) => levelOf(line) === 'error').length;
   expect(await matches(page)).toBe(expected);
