@@ -48,6 +48,11 @@ use crate::protocol::ErrorCode;
 /// itself. What still runs then hangs in the system.
 const STOP_TIME_MAX: Duration = Duration::from_millis(700);
 
+/// How much longer it waits for exports that were stopped. One that is bringing
+/// its last bytes to the disk ends only then, and until it has ended its
+/// unfinished file is still there.
+const EXPORT_STOP_TIME_MAX: Duration = Duration::from_secs(10);
+
 /// What all requests share.
 pub(crate) struct App {
     /// A random name for this run.
@@ -205,6 +210,7 @@ impl Running {
         {
             self.server.abort();
         }
+        self.app.work.exports_ended(EXPORT_STOP_TIME_MAX).await;
         self.app.work.idle(STOP_TIME_MAX).await;
     }
 }

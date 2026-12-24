@@ -9,7 +9,7 @@ use bigjson_core::cond::{self, Condition, Content, MetaField, Subject};
 use bigjson_core::container::Direction;
 use bigjson_core::error::Error;
 use bigjson_core::limits::PROGRESS_EVENTS_PER_SECOND;
-use bigjson_core::pass::{Candidate, Count, Filtered, News, RecordTest, Search, Verdict};
+use bigjson_core::pass::{Candidate, Count, Filtered, InOrder, News, RecordTest, Search, Verdict};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 
@@ -200,6 +200,11 @@ impl Filter {
         inclusive: bool,
     ) -> Result<Held<Search>, Failure> {
         self.part(|filtered| filtered.search(from, direction, inclusive))
+    }
+
+    /// All matches. They can be asked for also after the view has ended.
+    pub(super) fn in_order(&self) -> Result<Held<InOrder>, Failure> {
+        self.part(Filtered::in_order)
     }
 
     /// Changes when a search may have a new answer.

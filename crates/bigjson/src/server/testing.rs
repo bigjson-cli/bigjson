@@ -1,5 +1,6 @@
 //! What tests of the server can change. The program never uses it.
 
+use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -92,6 +93,12 @@ pub fn waiting_for_profiles(server: &Running) -> usize {
     server.app.files.hub().waiting_for_profiles()
 }
 
+/// How many files are being opened or read again.
+#[must_use]
+pub fn opening(server: &Running) -> usize {
+    server.app.work.opening()
+}
+
 /// Holds threads until it is opened.
 #[derive(Clone, Default)]
 pub struct Gate(Arc<(Mutex<bool>, Condvar)>);
@@ -108,6 +115,11 @@ impl Gate {
         changed.notify_all();
     }
 
+    /// Holds the threads that come from now on.
+    pub fn close(&self) {
+        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) = false;
+    }
+
     /// Returns when the gate is open, or soon after `cancel` is set.
     pub fn wait(&self, cancel: &Cancel) {
         let (open, changed) = &*self.0;
@@ -122,6 +134,7 @@ impl Gate {
 }
 
 /// Holds the threads of passes, each before the chunk that it is about to read.
+/// They go through in the order in which they came.
 #[derive(Clone, Default)]
 pub struct PassGate(Arc<(Mutex<Passage>, Condvar)>);
 
@@ -130,7 +143,9 @@ struct Passage {
     is_open: bool,
     /// Chunks that may still go through.
     left: usize,
-    waiting: usize,
+    /// The threads that wait, by a number for each.
+    waiting: VecDeque<u64>,
+    last: u64,
     read: usize,
 }
 
@@ -161,7 +176,7 @@ impl PassGate {
     /// How many threads wait at this moment.
     #[must_use]
     pub fn waiting(&self) -> usize {
-        self.passage().waiting
+        self.passage().waiting.len()
     }
 
     fn passage(&self) -> MutexGuard<'_, Passage> {
@@ -171,23 +186,29 @@ impl PassGate {
     /// Returns whether the chunk may be read: `false` soon after `cancel` is set.
     pub(crate) fn wait(&self, cancel: &Cancel) -> bool {
         let mut passage = self.passage();
-        passage.waiting += 1;
+        passage.last += 1;
+        let own = passage.last;
+        passage.waiting.push_back(own);
         let goes_through = loop {
             // Asked first: what was stopped before the gate opened is not read.
             if cancel.is_cancelled() {
                 break false;
             }
-            if passage.is_open || passage.left > 0 {
+            let is_next = passage.waiting.front() == Some(&own);
+            if passage.is_open || (is_next && passage.left > 0) {
                 break true;
             }
             let waited = self.0.1.wait_timeout(passage, Duration::from_millis(20));
             passage = waited.unwrap_or_else(PoisonError::into_inner).0;
         };
-        passage.waiting -= 1;
+        passage.waiting.retain(|other| *other != own);
         if goes_through {
             passage.left = passage.left.saturating_sub(1);
             passage.read += 1;
         }
+        drop(passage);
+        // Another one can be the next now.
+        self.0.1.notify_all();
         goes_through
     }
 }

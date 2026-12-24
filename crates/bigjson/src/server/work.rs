@@ -22,6 +22,13 @@ const FOLDER_TIME_MAX: Duration = Duration::from_secs(10);
 /// gigabyte, and it cannot be stopped, so there are never many at once.
 const READERS: usize = 2;
 
+/// The files that are opened at once.
+const OPENS: usize = 16;
+
+/// The exports that run at once, downloads included. Each one reads and writes as
+/// fast as the disk allows, so more would only take turns.
+const EXPORTS: usize = 2;
+
 /// How many jobs of each kind run at the same time, for all tabs together. They
 /// are apart so that a drive that hangs holds up only its own kind. All
 /// together stay far below the number of blocking threads of the runtime.
@@ -46,6 +53,8 @@ pub(crate) struct Work {
     pub answers: Arc<Semaphore>,
     /// Indexes of containers inside a value. A file has its own thread always.
     pub inner_indexes: Arc<Semaphore>,
+    /// Exports. The others wait, and can be stopped.
+    pub exports: Arc<Semaphore>,
     /// Reading the text of conditions: one place for each of the [`READERS`]. To
     /// be used through [`Typed::run`] and [`Work::compile`] only.
     pub conditions: Arc<Semaphore>,
@@ -66,12 +75,13 @@ impl Work {
             pages: limit(16),
             prefs: limit(16),
             checks: limit(32),
-            opens: limit(16),
+            opens: limit(OPENS),
             uploads: limit(16),
             searches: limit(2),
             profiles: limit(2),
             answers: limit(16),
             inner_indexes: limit(32),
+            exports: limit(EXPORTS),
             conditions: limit(READERS),
             readers: Readers::start(),
             typing: Arc::default(),
@@ -94,6 +104,18 @@ impl Work {
     pub async fn idle(&self, most: Duration) {
         let mut jobs = self.busy.subscribe();
         let _ = tokio::time::timeout(most, jobs.wait_for(|jobs| *jobs == 0)).await;
+    }
+
+    /// How many files are being opened or read again.
+    pub fn opening(&self) -> usize {
+        OPENS - self.opens.available_permits()
+    }
+
+    /// Waits until no export runs, but not longer than `most`. The caller has
+    /// stopped all of them.
+    pub async fn exports_ended(&self, most: Duration) {
+        let all = self.exports.acquire_many(EXPORTS as u32);
+        let _ = tokio::time::timeout(most, all).await;
     }
 
     /// Runs a job when one of `limit` is free. A job that panics gives

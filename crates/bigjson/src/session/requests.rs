@@ -21,7 +21,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
-use super::tab::{Call, Kind, Tab};
+use super::tab::{Call, Holder, Kind, Tab};
 use super::{analyze, export, records, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
@@ -108,6 +108,7 @@ impl Reader {
                 | ClientRequest::ViewOpen(_)
                 | ClientRequest::RecordGet(_)
                 | ClientRequest::ProfileGet(_)
+                | ClientRequest::Export(_)
         );
         let Some(call) = self.tab.begin(id, is_stoppable) else {
             return;
@@ -223,6 +224,17 @@ impl Context {
         &self,
         job: impl FnOnce(&App) -> Result<T, Failure> + Send + 'static,
     ) -> Result<(), Failure> {
+        let result = self.look_at_folders(job).await?;
+        self.answer(&result);
+        Ok(())
+    }
+
+    /// Runs a job that asks for files by their path. It is given up when it takes
+    /// too long.
+    pub async fn look_at_folders<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&App) -> Result<T, Failure> + Send + 'static,
+    ) -> Result<T, Failure> {
         let _turn = self.tab.turn(Kind::Folder).await;
         let app = Arc::clone(&self.app);
         let work = &self.app.work;
@@ -232,12 +244,10 @@ impl Context {
             }
             job(&app)
         });
-        let result = result.await??;
-        self.answer(&result);
-        Ok(())
+        result.await?
     }
 
-    /// The same for the preferences.
+    /// [`in_folders`](Self::in_folders) for the preferences.
     async fn in_prefs<T: Serialize + Send + 'static>(
         &self,
         job: impl FnOnce(&Store) -> Result<T, Failure> + Send + 'static,
@@ -290,9 +300,12 @@ impl Context {
     async fn open(&self, request: FileOpen) -> Result<(), Failure> {
         let _turn = self.tab.turn(Kind::Open).await;
         let app = Arc::clone(&self.app);
+        // Set when the tab goes.
+        let cancel = self.call.cancel.clone();
         let work = &self.app.work;
         let opened = work.run(&work.opens, move || {
-            let (file, is_new) = app.files.add(Path::new(&request.path), request.kind)?;
+            let path = Path::new(&request.path);
+            let (file, is_new) = app.files.add(path, request.kind, &cancel)?;
             remember(&app.store, file.path());
             Ok::<_, Failure>((file, is_new))
         });
@@ -327,10 +340,17 @@ impl Context {
 
     async fn reload(&self, request: FileReload) -> Result<(), Failure> {
         let _turn = self.tab.turn(Kind::Open).await;
+        {
+            let hub = self.app.files.hub();
+            hub.file(request.file)?;
+            // One that is closed need not be read again.
+            self.call.end_with(Holder::AnyStateOf(request.file));
+        }
         let app = Arc::clone(&self.app);
+        let cancel = self.call.cancel.clone();
         let work = &self.app.work;
         let read = work.run(&work.opens, move || {
-            app.files.read_again(request.file, request.kind)
+            app.files.read_again(request.file, request.kind, &cancel)
         });
         let file = read.await??;
         let files = &self.app.files;

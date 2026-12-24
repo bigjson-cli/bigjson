@@ -72,7 +72,7 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 
 ## Task 5: export
 
-- [ ] All tests of the plan in `tests/export.rs` and `tests/security.rs`
+- [x] All tests of the plan in `tests/export.rs` and `tests/security.rs`
 
 | Test (added) | Input | Result |
 |---|---|---|
@@ -84,18 +84,18 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 | `a_file_that_is_opened_meanwhile_is_not_replaced` | the target is opened while the export runs | `write_failed`; the file as before |
 | `a_failed_export_shows_no_path_of_ours` | the folder for downloads is a file | `write_failed` without a path |
 
-- [ ] Commit: `feat: export the records of a view`
+- [x] Commit: `feat: export the records of a view`
 
 ## Task 6: what is left
 
-- [ ] `requests_of_later_phases_are_refused` keeps the requests of phases 3 and 4
+- [x] `requests_of_later_phases_are_refused` keeps the requests of phases 3 and 4
 
 | Test (added) | Input | Result |
 |---|---|---|
 | `opening_a_document_can_be_stopped` (`src/files.rs`) | a file with 16 MiB of blanks before its value, a signal that is set | `cancelled` |
 | `closing_ends_a_file_that_is_being_opened` (`tests/requests.rs`) | a tab goes while its `file.open` is held; a file is closed while its `file.reload` is held | the work ends; the reload fails with `not_open` |
 
-- [ ] Commit: `fix: stop reading a document that nobody waits for`
+- [x] Commit: `fix: stop reading a document that nobody waits for`
 
 ## Task 7: measure and end
 

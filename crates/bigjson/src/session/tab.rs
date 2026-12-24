@@ -112,11 +112,23 @@ pub(crate) struct Call {
     id: u64,
     /// What `cancel` can stop.
     is_stoppable: bool,
-    /// For `view.window`: it ends with its view.
-    view: Mutex<Option<ViewId>>,
+    /// What it ends with, apart from its tab.
+    holder: Mutex<Option<Holder>>,
     /// Set when nobody needs the work any more.
     pub cancel: Cancel,
     has_ended: watch::Sender<bool>,
+}
+
+/// Something without which a request makes no sense.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holder {
+    /// For `view.window`.
+    View(ViewId),
+    /// The file as it is open now: it also ends when it is read again. For
+    /// `export`, which goes on without its view.
+    File(FileId),
+    /// The file in whatever state. For `file.reload`.
+    AnyStateOf(FileId),
 }
 
 impl Call {
@@ -124,10 +136,10 @@ impl Call {
         self.id
     }
 
-    /// The request ends with this view. The caller holds the hub, so that the
-    /// view cannot end in between.
-    pub fn end_with(&self, view: ViewId) {
-        *lock(&self.view) = Some(view);
+    /// The request ends with this. The caller holds the hub, so that it cannot
+    /// end in between.
+    pub fn end_with(&self, holder: Holder) {
+        *lock(&self.holder) = Some(holder);
     }
 
     /// Returns when the last message of the request was put in line.
@@ -171,7 +183,7 @@ impl Tab {
             serial: calls.last,
             id,
             is_stoppable,
-            view: Mutex::new(None),
+            holder: Mutex::new(None),
             cancel: Cancel::new(),
             has_ended: watch::Sender::new(false),
         });
@@ -272,7 +284,19 @@ impl Tab {
 
     /// The view is gone, and with it the windows that wait for it.
     pub fn end_view(&self, view: ViewId) {
-        self.stop_all(&not_open("list"), |call| *lock(&call.view) == Some(view));
+        self.end_all_of(Holder::View(view), "list");
+    }
+
+    /// The file was closed, or `is_read_again` and stays open.
+    pub fn end_file(&self, file: FileId, is_read_again: bool) {
+        self.end_all_of(Holder::File(file), "file");
+        if !is_read_again {
+            self.end_all_of(Holder::AnyStateOf(file), "file");
+        }
+    }
+
+    fn end_all_of(&self, holder: Holder, what: &str) {
+        self.stop_all(&not_open(what), |call| *lock(&call.holder) == Some(holder));
     }
 
     /// Returns whether one of them has ended by this.

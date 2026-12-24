@@ -383,17 +383,16 @@ fn a_window_far_away_is_answered_first() {
         (&json!([]), &json!("pending"))
     );
     // One for each chunk that a thread had already taken, and the last one.
-    for _ in 0..first {
-        gate.let_through(1);
+    wait_until("all threads", || gate.waiting() == pass_threads());
+    gate.let_through(first);
+    // There can be news of what was checked before.
+    let mut part = tab.late(id);
+    while part["records"] == json!([]) {
+        part = tab.late(id);
     }
-    let (records, end) = {
-        let part = tab.late(id);
-        (
-            numbers(part["records"].as_array().expect("a list")),
-            part["end"].clone(),
-        )
-    };
-    assert_eq!((records, end), ((last - 4..=last).collect(), Value::Null));
+    let records = part["records"].as_array().expect("a list");
+    assert_eq!(numbers(records), (last - 4..=last).collect::<Vec<_>>());
+    assert_eq!(part["end"], Value::Null);
     let count = tab.count_that(&view, "the count of the first chunks", |count| {
         count["checked"] == first as u64 * LINES
     });
@@ -485,8 +484,9 @@ fn numbers_are_exact_when_the_index_is_done() {
     let at_the_end = window(&view, json!({ "fraction": 1 }), -1, 1);
     // The pass knows the lines of the first chunks and of the last one, but not
     // how many lie between them.
-    gate.let_through(pass_threads() + 1);
+    wait_until("all threads", || gate.waiting() == pass_threads());
     let id = tab.send("view.window", at_the_end.clone());
+    gate.let_through(pass_threads() + 1);
     let (records, _) = tab.whole_window(id);
     assert_eq!(numbers(&records), [last]);
     assert_eq!(records[0]["number"], Value::Null);

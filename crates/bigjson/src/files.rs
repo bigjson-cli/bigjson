@@ -17,6 +17,7 @@ use bigjson_core::error::{Error, ErrorCode as CoreCode};
 use bigjson_core::jsonl::{CacheEntry, Lines};
 use bigjson_core::kind;
 use bigjson_core::source::{SourceFile, first_record_offset};
+use same_file::is_same_file;
 use tokio::runtime::Handle;
 
 pub(crate) mod convert;
@@ -143,7 +144,7 @@ impl Files {
     /// `outside_root`, `not_found`, `no_permission`, `is_folder`, `encoding`,
     /// `read_failed`, `changed`.
     pub fn open(&self, path: &Path, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
-        let (file, is_new) = self.add(path, kind)?;
+        let (file, is_new) = self.add(path, kind, &Cancel::new())?;
         if is_new {
             self.hub().tell_files();
             self.start(&file);
@@ -153,11 +154,13 @@ impl Files {
 
     /// [`open`](Self::open) without its events and without starting the work on
     /// the file: the caller answers its page first, and then calls
-    /// [`start`](Self::start) if the file is new.
+    /// [`start`](Self::start) if the file is new. It ends soon after `cancel` is
+    /// set, with `cancelled`.
     pub(crate) fn add(
         &self,
         path: &Path,
         kind: Option<FileKind>,
+        cancel: &Cancel,
     ) -> Result<(Arc<File>, bool), Failure> {
         let path = self.shared.access.resolve(path)?;
         let id = {
@@ -167,7 +170,7 @@ impl Files {
             }
             hub.new_file_id()
         };
-        let file = self.read(id, &path, &path, kind)?;
+        let file = self.read(id, &path, &path, kind, cancel)?;
         let mut hub = self.hub();
         // Another tab can have opened it meanwhile.
         if let Some(file) = hub.file_at(&path) {
@@ -231,7 +234,7 @@ impl Files {
     /// `not_open` and those of [`open`](Self::open). The old file then stays
     /// open.
     pub fn reload(&self, id: FileId, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
-        let file = self.read_again(id, kind)?;
+        let file = self.read_again(id, kind, &Cancel::new())?;
         let mut hub = self.hub();
         let gone = hub.replace_file(Arc::clone(&file))?;
         hub.tell_files();
@@ -241,16 +244,19 @@ impl Files {
         Ok(file)
     }
 
-    /// The new state of an open file, which is not in the hub yet. Blocks.
+    /// The new state of an open file, which is not in the hub yet. Blocks. It ends
+    /// as [`add`](Self::add) does.
     pub(crate) fn read_again(
         &self,
         id: FileId,
         kind: Option<FileKind>,
+        cancel: &Cancel,
     ) -> Result<Arc<File>, Failure> {
         let old = self.get(id)?;
         // A link can lie there now, so where it leads is checked again.
         let real = self.shared.access.resolve(&old.path)?;
-        self.read(id, &old.path, &real, Some(kind.unwrap_or(old.kind)))
+        let kind = kind.unwrap_or(old.kind);
+        self.read(id, &old.path, &real, Some(kind), cancel)
     }
 
     /// As [`start`](Self::start), for a file whose folder is watched already.
@@ -265,6 +271,20 @@ impl Files {
     #[must_use]
     pub fn list(&self) -> Vec<OpenFile> {
         self.hub().list()
+    }
+
+    /// Whether a path leads to a file that is open here, under whatever name. The
+    /// system is asked, not the names: a hard link has a name of its own. Blocks.
+    ///
+    /// An open file that is gone from its path is no such file.
+    pub(crate) fn is_open_at(&self, path: &Path) -> bool {
+        // Opening a pipe would wait for the one who writes to it.
+        let is_file = |path: &Path| std::fs::metadata(path).is_ok_and(|facts| facts.is_file());
+        is_file(path)
+            && self.paths().iter().any(|open| {
+                // The system may refuse to open one that it has under this name.
+                open == path || (is_file(open) && is_same_file(path, open).unwrap_or(false))
+            })
     }
 
     pub(crate) fn paths(&self) -> Vec<PathBuf> {
@@ -294,7 +314,11 @@ impl Files {
         path: &Path,
         real: &Path,
         kind: Option<FileKind>,
+        cancel: &Cancel,
     ) -> Result<Arc<File>, Failure> {
+        if let Some(gate) = &self.shared.hooks.open_gate {
+            gate.wait(cancel);
+        }
         let source = SourceFile::open(real).map_err(failure_of_file)?;
         let start = first_record_offset(&source)?;
         let kind = detect_kind(&source, start, path, kind.map(to_core))?;
@@ -314,8 +338,13 @@ impl Files {
                 lines = Some(Arc::clone(&container));
                 container
             }
-            kind::FileKind::Json => containers.document(source.clone(), start)?,
+            // It can begin with any amount of white space.
+            kind::FileKind::Json => containers.document_until(source.clone(), start, cancel)?,
         };
+        // Nobody waits for it any more.
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
+        }
         let progress = container.progress();
         Ok(Arc::new_cyclic(|file| File {
             id,
@@ -344,6 +373,11 @@ impl Files {
 }
 
 impl File {
+    /// As the pages show it.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
     #[must_use]
     pub fn id(&self) -> FileId {
         self.id
@@ -463,7 +497,7 @@ impl File {
     }
 }
 
-fn to_core(kind: FileKind) -> kind::FileKind {
+pub(crate) fn to_core(kind: FileKind) -> kind::FileKind {
     match kind {
         FileKind::Jsonl => kind::FileKind::Jsonl,
         FileKind::Json => kind::FileKind::Json,
@@ -485,4 +519,43 @@ fn failure_of_file(error: Error) -> Failure {
 /// For a request that names a file or a view that is not there.
 pub(crate) fn not_open(what: &str) -> Failure {
     Failure::new(ErrorCode::NotOpen, format!("This {what} is not open"))
+}
+
+#[cfg(test)]
+mod tests {
+    use bigjson_core::limits::MIB;
+
+    use super::*;
+    use crate::server::testing::runtime;
+
+    #[test]
+    fn opening_a_document_can_be_stopped() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.json");
+        let blanks = vec![b' '; 16 * MIB as usize];
+        std::fs::write(&path, [&blanks[..], b"[1]"].concat()).expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+
+        let stopped = Cancel::new();
+        stopped.cancel();
+        let code = |result: Result<_, Failure>| result.err().map(|failure| failure.code);
+        let opened = files.add(&path, None, &stopped).map(drop);
+        assert_eq!(code(opened), Some(ErrorCode::Cancelled));
+        assert!(files.list().is_empty());
+
+        let file = files.open(&path, None).expect("it opens");
+        let read = files.read_again(file.id(), None, &stopped).map(drop);
+        assert_eq!(code(read), Some(ErrorCode::Cancelled));
+        let read = files.read_again(file.id(), None, &Cancel::new()).map(drop);
+        assert_eq!(code(read), None);
+        files.stop();
+    }
 }

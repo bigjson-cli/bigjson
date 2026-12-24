@@ -104,7 +104,7 @@ impl Hub {
     pub fn remove_file(&mut self, id: FileId) -> Result<Gone, Failure> {
         let at = self.files.iter().position(|file| file.id == id);
         let file = self.files.remove(at.ok_or_else(|| not_open("file"))?);
-        Ok(self.end_file(file))
+        Ok(self.end_file(file, false))
     }
 
     /// Puts the new state of a file in the place of the old one, whose views
@@ -113,11 +113,14 @@ impl Hub {
         let old = self.files.iter_mut().find(|file| file.id == new.id);
         let old = old.ok_or_else(|| not_open("file"))?;
         let old = std::mem::replace(old, new);
-        Ok(self.end_file(old))
+        Ok(self.end_file(old, true))
     }
 
-    fn end_file(&mut self, file: Arc<File>) -> Gone {
+    fn end_file(&mut self, file: Arc<File>, is_read_again: bool) -> Gone {
         file.close();
+        for tab in &self.tabs {
+            tab.end_file(file.id, is_read_again);
+        }
         let ended: Vec<Arc<View>> = self
             .views
             .extract_if(|_, view| Arc::ptr_eq(&view.file, &file))

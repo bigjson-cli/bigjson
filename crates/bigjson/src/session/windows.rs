@@ -13,7 +13,7 @@ use tokio::time::{Instant, sleep_until};
 
 use super::filter::{Filter, Looks, Pace};
 use super::requests::Context;
-use super::tab::Kind;
+use super::tab::{Holder, Kind};
 use crate::failure::Failure;
 use crate::files::convert::{document_error, record_offset, view_record};
 use crate::files::{Track, View, Waiter, not_open};
@@ -62,7 +62,7 @@ pub(super) async fn answer(
     let view = {
         let hub = context.app.files.hub();
         let view = hub.view(&context.tab, request.view)?;
-        context.call.end_with(view.id);
+        context.call.end_with(Holder::View(view.id));
         view
     };
     let search = Search {

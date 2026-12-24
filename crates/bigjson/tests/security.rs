@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use bigjson::server::testing::{Hooks, offer_download};
-use serde_json::json;
+use serde_json::{Value, json};
 use support::http::{Answer, connect, read_answer, send, write_head};
 use support::server::{Place, Server, is_empty};
 use support::tab::Tab;
@@ -417,4 +417,63 @@ fn a_file_outside_the_root_on_the_command_line() {
     assert_eq!(output.stdout, b"");
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(errors.contains("out/a.json is outside"), "{errors}");
+}
+
+/// A server on the folder `in` with a file of three lines, a tab, and a view on
+/// the last two of them.
+fn filtered(args: &[&str]) -> (Server, Tab, Value) {
+    let place = Place::new();
+    let path = place.write("in/a.jsonl", "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n");
+    place.write("out/old.jsonl", "old");
+    let server = place.start(args);
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let view = tab.filter(&file, "n > 1");
+    (server, tab, view)
+}
+
+#[test]
+fn an_export_in_read_only_mode() {
+    let (server, mut tab, view) = filtered(&["--read-only"]);
+    for path in ["in/new.jsonl", "out/old.jsonl", "", "no/new.jsonl"] {
+        let fields = json!({
+            "view": view["id"], "format": "jsonl", "path": path, "overwrite": true,
+        });
+        assert_eq!(tab.refused("export", fields), "read_only", "{path}");
+    }
+    assert!(!server.path("in/new.jsonl").exists());
+    let old = std::fs::read(server.path("out/old.jsonl"));
+    assert_eq!(old.expect("the file"), b"old");
+    let answer = tab.ask("export", json!({ "view": view["id"], "format": "jsonl" }));
+    let id = answer["download"].as_str().expect("an id");
+    let download = server.get(&format!("/download/{id}"), &[&server.own_cookie()]);
+    assert_eq!(download.text(), "{\"n\":2}\n{\"n\":3}\n");
+}
+
+#[test]
+fn an_export_outside_the_root() {
+    let (server, mut tab, view) = filtered(&["--root", "in"]);
+    let mut paths = vec!["out/new.jsonl", "out/old.jsonl", "in/../out/new.jsonl"];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(server.path("out"), server.path("in/link")).expect("a link");
+        symlink(server.path("out/old.jsonl"), server.path("in/old.jsonl")).expect("a link");
+        symlink(server.path("out/new.jsonl"), server.path("in/new.jsonl")).expect("a link");
+        paths.extend(["in/link/new.jsonl", "in/old.jsonl", "in/new.jsonl"]);
+    }
+    #[cfg(not(unix))]
+    let _ = &mut paths;
+    for path in paths {
+        let fields = json!({
+            "view": view["id"], "format": "jsonl", "path": path, "overwrite": true,
+        });
+        assert_eq!(tab.refused("export", fields), "outside_root", "{path}");
+    }
+    let entries = std::fs::read_dir(server.path("out")).expect("a folder");
+    assert_eq!(entries.count(), 1);
+    let old = std::fs::read(server.path("out/old.jsonl"));
+    assert_eq!(old.expect("the file"), b"old");
+    let fields = json!({ "view": view["id"], "format": "jsonl", "path": "in/b.jsonl" });
+    assert_eq!(tab.ask("export", fields)["records"], 2);
 }
