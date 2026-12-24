@@ -187,6 +187,29 @@ test('stops a search and a count', async ({ page, run }) => {
   await expect(searchOn).toBeHidden();
 });
 
+test('Search on goes to where a stopped jump was going', async ({ page, run }) => {
+  skipElsewhere();
+  test.setTimeout(600_000);
+  const path = needle();
+  await openPage(page, await run({ files: [path] }));
+  await filterBy(page, '$line < 260 or needle == true');
+  await expect(record(page, '1')).toBeVisible();
+  await query(page).blur();
+  dropFromMemory(path);
+  // The only match behind 40% is the last line of the file.
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('g');
+  await page.getByRole('textbox', { name: 'Go to record' }).fill('40%');
+  await page.keyboard.press('Enter');
+  await page.locator('#st-cancel').click();
+  const searchOn = page.getByRole('button', { name: 'Search on' });
+  await expect(searchOn).toBeFocused();
+  await expect(record(page, '1')).toBeVisible();
+  await searchOn.click();
+  await expect(rows(page).filter({ hasText: '"needle"' })).toBeVisible({ timeout: 300_000 });
+  await expect(searchOn).toBeHidden();
+});
+
 test('scrolls while it counts', async ({ page, run }, testInfo) => {
   skipElsewhere();
   test.setTimeout(600_000);
@@ -550,6 +573,45 @@ test('shows an estimated number and then the exact one', async ({ page, run }) =
   release();
   await expect(page.locator('#st-index')).toHaveText('indexed');
   await expect.poll(() => numbers(page)).toEqual(estimates.map((number) => number.slice(1)));
+});
+
+/** The numbers of the rows, as they were seen at any moment, that are estimates. */
+const watchForEstimates = (page: Page) =>
+  page.evaluate(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen });
+    const look = () => {
+      for (const number of document.querySelectorAll('#viewport .flow .num')) {
+        if (number.textContent?.startsWith('≈')) seen.add(number.textContent);
+      }
+    };
+    new MutationObserver(look).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  });
+
+// The test above holds what the page is told. This one takes what the program says,
+// and so races its index: it has three tries.
+test('shows an estimate of the program before the index is done', async ({ page, run }) => {
+  skipElsewhere();
+  test.setTimeout(600_000);
+  const path = large();
+  let estimates = 0;
+  for (let attempt = 1; attempt <= 3 && estimates === 0; attempt++) {
+    const program = await run();
+    await page.goto(program.url);
+    await openFromDisk(page, path);
+    await expect(page.locator('#viewport .thumb')).toBeVisible();
+    await watchForEstimates(page);
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('End');
+    await expect(page.locator('#st-index')).toHaveText('indexed', { timeout: 300_000 });
+    estimates = await page.evaluate(() => (window as unknown as { seen: Set<string> }).seen.size);
+    await program.stop();
+  }
+  expect(estimates, 'estimated numbers seen in three tries').toBeGreaterThan(0);
 });
 
 test('filters in a zoomed list', async ({ page, run }) => {
