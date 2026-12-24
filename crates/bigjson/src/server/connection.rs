@@ -66,8 +66,9 @@ impl Listener for Connections {
     }
 }
 
-pub(super) struct Connection {
-    stream: TcpStream,
+/// Any stream, so that a test can have one that takes only a few bytes.
+pub(super) struct Connection<S = TcpStream> {
+    stream: S,
     closer: Closer,
 }
 
@@ -77,7 +78,7 @@ impl Connected<IncomingStream<'_, Connections>> for Closer {
     }
 }
 
-impl AsyncRead for Connection {
+impl<S: AsyncRead + Unpin> AsyncRead for Connection<S> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -88,7 +89,7 @@ impl AsyncRead for Connection {
     }
 }
 
-impl AsyncWrite for Connection {
+impl<S: AsyncWrite + Unpin> AsyncWrite for Connection<S> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -123,40 +124,57 @@ impl AsyncWrite for Connection {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use tokio::io::AsyncWriteExt;
-    use tokio::time::timeout;
+    use std::task::{Wake, Waker};
 
     use super::*;
+
+    /// Notes whether the task was woken.
+    #[derive(Default)]
+    struct Woken(AtomicBool);
+
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
 
     /// The client does nothing at all, so nothing but `close` can wake the task
     /// that writes.
     #[test]
     fn a_write_that_waits_ends_when_the_connection_is_closed() {
+        // The other end takes 16 bytes and never reads.
+        let (stream, _client) = tokio::io::duplex(16);
+        let closer = Closer::default();
+        let mut connection = Connection {
+            stream,
+            closer: closer.clone(),
+        };
+        let woken = Arc::new(Woken::default());
+        let waker = Waker::from(Arc::clone(&woken));
+        let mut context = Context::from_waker(&waker);
+        let mut write = || Pin::new(&mut connection).poll_write(&mut context, &[7; 16]);
+
+        assert!(matches!(write(), Poll::Ready(Ok(16))));
+        assert!(write().is_pending());
+        assert!(!woken.0.load(Ordering::Relaxed));
+        closer.close();
+        assert!(woken.0.load(Ordering::Relaxed));
+        let Poll::Ready(Err(error)) = write() else {
+            panic!("the write goes on");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+    }
+
+    #[test]
+    fn a_small_answer_does_not_wait_for_the_next_one() {
         let runtime = super::super::testing::runtime().expect("a runtime");
         runtime.block_on(async {
             let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("a port");
             let mut connections = Connections(listener);
             let address = connections.local_addr().expect("an address");
-            let client = TcpStream::connect(address).await.expect("it listens");
-            let (mut connection, _) = connections.accept().await;
-            let closer = connection.closer.clone();
-            // More than the system takes for a client that does not read.
-            let bytes = vec![7; 100 * 1024 * 1024];
-            // In a task of its own: a time limit around the write itself would ask
-            // it again at the end, as if it had been woken.
-            let write = tokio::spawn(async move { connection.write_all(&bytes).await });
-            // Until the system takes no more. When this is too early, the test
-            // proves less and does not fail.
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            assert!(!write.is_finished(), "nobody reads");
-            closer.close();
-            let written = timeout(Duration::from_secs(20), write).await;
-            let written = written.expect("the write ends").expect("no panic");
-            let error = written.expect_err("it was closed");
-            assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
-            drop(client);
+            let _client = TcpStream::connect(address).await.expect("it listens");
+            let (connection, _) = connections.accept().await;
+            assert!(connection.stream.nodelay().expect("the system tells it"));
         });
     }
 }
