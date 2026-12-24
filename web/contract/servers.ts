@@ -14,7 +14,11 @@ import type {
   ErrorCode,
   FileId,
   RequestMessage,
+  ViewCount,
   ViewOpenAnswer,
+  ViewRecord,
+  ViewWindowAnswer,
+  WindowFrom,
 } from '../src/protocol/index.ts';
 import type { Fields, Op, ServerMessage, Transport } from '../src/transport.ts';
 
@@ -25,11 +29,15 @@ const WAIT_TIME_MAX = 30_000;
 
 export type Name = 'events' | 'users' | 'orders';
 
+export type End = ViewWindowAnswer['end'];
+
 export class Refused extends Error {
   readonly code: ErrorCode;
-  constructor(code: ErrorCode, message: string) {
+  readonly span: unknown;
+  constructor(code: ErrorCode, message: string, span?: unknown) {
     super(message);
     this.code = code;
+    this.span = span;
   }
 }
 
@@ -39,6 +47,17 @@ export interface Tab {
   open(name: Name): Promise<FileId>;
   /** Opens a view on a container, and waits until its number of records is known. */
   view(file: FileId, container: ContainerPath): Promise<ViewOpenAnswer['view']>;
+  /** Opens a view with a filter. */
+  filtered(file: FileId, container: ContainerPath, text: string): Promise<ViewOpenAnswer['view']>;
+  /** All records of a window, with those that come later, until the server says why it stops. */
+  window(
+    view: number,
+    from: WindowFrom,
+    dir: 1 | -1,
+    count: number,
+  ): Promise<{ records: ViewRecord[]; end: End }>;
+  /** The count of a filtered view that is done. */
+  counted(view: number): Promise<ViewCount>;
 }
 
 export interface Server {
@@ -83,8 +102,44 @@ function tabOf(transport: Transport, paths: Record<Name, string>): Tab {
     const message = await wait(`answer to ${op}`, (other) =>
       'ev' in other ? other.ev === 'error' && other.re === re : other.re === re,
     );
-    if ('ev' in message && message.ev === 'error') throw new Refused(message.code, message.message);
+    if ('ev' in message && message.ev === 'error') {
+      throw new Refused(message.code, message.message, message.span);
+    }
     return message as unknown as Answers[O];
+  }
+
+  async function filtered(file: FileId, container: ContainerPath, text: string) {
+    const { view } = await ask('view.open', { file, container, spec: { mode: 'filter', text } });
+    return view;
+  }
+
+  async function window(view: number, from: WindowFrom, dir: 1 | -1, count: number) {
+    const answer = await ask('view.window', { view, from, dir, count, inclusive: true });
+    // The request number is that of the answer just given.
+    const re = id;
+    const records = [...answer.records];
+    let { end } = answer;
+    for (let late = 1; end === 'pending'; late++) {
+      let left = late;
+      const message = await wait(`late records ${late}`, (other) => {
+        if (!('ev' in other) || other.ev !== 'view.records' || other.re !== re) return false;
+        left -= 1;
+        return left === 0;
+      });
+      if (!('ev' in message) || message.ev !== 'view.records') throw new Error('unreachable');
+      records.push(...message.records);
+      ({ end } = message);
+    }
+    return { records, end };
+  }
+
+  async function counted(view: number) {
+    const done = await wait(
+      `count of view ${view}`,
+      (message) => 'ev' in message && message.ev === 'view.count' && message.view === view && message.done,
+    );
+    if (!('ev' in done) || done.ev !== 'view.count') throw new Error('unreachable');
+    return done;
   }
 
   /** Until the index of a container is done. Gives the number of its records. */
@@ -113,6 +168,9 @@ function tabOf(transport: Transport, paths: Record<Name, string>): Tab {
   return {
     ask,
     view,
+    filtered,
+    window,
+    counted,
     open: async (name) => {
       const { file } = await ask('file.open', { path: paths[name] });
       if (file.records === null) await indexed(file.id, []);
