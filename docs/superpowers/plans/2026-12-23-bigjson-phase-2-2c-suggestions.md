@@ -73,3 +73,35 @@ Files: `src/profile/fields.rs`, `src/profile.rs` (doc comments too).
 ## End
 
 Full checks of "Global Constraints", the comparison with the profiles written down at the start, `cargo bench --bench index`, `git status --porcelain` empty, push.
+
+## Follow-ups after the review
+
+Branch `claude/p2-2c-cap`, from `main` after the merge. Each fix is test-first, in its own commit.
+
+### A list that fits a message
+
+At most 1,000 suggestions, the groups taking turns so that each keeps its first ones; none for a path of more than 200 characters; conditions and fields together stay below 1 MiB. `partly` is not set by this.
+
+| Test (in `suggest.rs`) | Input | Result |
+|---|---|---|
+| `a_wide_file_gives_a_list_that_fits_a_message` | 10,000 columns × 9 rows of mixed types; names of 200, of 650, and of 320 quotes | at most 1,000, below 1 MiB as JSON; not `partly` |
+| `a_path_of_more_than_200_characters_gets_none` | names of 200 and of 201 characters | some; none |
+| `long_conditions_stay_below_the_bytes` | 1,000 conditions of 4,000 characters | below 1 MiB |
+| `every_group_keeps_its_places` | candidates in all eight groups, far more than 1,000 | 1,000; the six large groups get an equal part; the same twice |
+
+### Numbers of wide tables
+
+"More than 50 different values" is counted while the records are read, up to 51 for each field, so thinning does not change it. The other way, "the list of values was given up", is not used: the list is also given up for texts and for the memory of the values, which a wide table reaches long before 50.
+
+After thinning, no kept number may lie above the kept 95th percentile. The condition then takes the largest kept number below the largest of all as its bound, so the record with the largest one passes it, and its share is the estimate for the largest of a selection of `m`: the numbers divided by `m + 1`.
+
+| Test (in `suggest.rs`) | Input | Result |
+|---|---|---|
+| `thinning_takes_no_field_out_of_the_numbers` | 100 rows × 10,000 columns, and 1,000 × 4,000 | every column has `> x`, `== 0` and `< 0` |
+| `an_estimated_bound_is_below_the_largest_number` | numbers beyond the budget, all above 0 | every column has `> x`, with `x` below its largest number |
+
+### The percentile of the sizes
+
+| Test (in `suggest.rs`) | Input | Result |
+|---|---|---|
+| `large_records_are_those_above_the_99th_percentile` | 200 records of 200 different sizes | `$bytes > N`, `N` the second largest size, share 0.005 |

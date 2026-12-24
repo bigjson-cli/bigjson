@@ -72,6 +72,11 @@ pub struct Profile {
     pub members: Option<Vec<Member>>,
     /// Conditions worth trying, by group in the order of [`SuggestionGroup`],
     /// and inside a group in the order of `fields`.
+    ///
+    /// A wide file has more than can be sent, so at most 1,000 are listed, and
+    /// no more than fit in 1 MiB: the groups take turns, and each keeps its
+    /// first ones. A field whose path has more than 200 characters gets none.
+    /// [`partly`](Self::partly) says nothing about this, it is about fields.
     pub suggestions: Vec<Suggestion>,
     /// Fields were left out: see "Limits" at [`fields`](Self::fields).
     pub partly: bool,
