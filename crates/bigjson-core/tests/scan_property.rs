@@ -9,6 +9,7 @@ use bigjson_core::scan::{
     Child, JsonError, JsonFault, Picker, Spacing, Value, children, decode_string, one_line,
     validate,
 };
+use bigjson_core::span::Span;
 use generated::{Json, container, decoded, deep_json, json, spaces};
 use proptest::prelude::*;
 
@@ -220,6 +221,72 @@ fn path_into(value: &Json, choices: &[(u8, bool)]) -> Vec<PathStep> {
     path
 }
 
+/// Names that repeat often, some of them with escapes, and what they stand for.
+const NAMES: [(&str, &str); 9] = [
+    ("a", "a"),
+    ("\\u0061", "a"),
+    ("b", "b"),
+    ("aa", "aa"),
+    ("a\\u0061", "aa"),
+    ("a name", "a name"),
+    ("a\\u0020name", "a name"),
+    ("\\\\u0061", "\\u0061"),
+    ("é", "é"),
+];
+
+/// The text of an object with up to `levels` levels of objects and arrays.
+fn object(levels: u32) -> impl Strategy<Value = String> {
+    let scalar = prop::sample::select(vec!["1", "\"a\"", "null", "{}", "[]", "\"]}\\\"\""]);
+    let inner = scalar.prop_map(str::to_owned).prop_recursive(levels - 1, 40, 6, |inner| {
+        prop_oneof![
+            3 => members(inner.clone()),
+            1 => prop::collection::vec(inner, 0..4).prop_map(|items| format!("[{}]", items.join(" , "))),
+        ]
+    });
+    members(inner)
+}
+
+fn members(value: impl Strategy<Value = String>) -> impl Strategy<Value = String> {
+    let member = (prop::sample::select(&NAMES[..]), value)
+        .prop_map(|((written, _), value)| format!("\"{written}\": {value}"));
+    prop::collection::vec(member, 0..8).prop_map(|members| format!("{{{}}}", members.join(",")))
+}
+
+fn small_step() -> impl Strategy<Value = PathStep> {
+    prop_oneof![
+        4 => prop::sample::select(&NAMES[..]).prop_map(|(_, name)| key(name)),
+        1 => (0_u64..4).prop_map(PathStep::Position),
+    ]
+}
+
+/// The value at a path, found with [`children`] level by level.
+fn plain_search(text: &[u8], path: &[PathStep]) -> Option<Value> {
+    path.iter()
+        .try_fold(validate(text).expect("it is valid"), |value, step| {
+            let start = value.span.start;
+            let inner = &text[value.span.range()];
+            let mut children = children(inner).map(|child| child.expect("it is valid"));
+            let child = match step {
+                PathStep::Key(name) => children
+                    .filter(|child| {
+                        child
+                            .key
+                            .is_some_and(|key| decode_string(&inner[key.range()]) == *name)
+                    })
+                    .last(),
+                PathStep::Position(at) if value.kind == ValueKind::Array => {
+                    children.nth(usize::try_from(*at).expect("it is small"))
+                }
+                PathStep::Position(_) => None,
+            }?;
+            let span = Span::new(child.value.span.start + start, child.value.span.end + start);
+            Some(Value {
+                span,
+                kind: child.value.kind,
+            })
+        })
+}
+
 fn text_of(text: &str, value: Value) -> &str {
     &text[value.span.range()]
 }
@@ -245,6 +312,21 @@ proptest! {
                 .map(|value| serde_json::from_str(text_of(&text, value)).expect("it is valid"));
             prop_assert_eq!(found.as_ref(), at_path(&parsed, path), "{:?}", path);
         }
+    }
+
+    #[test]
+    fn picking_equals_a_plain_search(
+        text in object(3),
+        paths in prop::collection::vec(prop::collection::vec(small_step(), 0..4), 0..20),
+        many in any::<bool>(),
+    ) {
+        // With many names at one place, they are looked up in another way.
+        let others = (0..if many { 50 } else { 0 }).map(|at| vec![key(&format!("other {at}"))]);
+        let paths: Vec<_> = paths.into_iter().chain(others).collect();
+        let mut found = Vec::new();
+        Picker::new(&paths).pick(text.as_bytes(), &mut found).expect("it is valid");
+        let expected: Vec<_> = paths.iter().map(|path| plain_search(text.as_bytes(), path)).collect();
+        prop_assert_eq!(found, expected, "{:?}", paths);
     }
 
     #[test]

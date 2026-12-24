@@ -1,11 +1,12 @@
 //! How a caller uses `cond`: compile a condition, test records with it, and
 //! analyse a text while it is typed.
 
+use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{
-    Completion, CompletionKind, Condition, Content, Highlight, MetaField, Reads, Subject, TextSpan,
-    TokenKind, analyze, compile,
+    Completion, CompletionKind, Condition, Content, Highlight, MetaField, Reads, Subject, Tested,
+    TextSpan, TokenKind, analyze, compile,
 };
-use bigjson_core::error::ErrorCode;
+use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::kind::ContainerKind;
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, Scalar, SeenType, SeenValue};
@@ -53,6 +54,30 @@ fn test_records() {
         Truth::Unknown,
         "a broken record has no fields"
     );
+}
+
+#[test]
+fn a_test_says_whether_the_text_is_valid() {
+    let tested = |text: &str, record: &str| {
+        let tested = condition(text).test_within(&line(record), &Cancel::new());
+        tested.expect("nothing stops it")
+    };
+    let (whole, broken) = (r#"{"a":1}"#, r#"{"a":1"#);
+    let is = |truth, valid| Tested { truth, valid };
+    assert_eq!(tested("a = 1", whole), is(Truth::True, Some(true)));
+    assert_eq!(tested("a = 1", broken), is(Truth::Unknown, Some(false)));
+    assert_eq!(tested("$bytes > 1", whole), is(Truth::True, None));
+    assert_eq!(tested("$bytes > 1", broken), is(Truth::True, None));
+}
+
+#[test]
+fn stop_a_test() {
+    let cancel = Cancel::new();
+    let clone = cancel.clone();
+    assert!(condition("a").test_within(&line("{}"), &cancel).is_ok());
+    clone.cancel();
+    let stopped = condition("a").test_within(&line("{}"), &cancel);
+    assert!(matches!(stopped, Err(Error::Cancelled)), "{stopped:?}");
 }
 
 #[test]
@@ -110,6 +135,7 @@ fn say_what_a_condition_reads() {
                 FieldPath(vec![key("user"), key("name")]),
             ],
             meta: vec![MetaField::Line, MetaField::Raw],
+            more: false,
         }
     );
     let text = |text: &str, ignore_case| Highlight::Text {
@@ -141,6 +167,35 @@ fn say_what_is_wrong() {
         error.to_string(),
         "Look-around such as (?=…) is not supported"
     );
+}
+
+#[test]
+fn a_hundred_patterns_are_enough() {
+    let patterns = |count: usize| {
+        let parts: Vec<_> = (0..count).map(|at| format!("a matches /x{at}/")).collect();
+        parts.join(" or ")
+    };
+    assert!(compile(&patterns(100)).is_ok());
+    for more in ["", " or a matches /y/ or /(/ or"] {
+        let text = patterns(101) + more;
+        let error = compile(&text).err().expect("it has too many");
+        assert_eq!(error.code(), ErrorCode::Regex);
+        assert_eq!(
+            error.to_string(),
+            "This filter has more than 100 regular expressions"
+        );
+        let start = text.find("/x100/").expect("it is there");
+        assert_eq!(error.span(), span(start, start + 6));
+        let analysis = analyze(&text, 0, ContainerKind::List, None);
+        assert_eq!(analysis.error, Some(error));
+    }
+}
+
+#[test]
+fn skip_records_that_cannot_match() {
+    let errors = condition(r#"level == "error" and service.name"#);
+    assert!(errors.cannot_match(br#"{"level":"info"}"#));
+    assert!(!errors.cannot_match(br#"{"level":"error"}"#), "test it");
 }
 
 #[test]

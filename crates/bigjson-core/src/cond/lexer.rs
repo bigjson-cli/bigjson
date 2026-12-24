@@ -170,6 +170,9 @@ fn is_word_character(character: char) -> bool {
     }
 }
 
+/// The most regular expressions in one condition. Each can need megabytes.
+const PATTERNS_MAX: usize = 100;
+
 /// Splits a text into tokens. It never fails: what cannot be read becomes a
 /// [`Lexical::Error`], and the rest of the text is read after it.
 pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
@@ -189,6 +192,7 @@ fn read(text: &str, pattern: fn(&str, &str) -> Result<Pattern, String>) -> Vec<L
         at: 0,
         tokens: Vec::new(),
         pattern,
+        patterns: 0,
     };
     while let Some(character) = lexer.rest().chars().next() {
         if is_space(character) {
@@ -206,6 +210,8 @@ struct Lexer<'a> {
     tokens: Vec<Lexeme>,
     /// Compiles the source and the flags of a regular expression.
     pattern: fn(&str, &str) -> Result<Pattern, String>,
+    /// How many regular expressions there were.
+    patterns: usize,
 }
 
 impl<'a> Lexer<'a> {
@@ -280,6 +286,12 @@ impl<'a> Lexer<'a> {
             .take_while(u8::is_ascii_alphabetic)
             .count();
         let length = body + flags;
+        self.patterns += 1;
+        if self.patterns > PATTERNS_MAX {
+            let message = format!("This filter has more than {PATTERNS_MAX} regular expressions");
+            self.push_error(length, Reason::Pattern, message);
+            return;
+        }
         match (self.pattern)(&rest[1..body - 1], &rest[body..length]) {
             Ok(pattern) => self.push(length, Lexical::Regex(pattern)),
             Err(message) => self.push_error(length, Reason::Pattern, message),

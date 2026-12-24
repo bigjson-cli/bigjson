@@ -11,6 +11,7 @@ mod facts;
 mod fan;
 mod lexer;
 mod moment;
+mod needs;
 mod number;
 mod outside;
 mod parser;
@@ -24,13 +25,22 @@ mod property_tests;
 mod stand_in;
 mod tree;
 mod value;
+mod watch;
 
-use crate::error::ErrorCode;
+use std::sync::LazyLock;
+
+use crate::cancel::Cancel;
+use crate::error::{Error, ErrorCode};
 use crate::kind::ContainerKind;
 use crate::path::FieldPath;
 use crate::profile::Profile;
 use crate::truth::Truth;
 use outside::{Core, Outside};
+
+/// The stack of a thread that compiles, analyses or tests conditions.
+///
+/// The worst condition fits into half of it, also in a debug build.
+pub const STACK_BYTES: usize = 4 * 1024 * 1024;
 
 /// A part of the text of a condition, in UTF-16 units from its start, as
 /// JavaScript counts. The column that the user sees is `start + 1`.
@@ -91,6 +101,7 @@ pub struct Condition {
     program: program::Program<<Core as Outside>::Picker>,
     reads: Reads,
     highlights: Vec<Highlight>,
+    needs: needs::Needs,
 }
 
 /// A field of the record itself, not of its content (Conditions reference,
@@ -119,9 +130,14 @@ pub struct Reads {
     /// path without steps, or `items[]` inside such a call.
     ///
     /// When this is empty, no result depends on the fields of a record.
+    ///
+    /// At most 1,000 fields, with paths of at most 1 MiB. See
+    /// [`more`](Self::more).
     pub fields: Vec<FieldPath>,
     /// The meta fields, each once, in the order of [`MetaField`].
     pub meta: Vec<MetaField>,
+    /// `fields` was cut: the condition reads more than are listed.
+    pub more: bool,
 }
 
 /// A text that the view marks in the records it shows (Conditions reference,
@@ -142,6 +158,16 @@ pub enum Highlight {
         /// The flags, as they were typed.
         flags: String,
     },
+}
+
+/// The result of [`Condition::test_within`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tested {
+    /// The result of the condition.
+    pub truth: Truth,
+    /// Whether the text is one valid JSON value. `None` when the condition did
+    /// not need to know.
+    pub valid: Option<bool>,
 }
 
 /// A record to test.
@@ -178,9 +204,8 @@ pub enum Content<'a> {
 
 /// Compiles a condition.
 ///
-/// A thread that compiles, analyses or tests conditions needs a stack of at
-/// least 2 MiB, which is what Rust gives to a thread: a condition can be nested
-/// 200 levels deep.
+/// A thread that compiles, analyses or tests conditions has a stack of
+/// [`STACK_BYTES`], because a condition can be nested 200 levels deep.
 ///
 /// # Errors
 ///
@@ -193,6 +218,7 @@ pub fn compile(text: &str) -> Result<Condition, ConditionError> {
         program: program::program::<Core>(&tree),
         reads,
         highlights,
+        needs: needs::Needs::new(&tree),
     })
 }
 
@@ -200,6 +226,9 @@ fn parse<O: Outside>(text: &str) -> Result<tree::Tree, ConditionError> {
     parser::parse(text, &lexer::tokens(text), O::DAY_EXISTS)
         .map_err(|mistake| mistake.into_error(text))
 }
+
+/// The signal of a test that nobody stops.
+static NEVER: LazyLock<Cancel> = LazyLock::new(Cancel::new);
 
 impl Condition {
     /// Tests one record. It never fails: a test that cannot be answered is
@@ -211,7 +240,32 @@ impl Condition {
     /// condition reads neither a field nor `$valid`.
     #[must_use]
     pub fn test(&self, subject: &Subject<'_>) -> Truth {
-        eval::test::<Core>(&self.program, subject)
+        let tested = self.test_within(subject, &NEVER);
+        tested.expect("nothing sets the signal").truth
+    }
+
+    /// The same, and it can be stopped. It also tells whether the text is valid.
+    ///
+    /// The signal is asked at least once for every
+    /// [`CHUNK_BYTES`](crate::limits::CHUNK_BYTES) of the text that are read, and
+    /// for every 4,096 pairs of values that are compared.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`] when `cancel` is set, soon after that. It never fails
+    /// in another way.
+    pub fn test_within(&self, subject: &Subject<'_>, cancel: &Cancel) -> Result<Tested, Error> {
+        eval::test::<Core>(&self.program, subject, cancel)
+    }
+
+    /// Whether a record with this text surely does not match, found without
+    /// reading it as JSON. `false` says nothing. A text with a backslash always
+    /// gives `false`.
+    ///
+    /// `text` is that of [`Content::Text`].
+    #[must_use]
+    pub fn cannot_match(&self, text: &[u8]) -> bool {
+        self.needs.are_missing(text)
     }
 
     /// What the condition looks at.
