@@ -175,6 +175,8 @@ Intended crates: clap, axum (with its WebSocket support), tokio, serde, serde_js
 
 Added for phase 1: `if-addrs` 0.16.0, used by `crates/bigjson` to list the computer's network addresses for `--host 0.0.0.0` and `--host ::`. Checked on 2026-12-23: it is the newest version, its licence is MIT OR BSD-3-Clause, and it builds with Rust 1.96.0 on macOS arm64. Linux and Windows are not checked.
 
+Added for phase 2: `regex-automata` 0.4.19, a part of `regex`, used by `bigjson-core` so that a search with a regular expression can be stopped.
+
 ## 5. Records, containers, ids
 
 - A JSONL file is a container whose records are its lines. In a single JSON document the root value is a container: the records of an array are its items, the records of an object are its members.
@@ -1285,3 +1287,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 19 | No message tells the page that a new profile is there | `profile.ready` does after growth; open are a bulk change, an undo of one, and Save | Phase 2 takes the profile again after growth |
 | First page, 23 | All corrections come from planning phase 0 | They come from phases 0, 1 and 2 | The table has rows from all three |
 | Conditions reference, 14.5, 14.6 | No error for too many regular expressions or a very long filter | Both, with their messages | The limits of section 20 need them |
+| 4 | `regex-automata` was not among the intended crates | It is | `regex` cannot be stopped during a search, and a search in a long text can take hours |
