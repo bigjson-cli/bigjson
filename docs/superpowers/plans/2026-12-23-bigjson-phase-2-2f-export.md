@@ -118,3 +118,19 @@ Further decisions:
 - **The temporary folder of downloads.** On Unix a file loses its name as soon as its download begins, so nothing is left however it ends. On Windows it is deleted when the download ends.
 - **A download that runs when the server stops** gets the time that every request gets, 0.7 seconds, and is then cut off. The browser sees it, because it knows the length.
 - **The log** (`--verbose`) names `/download/` without the id, which still works when a request was refused.
+
+## After the review
+
+One commit for each, on the branch `claude/p2-2f-hardening`.
+
+| Point | Test | Result |
+|---|---|---|
+| The temporary file is replaced by a link or another file during the export | `a_file_in_the_place_of_the_temporary_one_is_not_taken` (Unix) | `Write`; no bits change; the target is as before; what was planted stays |
+| `--clear-cache` | `clearing_empties_the_cache` | `downloads` is emptied, too |
+| Too many downloads wait | `only_some_downloads_wait_at_once` | the ninth is refused with `write_failed`, by `place` and by `offer` |
+| The browser takes nothing of a download | `a_download_that_nobody_reads_is_ended` | the file is closed and gone after a pause of 5 minutes, which the test makes short with `Hooks::download_pause_max` |
+| Names that Windows cannot have | `a_name_that_windows_cannot_have_is_refused` | `not_found` on every system |
+| The path in the message of a failed download | `a_failed_download_does_not_show_where_it_was_written` | `Failure::of_download` names no path |
+| `stop` deletes the files | `the_files_go_when_the_server_stops` | looked at while the runtime still runs |
+
+**Decision:** on Unix the temporary file is told by its device and number while it is still open. On Windows stable Rust gives only the time at which it was made and its size, so there the rights of the folder are the guard.
