@@ -134,3 +134,15 @@ One commit for each, on the branch `claude/p2-2f-hardening`.
 | `stop` deletes the files | `the_files_go_when_the_server_stops` | looked at while the runtime still runs |
 
 **Decision:** on Unix the temporary file is told by its device and number while it is still open. On Windows stable Rust gives only the time at which it was made and its size, so there the rights of the folder are the guard.
+
+After the second review:
+
+| Point | Test | Result |
+|---|---|---|
+| A link in the cache, or a folder of the user beside a linked one | `a_link_in_the_cache_is_not_followed`, `a_neighbour_of_a_linked_folder_is_not_ours`, `a_start_deletes_nothing_behind_a_link` (Unix), `a_folder_that_is_not_ours_gets_no_file` | nothing behind it is deleted, written or changed; `--clear-cache` says what it left; a download is refused with `write_failed` |
+| Other old files in the folder of downloads | `files_of_an_earlier_run_are_deleted` | a start deletes only names that bigjson gives |
+| A name that was free only a moment ago | `a_name_that_was_just_free_can_be_used_at_once` | the export succeeds |
+| Each look at the temporary file | `a_file_that_was_swapped_at_the_last_moment_is_no_success`, `a_temporary_file_that_somebody_wrote_to_gets_no_name`, `a_reserved_name_that_somebody_took_is_not_deleted` | an error; the file of the other one stays |
+| The connection of a download that nobody reads | `a_download_that_nobody_reads_is_ended` | the server closes it, with `src/server/connection.rs` |
+
+**Decision:** after the rename, Windows knows the file only by its size. The time at which it was made is not kept with a name that was free less than 15 seconds ago.
