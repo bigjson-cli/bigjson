@@ -4,7 +4,7 @@
 import { mountBanners } from './banner.ts';
 import { mountExport } from './bulk.ts';
 import { mountDrop } from './drop.ts';
-import { mountFilterBar } from './filterbar.ts';
+import { mountFilterBar, showNotices } from './filterbar.ts';
 import { mountHelp } from './help.ts';
 import { resetLayers, toast } from './layers.ts';
 import { mountOpenFiles } from './openfiles.ts';
@@ -24,9 +24,8 @@ export function mountPanels(session: Session): void {
   mounted = new AbortController();
   const { signal } = mounted;
   resetLayers();
-  session.on('notice', () => {
-    if (session.notice !== null) toast(session.notice);
-  });
+  // First of the listeners: the filter bar keeps the reason of a refused filter to itself.
+  showNotices(session, toast);
   mountTopbar(session, signal);
   mountViewbar(session);
   mountFilterBar(session, signal);
