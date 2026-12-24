@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, type DemoSession, Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import { buildingText, indexEntry, indexPanel } from '../src/indexpanel.ts';
+import { buildingText, indexEntry, indexPanel, mentions } from '../src/indexpanel.ts';
 import type { FieldIndexInfo, IndexInfo, IndexState } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
-import { button, closePages, openPage, press } from './panels-page.ts';
+import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
 const ways = vi.hoisted(() => ({ saveAs: vi.fn(), openStorage: vi.fn() }));
@@ -326,7 +326,7 @@ describe.each([
   });
 
   it('a drawer follows the container', async () => {
-    const { panel, session, push } = await page();
+    const { panel, session, backend } = await page();
     await session.createIndex(['level']);
     panel.open();
     await until(() => rows().length === 1, 'the row');
@@ -345,11 +345,21 @@ describe.each([
     await until(() => rows().length === 1, 'its row');
     expect(inDrawer('.idx-file').textContent).toBe('lists.json › a');
     expect(rows()[0]?.querySelector('.idx-path')?.textContent).toBe('latency_ms');
-    // An update of a container that is not on the screen changes nothing.
-    push([field('x', 'ready')], {});
     session.activate(log as NonNullable<typeof log>);
     await until(() => rows()[0]?.querySelector('.idx-path')?.textContent === 'level', 'the first again');
-    expect(rows()).toHaveLength(1);
+    expect(inDrawer('.idx-file').title).toBe(LOG_PATH);
+    // The switch asked for the indexes: that answer must not come after the update.
+    await settle();
+    // An update of a container that is not on the screen changes nothing.
+    backend.push({
+      ev: 'index.updated',
+      file: lists?.info.id,
+      container: [listA],
+      records: info('ready'),
+      fields: [field('x', 'ready')],
+    });
+    await settle();
+    expect(rows().map((row) => row.querySelector('.idx-path')?.textContent)).toEqual(['level']);
   });
 
   it('the end is announced once', async () => {
@@ -570,6 +580,145 @@ describe.each([
     await session.createSession('new', 'current');
     await settle();
     expect(backend.count('index.create')).toBe(0);
+  });
+
+  it('only fields are offered, not the members of an object', async () => {
+    const one = (path: string) => ({ path, inArray: false, presence: 1, types: [], top: [] });
+    const { panel, session } = await page({}, (backend) => {
+      backend.reply = (message) =>
+        message.op === 'profile.get'
+          ? {
+              fields: [one('level'), one('user.id')],
+              members: [{ id: 'm', key: 'a', type: 'array' }],
+              suggestions: [],
+              whole: true,
+              partly: false,
+              sampled: 2,
+            }
+          : undefined;
+    });
+    panel.open();
+    await until(() => session.place?.profile != null && input().list?.options.length !== 0, 'the names');
+    expect([...(input().list?.options ?? [])].map(({ value }) => value)).toEqual(['level', 'user.id']);
+  });
+
+  it('an entry or a button of what was there before does nothing', async () => {
+    const { panel, session, backend, push } = await page();
+    panel.open();
+    const [log, lists] = session.files;
+    const entries = async (state: IndexState) => {
+      session.activate(log as NonNullable<typeof log>);
+      push([field('level', state)]);
+      await until(() => rows().length === 1, 'the row');
+      button('More for level', drawer()).click();
+      return [...document.querySelectorAll<HTMLButtonElement>('.menu button')];
+    };
+    for (const state of ['building', 'stopped'] as const) {
+      const old = await entries(state);
+      session.activate(lists as NonNullable<typeof lists>);
+      for (const entry of old) entry.click();
+    }
+    session.activate(log as NonNullable<typeof log>);
+    button('Rebuild all…', drawer()).click();
+    const rebuild = button('Rebuild', dialog() as HTMLDialogElement);
+    session.activate(lists as NonNullable<typeof lists>);
+    rebuild.click();
+    await settle();
+    for (const op of ['index.stop', 'index.create', 'index.delete', 'index.rebuild'] as const) {
+      expect(backend.count(op), op).toBe(0);
+    }
+  });
+
+  it('a field that is refused late does not go into the input of another file', async () => {
+    const { panel, session, backend, notices } = await page();
+    panel.open();
+    backend.reply = (message) => (message.op === 'index.create' ? 'hold' : undefined);
+    typeField('==');
+    press('Enter', input());
+    session.activate(session.files[1] as NonNullable<(typeof session.files)[number]>);
+    backend.release();
+    await until(() => notices.length === 1, 'the refusal');
+    expect(input().value).toBe('');
+  });
+
+  it('a field whose request failed is not announced', async () => {
+    const { panel, push, backend, notices } = await page();
+    panel.open();
+    backend.reply = (message) => (message.op === 'index.create' ? failure('internal', 'no') : undefined);
+    typeField('level');
+    press('Enter', input());
+    await until(() => notices.length === 1, 'the failure');
+    // Another tab makes it.
+    push([field('level', 'ready')]);
+    await until(() => rows().length === 1, 'the row');
+    expect(status().textContent).toBe('');
+  });
+
+  it('an old answer about the sizes does not replace a newer one', async () => {
+    const { panel, push, backend } = await page();
+    backend.reply = (message) => (message.op === 'storage.get' ? 'hold' : undefined);
+    panel.open();
+    backend.reply = (message) =>
+      message.op === 'storage.get'
+        ? { fieldIndexes: 2_000_000_000, fieldIndexesMax: 50_000_000_000 }
+        : undefined;
+    push([field('level', 'building')]);
+    await until(() => inDrawer('.idx-usage').textContent === '2 GB of 50 GB used', 'the newer one');
+    backend.release();
+    await settle();
+    expect(inDrawer('.idx-usage').textContent).toBe('2 GB of 50 GB used');
+  });
+
+  it('a narrow sidebar does not lie over the drawer', async () => {
+    setWidth(380);
+    try {
+      const { panel } = await page();
+      const isSideOpen = () => !$('main').classList.contains('no-side');
+      $('toggle-side').click();
+      expect(isSideOpen()).toBe(true);
+      panel.open();
+      expect(isSideOpen()).toBe(false);
+      // `Indexes…` of a menu, while the drawer is open already.
+      $('toggle-side').click();
+      const more = $('add-file');
+      more.setAttribute('aria-haspopup', 'menu');
+      more.focus();
+      panel.open();
+      expect(drawer().hidden).toBe(false);
+      expect(isSideOpen()).toBe(false);
+    } finally {
+      setWidth(1024);
+    }
+  });
+
+  it('the focus stays in the drawer when what has it goes away', async () => {
+    const { panel, push, backend } = await page();
+    panel.open();
+    expect(document.activeElement).toBe(input());
+    push([], { refused: 'session' });
+    await until(() => isShown(refusal()), 'no session');
+    expect(document.activeElement).toBe(button('Save as session…', drawer()));
+    push([], { refused: 'small' });
+    await until(() => !isShown(button('Save as session…', drawer())), 'small');
+    expect(document.activeElement).toBe(button('Close', drawer()));
+    const rebuild = button('Rebuild all…', drawer());
+    rebuild.focus();
+    backend.push({ ev: 'session.updated', session: null });
+    await until(() => !isShown(rebuild), 'no session any more');
+    expect(document.activeElement).not.toBe(rebuild);
+    expect(drawer().contains(document.activeElement)).toBe(true);
+    expect(isShown(document.activeElement)).toBe(true);
+  });
+
+  it('the names that a filter reads', () => {
+    expect(mentions('a / b > 1', 'b')).toBe(true);
+    expect(mentions('(a) / b > 1 / c', 'c')).toBe(true);
+    expect(mentions('."a/b" == 1 or ."c/d" == 2', '."a/b"')).toBe(true);
+    expect(mentions('."a/b" == 1 or level == 2', 'level')).toBe(true);
+    expect(mentions('msg matches /x[/] level/i and b', 'level')).toBe(false);
+    expect(mentions('a == "level" or /level/', 'level')).toBe(false);
+    expect(mentions('msg matches /x/ and level == 1', 'level')).toBe(true);
+    expect(mentions('user.id == 1', 'id')).toBe(false);
   });
 
   // -------------------------------------------------- the card and the file row

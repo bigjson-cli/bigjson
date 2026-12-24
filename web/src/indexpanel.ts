@@ -51,11 +51,55 @@ function listOf(path: string): string | null {
 export const notIndexed = (indexes: ContainerIndexes, fields: readonly string[]): string[] =>
   fields.filter((path) => !indexOf(indexes, path));
 
-/** Whether the text of a filter reads a field. Texts and patterns are not fields. */
+/**
+ * The tokens of a filter that decide what a `/` is, and what is no field: a text, a
+ * name or number, and any other sign (Conditions reference, 2.1 and 14.1).
+ */
+const TOKEN = /"(?:\\.|[^"\\])*"|[\p{L}\p{N}_$]+|\S/gu;
+const PATTERN = /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])*\/[a-z]*/y;
+/** After these words no operand has ended. */
+const KEYWORDS = new Set('and or not in is contains icontains startswith endswith matches'.split(' '));
+
+/** A filter without its texts and patterns. A name in quotes stays. */
+function withoutTexts(filter: string): string {
+  let code = '';
+  let done = 0;
+  /** The token before ends an operand: then `/` divides, else it starts a pattern. */
+  let isOperand = false;
+  const tokens = new RegExp(TOKEN);
+  for (let match = tokens.exec(filter); match; match = tokens.exec(filter)) {
+    const [token] = match;
+    const at = match.index;
+    const isName = filter[at - 1] === '.';
+    let isText = token.length > 1 && token.startsWith('"') && !isName;
+    let end = tokens.lastIndex;
+    if (token === '/' && !isOperand) {
+      PATTERN.lastIndex = at;
+      if (PATTERN.test(filter)) {
+        isText = true;
+        end = PATTERN.lastIndex;
+        tokens.lastIndex = end;
+      }
+    }
+    if (isText) {
+      code += `${filter.slice(done, at)} `;
+      done = end;
+    }
+    isOperand =
+      isText ||
+      isName ||
+      token === ')' ||
+      token === ']' ||
+      (/^["\p{L}\p{N}_$]/u.test(token) && !KEYWORDS.has(token));
+  }
+  return code + filter.slice(done);
+}
+
+/** Whether the text of a filter reads a field. */
 export function mentions(filter: string, path: string): boolean {
-  const code = filter.replace(/(?<!\.)"(?:\\.|[^"\\])*"|\/(?:\\.|[^/\\])*\//g, ' ');
   const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\p{L}\\p{N}_.$])${escaped}(?![\\p{L}\\p{N}_])`, 'u').test(code);
+  const name = new RegExp(`(?<![\\p{L}\\p{N}_.$])${escaped}(?![\\p{L}\\p{N}_])`, 'u');
+  return name.test(withoutTexts(filter));
 }
 
 const percent = (share: number): number => Math.floor(share * 100);
@@ -412,7 +456,8 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
   function showNames(indexes: ContainerIndexes): void {
     const { place } = session;
     const profile = place?.profile;
-    const all = profile?.members?.map(({ key }) => key) ?? profile?.fields.map(({ path }) => path) ?? [];
+    // Not the members of an object: they are records, and their names are no paths.
+    const all = profile?.fields.map(({ path }) => path) ?? [];
     const filter = place?.filter?.text ?? '';
     const free = notIndexed(indexes, all);
     const first = free.filter((path) => mentions(filter, path));
@@ -452,7 +497,9 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
     if (indexes) showNames(indexes);
     if (hadFocus && document.activeElement?.closest('[hidden]')) focusFirst();
 
+    const hadRebuild = document.activeElement === rebuild;
     rebuild.hidden = !saved;
+    if (hadRebuild && rebuild.hidden) focusFirst();
     showUsage();
   }
 
@@ -539,12 +586,12 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
       const focused = document.activeElement as HTMLElement | null;
       before = focused && !drawer.contains(focused) ? focused : null;
       drawer.hidden = false;
-      // A narrow sidebar lies over the drawer.
-      if (matchMedia(NARROW).matches && !$('main').classList.contains('no-side')) $('toggle-side').click();
       status.textContent = '';
       counted = '';
       showPanel();
     }
+    // A narrow sidebar lies over the drawer.
+    if (matchMedia(NARROW).matches && !$('main').classList.contains('no-side')) $('toggle-side').click();
     focusFirst();
   }
 

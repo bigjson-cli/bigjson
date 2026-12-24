@@ -56,7 +56,22 @@ All paths are below `web/`. Files: `src/indexpanel.ts`, `src/statusbar.ts`, `src
 ## Further decisions
 
 - `open()` is the only way `help.ts` has for `I`, so it closes an open drawer. Called while the focus is on a button that opens a menu outside the drawer (a `More` menu gave it back), it only opens.
-- The offer of the status bar is "once for each filter": once for each filter text, on the view it came with.
+- The offer of the status bar is "once for each filter": once for each filter of a container of a file, on the view it came with (after the review).
 - `Stop` in the menu of a field stops every index that is being built: `index.stop` names a container, not a field.
 - Errors of the requests are told as every other one (`Session.tell`).
 - A field is "indexed" for the card and the offer when its index, or one of what it lies in, exists.
+
+## After the review
+
+| Test | Input | Result |
+|---|---|---|
+| `only fields are offered, not the members of an object` | a profile with members and fields | the paths of the fields |
+| `the offer is once for each filter of each file` | the same text on two files | offered on both |
+| `a narrow sidebar does not lie over the drawer` | 380 px, the drawer closed and already open | the sidebar closes |
+| `the focus stays in the drawer when what has it goes away` | a reason in place of the form; `Rebuild all…` goes | the focus is on something shown in the drawer |
+| `the names that a filter reads` | division, patterns, quoted names | only real reads |
+| `the count says that an index helped` | fields building, failed, stopped | the tooltip names the ready ones |
+| `an entry or a button of what was there before does nothing` | a menu entry and `Rebuild` after a change of file | no request |
+| `a field that is refused late does not go into the input of another file` | the refusal after a switch | the input stays empty |
+| `a field whose request failed is not announced` | the field is made by another tab later | nothing is said |
+| `an old answer about the sizes does not replace a newer one` | answers in the wrong order | the newer one stays |

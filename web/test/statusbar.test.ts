@@ -325,6 +325,17 @@ describe.each([
       { path: 'msg', state: 'ready' },
     ]);
     await until(() => fromIndex().title === 'Answered from the indexes on level, msg', 'both');
+    // Only what is ready is named: what is built, has failed or was stopped is not.
+    indexes([
+      { path: 'level', state: 'building' },
+      { path: 'msg', state: 'ready' },
+    ]);
+    await until(() => fromIndex().title === 'Answered from the index on msg', 'the ready one');
+    indexes([
+      { path: 'level', state: 'failed' },
+      { path: 'msg', state: 'stopped' },
+    ]);
+    await until(() => fromIndex().title === 'Answered from indexes', 'none is ready');
     // Not before the count is done.
     counted({ fromIndex: 1, done: false });
     await settle();
@@ -354,6 +365,21 @@ describe.each([
     counted({ elapsed: 2_000 });
     await settle();
     expect(offer().hidden).toBe(true);
+  });
+
+  it('the offer is once for each filter of each file', async () => {
+    const other = { ...LOG, name: 'other.jsonl' };
+    const { apply, counted, session } = await filtered('level == "error"', {
+      samples: [LOG, other],
+      sessions: [{ name: 'work', files: ['/log.jsonl', '/other.jsonl'], state: 'open' }],
+    });
+    counted({ elapsed: 2_000 });
+    await until(() => !offer().hidden, 'the offer');
+    session.activate(session.files[1] as NonNullable<(typeof session.files)[number]>);
+    await until(() => session.place?.windows != null, 'the other file');
+    await apply('level == "error"');
+    counted({ elapsed: 2_000 });
+    await until(() => !offer().hidden, 'the offer again');
   });
 
   it('the offer goes away when the index is made', async () => {

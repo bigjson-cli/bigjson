@@ -62,7 +62,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   const progress = $('count-progress');
   const fromIndex = $('st-from-index');
   const hint = $('st-index-hint') as HTMLButtonElement;
-  /** The filters that an index was offered for, and the view on which it was. */
+  /** The filters, each with its file and container, that an index was offered for, and the view on which it was. */
   const offered = new Map<string, number>();
 
   const unmarked = h('span', { hidden: true }, 'Matches of the pattern are not marked');
@@ -140,7 +140,8 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     fromIndex.hidden = !helped;
     fromIndex.textContent = helped ? '· index' : '';
     if (!helped) return;
-    const fields = session.indexes?.fields.map(({ path }) => path) ?? [];
+    const ready = session.indexes?.fields.filter(({ state }) => state === 'ready') ?? [];
+    const fields = ready.map(({ path }) => path);
     const read = fields.filter((path) => mentions(session.place?.filter?.text ?? '', path));
     const named = read.length > 0 ? read : fields;
     const which = named.length === 1 ? 'index' : 'indexes';
@@ -164,10 +165,12 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   function showHint(): void {
     let fields = wantedFields();
     const facts = session.place?.count;
-    const text = session.place?.filter?.text;
-    if (fields.length > 0 && facts && text !== undefined) {
-      if ((offered.get(text) ?? facts.view) !== facts.view) fields = [];
-      else offered.set(text, facts.view);
+    const { active, place } = session;
+    if (fields.length > 0 && facts && active && place?.filter) {
+      // A filter belongs to a container of a file.
+      const filter = JSON.stringify([active.info.path, place.path, place.filter.text]);
+      if ((offered.get(filter) ?? facts.view) !== facts.view) fields = [];
+      else offered.set(filter, facts.view);
     }
     const hadFocus = document.activeElement === hint;
     hint.hidden = fields.length === 0;
