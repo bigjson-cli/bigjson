@@ -209,6 +209,34 @@ fn heavy_filters_have_a_limit() {
     other.filter(&file, &heavy("d"));
 }
 
+/// The user types on while the server still compiles the filter before.
+#[test]
+fn a_heavy_filter_replaces_one_that_is_not_there_yet() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(9), Hooks::default());
+    let ids = ["a", "b"].map(|name| {
+        let fields = with_filter(&file, json!([]), &heavy(name));
+        tab.send("view.open", fields)
+    });
+    for id in ids {
+        let answer = tab.answer(id);
+        assert!(answer["view"].is_object(), "{answer}");
+    }
+}
+
+/// Only a filter of the same list is replaced.
+#[test]
+fn a_heavy_filter_in_another_list_needs_its_own_room() {
+    let text = "{\"items\":[1,2]}\n{\"items\":[3]}\n";
+    let (_server, mut tab, file) = opened("a.jsonl", text, Hooks::default());
+    let first = tab.filter(&file, &heavy("a"));
+    let inside = with_filter(&file, json!(["0", "items"]), &heavy("b"));
+    let id = tab.send("view.open", inside.clone());
+    assert_eq!(tab.answer(id)["code"], "filter");
+    tab.ask("view.close", json!({ "view": first["id"] }));
+    let id = tab.send("view.open", inside);
+    assert!(tab.answer(id)["view"].is_object());
+}
+
 /// Not even what is wrong with it is said: to compile it takes the memory.
 #[test]
 fn a_filter_that_is_too_heavy_is_not_compiled() {

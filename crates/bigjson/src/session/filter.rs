@@ -16,7 +16,7 @@ use tokio::time::{Instant, sleep_until};
 
 use super::tab::{Event, Tab};
 use crate::failure::Failure;
-use crate::files::conditions::{Placed, Slot};
+use crate::files::conditions::{List, Placed, Room, Slot};
 use crate::files::{Files, InUse, Track, View, lock, not_open};
 use crate::prefs::check_length;
 use crate::protocol::{ErrorCode, ErrorReport, Highlight, ServerEvent, ViewCount, ViewId};
@@ -51,13 +51,13 @@ fn is_space(character: char) -> bool {
 /// A filter that compiles.
 pub(super) struct CompiledFilter {
     /// Two filters with one name give the same results.
-    name: Arc<str>,
+    name: String,
     condition: Placed,
+    room: Room,
 }
 
 impl CompiledFilter {
-    /// `text` is not [blank](is_blank). `replaced` is the name of the filter whose
-    /// view will be closed when this one is open.
+    /// `text` is not [blank](is_blank). `list` is what the view will show.
     ///
     /// # Errors
     ///
@@ -67,21 +67,22 @@ impl CompiledFilter {
         files: &Files,
         work: &Work,
         text: String,
-        replaced: Option<Arc<str>>,
+        list: &List,
     ) -> Result<Self, Failure> {
         // One that is in use is not compiled again, whatever blanks are around it.
         check_length(&text)?;
-        let name: Arc<str> = format!("filter:{}", text.trim_matches(is_space)).into();
-        let conditions = files.conditions();
-        let condition = match conditions.find(&name) {
+        let name = format!("filter:{}", text.trim_matches(is_space));
+        // Before it is compiled: that is what takes the memory.
+        let room = files.conditions().room(&name, &text, list)?;
+        let condition = match room.find() {
             Some(condition) => condition,
-            None => {
-                // Before it is compiled: that is what takes the memory.
-                let room = conditions.room(&name, &text, replaced.as_deref())?;
-                room.place(work.compile(text).await?)
-            }
+            None => room.place(work.compile(text).await?),
         };
-        Ok(Self { name, condition })
+        Ok(Self {
+            name,
+            condition,
+            room,
+        })
     }
 }
 
@@ -149,12 +150,13 @@ fn highlight(highlight: &cond::Highlight) -> Highlight {
 
 /// The filter of an open view.
 pub(crate) struct Filter {
-    name: Arc<str>,
     highlights: Vec<Highlight>,
     /// How often the index had failed before the pass was opened.
     failures_before: u64,
     /// The hold on its pass. `None` once the view has ended.
     held: Mutex<Option<Held<Filtered>>>,
+    /// The room of its condition, as long as `held`.
+    room: Mutex<Option<Room>>,
     /// Changes when the pass may have a new answer. Closed when the view has
     /// ended.
     news: watch::Receiver<()>,
@@ -194,7 +196,11 @@ impl Filter {
         filter: CompiledFilter,
         rev: u64,
     ) -> Result<Self, Failure> {
-        let CompiledFilter { name, condition } = filter;
+        let CompiledFilter {
+            name,
+            condition,
+            room,
+        } = filter;
         let highlights = condition
             .condition()
             .highlights()
@@ -216,18 +222,13 @@ impl Filter {
             in_use: passes.hold(),
         };
         Ok(Self {
-            name,
             highlights,
             failures_before,
             held: Mutex::new(Some(held)),
+            room: Mutex::new(Some(room)),
             news,
             told: Mutex::new(Told::Nothing),
         })
-    }
-
-    /// Two filters with one name are the same.
-    pub(crate) fn name(&self) -> &Arc<str> {
-        &self.name
     }
 
     pub(super) fn highlights(&self) -> Vec<Highlight> {
@@ -238,6 +239,8 @@ impl Filter {
     pub(crate) fn end(&self) {
         let held = lock(&self.held).take();
         drop(held);
+        let room = lock(&self.room).take();
+        drop(room);
     }
 
     fn with<T>(&self, question: impl FnOnce(&Filtered) -> T) -> Result<T, Failure> {
@@ -598,7 +601,7 @@ mod tests {
     use crate::files::conditions::{ChunkEnd, Conditions};
     use crate::files::{File, PassThreads};
     use crate::folders::Folders;
-    use crate::protocol::{ContainerPath, PathStep};
+    use crate::protocol::{ContainerPath, FileId, PathStep};
     use crate::server::testing::{Hooks, PassGate, runtime};
     use crate::session::requests::show;
     use crate::session::tab::Call;
@@ -608,7 +611,12 @@ mod tests {
     /// The condition is there as long as the first value is.
     fn test_of(text: &str) -> (Placed, ByCondition) {
         let condition = compile(text).expect("it compiles");
-        let room = Conditions::default().room(text, text, None);
+        let list = List {
+            tab: 1,
+            file: FileId(1),
+            container: ContainerPath(Vec::new()),
+        };
+        let room = Conditions::default().room(text, text, &list);
         let placed = room.expect("there is room").place(condition);
         let test = ByCondition::new(&placed);
         (placed, test)
@@ -665,9 +673,21 @@ mod tests {
             self.view_in(call, ContainerPath(Vec::new()), text).await
         }
 
+        async fn compiled(
+            &self,
+            path: &ContainerPath,
+            text: &str,
+        ) -> Result<CompiledFilter, Failure> {
+            let list = List {
+                tab: self.tab.id,
+                file: self.file.id(),
+                container: path.clone(),
+            };
+            CompiledFilter::new(&self.files, &self.work, text.to_owned(), &list).await
+        }
+
         async fn view_in(&self, call: &Call, path: ContainerPath, text: &str) -> View {
-            let condition = CompiledFilter::new(&self.files, &self.work, text.to_owned(), None);
-            let condition = condition.await.expect("it compiles");
+            let condition = self.compiled(&path, text).await.expect("it compiles");
             let track = self.file.track(&path, &Cancel::new());
             let track = track.expect("a container");
             let filter = Filter::open(&self.files, &track, condition, 0).expect("a pass");
@@ -766,7 +786,7 @@ mod tests {
             let ended = place.files.hub().remove_view(&place.tab, view.id);
             drop(ended.expect("it is open"));
             assert_eq!(place.files.passes().in_use(), 0);
-            assert!(place.files.conditions().find("filter:. > 1").is_none());
+            assert!(!place.files.conditions().has("filter:. > 1"));
         });
     }
 
@@ -890,6 +910,36 @@ mod tests {
         });
     }
 
+    /// The pass went on after that, and nobody has said how far.
+    #[test]
+    fn a_count_that_was_done_before_the_file_grew_has_a_last_one() {
+        in_runtime(async {
+            let place = Place::new();
+            let call = place.call();
+            let view = place.view(&call, ". > 1").await;
+            let done = place.counted(&view).await;
+            let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
+            let filter = view.filter.as_ref().expect("a filter");
+            for (checked, share, told) in [(4, 1.0, 0), (5, 1.0, 1), (4, 0.8, 1)] {
+                place.drain();
+                *lock(&filter.told) = Told::Count(done.clone());
+                let count = ViewCount {
+                    checked,
+                    share,
+                    done: false,
+                    ..done.clone()
+                };
+                tell_failure(&place.files, &place.tab, &view, filter, count, Error::Fault);
+                let counts = events(&place, "view.count");
+                assert_eq!(counts.len(), told, "{checked}, {share}: {counts:?}");
+                let has_ended = counts
+                    .iter()
+                    .all(|count| (count["cancelled"] == true) == (share < 1.0));
+                assert!(has_ended, "{checked}, {share}: {counts:?}");
+            }
+        });
+    }
+
     /// Every record was tested, though the result is gone again.
     #[test]
     fn a_first_count_can_be_done_in_a_pass_that_was_given_up() {
@@ -951,14 +1001,12 @@ mod tests {
     fn a_name_has_no_blanks_around_it() {
         in_runtime(async {
             let place = Place::new();
-            let call = place.call();
-            let view = place.view(&call, "\u{feff}\u{a0} . > 1\n\u{3000}").await;
-            let name = view.filter.as_ref().expect("a filter").name();
-            assert_eq!(&**name, "filter:. > 1");
+            let path = ContainerPath(Vec::new());
+            let text = "\u{feff}\u{a0} . > 1\n\u{3000}";
+            let filter = place.compiled(&path, text).await.expect("it compiles");
+            assert_eq!(filter.name, "filter:. > 1");
             // The language does not call this one a blank.
-            let text = ". > 1\u{85}".to_owned();
-            let other = CompiledFilter::new(&place.files, &place.work, text, None).await;
-            assert!(other.is_err());
+            assert!(place.compiled(&path, ". > 1\u{85}").await.is_err());
         });
     }
 
@@ -1024,9 +1072,9 @@ mod tests {
             // Another one with the same text shares it.
             let second = place.view(&call, " . > 1 ").await;
             drop(first);
-            assert!(conditions.find("filter:. > 1").is_some());
+            assert!(conditions.has("filter:. > 1"));
             drop(second);
-            assert!(conditions.find("filter:. > 1").is_none());
+            assert!(!conditions.has("filter:. > 1"));
 
             let again = place.view(&call, ". > 1").await;
             let filter = again.filter.as_ref().expect("a filter");

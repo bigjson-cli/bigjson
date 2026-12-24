@@ -8,8 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::{File, Track, lock, not_open};
 use crate::failure::Failure;
 use crate::protocol::{
-    ContainerPath, ErrorCode, FileId, FilesUpdated, OpenFile, ServerEvent, View as ShownView,
-    ViewId,
+    ErrorCode, FileId, FilesUpdated, OpenFile, ServerEvent, View as ShownView, ViewId,
 };
 use crate::session::filter::Filter;
 use crate::session::tab::{Event, Load, Tab};
@@ -289,26 +288,6 @@ impl Hub {
             .filter(|view| view.tab == tab.id && view.opened_by == request)
             .cloned()
             .collect()
-    }
-
-    /// The name of the filter that a tab is about to replace: that of its newest
-    /// view on this container. `None` when another view has the same one.
-    pub fn replaced_filter(
-        &self,
-        tab: &Tab,
-        file: FileId,
-        container: &ContainerPath,
-    ) -> Option<Arc<str>> {
-        let views = self.views.values();
-        let own = views.filter(|view| view.tab == tab.id && view.track.is_at(file, container));
-        let newest = own.max_by_key(|view| view.id.0)?;
-        let name = newest.filter.as_ref()?.name();
-        let mut others = self.views.values().filter(|view| view.id != newest.id);
-        let is_shared = others.any(|view| {
-            let filter = view.filter.as_ref();
-            filter.is_some_and(|filter| filter.name() == name)
-        });
-        (!is_shared).then(|| Arc::clone(name))
     }
 
     /// Whether the view is still open. Events about others are not told.

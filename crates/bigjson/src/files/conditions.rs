@@ -16,44 +16,89 @@ use super::guess::filter_bytes;
 use super::lock;
 use super::passes::threads;
 use crate::failure::Failure;
-use crate::protocol::ErrorCode;
+use crate::protocol::{ContainerPath, ErrorCode, FileId};
 
 /// The most memory that the conditions of all tabs may take, by the guess of
-/// [`filter_bytes`]. One that replaces another may come on top until that one is
-/// closed, so for a moment it can be twice as much.
+/// [`filter_bytes`]. One that replaces others may come on top until those are
+/// closed: see [`Conditions::room`].
 const ALL_MAX_BYTES: u64 = GIB;
 
-/// A condition that takes less is always allowed: nobody has to clear the large
-/// filter of another tab to look for a number.
+/// A condition that takes less does not have to fit beside the large ones: nobody
+/// has to clear the large filter of another tab to look for a number.
 const SMALL_BYTES: u64 = 16 * MIB;
+
+/// The most that all small ones may take together. Many of them are much, too.
+const ALL_SMALL_MAX_BYTES: u64 = GIB;
+
+/// So many small ones are allowed in each tab, whatever the others take.
+const SMALL_ALWAYS: usize = 2;
+
+const TOO_LARGE: &str =
+    "This filter needs too much memory. Use fewer or simpler regular expressions.";
+const NO_ROOM: &str = "The open filters need too much memory. Clear one of them first.";
 
 /// The conditions that are in use, by the names of their filters. Clones share
 /// them.
 #[derive(Clone)]
 pub(crate) struct Conditions {
-    uses: Arc<Mutex<HashMap<String, Use>>>,
-    max_bytes: u64,
-    small_bytes: u64,
+    uses: Arc<Mutex<Uses>>,
+    limits: Limits,
+}
+
+#[derive(Clone, Copy)]
+struct Limits {
+    all: u64,
+    small: u64,
+    all_small: u64,
+}
+
+#[derive(Default)]
+struct Uses {
+    by_name: HashMap<String, Use>,
+    /// The number of the last [`Room`].
+    last: u64,
 }
 
 /// What is known of a filter that is open, will be, or has a kept result.
 struct Use {
     slot: Weak<Slot>,
-    /// How many are about to compile it.
-    pending: usize,
+    /// The views that have it or will have it.
+    rooms: Vec<Holder>,
     /// The guess.
     bytes: u64,
 }
 
+struct Holder {
+    /// Those that came later have higher ones.
+    number: u64,
+    list: List,
+    /// The condition is there.
+    is_open: bool,
+}
+
+/// What a view shows, and where. A tab has one filter for it: the page opens the
+/// view of the next filter and then closes the one before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct List {
+    pub tab: u64,
+    pub file: FileId,
+    pub container: ContainerPath,
+}
+
 impl Use {
+    /// A window or an export can still have it when the view is closed.
     fn is_live(&self) -> bool {
-        self.pending > 0 || self.slot.upgrade().is_some_and(|slot| slot.is_taken())
+        !self.rooms.is_empty() || self.slot.upgrade().is_some_and(|slot| slot.is_taken())
     }
 }
 
 impl Default for Conditions {
     fn default() -> Self {
-        Self::with_limits(ALL_MAX_BYTES, SMALL_BYTES)
+        Self::with_limits(Limits {
+            all: ALL_MAX_BYTES,
+            small: SMALL_BYTES,
+            all_small: ALL_SMALL_MAX_BYTES,
+        })
     }
 }
 
@@ -70,92 +115,183 @@ pub(crate) struct Placed {
     condition: Arc<Condition>,
 }
 
-/// The room for a condition that is not compiled yet. Dropped, it is given back.
+/// The room for the condition of a view, from before it is compiled until the view
+/// is closed. Dropped, it is given back.
 pub(crate) struct Room {
     conditions: Conditions,
     name: String,
+    number: u64,
 }
 
 impl Conditions {
-    fn with_limits(max_bytes: u64, small_bytes: u64) -> Self {
+    fn with_limits(limits: Limits) -> Self {
         Self {
             uses: Arc::default(),
-            max_bytes,
-            small_bytes,
+            limits,
         }
     }
 
-    /// The condition of this name, if somebody uses it.
-    pub fn find(&self, name: &str) -> Option<Placed> {
-        let slot = lock(&self.uses).get(name)?.slot.upgrade()?;
-        slot.placed()
-    }
-
     /// Makes room for the condition of a filter with this text, before it is
-    /// compiled. `replaced` is the name of the filter whose view the page is
-    /// likely to close when this one is open: it does not count.
+    /// compiled. One that somebody uses already needs no more.
+    ///
+    /// What the new view will replace does not count: the newest open view of the
+    /// same list, and the newest one that is still being compiled, because the user
+    /// goes on typing. If the page then closes neither, three of the largest filters
+    /// are open at most.
     ///
     /// # Errors
     ///
     /// `filter` when it, or all conditions together, would take too much. The
     /// protocol has no code of its own for this, and with this one the page keeps
     /// the old view and says it at the filter.
-    pub fn room(&self, name: &str, text: &str, replaced: Option<&str>) -> Result<Room, Failure> {
-        self.room_for(name, filter_bytes(text, threads()), replaced)
+    pub fn room(&self, name: &str, text: &str, list: &List) -> Result<Room, Failure> {
+        if let Some(room) = self.share(name, list) {
+            return Ok(room);
+        }
+        // Without the lock: the text can be long.
+        self.room_for(name, filter_bytes(text, threads()), list)
     }
 
-    fn room_for(&self, name: &str, bytes: u64, replaced: Option<&str>) -> Result<Room, Failure> {
-        let refused = |message: &str| Err(Failure::new(ErrorCode::Filter, message));
-        if bytes > self.max_bytes {
-            return refused(
-                "This filter needs too much memory. Use fewer or simpler regular expressions.",
-            );
-        }
+    /// Room for one more view of a filter that somebody uses.
+    fn share(&self, name: &str, list: &List) -> Option<Room> {
+        let mut uses = lock(&self.uses);
+        let is_live = uses.by_name.get(name).is_some_and(Use::is_live);
+        is_live.then(|| self.add(&mut uses, name, 0, list))
+    }
+
+    fn room_for(&self, name: &str, bytes: u64, list: &List) -> Result<Room, Failure> {
         let mut uses = lock(&self.uses);
         // Those that neither a view nor a kept result needs any more.
-        uses.retain(|_, one| one.pending > 0 || one.slot.strong_count() > 0);
-        let others = uses.iter().filter(|(other, one)| {
-            *other != name && Some(other.as_str()) != replaced && one.is_live()
-        });
-        let others: u64 = others.map(|(_, one)| one.bytes).sum();
-        if bytes >= self.small_bytes && others + bytes > self.max_bytes {
-            return refused("The open filters need too much memory. Clear one of them first.");
+        uses.by_name
+            .retain(|_, one| !one.rooms.is_empty() || one.slot.strong_count() > 0);
+        // It can have come meanwhile.
+        if !uses.by_name.get(name).is_some_and(Use::is_live) {
+            let checked = self.limits.check(&uses, name, bytes, list);
+            checked.map_err(|message| Failure::new(ErrorCode::Filter, message))?;
         }
-        let one = uses.entry(name.to_owned()).or_insert_with(|| Use {
+        Ok(self.add(&mut uses, name, bytes, list))
+    }
+
+    /// `bytes` matters only when nothing is known of the filter yet.
+    fn add(&self, uses: &mut Uses, name: &str, bytes: u64, list: &List) -> Room {
+        uses.last += 1;
+        let number = uses.last;
+        let one = uses.by_name.entry(name.to_owned());
+        let one = one.or_insert_with(|| Use {
             slot: Weak::new(),
-            pending: 0,
+            rooms: Vec::new(),
             bytes,
         });
-        one.pending += 1;
-        Ok(Room {
+        one.rooms.push(Holder {
+            number,
+            list: list.clone(),
+            is_open: false,
+        });
+        Room {
             conditions: self.clone(),
             name: name.to_owned(),
-        })
+            number,
+        }
+    }
+
+    /// Whether anybody uses the filter of this name.
+    #[cfg(test)]
+    pub fn has(&self, name: &str) -> bool {
+        let uses = lock(&self.uses);
+        uses.by_name.get(name).is_some_and(Use::is_live)
+    }
+}
+
+impl Limits {
+    /// Whether there is room for a condition of this size, or what to tell.
+    fn check(self, uses: &Uses, name: &str, bytes: u64, list: &List) -> Result<(), &'static str> {
+        if bytes > self.all {
+            return Err(TOO_LARGE);
+        }
+        let replaced = [true, false].map(|is_open| uses.replaced(list, is_open));
+        let others = uses.by_name.iter().filter(|(other, one)| {
+            *other != name && !replaced.contains(&Some(other.as_str())) && one.is_live()
+        });
+        let is_small = bytes < self.small;
+        // The large ones have to fit beside all others, the small ones beside the
+        // small ones.
+        let others = others
+            .map(|(_, one)| one.bytes)
+            .filter(|other| !is_small || *other < self.small)
+            .sum::<u64>();
+        let most = if is_small { self.all_small } else { self.all };
+        let is_allowed = is_small && uses.rooms_of(list.tab) < SMALL_ALWAYS;
+        if is_allowed || others + bytes <= most {
+            Ok(())
+        } else {
+            Err(NO_ROOM)
+        }
+    }
+}
+
+impl Uses {
+    /// How many views with a filter a tab has or will have.
+    fn rooms_of(&self, tab: u64) -> usize {
+        let rooms = self.by_name.values().flat_map(|one| &one.rooms);
+        rooms.filter(|room| room.list.tab == tab).count()
+    }
+
+    /// The name of the filter whose view will be closed when the next one of this
+    /// list is open: that of the newest one. `None` when another view has it, too.
+    fn replaced(&self, list: &List, is_open: bool) -> Option<&str> {
+        let rooms = self.by_name.iter().flat_map(|(name, one)| {
+            let rooms = one.rooms.iter();
+            rooms.map(move |room| (room, name.as_str(), one.rooms.len() == 1))
+        });
+        let own = rooms.filter(|(room, ..)| room.is_open == is_open && room.list == *list);
+        let (_, name, is_only) = own.max_by_key(|(room, ..)| room.number)?;
+        is_only.then_some(name)
     }
 }
 
 impl Room {
-    /// Puts the condition into its place, or drops it when there is one already.
-    pub fn place(self, condition: Condition) -> Placed {
+    /// The condition, if somebody has compiled it already.
+    pub fn find(&self) -> Option<Placed> {
         let mut uses = lock(&self.conditions.uses);
-        let known = uses.get(&self.name).and_then(|one| one.slot.upgrade());
-        if let Some(placed) = known.as_ref().and_then(|slot| slot.placed()) {
-            return placed;
+        let one = uses.by_name.get_mut(&self.name)?;
+        let placed = one.slot.upgrade()?.placed()?;
+        one.opened(self.number);
+        Some(placed)
+    }
+
+    /// Puts the condition into its place, or drops it when there is one already.
+    pub fn place(&self, condition: Condition) -> Placed {
+        let mut uses = lock(&self.conditions.uses);
+        let one = uses.by_name.get_mut(&self.name);
+        let known = one.as_ref().and_then(|one| one.slot.upgrade());
+        let there = known.as_ref().and_then(|slot| slot.placed());
+        let placed = there.unwrap_or_else(|| {
+            let slot = known.unwrap_or_default();
+            let condition = Arc::new(condition);
+            *lock(&slot.condition) = Arc::downgrade(&condition);
+            Placed { slot, condition }
+        });
+        if let Some(one) = one {
+            one.slot = Arc::downgrade(&placed.slot);
+            one.opened(self.number);
         }
-        let slot = known.unwrap_or_default();
-        let condition = Arc::new(condition);
-        *lock(&slot.condition) = Arc::downgrade(&condition);
-        if let Some(one) = uses.get_mut(&self.name) {
-            one.slot = Arc::downgrade(&slot);
+        placed
+    }
+}
+
+impl Use {
+    fn opened(&mut self, number: u64) {
+        let own = self.rooms.iter_mut().find(|room| room.number == number);
+        if let Some(room) = own {
+            room.is_open = true;
         }
-        Placed { slot, condition }
     }
 }
 
 impl Drop for Room {
     fn drop(&mut self) {
-        if let Some(one) = lock(&self.conditions.uses).get_mut(&self.name) {
-            one.pending -= 1;
+        if let Some(one) = lock(&self.conditions.uses).by_name.get_mut(&self.name) {
+            one.rooms.retain(|room| room.number != self.number);
         }
     }
 }
@@ -220,81 +356,184 @@ mod tests {
     use bigjson_core::cond::compile;
 
     use super::*;
+    use crate::protocol::PathStep;
 
-    /// The one after another, or why not.
-    fn open(all: &Conditions, name: &str, bytes: u64, replaced: Option<&str>) -> Option<Placed> {
-        let room = all.room_for(name, bytes, replaced).ok()?;
-        Some(room.place(compile("a = 1").expect("it compiles")))
+    fn conditions() -> Conditions {
+        Conditions::with_limits(Limits {
+            all: 100,
+            small: 10,
+            all_small: 50,
+        })
     }
 
-    fn refusal(all: &Conditions, bytes: u64) -> String {
-        let failure = all.room_for("other", bytes, None).err().expect("no room");
-        assert_eq!(failure.code, ErrorCode::Filter);
-        failure.message
+    /// The list on the screen of a tab.
+    fn list(tab: u64) -> List {
+        List {
+            tab,
+            file: FileId(1),
+            container: ContainerPath(Vec::new()),
+        }
+    }
+
+    fn room(all: &Conditions, name: &str, bytes: u64, list: List) -> Result<Room, String> {
+        all.room_for(name, bytes, &list).map_err(|failure| {
+            assert_eq!(failure.code, ErrorCode::Filter);
+            failure.message
+        })
+    }
+
+    /// The place of a view that is open.
+    fn open(
+        all: &Conditions,
+        name: &str,
+        bytes: u64,
+        list: List,
+    ) -> Result<(Room, Placed), String> {
+        let room = room(all, name, bytes, list)?;
+        let placed = room.find();
+        let compiled = || compile("a = 1").expect("it compiles");
+        let placed = placed.unwrap_or_else(|| room.place(compiled()));
+        Ok((room, placed))
+    }
+
+    fn is_full<T>(opened: Result<T, String>) -> bool {
+        opened.err().is_some_and(|message| message == NO_ROOM)
     }
 
     #[test]
     fn open_filters_have_a_limit_together() {
-        assert_eq!(Conditions::default().max_bytes, 1 << 30);
-        assert_eq!(Conditions::default().small_bytes, 16 << 20);
-        let all = Conditions::with_limits(100, 10);
-        let first = open(&all, "1", 60, None).expect("the first");
-        assert!(refusal(&all, 41).contains("Clear one of them"));
-        let second = open(&all, "2", 40, None).expect("it just fits");
+        let limits = Conditions::default().limits;
+        assert_eq!(
+            (limits.all, limits.small, limits.all_small),
+            (1 << 30, 16 << 20, 1 << 30)
+        );
+        let all = conditions();
+        let (first_room, first) = open(&all, "1", 60, list(1)).expect("the first");
+        assert!(is_full(open(&all, "2", 41, list(2))));
+        let second = open(&all, "2", 40, list(2)).expect("it just fits");
         // One that is open takes no more memory for another view.
-        assert!(open(&all, "1", 60, None).is_some());
+        drop(open(&all, "1", 60, list(3)).expect("it is there"));
+        // A window still has it.
+        drop(first_room);
+        assert!(is_full(open(&all, "3", 41, list(3))));
         // Its result is kept, without the condition.
         let kept = first.slot();
         drop(first);
-        assert!(all.find("1").is_none());
-        let again = open(&all, "1", 60, None).expect("there is room again");
-        assert!(Arc::ptr_eq(&again.slot(), &kept));
+        let again = open(&all, "1", 60, list(1)).expect("there is room again");
+        assert!(Arc::ptr_eq(&again.1.slot(), &kept));
         drop((second, again));
-        assert!(open(&all, "3", 100, None).is_some());
+        assert!(open(&all, "3", 100, list(3)).is_ok());
     }
 
     #[test]
-    fn a_small_filter_is_always_allowed() {
-        let all = Conditions::with_limits(100, 10);
-        let _large = open(&all, "1", 100, None).expect("the first");
-        assert!(open(&all, "2", 9, None).is_some());
-        assert!(refusal(&all, 10).contains("Clear one of them"));
+    fn a_small_filter_needs_no_room_beside_large_ones() {
+        let all = conditions();
+        let _large = open(&all, "1", 100, list(1)).expect("the first");
+        let small: Vec<_> = (0..3)
+            .map(|n| open(&all, &format!("small {n}"), 9, list(2)))
+            .collect();
+        assert!(small.iter().all(Result::is_ok));
+        assert!(is_full(open(&all, "2", 10, list(3))));
+    }
+
+    #[test]
+    fn small_filters_have_a_limit_together() {
+        let all = conditions();
+        let place = |tab: u64, step: u64| List {
+            container: ContainerPath(vec![PathStep::Position(step)]),
+            ..list(tab)
+        };
+        let mut small: Vec<_> = (0..5)
+            .map(|n| open(&all, &format!("small {n}"), 9, place(1, n)).expect("there is room"))
+            .collect();
+        assert!(is_full(open(&all, "6", 9, place(1, 6))));
+        small.push(open(&all, "6", 5, place(1, 6)).expect("it just fits"));
+        // The first two of each tab are allowed all the same, those included that
+        // are not compiled yet.
+        let _first = open(&all, "7", 9, place(2, 0)).expect("the first of its tab");
+        let _second = room(&all, "8", 9, place(2, 1)).expect("the second");
+        assert!(is_full(room(&all, "9", 9, place(2, 2))));
+        // The next filter of the same list takes the place of the one before.
+        assert!(room(&all, "10", 1, place(2, 0)).is_err());
+        small.truncate(2);
+        assert!(room(&all, "10", 9, place(2, 2)).is_ok());
     }
 
     #[test]
     fn one_that_is_too_large_alone_is_refused() {
-        let all = Conditions::with_limits(100, 10);
-        let alone = refusal(&all, 101);
-        assert!(
-            alone.starts_with("This filter needs too much memory"),
-            "{alone}"
-        );
-        let failure = all.room_for("2", 101, Some("1")).err();
-        assert_eq!(failure.expect("no room").message, alone);
+        let all = conditions();
+        let _open = open(&all, "1", 60, list(1)).expect("the first");
+        for tab in [1, 2] {
+            let refused = open(&all, "2", 101, list(tab)).err();
+            assert_eq!(refused.expect("no room"), TOO_LARGE);
+        }
     }
 
     #[test]
     fn a_filter_may_replace_another() {
-        let all = Conditions::with_limits(100, 10);
-        let _first = open(&all, "1", 90, None).expect("the first");
-        let second = open(&all, "2", 90, Some("1"));
-        let _second = second.expect("the first one goes when this one is there");
-        // But it did not go.
-        assert!(open(&all, "3", 90, Some("2")).is_none());
+        let all = conditions();
+        let first = open(&all, "1", 90, list(1)).expect("the first");
+        assert!(is_full(open(&all, "2", 90, list(2))));
+        let other_file = List {
+            file: FileId(2),
+            ..list(1)
+        };
+        assert!(is_full(open(&all, "2", 90, other_file)));
+        let inside = List {
+            container: ContainerPath(vec![PathStep::Position(0)]),
+            ..list(1)
+        };
+        assert!(is_full(open(&all, "2", 90, inside)));
+        let second = open(&all, "2", 90, list(1));
+        let second = second.expect("the first one goes when this one is there");
+        // But it did not go, and only the newest one will.
+        assert!(is_full(open(&all, "3", 90, list(1))));
+        drop(first);
+        let third = open(&all, "3", 90, list(1)).expect("only the second is there");
+        drop(second);
+        // Another view needs the third one, too.
+        let _shared = open(&all, "3", 90, list(2)).expect("it is there");
+        assert!(is_full(open(&all, "4", 90, list(1))));
+        drop(third);
+    }
+
+    #[test]
+    fn the_newest_filter_is_the_one_that_is_replaced() {
+        let all = conditions();
+        let _oldest = open(&all, "1", 40, list(1)).expect("the first");
+        let _newest = open(&all, "2", 60, list(1)).expect("there is room");
+        assert!(is_full(open(&all, "3", 61, list(1))));
+        assert!(open(&all, "3", 60, list(1)).is_ok());
+    }
+
+    /// The user types on while the filter before is still being compiled.
+    #[test]
+    fn a_filter_may_replace_one_that_is_not_compiled_yet() {
+        let all = conditions();
+        let _open = open(&all, "1", 90, list(1)).expect("the first");
+        let typed = room(&all, "2", 90, list(1)).expect("it replaces the first");
+        assert!(is_full(room(&all, "3", 90, list(2))));
+        let next = room(&all, "3", 90, list(1)).expect("it replaces both");
+        // Not one more: these three can all be there in the end.
+        assert!(is_full(room(&all, "4", 90, list(1))));
+        drop(typed);
+        let _last = room(&all, "4", 90, list(1)).expect("the second was given up");
+        drop(next);
     }
 
     /// Many come at once: they are refused before they are compiled.
     #[test]
     fn a_filter_counts_before_it_is_compiled() {
-        let all = Conditions::with_limits(100, 10);
-        let room = all.room_for("1", 60, None).expect("there is room");
-        assert!(all.room_for("2", 60, None).is_err());
+        let all = conditions();
+        let first = room(&all, "1", 60, list(1)).expect("there is room");
+        assert!(first.find().is_none());
+        assert!(is_full(room(&all, "2", 60, list(2))));
         // The same one counts once.
-        let same = all.room_for("1", 60, None).expect("there is room");
-        drop(room);
-        assert!(all.room_for("2", 60, None).is_err());
+        let same = room(&all, "1", 60, list(2)).expect("there is room");
+        drop(first);
+        assert!(is_full(room(&all, "2", 60, list(3))));
         // It did not compile.
         drop(same);
-        assert!(all.room_for("2", 60, None).is_ok());
+        assert!(room(&all, "2", 60, list(3)).is_ok());
     }
 }
