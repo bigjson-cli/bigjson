@@ -6,6 +6,13 @@ import { generate } from './program.ts';
 
 /** The keys that the dialog lists. A new one needs a step below. */
 const LISTED = [
+  '/',
+  'Enter',
+  'Tab',
+  '↓',
+  'Ctrl Space',
+  '↑ ↓ Enter',
+  'Esc',
   '↑ ↓',
   'Space',
   'PgUp PgDn',
@@ -16,6 +23,7 @@ const LISTED = [
   /click$/,
   /O$/,
   '?',
+  'Shift click',
   'Esc',
   '↑ ↓ Home End',
   '→ ←',

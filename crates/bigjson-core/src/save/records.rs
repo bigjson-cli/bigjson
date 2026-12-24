@@ -24,7 +24,7 @@ const GAP_MAX_BYTES: u64 = 16 * KIB;
 const BUFFER_BYTES: usize = 256 * 1024;
 
 /// Writes all records of `matches` to `file`, which is empty, and flushes it to
-/// the disk. `target` is only named in errors.
+/// the disk. `target` is only named in errors. Also gives the size of the file.
 pub(super) fn write(
     container: &dyn Container,
     matches: &mut dyn Matching,
@@ -32,7 +32,7 @@ pub(super) fn write(
     file: impl Output,
     target: &Path,
     cancel: &Cancel,
-) -> Result<Exported, Error> {
+) -> Result<(Exported, u64), Error> {
     let mut writer = Writer {
         format,
         out: BufWriter::with_capacity(BUFFER_BYTES, file),
@@ -177,7 +177,7 @@ impl<W: Output> Writer<'_, W> {
             .map_err(|error| self.failed(error))
     }
 
-    fn finish(mut self, cancel: &Cancel) -> Result<Exported, Error> {
+    fn finish(mut self, cancel: &Cancel) -> Result<(Exported, u64), Error> {
         if self.format == FileKind::Json {
             let is_empty = self.done.records == 0;
             self.bytes(if is_empty { b"[]\n" } else { b"\n]\n" })?;
@@ -190,7 +190,7 @@ impl<W: Output> Writer<'_, W> {
         }
         let synced = self.out.get_mut().sync();
         synced.map_err(|error| self.failed(error))?;
-        Ok(self.done)
+        Ok((self.done, self.length))
     }
 
     fn failed(&self, reason: io::Error) -> Error {

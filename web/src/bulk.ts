@@ -58,6 +58,7 @@ export function mountExport(session: Session): { open(): void } {
 
 function openExport(session: Session, place: Place): void {
   const filter = place.filter?.text ?? '';
+  const { windows } = place;
   const path = h('input.text-input.mono', {
     value: suggestedPath(place.file.info),
     ...{ autocomplete: 'off', spellcheck: false },
@@ -74,6 +75,15 @@ function openExport(session: Session, place: Place): void {
   const problem = h('p.dialog-error', { role: 'alert', hidden: true });
   /** Of the export that runs. */
   let running: AbortController | null = null;
+  let isClosed = false;
+  /** Whether a file may be replaced. */
+  let question: Dialog | null = null;
+
+  /**
+   * What the dialog speaks of is what an export would write. The same filter in a view
+   * that was opened again is another one: the file may have changed.
+   */
+  const isCurrent = () => !isClosed && session.place === place && place.windows === windows;
 
   const field = (label: string, control: HTMLElement) => h('label', {}, h('span', {}, label), control);
   const body = h(
@@ -103,13 +113,14 @@ function openExport(session: Session, place: Place): void {
   const dialog: Dialog = openDialog({
     title: 'Export matching records',
     body,
-    actions: [{ label: 'Cancel' }, download, ...(session.readOnly ? [] : [toPath])],
+    actions: [{ label: 'Cancel', run: cancel }, download, ...(session.readOnly ? [] : [toPath])],
     onClose: () => {
+      isClosed = true;
       for (const stop of stops) stop();
       running?.abort();
     },
   });
-  const [, downloadButton, exportButton] = dialog.buttons;
+  const [cancelButton, downloadButton, exportButton] = dialog.buttons;
 
   function showAmount(): void {
     const { count } = place;
@@ -125,9 +136,25 @@ function openExport(session: Session, place: Place): void {
     broken.textContent = isLeftOut ? text : '';
   }
 
+  /** Without an export it closes the dialog. */
+  function cancel(): boolean {
+    if (!running) return true;
+    // Until the end is known, the file may be there or not.
+    running.abort();
+    showState();
+    return false;
+  }
+
+  function close(): void {
+    question?.close();
+    dialog.close();
+  }
+
   function showState(): void {
     const isRunning = running !== null;
-    state.textContent = isRunning ? 'Exporting…' : '';
+    const isStopping = running?.signal.aborted ?? false;
+    state.textContent = isStopping ? 'Stopping…' : isRunning ? 'Exporting…' : '';
+    if (cancelButton) cancelButton.disabled = isStopping;
     path.disabled = isRunning;
     format.disabled = isRunning;
     if (downloadButton) downloadButton.disabled = isRunning;
@@ -142,6 +169,10 @@ function openExport(session: Session, place: Place): void {
   /** @param to  `null` is a download */
   async function write(to: string | null, overwrite = false): Promise<void> {
     if (running) return;
+    if (!isCurrent()) {
+      close();
+      return;
+    }
     const run = new AbortController();
     running = run;
     tell(null);
@@ -153,14 +184,21 @@ function openExport(session: Session, place: Place): void {
     };
     try {
       const answer = await session.exportMatches(fields, run.signal);
-      if (run.signal.aborted) return;
       running = null;
-      dialog.close();
-      if ('download' in answer) startDownload(answer.download);
-      session.tell(resultOf(answer)); // a message in a dialog would go with it
+      close();
+      const isStopped = run.signal.aborted;
+      if ('download' in answer) {
+        if (isStopped) return; // nobody fetches it, and the server deletes it
+        startDownload(answer.download);
+      }
+      // A message in a dialog would go with it.
+      session.tell(resultOf(answer) + (isStopped ? ' before it was stopped' : ''));
     } catch (error) {
-      if (run.signal.aborted) return;
       running = null;
+      if (run.signal.aborted) {
+        close();
+        return;
+      }
       showState();
       const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
       if (refused.code === 'exists' && to !== null) askToReplace(to);
@@ -175,10 +213,13 @@ function openExport(session: Session, place: Place): void {
       tell(`${name} is open here. Choose another name.`);
       return;
     }
-    openDialog({
+    question = openDialog({
       title: 'Replace the file',
       body: h('p', {}, `${name} exists. Replace it?`),
       actions: [{ label: 'Cancel' }, { label: 'Replace', primary: true, run: () => void write(to, true) }],
+      onClose: () => {
+        question = null;
+      },
     });
   }
 
@@ -195,9 +236,10 @@ function openExport(session: Session, place: Place): void {
     session.on('count', showAmount),
     // What the dialog speaks of is not on screen any more.
     session.on('filter place files', () => {
-      if (session.place !== place || place.filter?.text !== filter) dialog.close();
+      if (!isCurrent()) close();
     }),
   ];
   showAmount();
   showState();
+  (session.readOnly ? downloadButton : path)?.focus();
 }

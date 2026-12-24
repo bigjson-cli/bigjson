@@ -5,18 +5,20 @@
 mod support;
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use bigjson::server::testing::offer_download;
+use bigjson::cli::Options;
+use bigjson::server::testing::{Hooks, offer_download, running_downloads, runtime, start_with};
+use clap::Parser;
 use percent_encoding::percent_decode_str;
 use support::http::{Answer, connect, read_head, write_head};
 use support::server::{Place, Server, is_empty};
 
 /// The folder in which files wait for their download.
 fn folder(place: &Place) -> PathBuf {
-    place.folders().copies.with_file_name("downloads")
+    place.folders().downloads()
 }
 
 fn offer(server: &Server, bytes: &[u8], name: &str) -> String {
@@ -167,11 +169,18 @@ fn the_name_of_a_download_is_only_a_name() {
 
 #[test]
 fn the_files_go_when_the_server_stops() {
-    let server = Server::new();
-    offer(&server, b"1", "a.json");
-    assert!(!is_empty(&folder(&server.place)));
-    let place = server.stop();
+    let place = Place::new();
+    let options = Options::try_parse_from(["bigjson", "--port", "0"]).expect("options");
+    let runtime = runtime().expect("a runtime");
+    let server = runtime.block_on(start_with(options, place.folders(), Hooks::default()));
+    let server = server.expect("the server starts");
+    let _ = offer_download(&server, b"1", "a.json", None);
+    assert!(!is_empty(&folder(&place)));
+    runtime.block_on(server.stop());
+    // The runtime still runs, and with it the timer of the offer. So it is the
+    // end of the server that deletes, and not the end of everything.
     assert!(is_empty(&folder(&place)));
+    drop(runtime);
 }
 
 /// Asks for a download and reads only the head of the answer.
@@ -235,6 +244,31 @@ fn a_download_that_breaks_off_leaves_no_file() {
 }
 
 #[test]
+fn a_download_that_nobody_reads_is_ended() {
+    let hooks = Hooks {
+        download_pause_max: Some(Duration::from_millis(100)),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let id = offer(&server, &vec![7; LARGE / 4], "a.json");
+    let (mut stream, length) = begin(&server, &id);
+    // The client is still there, and reads nothing.
+    wait_until("the download is ended", || {
+        running_downloads(server.running()) == 0
+    });
+    assert!(is_empty(&folder(&server.place)));
+    // The server closes the connection by itself. A client that still reads
+    // nothing learns it when it writes.
+    wait_until("the connection is closed", || {
+        (&stream).write_all(b"x").is_err()
+    });
+    let mut rest = Vec::new();
+    // The connection may also be reset.
+    let _ = stream.read_to_end(&mut rest);
+    assert!((rest.len() as u64) < length);
+}
+
+#[test]
 fn the_end_of_the_server_ends_a_download() {
     let server = Server::new();
     let id = offer(&server, &vec![7; LARGE / 4], "a.json");
@@ -255,10 +289,17 @@ fn files_of_an_earlier_run_are_deleted() {
     let now = SystemTime::now();
     let day = Duration::from_secs(24 * 60 * 60);
     let hour = Duration::from_secs(60 * 60);
+    let [now_, today, yesterday] = ["0", "a", "f"].map(|digit| digit.repeat(32));
+    // What an export that was cut off leaves.
+    let unfinished = format!(".{yesterday}.bigjson-0123456789abcdef.tmp");
+    // Not a name that bigjson gives.
+    let theirs = "old.pdf".to_owned();
     for (name, age) in [
-        ("now", Duration::ZERO),
-        ("today", day - hour),
-        ("yesterday", day + hour),
+        (&now_, Duration::ZERO),
+        (&today, day - hour),
+        (&yesterday, day + hour),
+        (&unfinished, day + hour),
+        (&theirs, day * 30),
     ] {
         let file = fs::File::create(folder.join(name)).expect("a file");
         file.set_modified(now - age).expect("a time");
@@ -269,9 +310,55 @@ fn files_of_an_earlier_run_are_deleted() {
         .map(|entry| entry.expect("an entry").file_name())
         .collect();
     left.sort();
-    assert_eq!(left, ["now", "today"]);
+    assert_eq!(left, [now_.as_str(), &today, &theirs]);
     // Another run may still need them.
     drop(server.stop());
+}
+
+/// A start deletes old files, and only in a folder of its own.
+#[cfg(unix)]
+#[test]
+fn a_start_deletes_nothing_behind_a_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    // Behind a link not even a name such as bigjson gives makes a file its own.
+    let like_ours = "a".repeat(32);
+
+    for (link, theirs) in [
+        // The folder itself, and one beside a folder that is a link.
+        ("downloads", "home/downloads"),
+        ("copies", "home/copies"),
+    ] {
+        let place = Place::new();
+        let home = place.path("home");
+        for folder in ["copies", "downloads"] {
+            fs::create_dir_all(home.join(folder)).expect("a folder");
+            let mode = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(home.join(folder), mode).expect("a mode");
+            for name in ["old.pdf", &like_ours] {
+                let file = fs::File::create(home.join(folder).join(name)).expect("a file");
+                let month = Duration::from_secs(30 * 24 * 60 * 60);
+                file.set_modified(SystemTime::now() - month)
+                    .expect("a time");
+            }
+        }
+        fs::create_dir_all(place.data().join("cache")).expect("a folder");
+        symlink(place.path(theirs), place.data().join("cache").join(link)).expect("a link");
+        let server = place.start(&["--clear-cache"]);
+        if link == "copies" {
+            offer(&server, b"1", "a.json");
+        }
+        let place = server.stop();
+        let server = place.start(&[]);
+        for folder in ["copies", "downloads"] {
+            let folder = server.path("home").join(folder);
+            for name in ["old.pdf", &like_ours] {
+                assert!(folder.join(name).exists(), "{link}: {folder:?}, {name}");
+            }
+            let mode = fs::metadata(&folder).expect("it is there").permissions();
+            assert_eq!(mode.mode() & 0o777, 0o755, "{link}: {folder:?}");
+        }
+    }
 }
 
 #[cfg(unix)]

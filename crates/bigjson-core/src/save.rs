@@ -91,11 +91,11 @@ fn export_through<O: Output>(
     let (file, temporary) = target.begin()?;
     // The file is closed when this returns, also after an error. Only then can
     // Windows delete it or give it another name.
-    let done = records::write(container, matches, format, disk(file), path, cancel)?;
+    let (done, size) = records::write(container, matches, format, disk(file), path, cancel)?;
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    target.finish(temporary)?;
+    target.finish(temporary, size)?;
     Ok(done)
 }
 

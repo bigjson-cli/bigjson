@@ -1,4 +1,530 @@
+// The filter bar: the input with its colours, errors and completion list. What a
+// text means, only the server knows.
+import { CompletionList, cut, replaceText } from './completion.ts';
+import { $, h, icon } from './dom.ts';
+import type { Place } from './files.ts';
+import { formatCount, formatPercent } from './format.ts';
+import { arrowKeys, closePopover, openPopover, togglePopover } from './layers.ts';
+import type { AnalyzeAnswer, HistoryEntry, Token, ViewCount } from './protocol/index.ts';
 import type { Session } from './session.ts';
 
-/** The filter bar: the input with its colours, errors, completion, history and cheat sheet. Package 2d. */
-export function mountFilterBar(_session: Session, _signal: AbortSignal): void {}
+/** So long an unfinished condition is not yet called an error. */
+const PATIENCE = 800;
+/**
+ * A longer text is neither coloured nor checked while it is typed: the input
+ * shows it by itself. A copy of it in spans, on each key, would stop the page.
+ */
+const COLOURED_LENGTH = 20_000;
+/** So much of a message of the server, and of a filter of the history, is shown. */
+const SHOWN_MESSAGE = 300;
+
+const PLACEHOLDER = 'Filter records, e.g. level == "error" and latency_ms > 500';
+
+/** A refusal that the session does not keep, because nothing is wrong with the text itself. */
+const failures = new WeakMap<Place, { draft: string; message: string }>();
+
+/** The newest application in each place: an older one has nothing to tell any more. */
+const newestCalls = new WeakMap<Place, symbol>();
+
+/**
+ * Applies a condition, or with `add` joins it to the applied filter. A refusal
+ * that is about no place in the text is kept here, so that the bar can show it.
+ * The session tells such a reason as a notice, which the page also shows as a toast.
+ */
+export async function applyFilter(session: Session, text: string, add = false): Promise<void> {
+  const { place } = session;
+  if (!place) return;
+  const call = Symbol('apply');
+  newestCalls.set(place, call);
+  if (failures.delete(place)) session.emit('filter');
+  let told: string | null = null;
+  const stop = session.on('notice', () => {
+    told = session.notice;
+    // The reason of this call comes in the same turn as its result. Anything
+    // told in an earlier turn is about something else.
+    setTimeout(() => {
+      told = null;
+    });
+  });
+  const applying = add ? session.useCondition(text, true) : session.setFilter(text);
+  const { draft } = place; // the text that is applied
+  const isApplied = await applying;
+  stop();
+  const isStale = newestCalls.get(place) !== call || place.draft !== draft;
+  if (isApplied || isStale || place.refused || told === null) return;
+  failures.set(place, { draft, message: told });
+  session.emit('filter');
+}
+
+/** Puts a path where the caret is, with a space where one is needed. */
+export function insertPath(path: string): void {
+  const input = $('query') as HTMLInputElement;
+  const { value } = input;
+  const from = input.selectionStart ?? value.length;
+  const to = input.selectionEnd ?? from;
+  const before = from > 0 && !/[\s(,[]/.test(value[from - 1] ?? '') ? ' ' : '';
+  const after = /^[\s),\]]/.test(value.slice(to)) ? '' : ' ';
+  replaceText(input, from, to, before + path + after);
+}
+
+/** What is wrong with the text in the input. No place: the whole of it. */
+interface Wrong {
+  message: string;
+  start?: number;
+  end?: number;
+}
+
+export function mountFilterBar(session: Session, signal: AbortSignal): void {
+  const input = $('query') as HTMLInputElement;
+  const mirror = $('query-mirror');
+  const box = $('query-box');
+  const summary = $('filter-summary');
+  const clearButton = $('filter-clear');
+  const messageLine = $('filter-error');
+
+  /** The newest answer, and what it is about. */
+  let analysis: { place: Place; text: string; answer: AnalyzeAnswer } | null = null;
+  /** The text for which an answer is wanted or has come, so that none is asked twice. */
+  let asked: { place: Place; text: string } | null = null;
+  let isListWanted = false;
+  let frame: number | null = null;
+  /** `Enter` or leaving the input: a message is not held back any more. */
+  let isImpatient = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** What the message under the input is about; `null` while there is none. */
+  let shown: { text: string; isFailure: boolean } | null = null;
+
+  input.placeholder = PLACEHOLDER;
+  const completion = new CompletionList(input, {
+    want() {
+      isListWanted = true;
+      asked = null;
+      request();
+    },
+    drop() {
+      isListWanted = false;
+    },
+  });
+
+  // -------------------------------------------------------------- the server
+
+  /** One request for the last text and caret of a frame. */
+  function request(): void {
+    if (frame !== null) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      void analyse();
+    });
+  }
+
+  async function analyse(): Promise<void> {
+    const { place } = session;
+    const text = input.value;
+    if (!place || text.length > COLOURED_LENGTH || (!text.trim() && !isListWanted)) return;
+    const wanted = { place, text };
+    asked = wanted;
+    const cursor = input.selectionStart ?? text.length;
+    const answer = await session.analyze(text, cursor);
+    const isDropped = !answer || session.place !== place || input.value !== text;
+    // Nothing more comes for this request: the text may be asked again.
+    if (isDropped && asked === wanted) asked = null;
+    if (session.place !== place || input.value !== text) return;
+    if (!answer) {
+      // A message about another text does not stay.
+      if (shown && shown.text !== text) hideError();
+      return;
+    }
+    analysis = { place, text, answer };
+    paint();
+    showError();
+    if (isListWanted) completion.show(text, cursor, answer.completions);
+  }
+
+  // -------------------------------------------------------------- painting
+
+  /** The answer for what stands in the input. */
+  const answerNow = () =>
+    analysis && analysis.place === session.place && analysis.text === input.value ? analysis.answer : null;
+
+  /** `undefined`: not known yet, and the earlier message stays. */
+  function wrongNow(): Wrong | null | undefined {
+    const { place } = session;
+    if (!place) return null;
+    if (place.refused) return place.refused;
+    const failure = failures.get(place);
+    if (failure?.draft === place.draft) return { message: failure.message };
+    if (!input.value.trim() || input.value.length > COLOURED_LENGTH) return null;
+    const answer = answerNow();
+    return answer ? answer.error : undefined;
+  }
+
+  /** The input's own text is transparent; this coloured copy lies behind it. */
+  function paint(): void {
+    const text = input.value;
+    const isPlain = text.length > COLOURED_LENGTH;
+    input.classList.toggle('plain', isPlain);
+    clearButton.hidden = !text && !session.place?.filter;
+    if (isPlain) {
+      mirror.replaceChildren();
+      return;
+    }
+    const wrong = wrongNow();
+    const marked = wrong?.start === undefined ? null : visibleSpan(text, wrong.start, wrong.end ?? 0);
+    const parts: HTMLElement[] = [];
+    let at = 0;
+    const add = (from: number, to: number, type: string) => {
+      if (from >= to) return;
+      const span = h('span', {}, text.slice(from, to));
+      span.className = type;
+      if (marked && from < marked.end && to > marked.start) span.classList.add('wrong');
+      parts.push(span);
+    };
+    const tokens: readonly Token[] = answerNow()?.tokens ?? [];
+    for (const { start, end, type } of tokens) {
+      add(at, start, '');
+      add(Math.max(at, start), end, `t-${type}`);
+      at = Math.max(at, end);
+    }
+    add(at, text.length, '');
+    mirror.replaceChildren(...parts);
+    followScroll();
+  }
+
+  function followScroll(): void {
+    mirror.style.transform = `translateX(${-input.scrollLeft}px)`;
+  }
+
+  function showError(): void {
+    const wrong = wrongNow();
+    if (wrong === undefined) return;
+    clearTimeout(timer);
+    const show = () => {
+      let message = wrong ? cut(wrong.message, SHOWN_MESSAGE) : '';
+      if (wrong?.start !== undefined) message += ` (column ${wrong.start + 1})`;
+      messageLine.textContent = message;
+      messageLine.hidden = !wrong;
+      box.classList.toggle('invalid', Boolean(wrong));
+      const { place } = session;
+      shown = wrong && { text: input.value, isFailure: Boolean(place && failures.has(place)) };
+    };
+    // Half a condition is not a mistake while it is still being typed.
+    const isUnfinished =
+      wrong?.start !== undefined &&
+      wrong.start >= input.value.trimEnd().length - 1 &&
+      document.activeElement === input;
+    if (!isUnfinished || isImpatient || session.place?.refused) {
+      show();
+      return;
+    }
+    // An open completion list already says what may come next.
+    const wait = () => {
+      timer = setTimeout(() => (completion.isOpen ? wait() : show()), PATIENCE);
+    };
+    wait();
+  }
+
+  function hideError(): void {
+    clearTimeout(timer);
+    shown = null;
+    messageLine.hidden = true;
+    messageLine.textContent = '';
+    box.classList.remove('invalid');
+  }
+
+  function showSummary(): void {
+    const { place } = session;
+    // After a fault of the pass nothing is counting; the data view tells what happened.
+    const count = place?.isBroken ? null : (place?.count ?? null);
+    summary.textContent = place?.isDraft ? 'Enter to apply' : resultOf(count);
+  }
+
+  function showState(): void {
+    const { place } = session;
+    if (place && input.value !== place.draft) input.value = place.draft;
+    const failure = place && failures.get(place);
+    if (failure && failure.draft !== place.draft) failures.delete(place);
+    // A refusal that is gone, or a message about another text once this one is
+    // applied: neither waits for an answer.
+    const isGone = shown?.isFailure && !(place && failures.has(place));
+    const isOld = place && !place.isDraft && shown !== null && shown.text !== input.value;
+    if (isGone || isOld) hideError();
+    $('viewport').classList.toggle('stale', Boolean(place?.refused || (place && failures.has(place))));
+    paint();
+    showError();
+    showSummary();
+    const text = input.value;
+    if (place && text.trim() && !answerNow() && !(asked?.place === place && asked.text === text)) request();
+  }
+
+  // -------------------------------------------------------------- the input
+
+  input.addEventListener('input', () => {
+    isImpatient = false;
+    clearTimeout(timer); // a message that still waits was about the text before
+    session.draftFilter(input.value);
+  });
+  input.addEventListener('scroll', followScroll);
+  document.addEventListener('selectionchange', followScroll, { signal });
+  input.addEventListener('blur', () => {
+    isImpatient = true;
+    showError();
+  });
+  input.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      completion.close();
+      isImpatient = true;
+      void applyFilter(session, input.value);
+      showError();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      completion.close();
+      if (session.place?.isDraft) putText(session.place.filter?.text ?? '');
+      else $('viewport').focus();
+    }
+  });
+
+  /** Replaces the whole text as typing would, so that the browser's undo brings it back. */
+  function putText(text: string): void {
+    replaceText(input, 0, input.value.length, text);
+    completion.close();
+  }
+
+  clearButton.onclick = () => {
+    putText('');
+    void applyFilter(session, '');
+  };
+
+  mountHistory(session);
+  mountCheatSheet(session);
+  session.on('filter', showState);
+  session.on('count', showSummary);
+  session.on('place', () => {
+    completion.close();
+    isImpatient = false;
+    hideError();
+    showState();
+  });
+}
+
+/** A click on a filter of a list: it becomes the filter, with Shift it is added to it. */
+function use(session: Session, text: string, event: MouseEvent): void {
+  closePopover();
+  void applyFilter(session, text, event.shiftKey);
+}
+
+// ----------------------------------------------------------------- history
+
+function mountHistory(session: Session): void {
+  const anchor = $('filter-history');
+  let isAsking = false;
+
+  async function open(): Promise<void> {
+    if (isAsking) return;
+    isAsking = true;
+    const input = $('query') as HTMLInputElement;
+    const focused = document.activeElement;
+    const typed = input.value;
+    const entries = await session.history();
+    isAsking = false;
+    // Who has typed on or gone elsewhere meanwhile is not called back.
+    if (document.activeElement !== focused || input.value !== typed) return;
+
+    const list = h('div.menu');
+    /** The rows by their text, so that a button that has the focus stays. */
+    const rows = new Map<string, HTMLElement>();
+    let shown = entries;
+
+    function rowOf({ text, starred }: HistoryEntry): HTMLElement {
+      let row = rows.get(text);
+      if (!row) {
+        row = h(
+          'div.item-row',
+          {},
+          h(
+            'button.item',
+            { type: 'button', onclick: (event: MouseEvent) => use(session, text, event) },
+            h('span.text.mono', {}, cut(text, SHOWN_MESSAGE)),
+          ),
+          h(
+            'button.icon-btn.star',
+            {
+              type: 'button',
+              onclick: () => void star(text),
+            },
+            icon('star'),
+          ),
+        );
+        rows.set(text, row);
+      }
+      const button = row.querySelector('.star') as HTMLElement;
+      button.classList.toggle('on', starred);
+      button.setAttribute('aria-pressed', String(starred));
+      button.setAttribute('aria-label', starred ? 'Remove star' : 'Star');
+      button.title = starred ? 'Remove star' : 'Keep at the top';
+      return row;
+    }
+
+    function fill(next: readonly HistoryEntry[]): void {
+      shown = next;
+      const focused = document.activeElement as HTMLElement | null;
+      const hadFocus = list.contains(focused);
+      // A sort keeps the order inside each half: newest first.
+      const sorted = [...next].sort((a, b) => Number(b.starred) - Number(a.starred));
+      const parts: HTMLElement[] = sorted.map(rowOf);
+      if (next.length === 0) parts.push(h('div.empty-note', {}, 'Filters you use appear here.'));
+      if (next.some(({ starred }) => !starred)) {
+        parts.push(
+          h('hr'),
+          h(
+            'button.item',
+            { type: 'button', onclick: () => void clear() },
+            h('span.text', {}, 'Clear history'),
+          ),
+        );
+      }
+      list.replaceChildren(...parts);
+      if (!hadFocus) return;
+      // A node that is moved loses the focus. One that is gone gives it to the list.
+      if (focused?.isConnected) focused.focus();
+      else (list.querySelector<HTMLElement>('button') ?? list.parentElement)?.focus();
+    }
+
+    async function change(run: () => Promise<void>): Promise<void> {
+      await run(); // the session tells what was refused
+      if (list.isConnected) fill(await session.history());
+    }
+    const star = (text: string) =>
+      change(() => session.star(text, !shown.find((entry) => entry.text === text)?.starred));
+    const clear = () => change(() => session.clearHistory());
+
+    fill(entries);
+    arrowKeys(list, 'button.item');
+    openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: 'Recent filters' });
+  }
+
+  anchor.onclick = () => togglePopover(anchor, () => void open());
+}
+
+// ------------------------------------------------------------- cheat sheet
+
+function mountCheatSheet(session: Session): void {
+  const anchor = $('filter-help');
+  function open(): void {
+    const groups = CHEAT_SHEET.map(([title, examples]) =>
+      h(
+        'section',
+        {},
+        h('h3', {}, title),
+        ...examples.map(([text, meaning]) =>
+          h(
+            'button.example',
+            {
+              type: 'button',
+              title: 'Click to use, Shift-click to add with "and"',
+              onclick: (event: MouseEvent) => use(session, text, event),
+            },
+            h('code', {}, text),
+            h('span', {}, meaning),
+          ),
+        ),
+      ),
+    );
+    const sheet = h('div.cheat', {}, ...groups);
+    openPopover(anchor, sheet, { align: 'right', width: 680, label: 'Filter syntax' });
+  }
+  anchor.onclick = () => togglePopover(anchor, open);
+}
+
+const CHEAT_SHEET: [string, [string, string][]][] = [
+  [
+    'Compare',
+    [
+      ['level == "error"', 'equals'],
+      ['status != 200', 'is not, or is missing'],
+      ['latency_ms > 500', 'also >= < <='],
+      ['ts >= 2026-12-15', 'dates need no quotes'],
+    ],
+  ],
+  [
+    'Text',
+    [
+      ['msg contains "timed out"', 'icontains ignores case'],
+      ['path startswith "/v1/orders"', 'also endswith'],
+      ['msg matches /time(d)? ?out/i', 'regular expression'],
+      ['"connection reset"', 'anywhere in the record'],
+    ],
+  ],
+  [
+    'Sets',
+    [
+      ['status in [500, 502, 503]', 'one of these'],
+      ['service not in ["auth"]', 'none of these'],
+    ],
+  ],
+  [
+    'Existence and types',
+    [
+      ['missing(trace_id)', 'also exists(…)'],
+      ['user.plan == null', 'present, but null'],
+      ['latency_ms is string', 'type of the value'],
+      ['type(tags) == "array"', 'type as text'],
+    ],
+  ],
+  [
+    'Formats',
+    [
+      ['not (user.email is email)', 'also uuid, date-time, url'],
+      ['trace_id is not uuid', 'also ipv4, json, int'],
+    ],
+  ],
+  [
+    'Arrays',
+    [
+      ['items[*].price > 100', 'any element'],
+      ['any(items, price > 100 and qty >= 2)', 'one element, both'],
+      ['count(items, qty > 1) >= 2', 'how many elements'],
+      ['tags contains "beta"', 'holds this value'],
+      ['len(tags) == 0', 'length'],
+    ],
+  ],
+  [
+    'Combine',
+    [
+      ['level == "warn" or level == "error"', 'either'],
+      ['not (level == "info")', 'opposite'],
+      ['(status >= 500 or latency_ms > 5000) and service == "api"', 'group'],
+    ],
+  ],
+  [
+    'Record info',
+    [
+      ['$line > 500000', 'record number'],
+      ['$bytes > 900', 'size of the record'],
+      ['$valid == false', 'broken lines'],
+      ['$raw contains "retry"', 'the raw text'],
+    ],
+  ],
+  [
+    'Calculate and names',
+    [
+      ['end_ms - start_ms > 1000', 'numbers, with spaces around the minus'],
+      ['$key startswith "user_"', 'the name, in an object'],
+    ],
+  ],
+];
+
+/** An error at the very end has no characters of its own: the last word is underlined. */
+function visibleSpan(text: string, start: number, end: number): { start: number; end: number } {
+  if (end > start) return { start, end };
+  const last = text.trimEnd();
+  return { start: Math.max(0, last.search(/\S+$/)), end: last.length };
+}
+
+function resultOf(count: ViewCount | null): string {
+  if (!count || count.cancelled) return '';
+  if (!count.done) return `${formatCount(count.matched)} so far`;
+  const share = count.matched / Math.max(1, count.checked);
+  return `${formatCount(count.matched)} match · ${formatPercent(share, 2)}`;
+}

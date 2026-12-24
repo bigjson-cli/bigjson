@@ -11,10 +11,17 @@ const UNITS: usize = 4_096;
 /// So many bytes of a scan are one unit. A comparison of two values is one, too.
 const UNIT_BYTES: usize = CHUNK_BYTES as usize / UNITS;
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has asked a signal.
+    pub(super) static ASKED: Cell<usize> = const { Cell::new(0) };
+}
+
 /// The signal, and how much was done since it was last asked.
 ///
 /// Every loop of a test whose length depends on the record or on the condition
-/// notes its work here, or scans a text with [`cancel`](Self::cancel). When the
+/// notes its work here, or scans a text with [`cancel`](Self::cancel). So does
+/// every operation on a text of the record, before it begins. When the
 /// answer is "stop", it ends as if there were nothing more. The result is then
 /// wrong, and [`test`](super::eval::test) throws it away: a signal stays set, so
 /// asking once more at the end tells whether anything was left out.
@@ -48,7 +55,8 @@ impl<'c> Watch<'c> {
         }
     }
 
-    /// Notes that a text of this length is about to be scanned.
+    /// Notes that a text is about to be gone through once, by a scan or by any
+    /// other operation, and says whether to do it.
     #[inline]
     pub(super) fn scans(&self, text: &[u8]) -> bool {
         self.go_on(text.len().min(CHUNK_BYTES as usize) / UNIT_BYTES + 1)
@@ -56,6 +64,8 @@ impl<'c> Watch<'c> {
 
     #[cold]
     fn ask(&self) -> bool {
+        #[cfg(test)]
+        ASKED.with(|asked| asked.set(asked.get() + 1));
         let stop = self.cancel.is_cancelled();
         self.left.set(if stop { 0 } else { UNITS });
         !stop

@@ -79,6 +79,13 @@ All in `crates/bigjson-core/`.
 
 - [x] The table after the work; the full checks; each new test seen to fail once.
 
+## After the review (branch `claude/p2-2a-2-limits`)
+
+- [x] Every operation on a text of the record counts its bytes as work before it begins, so the signal is asked at least once for each `CHUNK_BYTES`. `work_on_long_texts_asks_the_signal` and `many_fields_of_small_items_ask_the_signal` (`src/cond/eval.rs`) count the questions.
+- [x] To clear and to write the entries of many paths counts as work in a scan. `doubled_names_with_many_paths_ask_the_signal` (`src/scan/pick.rs`): with the signal set, a short text is given up.
+- [x] The paths of a condition are held as a tree while its fields are listed, and only listed fields are written out. `nested_paths_need_memory_as_the_text_is_long` (`tests/usage_cond.rs`): 190 nested `any` with long paths need less than 400 bytes for each byte of the text. `long_paths_are_not_written_out_for_each_name` (`src/cond/facts.rs`): names below a long path add no more than their own steps.
+- [x] `Reads::more` says what a caller must do.
+
 ## Decisions left to the package
 
 - **How names are looked up.** A hash of the engine's own in an open table that is at most half full. Its key is random for each `Picker`. The table holds only the names of the condition, so a file with chosen names cannot make it longer.

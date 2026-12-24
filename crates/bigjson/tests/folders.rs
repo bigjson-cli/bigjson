@@ -54,17 +54,23 @@ fn under_puts_everything_below_one_folder() {
 }
 
 #[test]
-fn clearing_empties_both_folders() {
+fn clearing_empties_the_cache() {
     let (_data, folders) = made();
     fs::write(folders.index.join("a"), "1").expect("a file");
     fs::create_dir(folders.index.join("b")).expect("a folder");
     fs::write(folders.index.join("b").join("c"), "1").expect("a file");
     fs::write(folders.copies.join("d.json"), "1").expect("a file");
+    // Exports that nobody has fetched.
+    let downloads = folders.downloads();
+    assert_eq!(downloads, folders.index.with_file_name("downloads"));
+    fs::create_dir(&downloads).expect("a folder");
+    fs::write(downloads.join("f"), "1").expect("a file");
     fs::write(folders.config.join("e.json"), "1").expect("a file");
 
     assert_eq!(folders.clear_cache(), Ok(()));
     assert!(names(&folders.index).is_empty());
     assert!(names(&folders.copies).is_empty());
+    assert!(names(&downloads).is_empty());
     assert_eq!(names(&folders.config), [PathBuf::from("e.json")]);
 
     assert_eq!(folders.clear_cache(), Ok(()));
@@ -104,4 +110,85 @@ fn no_folder_of_copies_is_no_error() {
     let data = tempfile::tempdir().expect("a temporary folder");
     let folders = Folders::under(data.path(), data.path());
     assert_eq!(folders.remove_old_copies(SystemTime::now()), 0);
+}
+
+/// The user has put a link in the place of one of the three folders in the
+/// cache. What lies behind it is the user's.
+///
+/// A cache folder that is a link as a whole is another thing: it is followed,
+/// because that is how a user moves the cache to another disk. The three folders
+/// in it are then bigjson's as before.
+#[cfg(unix)]
+mod links {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    /// A folder of the user with an old file, and a folder in it with another.
+    fn home() -> TempDir {
+        let home = tempfile::tempdir().expect("a temporary folder");
+        fs::create_dir(home.path().join("sub")).expect("a folder");
+        for name in ["old.pdf", "sub/old.pdf"] {
+            aged(&home.path().join(name), SystemTime::now() - DAY * 30);
+        }
+        home
+    }
+
+    fn assert_untouched(home: &TempDir) {
+        assert_eq!(
+            names(home.path()),
+            [PathBuf::from("old.pdf"), PathBuf::from("sub")]
+        );
+        assert_eq!(names(&home.path().join("sub")), [PathBuf::from("old.pdf")]);
+    }
+
+    #[test]
+    fn a_link_in_the_cache_is_not_followed() {
+        for name in ["index", "copies", "downloads"] {
+            let home = home();
+            let data = tempfile::tempdir().expect("a temporary folder");
+            let cache = data.path().join("cache");
+            fs::create_dir(&cache).expect("a folder");
+            symlink(home.path(), cache.join(name)).expect("a link");
+            for other in ["index", "copies", "downloads"] {
+                if other != name {
+                    fs::create_dir(cache.join(other)).expect("a folder");
+                    fs::write(cache.join(other).join("a"), "1").expect("a file");
+                }
+            }
+            // As in the program: the link is there before.
+            let folders = Folders::under(data.path(), data.path());
+            let failure = folders.clear_cache().expect_err("something is left");
+            assert!(failure.message.contains(name), "{}", failure.message);
+            assert_untouched(&home);
+            // The others are emptied all the same.
+            for other in ["index", "copies", "downloads"] {
+                if other != name {
+                    assert!(names(&cache.join(other)).is_empty(), "{other}");
+                }
+            }
+            assert_eq!(folders.remove_old_copies(SystemTime::now()), 0);
+            assert_untouched(&home);
+        }
+    }
+
+    #[test]
+    fn a_neighbour_of_a_linked_folder_is_not_ours() {
+        // The user keeps the copies on another disk, beside folders of their
+        // own, and one of these is called `downloads`.
+        let home = tempfile::tempdir().expect("a temporary folder");
+        fs::create_dir(home.path().join("copies")).expect("a folder");
+        let theirs = home.path().join("downloads");
+        fs::create_dir(&theirs).expect("a folder");
+        aged(&theirs.join("old.pdf"), SystemTime::now() - DAY * 30);
+        let data = tempfile::tempdir().expect("a temporary folder");
+        let cache = data.path().join("cache");
+        fs::create_dir(&cache).expect("a folder");
+        symlink(home.path().join("copies"), cache.join("copies")).expect("a link");
+
+        let folders = Folders::under(data.path(), data.path());
+        assert_eq!(folders.downloads(), cache.join("downloads"));
+        let _ = folders.clear_cache();
+        assert_eq!(names(&theirs), [PathBuf::from("old.pdf")]);
+    }
 }

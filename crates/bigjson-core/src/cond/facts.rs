@@ -1,7 +1,6 @@
 //! What a condition reads, and the texts to mark in the view.
 
 use std::collections::HashMap;
-use std::hash::{BuildHasher, RandomState};
 
 use super::tree::{Function, Literal, TextTest, Tree};
 use super::{Highlight, MetaField, Reads};
@@ -19,7 +18,7 @@ const NAME_BYTES: usize = 16;
 /// Looks through a condition once, from left to right.
 pub(super) fn facts(tree: &Tree) -> (Reads, Vec<Highlight>) {
     let mut facts = Facts::default();
-    facts.test(tree, &Place::Record);
+    facts.test(tree, Place::Record);
     // A path that starts at a computed value reads no field of its own, and one
     // that is longer than the limit is not listed. Both still make the result
     // depend on whether the record is valid.
@@ -31,31 +30,93 @@ pub(super) fn facts(tree: &Tree) -> (Reads, Vec<Highlight>) {
 }
 
 #[derive(Default)]
-struct Facts {
+struct Facts<'t> {
     reads: Reads,
-    /// The places of the fields in `reads`, by the hashes of their paths. A path
-    /// inside `any` can be long, so it is not held a second time.
-    known: HashMap<u64, Vec<usize>>,
+    paths: Paths<'t>,
     /// The memory that the fields need.
     bytes: usize,
-    hasher: RandomState,
     highlights: Vec<Highlight>,
     has_path: bool,
 }
 
 /// Where the paths of a condition start.
+#[derive(Clone, Copy)]
 enum Place {
     Record,
-    /// At the items of `any`, `all` or `count`, which this path leads to.
-    Items(Vec<FieldStep>),
+    /// At the items of `any`, `all` or `count`, which this path of [`Paths`]
+    /// leads to.
+    Items(usize),
     /// At items that are not values of the record, such as those of
     /// `lower(tags[*])`.
     Computed,
 }
 
-impl Facts {
+/// The paths of a condition as a tree, in which paths that begin alike share
+/// their beginning. A path inside `any` begins with all of the path around it,
+/// so to write it out for each name would need time and memory for the square of
+/// the text.
+struct Paths<'t> {
+    /// The first one is the path without steps.
+    nodes: Vec<Node<'t>>,
+    /// The node one step from another.
+    next: HashMap<(usize, &'t FieldStep), usize>,
+}
+
+struct Node<'t> {
+    /// The last step, and the path before it.
+    last: Option<(usize, &'t FieldStep)>,
+    /// The memory that the path needs when it is written out.
+    bytes: usize,
+    /// Whether it is one of the fields.
+    is_field: bool,
+}
+
+impl Default for Paths<'_> {
+    fn default() -> Self {
+        let root = Node {
+            last: None,
+            bytes: 0,
+            is_field: false,
+        };
+        Self {
+            nodes: vec![root],
+            next: HashMap::new(),
+        }
+    }
+}
+
+impl<'t> Paths<'t> {
+    /// The path that goes on from another with these steps.
+    fn go(&mut self, from: usize, steps: &'t [FieldStep]) -> usize {
+        steps.iter().fold(from, |from, step| {
+            *self.next.entry((from, step)).or_insert_with(|| {
+                let name = match step {
+                    FieldStep::Key(name) => name.len() + NAME_BYTES,
+                    _ => 0,
+                };
+                self.nodes.push(Node {
+                    last: Some((from, step)),
+                    bytes: self.nodes[from].bytes + size_of::<FieldStep>() + name,
+                    is_field: false,
+                });
+                self.nodes.len() - 1
+            })
+        })
+    }
+
+    fn written_out(&self, path: usize) -> FieldPath {
+        let last = |path: usize| self.nodes[path].last;
+        let back = std::iter::successors(last(path), |&(before, _)| last(before));
+        let mut steps: Vec<_> = back.map(|(_, step)| step.clone()).collect();
+        steps.reverse();
+        steps.shrink_to_fit();
+        FieldPath(steps)
+    }
+}
+
+impl<'t> Facts<'t> {
     /// A node where a test is expected.
-    fn test(&mut self, tree: &Tree, place: &Place) {
+    fn test(&mut self, tree: &'t Tree, place: Place) {
         match tree {
             Tree::Or(parts) | Tree::And(parts) => {
                 for part in parts {
@@ -76,7 +137,7 @@ impl Facts {
     }
 
     /// A node where a value is expected.
-    fn value(&mut self, tree: &Tree, place: &Place) {
+    fn value(&mut self, tree: &'t Tree, place: Place) {
         match tree {
             Tree::Or(_) | Tree::And(_) | Tree::Not(_) => self.test(tree, place),
             Tree::Group(inner) if inner.is_value() => self.value(inner, place),
@@ -113,11 +174,8 @@ impl Facts {
             Tree::Meta(field) => self.meta(*field),
             Tree::Path(steps) => {
                 self.has_path = true;
-                // After the first field that is left out, nothing is added.
-                if !self.reads.more
-                    && let Some(steps) = place.path(steps)
-                {
-                    self.field(steps);
+                if let Some(path) = self.path(steps, place) {
+                    self.field(path);
                 }
             }
             Tree::Call(function, arguments) => self.call(*function, arguments, place),
@@ -125,31 +183,60 @@ impl Facts {
         }
     }
 
-    fn call(&mut self, function: Function, arguments: &[Tree], place: &Place) {
+    fn call(&mut self, function: Function, arguments: &'t [Tree], place: Place) {
         self.value(&arguments[0], place);
         if function.tests_items() {
-            self.test(&arguments[1], &place.items_of(&arguments[0]));
+            let items = self.items_of(&arguments[0], place);
+            self.test(&arguments[1], items);
         }
     }
 
-    fn field(&mut self, steps: Vec<FieldStep>) {
-        let path = FieldPath(steps);
-        let fields = &mut self.reads.fields;
-        let alike = self.known.entry(self.hasher.hash_one(&path)).or_default();
-        if alike.iter().any(|&at| fields[at] == path) {
+    /// A path from the record on. `None` when it starts at a computed value, and
+    /// after the first field that is left out: nothing is added then.
+    fn path(&mut self, steps: &'t [FieldStep], place: Place) -> Option<usize> {
+        // Such a path is not listed, so it need not be known.
+        self.reads.more |=
+            size_of_val(steps) > FIELDS_MAX_BYTES && !matches!(place, Place::Computed);
+        if self.reads.more {
+            return None;
+        }
+        let start = match place {
+            Place::Record => 0,
+            Place::Items(items) => items,
+            Place::Computed => return None,
+        };
+        Some(self.paths.go(start, steps))
+    }
+
+    /// Where the paths start that are tested on each item of `array`.
+    fn items_of(&mut self, array: &'t Tree, place: Place) -> Place {
+        let steps = match array {
+            Tree::Group(inner) => return self.items_of(inner, place),
+            Tree::Path(steps) => steps,
+            _ => return Place::Computed,
+        };
+        // The values of a path with `[*]` are the items themselves.
+        let each: &[FieldStep] = if steps.contains(&FieldStep::Each) {
+            &[]
+        } else {
+            &[FieldStep::Each]
+        };
+        self.path(steps, place).map_or(Place::Computed, |path| {
+            Place::Items(self.paths.go(path, each))
+        })
+    }
+
+    fn field(&mut self, path: usize) {
+        let node = &mut self.paths.nodes[path];
+        if std::mem::replace(&mut node.is_field, true) {
             return;
         }
-        let names = path.0.iter().map(|step| match step {
-            FieldStep::Key(name) => name.len() + NAME_BYTES,
-            _ => 0,
-        });
-        self.bytes += size_of_val(&path.0[..]) + names.sum::<usize>();
-        if fields.len() == FIELDS_MAX || self.bytes > FIELDS_MAX_BYTES {
+        self.bytes += node.bytes;
+        if self.reads.fields.len() == FIELDS_MAX || self.bytes > FIELDS_MAX_BYTES {
             self.reads.more = true;
             return;
         }
-        alike.push(fields.len());
-        fields.push(path);
+        self.reads.fields.push(self.paths.written_out(path));
     }
 
     fn meta(&mut self, field: MetaField) {
@@ -159,7 +246,7 @@ impl Facts {
     }
 
     /// A text search. Outside `any`, `all` and `count` it reads the raw text.
-    fn search(&mut self, place: &Place) {
+    fn search(&mut self, place: Place) {
         if matches!(place, Place::Record) {
             self.meta(MetaField::Raw);
         }
@@ -177,35 +264,6 @@ impl Facts {
             pattern: pattern.source.clone(),
             flags: pattern.flags.clone(),
         });
-    }
-}
-
-impl Place {
-    /// A path from the record on. `None` when it starts at a computed value.
-    fn path(&self, steps: &[FieldStep]) -> Option<Vec<FieldStep>> {
-        match self {
-            Self::Record => Some(steps.to_vec()),
-            Self::Items(items) => Some([items, steps].concat()),
-            Self::Computed => None,
-        }
-    }
-
-    /// Where the paths start that are tested on each item of `array`.
-    fn items_of(&self, array: &Tree) -> Self {
-        match array {
-            Tree::Group(inner) => self.items_of(inner),
-            Tree::Path(steps) => match self.path(steps) {
-                Some(mut path) => {
-                    // The values of a path with `[*]` are the items themselves.
-                    if !steps.contains(&FieldStep::Each) {
-                        path.push(FieldStep::Each);
-                    }
-                    Self::Items(path)
-                }
-                None => Self::Computed,
-            },
-            _ => Self::Computed,
-        }
     }
 }
 
@@ -277,6 +335,21 @@ mod tests {
         assert_eq!(reads.meta, [MetaField::Line, MetaField::Raw]);
         assert_eq!(marks.len(), 1);
         assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
+    }
+
+    /// Names below a long path, once each and again and again. Written out, the
+    /// paths here have thousands of millions of steps.
+    #[test]
+    fn long_paths_are_not_written_out_for_each_name() {
+        let path = vec!["a"; 10_000].join(".");
+        for inner in ["b", "any(b, c) or .", "any(., any(., .))"] {
+            let text = format!("any({path}, {})", vec![inner; 20_000].join(" or "));
+            let tree = parse::<StandIn>(&text).expect("it compiles");
+            let mut found = Facts::default();
+            found.test(&tree, Place::Record);
+            assert_eq!(found.reads.fields.len(), 2, "{inner}");
+            assert!(found.paths.nodes.len() < 10_010, "{inner}");
+        }
     }
 
     #[test]

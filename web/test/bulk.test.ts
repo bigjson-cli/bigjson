@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 // "Export matching records": the button and its dialog, on the demo server.
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RequestError } from '../src/client.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import type { ErrorCode, ViewCount } from '../src/protocol/index.ts';
+import type { ErrorCode, ExportAnswer, ViewCount } from '../src/protocol/index.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
@@ -316,4 +317,128 @@ it('the dialog goes with its filter', async () => {
   expect(dialogs()).toHaveLength(1);
   await session.close(session.files[0] as never);
   expect(dialogs()).toEqual([]);
+});
+
+it('the question goes with its dialog', async () => {
+  const { session, click, type, dialogs, exports, backend } = await exporting();
+  type('/data/matches.jsonl');
+  await click('Export');
+  const ask = async () => {
+    $('bulk-edit').click();
+    type('/data/matches.jsonl');
+    await click('Export');
+    expect(dialogs()).toHaveLength(2);
+    return button('Replace', dialogs()[1]);
+  };
+  // Another filter, and the same one in a view that was opened again.
+  for (const change of [() => session.setFilter('n > 3'), () => session.reload(session.files[0] as never)]) {
+    const replace = await ask();
+    const before = exports().length;
+    const view = session.place?.windows?.view.id;
+    await change();
+    await until(() => ![view, undefined].includes(session.place?.windows?.view.id), 'the other view');
+    await until(() => session.place?.count?.done === true, 'its count');
+    await settle();
+    expect(dialogs()).toEqual([]);
+    replace.click(); // as if it had been pressed in the same moment
+    await settle();
+    expect(exports()).toHaveLength(before);
+  }
+  // A filter that is still being opened changes nothing yet, and then nothing is written for it.
+  const replace = await ask();
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  const applied = session.setFilter('n > 5');
+  await settle();
+  expect(dialogs()).toHaveLength(2);
+  backend.release();
+  await applied;
+  expect(dialogs()).toEqual([]);
+  const before = exports().length;
+  replace.click();
+  await settle();
+  expect(exports()).toHaveLength(before);
+});
+
+it('nothing is written for another view', async () => {
+  const { session, dialogs, exports, type, click } = await exporting();
+  type('/data/a.jsonl');
+  // The view is another one, and nobody has said so yet.
+  Object.assign(session.place ?? {}, { windows: null });
+  await click('Export');
+  expect(exports()).toEqual([]);
+  expect(dialogs()).toEqual([]);
+});
+
+it('the focus is where the work begins', async () => {
+  const { path } = await exporting();
+  expect(document.activeElement).toBe(path());
+  closePages();
+  const { dialog } = await exporting({ isReadOnly: true });
+  expect(document.activeElement).toBe(button('Download', dialog()));
+});
+
+describe('the end of a stopped export', () => {
+  /** The dialog with an export that ends when the test says so, also after it was stopped. */
+  async function stopping(isDownload = false) {
+    const page = await exporting();
+    const { session, click, dialog, says } = page;
+    let end = (_: ExportAnswer) => {};
+    let fail = (_: RequestError) => {};
+    let signal: AbortSignal | undefined;
+    vi.spyOn(session, 'exportMatches').mockImplementation((_, given) => {
+      signal = given;
+      return new Promise((resolve, reject) => {
+        end = resolve;
+        fail = reject;
+      });
+    });
+    const link = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await click(isDownload ? 'Download' : 'Export');
+    expect(signal?.aborted).toBe(false);
+    await click('Cancel');
+    expect(signal?.aborted).toBe(true);
+    // Nobody knows yet whether the file is there.
+    expect(says()).toContain('Stopping…');
+    for (const one of dialog().querySelectorAll<HTMLButtonElement>('footer button')) {
+      expect(one.disabled).toBe(true);
+    }
+    return {
+      ...page,
+      link,
+      end: (answer: ExportAnswer) => end(answer),
+      fail: (error: RequestError) => fail(error),
+    };
+  }
+
+  it('it was stopped in time', async () => {
+    const { fail, dialogs, toast } = await stopping();
+    fail(new RequestError('cancelled', 'The request was stopped.'));
+    await settle();
+    expect([dialogs().length, toast()]).toEqual([0, null]);
+  });
+
+  it('the file was written after all', async () => {
+    const { end, dialogs, toast } = await stopping();
+    end({ records: 20, skipped: 0, path: '/data/a.jsonl' });
+    await settle();
+    expect(dialogs()).toEqual([]);
+    expect(toast()).toBe('Exported 20 records to /data/a.jsonl before it was stopped');
+  });
+
+  it('also when the dialog has gone already', async () => {
+    const { end, dialogs, dialog, toast } = await stopping();
+    press('Escape', dialog());
+    expect(dialogs()).toEqual([]);
+    end({ records: 20, skipped: 0, path: '/data/a.jsonl' });
+    await settle();
+    expect(toast()).toBe('Exported 20 records to /data/a.jsonl before it was stopped');
+  });
+
+  it('a download that was stopped is not fetched', async () => {
+    const { end, dialogs, toast, link } = await stopping(true);
+    end({ records: 20, skipped: 0, download: 'x' });
+    await settle();
+    expect([dialogs().length, toast()]).toEqual([0, null]);
+    expect(link).not.toHaveBeenCalled();
+  });
 });

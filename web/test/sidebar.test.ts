@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
-import type { Field, ProfileGetAnswer } from '../src/protocol/index.ts';
+import type { Field, ProfileGetAnswer, Suggestion, SuggestionGroup } from '../src/protocol/index.ts';
 import { until } from './backend.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 
@@ -33,6 +33,12 @@ const withProfile = (answer: ProfileGetAnswer) =>
 const rows = () => [...$('fields').querySelectorAll('button.field')] as HTMLButtonElement[];
 const texts = () => rows().map((row) => [...row.children].map((part) => part.textContent));
 const card = () => document.querySelector('.field-card');
+/** Rests the pointer on a field until its card is there. */
+async function rest(row: Element | undefined) {
+  card()?.remove();
+  row?.dispatchEvent(new Event('pointerenter'));
+  await until(() => card() !== null, 'the card');
+}
 
 it('a file row while indexing', async () => {
   const { backend, session } = await openPage({
@@ -172,7 +178,7 @@ it('the field card', async () => {
   expect(shown).toContain('≈92%');
   expect(shown).toContain('Top values');
   expect(shown).toContain('user.plan == "free"');
-  expect(shown).not.toContain('Conditions');
+  expect(shown).toContain('exists(user.plan)');
   plan?.dispatchEvent(new Event('pointerleave'));
   vi.advanceTimersByTime(199);
   expect(card()).not.toBeNull();
@@ -184,12 +190,12 @@ it('the field card by keyboard', async () => {
   await withProfile(profile([field('a'), field('b')]));
   await until(() => rows().length === 2, 'the fields');
   const [a, b] = rows() as [HTMLButtonElement, HTMLButtonElement];
-  // A click shows it at once, and writes nothing anywhere.
-  a.click();
+  vi.useFakeTimers();
+  a.focus();
+  vi.advanceTimersByTime(350);
   expect(card()?.querySelector('h2')?.textContent).toBe('a');
   press('Escape', a);
   expect(card()).toBeNull();
-  vi.useFakeTimers();
   b.focus();
   vi.advanceTimersByTime(350);
   press('ArrowRight', b);
@@ -203,7 +209,7 @@ it('large numbers keep their digits', async () => {
   const numbers = { min: '1', median: '1.50', p95: '2e400', max: '9007199254740993' };
   await withProfile(profile([field('id', { types: [{ type: 'integer', share: 1 }], numbers })]));
   await until(() => rows().length === 1, 'the fields');
-  rows()[0]?.click();
+  await rest(rows()[0]);
   const facts = [...(card()?.querySelectorAll('.fact') ?? [])].map((f) => f.textContent);
   expect(facts).toEqual(expect.arrayContaining(['maximum9,007,199,254,740,993', 'median1.50', 'p952e400']));
 });
@@ -237,7 +243,7 @@ it('an object that reports no members shows its fields', async () => {
   });
   await until(() => rows().length === 1, 'the fields');
   expect(texts()).toEqual([['n', 'str', '']]);
-  rows()[0]?.click();
+  await rest(rows()[0]);
   expect(card()?.querySelector('h2')?.textContent).toBe('n');
 });
 
@@ -248,9 +254,136 @@ it('the card stays inside a narrow window', async () => {
   const [row] = rows() as [HTMLButtonElement];
   vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ right: 252, top: 100 } as DOMRect);
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(300);
-  row.click();
+  await rest(row);
   expect((card() as HTMLElement).style.left).toBe('112px');
   setWidth(1024);
-  row.click();
+  await rest(row);
   expect((card() as HTMLElement).style.left).toBe('258px');
+});
+
+// ------------------------------------------------- conditions, the caret, notes
+
+const suggestion = (group: SuggestionGroup, text: string, path: string, share = 0.5): Suggestion => ({
+  group,
+  text,
+  share,
+  field: path,
+});
+const examples = (title: string) => {
+  const section = [...(card()?.querySelectorAll('section') ?? [])].find(
+    (each) => each.querySelector('h3')?.textContent === title,
+  );
+  return [...(section?.querySelectorAll<HTMLButtonElement>('button.example') ?? [])];
+};
+const written = (title: string) =>
+  examples(title).map((each) => [
+    each.querySelector('code')?.textContent,
+    each.querySelector('span')?.textContent,
+  ]);
+
+it('the card offers conditions', async () => {
+  const fields = [
+    field('a', { top: [{ value: '"x"', share: 0.5 }] }),
+    field('b'),
+    field('c[]', { inArray: true }),
+  ];
+  const suggestions = [
+    suggestion('values', 'a == "x"', 'a'),
+    suggestion('missing', 'missing(a)', 'a', 0.1),
+    suggestion('types', 'a is number', 'a', 0.2),
+    suggestion('formats', 'not (a is email)', 'a', 0.3),
+    suggestion('numbers', 'a > 1', 'a', 0.0005),
+    suggestion('empties', 'a == null', 'a', 0.4),
+    suggestion('missing', 'missing(b)', 'b', 0.1),
+  ];
+  const { session } = await withProfile({ ...profile(fields), suggestions });
+  await until(() => rows().length === 3, 'the fields');
+  const set = vi.spyOn(session, 'setFilter').mockResolvedValue(true);
+  const use = vi.spyOn(session, 'useCondition').mockResolvedValue(true);
+
+  await rest(rows()[0]);
+  // Up to four, none of the values.
+  expect(written('Conditions')).toEqual([
+    ['missing(a)', '≈10%'],
+    ['a is number', '≈20%'],
+    ['not (a is email)', '≈30%'],
+    ['a > 1', '≈500'],
+  ]);
+  examples('Conditions')[1]?.click();
+  expect(set).toHaveBeenLastCalledWith('a is number');
+  expect(card()).toBeNull();
+
+  await rest(rows()[0]);
+  expect(written('Top values')).toEqual([['a == "x"', '≈50%']]);
+  examples('Top values')[0]?.dispatchEvent(new MouseEvent('click', { shiftKey: true }));
+  expect(use).toHaveBeenLastCalledWith('a == "x"', true);
+
+  // Fewer than two: presence is added.
+  await rest(rows()[1]);
+  expect(written('Conditions')).toEqual([
+    ['missing(b)', '≈10%'],
+    ['exists(b)', ''],
+    ['missing(b)', ''],
+  ]);
+  await rest(rows()[2]);
+  expect(written('Conditions')).toEqual([
+    ['c[] is not null', ''],
+    ['missing(c[])', ''],
+  ]);
+});
+
+it('a click puts the path at the caret', async () => {
+  const { session } = await withProfile(profile([field('level')]));
+  await until(() => rows().length === 1, 'the fields');
+  const input = $('query') as HTMLInputElement;
+  const insertAt = (text: string, caret: number) => {
+    session.draftFilter(text);
+    input.setSelectionRange(caret, caret);
+    rows()[0]?.click();
+    return input.value;
+  };
+  expect(insertAt('', 0)).toBe('level ');
+  expect(document.activeElement).toBe(input);
+  expect(session.place?.draft).toBe('level ');
+  expect(insertAt('a and', 5)).toBe('a and level ');
+  expect(insertAt('len()', 4)).toBe('len(level)');
+  expect(insertAt('== 1', 0)).toBe('level == 1');
+});
+
+it('a part of the fields is said', async () => {
+  await withProfile({ ...profile([field('a')]), partly: true });
+  await until(() => rows().length === 1, 'the fields');
+  expect($('fields').lastElementChild?.textContent).toBe('Only a part of the fields is listed.');
+  closePages();
+  await withProfile(profile([field('a')]));
+  await until(() => rows().length === 1, 'the fields');
+  expect($('fields').textContent).not.toContain('Only a part');
+});
+
+it('an estimated median has the sign', async () => {
+  const numbers = { min: '1', median: '2000', p95: '3000', max: '4000', estimated: true };
+  await withProfile(profile([field('n', { types: [{ type: 'integer', share: 1 }], numbers })], true));
+  await until(() => rows().length === 1, 'the fields');
+  await rest(rows()[0]);
+  const facts = [...(card()?.querySelectorAll('.fact') ?? [])].map((f) => f.textContent);
+  expect(facts).toEqual(expect.arrayContaining(['minimum1', 'median≈2,000', 'p95≈3,000', 'maximum4,000']));
+});
+
+it('using a condition of the card gives the focus to the filter', async () => {
+  const { session } = await withProfile(profile([field('a')]));
+  await until(() => rows().length === 1, 'the fields');
+  vi.spyOn(session, 'setFilter').mockResolvedValue(true);
+  const [row] = rows() as [HTMLButtonElement];
+  vi.useFakeTimers();
+  row.focus();
+  vi.advanceTimersByTime(350);
+  press('ArrowRight', row);
+  press('ArrowDown');
+  const chosen = document.activeElement as HTMLButtonElement;
+  expect(chosen.textContent).toContain('exists(a)');
+  chosen.click(); // Enter on a button
+  expect(card()).toBeNull();
+  expect(document.activeElement).toBe($('query'));
+  vi.advanceTimersByTime(1_000);
+  expect(card()).toBeNull();
 });

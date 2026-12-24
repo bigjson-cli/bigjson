@@ -99,7 +99,14 @@ pub(super) struct Walk<'a> {
     /// tree goes with them. A value at depth `root + n` is a child of the last
     /// of them only when there are `n`.
     open: Around,
+    /// How many entries of what is found were written since the signal was
+    /// asked.
+    written: usize,
 }
+
+/// The signal is asked after so many. One name can stand for many paths, and it
+/// can come again and again.
+const WRITTEN_MAX: usize = 4_096;
 
 /// The first values around a place, which most paths need no more of, are held
 /// without memory of their own: to ask for it costs as much as reading a short
@@ -187,6 +194,7 @@ impl<'a> Walk<'a> {
             end: next_end(text, 0),
             root,
             open: Around::default(),
+            written: 0,
         }
     }
 
@@ -205,10 +213,13 @@ impl<'a> Walk<'a> {
                         parent.member =
                             names.find(&text[span.range()], self.machine.name_is_plain());
                         // An earlier member with the name no longer counts.
-                        for &path in parent.member.iter().flat_map(|&at| &tree.nodes[at].through) {
-                            found[path] = None;
-                        }
-                        if parent.member.is_none() {
+                        if let Some(member) = parent.member {
+                            let through = &tree.nodes[member].through;
+                            for &path in through {
+                                found[path] = None;
+                            }
+                            self.written += through.len();
+                        } else {
                             self.machine.skip_plain_value(&text[..self.end], 0);
                         }
                     }
@@ -243,6 +254,13 @@ impl<'a> Walk<'a> {
                         };
                         for &path in &tree.nodes[open_value.node].ends {
                             found[path] = Some(value);
+                        }
+                        self.written += tree.nodes[open_value.node].ends.len();
+                        if self.written >= WRITTEN_MAX {
+                            self.written = 0;
+                            if self.cancel.is_some_and(Cancel::is_cancelled) {
+                                return Reached::Stopped;
+                            }
                         }
                         if open.count == 0 {
                             return Reached::Value(value);
@@ -428,5 +446,29 @@ mod tests {
         }
         // A text of one piece is read to its end.
         assert_eq!(validate_within(b"1", Some(&cancel)), Some(validate(b"1")));
+    }
+
+    /// To clear what an earlier member led to is work too, and it does not grow
+    /// with the text alone.
+    #[test]
+    fn doubled_names_with_many_paths_ask_the_signal() {
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let below = (0..5_000).map(|at| vec![key("a"), key(&format!("f{at}"))]);
+        let at_one_place = vec![vec![key("a")]; 5_000];
+        for paths in [below.collect(), at_one_place] {
+            let picker = Picker::new(&paths);
+            let text = format!(r#"{{{}"a":1}}"#, r#""a":1,"#.repeat(10));
+            let mut found = vec![None; paths.len()];
+            assert_eq!(
+                picker.pick_within(text.as_bytes(), &mut found, &cancel),
+                None
+            );
+            let going = Cancel::new();
+            assert_eq!(
+                picker.pick_within(text.as_bytes(), &mut found, &going),
+                Some(Ok(()))
+            );
+        }
     }
 }

@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use axum::Router;
-use axum::serve::ListenerExt;
 use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -19,6 +18,7 @@ use tokio::task::JoinHandle;
 
 mod access;
 mod addresses;
+mod connection;
 mod download;
 mod http;
 mod program;
@@ -28,6 +28,7 @@ mod upload;
 pub(crate) mod work;
 
 use access::{Hosts, Token};
+use connection::{Closer, Connections};
 use download::Downloads;
 use testing::Hooks;
 use work::Work;
@@ -148,16 +149,13 @@ pub async fn start_with(
         hooks,
         stop: stopping,
     });
-    // Answers are small and many: none may wait for the next one.
-    let listener = listener.tap_io(|connection| {
-        let _ = connection.set_nodelay(true);
-    });
     let router = Router::new()
         .fallback(http::answer)
-        .with_state(Arc::clone(&app));
+        .with_state(Arc::clone(&app))
+        .into_make_service_with_connect_info::<Closer>();
     let until = Arc::clone(&app);
     let server = tokio::spawn(async move {
-        let serving = axum::serve(listener, router)
+        let serving = axum::serve(Connections(listener), router)
             .with_graceful_shutdown(async move { until.stopped().await });
         if let Err(error) = serving.await {
             tracing::error!("The server ended: {error}");
@@ -263,9 +261,7 @@ fn prepare(
     }
     let old = folders.remove_old_copies(SystemTime::now());
     tracing::debug!("Deleted {old} old copies");
-    // Beside the copies, and not among them: those stay for days, and every
-    // `--root` allows them.
-    let downloads = Downloads::new(folders.copies.with_file_name("downloads"));
+    let downloads = Downloads::new(folders.downloads());
     downloads.remove_old(SystemTime::now());
     let access = Access::new(&options.root, &folders).map_err(StartError::Other)?;
     let (store, prefs_failure) = Store::open(&folders.config);

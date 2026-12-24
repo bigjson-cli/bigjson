@@ -245,7 +245,30 @@ fn plain_name(path: &Path) -> Option<&OsStr> {
         // On Windows `a:b` is a second content of the file `a`.
         *byte == 0 || (cfg!(windows) && *byte == b':')
     };
-    (whole.ends_with(bytes) && !bytes.iter().any(is_wrong)).then_some(name)
+    let is_plain = whole.ends_with(bytes)
+        && !bytes.iter().any(is_wrong)
+        && !bytes.ends_with(b".")
+        && !bytes.ends_with(b" ")
+        && !is_device(&name.to_string_lossy());
+    is_plain.then_some(name)
+}
+
+/// Whether Windows takes a name for a device, whatever stands behind the first
+/// dot. Such a name, and one that ends in a dot or a blank, is refused on every
+/// system: a file made on one may be opened on another.
+fn is_device(name: &str) -> bool {
+    let name = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let name = name.to_ascii_uppercase();
+    let has_number = |kind| {
+        // Windows also reads the small numbers above the line.
+        let mut rest = name.strip_prefix(kind).unwrap_or_default().chars();
+        matches!(rest.next(), Some('1'..='9' | '¹' | '²' | '³')) && rest.next().is_none()
+    };
+    matches!(
+        name.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || has_number("COM")
+        || has_number("LPT")
 }
 
 /// Why a path cannot be used.

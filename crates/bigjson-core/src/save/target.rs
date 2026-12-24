@@ -77,7 +77,10 @@ impl<'a> Target<'a> {
                 std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             }
             match options.open(&path) {
-                Ok(file) => return Ok((file, Temporary(path))),
+                Ok(file) => {
+                    let own = Own::of(&file, &path)?;
+                    return Ok((file, Temporary { path, own }));
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
@@ -85,46 +88,55 @@ impl<'a> Target<'a> {
         Err(io::ErrorKind::AlreadyExists.into())
     }
 
-    /// Gives the complete file the name of the target. It is closed already:
-    /// Windows gives no open file another name.
-    pub fn finish(&self, temporary: Temporary) -> Result<(), Error> {
-        self.keep_bits(&temporary.0)
-            .and_then(|()| {
-                if self.overwrite {
-                    fs::rename(&temporary.0, self.path)
-                } else {
-                    name_new(&temporary.0, self.path)
-                }
-            })
-            .map_err(|error| {
-                // Only without `overwrite` does the system say this.
-                if error.kind() == io::ErrorKind::AlreadyExists {
-                    exists(self.path)
-                } else {
-                    not_written(self.path, error)
-                }
-            })?;
+    /// Gives the complete file, which has `size` bytes, the name of the target.
+    /// It is closed already: Windows may give no open file another name.
+    ///
+    /// Others can have a right to write to the folder. So the temporary name is
+    /// not trusted: what has it now must still be the file that was written.
+    pub fn finish(&self, temporary: Temporary, size: u64) -> Result<(), Error> {
+        let Temporary { path, own } = &temporary;
+        let give_name = if self.overwrite {
+            |from: &Path, to: &Path| fs::rename(from, to)
+        } else {
+            name_new
+        };
+        self.name(path, own, size, give_name).map_err(|error| {
+            // Only without `overwrite` does the system say this.
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                exists(self.path)
+            } else {
+                not_written(self.path, error)
+            }
+        })?;
         drop(temporary);
         self.sync_folder();
         Ok(())
     }
 
-    /// Gives the new file the permission bits of the old one. Not those with
-    /// which a program runs as another user: this is a new content.
-    #[cfg(unix)]
-    fn keep_bits(&self, temporary: &Path) -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-
-        let Some(old) = &self.old else { return Ok(()) };
-        let bits = old.permissions().mode() & 0o777;
-        fs::set_permissions(temporary, fs::Permissions::from_mode(bits))
-    }
-
-    #[cfg(not(unix))]
-    fn keep_bits(&self, _temporary: &Path) -> io::Result<()> {
-        // Windows has no such bits, and rights come from the folder.
-        let _ = &self.old;
-        Ok(())
+    /// `give_name` takes the old and the new name. A test can do something of its
+    /// own in it, between the two looks at the file.
+    fn name(
+        &self,
+        temporary: &Path,
+        own: &Own,
+        size: u64,
+        give_name: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let taken = || io::Error::other("another file took the place of the new one");
+        if !own.is_at(temporary, Some(size)) {
+            return Err(taken());
+        }
+        if let Some(old) = &self.old {
+            own.take_bits_of(old)?;
+        }
+        give_name(temporary, self.path)?;
+        // It can have been changed after the first look. That cannot be undone,
+        // but it must not be called a success.
+        if own.has_name(self.path, size) {
+            Ok(())
+        } else {
+            Err(taken())
+        }
     }
 
     /// Brings the new name to the disk. Not every file system can do this, and
@@ -144,11 +156,102 @@ impl<'a> Target<'a> {
 
 /// The temporary file. Dropped, it is deleted; once it has another name, nothing
 /// is there to delete.
-pub(super) struct Temporary(PathBuf);
+pub(super) struct Temporary {
+    path: PathBuf,
+    own: Own,
+}
 
 impl Drop for Temporary {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if self.own.is_at(&self.path, None) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Tells a file that was made here from any other that has its name later.
+///
+/// On Unix this is the file itself, still open: as long as it is, no other file
+/// can get its number. Windows tells the number of a file only to `unsafe` code
+/// or unstable parts of the standard library, and an open file may not get
+/// another name everywhere. There it is the time at which the file was made, as
+/// long as it has its first name. A new file under a name that has just become
+/// free can get the same time, so this and the size find an accident, and not
+/// every attack. What guards the
+/// file on Windows are the rights of its folder.
+struct Own {
+    #[cfg(unix)]
+    file: File,
+    #[cfg(not(unix))]
+    created: Option<std::time::SystemTime>,
+}
+
+impl Own {
+    /// For a file that was made at `path` just now. When this fails, for example
+    /// because too many files are open, it is deleted.
+    fn of(file: &File, path: &Path) -> io::Result<Self> {
+        #[cfg(unix)]
+        let own = file.try_clone().map(|file| Self { file });
+        #[cfg(not(unix))]
+        let own = file.metadata().map(|facts| Self {
+            created: facts.created().ok(),
+        });
+        own.inspect_err(|_| {
+            let _ = fs::remove_file(path);
+        })
+    }
+
+    /// Whether the path leads to this file, and not through a link. With `size`,
+    /// also whether it has that many bytes.
+    fn is_at(&self, path: &Path, size: Option<u64>) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|facts| {
+            facts.is_file() && size.is_none_or(|size| size == facts.len()) && self.is_same(&facts)
+        })
+    }
+
+    /// Whether the path leads to this file after it was given this name.
+    #[cfg(unix)]
+    fn has_name(&self, path: &Path, size: u64) -> bool {
+        self.is_at(path, Some(size))
+    }
+
+    /// The same as far as Windows tells it, which is only the size. A file gets
+    /// the time at which it was made anew with its name: when the name became
+    /// free less than 15 seconds ago, it is the time of the file that had it
+    /// ("file system tunneling"). So a complete file would look like another.
+    #[cfg(not(unix))]
+    fn has_name(&self, path: &Path, size: u64) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|facts| facts.is_file() && facts.len() == size)
+    }
+
+    #[cfg(unix)]
+    fn is_same(&self, facts: &Metadata) -> bool {
+        use std::os::unix::fs::MetadataExt;
+
+        let own = self.file.metadata();
+        own.is_ok_and(|own| (own.dev(), own.ino()) == (facts.dev(), facts.ino()))
+    }
+
+    #[cfg(not(unix))]
+    fn is_same(&self, facts: &Metadata) -> bool {
+        facts.created().ok() == self.created
+    }
+
+    /// Gives the file the permission bits of the one that it replaces, through
+    /// the open file: a path could lead to another one by now. Not the bits with
+    /// which a program runs as another user, because this is a new content.
+    #[cfg(unix)]
+    fn take_bits_of(&self, old: &Metadata) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let bits = old.permissions().mode() & 0o777;
+        self.file.set_permissions(fs::Permissions::from_mode(bits))
+    }
+
+    /// Windows has no such bits: the rights come from the folder.
+    #[cfg(not(unix))]
+    fn take_bits_of(&self, _old: &Metadata) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -160,7 +263,7 @@ fn name_new(temporary: &Path, target: &Path) -> io::Result<()> {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
             // The file system may know no second names. If it is something else,
             // this fails, too, and tells it.
-            name_reserved(temporary, target)
+            name_reserved(temporary, target, |from, to| fs::rename(from, to))
         }
         done => done,
     }
@@ -168,11 +271,16 @@ fn name_new(temporary: &Path, target: &Path) -> io::Result<()> {
 
 /// The same without a second name: an empty file takes the name, which is
 /// refused when it is taken, and is then replaced at once. So nobody ever finds
-/// a part of the content under the name.
-fn name_reserved(temporary: &Path, target: &Path) -> io::Result<()> {
-    File::create_new(target)?;
-    let renamed = fs::rename(temporary, target);
-    if renamed.is_err() {
+/// a part of the content under the name. `rename` is for tests, as in
+/// [`Target::name`].
+fn name_reserved(
+    temporary: &Path,
+    target: &Path,
+    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let reserved = Own::of(&File::create_new(target)?, target)?;
+    let renamed = rename(temporary, target);
+    if renamed.is_err() && reserved.is_at(target, Some(0)) {
         let _ = fs::remove_file(target);
     }
     renamed
@@ -186,7 +294,13 @@ fn exists(path: &Path) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
+
+    fn rename(from: &Path, to: &Path) -> io::Result<()> {
+        fs::rename(from, to)
+    }
 
     #[test]
     fn a_file_system_without_hard_links() {
@@ -194,18 +308,74 @@ mod tests {
         let [temporary, target] = ["temporary", "target"].map(|name| folder.path().join(name));
         let read = |path| fs::read_to_string(path).expect("the file is there");
         fs::write(&temporary, "new").expect("a file");
-        name_reserved(&temporary, &target).expect("the name is free");
+        name_reserved(&temporary, &target, rename).expect("the name is free");
         assert_eq!(read(&target), "new");
         assert!(!temporary.exists());
 
         fs::write(&temporary, "newer").expect("a file");
-        let error = name_reserved(&temporary, &target).expect_err("the name is taken");
+        let error = name_reserved(&temporary, &target, rename).expect_err("the name is taken");
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(read(&target), "new");
 
         // When the second step fails, the name is free again.
         let [missing, other] = ["missing", "other"].map(|name| folder.path().join(name));
-        name_reserved(&missing, &other).expect_err("there is no file to rename");
+        name_reserved(&missing, &other, rename).expect_err("there is no file to rename");
         assert!(!other.exists());
+    }
+    #[test]
+    fn a_reserved_name_that_somebody_took_is_not_deleted() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let [temporary, target] = ["temporary", "target"].map(|name| folder.path().join(name));
+        fs::write(&temporary, "new").expect("a file");
+        let named = name_reserved(&temporary, &target, |_, target| {
+            fs::remove_file(target)?;
+            fs::write(target, "theirs")?;
+            Err(io::ErrorKind::PermissionDenied.into())
+        });
+        let error = named.expect_err("the rename fails");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        let left = fs::read_to_string(&target).expect("the file is there");
+        assert_eq!(left, "theirs");
+    }
+
+    #[test]
+    fn a_temporary_file_that_somebody_wrote_to_gets_no_name() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        let target = Target::look_at(&path, false).expect("nothing is there");
+        let (mut file, temporary) = target.begin().expect("a temporary file");
+        file.write_all(b"new and more").expect("it is written");
+        drop(file);
+        let result = target.finish(temporary, 3);
+        assert!(matches!(result, Err(Error::Write { .. })), "{result:?}");
+        assert_eq!(fs::read_dir(folder.path()).expect("the folder").count(), 0);
+    }
+
+    /// Between the first look and the new name, somebody puts another file in
+    /// the place of the temporary one.
+    #[test]
+    fn a_file_that_was_swapped_at_the_last_moment_is_no_success() {
+        for overwrite in [false, true] {
+            // Windows knows the file only by its size then.
+            let same_size = if cfg!(unix) { Some("bad") } else { None };
+            for theirs in ["longer"].into_iter().chain(same_size) {
+                let folder = tempfile::tempdir().expect("a temporary folder");
+                let path = folder.path().join("a.jsonl");
+                let target = Target::look_at(&path, overwrite).expect("nothing is there");
+                let (mut file, temporary) = target.begin().expect("a temporary file");
+                file.write_all(b"new").expect("it is written");
+                drop(file);
+                let named = target.name(&temporary.path, &temporary.own, 3, |from, to| {
+                    fs::remove_file(from)?;
+                    fs::write(from, theirs)?;
+                    fs::rename(from, to)
+                });
+                named.expect_err("it is another file");
+                // It is not ours, so it stays.
+                drop(temporary);
+                let left = fs::read_to_string(&path).expect("the file is there");
+                assert_eq!(left, theirs);
+            }
+        }
     }
 }
