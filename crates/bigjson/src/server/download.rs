@@ -4,6 +4,7 @@
 //! from a request.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ use tokio::sync::mpsc;
 
 use super::App;
 use crate::failure::Failure;
-use crate::folders::{create_private_folder, random_name};
+use crate::folders::{create_private_folder, is_real_folder, random_name};
 use crate::protocol::ErrorCode;
 
 /// A file that is older at the start was left by a run that was cut off. A
@@ -111,6 +112,9 @@ impl Downloads {
 
     /// Deletes what a run that was cut off has left. Blocks.
     pub fn remove_old(&self, now: SystemTime) {
+        if !is_real_folder(&self.folder) {
+            return;
+        }
         let Ok(entries) = fs::read_dir(&self.folder) else {
             return;
         };
@@ -119,7 +123,7 @@ impl Downloads {
                 let age = facts.modified().ok().map(|time| now.duration_since(time));
                 facts.is_file() && matches!(age, Some(Ok(age)) if age >= LEFT_BEHIND_AGE)
             });
-            if is_old {
+            if is_old && is_own_name(&entry.file_name()) {
                 let _ = fs::remove_file(entry.path());
             }
         }
@@ -142,6 +146,10 @@ impl Downloads {
             )
         };
         create_private_folder(&self.folder).map_err(failure)?;
+        // Behind a link lies a folder of somebody else.
+        if !is_real_folder(&self.folder) {
+            return Err(failure(io::Error::other("its folder is a link")));
+        }
         // Also when the folder was made with other bits before.
         #[cfg(unix)]
         fs::set_permissions(
@@ -233,6 +241,24 @@ impl Downloads {
         };
         drop(ended);
     }
+}
+
+/// Whether [`Downloads::place`] gave this name, or `save::export` made it from
+/// such a one for its temporary file. No other file is deleted at a start: a
+/// user can have led the cache to a folder with files of their own.
+fn is_own_name(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    let own = match name.strip_prefix('.') {
+        Some(rest) => rest
+            .strip_suffix(".tmp")
+            .and_then(|rest| rest.split_once(".bigjson-")),
+        None => Some((name, "")),
+    };
+    own.is_some_and(|(name, _)| {
+        name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
 }
 
 fn lock(offers: &Mutex<Offers>) -> MutexGuard<'_, Offers> {
@@ -391,6 +417,34 @@ mod tests {
             Err(ErrorCode::Internal)
         );
         assert!(!after.exists());
+    }
+
+    #[test]
+    fn a_folder_that_is_not_ours_gets_no_file() {
+        let data = tempfile::tempdir().expect("a temporary folder");
+        let (_runtime, downloads) = offers(data.path());
+        let folder = data.path().join("downloads");
+        let assert_refused = || {
+            let refused = downloads.place().map_err(|error| error.code);
+            assert_eq!(refused, Err(ErrorCode::WriteFailed));
+        };
+        fs::write(&folder, "a file").expect("a file");
+        assert_refused();
+        fs::remove_file(&folder).expect("it goes");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let theirs = data.path().join("theirs");
+            fs::create_dir(&theirs).expect("a folder");
+            fs::set_permissions(&theirs, fs::Permissions::from_mode(0o755)).expect("a mode");
+            std::os::unix::fs::symlink(&theirs, &folder).expect("a link");
+            assert_refused();
+            let mode = fs::metadata(&theirs).expect("it is there").permissions();
+            assert_eq!(mode.mode() & 0o777, 0o755);
+            fs::remove_file(&folder).expect("the link goes");
+        }
+        assert!(downloads.place().is_ok());
     }
 
     #[test]

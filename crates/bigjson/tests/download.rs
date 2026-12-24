@@ -18,7 +18,7 @@ use support::server::{Place, Server, is_empty};
 
 /// The folder in which files wait for their download.
 fn folder(place: &Place) -> PathBuf {
-    place.folders().copies.with_file_name("downloads")
+    place.folders().downloads()
 }
 
 fn offer(server: &Server, bytes: &[u8], name: &str) -> String {
@@ -284,10 +284,17 @@ fn files_of_an_earlier_run_are_deleted() {
     let now = SystemTime::now();
     let day = Duration::from_secs(24 * 60 * 60);
     let hour = Duration::from_secs(60 * 60);
+    let [now_, today, yesterday] = ["0", "a", "f"].map(|digit| digit.repeat(32));
+    // What an export that was cut off leaves.
+    let unfinished = format!(".{yesterday}.bigjson-0123456789abcdef.tmp");
+    // Not a name that bigjson gives.
+    let theirs = "old.pdf".to_owned();
     for (name, age) in [
-        ("now", Duration::ZERO),
-        ("today", day - hour),
-        ("yesterday", day + hour),
+        (&now_, Duration::ZERO),
+        (&today, day - hour),
+        (&yesterday, day + hour),
+        (&unfinished, day + hour),
+        (&theirs, day * 30),
     ] {
         let file = fs::File::create(folder.join(name)).expect("a file");
         file.set_modified(now - age).expect("a time");
@@ -298,9 +305,48 @@ fn files_of_an_earlier_run_are_deleted() {
         .map(|entry| entry.expect("an entry").file_name())
         .collect();
     left.sort();
-    assert_eq!(left, ["now", "today"]);
+    assert_eq!(left, [now_.as_str(), &today, &theirs]);
     // Another run may still need them.
     drop(server.stop());
+}
+
+/// A start deletes old files, and only in a folder of its own.
+#[cfg(unix)]
+#[test]
+fn a_start_deletes_nothing_behind_a_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    for (link, theirs) in [
+        // The folder itself, and one beside a folder that is a link.
+        ("downloads", "home/downloads"),
+        ("copies", "home/copies"),
+    ] {
+        let place = Place::new();
+        let home = place.path("home");
+        for folder in ["copies", "downloads"] {
+            fs::create_dir_all(home.join(folder)).expect("a folder");
+            let mode = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(home.join(folder), mode).expect("a mode");
+            let file = fs::File::create(home.join(folder).join("old.pdf")).expect("a file");
+            let month = Duration::from_secs(30 * 24 * 60 * 60);
+            file.set_modified(SystemTime::now() - month)
+                .expect("a time");
+        }
+        fs::create_dir_all(place.data().join("cache")).expect("a folder");
+        symlink(place.path(theirs), place.data().join("cache").join(link)).expect("a link");
+        let server = place.start(&["--clear-cache"]);
+        if link == "copies" {
+            offer(&server, b"1", "a.json");
+        }
+        let place = server.stop();
+        let server = place.start(&[]);
+        for folder in ["copies", "downloads"] {
+            let folder = server.path("home").join(folder);
+            assert!(folder.join("old.pdf").exists(), "{link}: {folder:?}");
+            let mode = fs::metadata(&folder).expect("it is there").permissions();
+            assert_eq!(mode.mode() & 0o777, 0o755, "{link}: {folder:?}");
+        }
+    }
 }
 
 #[cfg(unix)]
