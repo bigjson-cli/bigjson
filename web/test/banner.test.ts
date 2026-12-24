@@ -88,6 +88,16 @@ it('the start command quotes what a shell would read', async () => {
   );
 });
 
+it('the start command leaves out what was piped in', async () => {
+  const { backend, session } = await openPage({
+    samples: [events, { ...events, dir: '/data/', name: 'b.jsonl' }],
+  });
+  const files = session.files.map(({ info }, n) => (n === 0 ? { ...info, input: 'ended' } : info));
+  backend.push({ ev: 'files.updated', files });
+  session.client.close();
+  expect(banner('connection')?.querySelector('code')?.textContent).toBe(`${START_COMMAND} /data/b.jsonl`);
+});
+
 // PowerShell reads these as quotes: U+2018 to U+201B as ', U+201C to U+201F as ".
 const QUOTES = ['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e', '\u201f'];
 

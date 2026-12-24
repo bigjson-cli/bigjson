@@ -62,7 +62,8 @@ describe('the layout', () => {
 
     buildLayout(document.body);
     const ids = [...document.querySelectorAll('[id]')].map(({ id }) => id);
-    expect(ids.toSorted()).toEqual([...wanted, 'empty-command'].toSorted());
+    const added = ['empty-command', 'file-search', 'close-listed'];
+    expect(ids.toSorted()).toEqual([...wanted, ...added].toSorted());
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of LATER) expect(ids).not.toContain(id);
     expect(document.getElementById('empty-command')).toMatchObject({ tagName: 'CODE', textContent: '' });

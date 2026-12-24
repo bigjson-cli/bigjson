@@ -1,5 +1,5 @@
 // The ways to give many files on the command line, and data that is piped in.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openPage, record, screen, test } from './page.ts';
@@ -97,4 +97,74 @@ test('500 files can be used', async ({ page, run }, testInfo) => {
   await expect(banner).toContainText('bigjson stopped.', { timeout: 7_000 });
   // It names all the files, and does not cover the records.
   expect((await banner.boundingBox())?.height).toBeLessThan(720 / 2);
+});
+
+test('files of a folder are closed and joined by others', async ({ page, run }, testInfo) => {
+  const cwd = testInfo.outputPath('files');
+  const all = Array.from({ length: 100 }, (_, n) => `f${String(n).padStart(2, '0')}.jsonl`);
+  write(join(cwd, 'logs'), all);
+  write(cwd, ['more.jsonl']);
+  const program = await run({ cwd, files: ['--from-dir', 'logs'] });
+  await openPage(page, program);
+  await expect(names(page)).toHaveCount(100);
+
+  // One by its button, with the keyboard, and two that are found by name.
+  await page.locator('#files .file .close').nth(4).focus();
+  await page.keyboard.press('Enter');
+  await expect(names(page)).toHaveCount(99);
+  const search = page.getByRole('searchbox', { name: 'Find a file' });
+  await search.fill('F7');
+  await expect(names(page).filter({ visible: true })).toHaveCount(10);
+  await search.fill('f77');
+  await page.getByRole('button', { name: 'Close 1 file', exact: true }).click();
+  await search.fill('f78');
+  await page.getByRole('button', { name: 'Close 1 file', exact: true }).click();
+  await search.fill('');
+  await expect(names(page)).toHaveCount(97);
+
+  // One more through the dialog. It becomes active and can be seen in the list.
+  await page.locator('#add-file').click();
+  await page.getByRole('option', { name: /more\.jsonl/ }).dblclick();
+  await expect(record(page, '1')).toContainText('"more.jsonl"');
+  await expect(names(page).filter({ hasText: 'more.jsonl' })).toBeInViewport();
+
+  const left = all.filter((name) => !['f04.jsonl', 'f77.jsonl', 'f78.jsonl'].includes(name));
+  await expect(names(page)).toHaveText([...left, 'more.jsonl']);
+  await page.reload();
+  await expect(record(page, '1')).toBeVisible();
+  await expect(names(page)).toHaveText([...left, 'more.jsonl']);
+});
+
+test('what is piped in can be closed, and a file be dropped beside it', async ({ page, run }, testInfo) => {
+  const cwd = testInfo.outputPath('files');
+  write(cwd, ['dropped.jsonl']);
+  const program = await run({ cwd, files: ['--from-pipe'], piped: true });
+  await page.goto(program.url);
+  program.input?.write('ready\n');
+  await expect(record(page, '1')).toContainText('ready');
+  const path = join(cwd, 'dropped.jsonl');
+  const file = { content: readFileSync(path, 'utf8'), modified: statSync(path).mtimeMs };
+  await page.evaluate(({ content, modified }) => {
+    const data = new DataTransfer();
+    data.items.add(new File([content], 'dropped.jsonl', { lastModified: modified }));
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      window.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+    }
+  }, file);
+  await expect(names(page)).toHaveText(['stdin', 'dropped.jsonl']);
+
+  const copies = () => readdirSync(join(testInfo.outputPath('run'), 'data', 'cache', 'copies'));
+  expect(copies()).toHaveLength(2);
+  const close = page.locator('#files .file .close').first();
+  await close.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Close stdin?' });
+  await expect(dialog).toContainText('bigjson stops reading standard input.');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(names(page)).toHaveCount(2);
+  await close.focus();
+  await page.keyboard.press('Enter');
+  await dialog.getByRole('button', { name: 'Close and delete' }).click();
+  await expect(names(page)).toHaveText(['dropped.jsonl']);
+  await expect.poll(copies).toEqual([]);
 });

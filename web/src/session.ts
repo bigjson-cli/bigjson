@@ -339,6 +339,14 @@ export class Session {
     this.#takeFiles(this.#files.map(({ info }) => info).filter((info) => info.id !== id));
   }
 
+  /** Closes files one after the other. One that cannot be closed is told, and the others go on. */
+  async closeAll(files: readonly FileTab[]): Promise<void> {
+    // Otherwise each one that becomes active in between would be read.
+    const stays = this.#files.find((file) => !files.includes(file));
+    if (stays && this.#active && files.includes(this.#active)) this.activate(stays);
+    for (const file of files) await this.close(file);
+  }
+
   async reload(file: FileTab, as?: FileKind): Promise<void> {
     try {
       const { file: info } = await this.client.request('file.reload', {

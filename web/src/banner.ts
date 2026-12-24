@@ -95,6 +95,8 @@ export function quoted(path: string): string | null {
 function startCommand(session: Session): string {
   const { active, files } = session;
   const paths = [...(active ? [active] : []), ...files.filter((file) => file !== active)]
+    // The copy of standard input is gone when bigjson has ended.
+    .filter((file) => file.info.input === undefined)
     .map((file) => quoted(file.info.path))
     .filter((path) => path !== null);
   return [START_COMMAND, ...paths].join(' ');

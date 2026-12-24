@@ -36,7 +36,7 @@ enum State {
     #[default]
     Empty,
     There(PathBuf),
-    /// bigjson ends. Nothing is made any more.
+    /// Nothing is made or read any more.
     Ended,
 }
 
@@ -67,6 +67,12 @@ impl Place {
         self.put(State::Empty);
     }
 
+    /// Nobody needs the copy any more: bigjson ends, or the file was closed. The
+    /// reading ends with the next part that arrives.
+    pub fn end(&self) {
+        self.put(State::Ended);
+    }
+
     fn has_ended(&self) -> bool {
         matches!(*lock(&self.0), State::Ended)
     }
@@ -78,7 +84,7 @@ pub(crate) struct DeletedAtEnd(pub Place);
 
 impl Drop for DeletedAtEnd {
     fn drop(&mut self) {
-        self.0.put(State::Ended);
+        self.0.end();
     }
 }
 
@@ -102,7 +108,7 @@ pub(crate) fn follow(
         Failure::new(code_of_write(error), reason)
     };
     let (path, file) = place.make(browser).map_err(|error| not_begun(&error))?;
-    files.set_own_copy(&path);
+    files.set_own_copy(&path, place.clone());
     // On Windows the time of a file that is being written changes late, at the
     // latest when it is closed, and a file with another time and the same size
     // counts as changed. A time that was set by hand stays.
@@ -163,6 +169,10 @@ impl Copying {
         };
         // Its last look comes after it is closed.
         self.files.write_own_copy(&self.path, || drop(file));
+        self.files.own_copy_is_complete();
+        if self.place.has_ended() {
+            return;
+        }
         if !is_open && !self.open(beginning.at_end(&self.path)) {
             return;
         }
@@ -556,7 +566,7 @@ mod tests {
         let files = Files::new(folders, access, true, Work::new(), hooks);
         let place = DeletedAtEnd::default();
         let (path, file) = place.0.make(&browser).expect("a copy");
-        files.set_own_copy(&path);
+        files.set_own_copy(&path, place.0.clone());
         let (first, mut opening) = oneshot::channel();
         let (notices, mut told) = mpsc::unbounded_channel();
         let copying = Copying {

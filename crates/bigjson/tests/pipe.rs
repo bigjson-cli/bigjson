@@ -60,6 +60,12 @@ fn opened(tab: &mut Tab, hello: &Value) -> Value {
     }
 }
 
+/// The open files, as a new page gets them.
+fn server_files(tab: &mut Tab) -> Vec<Value> {
+    let mut hello = tab.ask("hello", json!({}));
+    serde_json::from_value(hello["files"].take()).expect("a list")
+}
+
 /// The file that opens later.
 fn opened_later(tab: &mut Tab) -> Value {
     let updated = tab.next_that("the file", |message| {
@@ -94,9 +100,13 @@ fn lines_can_be_read_while_they_arrive() {
         assert_eq!(grown_to(&mut tab, size), records, "{part}");
         assert_eq!(last(&mut tab, &view), text);
     }
-    // The end is told to nobody. If a look had found another file since, that
-    // would be told before a line that somebody else adds.
+    assert_eq!(server_files(&mut tab)[0]["input"], "arriving");
     drop(input);
+    tab.next_that("the end of the input", |message| {
+        message["ev"] == "files.updated" && message["files"][0]["input"] == "ended"
+    });
+    // If a look had found another file since, that would be told before a line
+    // that somebody else adds.
     let paths = copies(&program.place);
     let copy = paths.iter().find(|path| path.extension().is_none());
     let copy = fs::OpenOptions::new()
@@ -108,6 +118,48 @@ fn lines_can_be_read_while_they_arrive() {
     let other = |message: &Value| message["ev"] == "file.changed" && message["what"] != "grown";
     assert!(!tab.waiting.iter().any(other), "{:?}", tab.waiting);
     assert_eq!(last(&mut tab, &view), "{\"n\":7}");
+}
+
+/// Files can be added and removed on the page, however they were given.
+#[test]
+fn a_closed_input_is_read_no_further() {
+    let place = Place::new();
+    place.write("a.json", "[1]");
+    place.write("b.json", "[2]");
+    let args = [&PIPE[..], &["a.json"]].concat();
+    let (program, mut input) = Program::piped(place, &args);
+    write(&mut input, "ready\n");
+    let (mut tab, hello) = program.greeted_tab();
+    assert_eq!(hello["files"][1].get("input"), None);
+    let file = opened(&mut tab, &hello);
+    assert_eq!(file["name"], "stdin");
+    tab.ask("file.close", json!({ "file": file["id"] }));
+    wait_until("the end of the copy", || copies(&program.place).is_empty());
+    // More than fits into a pipe. The first part is taken and dropped.
+    let writer = std::thread::spawn(move || input.write_all(&[b'x'; 1 << 20]));
+    tab.open("b.json");
+    let names: Vec<Value> = server_files(&mut tab)
+        .iter()
+        .map(|file| file["name"].clone())
+        .collect();
+    assert_eq!(names, ["a.json", "b.json"]);
+    assert_eq!(copies(&program.place), [] as [PathBuf; 0]);
+    assert!(!writer.is_finished(), "somebody reads all of it");
+    drop(program);
+    assert!(writer.join().expect("no panic").is_err());
+}
+
+/// The input that has ended goes in the same way.
+#[test]
+fn closing_an_input_that_has_ended_deletes_it() {
+    let program = Program::fed(Place::new(), &PIPE, b"[1]");
+    let (mut tab, hello) = program.greeted_tab();
+    let file = opened(&mut tab, &hello);
+    assert_eq!(file["input"], "ended");
+    tab.ask("file.reload", json!({ "file": file["id"], "as": "jsonl" }));
+    assert_eq!(copies(&program.place).len(), 2);
+    tab.ask("file.close", json!({ "file": file["id"] }));
+    wait_until("the end of the copy", || copies(&program.place).is_empty());
 }
 
 #[test]

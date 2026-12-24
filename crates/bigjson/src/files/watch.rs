@@ -377,6 +377,7 @@ mod tests {
     use super::*;
     use crate::browse::Access;
     use crate::folders::Folders;
+    use crate::pipe::Place;
     use crate::server::testing::{Hooks, runtime};
     use crate::server::work::Work;
 
@@ -398,7 +399,7 @@ mod tests {
             ..Hooks::default()
         };
         let files = Files::new(folders, access, false, Work::new(), hooks);
-        files.set_own_copy(&path);
+        files.set_own_copy(&path, Place::default());
         let file = files.open(&path, None).expect("it opens");
         let is_looked_at = || lock(&file.disk).look != Look::Idle;
         let wait_until = |what: &str, most: Duration, is_so: &dyn Fn() -> bool| {

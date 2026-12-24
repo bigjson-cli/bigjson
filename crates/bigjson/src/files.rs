@@ -36,7 +36,8 @@ pub(crate) use watch::COLLECT_TIME;
 use crate::browse::{Access, shown_name, shown_path};
 use crate::failure::Failure;
 use crate::folders::Folders;
-use crate::protocol::{self, ErrorCode, FileId, FileKind, OpenFile};
+use crate::pipe::Place;
+use crate::protocol::{self, ErrorCode, FileId, FileKind, InputState, OpenFile};
 use crate::server::testing::Hooks;
 use crate::server::work::Work;
 use conditions::Conditions;
@@ -79,6 +80,9 @@ struct Shared {
 #[derive(Default)]
 struct OwnCopy {
     path: OnceLock<PathBuf>,
+    /// Its end is the end of the reading, and the copy is deleted.
+    place: OnceLock<Place>,
+    is_complete: AtomicBool,
     /// Held while a part is written, and while the file is compared. The system
     /// changes size and time one after the other, and between the two the file
     /// looks as if it had changed in another way than by growing.
@@ -93,6 +97,16 @@ impl OwnCopy {
     /// Keeps the file at `path` as it is, if it is this one.
     fn hold(&self, path: &Path) -> Option<MutexGuard<'_, ()>> {
         self.is_at(path).then(|| lock(&self.turn))
+    }
+
+    fn state(&self, path: &Path) -> Option<InputState> {
+        self.is_at(path).then(|| {
+            if self.is_complete.load(Ordering::Acquire) {
+                InputState::Ended
+            } else {
+                InputState::Arriving
+            }
+        })
     }
 }
 
@@ -267,6 +281,13 @@ impl Files {
     pub(crate) fn closed(&self, gone: hub::Gone) {
         self.shared.watcher.unwatch(&gone.file.path);
         tracing::info!("Closed {:?}", gone.file.path);
+        let own = &self.shared.own_copy;
+        if own.is_at(&gone.file.path)
+            && let Some(place) = own.place.get().cloned()
+        {
+            // Deleting a large file can take a while.
+            self.shared.runtime.spawn_blocking(move || place.end());
+        }
         self.let_go_of_file(gone);
     }
 
@@ -345,10 +366,25 @@ impl Files {
     }
 
     /// Names the file that bigjson itself is going to write. There is one at
-    /// most, and it is not open yet.
-    pub(crate) fn set_own_copy(&self, path: &Path) {
-        let is_first = self.shared.own_copy.path.set(path.to_owned()).is_ok();
+    /// most, and it is not open yet. When it is closed, `place` ends.
+    pub(crate) fn set_own_copy(&self, path: &Path, place: Place) {
+        let own = &self.shared.own_copy;
+        let is_first = own.place.set(place).is_ok() && own.path.set(path.to_owned()).is_ok();
         debug_assert!(is_first, "standard input is read once");
+    }
+
+    /// Nothing more is written into it.
+    pub(crate) fn own_copy_is_complete(&self) {
+        let own = &self.shared.own_copy;
+        let hub = self.hub();
+        own.is_complete.store(true, Ordering::Release);
+        if own
+            .path
+            .get()
+            .is_some_and(|path| hub.file_at(path).is_some())
+        {
+            hub.tell_files();
+        }
     }
 
     /// Writes a part of the file that was named with
@@ -584,6 +620,10 @@ impl File {
             size,
             pending: 0,
             records,
+            input: self
+                .files
+                .upgrade()
+                .and_then(|files| files.own_copy.state(&self.path)),
         }
     }
 }

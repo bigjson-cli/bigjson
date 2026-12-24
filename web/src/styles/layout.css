@@ -324,6 +324,10 @@ kbd {
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) transparent;
 }
+.close-listed {
+  flex: none;
+  margin: 6px 12px 0;
+}
 .drop-hint {
   flex: none;
   margin: 8px 12px 4px;

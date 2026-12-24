@@ -97,6 +97,22 @@ By hand, on Linux with 4 cores: 2 GiB of JSONL (6.3 million records) in 3.6 seco
 
 - [x] `web/e2e/sources.spec.ts`: a manifest, a folder, a list, data that arrives in parts; 500 files, with the page still usable
 
+## Task 6b: adding and removing files on the page
+
+Added while the package was built: the owner asked that files can be added and removed on the page, however they were given.
+
+| File | What changes |
+|---|---|
+| `src/protocol/files.rs`, `web/src/protocol/` | `input?` of an open file: `arriving` or `ended`. The demo server has no standard input, so it never sends it |
+| `src/files.rs`, `src/pipe.rs` | Closing standard input ends the reading and deletes the copy |
+| `web/src/{sidebar,layout,session,banner}.ts` | `Find a file`, `Close N files`, `Close the others`, the question about standard input |
+
+| Test | Result |
+|---|---|
+| `a_closed_input_is_read_no_further`, `closing_an_input_that_has_ended_deletes_it` (`tests/pipe.rs`) | the copy is gone; other files stay and open |
+| `files are found by name when there are many`, `few files need no search`, `all files but one are closed`, `standard input is closed only after a question` (`web/test/sidebar.test.ts`) | as their names say |
+| `files of a folder are closed and joined by others`, `what is piped in can be closed, and a file be dropped beside it` (`web/e2e/sources.spec.ts`) | 100 files, three closed, one added, the same list after a reload of the page |
+
 ## Task 7: the end
 
 - [x] `README.md`, each line tried by hand
