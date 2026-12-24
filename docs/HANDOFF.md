@@ -1,6 +1,6 @@
 # bigjson: hand-off
 
-Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 2 of phase 2x is `d2b2d59d0ec2ecb1704b07bf0c0f523fd5b5db37` (plus this file).
+Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 3 of phase 2x is `f8a56a7879bf450fa4ed0bbd84b3fff607236451` (plus this file).
 
 ## Where things stand
 
@@ -10,7 +10,7 @@ Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 2 of 
 | 1 Viewer | merged |
 | 2 Filter | merged (last follow-up: pull request 50). No acceptance report yet. |
 | 2h Load files (`--from-file`, `--from-dir`, `--from-pipe`, close and find files in the page) | merged (pull requests 48, 52) |
-| 2x Sessions and field indexes | design and plan merged (pull request 51); waves 1 and 2 merged (`s`: pull requests 54, 55; `c`, `w`, `a`, `b`: 57 to 60). Wave 3 is running. |
+| 2x Sessions and field indexes | design and plan merged (pull request 51); waves 1 to 3 merged (`s`: pull requests 54, 55; `c`, `w`, `a`, `b`: 57 to 60; `f`, `g`, `e1`, `d`: 62 to 65). Wave 4 is next. |
 | 3 Editing, 4 Schema check, 5 Hardening | not planned, not started |
 
 Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md` (with the Conditions reference and the UI reference beside it).
@@ -18,24 +18,24 @@ Plans: `docs/superpowers/plans/` (phase 2: `2026-12-23-bigjson-phase-2-filter.md
 
 ## In flight
 
-The owner gave the word to go on with phase 2x. Wave 3 runs in four cloud sessions, started from `d2b2d59`: `d` and `e1` on Opus, `f` and `g` on Sonnet. Each pushes once and reports to the coordinator.
+The owner gave the word to go on with phase 2x. Wave 3 is merged; all its sessions are archived. All checks passed on the tree that is now `main` (Linux, Chromium only): fmt and clippy clean, 1,374 Rust tests, in `web/` check, typecheck, build, 1,491 tests, 13 contract tests, 58 end-to-end tests. Wave 4 is package `e2` alone, on Opus, from this `main`.
 
 Left open by the last reviews (not blocking, not started):
 - Memory guess of filters: long paths of positions (`a[0][0]…`) are guessed about 5 times too low; five rules have no test; a client that never closes its old views can hold up to three times the 1 GiB limit.
 - Memory guess of filters, from the fourth review: it is a tenth to a twentieth of the real memory for a class or an optional character behind a separator in a repeated group, such as `/-1(-\d){30}x/`. A hundred of these took 831 MB where 101 MB were guessed. Needs a follow-up.
-- Package `s`: `saved_sessions.rs` has `#![allow(dead_code)]` for the whole module; package e1 removes it.
 - Two older tests of the page fail by time under heavy load: `many texts to mark are spread over turns` (`marks.test.ts`), `row elements are kept for a while` (`scroller.test.ts`). The end-to-end test `keeps the record on top` (`filter.spec.ts`) can read an estimated number; package j mends it.
-- `crates/bigjson/tests/sources.rs` and `tests/pipe.rs` fail clippy on Windows and macOS (an unneeded `mut`, unused imports); package e1 mends them.
+- From wave 3: `user.id startswith "da28"` is slower with a field index than the pass (109 against 80 ms); two goals of package d were missed in one of two runs (building a field in 1.5 passes: up to 1.69; `level != "info"` under 20 ms: 21.0). The drawer of the indexes closes on a session switch.
+- Nothing of wave 3 ran on Windows or macOS (clippy alone ran for those targets), in Firefox or WebKit, or with a screen reader.
 
 ## What comes next (not started)
 
-Phase 2x by its plan: 11 packages in 6 waves. Running: wave 3. What wave 2 leaves for the later packages: `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-notes-from-wave-2.md`.
+Phase 2x by its plan: 11 packages in 6 waves. Next: wave 4. What the waves leave for the later packages: `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-notes-from-wave-2.md` and `…-notes-from-wave-3.md` beside it.
 
 | Wave | Packages |
 |---|---|
 | 1 | `s` seams (merged) |
 | 2 | `a` columns and conditions, `b` saved record indexes and pass, `c` sessions on disk, `w` tab state and demo server (merged) |
-| 3 | `d` field indexes on disk, `e1` sessions from the command line, `f` session pages, `g` index pages (running) |
+| 3 | `d` field indexes on disk, `e1` sessions from the command line, `f` session pages, `g` index pages (merged) |
 | 4 | `e2` switching, sessions from open files, storage |
 | 5 | `h` field indexes in the server |
 | 6 | `j` joining |
@@ -100,7 +100,16 @@ Each stands at the default named until he says otherwise.
 - The summary of a column answers "true for all" also for ranges of numbers; the spec names only dates. The review judged it sound. The spec should get the line.
 - Up to 64 open records of a chunk are read one by one (the plan's first number was 16, left to a measurement).
 - A field index is refused for `inside` first, then `small`, then `session`.
-- No field of the protocol says that a file changed since the session was used, so the banner of UI reference 15 has no source yet. Package e1 is asked to provide one or to report.
+
+**Decided by the coordinator in wave 3** (each stands until he says otherwise):
+- The seam `Room` got one more function, `Room::freed`, for index files that nobody has open. Package h needs it.
+- The banner "This file changed since the session was used" gets its source as an optional field `changed` in the answer that opens a session. Package e2 adds the field, package j builds the banner.
+- With the focus in the field input of the indexes drawer, a second `I` is typed there and does not close the drawer; `Esc` closes it. UI reference 18 says that `I` closes the panel.
+- A chunk that a document tells of is kept while its index still runs; the plan says "of a complete index".
+- A field index is not skipped for `startswith`, although it is slower there when the file is in memory: on a file that is not in memory it reads a tenth of the bytes.
+- A file of the command line that does not open becomes a missing file of the session (spec 13), so a mistyped name stays until it is taken out.
+- A list that is not found within 10 seconds when a session is restored loses its place; the terminal says so.
+- Where the protocol gives only sizes, the page says "Delete the copies (SIZE)?" and "Its indexes (SIZE)" without a number.
 
 ## Checks only the owner can do
 
