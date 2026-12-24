@@ -503,6 +503,7 @@ export class Session {
     const request = Symbol('view.open');
     place.opening = request;
     place.failed = null;
+    const { draft } = place;
     const { info } = place.file;
     const isWanted = () => place.opening === request;
     const spec = text ? ({ mode: 'filter', text } as const) : null;
@@ -529,7 +530,8 @@ export class Session {
     place.count = early.count ?? null;
     place.isBroken = early.isBroken ?? false;
     if (view.records !== null) place.progress((view.end ?? 0) - view.start, view.records, true);
-    if (held) {
+    // "Show in context" removes the draft too, but not what was typed since the call.
+    if (held && place.draft === draft) {
       place.draft = '';
       place.refused = null;
     }

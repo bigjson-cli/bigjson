@@ -343,6 +343,22 @@ describe('show in context', () => {
     expect(shown.numbers()[0]).toBe('4');
   });
 
+  it('what is typed meanwhile stays', async () => {
+    const shown = await show();
+    const { session, backend, line } = shown;
+    await session.setFilter('odd == true');
+    await drawn(shown);
+    session.draftFilter('odd == tru');
+    backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    const shownInContext = session.showInContext(line(3));
+    await until(() => backend.requests('view.open').at(-1)?.spec === null, 'the new view');
+    await settle();
+    session.draftFilter('n > 5');
+    backend.release();
+    await shownInContext;
+    expect(session.place).toMatchObject({ filter: null, draft: 'n > 5', isDraft: true });
+  });
+
   it('a record that is gone leads to its place', async () => {
     const shown = await show();
     const { session, backend, line, view } = shown;
