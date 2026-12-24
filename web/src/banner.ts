@@ -3,6 +3,7 @@
 import type { ClientState } from './client.ts';
 import { $, h } from './dom.ts';
 import { plural } from './format.ts';
+import { openDialog } from './layers.ts';
 import type { FileId } from './protocol/index.ts';
 import type { Session } from './session.ts';
 
@@ -14,6 +15,7 @@ const GROWTH_PAUSE = 10_000;
 
 export function mountBanners(session: Session): void {
   mountDiskBanner(session);
+  mountHeldBanner(session);
   mountConnectionBanner(session);
   mountNothing(session);
 }
@@ -70,6 +72,55 @@ function mountDiskBanner(session: Session): void {
   }
 }
 
+/**
+ * Files of a session that somebody else made are not opened on sight. The banner
+ * stands above the records, or on the empty screen when there are none.
+ */
+function mountHeldBanner(session: Session): void {
+  const text = h('span');
+  const show = h('button.btn', { type: 'button', onclick: showThem }, 'Show them');
+  const openAll = h('button.btn', { type: 'button', onclick: () => void open() }, 'Open them all');
+  const banner = h('div.banner.held', { role: 'status', hidden: true }, text, show, openAll);
+  let isOpening = false;
+
+  const held = () => session.saved?.missing.filter(({ why }) => why === 'held').map(({ path }) => path) ?? [];
+
+  function showThem(): void {
+    openDialog({
+      title: 'Files that were not opened',
+      body: h('ul.paths', {}, ...held().map((path) => h('li', {}, path))),
+      actions: [{ label: 'Close', primary: true }],
+    });
+  }
+
+  async function open(): Promise<void> {
+    const paths = held();
+    if (isOpening || paths.length === 0) return;
+    isOpening = true;
+    openAll.disabled = true;
+    try {
+      await session.mendFiles(paths, 'open');
+    } catch (error) {
+      session.tell((error as Error).message);
+    }
+    isOpening = false;
+    openAll.disabled = false;
+  }
+
+  function update(): void {
+    const { length } = held();
+    banner.hidden = length === 0;
+    if (length === 0) return;
+    text.textContent = `This session was made by somebody else. ${plural(length, 'file')} ${
+      length === 1 ? 'was' : 'were'
+    } not opened.`;
+    const place = session.files.length > 0 ? $('viewport') : $('empty').firstElementChild;
+    if (place && banner.nextElementSibling !== place) place.before(banner);
+  }
+
+  session.on('session files', update);
+}
+
 /** PowerShell reads each of these as a quote, so none of them may stand between quotes. */
 const CURLY = /[\u2018-\u201f]/;
 
@@ -92,9 +143,28 @@ export function quoted(path: string): string | null {
   return path.includes("'") || CURLY.test(path) ? null : `'${path}'`;
 }
 
-/** The command that starts bigjson with the open files, the one on screen first. */
-function startCommand(session: Session): string {
-  const { active, files } = session;
+/**
+ * The name of a session as a word of the command line, or `null`: bare when only
+ * plain characters are in it, else between double quotes, which every shell reads.
+ */
+function quotedName(name: string): string | null {
+  if (/^[\p{L}\p{N}_./:-]+$/u.test(name)) return name;
+  return /[\p{Cc}$`%!"\\]/u.test(name) || CURLY.test(name) ? null : `"${name}"`;
+}
+
+/**
+ * The command that starts bigjson again: with the session, or else with the open
+ * files, the one on screen first. `null` when the session cannot be written safely.
+ */
+function startCommand(session: Session): string | null {
+  const { active, files, saved } = session;
+  if (saved) {
+    const name = quotedName(saved.name);
+    const folder = saved.folder === undefined ? undefined : quoted(saved.folder);
+    if (name === null || folder === null) return null;
+    const dir = folder === undefined ? [] : [`--session-dir=${folder}`];
+    return [START_COMMAND, ...dir, `--session=${name}`].join(' ');
+  }
   const paths = [...(active ? [active] : []), ...files.filter((file) => file !== active)]
     // The copy of standard input is gone when bigjson has ended.
     .filter((file) => file.info.input === undefined)
@@ -111,9 +181,12 @@ function mountConnectionBanner(session: Session): void {
     banner.hidden = state !== 'reconnecting' && state !== 'stopped';
     if (state === 'reconnecting') banner.replaceChildren('Connecting again…');
     else if (state === 'stopped') {
+      const command = startCommand(session);
       banner.replaceChildren(
         h('strong', {}, 'bigjson stopped.'),
-        h('span', {}, 'Start it again: ', h('code', {}, startCommand(session))),
+        command === null
+          ? h('span', {}, 'Start it again with this session.')
+          : h('span', {}, 'Start it again: ', h('code', {}, command)),
       );
     } else banner.replaceChildren();
   }

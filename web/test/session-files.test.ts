@@ -1,0 +1,535 @@
+// @vitest-environment happy-dom
+// What a session changes in the sidebar, on the empty screen and in the banners: files
+// that are not there, the question before closing, and the command of a stopped bigjson.
+// Everything runs twice: with the messages of an answer in the turn of the request, and
+// each in a turn of its own, as over a WebSocket.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { START_COMMAND } from '../src/banner.ts';
+import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import type { DemoOptions } from '../src/demo/server.ts';
+import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
+import { $ } from '../src/dom.ts';
+import { buildingText, indexEntry } from '../src/indexpanel.ts';
+import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../src/protocol/index.ts';
+import { failure, type TestBackend, until } from './backend.ts';
+import { settle } from './connect.ts';
+import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
+
+vi.mock(import('../src/indexpanel.ts'), async (original) => ({
+  ...(await original()),
+  buildingText: vi.fn(() => null),
+  indexEntry: vi.fn(() => null),
+}));
+
+const [events, orders, users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
+const pathOf = (sample: SampleFile) => sample.dir + sample.name;
+
+beforeEach(() => {
+  vi.mocked(buildingText).mockReturnValue(null);
+  vi.mocked(indexEntry).mockReturnValue(null);
+});
+afterEach(() => {
+  closePages();
+  setWidth(1024);
+});
+
+const api: DemoSession = { ...(DEMO_SESSIONS[0] as DemoSession), state: 'open' };
+const three = () => ({ sessions: [api, ...DEMO_SESSIONS.slice(1)] });
+const gone = (path: string, why: MissingFile['why'], message = 'Gone.'): MissingFile => ({
+  path,
+  name: path.slice(path.lastIndexOf('/') + 1),
+  why,
+  message,
+});
+
+const dialog = () => [...document.querySelectorAll('dialog')].at(-1) as HTMLDialogElement | undefined;
+const title = () => dialog()?.querySelector('h2')?.textContent;
+const paragraphs = () =>
+  [...(dialog()?.querySelectorAll('.dialog-body p:not([hidden])') ?? [])].map((p) => p.textContent);
+const primary = () => dialog()?.querySelector('footer .primary') as HTMLButtonElement;
+const items = () => [...document.querySelectorAll<HTMLButtonElement>('.popover [role="menuitem"]')];
+const labels = () => items().map((item) => item.querySelector('.text')?.textContent);
+const item = (label: string) =>
+  items().find((one) => one.querySelector('.text')?.textContent === label) as HTMLButtonElement;
+const missingRows = () => [...$('files').querySelectorAll<HTMLElement>('li.file.missing')];
+const missingTexts = () =>
+  missingRows().map((row) => [
+    row.querySelector('.name')?.textContent,
+    row.querySelector('.why')?.textContent,
+  ]);
+const rowOf = (name: string) =>
+  [...$('files').querySelectorAll<HTMLElement>('li.file')].find(
+    (row) => row.querySelector('.name')?.textContent === name,
+  ) as HTMLElement;
+const moreOf = (name: string) => button('More', rowOf(name));
+const banner = (of: 'held' | 'connection') =>
+  document.querySelector<HTMLElement>(`.banner.${of}:not([hidden])`);
+const toasts = () => document.querySelector('.toast')?.textContent ?? '';
+const goOn = () => $('go-on');
+const goOnNames = () => [...goOn().querySelectorAll('button .name')].map((name) => name.textContent);
+
+describe.each([
+  ['the events in the turn of their answer', false],
+  ['each message in a turn of its own', true],
+])('%s', (_, inTurns) => {
+  const open = async (more: DemoOptions = {}, prepare: (backend: TestBackend) => void = () => {}) => {
+    const page = await openPage(more, (backend) => {
+      backend.inTurns = inTurns;
+      prepare(backend);
+    });
+    await settle();
+    return page;
+  };
+  /** The server says that other files are missing. */
+  const tellMissing = async (backend: TestBackend, saved: OpenSession, missing: MissingFile[]) => {
+    backend.push({ ev: 'session.updated', session: { ...saved, missing } });
+    await settle();
+  };
+  const withInfo = async (backend: TestBackend, infos: OpenFile[]) => {
+    backend.push({ ev: 'files.updated', files: infos });
+    await settle();
+  };
+
+  it('missing files stand below the open ones', async () => {
+    const { backend, session } = await open(three());
+    await tellMissing(backend, session.saved as OpenSession, [
+      gone('/a/users.jsonl', 'not_found'),
+      gone('/a/prices.json', 'held'),
+      gone('/a/secret.json', 'no_permission'),
+      gone('/b/far.json', 'outside_root'),
+      gone('/b/odd.json', 'read_failed', 'The disk was removed.'),
+    ]);
+    expect(missingTexts()).toEqual([
+      ['users.jsonl', 'not found'],
+      ['prices.json', 'not opened: somebody else made this session'],
+      ['secret.json', 'may not be read'],
+      ['far.json', 'outside the folders of --root'],
+      ['odd.json', 'The disk was removed.'],
+    ]);
+    // The open ones stand first; a missing one cannot be active.
+    const rows = [...$('files').querySelectorAll('li.file')];
+    expect(rows.slice(0, 2).map((row) => row.classList.contains('missing'))).toEqual([false, false]);
+    const button_ = missingRows()[0]?.querySelector('.missing-open') as HTMLButtonElement;
+    expect([
+      button_.getAttribute('aria-current'),
+      button_.getAttribute('aria-disabled'),
+      button_.title,
+    ]).toEqual([null, null, '/a/users.jsonl']);
+    expect($('file-count').textContent).toBe('7');
+    // A row is changed, never made again.
+    const first = missingRows()[0];
+    await tellMissing(backend, session.saved as OpenSession, [gone('/a/users.jsonl', 'held')]);
+    expect(missingRows()).toHaveLength(1);
+    expect(missingRows()[0]).toBe(first);
+    expect(missingTexts()).toEqual([['users.jsonl', 'not opened: somebody else made this session']]);
+  });
+
+  it('a missing file can be found or taken out', async () => {
+    const lost = '/data/gone.json';
+    const held = pathOf(users);
+    const { session, backend } = await open({
+      sessions: [{ name: 'work', files: [lost, held], held: [held], state: 'open' }],
+    });
+    const mend = vi.spyOn(session, 'mendFiles');
+    expect(missingRows()).toHaveLength(2);
+    // Both the row and its `More` open the menu.
+    (missingRows()[0] as HTMLElement).querySelector<HTMLElement>('.missing-open')?.click();
+    expect(labels()).toEqual(['Try again', 'Find it…', 'Take out of the session']);
+    press('Escape');
+    moreOf('users.jsonl').click();
+    expect(labels()).toEqual(['Open', 'Find it…', 'Take out of the session']);
+    item('Open').click();
+    expect(mend).toHaveBeenLastCalledWith([held], 'open', undefined);
+    await until(() => missingRows().length === 1 && session.files.length === 1, 'the file');
+    // Find it: the Open dialog picks one file.
+    moreOf('gone.json').click();
+    item('Find it…').click();
+    await until(() => (dialog()?.querySelectorAll('.browser-row').length ?? 0) > 0, 'the folder');
+    const path = dialog()?.querySelector('input') as HTMLInputElement;
+    const type = (value: string) => {
+      path.value = value;
+      path.dispatchEvent(new Event('input'));
+    };
+    type(pathOf(orders));
+    await until(() => primary().disabled === false, 'the selection');
+    // Only one can be picked.
+    type(pathOf(events));
+    await until(() => primary().textContent === 'Open file' && primary().disabled === false, 'the other one');
+    expect(dialog()?.querySelectorAll('[aria-selected="true"]')).toHaveLength(1);
+    primary().click();
+    await until(() => dialog() === undefined, 'the dialog to close');
+    expect(mend).toHaveBeenLastCalledWith([lost], 'move', pathOf(events));
+    await until(() => missingRows().length === 0, 'no missing file');
+    expect(backend.requests('session.mend').at(-1)).toMatchObject({ how: 'move', path: pathOf(events) });
+  });
+
+  it('a missing file can be taken out', async () => {
+    const { session, backend } = await open({
+      sessions: [{ name: 'work', files: ['/data/gone.json'], state: 'open' }],
+    });
+    const mend = vi.spyOn(session, 'mendFiles');
+    moreOf('gone.json').click();
+    item('Take out of the session').click();
+    await until(() => missingRows().length === 0, 'it to go');
+    expect(mend).toHaveBeenCalledExactlyOnceWith(['/data/gone.json'], 'remove', undefined);
+    expect(backend.count('session.mend')).toBe(1);
+  });
+
+  it('mending shows nothing twice and leaves nothing pending', async () => {
+    const { backend } = await open({
+      sessions: [{ name: 'work', files: ['/data/gone.json'], state: 'open' }],
+    });
+    const tryAgain = () => {
+      moreOf('gone.json').click();
+      item('Try again').click();
+    };
+    backend.reply = ({ op }) => (op === 'session.mend' ? 'hold' : undefined);
+    tryAgain();
+    tryAgain();
+    expect(backend.count('session.mend')).toBe(1);
+    backend.release();
+    await settle();
+    // Refused: told, and it can be asked again.
+    backend.reply = ({ op }) => (op === 'session.mend' ? failure('internal', 'No.') : undefined);
+    tryAgain();
+    await until(() => toasts() === 'No.', 'the reason');
+    tryAgain();
+    await until(() => backend.count('session.mend') === 3, 'another one');
+    // The connection is lost while it waits.
+    backend.reply = ({ op }) => (op === 'session.mend' ? 'hold' : undefined);
+    tryAgain();
+    backend.lose();
+    await settle();
+    expect(missingRows()).toHaveLength(1);
+  });
+
+  it('the picker says why a file cannot be moved there', async () => {
+    const { backend } = await open({
+      sessions: [{ name: 'work', files: ['/data/gone.json'], state: 'open' }],
+    });
+    moreOf('gone.json').click();
+    item('Find it…').click();
+    await until(() => (dialog()?.querySelectorAll('.browser-row').length ?? 0) > 0, 'the folder');
+    const path = dialog()?.querySelector('input') as HTMLInputElement;
+    path.value = pathOf(orders);
+    path.dispatchEvent(new Event('input'));
+    await until(() => primary().disabled === false, 'the selection');
+    backend.reply = ({ op }) =>
+      op === 'session.mend' ? failure('not_found', 'It is not missing.') : undefined;
+    primary().click();
+    await until(() => (dialog()?.textContent ?? '').includes('It is not missing.'), 'the reason');
+    expect(primary().disabled).toBe(false);
+  });
+
+  it('files of somebody else wait for a word', async () => {
+    const held = [pathOf(events), pathOf(users)];
+    const { session, backend } = await open({
+      sessions: [{ name: 'theirs', files: held, held, state: 'open' }],
+    });
+    const mend = vi.spyOn(session, 'mendFiles');
+    expect(banner('held')?.querySelector('span')?.textContent).toBe(
+      'This session was made by somebody else. 2 files were not opened.',
+    );
+    // There is no file, so the banner stands on the empty screen.
+    expect($('empty').contains(banner('held'))).toBe(true);
+    button('Show them', banner('held') as HTMLElement).click();
+    expect([...(dialog()?.querySelectorAll('.paths li') ?? [])].map((li) => li.textContent)).toEqual(held);
+    button('Close', dialog() as HTMLElement).click();
+    backend.reply = ({ op }) => (op === 'session.mend' ? 'hold' : undefined);
+    button('Open them all', banner('held') as HTMLElement).click();
+    expect(button('Open them all', banner('held') as HTMLElement).disabled).toBe(true);
+    backend.release();
+    await until(() => banner('held') === null, 'the files');
+    expect(mend).toHaveBeenCalledExactlyOnceWith(held, 'open');
+    expect(session.files).toHaveLength(2);
+    // With a file open it stands above the records, and a refusal leaves the button.
+    await tellMissing(backend, session.saved as OpenSession, [gone('/a/x.json', 'held')]);
+    expect(banner('held')?.querySelector('span')?.textContent).toBe(
+      'This session was made by somebody else. 1 file was not opened.',
+    );
+    expect($('content').contains(banner('held'))).toBe(true);
+    backend.reply = ({ op }) => (op === 'session.mend' ? failure('internal', 'No.') : undefined);
+    button('Open them all', banner('held') as HTMLElement).click();
+    await until(() => toasts() === 'No.', 'the reason');
+    expect(button('Open them all', banner('held') as HTMLElement).disabled).toBe(false);
+  });
+
+  it('an empty session says so', async () => {
+    const { session, backend } = await open({ sessions: [{ name: 'bare', files: [], state: 'open' }] });
+    const big = () => $('empty').querySelector('.big')?.textContent;
+    expect([big(), goOn().hidden]).toEqual(['bare has no files yet', true]);
+    await tellMissing(backend, session.saved as OpenSession, [gone('/a/x.json', 'not_found')]);
+    expect(big()).toBe('None of the files of this session could be opened');
+    await session.openSession(null);
+    await settle();
+    expect(big()).toBe('Drop JSON or JSONL files here');
+  });
+
+  it('the empty screen goes on', async () => {
+    const options = (count: number): DemoOptions => ({
+      samples: [],
+      sessions: Array.from({ length: count }, (_, n) => ({
+        name: `work ${n}`,
+        files: ['/x.json'],
+        age: n * 60_000,
+      })),
+    });
+    await open(options(0));
+    await settle();
+    expect([goOn().hidden, goOnNames()]).toEqual([true, []]);
+    closePages();
+    await open(options(2));
+    await until(() => !goOn().hidden, 'the list');
+    expect([goOnNames(), goOn().textContent]).toEqual([
+      ['work 0', 'work 1'],
+      'Go on withwork 01 filenowwork 11 file1 minuteAll sessions…',
+    ]);
+    closePages();
+    const { backend } = await open(options(7));
+    await until(() => !goOn().hidden, 'the list');
+    expect(goOnNames()).toEqual(['work 0', 'work 1', 'work 2', 'work 3', 'work 4']);
+    expect(button('All sessions…', goOn())).toBeDefined();
+    // A button opens its session; with another tab's one in between, the list follows.
+    (goOn().querySelector('button') as HTMLElement).click();
+    await until(() => goOn().hidden === true, 'the session');
+    expect(backend.requests('session.open')).toHaveLength(1);
+  });
+
+  it('the empty screen leads to all sessions', async () => {
+    const { session } = await open({ samples: [], sessions: [{ name: 'one', files: [] }] });
+    const sessions = vi.spyOn(session, 'sessions');
+    await until(() => !goOn().hidden, 'the list');
+    button('All sessions…', goOn()).click();
+    await until(() => dialog()?.getAttribute('aria-label') === 'Sessions', 'the dialog');
+    expect(sessions).toHaveBeenCalled();
+  });
+
+  it('the empty screen follows another tab and a list that fails', async () => {
+    const { session, backend } = await open({ samples: [], sessions: [{ name: 'one', files: [] }] });
+    await until(() => !goOn().hidden, 'the list');
+    const one = goOn().querySelector('button');
+    one?.focus();
+    const [info] = (await session.sessions()).sessions;
+    await session.client.request('session.rename', { session: info?.id ?? '', name: 'two' });
+    // No event tells of a session that is not open; the next look reads the list again.
+    backend.push({ ev: 'session.updated', session: null });
+    await until(() => goOnNames()[0] === 'two', 'the new name');
+    expect(goOn().querySelector('button')).toBe(one);
+    backend.reply = ({ op }) => (op === 'session.list' ? failure('internal', 'No.') : undefined);
+    backend.push({ ev: 'session.updated', session: null });
+    await until(() => goOn().hidden === true, 'the list to go');
+  });
+
+  it('closing asks only for indexes', async () => {
+    const { session, backend } = await open(three());
+    const [first, second] = session.files.map(({ info }) => info) as [OpenFile, OpenFile];
+    const close = vi.spyOn(session, 'closeAll').mockResolvedValue();
+    const x = (name: string) => button(`Close ${name}`, $('files')).click();
+    await withInfo(backend, [first, second]);
+    x(second.name);
+    expect([dialog(), close.mock.calls.length]).toEqual([undefined, 1]);
+    // With an index there is a question; the number of them comes when the server tells it.
+    backend.reply = ({ op }) =>
+      op === 'index.list'
+        ? { file: first.id, container: [], records: {}, fields: [{ path: 'a' }, { path: 'b' }] }
+        : undefined;
+    await withInfo(backend, [{ ...first, indexes: 4_100_000 }, second]);
+    x(first.name);
+    expect(title()).toBe(`Take ${first.name} out of the session?`);
+    await until(() => paragraphs()[0]?.includes('2 indexes') === true, 'the number');
+    expect(paragraphs()).toEqual(['Its 2 indexes (4.1 MB) are deleted. The file stays as it is.']);
+    expect(primary().textContent).toBe('Take out');
+    button('Cancel', dialog() as HTMLElement).click();
+    expect(close).toHaveBeenCalledTimes(1);
+    // A dropped copy.
+    backend.reply = ({ op }) => (op === 'index.list' ? failure('internal') : undefined);
+    await withInfo(backend, [
+      { ...first, path: '/cache/9f2e', name: 'dropped.jsonl', indexes: 4_100_000 },
+      second,
+    ]);
+    x('dropped.jsonl');
+    expect(paragraphs()).toEqual([
+      'Its indexes (4.1 MB) are deleted. The copy is deleted too. The file that you dropped stays as it is.',
+    ]);
+    primary().click();
+    expect(close).toHaveBeenCalledTimes(2);
+    // Without a session nothing is asked.
+    closePages();
+    const plain = await open();
+    const closed = vi.spyOn(plain.session, 'closeAll').mockResolvedValue();
+    await withInfo(
+      plain.backend,
+      plain.session.files.map(({ info }) => ({ ...info, indexes: 4_100_000 })),
+    );
+    button('Close events-2026-12.jsonl', $('files')).click();
+    expect([dialog(), closed.mock.calls.length]).toEqual([undefined, 1]);
+  });
+
+  it('closing many files asks once', async () => {
+    const { session, backend } = await open(three());
+    await session.openFiles([pathOf(orders)]);
+    await settle();
+    const close = vi.spyOn(session, 'closeAll').mockResolvedValue();
+    const infos = session.files.map(({ info }) => info);
+    await withInfo(
+      backend,
+      infos.map((info, n) => (n > 0 ? { ...info, indexes: n * 1_000_000 } : info)),
+    );
+    moreOf(infos[0]?.name ?? '').click();
+    item('Close the others').click();
+    // The first one stays, so only the two others are closed.
+    expect(title()).toBe('Take 2 files out of the session?');
+    expect(paragraphs()).toEqual([
+      'The indexes of 2 of them (3.0 MB) are deleted. The files stay as they are.',
+    ]);
+    expect(primary().textContent).toBe('Take out');
+    primary().click();
+    expect(close).toHaveBeenLastCalledWith(session.files.slice(1));
+    // `Close N files` with all of them: two have indexes.
+    const search = $('file-search') as HTMLInputElement;
+    search.value = 'o';
+    search.dispatchEvent(new Event('input'));
+    $('close-listed').click();
+    expect(title()).toBe(
+      `Take ${session.files.filter((f) => f.info.name.includes('o')).length} files out of the session?`,
+    );
+    button('Cancel', dialog() as HTMLElement).click();
+    // With standard input among them.
+    await withInfo(
+      backend,
+      infos.map((info, n) =>
+        n === 2 ? { ...info, name: 'stdin', input: 'ended', indexes: 2_000_000 } : info,
+      ),
+    );
+    moreOf(infos[0]?.name ?? '').click();
+    item('Close the others').click();
+    expect(title()).toBe('Close stdin and 1 other file?');
+    expect(paragraphs()).toEqual([
+      'The copy of stdin is deleted. What was piped in cannot be opened again.',
+      'The other file stays on the disk as it is.',
+      'The indexes of 1 of them (2.0 MB) are deleted.',
+    ]);
+    expect(primary().textContent).toBe('Close and delete');
+  });
+
+  it('several pipes are closed with one question', async () => {
+    const { session, backend } = await open(three());
+    await session.openFiles([pathOf(orders)]);
+    await settle();
+    const close = vi.spyOn(session, 'closeAll').mockResolvedValue();
+    const infos = session.files.map(({ info }) => info);
+    const piped = (first: 'arriving' | 'ended') =>
+      infos.map((info, n) =>
+        n === 1
+          ? { ...info, name: 'stdin', input: first }
+          : n === 2
+            ? { ...info, name: 'stdin 2', input: 'ended' as const }
+            : info,
+      );
+    const closeTwo = () => {
+      moreOf(infos[0]?.name ?? '').click();
+      item('Close the others').click();
+    };
+    await withInfo(backend, piped('ended').slice(0, 3));
+    closeTwo();
+    expect(title()).toBe('Close 2 files that were piped in?');
+    expect(paragraphs()).toEqual(['Their copies are deleted. What was piped in cannot be opened again.']);
+    dialog()?.close();
+    await withInfo(backend, piped('arriving').slice(0, 3));
+    closeTwo();
+    expect(paragraphs()).toEqual([
+      'bigjson stops reading standard input.',
+      'Their copies are deleted. What was piped in cannot be opened again.',
+    ]);
+    dialog()?.close();
+    // With another file: `closeFiles` looks for more than one.
+    await withInfo(backend, [
+      ...piped('arriving').slice(0, 3),
+      { ...(infos[0] as OpenFile), id: 99, path: '/a/z.json', name: 'z.json' },
+    ]);
+    closeTwo();
+    expect(title()).toBe('Close 2 files that were piped in and 1 other file?');
+    primary().click();
+    expect(close).toHaveBeenCalledExactlyOnceWith(session.files.slice(1));
+  });
+
+  it('a stopped bigjson names the session', async () => {
+    const text = async (name: string, folder?: string) => {
+      const { session, backend } = await open(three());
+      await tellMissing(backend, { ...(session.saved as OpenSession), name, ...(folder && { folder }) }, []);
+      session.client.close();
+      const shown = banner('connection')?.textContent ?? '';
+      closePages();
+      return shown;
+    };
+    const command = (args: string) => `bigjson stopped.Start it again: ${START_COMMAND} ${args}`;
+    expect(await text('a')).toBe(command('--session=a'));
+    expect(await text('my logs')).toBe(command('--session="my logs"'));
+    expect(await text('x; rm -rf ~')).toBe(command('--session="x; rm -rf ~"'));
+    for (const bad of ['$(x)', 'a`b', 'a%b', 'a!b', 'a"b', 'a\u2019b', 'a\u0007b']) {
+      expect(await text(bad)).toBe('bigjson stopped.Start it again with this session.');
+    }
+    expect(await text('a', '/w/shop/sessions')).toBe(command('--session-dir=/w/shop/sessions --session=a'));
+    expect(await text('a', '/w/my shop/s')).toBe(command("--session-dir='/w/my shop/s' --session=a"));
+    expect(await text('a', "/w/it's/s")).toBe('bigjson stopped.Start it again with this session.');
+    // Without a session the files are named, as before.
+    const plain = await open({ samples: [events] });
+    plain.session.client.close();
+    expect(banner('connection')?.textContent).toBe(command(pathOf(events)));
+  });
+
+  it('the menu of a file leads to its indexes', async () => {
+    const { session, backend } = await open();
+    const target = session.files[1]?.info.name ?? '';
+    session.activate(session.files[0] as never);
+    moreOf(target).click();
+    expect(labels().slice(-1)).toEqual(['Indexes…']);
+    expect(document.querySelector('.popover hr')).not.toBeNull();
+    expect(labels().indexOf('Close the others')).toBeLessThan(labels().indexOf('Indexes…'));
+    const openPanel = vi.spyOn(session, 'zoomTo');
+    item('Indexes…').click();
+    expect(session.active?.info.name).toBe(target);
+    expect(session.place?.path).toEqual([]);
+    expect(openPanel).not.toHaveBeenCalled();
+    session.zoomTo(['x'], 'x');
+    openPanel.mockClear();
+    moreOf(target).click();
+    item('Indexes…').click();
+    expect(openPanel).toHaveBeenCalledExactlyOnceWith([]);
+    expect(backend.sent).not.toHaveLength(0);
+  });
+
+  it('the row tells of an index', async () => {
+    vi.mocked(buildingText).mockImplementation((_, file) =>
+      file.info.name === events.name ? 'indexing level 40%' : null,
+    );
+    const { session } = await open({ samples: [events, orders] });
+    session.emit('indexes');
+    const row = rowOf(events.name);
+    expect(row.querySelector('.info')?.textContent).toBe('JSONL · indexing level 40%');
+    expect((row.querySelector('.progress') as HTMLElement).style.width).toBe('40%');
+    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain('records');
+  });
+
+  it('the field card offers the index', async () => {
+    const profile: ProfileGetAnswer = {
+      fields: [
+        { path: 'level', inArray: false, presence: 1, types: [{ type: 'string', share: 1 }], top: [] },
+      ],
+      suggestions: [],
+      sampled: 10,
+      whole: true,
+    };
+    vi.mocked(indexEntry).mockImplementation((_, path) => {
+      const entry = document.createElement('button');
+      entry.textContent = `Index ${path}`;
+      return entry;
+    });
+    await open({ samples: [events] }, (backend) => {
+      backend.reply = ({ op }) => (op === 'profile.get' ? profile : undefined);
+    });
+    $('fields').querySelector('button.field')?.dispatchEvent(new Event('pointerenter'));
+    await until(() => document.querySelector('.field-card') !== null, 'the card');
+    expect(document.querySelector('.field-card')?.lastElementChild?.textContent).toBe('Index level');
+  });
+});
