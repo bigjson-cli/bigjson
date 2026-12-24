@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import type { LineRef } from '../src/files.ts';
 import type { FileId } from '../src/protocol/index.ts';
+import { Scroller, type Source } from '../src/scroller.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -1054,4 +1055,29 @@ it('lines and elements find each other', async () => {
   expect(view.lineAt(rows()[4]?.querySelector('.p') as Element)).toEqual(line(4));
   expect(view.lineAt(host)).toBeNull();
   expect(view.elementOf({ id: 'x', key: '[]', path: [], kind: 'compact' })).toBeNull();
+});
+
+it('a stopped search is not made again when the record on top is gone', async () => {
+  const state = { isThere: true, stopped: false };
+  const seek = vi.fn();
+  const source = {
+    has: () => state.isThere,
+    get stopped() {
+      return state.stopped;
+    },
+    seeking: false,
+    isEmpty: false,
+    seek,
+  } as unknown as Source;
+  const events = { frame() {}, current() {}, drag() {}, release() {}, tip: () => '' };
+  const scroller = new Scroller(document.createElement('div'), events);
+  scroller.show(source, { anchor: { id: '1', line: 0, px: 0 }, fraction: 0, current: null }, false);
+  state.stopped = true;
+  state.isThere = false;
+  scroller.changed();
+  expect(seek).not.toHaveBeenCalled();
+  // Without the stop it is looked for.
+  state.stopped = false;
+  scroller.changed();
+  expect(seek).toHaveBeenCalledTimes(1);
 });

@@ -820,6 +820,27 @@ describe('under a filter', () => {
     expect(windows.stopped).toBeNull();
   });
 
+  it('a stopped search does not read the grown end of the file', async () => {
+    const { backend, windows, idOf, seek } = await openFiltered('n > 998');
+    const { at, bytes, text } = backend.server.file(1).root.record(999);
+    const match: ViewRecord = { id: idOf(999), at, bytes, text, number: 1_000, valid: true };
+    // The last record is found, and the search upwards goes on.
+    backend.reply = (message) => (isWindow(message) ? answered([match], 'pending', 100) : undefined);
+    await seek({ fraction: 1 }, -1);
+    windows.stopSearching();
+    expect(windows.stopped).toBe(100);
+    backend.sent.length = 0;
+    const { size } = backend.server.file(1).info;
+    backend.push({
+      ...{ ev: 'index.progress', file: 1, container: [] },
+      ...{ bytes: size + 11, records: 1_001, done: true },
+    });
+    await settle();
+    expect(backend.count('view.window')).toBe(0);
+    windows.searchOn();
+    expect(backend.count('view.window')).toBe(1);
+  });
+
   it('without a search that runs, nothing is stopped', async () => {
     const { windows, seek } = await openFiltered('n < 250');
     await seek({ fraction: 0 });

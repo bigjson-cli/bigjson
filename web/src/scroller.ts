@@ -413,6 +413,11 @@ export class Scroller {
 
   moveBy(pixels: number): void {
     if (!this.#source || !pixels) return;
+    // Without a record there is nothing to move through: scrolling on takes the search up.
+    if (this.#nothing === 'stopped') {
+      this.resume();
+      return;
+    }
     if (this.#search && this.#anchor) {
       this.#search = null;
       this.#source.stopSeek();
@@ -825,7 +830,16 @@ export class Scroller {
       if (first) this.select(first.line);
       return;
     }
-    const next = this.#step({ id: row.id, line: row.index }, dir);
+    const here = { id: row.id, line: row.index };
+    let next = this.#step(here, dir);
+    if (next === 'pending' && this.#source?.stopped) {
+      // Moving on beyond the last record that was found takes the search up.
+      this.#again = null;
+      this.#source.moved();
+      this.#dir = dir;
+      next = this.#step(here, dir); // which asks for what is beyond
+      this.schedule();
+    }
     if (typeof next === 'string') return;
     const line = this.#source?.lines(next.id)[next.line] as Line;
     this.#setCurrent(line);

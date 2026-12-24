@@ -987,6 +987,75 @@ describe('a stopped search', () => {
     expect(line()).toBeNull();
   });
 
+  /** A filtered view in which nothing was found when the search was stopped. */
+  async function nothingFound() {
+    const shown = await show();
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? pending : undefined);
+    expect(await shown.session.setFilter('n == 700')).toBe(true);
+    const asked = () => shown.backend.requests('view.window');
+    await until(() => asked().length > 0, 'the search');
+    await settle();
+    shown.session.stopCount();
+    const button = () =>
+      [...shown.host.querySelectorAll('button')].find(({ textContent }) => textContent === 'Search on');
+    await until(() => button() !== undefined, 'the message');
+    shown.backend.reply = () => undefined;
+    shown.backend.sent.length = 0;
+    return { ...shown, asked };
+  }
+
+  it.each<[string, (shown: Shown) => void]>([
+    ['the wheel', (shown) => void shown.wheel(LINE)],
+    ['PageDown', (shown) => void shown.key('PageDown')],
+  ])('with nothing found is taken up by %s', async (_, act) => {
+    const shown = await nothingFound();
+    act(shown);
+    await until(() => shown.asked().length > 0, 'the request');
+    await until(() => shown.numbers()[0] === '701', 'the record');
+  });
+
+  it('is taken up by the arrow down on the last record that was found', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    const match = () => backend.server.file(1).root;
+    const first = [0, 1, 2].map((n) => {
+      const { id, at, bytes, text } = match().record(n);
+      return { id, at, bytes, text, number: n + 1, valid: true };
+    });
+    backend.reply = ({ op }) => (op === 'view.window' ? { ...pending, records: first } : undefined);
+    expect(await session.setFilter('n < 3 or n == 900')).toBe(true);
+    await until(() => shown.numbers().length === 3, 'the first records');
+    await settle();
+    session.stopCount();
+    await until(() => line() !== null, 'the line');
+    backend.reply = () => undefined;
+    backend.sent.length = 0;
+    for (let press = 0; press < 4; press++) {
+      shown.key('ArrowDown');
+      await settle();
+    }
+    await until(() => shown.numbers().includes('901'), 'the next match');
+  });
+
+  it('gives the focus to the records when moving on takes the line away', async () => {
+    const shown = await searching('n >= 0');
+    shown.wheel(500 * LINE);
+    await shown.stop();
+    line()?.querySelector('button')?.focus();
+    shown.wheel(LINE);
+    await until(() => line() === null, 'no line');
+    expect(document.activeElement).toBe(shown.host);
+  });
+
+  it('is told by its line alone, not by a note that it goes on', async () => {
+    const shown = await searching('n >= 0');
+    shown.wheel(500 * LINE);
+    await until(() => shown.notes().some((note) => note.startsWith('searching…')), 'the note');
+    await shown.stop();
+    await settle();
+    expect(shown.notes()).toEqual([]);
+  });
+
   it('is taken up by moving on', async () => {
     const shown = await searching('n >= 0');
     shown.wheel(500 * LINE);

@@ -797,3 +797,22 @@ it('escape calls back the removal of a filter, too', async () => {
   expect(session.place?.filter?.text).toBe('level == "warn"');
   expect(session.place?.windows?.view.id).toBe(view);
 });
+
+it('escape on the applied text goes to the records, and not before', async () => {
+  const { session } = await page();
+  // No filter and no text: the applied text stands there already.
+  input().focus();
+  press('Escape', input());
+  expect(document.activeElement).toBe($('viewport'));
+
+  type('level == "warn"');
+  press('Enter', input());
+  await until(() => session.place?.filter != null, 'the filter');
+  type('level');
+  input().blur(); // the list closes
+  input().focus();
+  press('Escape', input());
+  expect([input().value, document.activeElement]).toEqual(['level == "warn"', input()]);
+  press('Escape', input());
+  expect(document.activeElement).toBe($('viewport'));
+});

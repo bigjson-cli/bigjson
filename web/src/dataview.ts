@@ -338,8 +338,11 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         ? 'search stopped'
         : `search stopped · ${formatCount(checked)} records checked`;
     stoppedText.textContent = said;
+    const hadFocus = stoppedLine.contains(document.activeElement);
     // Without any record on screen, the message in their place tells it.
     stoppedLine.hidden = checked === null || scroller.nothing === 'stopped';
+    // Moving on takes the line away, and the focus must not go with it.
+    if (stoppedLine.hidden && hadFocus) host.focus();
     // Not in the view: it would lie over the last rows.
     if (!stoppedLine.hidden && !stoppedLine.isConnected) host.after(stoppedLine);
   }
