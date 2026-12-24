@@ -424,6 +424,21 @@ fn an_existing_file_is_replaced() {
     assert_eq!(read_text(&other), FIVE_LINES);
 }
 
+/// Windows gives a new file the time of the one that had its name a moment ago.
+#[test]
+fn a_name_that_was_just_free_can_be_used_at_once() {
+    let folder = Folder::new();
+    let target = folder.at("a.jsonl");
+    for overwrite in [false, true, false] {
+        fs::write(&target, "old").expect("a file");
+        fs::remove_file(&target).expect("it goes");
+        export_five(&target, overwrite, &Cancel::new(), |_| Ok(())).expect("it is written");
+        assert_eq!(folder.names(), ["a.jsonl"]);
+        assert_eq!(read_text(&target), FIVE_LINES);
+        fs::remove_file(&target).expect("it goes");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_new_file_has_the_permission_bits_of_every_new_file() {

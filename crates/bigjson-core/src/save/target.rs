@@ -123,7 +123,7 @@ impl<'a> Target<'a> {
         }
         // It can have been changed after the first look. That cannot be undone,
         // but it must not be called a success.
-        if own.is_at(self.path, Some(size)) {
+        if own.has_name(self.path, size) {
             Ok(())
         } else {
             Err(taken())
@@ -165,9 +165,10 @@ impl Drop for Temporary {
 /// On Unix this is the file itself, still open: as long as it is, no other file
 /// can get its number. Windows tells the number of a file only to `unsafe` code
 /// or unstable parts of the standard library, and an open file may not get
-/// another name everywhere. There it is the time at which the file was made. A
-/// new file under a name that has just become free can get the same time, so
-/// this and the size find an accident, and not every attack. What guards the
+/// another name everywhere. There it is the time at which the file was made, as
+/// long as it has its first name. A new file under a name that has just become
+/// free can get the same time, so this and the size find an accident, and not
+/// every attack. What guards the
 /// file on Windows are the rights of its folder.
 struct Own {
     #[cfg(unix)]
@@ -197,6 +198,21 @@ impl Own {
         fs::symlink_metadata(path).is_ok_and(|facts| {
             facts.is_file() && size.is_none_or(|size| size == facts.len()) && self.is_same(&facts)
         })
+    }
+
+    /// Whether the path leads to this file after it was given this name.
+    #[cfg(unix)]
+    fn has_name(&self, path: &Path, size: u64) -> bool {
+        self.is_at(path, Some(size))
+    }
+
+    /// The same as far as Windows tells it, which is only the size. A file gets
+    /// the time at which it was made anew with its name: when the name became
+    /// free less than 15 seconds ago, it is the time of the file that had it
+    /// ("file system tunneling"). So a complete file would look like another.
+    #[cfg(not(unix))]
+    fn has_name(&self, path: &Path, size: u64) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|facts| facts.is_file() && facts.len() == size)
     }
 
     #[cfg(unix)]
