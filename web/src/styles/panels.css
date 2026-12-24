@@ -156,6 +156,19 @@
   background: var(--accent);
 }
 
+/* ------------------------------------------------------------- the export */
+.where-line {
+  color: var(--text-muted);
+}
+.where-line code {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.affected {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 /* --------------------------------------------- where the records would be */
 .nothing {
   position: absolute;

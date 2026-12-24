@@ -64,8 +64,8 @@ Commit: `feat: filter by a value and show a match in context`
 
 Files: `src/bulk.ts`, `src/styles/panels.css`; `test/bulk.test.ts` (new).
 
-- [ ] `the format changes the extension`, `an existing file asks`, `the result is told after the dialog has closed`, `an export can be stopped`, `an error stays in the dialog`, `read only offers a download`, `a download is a link`: as in the plan
-- [ ] **+** `the button waits for a match`; `the number is live`; `broken records are told before`; `the open file is never replaced`; `a failed download shows no path`; `a refusal of the program is shown`; `the dialog goes with its filter`
+- [x] `the format changes the extension`, `an existing file asks`, `the result is told after the dialog has closed`, `an export can be stopped`, `an error stays in the dialog`, `read only offers a download`, `a download is a link`: as in the plan; **+** `the path starts as the name of the file`
+- [x] **+** `the button waits for a match`; `the number is live`; `broken records are told before`; `the open file is never replaced`; `a failed download shows no path`; `a refusal of the program is shown`; `the dialog goes with its filter`
 
 Commit: `feat: export the matching records`
 

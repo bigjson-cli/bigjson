@@ -1,0 +1,319 @@
+// @vitest-environment happy-dom
+// "Export matching records": the button and its dialog, on the demo server.
+import { afterEach, expect, it, vi } from 'vitest';
+import type { SampleFile } from '../src/demo/data.ts';
+import { Stepper } from '../src/demo/server.ts';
+import { $ } from '../src/dom.ts';
+import type { ErrorCode, ViewCount } from '../src/protocol/index.ts';
+import { failure, until } from './backend.ts';
+import { settle } from './connect.ts';
+import { button, closePages, openPage, press } from './panels-page.ts';
+import { fileOf } from './view.ts';
+
+afterEach(closePages);
+
+const DIR = '/data/logs/';
+const lines = (name = 'events.jsonl'): SampleFile => ({
+  ...fileOf(Array.from({ length: 20 }, (_, n) => `{"n":${n}}`)),
+  ...{ dir: DIR, name },
+});
+
+interface Options {
+  file?: SampleFile;
+  filter?: string;
+  isReadOnly?: boolean;
+  /** The count is told by the test. */
+  isCounting?: boolean;
+}
+
+/** A page with a filter, and the dialog. */
+async function exporting({ file = lines(), filter = 'n >= 0', isReadOnly, isCounting }: Options = {}) {
+  const filtering = isCounting ? { filtering: { records: 1, step: new Stepper() } } : {};
+  const { backend, session } = await openPage({ samples: [file], ...filtering }, (backend) => {
+    if (!isReadOnly) return;
+    // Everything else as the demo says it.
+    const { connect } = backend;
+    backend.connect = () => {
+      const transport = connect.call(backend);
+      const { onMessage } = transport;
+      transport.onMessage = (listener) =>
+        onMessage.call(transport, (message) =>
+          listener('limits' in message ? { ...message, readOnly: true } : message),
+        );
+      return transport;
+    };
+  });
+  await session.setFilter(filter);
+  const count = (facts: Partial<ViewCount>) => {
+    const view = session.place?.windows?.view.id;
+    const start = { matched: 0, checked: 1, total: null, share: 0.5, done: false, skipped: 0, broken: 0 };
+    backend.push({ ev: 'view.count', view, ...start, elapsed: 1, ticks: [], ...facts });
+  };
+  if (isCounting) count({ matched: 5 });
+  else await until(() => session.place?.count?.done === true, 'the count');
+  const dialogs = () => [...document.querySelectorAll('dialog')];
+  const dialog = () => dialogs()[0] as HTMLDialogElement;
+  const names = (within: ParentNode) =>
+    [...within.querySelectorAll('footer button')].map(({ textContent }) => textContent);
+  $('bulk-edit').click();
+  return {
+    ...{ backend, session, count, dialogs, dialog, names },
+    path: () => dialog().querySelector('input') as HTMLInputElement,
+    type: (path: string) => {
+      const input = dialog().querySelector('input') as HTMLInputElement;
+      input.value = path;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    choose: (format: string) => {
+      const select = dialog().querySelector('select') as HTMLSelectElement;
+      select.value = format;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+    says: () => dialog().querySelector('.dialog-body')?.textContent ?? '',
+    error: () => dialog().querySelector<HTMLElement>('[role="alert"]:not([hidden])')?.textContent ?? null,
+    click: async (name: string, within: ParentNode = dialog()) => {
+      button(name, within).click();
+      await settle();
+    },
+    /** The message at the bottom, when it is not in a dialog. */
+    toast: () => document.querySelector('body > .toast')?.textContent ?? null,
+    exports: () => backend.requests('export').map(({ id: _, op: __, view: ___, ...fields }) => fields),
+  };
+}
+
+it('the button waits for a match', async () => {
+  const { session, dialogs, dialog, count, click } = await exporting({ isCounting: true });
+  const isOff = () => ($('bulk-edit') as HTMLButtonElement).disabled;
+  expect($('bulk-edit').textContent).toBe('Export…');
+  expect([isOff(), dialogs().length]).toEqual([false, 1]);
+  expect(dialog().getAttribute('aria-label')).toBe('Export matching records');
+  await click('Cancel');
+  expect(dialogs()).toEqual([]);
+  count({ matched: 0 });
+  expect(isOff()).toBe(true);
+  count({ matched: 1 });
+  expect(isOff()).toBe(false);
+  await session.setFilter('');
+  expect(isOff()).toBe(true);
+});
+
+it('the format changes the extension', async () => {
+  const { path, choose, type, says, click, exports } = await exporting();
+  expect(says()).toContain('Where n >= 0');
+  expect(path().value).toBe('/data/logs/events.filtered.jsonl');
+  expect([...document.querySelectorAll('dialog option')].map(({ textContent }) => textContent)).toEqual([
+    'JSONL, one record per line',
+    'JSON array',
+  ]);
+  choose('json');
+  expect(path().value).toBe('/data/logs/events.filtered.json');
+  choose('jsonl');
+  expect(path().value).toBe('/data/logs/events.filtered.jsonl');
+  // Not a name without one of the two.
+  for (const typed of ['/data/matches', '/data/matches.txt', '/data.json/matches']) {
+    type(typed);
+    choose('json');
+    expect(path().value).toBe(typed);
+    choose('jsonl');
+    expect(path().value).toBe(typed);
+  }
+  type('/data/matches.JSONL');
+  choose('json');
+  expect(path().value).toBe('/data/matches.json');
+  await click('Export');
+  expect(exports()).toEqual([{ format: 'json', path: '/data/matches.json' }]);
+});
+
+it('the path starts as the name of the file', async () => {
+  const pathFor = async (file: SampleFile) => {
+    const { path } = await exporting({ file });
+    const { value } = path();
+    closePages();
+    return value;
+  };
+  expect(await pathFor(lines('a.b.ndjson'))).toBe('/data/logs/a.b.filtered.jsonl');
+  expect(await pathFor(lines('plain'))).toBe('/data/logs/plain.filtered.jsonl');
+  const { session, click, path } = await exporting();
+  await click('Cancel');
+  // A copy lies in a folder of the program, and has another name there. That is no place to write to.
+  Object.assign(session.active?.info ?? {}, { name: 'dropped.json', path: '/internal/copies/1f/copy' });
+  $('bulk-edit').click();
+  expect(path().value).toBe('dropped.filtered.jsonl');
+});
+
+it('the number is live', async () => {
+  const { count, says } = await exporting({ isCounting: true });
+  expect(says()).toContain('5 records to export so far');
+  count({ matched: 1_234 });
+  expect(says()).toContain('1,234 records to export so far');
+  count({ matched: 1_300, cancelled: true });
+  expect(says()).toContain('1,300 records to export so far');
+  count({ matched: 1, done: true, share: 1 });
+  expect(says()).toContain('1 record to export');
+  expect(says()).not.toContain('so far');
+});
+
+it('broken records are told before', async () => {
+  const { count, says, choose } = await exporting({ isCounting: true });
+  count({ matched: 9, broken: 2 });
+  expect(says()).not.toContain('left out');
+  choose('json');
+  expect(says()).toMatch(/Broken records are left out/);
+  count({ matched: 9, broken: 2, done: true });
+  expect(says()).toContain('2 broken records are left out');
+  count({ matched: 9, broken: 1, done: true });
+  expect(says()).toContain('1 broken record is left out');
+  count({ matched: 9, done: true });
+  expect(says()).not.toContain('left out');
+});
+
+it('an existing file asks', async () => {
+  const { click, type, dialogs, names, exports, toast } = await exporting();
+  type('/data/matches.jsonl');
+  await click('Export');
+  expect(toast()).toBe('Exported 20 records to /data/matches.jsonl');
+  const again = async () => {
+    $('bulk-edit').click();
+    type('/data/matches.jsonl');
+    await click('Export');
+    const question = dialogs()[1] as HTMLElement;
+    expect(question.querySelector('.dialog-body')?.textContent).toBe('matches.jsonl exists. Replace it?');
+    expect(names(question)).toEqual(['Cancel', 'Replace']);
+    return question;
+  };
+  await click('Cancel', await again());
+  expect(dialogs()).toHaveLength(1); // to choose another name
+  expect(exports()).toHaveLength(2);
+  await click('Cancel');
+  await click('Replace', await again());
+  await until(() => dialogs().length === 0, 'the end');
+  expect(exports().at(-1)).toEqual({ format: 'jsonl', path: '/data/matches.jsonl', overwrite: true });
+});
+
+it('the open file is never replaced', async () => {
+  const { click, type, dialogs, error, backend } = await exporting();
+  type(`${DIR}events.jsonl`);
+  await click('Export');
+  expect(error()).toContain('is open here. Choose another name.');
+  expect(dialogs()).toHaveLength(1);
+  // Also when the server asks.
+  backend.reply = ({ op }) => (op === 'export' ? failure('exists', 'events.jsonl exists') : undefined);
+  await click('Export');
+  expect(error()).toBe('events.jsonl is open here. Choose another name.');
+  expect(dialogs()).toHaveLength(1);
+});
+
+it('the result is told after the dialog has closed', async () => {
+  const { backend, click, dialogs, toast, choose } = await exporting();
+  backend.reply = ({ op }) =>
+    op === 'export' ? { records: 1_234, skipped: 3, path: '/real/a.json' } : undefined;
+  choose('json');
+  await click('Export');
+  expect(dialogs()).toEqual([]);
+  expect(toast()).toBe('Exported 1,234 records to /real/a.json, 3 broken records left out');
+});
+
+it('an export can be stopped', async () => {
+  for (const stop of ['Cancel', 'Close', 'Escape']) {
+    const { backend, click, dialogs, dialog, says, path, toast } = await exporting();
+    backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
+    expect(says()).not.toContain('Exporting…');
+    await click('Export');
+    expect(says()).toContain('Exporting…');
+    expect(path().disabled).toBe(true);
+    for (const name of ['Export', 'Download']) expect(button(name, dialog()).disabled).toBe(true);
+    const [request] = backend.requests('export');
+    if (stop === 'Escape') press('Escape', dialog());
+    else await click(stop);
+    await settle();
+    expect(backend.requests('cancel').map(({ target }) => target)).toEqual([request?.id]);
+    expect([dialogs().length, toast()]).toEqual([0, null]);
+    closePages();
+  }
+});
+
+it('an error stays in the dialog', async () => {
+  const { backend, click, error, dialogs, path, type, says } = await exporting();
+  for (const code of ['no_space', 'write_failed', 'outside_root'] satisfies ErrorCode[]) {
+    backend.reply = ({ op }) => (op === 'export' ? failure(code, `${code} <b>here</b>`) : undefined);
+    await click('Export');
+    expect(error()).toBe(`${code} <b>here</b>`);
+    expect(dialogs()).toHaveLength(1);
+    expect(path().disabled).toBe(false);
+    expect(says()).not.toContain('Exporting…');
+  }
+  type('/other.jsonl');
+  expect(error()).toBeNull();
+  type('  ');
+  expect(button('Export', dialogs()[0]).disabled).toBe(true);
+  expect(button('Download', dialogs()[0]).disabled).toBe(false);
+});
+
+it('a refusal of the program is shown', async () => {
+  const { backend, click, error } = await exporting();
+  const refusal = 'This version of bigjson cannot do this yet.';
+  backend.reply = ({ op }) => (op === 'export' ? failure('internal', refusal) : undefined);
+  await click('Export');
+  expect(error()).toBe(refusal);
+  await click('Download');
+  expect(error()).toBe(refusal);
+});
+
+it('a failed download shows no path', async () => {
+  const { backend, click, error } = await exporting();
+  const path = '/internal/downloads/6b1f';
+  const answers: [ErrorCode, string, string][] = [
+    ['no_space', `There is not enough space for ${path}`, 'There is not enough space for the download.'],
+    ['write_failed', `${path} cannot be written: full`, 'The download cannot be written.'],
+    ['exists', `${path} exists`, 'The download cannot be written.'],
+    ['outside_root', `${path} is outside`, 'The download cannot be written.'],
+  ];
+  for (const [code, message, shown] of answers) {
+    backend.reply = ({ op }) => (op === 'export' ? failure(code, message) : undefined);
+    await click('Download');
+    expect(error()).toBe(shown);
+  }
+});
+
+it('read only offers a download', async () => {
+  const { dialog, names, says, exports, click, session } = await exporting({ isReadOnly: true });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  expect(session.readOnly).toBe(true);
+  expect(dialog().querySelector('input')).toBeNull();
+  expect(says()).not.toContain('Write to');
+  expect(names(dialog())).toEqual(['Cancel', 'Download']);
+  await click('Download');
+  expect(exports()).toEqual([{ format: 'jsonl' }]);
+  closePages();
+  const other = await exporting();
+  expect(other.names(other.dialog())).toEqual(['Cancel', 'Download', 'Export']);
+});
+
+it('a download is a link', async () => {
+  const { backend, click, toast, dialogs, exports, choose } = await exporting();
+  const clicked: [string | null, boolean][] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    clicked.push([this.getAttribute('href'), this.hasAttribute('download')]);
+  });
+  backend.reply = ({ op }) => (op === 'export' ? { records: 1, skipped: 1, download: 'a/b?c' } : undefined);
+  choose('json');
+  await click('Download');
+  expect(exports()).toEqual([{ format: 'json' }]);
+  expect(clicked).toEqual([['/download/a%2Fb%3Fc', true]]);
+  expect(document.querySelector('a[download]')).toBeNull();
+  expect(dialogs()).toEqual([]);
+  expect(toast()).toBe('Exported 1 record, 1 broken record left out');
+});
+
+it('the dialog goes with its filter', async () => {
+  const { session, dialogs, backend, click } = await exporting();
+  backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
+  await click('Export');
+  await session.setFilter('n > 3'); // by another part of the page
+  expect(dialogs()).toEqual([]);
+  expect(backend.count('cancel')).toBe(1);
+  $('bulk-edit').click();
+  expect(dialogs()).toHaveLength(1);
+  await session.close(session.files[0] as never);
+  expect(dialogs()).toEqual([]);
+});
