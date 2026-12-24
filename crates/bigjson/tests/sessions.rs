@@ -80,6 +80,9 @@ fn a_file_that_grew_goes_on() {
     let file = &hello["files"][0];
     assert_eq!(file["records"], Value::Null);
     let view = tab.view(file);
+    // The old part is known already.
+    let known = tab.window(&view, json!({ "number": 150_000 }), 1, 1);
+    assert_eq!(known["records"][0]["number"], 150_000, "{known}");
     gate.open();
     assert_eq!(tab.indexed(file)["records"], 200_002);
     let last = tab.window(&view, json!({ "fraction": 1 }), -1, 1);
@@ -324,7 +327,7 @@ fn a_file_that_is_gone_is_missing() {
         use std::os::unix::fs::PermissionsExt;
         let place = server.stop();
         let path = place.path("d.json");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0)).expect("the bits");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("the bits");
         if fs::File::open(&path).is_err() {
             wanted.push(row("d.json", "no_permission"));
         }
@@ -568,6 +571,7 @@ fn a_session_of_somebody_else_opens_nothing_outside() {
         (open(&hello).len(), &hello["session"]["missing"]),
         (1, &json!([]))
     );
+    assert_eq!(server.running().failures(), []);
 }
 
 /// The state names real paths. A link that leads out of the project was put there after
@@ -604,6 +608,11 @@ fn a_link_that_came_later_leads_nowhere() {
     // `c.json` is `e.json` now.
     assert_eq!(open(&hello), ["e.json", "x.json"]);
     let held = |name: &str| (name.to_owned(), "held".to_owned());
+    let said = &server.running().failures()[0].message;
+    assert!(
+        said.starts_with("2 files were not opened. The page"),
+        "{said}"
+    );
     assert_eq!(missing(&hello["session"]), [held("a.json"), held("b.json")]);
     let path = hello["session"]["missing"][0]["path"]
         .as_str()
@@ -662,7 +671,7 @@ fn an_opened_file_is_the_missing_one() {
     let mut tab = server.tab();
     fs::rename(server.path("away"), &path).expect("its name");
     let file = tab.open(&path);
-    assert_eq!(file["records"].is_null() || file["records"] == 10, true);
+    assert_eq!(file["name"], "a.jsonl");
     let session = tab.event("session.updated")["session"].take();
     assert_eq!(told(&tab), ["\"files.updated\""]);
     assert_eq!(session["missing"], json!([]));
@@ -900,6 +909,42 @@ fn nothing_goes_before_the_state_without_it() {
     assert_eq!(names_in(&state_in(&folder)), [""; 0]);
 }
 
+/// It is on its way out, and the user has another thought.
+#[test]
+fn a_copy_that_is_opened_again_stays() {
+    let place = Place::new();
+    let name = format!("{:032x}.json", 7);
+    let mut state = state_of("a", &["/x"]);
+    let file = &mut state["files"][0];
+    file.as_object_mut().expect("an object").remove("path");
+    file["copy"] = name.as_str().into();
+    file["origin"]["from"] = "dropped".into();
+    let folder = place.path("p/sessions/a-12345678");
+    fs::create_dir_all(folder.join("copies")).expect("a folder");
+    let copy = folder.join("copies").join(&name);
+    fs::write(&copy, "[1]").expect("a copy");
+    fs::write(copy.with_extension("json.name"), "dropped.json").expect("its name");
+    forge(&place.path("p/sessions"), "a-12345678", &state);
+
+    let args = ["--session-dir", "p/sessions"];
+    let (server, clock) = with_clock(place, &args, Hooks::default());
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(open(&hello), ["dropped.json"]);
+    let writes = session_writes(server.running());
+    tab.ask("file.close", json!({ "file": hello["files"][0]["id"] }));
+    let file = tab.open(&shown_path(&copy));
+    assert_eq!(file["name"], "dropped.json");
+    turn(&clock, SESSION_WRITE_DELAY);
+    wait_writes(&server, writes + 1);
+    assert!(copy.exists());
+    assert_eq!(state_in(&folder)["files"][0]["copy"], name);
+    // The list of recent files outlives the session, and the copy does not.
+    assert_eq!(tab.ask("fs.recent", json!({}))["files"], json!([]));
+    tab.ask("file.close", json!({ "file": file["id"] }));
+    turn(&clock, SESSION_WRITE_DELAY);
+    wait_gone(&copy);
+}
+
 /// A missing file is opened by two tabs at once, in both ways.
 #[test]
 fn two_tabs_that_open_one_file_get_one() {
@@ -993,6 +1038,7 @@ fn a_view_is_written_every_five_seconds() {
         assert_ne!(share(&state_in(&folder)), last);
         turn(&clock, MOMENT);
         wait_until("the last view", || share(&state_in(&folder)) == last);
+        wait_writes(&server, begun + u64::from(round));
         assert_eq!(session_writes(server.running()), begun + u64::from(round));
     }
     // Nothing more is due.
@@ -1074,8 +1120,9 @@ fn the_end_writes() {
 fn a_folder_that_cannot_be_written_is_told_once() {
     let place = Place::new();
     let path = place.write("a.json", "[1]");
-    let (server, clock) = with_clock(place, &[], Hooks::default());
-    let mut tab = server.tab();
+    place.write("b.json", "[1]");
+    let (server, clock) = with_clock(place, &["b.json"], Hooks::default());
+    let (mut tab, hello) = server.greeted_tab();
     let folder = only(&server.place);
     let in_the_way = folder.join("session.jsonl.new");
     fs::create_dir(&in_the_way).expect("a folder");
@@ -1093,15 +1140,23 @@ fn a_folder_that_cannot_be_written_is_told_once() {
     );
     // It goes on, tries again at the next change, and does not say it again.
     let writes = session_writes(server.running());
-    tab.ask("file.close", json!({ "file": file["id"] }));
+    for file in [&file, &hello["files"][0]] {
+        tab.ask("file.close", json!({ "file": file["id"] }));
+    }
     turn(&clock, SESSION_WRITE_DELAY);
     wait_writes(&server, writes + 1);
+    // The state on the disk still names one of them, so its indexes stay, too.
+    let on_disk = state_in(&folder);
+    let key = on_disk["files"][0]["key"].as_str().expect("a key");
+    let indexes = folder.join("indexes").join(key);
+    assert!(indexes.exists());
     tab.open(&path);
     wait_until("a time that is awaited", || clock.is_awaited());
-    assert_eq!(names_in(&state_in(&folder)), [""; 0]);
+    assert_eq!(names_in(&state_in(&folder)), ["b.json"]);
     fs::remove_dir(&in_the_way).expect("it is empty");
     turn(&clock, SESSION_WRITE_DELAY);
     wait_until("the state", || names_in(&state_in(&folder)) == ["a.json"]);
+    wait_gone(&indexes);
     tab.settle();
     assert!(!tab.names().contains(&"\"error\"".to_owned()));
 }

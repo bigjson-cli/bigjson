@@ -320,7 +320,10 @@ impl Context {
         let opened = work.run(&work.opens, move || {
             let path = Path::new(&request.path);
             let (file, is_new) = app.files.add(path, request.kind, Origin::Named, &cancel)?;
-            remember(&app.store, file.path());
+            // A copy of the session is found there, and not without it.
+            if !app.browser.access().is_copy_of_session(file.path()) {
+                remember(&app.store, file.path());
+            }
             Ok::<_, Failure>((file, is_new))
         });
         let (file, is_new) = opened.await??;

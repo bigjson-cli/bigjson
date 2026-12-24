@@ -20,7 +20,8 @@ use support::http::send;
 use support::program::{Program, read_link, tab_at};
 use support::server::{OpenAtEnd, Place, Server, is_empty, numbered_lines, wait_until};
 use support::session::{
-    all_in, forge, indexed, missing, names_in, only, open, state, state_in, state_of, wait_gone,
+    all_in, forge, hello_that, indexed, missing, names_in, only, open, state, state_in, state_of,
+    wait_gone,
 };
 use support::tab::Tab;
 
@@ -317,12 +318,12 @@ fn a_session_is_made_and_found_again() {
 fn files_are_added_once() {
     let place = Place::new();
     place.write("d/f.jsonl", "1\n");
-    let mut args = vec!["--session", "a", "d/f.jsonl", "d/../d/f.jsonl"];
+    let args = ["--session", "a", "d/f.jsonl", "d/../d/f.jsonl"];
     #[cfg(unix)]
-    {
+    let args = {
         std::os::unix::fs::symlink("d/f.jsonl", place.path("link.jsonl")).expect("a link");
-        args.push("link.jsonl");
-    }
+        [&args[..], &["link.jsonl"]].concat()
+    };
     let mut place = place;
     for _ in 0..2 {
         let server = place.start(&args);
@@ -616,13 +617,10 @@ fn a_pipe_goes_into_the_session() {
         let file = piped(&mut tab, &hello);
         assert_eq!(file["kind"], kind);
         // All of it is here, and indexed.
-        loop {
-            let files = tab.ask("hello", json!({}))["files"].take();
-            if files[0]["input"] == "ended" && files[0]["records"] == records {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        hello_that(&mut tab, "the end of the input", |hello| {
+            let file = &hello["files"][0];
+            file["input"] == "ended" && file["records"] == records
+        });
         let folder = only(&place);
         assert_eq!(copies(&folder), ["copy", "copy.name"]);
         assert!(is_empty(&place.folders().copies));
@@ -683,13 +681,10 @@ fn two_pipes_in_one_session() {
     let (program, mut input) = Program::piped(Arc::clone(&place), &args);
     input.write_all(b"3\n4\n").expect("somebody reads");
     let mut tab = tab_at(&program.line());
-    let files = loop {
-        let files = tab.ask("hello", json!({}))["files"].take();
-        if files[1].is_object() {
-            break files;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    let hello = hello_that(&mut tab, "the second file", |hello| {
+        hello["files"][1].is_object()
+    });
+    let files = &hello["files"];
     assert_eq!(
         (&files[0]["input"], &files[1]["input"]),
         (&json!("ended"), &json!("arriving"))

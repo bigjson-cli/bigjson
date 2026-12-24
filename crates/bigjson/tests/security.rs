@@ -13,6 +13,8 @@ use bigjson::server::testing::{Hooks, offer_download};
 use serde_json::{Value, json};
 use support::http::{Answer, connect, read_answer, send, write_head};
 use support::server::{Place, Server, is_empty};
+#[cfg(unix)]
+use support::session::hello_that;
 use support::session::{forge, missing, open, state_of};
 use support::tab::Tab;
 
@@ -580,13 +582,10 @@ fn only_the_copies_of_the_open_session_are_allowed() {
         ];
         let program = Program::fed(std::sync::Arc::clone(&place), &args, b"1\n2\n");
         let mut tab = program.greeted_tab().0;
-        let files = loop {
-            let files = tab.ask("hello", json!({}))["files"].take();
-            if files[0]["input"] == "ended" {
-                break files;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        };
+        let hello = hello_that(&mut tab, "the end of the input", |hello| {
+            hello["files"][0]["input"] == "ended"
+        });
+        let files = &hello["files"];
         copies.push(files[0]["path"].as_str().expect("a path").to_owned());
         program.interrupt();
         assert_eq!(program.end().0, Some(0));

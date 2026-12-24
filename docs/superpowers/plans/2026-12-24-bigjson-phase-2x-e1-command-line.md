@@ -45,7 +45,11 @@ Each task: write the tests, see them fail, write the code, see them pass, run th
 | `a_file_that_does_not_open_is_missing` (added) | only a file that is not there | the server runs; it is in `missing`, once also after a second start |
 | `the_last_of_several_with_one_name_is_opened` (added) | a copied session folder | the one used last, and a sentence |
 
-Commit: `feat: open a session from the command line`
+| `a_session_that_cannot_be_read_ends_the_program` (added) | a newer format; a file in the place of the folder | exit code 1 and the reason |
+| `a_pipe_that_is_cut_off_stays_in_the_session` (added, Unix) | Ctrl+C while the data comes | what has arrived is there after a new start |
+| `a_copy_stays_only_when_a_session_names_it` (added, `src/pipe.rs`) | the end of bigjson before, during and after the opening | the copy stays in the last two; one that did not open goes |
+
+Commit: `feat: open a session from the command line, restore it and write it` (with the code of tasks 2 and 3, which it cannot do without)
 
 ## Task 2: restoring
 
@@ -67,7 +71,11 @@ Commit: `feat: open a session from the command line`
 | `an_opened_file_is_the_missing_one` (added) | `file.open` with the path of a missing file | its key and places; `files.updated`, then `session.updated` |
 | `the_root_holds_for_a_session` (`tests/security.rs`) | outside, `..`, a link, `mend` | `outside_root`, with no word on whether the file exists |
 
-Commit: `feat: restore the files of a session`
+| `an_index_is_used_for_its_own_state_only` (added) | another content behind the same identity, and with another time | the saved index is used; built again |
+| `two_tabs_that_open_one_file_get_one` (added) | `session.mend` and `file.open` for one file, both held at a gate | one file, with the key of the session |
+| `an_end_during_the_mending_loses_nothing` (added) | the end while a file is held at a gate | the state is as before |
+| `only_the_copies_of_the_open_session_are_allowed` (added, `tests/security.rs`) | `--root`; the copy of another session, and of one that is not open | `outside_root` |
+| `the_numbers_of_the_runs_stay_when_a_file_has_grown`, `a_file_has_one_folder_of_indexes`, `a_file_that_was_closed_at_once_is_not_remembered`, `a_way_out_of_the_project_is_found` (added, `src/files/restore.rs`) | what cannot be seen from outside | as their names say |
 
 ## Task 3: writing
 
@@ -87,7 +95,12 @@ One task for the open session, with a clock from the hooks.
 | `a_new_tab_gets_the_newest_view` (added) | `session.save`, no write yet, `hello` | the new view |
 | `what_is_not_remembered_is_told` (added, Unix) | a path that is not UTF-8 | the file is open; one `error` |
 
-Commit: `feat: write the session at the right moments`
+| `nothing_goes_before_the_state_without_it` (added) | a file closed before, and one during a writing that is held at a gate | each goes after the state that does not name it |
+| `a_copy_that_is_opened_again_stays` (added) | closed and opened again before the state is written | it is there |
+| `the_newest_view_counts` (added) | two `session.save`, the first one held | the second |
+| `the_list_of_files_stays_before_its_session` (added, `src/session/tab.rs`) | a tab that reads nothing for long | `files.updated` before the `session.updated` that belongs to it |
+
+Commit: `test: show how a session comes back, and when it is written`
 
 ## Decisions left to the package
 
@@ -102,3 +115,21 @@ Further decisions:
 - **Nothing is known of the old state** when an index folder is gone, as after `duplicate`. Then lists are looked for by their names, and everything else stays as it is.
 - **Links that came later.** The state holds canonical paths. In a session of `--session-dir`, a path below its project that leads outside through a link was not opened by the user like this, so it is held again.
 - **Restored files are not put into the recent files**: a session of 500 would push out all others.
+- **One wait for looking for lists.** Lists in changed documents are looked for by their names for at most 10 seconds, all together: the user waits for the files. A private limit of `src/files/restore.rs`.
+- **`files.updated` in line.** A later list used to replace an earlier one that was not sent yet. Now one that a `session.updated` follows stays before it.
+- **An index folder that cannot be cleared** is not used in this run: `File::index_folder` is `None` then.
+- **`--as` for a file that is in the session already** counts, and the kind is stored. The old indexes go, because they were made from another way to read the file.
+- **`Running::stop` gives what the user has to hear of**: that the last state could not be written. The program prints it.
+
+## How the rules were tried
+
+Each rule was broken once by hand, one at a time, and a test failed. One change made no difference: without the short cut for files after the last handle, each of them fails by itself, with the same reason.
+
+By hand: a file of 2 GiB (6.3 million records) in the memory of the system, 4 virtual cores, Linux, release build; from the start of the program to the answer of the first `view.window`, in the middle of the file.
+
+| | First window | All numbers exact |
+|---|---|---|
+| Without a session, `--no-cache` | 99 to 118 ms | after 168 to 182 ms |
+| Without a session, index from the cache | 49 to 65 ms | at once |
+| A new session | 102 ms | after 196 ms |
+| The session opened again | 50, 51 and 64 ms | at once |

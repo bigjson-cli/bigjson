@@ -463,7 +463,6 @@ impl Current {
         self.due.send_replace(None);
         // Everything in it was taken out of the state before this.
         let doomed = std::mem::take(&mut *lock(&self.doomed));
-        self.writes.fetch_add(1, Ordering::Relaxed);
         let written = self.locked.write();
         let mut told = self.locked.refused();
         match written {
@@ -483,11 +482,13 @@ impl Current {
                 }
             }
         }
+        self.writes.fetch_add(1, Ordering::Release);
         told
     }
 
+    /// How often [`write`](Self::write) has ended.
     pub fn writes(&self) -> u64 {
-        self.writes.load(Ordering::Relaxed)
+        self.writes.load(Ordering::Acquire)
     }
 
     fn delete(&self, doomed: &[Doomed]) {

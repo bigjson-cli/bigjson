@@ -702,6 +702,42 @@ mod tests {
         assert_eq!((found.failures, found.left), (Vec::new(), vec![false; 3]));
     }
 
+    /// The end can come at any moment: before the copy is open, while it is being opened,
+    /// and after that.
+    #[test]
+    fn a_copy_stays_only_when_a_session_names_it() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let browser = Browser::new(folders, access);
+        let copies = folder.path().join("copies");
+        let make = || {
+            let place = Place::default();
+            let (path, _) = place.make(&browser, Some(&copies)).expect("a copy");
+            assert!(!lock_file(&path).exists());
+            (place, path)
+        };
+        let there = |path: &Path| (path.exists(), name_file(path).exists());
+
+        let (place, path) = make();
+        place.end();
+        assert_eq!(there(&path), (false, false));
+
+        let (place, path) = make();
+        place.keep(true);
+        place.end();
+        assert_eq!(there(&path), (true, true));
+        // It could not be opened after all.
+        place.delete(&path);
+        assert_eq!(there(&path), (false, false));
+
+        let (place, path) = make();
+        place.keep(true);
+        place.delete(&path);
+        assert_eq!(there(&path), (false, false));
+        place.end();
+    }
+
     #[test]
     fn nothing_is_made_after_the_end() {
         let folder = tempfile::tempdir().expect("a temporary folder");

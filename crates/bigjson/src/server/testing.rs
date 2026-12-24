@@ -83,7 +83,8 @@ pub fn load(server: &Running) -> Load {
     }
 }
 
-/// How often the state of the open session was written, or was tried to. 0 without one.
+/// How often the state of the open session was written, or was tried to, and what it does
+/// not name was deleted. 0 without a session.
 #[must_use]
 pub fn session_writes(server: &Running) -> u64 {
     let session = server.app.files.current();

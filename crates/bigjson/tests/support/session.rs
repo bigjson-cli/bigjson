@@ -2,9 +2,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::PATIENCE;
 use super::server::{Place, Server, wait_until};
 use super::tab::Tab;
 
@@ -98,6 +100,19 @@ pub fn indexed(server: &Server) -> Value {
         tab.next_that("the end of an index", |message| {
             message["ev"] == "index.progress" && message["done"] == true
         });
+    }
+}
+
+/// Asks until the answer to `hello` `fits`: for what no event tells.
+pub fn hello_that(tab: &mut Tab, what: &str, fits: impl Fn(&Value) -> bool) -> Value {
+    let until = Instant::now() + PATIENCE;
+    loop {
+        let hello = tab.ask("hello", json!({}));
+        if fits(&hello) {
+            return hello;
+        }
+        assert!(Instant::now() < until, "{what}: not in time. {hello}");
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
