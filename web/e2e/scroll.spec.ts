@@ -1,9 +1,8 @@
 // Scrolling, going to a place, and files that change while they are shown.
-import { execFileSync } from 'node:child_process';
 import { appendFileSync, closeSync, fstatSync, openSync, readSync, renameSync } from 'node:fs';
 import { copyFile } from 'node:fs/promises';
 import { expect, openPage, record, rows, screen, test, wheel } from './page.ts';
-import { generate } from './program.ts';
+import { dropFromMemory, generate } from './program.ts';
 
 const hundredThousand = () => generate('events.jsonl', { records: 100_000 });
 const twoThousand = () => generate('events.jsonl', { records: 2_000 });
@@ -42,12 +41,6 @@ function lastStamp(path: string): string {
   } finally {
     closeSync(file);
   }
-}
-
-/** Takes a file out of the page cache. Only Linux can be asked for that. */
-function dropFromMemory(path: string): void {
-  const dd = [`of=${path}`, 'oflag=nocache', 'conv=notrunc,fdatasync', 'count=0', 'status=none'];
-  execFileSync('dd', dd);
 }
 
 test('drags to the end while indexing', async ({ page, run }) => {

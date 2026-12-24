@@ -118,3 +118,58 @@ export async function wheel(page: Page, pixels: number, times = 1): Promise<void
   await page.locator('#viewport').hover();
   for (let turn = 0; turn < times; turn++) await page.mouse.wheel(0, pixels);
 }
+
+/** The input of the filter. */
+export const query = (page: Page): Locator => page.locator('#query');
+
+/** Writes a condition into the filter and applies it. */
+export async function filterBy(page: Page, text: string): Promise<void> {
+  await query(page).fill(text);
+  await query(page).press('Enter');
+}
+
+/** The count of the filtered view in the status bar. */
+export const count = (page: Page): Locator => page.locator('#st-count');
+
+/** The number of matches, once the count is done. */
+export async function matches(page: Page): Promise<number> {
+  await expect(count(page)).toContainText('counted in');
+  const text = (await count(page).textContent()) ?? '';
+  const found = /^([\d,]+) match/.exec(text)?.[1];
+  if (!found) throw new Error(`No number of matches in ${text}`);
+  return Number(found.replaceAll(',', ''));
+}
+
+/** The numbers of the rows that are on the screen, from the top. */
+export function numbers(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const view = document.querySelector('#viewport');
+    if (!view) return [];
+    const box = view.getBoundingClientRect();
+    return [...view.querySelectorAll('.flow .row')]
+      .filter((row) => {
+        const at = row.getBoundingClientRect();
+        return at.bottom > box.top + 1 && at.top < box.bottom - 1;
+      })
+      .map((row) => row.querySelector('.num')?.textContent ?? '')
+      .filter((number) => number !== '');
+  });
+}
+
+/** The number of the record that stands at the top. */
+export async function topNumber(page: Page): Promise<number> {
+  await screen(page);
+  const [first] = await numbers(page);
+  return Number((first ?? '').replaceAll(',', ''));
+}
+
+/** Whether something is painted on the scrollbar. */
+export function hasMarks(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('#viewport .track canvas');
+    const pen = canvas?.getContext('2d');
+    if (!canvas || canvas.hidden || !pen || canvas.height === 0) return false;
+    const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
+    return data.some((value, at) => at % 4 === 3 && value > 0);
+  });
+}
