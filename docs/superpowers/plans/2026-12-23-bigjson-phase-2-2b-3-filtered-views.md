@@ -33,11 +33,10 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 | `a_thread_of_a_pass_has_the_stack_of_conditions` (`src/files/passes.rs`) | a test that uses three quarters of `STACK_BYTES` | it ends |
 | `a_gate_lets_so_many_through` (`src/server/testing.rs`) | three threads, one chunk is let through, then a signal is set, then all | one is counted; the stopped one is not; the rest |
 
-- [ ] Commit: `feat: give passes threads of their own`
 
 ## Task 2: opening
 
-- [ ] `a_condition_is_a_record_test` (`src/session/filter.rs`), `a_filter_names_the_texts_to_mark`, `a_wrong_filter_changes_nothing`, `a_filter_that_is_too_long_is_refused`, `an_empty_filter_is_none`, `a_schema_view_is_refused`
+- [x] `a_condition_is_a_record_test` (`src/session/filter.rs`), `a_filter_names_the_texts_to_mark`, `a_wrong_filter_changes_nothing`, `a_filter_that_is_too_long_is_refused`, `an_empty_filter_is_none`, `a_schema_view_is_refused`
 
 | Test (added) | Input | Result |
 |---|---|---|
@@ -46,11 +45,10 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 | `a_view_that_is_stopped_while_it_opens_is_not_there` (`src/session/requests.rs` or `tests/filter.rs`) | `cancel` of a `view.open` whose condition waits for a thread | one `cancelled`; no pass is in use |
 | `a_failed_index_ends_the_passes` (`tests/filter.rs`) | a document whose index fails | windows and the view fail with `read_failed`; nothing waits |
 
-- [ ] Commit: `feat: open views with a filter`
 
 ## Task 3: windows
 
-- [ ] `a_filter_shows_only_matches`, `a_window_far_away_is_answered_first`, `a_search_says_how_far_it_is`, `a_search_can_be_stopped`, `go_to_a_number_under_a_filter`, `numbers_are_exact_when_the_index_is_done`, `a_filter_on_members`, `a_filter_in_a_zoomed_container`
+- [x] `a_filter_shows_only_matches`, `a_window_far_away_is_answered_first`, `a_search_says_how_far_it_is`, `a_search_can_be_stopped`, `go_to_a_number_under_a_filter`, `numbers_are_exact_when_the_index_is_done`, `a_filter_on_members`, `a_filter_in_a_zoomed_container`
 
 | Test (added) | Input | Result |
 |---|---|---|
@@ -58,11 +56,10 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 | `a_window_of_matches_has_four_mib_at_most` | nine matches of 1 MiB with `whole` | four of them and `end: null`; the next request goes on |
 | `a_broken_document_ends_its_matches` | a document with a syntax error | `end: "end"` with `syntaxError` |
 
-- [ ] Commit: `feat: answer windows of matching records`
 
 ## Task 4: the count
 
-- [ ] `the_count_ends_with_done`, `counts_are_not_too_frequent`, `a_count_can_be_stopped`, `a_stopped_count_starts_again_with_a_new_view`, `a_new_filter_stops_the_old_pass`, `two_tabs_with_the_same_filter_share_the_work`, `closing_a_tab_ends_its_passes`, `a_fault_is_told_and_the_server_goes_on`, `a_filter_on_a_growing_file`, `a_file_that_changed_in_place_ends_its_pass`, `too_large_records_are_told`
+- [x] `the_count_ends_with_done`, `counts_are_not_too_frequent`, `a_count_can_be_stopped`, `a_stopped_count_starts_again_with_a_new_view`, `a_new_filter_stops_the_old_pass`, `two_tabs_with_the_same_filter_share_the_work`, `closing_a_tab_ends_its_passes`, `a_fault_is_told_and_the_server_goes_on`, `a_filter_on_a_growing_file`, `a_file_that_changed_in_place_ends_its_pass`, `too_large_records_are_told`
 
 | Test (added) | Input | Result |
 |---|---|---|
@@ -71,7 +68,7 @@ All in `crates/bigjson/`, and `same-file` in both manifests.
 | `a_count_that_is_done_cannot_be_stopped` | `cancel` twice, after `done` and after `cancelled` | empty answers and no further event |
 | `a_line_condition_goes_on_when_a_saved_index_is_thrown_away` | a saved index that does not fit, `$line > 1` | the count ends |
 
-- [ ] Commit: `feat: tell the count of a filtered view`
+- [x] Commit, tasks 1 to 4 in one, because none of them compiles without a warning before the others are there: `feat: open views with a filter, with their windows and their count`
 
 ## Task 5: export
 

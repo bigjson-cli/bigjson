@@ -323,6 +323,19 @@ impl Files {
         if let Some(event) = file.disk_event() {
             hub.tell_all(&event);
         }
+        drop(hub);
+        // Once for each change that is told, and not at each look: a filter that
+        // is opened later works on what the open handle reads.
+        if what == FileChange::Changed {
+            let inside: Vec<_> = lock(&file.inside)
+                .values()
+                .filter_map(Weak::upgrade)
+                .collect();
+            for track in inside.iter().chain([&file.root]) {
+                track.job().has_changed();
+                self.passes().forget(track);
+            }
+        }
     }
 
     /// Goes on with a file to which lines were added. The pages are told when
@@ -333,10 +346,11 @@ impl Files {
         let now = Arc::new(now);
         {
             // Under the hub, so that no event about the old part comes in
-            // between.
+            // between, and that about the new part after both.
             let _hub = self.hub();
             let before = lines.progress();
             lines.grow(now.clone(), identity);
+            self.passes().grown(&file.root);
             let mut disk = lock(&file.disk);
             disk.source = now;
             disk.told = None;

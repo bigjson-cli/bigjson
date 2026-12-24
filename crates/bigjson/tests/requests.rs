@@ -521,15 +521,10 @@ fn requests_of_later_phases_are_refused() {
     let mut tab = server.tab();
     let file = tab.open(&path);
     let id = file["id"].clone();
-    let spec = json!({ "mode": "filter", "text": "a = 1" });
     let action = json!({ "op": "delete" });
     let change = json!({ "kind": "delete", "container": [], "id": "0" });
     for (op, fields) in [
         ("export", json!({ "view": 1, "format": "json" })),
-        (
-            "view.open",
-            json!({ "file": id, "container": [], "spec": spec }),
-        ),
         ("change.add", json!({ "file": id, "change": change })),
         ("change.undo", json!({ "file": id })),
         ("change.redo", json!({ "file": id })),

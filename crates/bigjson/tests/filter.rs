@@ -1,0 +1,885 @@
+//! Views with a filter: their windows, their count, and how they end (design
+//! spec, section 8, "The pass", and section 12, "Rules for windows").
+
+mod support;
+
+use std::fs::{File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write};
+use std::sync::Arc;
+use std::time::Instant;
+
+use bigjson::server::testing::{Gate, Hooks, Load, PassGate, load};
+use bigjson_core::limits::{
+    CHUNK_BYTES, DENSITY_PARTS, MIB, PROGRESS_EVENTS_PER_SECOND, TESTED_RECORD_MAX_BYTES,
+};
+use bigjson_core::profile::Profile;
+use serde_json::{Value, json};
+use support::server::{
+    LINES_PER_CHUNK, OpenAtEnd, OpenPassesAtEnd, Place, Server, chunks_of_lines, numbered_lines,
+    replace_unnoticed, saved_file, wait_until,
+};
+use support::tab::{Tab, each, window, with_filter};
+
+/// The records of a chunk of [`chunks_of_lines`].
+const LINES: u64 = LINES_PER_CHUNK as u64;
+
+/// The threads that test chunks. So many chunks are taken before a gate, before
+/// anybody can wish for another one.
+fn pass_threads() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    cores.saturating_sub(1).max(1)
+}
+
+fn without_profile(hooks: Hooks) -> Hooks {
+    Hooks {
+        profile: Some(Arc::new(|_, _| Ok(Profile::default()))),
+        ..hooks
+    }
+}
+
+/// A server, a tab and an open file.
+fn opened(name: &str, content: impl AsRef<[u8]>, hooks: Hooks) -> (Server, Tab, Value) {
+    let server = Place::new().start_with(&[], without_profile(hooks));
+    let path = server.write(name, content);
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    (server, tab, file)
+}
+
+/// The same with so many chunks and a gate before each. The last value opens it
+/// at the end: it has to be dropped before the server.
+fn held(chunks: usize) -> (PassGate, Server, Tab, Value, OpenPassesAtEnd) {
+    let gate = PassGate::new();
+    let hooks = Hooks {
+        pass_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let (server, tab, file) = opened("a.jsonl", chunks_of_lines(chunks), hooks);
+    (gate.clone(), server, tab, file, OpenPassesAtEnd(gate))
+}
+
+/// `{"n": …}` of each record.
+fn numbers(records: &[Value]) -> Vec<u64> {
+    let number = |record: &Value| {
+        let text: Value = serde_json::from_str(record["text"].as_str()?).ok()?;
+        text["n"].as_u64()
+    };
+    records
+        .iter()
+        .map(|record| number(record).expect("n"))
+        .collect()
+}
+
+fn start() -> Value {
+    json!({ "fraction": 0 })
+}
+
+fn sum(ticks: &Value) -> u64 {
+    let ticks = ticks.as_array().expect("a list");
+    ticks
+        .iter()
+        .map(|tick| tick.as_u64().expect("a number"))
+        .sum()
+}
+
+fn has_message(tab: &Tab, name: &str) -> bool {
+    tab.waiting.iter().any(|message| message["ev"] == name)
+}
+
+// ------------------------------------------------------------------- opening
+
+#[test]
+fn a_filter_names_the_texts_to_mark() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(3), Hooks::default());
+    let view = tab.filter(&file, "msg contains \"a\"");
+    assert_eq!(
+        view["highlights"],
+        json!([{ "kind": "text", "text": "a", "ignoreCase": false }])
+    );
+    let view = tab.filter(&file, "msg icontains \"a\" and b matches /x+/i");
+    assert_eq!(
+        view["highlights"],
+        json!([
+            { "kind": "text", "text": "a", "ignoreCase": true },
+            { "kind": "pattern", "pattern": "x+", "flags": "i" },
+        ])
+    );
+    let view = tab.filter(&file, "level == \"a\"");
+    assert_eq!(view.get("highlights"), None);
+}
+
+#[test]
+fn a_wrong_filter_changes_nothing() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(30), Hooks::default());
+    let older = tab.filter(&file, "n > 10");
+    let before = load(server.running()).passes;
+    for (text, code, start, end) in [
+        ("level ==", "filter", 8, 8),
+        ("a matches /(?=b)/", "regex", 10, 17),
+        // Blanks before it count, as in the text that was typed.
+        ("  a matches /(?=b)/", "regex", 12, 19),
+    ] {
+        let id = tab.send("view.open", with_filter(&file, json!([]), text));
+        let error = tab.answer(id);
+        assert_eq!(
+            (&error["ev"], &error["code"]),
+            (&json!("error"), &json!(code))
+        );
+        assert_eq!(
+            error["span"],
+            json!({ "start": start, "end": end }),
+            "{text}"
+        );
+        let message = error["message"].as_str().expect("a sentence");
+        assert!(
+            !message.is_empty() && !message.contains("column"),
+            "{message}"
+        );
+    }
+    assert_eq!(load(server.running()).passes, before);
+    let id = tab.send("view.window", window(&older, start(), 1, 200));
+    assert_eq!(
+        numbers(&tab.whole_window(id).0),
+        (11..=30).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_filter_that_is_too_long_is_refused() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(3), Hooks::default());
+    // It would compile, however long it is.
+    let too_long = format!("n > 1{}", " ".repeat(MIB as usize + 1 - 5));
+    let id = tab.send("view.open", with_filter(&file, json!([]), &too_long));
+    let error = tab.answer(id);
+    assert_eq!(
+        (&error["code"], &error["message"]),
+        (&json!("filter"), &json!("This filter is too long"))
+    );
+    assert_eq!(load(server.running()).passes, 0);
+    let view = tab.filter(&file, &too_long[..too_long.len() - 1]);
+    assert_eq!(tab.counted(&view)["matched"], 2);
+}
+
+#[test]
+fn an_empty_filter_is_none() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(30), Hooks::default());
+    for text in ["", "  ", "\t\n\u{a0}"] {
+        let view = tab.filter(&file, text);
+        let answer = tab.window(&view, start(), 1, 200);
+        assert_eq!(
+            (each(&answer, "id").len(), &answer["checked"]),
+            (30, &json!(0))
+        );
+        tab.settle();
+        assert!(!has_message(&tab, "view.count"), "{:?}", tab.names());
+    }
+}
+
+#[test]
+fn a_schema_view_is_refused() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(3), Hooks::default());
+    let spec = json!({ "mode": "schema", "schema": "{}", "show": "violations" });
+    let id = tab.send(
+        "view.open",
+        json!({ "file": file["id"], "container": [], "spec": spec }),
+    );
+    let error = tab.answer(id);
+    assert_eq!(
+        (&error["code"], &error["message"]),
+        (
+            &json!("internal"),
+            &json!("This version of bigjson cannot do this yet.")
+        )
+    );
+}
+
+#[test]
+fn a_view_that_is_stopped_while_it_opens_is_not_there() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let hooks = Hooks {
+        before_request: Some(Arc::new(move |op| {
+            if op == "view.open" {
+                held.wait(&bigjson_core::cancel::Cancel::new());
+            }
+        })),
+        ..Hooks::default()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(3), hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let id = tab.send("view.open", with_filter(&file, json!([]), "n > 1"));
+    tab.ask("cancel", json!({ "target": id }));
+    assert_eq!(tab.answer(id)["code"], "cancelled");
+    gate.open();
+    // The next one has the id that the stopped one would have had, or the one
+    // after it. Nothing else was said.
+    let view = tab.filter(&file, "n > 2");
+    tab.counted(&view);
+    assert!(!tab.waiting.iter().any(|message| message["re"] == id));
+    assert_eq!(load(server.running()).passes, 1);
+}
+
+#[test]
+fn a_failed_index_ends_the_passes() {
+    let hooks = Hooks {
+        index_failure: Some(std::io::ErrorKind::TimedOut),
+        ..Hooks::default()
+    };
+    // Without its index a document has no chunks at all.
+    let (_server, mut tab, file) = opened("a.json", "[1,2,3]", hooks);
+    let view = tab.filter(&file, ". > 1");
+    let error = tab.next_that("a fault of the view", |message| {
+        message["ev"] == "error" && message["view"] == view["id"]
+    });
+    assert_eq!(error["code"], "read_failed");
+    let id = tab.send("view.window", window(&view, start(), 1, 1));
+    let mut answer = tab.answer(id);
+    if answer["end"] == "pending" {
+        answer = tab.late(id);
+    }
+    assert_eq!(answer["code"], "read_failed");
+}
+
+// ------------------------------------------------------------------- windows
+
+#[test]
+fn a_filter_shows_only_matches() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(1_000), Hooks::default());
+    let view = tab.filter(&file, "n % 10 == 0");
+    let all: Vec<u64> = (1..=100).map(|n| 10 * n).collect();
+    for (from, dir) in [
+        (json!({ "fraction": 0 }), 1),
+        (json!({ "fraction": 1 }), -1),
+    ] {
+        let id = tab.send("view.window", window(&view, from.clone(), dir, 200));
+        let (records, last) = tab.whole_window(id);
+        assert_eq!(numbers(&records), all, "{from}");
+        assert_eq!(last["end"], "end");
+        // Its last records may be all that was missing: then more could follow.
+        let id = tab.send("view.window", window(&view, from, dir, 60));
+        let (records, last) = tab.whole_window(id);
+        let nearest = if dir == 1 { &all[..60] } else { &all[40..] };
+        assert_eq!(
+            (&numbers(&records)[..], &last["end"]),
+            (nearest, &Value::Null)
+        );
+        // The rest, from the record at the far end on.
+        let far = if dir == 1 { &records[59] } else { &records[0] };
+        let mut rest = window(&view, json!({ "id": far["id"] }), dir, 200);
+        rest["inclusive"] = false.into();
+        let id = tab.send("view.window", rest);
+        let (records, last) = tab.whole_window(id);
+        let others = if dir == 1 { &all[60..] } else { &all[..40] };
+        assert_eq!(
+            (&numbers(&records)[..], &last["end"]),
+            (others, &json!("end"))
+        );
+    }
+}
+
+#[test]
+fn the_place_of_a_search() {
+    // Lines of eight bytes. The fifth starts at 32 of 72.
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(9), Hooks::default());
+    let view = tab.filter(&file, "n in [2, 5, 8]");
+    let mut ask = |from: Value, dir: i32, inclusive: bool| {
+        let mut fields = window(&view, from, dir, 1_000);
+        fields["inclusive"] = inclusive.into();
+        let id = tab.send("view.window", fields);
+        let (records, last) = tab.whole_window(id);
+        assert_eq!(last["end"], "end");
+        numbers(&records)
+    };
+    for from in [json!({ "id": "32" }), json!({ "fraction": 0.4 })] {
+        assert_eq!(ask(from.clone(), 1, true), [5, 8], "{from}");
+        assert_eq!(ask(from.clone(), 1, false), [8], "{from}");
+        assert_eq!(ask(from.clone(), -1, true), [2, 5], "{from}");
+        assert_eq!(ask(from.clone(), -1, false), [2], "{from}");
+    }
+    // The sixth line does not match.
+    assert_eq!(ask(json!({ "id": "40" }), 1, true), [8]);
+    assert_eq!(ask(json!({ "id": "40" }), -1, true), [2, 5]);
+    assert_eq!(ask(json!({ "fraction": 1 }), 1, true), Vec::<u64>::new());
+    for id in ["33", "72", "x"] {
+        let fields = window(&view, json!({ "id": id }), 1, 1);
+        assert_eq!(tab.refused("view.window", fields), "bad_id", "{id}");
+    }
+    let none = tab.window(&view, start(), 1, 0);
+    assert_eq!((&none["records"], &none["end"]), (&json!([]), &Value::Null));
+    // An empty file has no record to start from.
+    let path = _server.write("empty.jsonl", "");
+    let file = tab.open(&path);
+    let view = tab.filter(&file, "n == 1");
+    let none = tab.window(&view, start(), 1, 9);
+    assert_eq!(
+        (&none["records"], &none["end"]),
+        (&json!([]), &json!("end"))
+    );
+    assert_eq!(tab.counted(&view)["total"], 0);
+}
+
+#[test]
+fn a_window_of_matches_has_four_mib_at_most() {
+    let line = |n: u8| format!("\"{n}{}\"\n", "x".repeat(MIB as usize - 3));
+    let lines: String = (0..9).map(line).collect();
+    let (_server, mut tab, file) = opened("a.jsonl", lines, Hooks::default());
+    let view = tab.filter(&file, "$bytes > 9");
+    // Then all of them are found at once.
+    tab.counted(&view);
+    let mut fields = window(&view, start(), 1, 9);
+    fields["whole"] = true.into();
+    let answer = tab.ask("view.window", fields.clone());
+    assert_eq!(
+        (each(&answer, "at").len(), &answer["end"]),
+        (4, &Value::Null)
+    );
+    fields["from"] = json!({ "id": answer["records"][3]["id"] });
+    fields["inclusive"] = false.into();
+    let answer = tab.ask("view.window", fields);
+    let first = answer["records"][0]["text"].as_str().expect("a text");
+    assert!(first.starts_with("\"4"), "{}", &first[..9]);
+}
+
+#[test]
+fn a_broken_document_ends_its_matches() {
+    let (_server, mut tab, file) = opened("a.json", "[1,2,3,x", Hooks::default());
+    let view = tab.filter(&file, ". > 1");
+    let id = tab.send("view.window", window(&view, start(), 1, 9));
+    let (records, last) = tab.whole_window(id);
+    let texts: Vec<_> = records
+        .iter()
+        .map(|record| record["text"].as_str())
+        .collect();
+    assert_eq!(
+        (texts, &last["end"]),
+        (vec![Some("2"), Some("3")], &json!("end"))
+    );
+    assert_eq!(last["syntaxError"]["offset"], 7);
+    let id = tab.send(
+        "view.window",
+        window(&view, json!({ "fraction": 1 }), -1, 9),
+    );
+    let (_, last) = tab.whole_window(id);
+    assert_eq!(
+        (&last["end"], last.get("syntaxError")),
+        (&json!("end"), None)
+    );
+}
+
+#[test]
+fn a_window_far_away_is_answered_first() {
+    let first = pass_threads() + 1;
+    let chunks = 2 * first + 4;
+    let (gate, _server, mut tab, file, _opened) = held(chunks);
+    let view = tab.filter(&file, "n > 0");
+    let last = chunks as u64 * LINES;
+    let id = tab.send(
+        "view.window",
+        window(&view, json!({ "fraction": 1 }), -1, 5),
+    );
+    let answer = tab.answer(id);
+    assert_eq!(
+        (&answer["records"], &answer["end"]),
+        (&json!([]), &json!("pending"))
+    );
+    // One for each chunk that a thread had already taken, and the last one.
+    for _ in 0..first {
+        gate.let_through(1);
+    }
+    let (records, end) = {
+        let part = tab.late(id);
+        (
+            numbers(part["records"].as_array().expect("a list")),
+            part["end"].clone(),
+        )
+    };
+    assert_eq!((records, end), ((last - 4..=last).collect(), Value::Null));
+    let count = tab.count_that(&view, "the count of the first chunks", |count| {
+        count["checked"] == first as u64 * LINES
+    });
+    let share = count["share"].as_f64().expect("a share");
+    assert!(share < 0.5 && count["done"] == false, "{share}");
+    assert_eq!(gate.read(), first);
+}
+
+#[test]
+fn a_search_says_how_far_it_is() {
+    let chunks = 6;
+    let (gate, _server, mut tab, file, _opened) = held(chunks);
+    let last = chunks as u64 * LINES;
+    let view = tab.filter(&file, &format!("n == {last}"));
+    let id = tab.send("view.window", window(&view, start(), 1, 1));
+    let answer = tab.answer(id);
+    assert_eq!(
+        (&answer["records"], &answer["end"], &answer["checked"]),
+        (&json!([]), &json!("pending"), &json!(0))
+    );
+    let mut before = 0;
+    for _ in 1..chunks {
+        gate.let_through(1);
+        let part = tab.late(id);
+        assert_eq!(
+            (&part["records"], &part["end"]),
+            (&json!([]), &json!("pending"))
+        );
+        let checked = part["checked"].as_u64().expect("a number");
+        assert_eq!(checked, before + LINES);
+        before = checked;
+    }
+    gate.let_through(1);
+    let part = tab.late(id);
+    assert_eq!(numbers(part["records"].as_array().expect("a list")), [last]);
+    assert_eq!(part["checked"], last);
+}
+
+#[test]
+fn a_search_can_be_stopped() {
+    let (gate, server, mut tab, file, _opened) = held(4);
+    let view = tab.filter(&file, "n == 0");
+    let before = load(server.running()).passes;
+    let id = tab.send("view.window", window(&view, start(), 1, 1));
+    assert_eq!(tab.answer(id)["end"], "pending");
+    tab.ask("cancel", json!({ "target": id }));
+    assert_eq!(tab.late(id)["code"], "cancelled");
+    wait_until("the end of the search", || {
+        load(server.running()).passes == before
+    });
+    gate.open();
+    assert_eq!(tab.counted(&view)["checked"], 4 * LINES);
+    tab.settle();
+    assert!(!tab.waiting.iter().any(|message| message["re"] == id));
+}
+
+#[test]
+fn go_to_a_number_under_a_filter() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(1_000), Hooks::default());
+    tab.indexed(&file);
+    let view = tab.filter(&file, "n % 7 == 0");
+    for (number, dir, found) in [
+        (500, 1, 504),
+        (504, 1, 504),
+        (500, -1, 497),
+        (9_999, -1, 994),
+    ] {
+        let from = json!({ "number": number });
+        let id = tab.send("view.window", window(&view, from, dir, 1));
+        let (records, _) = tab.whole_window(id);
+        assert_eq!(numbers(&records), [found], "{number}, {dir}");
+        assert_eq!(records[0]["number"], found);
+    }
+}
+
+#[test]
+fn numbers_are_exact_when_the_index_is_done() {
+    let chunks = pass_threads() + 4;
+    let (index_gate, gate) = (Gate::new(), PassGate::new());
+    let hooks = Hooks {
+        index_gate: Some(index_gate.clone()),
+        pass_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let (_server, mut tab, file) = opened("a.jsonl", chunks_of_lines(chunks), hooks);
+    let _opened = (OpenAtEnd(index_gate.clone()), OpenPassesAtEnd(gate.clone()));
+    let last = chunks as u64 * LINES;
+    let view = tab.filter(&file, &format!("n == {last}"));
+    let at_the_end = window(&view, json!({ "fraction": 1 }), -1, 1);
+    // The pass knows the lines of the first chunks and of the last one, but not
+    // how many lie between them.
+    gate.let_through(pass_threads() + 1);
+    let id = tab.send("view.window", at_the_end.clone());
+    let (records, _) = tab.whole_window(id);
+    assert_eq!(numbers(&records), [last]);
+    assert_eq!(records[0]["number"], Value::Null);
+    assert!(records[0]["estimate"].is_u64(), "{}", records[0]);
+    index_gate.open();
+    tab.indexed(&file);
+    let id = tab.send("view.window", at_the_end);
+    let (records, _) = tab.whole_window(id);
+    assert_eq!(
+        (&records[0]["number"], records[0].get("estimate")),
+        (&json!(last), None)
+    );
+}
+
+#[test]
+fn a_filter_on_members() {
+    let text = r#"{"apple":1,"bee":2,"av\u006fcado":3}"#;
+    let (_server, mut tab, file) = opened("a.json", text, Hooks::default());
+    let view = tab.filter(&file, "$key startswith \"a\"");
+    assert_eq!(view["kind"], "object");
+    let id = tab.send("view.window", window(&view, start(), 1, 9));
+    let (records, last) = tab.whole_window(id);
+    let keys: Vec<_> = records
+        .iter()
+        .map(|record| record["key"].as_str())
+        .collect();
+    assert_eq!(
+        (keys, &last["end"]),
+        (vec![Some("apple"), Some("avocado")], &json!("end"))
+    );
+    let count = tab.counted(&view);
+    assert_eq!((&count["matched"], &count["total"]), (&json!(2), &json!(3)));
+}
+
+#[test]
+fn a_filter_in_a_zoomed_container() {
+    let lines = "{\"items\":[5,1,7]}\n{\"items\":[9,8,7,6]}\n";
+    let (_server, mut tab, file) = opened("a.jsonl", lines, Hooks::default());
+    let second = lines.find('\n').expect("a line end") + 1;
+    let container = json!([second.to_string(), "items"]);
+    let view = tab.filter_in(&file, container, ". > 7");
+    let count = tab.counted(&view);
+    assert_eq!((&count["matched"], &count["total"]), (&json!(2), &json!(4)));
+    let answer = tab.window(&view, start(), 1, 9);
+    assert_eq!(each(&answer, "text"), ["9", "8"]);
+    assert_eq!(each(&answer, "number"), [1, 2]);
+}
+
+// ----------------------------------------------------------------- the count
+
+#[test]
+fn the_count_ends_with_done() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(1_000), Hooks::default());
+    tab.indexed(&file);
+    let id = tab.send("view.open", with_filter(&file, json!([]), "n > 250"));
+    tab.answer(id);
+    // What came before the answer.
+    tab.waiting.clear();
+    let first = tab.next_that("an event", |message| message.get("ev").is_some());
+    assert_eq!(first["ev"], "view.count");
+    assert_eq!(first.get("cancelled"), None);
+    let last = if first["done"] == true {
+        first
+    } else {
+        tab.count_that(&json!({ "id": first["view"] }), "the end", |count| {
+            count["done"] == true
+        })
+    };
+    assert_eq!(
+        (&last["matched"], &last["checked"], &last["total"]),
+        (&json!(750), &json!(1_000), &json!(1_000))
+    );
+    assert_eq!((&last["share"], &last["broken"]), (&json!(1.0), &json!(0)));
+    assert_eq!(last["ticks"].as_array().map(Vec::len), Some(DENSITY_PARTS));
+    assert_eq!(sum(&last["ticks"]), 750);
+}
+
+/// A file of so many chunks, each a line of zero bytes. It is made without
+/// writing them.
+fn sparse_chunks(path: &std::path::Path, chunks: u64) {
+    let mut file = File::create(path).expect("a file");
+    file.set_len(chunks * CHUNK_BYTES).expect("its size");
+    // With zero bytes at its start it would be no text.
+    file.write_all(b"    ").expect("the start");
+    for chunk in 1..=chunks {
+        let end = chunk * CHUNK_BYTES - 1;
+        file.seek(SeekFrom::Start(end)).expect("a place");
+        file.write_all(b"\n").expect("a line end");
+    }
+}
+
+#[test]
+fn counts_are_not_too_frequent() {
+    const CHUNKS: u64 = 200;
+    let gate = PassGate::new();
+    let hooks = without_profile(Hooks {
+        pass_gate: Some(gate.clone()),
+        // The pass reads every line itself.
+        index_gate: Some(Gate::new()),
+        ..Hooks::default()
+    });
+    let server = Place::new().start_with(&["--no-cache"], hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    sparse_chunks(&server.path("a.jsonl"), CHUNKS);
+    let mut tab = server.tab();
+    let file = tab.open("a.jsonl");
+    let begun = Instant::now();
+    let view = tab.filter(&file, "$bytes == 0");
+    for chunk in 1..=CHUNKS {
+        gate.let_through(1);
+        wait_until("a chunk", || gate.read() as u64 == chunk);
+    }
+    let mut events = 0;
+    loop {
+        let count = tab.count_that(&view, "view.count", |_| true);
+        events += 1;
+        if count["done"] == true {
+            assert_eq!(count["checked"], CHUNKS);
+            break;
+        }
+    }
+    // One for each part of a second that has begun, the first and the last one.
+    let per_second = u128::from(PROGRESS_EVENTS_PER_SECOND);
+    let most = begun.elapsed().as_millis() * per_second / 1_000 + 2;
+    assert!(events <= most, "{events} events, and {most} are allowed");
+    tab.settle();
+    assert!(!has_message(&tab, "view.count"));
+}
+
+/// Opens a view and gives the id of the request, too.
+fn open_view(tab: &mut Tab, file: &Value, text: &str) -> (u64, Value) {
+    let id = tab.send("view.open", with_filter(file, json!([]), text));
+    (id, tab.answer(id)["view"].take())
+}
+
+#[test]
+fn a_count_can_be_stopped() {
+    let chunks = 3 * pass_threads() + 6;
+    let (gate, _server, mut tab, file, _opened) = held(chunks);
+    let (id, view) = open_view(&mut tab, &file, "n > 0");
+    gate.let_through(1);
+    tab.count_that(&view, "the first chunk", |count| count["checked"] == LINES);
+    tab.ask("cancel", json!({ "target": id }));
+    let last = tab.count_that(&view, "the end", |count| count["cancelled"] == true);
+    assert_eq!(
+        (&last["done"], &last["checked"]),
+        (&json!(false), &json!(LINES))
+    );
+
+    gate.open();
+    let end = json!({ "fraction": 1 });
+    let window = tab.send("view.window", window(&view, end, -1, 3));
+    let (records, _) = tab.whole_window(window);
+    let all = chunks as u64 * LINES;
+    assert_eq!(numbers(&records), (all - 2..=all).collect::<Vec<_>>());
+    tab.settle();
+    assert!(!has_message(&tab, "view.count"), "{:?}", tab.names());
+    // The first one, those that threads had taken, and one of each for the
+    // window: they do not know yet that the last chunk is enough.
+    assert!(gate.read() <= 2 * pass_threads() + 1, "{}", gate.read());
+}
+
+#[test]
+fn a_count_that_is_done_cannot_be_stopped() {
+    let (gate, _server, mut tab, file, _opened) = held(2);
+    let (stopped, view) = open_view(&mut tab, &file, "n > 0");
+    for _ in 0..2 {
+        tab.ask("cancel", json!({ "target": stopped }));
+    }
+    tab.count_that(&view, "the end", |count| count["cancelled"] == true);
+    gate.open();
+    let (done, view) = open_view(&mut tab, &file, "n > 1");
+    tab.counted(&view);
+    let (plain, _) = {
+        let fields = json!({ "file": file["id"], "container": [], "spec": null });
+        let id = tab.send("view.open", fields);
+        (id, tab.answer(id))
+    };
+    for target in [stopped, done, done, plain] {
+        tab.ask("cancel", json!({ "target": target }));
+    }
+    tab.settle();
+    assert!(!has_message(&tab, "view.count"), "{:?}", tab.names());
+    assert!(!has_message(&tab, "error"), "{:?}", tab.names());
+}
+
+#[test]
+fn a_stopped_count_starts_again_with_a_new_view() {
+    let chunks = 2 * pass_threads() + 6;
+    let (gate, _server, mut tab, file, _opened) = held(chunks);
+    let (id, view) = open_view(&mut tab, &file, "n > 0");
+    gate.let_through(2);
+    tab.count_that(&view, "two chunks", |count| count["checked"] == 2 * LINES);
+    tab.ask("cancel", json!({ "target": id }));
+    tab.count_that(&view, "the end", |count| count["cancelled"] == true);
+
+    let again = tab.filter(&file, " n > 0 ");
+    tab.ask("view.close", json!({ "view": view["id"] }));
+    let first = tab.count_that(&again, "view.count", |_| true);
+    assert_eq!(first["checked"], 2 * LINES);
+    gate.open();
+    let last = tab.counted(&again);
+    assert_eq!(last["matched"], chunks as u64 * LINES);
+    assert_eq!(gate.read(), chunks);
+}
+
+#[test]
+fn a_new_filter_stops_the_old_pass() {
+    let chunks = pass_threads() + 4;
+    let (gate, _server, mut tab, file, _opened) = held(chunks);
+    let old = tab.filter(&file, "n > 0");
+    wait_until("threads at the old filter", || {
+        gate.waiting() == pass_threads()
+    });
+    let new = tab.filter(&file, "n > 1");
+    tab.ask("view.close", json!({ "view": old["id"] }));
+    gate.open();
+    assert_eq!(tab.counted(&new)["matched"], chunks as u64 * LINES - 1);
+    // Each chunk once, and for the new filter only.
+    assert_eq!(gate.read(), chunks);
+    assert!(
+        !tab.waiting
+            .iter()
+            .any(|event| event["view"] == old["id"] && event["done"] == true)
+    );
+}
+
+#[test]
+fn two_tabs_with_the_same_filter_share_the_work() {
+    let chunks = 5;
+    let (gate, server, mut tab, file, _opened) = held(chunks);
+    let mut other = server.tab();
+    let views = [tab.filter(&file, "n > 3"), other.filter(&file, "n > 3")];
+    gate.open();
+    for (tab, view) in [&mut tab, &mut other].into_iter().zip(&views) {
+        assert_eq!(tab.counted(view)["matched"], chunks as u64 * LINES - 3);
+    }
+    assert_eq!(gate.read(), chunks);
+}
+
+#[test]
+fn closing_a_tab_ends_its_passes() {
+    let (gate, server, mut tab, file, _opened) = held(pass_threads() + 4);
+    tab.indexed(&file);
+    let before = Load::default();
+    wait_until("nothing at work", || load(server.running()) == before);
+    let mut other = server.tab();
+    let view = other.filter(&file, "n > 0");
+    let id = other.send("view.window", window(&view, start(), 1, 1));
+    assert_eq!(other.answer(id)["end"], "pending");
+    // The view and its window.
+    assert_eq!(load(server.running()).passes, 2);
+    wait_until("threads at the filter", || gate.waiting() == pass_threads());
+    drop(other);
+    wait_until("the end of the passes", || load(server.running()) == before);
+    wait_until("the end of the work", || gate.waiting() == 0);
+    assert_eq!(gate.read(), 0);
+}
+
+#[test]
+fn a_fault_is_told_and_the_server_goes_on() {
+    const MESSAGE: &str = "Something went wrong while filtering";
+    let hooks = Hooks {
+        pass_fault: true,
+        ..Hooks::default()
+    };
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(30), hooks);
+    let all = tab.view(&file);
+    let view = tab.filter(&file, "n > 10");
+    let error = tab.event("error");
+    assert_eq!(
+        error,
+        json!({ "ev": "error", "code": "internal", "message": MESSAGE, "view": view["id"] })
+    );
+    let id = tab.send("view.window", window(&view, start(), 1, 1));
+    let error = tab.answer(id);
+    assert_eq!(
+        (&error["code"], &error["message"]),
+        (&json!("internal"), &json!(MESSAGE))
+    );
+    let answer = tab.window(&all, start(), 1, 200);
+    assert_eq!(each(&answer, "at").len(), 30);
+    let again = tab.filter(&file, "n > 10");
+    assert_eq!(tab.counted(&again)["matched"], 20);
+    tab.settle();
+    assert!(!has_message(&tab, "error"), "{:?}", tab.names());
+}
+
+#[test]
+fn a_filter_on_a_growing_file() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(10), Hooks::default());
+    let view = tab.filter(&file, "n > 3");
+    assert_eq!(tab.counted(&view)["matched"], 7);
+    let last = tab.send("view.window", window(&view, json!({ "fraction": 1 }), 1, 9));
+    assert_eq!(numbers(&tab.whole_window(last).0), [10]);
+    let mut lines = OpenOptions::new()
+        .append(true)
+        .open(server.path("a.jsonl"))
+        .expect("the file is there");
+    lines
+        .write_all(numbered_lines(5).as_bytes())
+        .expect("it is written");
+    // One in between is not done, or has the new total already.
+    let done = tab.count_that(&view, "the new count", |count| {
+        assert!(count["done"] == false || count["total"] == 15, "{count}");
+        count["done"] == true
+    });
+    assert_eq!((&done["matched"], &done["total"]), (&json!(9), &json!(15)));
+    let grown = tab.event("file.changed");
+    assert_eq!(
+        (&grown["what"], &grown["added"]),
+        (&json!("grown"), &json!(5))
+    );
+    let id = tab.send("view.window", window(&view, json!({ "number": 10 }), 1, 9));
+    assert_eq!(numbers(&tab.whole_window(id).0), [10, 4, 5]);
+}
+
+#[test]
+fn a_file_that_changed_in_place_ends_its_pass() {
+    let (gate, server, mut tab, file, _opened) = held(pass_threads() + 4);
+    let view = tab.filter(&file, "n > 0");
+    let waiting = tab.send("view.window", window(&view, start(), 1, 1));
+    assert_eq!(tab.answer(waiting)["end"], "pending");
+    let mut lines = OpenOptions::new()
+        .write(true)
+        .open(server.path("a.jsonl"))
+        .expect("the file is there");
+    lines.write_all(b"[\"x\"]").expect("it is written");
+    drop(lines);
+    assert_eq!(tab.event("file.changed")["what"], "changed");
+    assert_eq!(tab.late(waiting)["code"], "changed");
+    let fields = window(&view, start(), 1, 1);
+    assert_eq!(tab.refused("view.window", fields), "changed");
+    wait_until("the end of the work", || gate.waiting() == 0);
+    assert_eq!(gate.read(), 0);
+    tab.settle();
+    assert!(!has_message(&tab, "error"), "{:?}", tab.names());
+    // It is told once, and a filter that is opened now works all the same.
+    gate.open();
+    let view = tab.filter(&file, "n > 0");
+    assert_eq!(tab.counted(&view)["done"], true);
+    let hint = json!({ "view": view["id"], "anchor": null, "focus": true });
+    tab.ask("view.hint", hint);
+    let id = tab.send("view.window", window(&view, start(), 1, 1));
+    assert_eq!(tab.whole_window(id).0.len(), 1);
+}
+
+#[test]
+fn too_large_records_are_told() {
+    let size = usize::try_from(TESTED_RECORD_MAX_BYTES + MIB).expect("it fits");
+    let large = format!("{{\"n\":1{}}}\n", " ".repeat(size));
+    let text = [&large, "{\"n\":1}\n{\"n\":2}\n"].concat();
+    let (_server, mut tab, file) = opened("a.jsonl", text, Hooks::default());
+    let view = tab.filter(&file, "n == 1");
+    let count = tab.counted(&view);
+    assert_eq!(
+        (&count["skipped"], &count["matched"], &count["checked"]),
+        (&json!(1), &json!(1), &json!(3))
+    );
+    let view = tab.filter(&file, "$line == 1");
+    let count = tab.counted(&view);
+    assert_eq!(
+        (&count["skipped"], &count["matched"]),
+        (&json!(0), &json!(1))
+    );
+}
+
+#[test]
+fn a_line_condition_goes_on_when_a_saved_index_is_thrown_away() {
+    let hooks = || {
+        without_profile(Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        })
+    };
+    let lines_of = |content: &[u8]| content.iter().filter(|&&byte| byte == b'\n').count();
+    let (old, new) = (saved_file(100_000), saved_file(90_000));
+    let place = Place::new();
+    place.write("a.jsonl", &old);
+    let server = place.start_with(&[], hooks());
+    let mut tab = server.tab();
+    let file = tab.open("a.jsonl");
+    assert_eq!(tab.indexed(&file)["records"], lines_of(&old));
+
+    let place = server.stop();
+    replace_unnoticed(&place, &new);
+    let server = place.start_with(&[], hooks());
+    let mut tab = server.tab();
+    let file = tab.open("a.jsonl");
+    assert_eq!(file["records"], lines_of(&old), "the saved index is used");
+    let view = tab.filter(&file, "$line > 1");
+    let count = tab.count_that(&view, "the right count", |count| {
+        count["done"] == true && count["total"] == lines_of(&new)
+    });
+    assert_eq!(count["matched"], lines_of(&new) - 1);
+}

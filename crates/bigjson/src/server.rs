@@ -27,6 +27,9 @@ pub mod testing;
 mod upload;
 pub(crate) mod work;
 
+#[cfg(test)]
+pub(crate) use program::tests::use_the_stack;
+
 use access::{Hosts, Token};
 use connection::{Closer, Connections};
 use download::Downloads;

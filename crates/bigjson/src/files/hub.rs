@@ -10,6 +10,7 @@ use crate::failure::Failure;
 use crate::protocol::{
     ErrorCode, FileId, FilesUpdated, OpenFile, ServerEvent, View as ShownView, ViewId,
 };
+use crate::session::filter::Filter;
 use crate::session::tab::{Event, Load, Tab};
 
 /// The most views that one tab may have. The page has one for each container
@@ -34,23 +35,40 @@ pub(crate) struct Hub {
 /// A container on the screen of one tab.
 pub(crate) struct View {
     pub id: ViewId,
-    tab: u64,
+    pub tab: u64,
+    /// The `id` of its `view.open`. A `cancel` with it stops the count.
+    pub opened_by: u64,
     pub file: Arc<File>,
     pub track: Arc<Track>,
+    /// `None` when it shows all records.
+    pub filter: Option<Filter>,
+}
+
+/// Views that have ended. Dropped, they give their passes back at once, also
+/// when a task still holds one of them for a moment. That happens without the
+/// lock of the hub.
+#[must_use]
+pub(crate) struct Ended(Vec<Arc<View>>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let filters = self.0.iter().filter_map(|view| view.filter.as_ref());
+        filters.for_each(Filter::end);
+    }
 }
 
 /// What was taken out of the hub. Dropping it can close files, so that happens
 /// without the lock.
 pub(crate) struct Gone {
     pub file: Arc<File>,
-    _views: Vec<Arc<View>>,
+    _views: Ended,
 }
 
 /// The same for the end of the server.
 pub(super) struct AllGone {
     _files: Vec<Arc<File>>,
     _tabs: Vec<Arc<Tab>>,
-    _views: HashMap<ViewId, Arc<View>>,
+    _views: Ended,
 }
 
 impl Hub {
@@ -112,7 +130,7 @@ impl Hub {
         }
         Gone {
             file,
-            _views: ended,
+            _views: Ended(ended),
         }
     }
 
@@ -134,13 +152,10 @@ impl Hub {
     }
 
     /// Gives the views of the tab, to be dropped without the lock.
-    #[must_use]
-    pub fn remove_tab(&mut self, tab: &Tab) -> Vec<Arc<View>> {
+    pub fn remove_tab(&mut self, tab: &Tab) -> Ended {
         self.tabs.retain(|other| other.id != tab.id);
-        self.views
-            .extract_if(|_, view| view.tab == tab.id)
-            .map(|(_, view)| view)
-            .collect()
+        let views = self.views.extract_if(|_, view| view.tab == tab.id);
+        Ended(views.map(|(_, view)| view).collect())
     }
 
     /// The load of all tabs together.
@@ -149,6 +164,7 @@ impl Hub {
         loads.fold(Load::default(), |sum, load| Load {
             unsent_bytes: sum.unsent_bytes + load.unsent_bytes,
             working: sum.working + load.working,
+            passes: sum.passes + load.passes,
         })
     }
 
@@ -209,14 +225,12 @@ impl Hub {
 
     // ---------------------------------------------------------------- views
 
-    /// A view for `view.open`. It is not there yet: see
-    /// [`add_view`](Self::add_view).
-    pub fn new_view(
-        &mut self,
-        tab: &Tab,
-        file: Arc<File>,
-        track: Arc<Track>,
-    ) -> Result<(Arc<View>, ShownView), Failure> {
+    /// The id for a view that is to be opened.
+    ///
+    /// # Errors
+    ///
+    /// The file is not open any more, or the tab has too many views.
+    pub fn new_view(&mut self, tab: &Tab, file: &File) -> Result<ViewId, Failure> {
         // Closed or read again since the request came.
         if self.is_stopped || file.is_closed() {
             return Err(not_open("file"));
@@ -229,15 +243,7 @@ impl Hub {
             ));
         }
         self.last_view += 1;
-        let id = ViewId(self.last_view);
-        let shown = track.shown(id);
-        let view = Arc::new(View {
-            id,
-            tab: tab.id,
-            file,
-            track,
-        });
-        Ok((view, shown))
+        Ok(ViewId(self.last_view))
     }
 
     pub fn add_view(&mut self, view: Arc<View>) {
@@ -250,11 +256,26 @@ impl Hub {
         view.cloned().ok_or_else(|| not_open("list"))
     }
 
-    pub fn remove_view(&mut self, tab: &Tab, id: ViewId) -> Result<Arc<View>, Failure> {
+    /// The views of a tab that this request has opened. A page gives each request
+    /// an id of its own, so there is one at most.
+    pub fn views_opened_by(&self, tab: &Tab, request: u64) -> Vec<Arc<View>> {
+        let views = self.views.values();
+        views
+            .filter(|view| view.tab == tab.id && view.opened_by == request)
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the view is still open. Events about others are not told.
+    pub fn has_view(&self, id: ViewId) -> bool {
+        self.views.contains_key(&id)
+    }
+
+    pub fn remove_view(&mut self, tab: &Tab, id: ViewId) -> Result<Ended, Failure> {
         let view = self.view(tab, id)?;
         self.views.remove(&id);
         tab.end_view(id);
-        Ok(view)
+        Ok(Ended(vec![view]))
     }
 
     // ------------------------------------------------------------------ end
@@ -270,14 +291,14 @@ impl Hub {
         AllGone {
             _files: std::mem::take(&mut self.files),
             _tabs: std::mem::take(&mut self.tabs),
-            _views: std::mem::take(&mut self.views),
+            _views: Ended(self.views.drain().map(|(_, view)| view).collect()),
         }
     }
 }
 
 impl Track {
     /// The caller holds the hub: what is not known here comes as an event.
-    fn shown(&self, id: ViewId) -> ShownView {
+    pub fn shown(&self, id: ViewId) -> ShownView {
         let container = self.job().container();
         let told = *lock(&self.job().told);
         ShownView {

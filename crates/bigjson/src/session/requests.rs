@@ -19,18 +19,19 @@ use futures_util::FutureExt;
 use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
+use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Kind, Tab};
 use super::{analyze, export, records, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::convert::record_offset;
-use crate::files::{File, Track};
+use crate::files::{File, Track, View};
 use crate::prefs::Store;
 use crate::protocol::{
     ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
     FileReload, FsLocate, HelloAnswer, Limits, ProfileGet, ViewClose, ViewHint, ViewOpen,
-    ViewOpenAnswer,
+    ViewOpenAnswer, ViewSpec,
 };
 use crate::server::work::internal;
 use crate::server::{App, remember};
@@ -96,8 +97,10 @@ impl Reader {
         charge: Option<OwnedSemaphorePermit>,
     ) {
         // Done here and at once: it must get through when all others wait.
-        if let ClientRequest::Cancel(cancel) = &request {
-            self.tab.stop(cancel.target);
+        if let ClientRequest::Cancel(cancel) = &request
+            && !self.tab.stop(cancel.target)
+        {
+            filter::stop_counts(&self.app.files, &self.tab, cancel.target);
         }
         let is_stoppable = matches!(
             request,
@@ -372,19 +375,50 @@ impl Context {
     }
 
     async fn open_view(&self, request: ViewOpen) -> Result<(), Failure> {
-        if request.spec.is_some() {
-            return Err(not_yet());
-        }
+        let condition = match request.spec {
+            None => None,
+            Some(ViewSpec::Schema { .. }) => return Err(not_yet()),
+            Some(ViewSpec::Filter { text }) if filter::is_blank(&text) => None,
+            Some(ViewSpec::Filter { text }) => {
+                Some(CompiledFilter::new(&self.app.work, text).await?)
+            }
+        };
         let (file, track) = self.track(request.file, request.container).await?;
         let files = &self.app.files;
-        {
+        // Everything that is opened here is also dropped here, without the lock
+        // of the hub, when the request has ended meanwhile.
+        let filter = match condition {
+            Some(condition) => Some(Filter::open(files, &track, condition, file.rev())?),
+            None => None,
+        };
+        let view = {
             let mut hub = files.hub();
-            let (view, shown) = hub.new_view(&self.tab, file, Arc::clone(&track))?;
-            if self.answer(&ViewOpenAnswer { view: shown }) {
-                hub.add_view(view);
+            let id = hub.new_view(&self.tab, &file)?;
+            let mut shown = track.shown(id);
+            if let Some(filter) = &filter {
+                shown.highlights = filter.highlights();
             }
-        }
+            let view = Arc::new(View {
+                id,
+                tab: self.tab.id,
+                opened_by: self.call.id(),
+                file,
+                track: Arc::clone(&track),
+                filter,
+            });
+            let is_wanted = self.answer(&ViewOpenAnswer { view: shown });
+            if is_wanted {
+                // In one step with the answer, so that no event about the view
+                // comes before it, and no `cancel` between the two.
+                hub.add_view(Arc::clone(&view));
+                filter::tell_first_count(&self.tab, &view);
+            }
+            is_wanted.then_some(view)
+        };
+        let Some(view) = view else { return Ok(()) };
+        // After the pass was opened: an index that fails ends it.
         files.start_track(&track);
+        filter::follow_count(files, &self.tab, &view);
         Ok(())
     }
 
@@ -394,6 +428,9 @@ impl Context {
         let view = files.hub().view(&self.tab, request.view)?;
         if let Some(offset) = request.anchor.as_ref().and_then(record_offset) {
             view.track.focus(offset);
+            if let Some(filter) = &view.filter {
+                filter.focus(offset);
+            }
         }
         if request.focus {
             files.check(&view.file);
@@ -404,9 +441,10 @@ impl Context {
 
     fn close_view(&self, request: &ViewClose) -> Result<(), Failure> {
         let view = self.app.files.hub().remove_view(&self.tab, request.view)?;
-        self.answer(&Empty {});
-        // Without the lock of the hub: this can be the last use of a file.
+        // Without the lock of the hub: this can be the last use of a file. And
+        // before the answer: after it, the pass of the view reads nothing more.
         drop(view);
+        self.answer(&Empty {});
         Ok(())
     }
 

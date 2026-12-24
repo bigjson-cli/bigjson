@@ -68,6 +68,9 @@ pub struct Load {
     pub unsent_bytes: usize,
     /// Requests that have their [`Turn`].
     pub working: usize,
+    /// Views, windows and exports that hold a pass. Counted for all tabs
+    /// together, so it is 0 for one tab.
+    pub passes: usize,
 }
 
 /// A request at work. It is dropped after the answer was put in line.
@@ -261,10 +264,10 @@ impl Tab {
     }
 
     /// `cancel`: ends the request with this id, if it has not ended and can be
-    /// stopped.
-    pub fn stop(&self, id: u64) {
+    /// stopped. Returns whether it was so.
+    pub fn stop(&self, id: u64) -> bool {
         let failure = Failure::new(ErrorCode::Cancelled, "This was cancelled");
-        self.stop_all(&failure, |call| call.is_stoppable && call.id == id);
+        self.stop_all(&failure, |call| call.is_stoppable && call.id == id)
     }
 
     /// The view is gone, and with it the windows that wait for it.
@@ -272,16 +275,19 @@ impl Tab {
         self.stop_all(&not_open("list"), |call| *lock(&call.view) == Some(view));
     }
 
-    fn stop_all(&self, failure: &Failure, which: impl Fn(&Call) -> bool) {
+    /// Returns whether one of them has ended by this.
+    fn stop_all(&self, failure: &Failure, which: impl Fn(&Call) -> bool) -> bool {
         let calls: Vec<Arc<Call>> = {
             let calls = lock(&self.calls);
             let calls = calls.open.values().filter(|call| which(call));
             calls.cloned().collect()
         };
+        let mut is_any = false;
         for call in calls {
             call.cancel.cancel();
-            self.fail(&call, failure);
+            is_any |= self.fail(&call, failure);
         }
+        is_any
     }
 
     // ----------------------------------------------------------------- outbox
@@ -410,6 +416,11 @@ enum Topic {
         file: FileId,
         container: String,
     },
+    /// The count of a view. The last one says that it is done, or stopped.
+    Count {
+        view: ViewId,
+        is_last: bool,
+    },
     Files,
     Disk(FileChanged),
     /// The same failure again says nothing new.
@@ -438,6 +449,13 @@ impl Topic {
                     // The event with `done: true` is always sent.
                     && (*done || !old_done)
             }
+            (
+                Self::Count { view, is_last },
+                Self::Count {
+                    view: old_view,
+                    is_last: old_is_last,
+                },
+            ) => view == old_view && (*is_last || !old_is_last),
             (Self::Disk(new), Self::Disk(old)) => new.file == old.file,
             (Self::Other, _) => false,
             (new, old) => new == old,
@@ -457,6 +475,10 @@ impl Event {
             ServerEvent::ProfileReady(ready) => Topic::Profile {
                 file: ready.file,
                 container: container(&ready.container),
+            },
+            ServerEvent::ViewCount(count) => Topic::Count {
+                view: count.view,
+                is_last: count.done || count.cancelled,
             },
             ServerEvent::FilesUpdated(_) => Topic::Files,
             ServerEvent::FileChanged(changed) => Topic::Disk(changed.clone()),
@@ -526,7 +548,7 @@ mod tests {
     use futures_util::FutureExt;
 
     use super::*;
-    use crate::protocol::{ContainerPath, FilesUpdated, IndexProgress, TextRange};
+    use crate::protocol::{ContainerPath, FilesUpdated, IndexProgress, TextRange, ViewCount};
 
     fn progress(records: u64, done: bool) -> Event {
         Event::new(ServerEvent::IndexProgress(IndexProgress {
@@ -595,6 +617,50 @@ mod tests {
 
         tab.tell(&grown(None));
         assert_eq!(in_line(&tab)[3].get("added"), None);
+    }
+
+    fn count(view: u64, matched: u64, done: bool, cancelled: bool) -> Event {
+        Event::new(ServerEvent::ViewCount(ViewCount {
+            view: ViewId(view),
+            matched,
+            checked: matched,
+            total: None,
+            share: 0.5,
+            done,
+            cancelled,
+            skipped: 0,
+            broken: 0,
+            elapsed: 0,
+            ticks: Vec::new(),
+            kinds: None,
+        }))
+    }
+
+    #[test]
+    fn the_last_count_stays_in_line() {
+        let tab = Tab::new(1);
+        for event in [
+            count(1, 1, false, false),
+            count(2, 2, false, false),
+            count(1, 3, false, false),
+            count(1, 4, true, false),
+            count(2, 5, false, true),
+            // The file of the first view has grown.
+            count(1, 6, false, false),
+            count(1, 7, false, false),
+        ] {
+            tab.tell(&event);
+        }
+        let matched = || -> Vec<u64> {
+            let lines = in_line(&tab);
+            let matched = lines.iter().map(|line| line["matched"].as_u64());
+            matched.map(|number| number.expect("a count")).collect()
+        };
+        assert_eq!(matched(), [4, 5, 7]);
+        tab.tell(&count(1, 8, true, false));
+        assert_eq!(matched(), [5, 8]);
+        let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
+        assert_eq!(tab.load().unsent_bytes, bytes);
     }
 
     #[test]

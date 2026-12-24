@@ -85,6 +85,11 @@ impl Work {
         Counted(Arc::clone(&self.busy))
     }
 
+    #[cfg(test)]
+    pub fn busy(&self) -> usize {
+        *self.busy.borrow()
+    }
+
     /// Waits until no job runs, but not longer than `most`.
     pub async fn idle(&self, most: Duration) {
         let mut jobs = self.busy.subscribe();
@@ -119,10 +124,6 @@ impl Work {
     ///
     /// `filter` and `regex` with their span, and `filter` for a text that is too
     /// long, which is not compiled.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "`view.open` uses it from package 2b-3 on")
-    )]
     pub async fn compile(&self, text: String) -> Result<Condition, Failure> {
         check_length(&text)?;
         let compiled = self.read(move || cond::compile(&text)).await?;
@@ -357,6 +358,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+    use crate::prefs::FILTER_MAX_BYTES;
     use crate::server::program::tests::use_the_stack;
     use crate::server::testing::{Gate, runtime};
     use bigjson_core::cancel::Cancel;
@@ -574,6 +576,38 @@ mod tests {
             gate.0.open();
             let compiled = soon("the condition", of_view).await.expect("no panic");
             assert!(compiled.is_ok());
+        });
+    }
+
+    /// Its length is looked at first: it would compile, and it never waits.
+    #[test]
+    fn a_long_text_does_not_wait_for_a_thread() {
+        let runtime = runtime().expect("a runtime");
+        let gate = OpenAtEnd(Gate::new());
+        runtime.block_on(async {
+            let work = Work::new();
+            let (begun, mut names) = mpsc::unbounded_channel();
+            let jobs: Vec<_> = (0..READERS as u64)
+                .map(|tab| {
+                    let (text, job) = (work.typed(tab, 1), held(&gate.0, &begun, tab));
+                    tokio::spawn(async move { text.run(job).await })
+                })
+                .collect();
+            for _ in &jobs {
+                soon("a job", names.recv()).await;
+            }
+            assert_eq!(work.conditions.available_permits(), 0);
+            let text = |bytes: usize| format!("a > 1{}", " ".repeat(bytes - 5));
+            let failure = work.compile(text(FILTER_MAX_BYTES + 1)).now_or_never();
+            let failure = failure.expect("it waits").err().expect("it is too long");
+            assert_eq!(
+                failure,
+                Failure::new(ErrorCode::Filter, "This filter is too long")
+            );
+            let mut longest = Box::pin(work.compile(text(FILTER_MAX_BYTES)));
+            assert!((&mut longest).now_or_never().is_none());
+            gate.0.open();
+            assert!(soon("the condition", longest).await.is_ok());
         });
     }
 

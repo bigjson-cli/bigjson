@@ -21,11 +21,13 @@ use tokio::runtime::Handle;
 
 pub(crate) mod convert;
 mod hub;
+mod passes;
 mod profiles;
 mod track;
 mod watch;
 
-pub(crate) use hub::Hub;
+pub(crate) use hub::{Hub, View};
+pub(crate) use passes::{InUse, PassThreads};
 pub(crate) use track::{Track, Waiter};
 pub(crate) use watch::COLLECT_TIME;
 
@@ -35,6 +37,7 @@ use crate::folders::Folders;
 use crate::protocol::{self, ErrorCode, FileId, FileKind, OpenFile};
 use crate::server::testing::Hooks;
 use crate::server::work::Work;
+use passes::PassStops;
 use track::Pools;
 use watch::{Disk, Watcher};
 
@@ -57,6 +60,8 @@ struct Shared {
     /// Whether indexes are kept between runs.
     caches: bool,
     pools: Pools,
+    passes: PassThreads,
+    stops: PassStops,
     pub work: Work,
     hooks: Hooks,
     /// The threads of the core start tasks here.
@@ -113,6 +118,8 @@ impl Files {
             access,
             caches,
             pools: Pools::default(),
+            passes: PassThreads::new(work.clone()),
+            stops: PassStops::new(&hooks),
             work,
             watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
             hooks,
@@ -123,6 +130,10 @@ impl Files {
 
     pub(crate) fn hub(&self) -> MutexGuard<'_, Hub> {
         lock(&self.shared.hub)
+    }
+
+    pub(crate) fn passes(&self) -> &PassThreads {
+        &self.shared.passes
     }
 
     /// Opens a file, or returns the open one and ignores `kind`. Blocks.
@@ -269,6 +280,7 @@ impl Files {
     /// Closes all files and ends all tabs. Nothing can be opened after it.
     pub(crate) fn stop(&self) {
         let gone = self.hub().stop();
+        self.shared.passes.stop();
         self.shared.watcher.stop();
         // Dropped without the lock: this can close files.
         drop(gone);
@@ -315,7 +327,7 @@ impl Files {
             },
             lines,
             containers,
-            root: Track::root(file.clone(), id, container),
+            root: Track::root(file.clone(), id, container, self.shared.stops.clone()),
             inside: Mutex::default(),
             disk: Mutex::new(Disk::new(source)),
             grown: AtomicU64::new(0),
@@ -393,13 +405,14 @@ impl File {
             return Ok(track);
         }
         inside.retain(|_, track| track.strong_count() > 0);
-        let track = Arc::new(Track::inside(
+        let track = Track::inside(
             self.root.job().owner(),
             self.id,
             path.clone(),
             container,
             grown,
-        ));
+            self.root.stops().clone(),
+        );
         inside.insert(key, Arc::downgrade(&track));
         drop(inside);
         // Closed meanwhile: `close` can have missed the new one.

@@ -241,6 +241,61 @@ impl Tab {
         self.ask("view.open", fields)["view"].take()
     }
 
+    /// Opens a view on the whole file with a filter.
+    pub fn filter(&mut self, file: &Value, text: &str) -> Value {
+        self.filter_in(file, json!([]), text)
+    }
+
+    pub fn filter_in(&mut self, file: &Value, container: Value, text: &str) -> Value {
+        self.ask("view.open", with_filter(file, container, text))["view"].take()
+    }
+
+    /// The next `view.count` of a view that `fits`. Those before it are dropped.
+    pub fn count_that(&mut self, view: &Value, what: &str, fits: impl Fn(&Value) -> bool) -> Value {
+        let id = view["id"].clone();
+        loop {
+            let count = self.next_that(what, |message| {
+                message["ev"] == "view.count" && message["view"] == id
+            });
+            if fits(&count) {
+                return count;
+            }
+        }
+    }
+
+    /// The count of a view when every record was tested.
+    pub fn counted(&mut self, view: &Value) -> Value {
+        self.count_that(view, "view.count with done", |count| count["done"] == true)
+    }
+
+    /// The records of a window up to its last part, and that part. The answer
+    /// was not read yet.
+    pub fn whole_window(&mut self, id: u64) -> (Vec<Value>, Value) {
+        let mut part = self.answer(id);
+        assert_ne!(part["ev"], "error", "{part}");
+        let mut all = Vec::new();
+        loop {
+            all.extend(part["records"].as_array().expect("a list").clone());
+            if part["end"] != "pending" {
+                return (all, part);
+            }
+            part = self.late(id);
+        }
+    }
+
+    /// The next `view.records` of a window, or its error.
+    pub fn late(&mut self, id: u64) -> Value {
+        self.next_that(&format!("late records of {id}"), |message| {
+            message["re"] == id && message.get("ev").is_some()
+        })
+    }
+
+    /// Waits for the answer to a further request. What the server had to say
+    /// before it is in line then.
+    pub fn settle(&mut self) {
+        self.ask("fs.recent", json!({}));
+    }
+
     pub fn window(&mut self, view: &Value, from: Value, dir: i32, count: u64) -> Value {
         self.ask("view.window", window(view, from, dir, count))
     }
@@ -268,4 +323,13 @@ pub fn window(view: &Value, from: Value, dir: i32, count: u64) -> Value {
 pub fn each(answer: &Value, field: &str) -> Vec<Value> {
     let records = answer["records"].as_array().expect("a list of records");
     records.iter().map(|record| record[field].clone()).collect()
+}
+
+/// The fields of a `view.open` with a filter.
+pub fn with_filter(file: &Value, container: Value, text: &str) -> Value {
+    json!({
+        "file": file["id"],
+        "container": container,
+        "spec": { "mode": "filter", "text": text },
+    })
 }

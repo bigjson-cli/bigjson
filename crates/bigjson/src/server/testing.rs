@@ -1,7 +1,7 @@
 //! What tests of the server can change. The program never uses it.
 
 use std::io::ErrorKind;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
@@ -30,6 +30,12 @@ pub struct Hooks {
     /// No request about folders looks at the disk before this gate is open: a
     /// drive that hangs.
     pub folder_gate: Option<Gate>,
+    /// No file that is being opened is read before this gate is open.
+    pub open_gate: Option<Gate>,
+    /// No pass reads a chunk before this gate lets it through.
+    pub pass_gate: Option<PassGate>,
+    /// The next chunk that a pass reads panics. Those after it do not.
+    pub pass_fault: bool,
     /// Changes on disk are noticed only when the page gets the focus.
     pub no_watcher: bool,
     /// A panic in it is a panic in the work of the request.
@@ -47,7 +53,12 @@ pub const COLLECT_TIME: Duration = crate::files::COLLECT_TIME;
 /// What all tabs together cost at this moment.
 #[must_use]
 pub fn load(server: &Running) -> Load {
-    server.app.files.hub().load()
+    let files = &server.app.files;
+    let load = files.hub().load();
+    Load {
+        passes: files.passes().in_use(),
+        ..load
+    }
 }
 
 /// Offers these bytes as a download, as an export will do, and gives the id. The
@@ -107,5 +118,122 @@ impl Gate {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+    }
+}
+
+/// Holds the threads of passes, each before the chunk that it is about to read.
+#[derive(Clone, Default)]
+pub struct PassGate(Arc<(Mutex<Passage>, Condvar)>);
+
+#[derive(Default)]
+struct Passage {
+    is_open: bool,
+    /// Chunks that may still go through.
+    left: usize,
+    waiting: usize,
+    read: usize,
+}
+
+impl PassGate {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Lets so many more chunks through.
+    pub fn let_through(&self, chunks: usize) {
+        self.passage().left += chunks;
+        self.0.1.notify_all();
+    }
+
+    /// Lets all chunks through, for good.
+    pub fn open(&self) {
+        self.passage().is_open = true;
+        self.0.1.notify_all();
+    }
+
+    /// How many chunks went through.
+    #[must_use]
+    pub fn read(&self) -> usize {
+        self.passage().read
+    }
+
+    /// How many threads wait at this moment.
+    #[must_use]
+    pub fn waiting(&self) -> usize {
+        self.passage().waiting
+    }
+
+    fn passage(&self) -> MutexGuard<'_, Passage> {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns whether the chunk may be read: `false` soon after `cancel` is set.
+    pub(crate) fn wait(&self, cancel: &Cancel) -> bool {
+        let mut passage = self.passage();
+        passage.waiting += 1;
+        let goes_through = loop {
+            // Asked first: what was stopped before the gate opened is not read.
+            if cancel.is_cancelled() {
+                break false;
+            }
+            if passage.is_open || passage.left > 0 {
+                break true;
+            }
+            let waited = self.0.1.wait_timeout(passage, Duration::from_millis(20));
+            passage = waited.unwrap_or_else(PoisonError::into_inner).0;
+        };
+        passage.waiting -= 1;
+        if goes_through {
+            passage.left = passage.left.saturating_sub(1);
+            passage.read += 1;
+        }
+        goes_through
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn a_gate_lets_so_many_through() {
+        let gate = PassGate::new();
+        let signals: Vec<Cancel> = (0..3).map(|_| Cancel::new()).collect();
+        let threads: Vec<_> = signals
+            .iter()
+            .map(|cancel| {
+                let (gate, cancel) = (gate.clone(), cancel.clone());
+                std::thread::spawn(move || gate.wait(&cancel))
+            })
+            .collect();
+        let until = |what: &str, is_so: &dyn Fn() -> bool| {
+            let end = Instant::now() + PATIENCE;
+            while !is_so() {
+                assert!(Instant::now() < end, "{what}: not in time");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        until("three threads", &|| gate.waiting() == 3);
+        gate.let_through(1);
+        until("one chunk", &|| gate.waiting() == 2);
+        assert_eq!(gate.read(), 1);
+        let waiting = threads.iter().position(|thread| !thread.is_finished());
+        signals[waiting.expect("two wait")].cancel();
+        until("a stopped chunk", &|| gate.waiting() == 1);
+        assert_eq!(gate.read(), 1);
+        gate.open();
+        let results = threads.into_iter().map(|thread| thread.join());
+        let through = results.filter(|result| *result.as_ref().expect("no panic"));
+        assert_eq!((through.count(), gate.read()), (2, 2));
+        // What was stopped is not read, also when the gate is open.
+        let stopped = Cancel::new();
+        stopped.cancel();
+        assert!(!gate.wait(&stopped));
+        assert_eq!(gate.read(), 2);
     }
 }

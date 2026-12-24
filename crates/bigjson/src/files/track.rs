@@ -20,6 +20,7 @@ use rayon::ThreadPool;
 use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, sleep};
 
+use super::passes::PassStops;
 use super::profiles::ProfileState;
 use super::{File, Files, Shown, lock, not_open};
 use crate::failure::Failure;
@@ -72,14 +73,20 @@ impl Pools {
 
 /// A container that somebody holds: a view, or a request. Its work stops when
 /// the last one lets it go.
+///
+/// Passes are opened on it, and on nothing else: it is the same `Arc` for all who
+/// hold the container.
 pub(crate) struct Track {
     job: Arc<Job>,
+    stops: PassStops,
     /// How often the file had grown when the path was followed last.
     checked_at: AtomicU64,
 }
 
 /// What the threads and tasks share that work on a container.
 pub(crate) struct Job {
+    /// On which its passes are open.
+    track: Weak<Track>,
     /// The file that it belongs to.
     owner: Weak<File>,
     file: FileId,
@@ -99,6 +106,9 @@ struct IndexRun {
     is_running: bool,
     /// Why the last run ended early.
     failure: Option<Failure>,
+    /// The same, and it stays when the index is started again, until one gets to
+    /// its end: the passes that it has ended are asked for the reason later.
+    ended_passes: Option<Failure>,
     /// The pages were told of `failure`. Set only under the hub: a tab hears of
     /// it with the others, or after its `hello`.
     is_told: bool,
@@ -133,14 +143,10 @@ impl Track {
         owner: Weak<File>,
         file: FileId,
         container: Arc<dyn Container>,
+        stops: PassStops,
     ) -> Arc<Self> {
-        Arc::new(Self::inside(
-            owner,
-            file,
-            ContainerPath(Vec::new()),
-            container,
-            0,
-        ))
+        let path = ContainerPath(Vec::new());
+        Self::inside(owner, file, path, container, 0, stops)
     }
 
     pub(super) fn inside(
@@ -149,9 +155,12 @@ impl Track {
         path: ContainerPath,
         container: Arc<dyn Container>,
         checked_at: u64,
-    ) -> Self {
-        Self {
+        stops: PassStops,
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|track| Self {
+            stops,
             job: Arc::new(Job {
+                track: Weak::clone(track),
                 owner,
                 file,
                 path,
@@ -163,7 +172,22 @@ impl Track {
                 profile: Mutex::default(),
             }),
             checked_at: AtomicU64::new(checked_at),
-        }
+        })
+    }
+
+    pub(super) fn stops(&self) -> &PassStops {
+        &self.stops
+    }
+
+    /// Why a pass, or a question about it, has failed. When the index ended
+    /// early, that is the reason, and the pass itself only knows that it was
+    /// given up.
+    pub(crate) fn failure_of_pass(&self, error: Error) -> Failure {
+        let of_index = match error {
+            Error::Changed => lock(&self.job.index).ended_passes.clone(),
+            _ => None,
+        };
+        of_index.unwrap_or_else(|| error.into())
     }
 
     pub(crate) fn job(&self) -> &Arc<Job> {
@@ -242,6 +266,8 @@ impl Container for Track {
         how: Walk<'_>,
         each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
     ) -> Result<u32, Error> {
+        // Only passes walk.
+        self.stops.before_a_chunk(how.cancel)?;
         self.job.container.walk(chunk, how, each)
     }
 
@@ -426,6 +452,11 @@ impl Job {
         }))
     }
 
+    /// The file has changed on disk. That is why its passes end now.
+    pub(super) fn has_changed(&self) {
+        lock(&self.index).ended_passes = None;
+    }
+
     /// What the other tabs were told when the index ended early, for a tab that
     /// was not there. The caller holds the hub.
     pub(super) fn missed_failure(&self) -> Option<Event> {
@@ -479,6 +510,7 @@ async fn index(files: Files, job: Arc<Job>) {
             Err(failure) => Some(failure),
         };
         run.is_running = false;
+        run.ended_passes = run.failure.clone();
         break;
     }
     if job.container.progress().done {
@@ -490,6 +522,11 @@ async fn index(files: Files, job: Arc<Job>) {
         && !job.cancel.is_cancelled()
     {
         tracing::warn!("The index of a file ended early: {failure}");
+        // They would wait for the rest of it. This comes after `is_running` was
+        // set back: a pass that is opened later starts the index again.
+        if let Some(track) = job.track.upgrade() {
+            files.passes().forget(&track);
+        }
         if failure.code != ErrorCode::Changed {
             job.report_failure(&files, &failure);
         } else if let Some(file) = job.owner.upgrade() {
@@ -725,7 +762,12 @@ mod tests {
     /// the compiler does not notice a missing one.
     #[test]
     fn a_track_forwards_the_chunks() {
-        let track = Track::root(Weak::new(), FileId(1), Arc::new(Chunked));
+        let track = Track::root(
+            Weak::new(),
+            FileId(1),
+            Arc::new(Chunked),
+            PassStops::default(),
+        );
         assert_eq!(track.chunks(), Chunked.chunks());
         assert_eq!(track.chunk(5), Chunked.chunk(5));
         assert_eq!(track.chunk_at(42), Some(4));
@@ -753,7 +795,12 @@ mod tests {
 
     #[test]
     fn a_progress_event_tells_the_size() {
-        let track = Track::root(Weak::new(), FileId(1), Arc::new(Chunked));
+        let track = Track::root(
+            Weak::new(),
+            FileId(1),
+            Arc::new(Chunked),
+            PassStops::default(),
+        );
         let progress = Progress {
             bytes: 5,
             records: 2,
@@ -911,7 +958,12 @@ mod tests {
             tab.is_greeted.store(true, Ordering::Release);
             // Another id, so that the events of the file itself are not counted.
             let slow = Arc::new(Slow::new(false, 80));
-            let track = Track::root(Arc::downgrade(&file), FileId(77), slow);
+            let track = Track::root(
+                Arc::downgrade(&file),
+                FileId(77),
+                slow,
+                PassStops::default(),
+            );
             let begun = Instant::now();
             track.job().start_index(&files);
             let mut events = 0;
@@ -940,7 +992,12 @@ mod tests {
         runtime.block_on(async {
             let (files, file, _folder) = files();
             let slow = Arc::new(Slow::new(true, 40));
-            let track = Track::root(Arc::downgrade(&file), FileId(77), slow);
+            let track = Track::root(
+                Arc::downgrade(&file),
+                FileId(77),
+                slow,
+                PassStops::default(),
+            );
             let wait = || async {
                 let mut waiter = Waiter::new(&track);
                 let result = waiter.wait_until_done(&files);
@@ -962,7 +1019,12 @@ mod tests {
         let runtime = crate::server::testing::runtime().expect("a runtime");
         runtime.block_on(async {
             let (files, file, _folder) = files();
-            let track = Track::root(Arc::downgrade(&file), FileId(77), Arc::new(Chunked));
+            let track = Track::root(
+                Arc::downgrade(&file),
+                FileId(77),
+                Arc::new(Chunked),
+                PassStops::default(),
+            );
             let job = track.job();
             let failure = Failure::new(ErrorCode::ReadFailed, "The file cannot be read");
             lock(&job.index).failure = Some(failure.clone());
