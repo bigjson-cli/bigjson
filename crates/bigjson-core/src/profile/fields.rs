@@ -7,6 +7,7 @@
 use std::collections::{BinaryHeap, HashMap};
 
 use super::number::{Equal, Number};
+use super::suggest::{self, Evidence, NumberEvidence, Suggestions};
 use super::{Field, Numbers, Scalar, SeenType, SeenValue};
 use crate::cancel::Cancel;
 use crate::error::Error;
@@ -19,11 +20,16 @@ use crate::limits::{
 use crate::path::{FieldPath, FieldStep};
 use crate::scan::decode_string;
 use crate::scan::machine::{Machine, Step};
+use crate::scan::text::is_space;
 use crate::span::Span;
 
 /// Most fields that are listed. When there are more, the less deep ones are
 /// kept: see [`Tree::make`].
 const FIELDS_MAX: usize = 10_000;
+/// Most places that the names of the record itself take while fields inside
+/// them want the others, so that records that are keyed by ids do not use up
+/// all the fields.
+const RECORD_NAMES_KEPT: usize = 8_000;
 /// Most fields with a name directly inside one field, so that one object that
 /// is keyed by ids does not use up all the fields. The record itself has no
 /// such limit: a table can have any number of columns up to all the fields.
@@ -131,6 +137,14 @@ struct Node {
     /// `None` when there are too many different ones.
     values: Option<Values>,
     numbers: Option<Box<Kept>>,
+    /// Counted for every number, so that thinning does not change them.
+    zeros: u64,
+    negatives: u64,
+    /// The numbers that are too long to be kept, without their text.
+    long_numbers: Vec<Equal>,
+    empty_strings: u64,
+    empty_arrays: u64,
+    empty_objects: u64,
     formats: [u64; TRIED.len()],
 }
 
@@ -145,6 +159,12 @@ impl Node {
             types: Vec::new(),
             values: Some(Values::default()),
             numbers: None,
+            zeros: 0,
+            negatives: 0,
+            long_numbers: Vec::new(),
+            empty_strings: 0,
+            empty_arrays: 0,
+            empty_objects: 0,
             formats: [0; TRIED.len()],
         }
     }
@@ -192,6 +212,10 @@ pub(super) struct Tree {
     values_bytes: u64,
     numbers_bytes: u64,
     numbers_limit: u64,
+    /// Records that are not valid JSON.
+    pub(super) broken: u64,
+    /// A limit has left a field out.
+    pub(super) partly: bool,
 }
 
 impl Tree {
@@ -206,6 +230,8 @@ impl Tree {
             values_bytes: 0,
             numbers_bytes: 0,
             numbers_limit: NUMBERS_MAX_BYTES,
+            broken: 0,
+            partly: false,
         }
     }
 
@@ -219,6 +245,7 @@ impl Tree {
         // As `scan::validate`, but it can be stopped. A broken record must
         // not make a field.
         if !self.walk(text, cancel, Walk::Check)? {
+            self.broken += 1;
             return Ok(());
         }
         let mut repeated = Vec::new();
@@ -302,6 +329,7 @@ impl Tree {
     fn named(&mut self, parent: usize, literal: &[u8]) -> Option<usize> {
         // An escape takes at most six bytes for one.
         if literal.len() as u64 > 6 * PATH_MAX_BYTES + 2 {
+            self.partly = true;
             return None;
         }
         self.member(parent, &decode_string(literal))
@@ -315,6 +343,7 @@ impl Tree {
         let named =
             self.nodes[parent].children.len() - usize::from(self.items.contains_key(&parent));
         if parent != RECORD && named >= NAMES_MAX {
+            self.partly = true;
             return None;
         }
         let step = FieldStep::Key(key.1.clone());
@@ -334,19 +363,36 @@ impl Tree {
 
     /// A new node, unless a limit does not allow it.
     ///
-    /// When all fields are taken, a new one takes the place of the deepest one,
-    /// if that one is deeper than it. So one deep or wide part of the records
-    /// never hides the fields above it, however late they are first seen. A
-    /// dropped field cannot come back, because nothing is made that deep from
-    /// then on: what is listed was counted from the first time it was seen.
+    /// When all fields are taken, a field inside another one takes the place
+    /// of a name of the record itself, as long as those have more than
+    /// [`RECORD_NAMES_KEPT`] places. Otherwise a new field takes the place of
+    /// the deepest one, if that one is deeper than it, which a name of the
+    /// record does not do when the names have their places already. So one
+    /// deep or wide part of the records never hides the fields above it,
+    /// however late they are first seen. A dropped field cannot come back,
+    /// because nothing is made that deep from then on, and no name of the
+    /// record once its names have their places: what is listed was counted from
+    /// the first time it was seen.
     fn make(&mut self, parent: usize, step: FieldStep, bytes: u64) -> Option<usize> {
         let depth = self.nodes[parent].depth + 1;
         let path_bytes = self.nodes[parent].path_bytes + bytes;
         if depth >= self.closed_depth || path_bytes > PATH_MAX_BYTES {
+            self.partly = true;
             return None;
         }
-        if self.nodes.len() - 1 - self.free.len() == FIELDS_MAX && !self.drop_deeper_than(depth) {
-            return None;
+        if self.nodes.len() - 1 - self.free.len() == FIELDS_MAX {
+            // Some field is left out: the new one, or the one that it replaces.
+            self.partly = true;
+            let made_room = if depth > 1 {
+                self.drop_record_name(parent) || self.drop_deeper_than(depth)
+            } else {
+                let is_name = !matches!(step, FieldStep::Each);
+                !(is_name && self.record_names() >= RECORD_NAMES_KEPT)
+                    && self.drop_deeper_than(depth)
+            };
+            if !made_room {
+                return None;
+            }
         }
         let new = Node::new(parent, Some(step), depth, path_bytes);
         let node = if let Some(node) = self.free.pop() {
@@ -375,6 +421,39 @@ impl Tree {
             return false;
         };
         self.closed_depth = self.closed_depth.min(deepest);
+        self.remove(node);
+        true
+    }
+
+    fn record_names(&self) -> usize {
+        self.nodes[RECORD].children.len() - usize::from(self.items.contains_key(&RECORD))
+    }
+
+    /// Drops the latest name of the record that has no fields inside it, if the
+    /// names have more places than they are promised. Never the field that
+    /// `parent` is inside of, which is about to get one.
+    fn drop_record_name(&mut self, parent: usize) -> bool {
+        if self.record_names() <= RECORD_NAMES_KEPT {
+            return false;
+        }
+        let mut around = parent;
+        while self.nodes[around].depth > 1 {
+            around = self.nodes[around].parent;
+        }
+        let latest = self.by_depth[1].iter().rposition(|&node| {
+            let found = &self.nodes[node];
+            node != around && found.children.is_empty() && found.step != Some(FieldStep::Each)
+        });
+        let Some(place) = latest else {
+            return false;
+        };
+        let node = self.by_depth[1].remove(place);
+        self.remove(node);
+        true
+    }
+
+    /// Takes a field out, which the caller has taken out of its depth.
+    fn remove(&mut self, node: usize) {
         self.drop_values(node);
         let dropped = std::mem::replace(&mut self.nodes[node], Node::new(RECORD, None, 0, 0));
         if let Some(kept) = &dropped.numbers {
@@ -393,15 +472,24 @@ impl Tree {
             }
         }
         self.free.push(node);
-        true
     }
 
     /// Counts one value of a field.
     fn count(&mut self, node: usize, kind: ValueKind, literal: &[u8]) {
         let short = literal.len() as u64 <= ONE_LINE_MAX_BYTES;
+        let is_empty = || {
+            let inside = literal.get(1..literal.len().saturating_sub(1));
+            inside.is_some_and(|inside| inside.iter().all(|&byte| is_space(byte)))
+        };
         let (seen, scalar) = match kind {
-            ValueKind::Array => (SeenType::Array, None),
-            ValueKind::Object => (SeenType::Object, None),
+            ValueKind::Array => {
+                self.nodes[node].empty_arrays += u64::from(is_empty());
+                (SeenType::Array, None)
+            }
+            ValueKind::Object => {
+                self.nodes[node].empty_objects += u64::from(is_empty());
+                (SeenType::Object, None)
+            }
             ValueKind::Null => (SeenType::Null, Some((ValueKey::Null, Scalar::Null))),
             ValueKind::Boolean => {
                 let value = literal == b"true";
@@ -417,16 +505,21 @@ impl Tree {
                 } else {
                     SeenType::Number
                 };
+                let (zero, negative) = suggest::sign(number.equal);
+                self.nodes[node].zeros += u64::from(zero);
+                self.nodes[node].negatives += u64::from(negative);
                 if short {
                     self.keep_number(node, number, text);
                     let scalar = Scalar::Number(text.to_owned());
                     (seen, Some((ValueKey::Number(number.equal), scalar)))
                 } else {
                     self.drop_values(node);
+                    self.nodes[node].long_numbers.push(number.equal);
                     (seen, None)
                 }
             }
             ValueKind::String => {
+                self.nodes[node].empty_strings += u64::from(literal == b"\"\"");
                 let text = decode_string(literal);
                 for (matches, format) in self.nodes[node].formats.iter_mut().zip(TRIED) {
                     *matches += u64::from(format.matches(&text));
@@ -557,13 +650,26 @@ impl Tree {
         self.numbers_limit = NUMBERS_MAX_BYTES.max(self.numbers_bytes + NUMBERS_MAX_BYTES / 4);
     }
 
-    /// The fields, depth first.
-    pub(super) fn into_fields(mut self) -> Vec<Field> {
+    /// The fields, depth first. The conditions on each are given to
+    /// `suggestions`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`] soon after `cancel` is set.
+    pub(super) fn into_fields(
+        mut self,
+        cancel: &Cancel,
+        suggestions: &mut Suggestions,
+    ) -> Result<Vec<Field>, Error> {
         let records = self.nodes[RECORD].total();
+        suggestions.valid = records;
         let mut fields = Vec::new();
         let mut path = Vec::new();
         let mut stack: Vec<usize> = self.nodes[RECORD].children.iter().rev().copied().collect();
         while let Some(node) = stack.pop() {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
             let found = &self.nodes[node];
             path.truncate(found.depth - 1);
             path.extend(found.step.clone());
@@ -591,9 +697,10 @@ impl Tree {
                 share(total, presence_of),
                 values,
                 share_of,
+                suggestions,
             ));
         }
-        fields
+        Ok(fields)
     }
 
     /// What the shares of a field are of. Inside an array: the objects
@@ -617,6 +724,7 @@ impl Tree {
         presence: f64,
         values: Option<Values>,
         share_of: u64,
+        suggestions: &mut Suggestions,
     ) -> Field {
         let node = &mut self.nodes[node];
         let total = node.total();
@@ -632,9 +740,10 @@ impl Tree {
         // Stable, so that the first seen stays first on a tie.
         types.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
 
-        let mut values = values.map_or_else(Vec::new, |values| values.list);
-        values.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
-        values.truncate(TOP_VALUES_MAX);
+        let mut values = values.map(|values| values.list);
+        if let Some(values) = &mut values {
+            values.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+        }
 
         let texts = node.count(SeenType::String);
         let mut format: Option<(Format, u64)> = None;
@@ -643,9 +752,30 @@ impl Tree {
                 format = Some((candidate, matches));
             }
         }
-        let format = format
-            .map(|(format, matches)| (format, share(matches, texts)))
-            .filter(|&(_, share)| share >= PROFILE_FORMAT_MIN_SHARE);
+        let format =
+            format.filter(|&(_, matches)| share(matches, texts) >= PROFILE_FORMAT_MIN_SHARE);
+
+        let (numbers, evidence) = match node.numbers.take() {
+            Some(kept) => {
+                let (numbers, evidence) = measured(*kept, node);
+                (Some(numbers), Some(evidence))
+            }
+            None => (None, None),
+        };
+        suggestions.field(&Evidence {
+            path: &path,
+            with: total,
+            types: &types,
+            values: values.as_deref(),
+            format,
+            empty_strings: node.empty_strings,
+            empty_arrays: node.empty_arrays,
+            empty_objects: node.empty_objects,
+            numbers: evidence,
+        });
+
+        let mut values = values.unwrap_or_default();
+        values.truncate(TOP_VALUES_MAX);
 
         Field {
             path,
@@ -661,8 +791,8 @@ impl Tree {
                     share: share(count, share_of),
                 })
                 .collect(),
-            numbers: node.numbers.take().map(|kept| statistics(*kept)),
-            format,
+            numbers,
+            format: format.map(|(format, matches)| (format, share(matches, texts))),
         }
     }
 }
@@ -683,11 +813,47 @@ fn scramble(seed: u64) -> u32 {
 }
 
 #[expect(clippy::cast_precision_loss, reason = "counts of a sample are small")]
+fn count(number: u64) -> f64 {
+    number as f64
+}
+
+#[expect(clippy::cast_precision_loss, reason = "counts of a sample are small")]
 fn share(part: u64, whole: u64) -> f64 {
     part as f64 / whole.max(1) as f64
 }
 
-fn statistics(mut kept: Kept) -> Numbers {
+/// The statistics of the numbers of a field, and what its conditions need.
+fn measured(mut kept: Kept, node: &Node) -> (Numbers, NumberEvidence) {
+    let numbers = statistics(&mut kept);
+    let p95 = Number::written(&numbers.p95).equal;
+    let listed = kept.list.iter().map(|entry| entry.1.equal);
+    let above = listed
+        .clone()
+        .filter(|&number| suggest::greater(number, p95))
+        .count() as u64;
+    let complete = kept.list.len() as u64 == kept.seen;
+    let above = if complete {
+        let long = node.long_numbers.iter();
+        let long = long.filter(|&&number| suggest::greater(number, p95));
+        count(above + long.count() as u64)
+    } else if above > 0 {
+        // A part of what was kept, of all numbers.
+        share(above, kept.list.len() as u64) * count(kept.seen + node.long_numbers.len() as u64)
+    } else {
+        0.0
+    };
+    let evidence = NumberEvidence {
+        many: suggest::many(listed),
+        p95: numbers.p95.clone(),
+        above,
+        zeros: node.zeros,
+        negatives: node.negatives,
+    };
+    (numbers, evidence)
+}
+
+fn statistics(kept: &mut Kept) -> Numbers {
+    let estimated = (kept.list.len() as u64) < kept.seen;
     kept.list.sort_by(|a, b| a.1.order(&b.1));
     let at = |percentile: f64| {
         #[expect(
@@ -704,9 +870,9 @@ fn statistics(mut kept: Kept) -> Numbers {
     Numbers {
         median: at(0.5),
         p95: at(NUMBERS_PERCENTILE),
-        minimum: kept.minimum.1.into(),
-        maximum: kept.maximum.1.into(),
-        estimated: false,
+        minimum: kept.minimum.1.to_string(),
+        maximum: kept.maximum.1.to_string(),
+        estimated,
     }
 }
 
@@ -766,5 +932,33 @@ mod tests {
             add(&mut tree, &format!("{{\"f\":{value}}}"));
             assert_eq!(tree.values_bytes, 0);
         }
+    }
+
+    #[test]
+    fn the_counts_of_zero_and_below_survive_thinning() {
+        let mut tree = Tree::new();
+        // In each record: 1,000 zeros, 2,000 numbers below 0 and 97,000 above.
+        for _ in 0..12 {
+            let numbers: Vec<String> = (-2_000..97_000)
+                .chain(std::iter::repeat_n(0, 999))
+                .map(|n: i32| n.to_string())
+                .collect();
+            add(&mut tree, &format!("{{\"n\":[{}]}}", numbers.join(",")));
+        }
+        let node = tree.nodes.iter().find(|node| node.numbers.is_some());
+        let node = node.expect("numbers");
+        let kept = node.numbers.as_ref().expect("numbers");
+        assert!((kept.list.len() as u64) < kept.seen, "nothing was thinned");
+        assert_eq!((node.zeros, node.negatives), (12_000, 24_000));
+    }
+
+    #[test]
+    fn the_conditions_can_be_cancelled() {
+        let mut tree = Tree::new();
+        add(&mut tree, r#"{"a":1}"#);
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let found = tree.into_fields(&cancel, &mut Suggestions::default());
+        assert!(matches!(found, Err(Error::Cancelled)));
     }
 }
