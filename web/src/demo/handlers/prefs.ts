@@ -1,20 +1,8 @@
 // The preferences of the demo: they are kept in memory, as long as the server runs.
-import type { HistoryEntry, Prefs, PrefsSet } from '../../protocol/index.ts';
+import type { HistoryEntry, PrefsSet } from '../../protocol/index.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import { FILTER_BYTES, FILTER_HISTORY_BYTES, FILTER_HISTORY_MAX } from '../limits.ts';
-import type { DemoServer } from '../server.ts';
 import { isBlank, utf8Length } from '../text.ts';
-
-const stored = new WeakMap<DemoServer, Prefs>();
-
-function prefsOf(server: DemoServer): Prefs {
-  let prefs = stored.get(server);
-  if (!prefs) {
-    prefs = { theme: null, wrap: false, colours: true, depth: 2, stripFolded: false, history: [] };
-    stored.set(server, prefs);
-  }
-  return prefs;
-}
 
 const bytesWithStar = (history: HistoryEntry[]) =>
   history.reduce((sum, { text, starred }) => sum + (starred ? utf8Length(text) : 0), 0);
@@ -59,13 +47,18 @@ function historyAfter(history: HistoryEntry[], change: PrefsSet): HistoryEntry[]
 }
 
 export default {
-  'prefs.get': (_, { server }) => ({ ...prefsOf(server) }),
+  'prefs.get': (_, { server }) => ({
+    ...server.prefs,
+    // An open session has a history of its own.
+    ...(server.sessions.current && { history: server.sessions.current.history }),
+  }),
 
   'prefs.set': (change, { server }) => {
-    const prefs = prefsOf(server);
-    const history = historyAfter(prefs.history, change);
+    const { prefs } = server;
+    const kept = server.sessions.current ?? prefs;
+    const history = historyAfter(kept.history, change);
     if (history) {
-      prefs.history = history;
+      kept.history = history;
       return {};
     }
     const { key, value } = change;

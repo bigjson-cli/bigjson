@@ -1,0 +1,435 @@
+// The named sessions of the demo server. They are kept in memory. A session holds
+// paths, the view that a tab has saved, a history of filters and indexes on fields.
+import type {
+  HistoryEntry,
+  MendHow,
+  MissingFile,
+  OpenSession,
+  SessionFiles,
+  SessionId,
+  SessionInfo,
+  SessionStorage,
+  SessionView,
+} from '../protocol/index.ts';
+import type { IndexedContainer } from './fieldindexes.ts';
+import { Refusal } from './handler.ts';
+import { SESSION_INDEX_FILE_BYTES, SESSION_NAME_CHARS, SESSION_UNUSED_AGE } from './limits.ts';
+import type { DemoServer } from './server.ts';
+
+/** A session that the demo server starts with. */
+export interface DemoSession {
+  name: string;
+  /** Full paths. One that is no sample is missing when the session is opened. */
+  files: readonly string[];
+  /** These files wait for a word of the user: "somebody else made this session". */
+  held?: readonly string[];
+  /** `open`: the server starts with it, and not with all samples. `free`, if absent. */
+  state?: SessionInfo['state'];
+  view?: SessionView;
+  /** It was used so many milliseconds ago. */
+  age?: number;
+  /** Made-up bytes: of copies, and of indexes that no file of it needs any more. */
+  copies?: number;
+  leftover?: number;
+}
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const MB = 1_000_000;
+
+/** Those of the UI reference, section 18. */
+export const DEMO_SESSIONS: readonly DemoSession[] = [
+  {
+    name: 'api errors',
+    files: ['/var/log/shop/events-2026-12.jsonl', '/data/exports/users.jsonl'],
+    age: 5 * MINUTE,
+  },
+  { name: 'march import', files: ['/data/exports/orders.json'], age: 2 * DAY, leftover: 96 * MB },
+  { name: 'old audit', files: ['/data/audit.json'], state: 'elsewhere', age: 21 * DAY, copies: 4 * MB },
+];
+
+const FOLDER = '/Users/you/.local/share/bigjson/sessions';
+/** What the state of a session takes. */
+const STATE_BYTES = 2_048;
+/** The index of the records takes a byte for so many of the file. */
+const RECORD_INDEX_SHARE = 5_400;
+
+export interface StoredFile {
+  path: string;
+  /** Why it is not open. `null`: it is, or nobody has tried yet. */
+  missing: MissingFile | null;
+  isHeld: boolean;
+  indexed: IndexedContainer[];
+}
+
+interface Stored {
+  id: SessionId;
+  name: string;
+  state: 'free' | 'elsewhere' | 'damaged';
+  files: StoredFile[];
+  view: SessionView;
+  history: HistoryEntry[];
+  usedAt: number;
+  copies: number;
+  leftover: number;
+  /** Its indexes were cleared, and it was not opened since. */
+  isCleared: boolean;
+}
+
+const NO_VIEW: SessionView = { active: null, places: [] };
+const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+const isSameName = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
+const storedFile = (path: string): StoredFile => ({ path, missing: null, isHeld: false, indexed: [] });
+
+/** The name of the folder: the letters and digits of the name, and 8 hex digits. */
+function folderName(name: string, count: number): SessionId {
+  let hash = 0x811c9dc5;
+  for (const char of `${count}/${name}`) hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193);
+  const digits = (hash >>> 0).toString(16).padStart(8, '0');
+  const words = name.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  return [...(words.length > 0 ? [words.join('-').slice(0, 32)] : []), digits].join('-');
+}
+
+export class DemoSessions {
+  readonly folder = FOLDER;
+  /** An export runs, so that leaving a session is refused without `force`. */
+  isExporting: boolean;
+  /** Made-up sizes of what lies outside of sessions. */
+  readonly outside = { cache: 310 * MB, copies: 12 * MB };
+  readonly #server: DemoServer;
+  #all: Stored[] = [];
+  #current: Stored | null = null;
+  #made = 0;
+  #lastUse = 0;
+
+  constructor(server: DemoServer, sessions: readonly DemoSession[], isExporting: boolean) {
+    this.#server = server;
+    this.isExporting = isExporting;
+    const now = Date.now();
+    for (const { name, files, held = [], state = 'free', view = NO_VIEW, age = 0, ...sizes } of sessions) {
+      this.#all.push({
+        ...{ id: this.#newId(name), name, view, history: [], usedAt: now - age },
+        state: state === 'open' ? 'free' : state,
+        files: files.map((path) => ({ ...storedFile(path), isHeld: held.includes(path) })),
+        copies: sizes.copies ?? 0,
+        leftover: sizes.leftover ?? 0,
+        isCleared: false,
+      });
+    }
+    this.#lastUse = now;
+  }
+
+  // ----------------------------------------------------------- what is open
+
+  /** Whether a session is open. */
+  get isOpen(): boolean {
+    return this.#current !== null;
+  }
+
+  /** What holds the history of the open session. */
+  get current(): { history: HistoryEntry[] } | null {
+    return this.#current;
+  }
+
+  /** The open session, as the page is told about it. */
+  get opened(): OpenSession | null {
+    if (!this.#current) return null;
+    const { id, name, view, files } = this.#current;
+    const missing = files.flatMap((file) => (file.missing ? [file.missing] : []));
+    return { id, name, view, missing };
+  }
+
+  /** What the open session keeps about a file. */
+  fileAt(path: string): StoredFile | null {
+    return this.#current?.files.find((file) => file.path === path) ?? null;
+  }
+
+  /** A file was opened: it belongs to the open session. */
+  added(path: string): void {
+    if (!this.#current) return;
+    const known = this.fileAt(path);
+    if (known) Object.assign(known, { missing: null, isHeld: false });
+    else this.#current.files.push(storedFile(path));
+  }
+
+  /** A file was closed: the session has it no longer. */
+  removed(path: string): void {
+    if (this.#current) this.#current.files = this.#current.files.filter((file) => file.path !== path);
+  }
+
+  save(view: SessionView): void {
+    if (!this.#current) throw new Refusal('no_session', 'No session is open.');
+    const isOpen = new Set(this.#server.files.map(({ path }) => path));
+    const missing = new Set(this.#current.files.flatMap((file) => (file.missing ? [file.path] : [])));
+    this.#current.view = {
+      active: view.active !== null && isOpen.has(view.active) ? view.active : null,
+      places: [
+        ...view.places.filter(({ file }) => isOpen.has(file)),
+        // A tab knows nothing of files that are not open. They keep their places.
+        ...this.#current.view.places.filter(({ file }) => missing.has(file)),
+      ],
+    };
+  }
+
+  // ------------------------------------------------------- opening, leaving
+
+  /** Says whether anything has changed. */
+  open(id: SessionId | null, force: boolean): boolean {
+    const next = id === null ? null : this.#usable(id);
+    if (next === this.#current) return false;
+    this.#stopExport(force);
+    this.#switchTo(next);
+    return true;
+  }
+
+  /** Opens a session at the start of the server. */
+  openByName(name: string): void {
+    const found = this.#all.find((session) => isSameName(session.name, name));
+    if (found) this.#switchTo(found);
+  }
+
+  create(given: string, files: SessionFiles, force: boolean): void {
+    const name = this.#freeName(given);
+    const before = this.#current;
+    if (files === 'none') this.#stopExport(force);
+    const { history } = before ?? this.#server.prefs;
+    const made: Stored = {
+      ...{ id: this.#newId(name), name, state: 'free', files: [], view: NO_VIEW, copies: 0, leftover: 0 },
+      history: history.filter(({ starred }) => starred),
+      usedAt: this.#now(),
+      isCleared: false,
+    };
+    this.#all.push(made);
+    if (files === 'none') {
+      this.#switchTo(made);
+      return;
+    }
+    // Nothing is closed. The fields are indexed anew.
+    made.files = before ? copyOf(before.files) : this.#server.files.map(({ path }) => storedFile(path));
+    if (before) made.view = before.view;
+    this.#current = made;
+    this.#server.fields.resume();
+  }
+
+  #switchTo(next: Stored | null): void {
+    if (this.#current) this.#current.usedAt = this.#now();
+    // Without a session, so that closing a file takes it out of none.
+    this.#current = null;
+    for (const { id } of this.#server.files) this.#server.closeFile(id);
+    this.#current = next;
+    if (!next) return;
+    next.usedAt = this.#now();
+    next.isCleared = false;
+    for (const file of next.files) this.#openFile(file, file.path);
+    this.#server.fields.resume();
+  }
+
+  /** Opens a file of the session, or notes why that cannot be done. */
+  #openFile(file: StoredFile, path: string): boolean {
+    file.missing = null;
+    if (file.isHeld) {
+      const message = 'Not opened: somebody else made this session';
+      file.missing = { path: file.path, name: nameOf(file.path), why: 'held', message };
+      return false;
+    }
+    try {
+      this.#server.openFile(path);
+      return true;
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      const { code: why, message } = error;
+      file.missing = { path: file.path, name: nameOf(file.path), why, message };
+      return false;
+    }
+  }
+
+  mend(paths: readonly string[], how: MendHow, to: string | undefined): void {
+    const session = this.#current;
+    if (!session) throw new Refusal('no_session', 'No session is open.');
+    if (how === 'move' && (to === undefined || paths.length !== 1)) {
+      throw new Refusal('bad_request', '`move` needs one file and its `path`.');
+    }
+    const files = paths.map((path) => {
+      const file = session.files.find((known) => known.path === path && known.missing);
+      if (!file) throw new Refusal('not_found', `\`${path}\` is not missing in this session.`);
+      return file;
+    });
+    const isOpen = (path: string) => this.#server.files.some((open) => open.path === path);
+    for (const file of files) {
+      if (how === 'remove') {
+        this.removed(file.path);
+        continue;
+      }
+      file.isHeld = false;
+      const path = to ?? file.path;
+      if (isOpen(path)) {
+        this.removed(file.path);
+      } else if (this.#openFile(file, path) && path !== file.path) {
+        const { active, places } = session.view;
+        session.view = {
+          active: active === file.path ? path : active,
+          places: places.map((place) => (place.file === file.path ? { ...place, file: path } : place)),
+        };
+        file.path = path;
+      }
+    }
+    this.#server.fields.resume();
+  }
+
+  // ------------------------------------------------------- the list of them
+
+  /** The one that was used last comes first. */
+  list(): SessionInfo[] {
+    return this.#sorted().map((session) => {
+      const { id, files, usedAt } = session;
+      const { recordIndexes, fieldIndexes, copies, name, state } = this.#storageOf(session);
+      return {
+        ...{ id, name, state, usedAt, files: files.length },
+        first: files.slice(0, 3).map(({ path }) => nameOf(path)),
+        bytes: recordIndexes + fieldIndexes + copies + STATE_BYTES,
+      };
+    });
+  }
+
+  /** Says whether it is the open one. */
+  rename(id: SessionId, given: string): boolean {
+    const session = this.#usable(id);
+    session.name = this.#freeName(given, session);
+    return session === this.#current;
+  }
+
+  duplicate(id: SessionId, given: string): SessionId {
+    const session = this.#usable(id);
+    const name = this.#freeName(given);
+    const { view, history, copies } = session;
+    const made: Stored = {
+      ...{ id: this.#newId(name), name, state: 'free', view, copies, leftover: 0 },
+      files: copyOf(session.files),
+      history: [...history],
+      usedAt: this.#now(),
+      isCleared: true, // they are built when it is opened
+    };
+    this.#all.push(made);
+    return made.id;
+  }
+
+  delete(id: SessionId): void {
+    const session = this.#find(id);
+    if (session === this.#current) {
+      throw new Refusal('busy', `The session \`${session.name}\` is open. Leave it first.`);
+    }
+    if (session.state !== 'damaged') this.#usable(id);
+    this.#all = this.#all.filter((other) => other !== session);
+  }
+
+  // ---------------------------------------------------------------- storage
+
+  storage(): SessionStorage[] {
+    return this.#sorted().map((session) => this.#storageOf(session));
+  }
+
+  /** Bytes of indexes that nobody needs. */
+  get unused(): number {
+    return this.#all.reduce((sum, session) => {
+      const { recordIndexes, fieldIndexes } = this.#storageOf(session);
+      // `fieldIndexes` has what is left over.
+      return sum + (this.#isUnused(session) ? recordIndexes + fieldIndexes : session.leftover);
+    }, 0);
+  }
+
+  clearUnused(): void {
+    for (const session of this.#all) {
+      session.leftover = 0;
+      if (!this.#isUnused(session)) continue;
+      session.isCleared = true;
+      session.files = copyOf(session.files); // the fields are indexed again when it is opened
+    }
+  }
+
+  #isUnused(session: Stored): boolean {
+    const isFree = session.state === 'free' && session !== this.#current;
+    return isFree && this.#lastUse - session.usedAt > SESSION_UNUSED_AGE;
+  }
+
+  #storageOf(session: Stored): SessionStorage {
+    const { id, name, state, usedAt, files, copies, leftover } = session;
+    const isDamaged = state === 'damaged';
+    const sum = (sizes: number[]) => sizes.reduce((all, size) => all + size, 0);
+    const recordIndexes = session.isCleared
+      ? 0
+      : sum(files.map(({ path }) => this.recordIndexBytes(this.#server.sizeOf(path))));
+    const fieldIndexes = sum(files.map((file) => this.#server.fields.bytesOf(file)));
+    return {
+      ...{ id, name: isDamaged ? id : name, state: session === this.#current ? 'open' : state, usedAt },
+      ...{ recordIndexes, fieldIndexes: fieldIndexes + leftover, copies },
+    };
+  }
+
+  /** What the index of the records of a container takes in a session. */
+  recordIndexBytes(size: number): number {
+    return size < SESSION_INDEX_FILE_BYTES ? 0 : Math.round(size / RECORD_INDEX_SHARE);
+  }
+
+  // ----------------------------------------------------------------- checks
+
+  #sorted(): Stored[] {
+    return this.#all.toSorted((a, b) => b.usedAt - a.usedAt);
+  }
+
+  #find(id: SessionId): Stored {
+    const session = this.#all.find((known) => known.id === id);
+    if (!session) throw new Refusal('not_found', 'There is no such session.');
+    return session;
+  }
+
+  /** A session that can be opened or changed here. */
+  #usable(id: SessionId): Stored {
+    const session = this.#find(id);
+    if (session.state === 'elsewhere') {
+      throw new Refusal('session_busy', `The session \`${session.name}\` is open in another bigjson.`);
+    }
+    if (session.state === 'damaged') {
+      throw new Refusal('session_damaged', `The session \`${id}\` cannot be read: its state is damaged`);
+    }
+    return session;
+  }
+
+  /** The name without white space around it. `itself` may have it already. */
+  #freeName(given: string, itself?: Stored): string {
+    const name = given.trim();
+    if (name === '' || [...name].length > SESSION_NAME_CHARS || /[/\\\p{Cc}]/u.test(name)) {
+      throw new Refusal('bad_name', 'A name has 1 to 64 characters, without / and \\');
+    }
+    const taken = this.#all.find((other) => other !== itself && isSameName(other.name, name));
+    if (taken) throw new Refusal('exists', `There is a session \`${taken.name}\` already`);
+    return name;
+  }
+
+  #stopExport(force: boolean): void {
+    if (this.isExporting && !force) throw new Refusal('busy', 'An export is running.');
+    this.isExporting = false;
+  }
+
+  #newId(name: string): SessionId {
+    this.#made += 1;
+    return folderName(name, this.#made);
+  }
+
+  /** No two uses are at the same time, so the order is certain. */
+  #now(): number {
+    this.#lastUse = Math.max(Date.now(), this.#lastUse + 1);
+    return this.#lastUse;
+  }
+}
+
+/** The files with the names of their indexed fields. The indexes themselves are built anew. */
+function copyOf(files: readonly StoredFile[]): StoredFile[] {
+  return files.map((file) => ({
+    ...file,
+    indexed: file.indexed.map(({ path, fields }) => ({
+      path,
+      run: null,
+      fields: fields.map(({ names }) => ({ names, state: 'building', step: 0, builtAt: null })),
+    })),
+  }));
+}

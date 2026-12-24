@@ -11,5 +11,6 @@ export default {
     roots: [],
     limits: LIMITS,
     files: server.files,
+    ...(server.sessions.opened && { session: server.sessions.opened }),
   }),
 } satisfies Handlers;

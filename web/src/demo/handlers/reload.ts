@@ -7,10 +7,8 @@ export default {
     if (as && as !== file.info.kind) {
       throw new Refusal('internal', `The demo server reads \`${file.info.name}\` only as ${file.info.kind}.`);
     }
-    for (const tab of server.tabs) {
-      for (const view of tab.views.values()) if (view.file === file) tab.views.delete(view.id);
-    }
-    afterAnswer(() => server.sendToAll({ ev: 'files.updated', files: server.files }));
-    return { file: file.info };
+    server.closeViews(file);
+    afterAnswer(() => server.tellFiles());
+    return { file: server.infoOf(file) };
   },
 } satisfies Handlers;

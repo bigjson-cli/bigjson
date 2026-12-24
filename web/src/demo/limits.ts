@@ -43,3 +43,24 @@ export const WINDOW_TEXT_BYTES = 4 * MIB;
 
 /** Largest record that is checked for validity just to draw it: DRAW_CHECK_MAX_BYTES. */
 export const DRAW_CHECK_BYTES = MIB;
+
+/** Smallest container whose fields can be indexed: FIELD_INDEX_MIN_BYTES. */
+export const FIELD_INDEX_BYTES = 256 * MIB;
+
+/** Most indexed fields of one container: FIELD_INDEXES_MAX. */
+export const FIELD_INDEXES = 16;
+
+/** Most bytes that all indexes on fields take together: FIELD_INDEXES_MAX_BYTES. */
+export const FIELD_INDEXES_BYTES = 50_000_000_000;
+
+/** Fields that a view names in `unindexed`: UNINDEXED_FIELDS_MAX. */
+export const UNINDEXED_FIELDS = 4;
+
+/** Smallest file whose record index is kept in a session: SESSION_INDEX_MIN_FILE_BYTES. */
+export const SESSION_INDEX_FILE_BYTES = MIB;
+
+/** Longest name of a session, in characters: SESSION_NAME_MAX_CHARS. */
+export const SESSION_NAME_CHARS = 64;
+
+/** A session that was not opened for so many milliseconds has unused indexes: SESSION_UNUSED_AGE. */
+export const SESSION_UNUSED_AGE = 30 * 24 * 60 * 60 * 1_000;

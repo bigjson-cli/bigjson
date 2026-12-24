@@ -1,12 +1,15 @@
 // Simulated indexing. The demo knows every record at once; with the option
 // `indexing` it behaves like the real server, which finds them bit by bit.
 import type { Container } from './containers.ts';
+import type { Stepper } from './passes.ts';
 
-export interface IndexingOptions {
-  /** A container is indexed in this many steps … */
-  steps: number;
-  /** … this many milliseconds apart. */
-  every: number;
+/** A container is indexed in this many steps, `every` milliseconds apart, or when the test calls `step`. */
+export type IndexingOptions = { steps: number; every: number } | { steps: number; step: Stepper };
+
+/** Resolves when the next step may be done. */
+export function nextStep(options: IndexingOptions): Promise<void> {
+  if ('step' in options) return options.step.wait();
+  return new Promise((resolve) => setTimeout(resolve, options.every));
 }
 
 /** How far a container is indexed. */
@@ -14,6 +17,7 @@ export class Index {
   readonly #container: Container;
   readonly #steps: number;
   #step = 0;
+  #isStopped = false;
   #timer: ReturnType<typeof setInterval> | undefined;
   readonly #waiting = new Set<() => void>();
 
@@ -22,12 +26,21 @@ export class Index {
     this.#container = container;
     this.#steps = options?.steps ?? 0;
     if (!options) return;
-    this.#timer = setInterval(() => {
+    const advance = () => {
       this.#step += 1;
       if (this.done) this.stop();
       onStep(this);
       for (const wake of [...this.#waiting]) wake();
-    }, options.every);
+    };
+    if ('every' in options) this.#timer = setInterval(advance, options.every);
+    else void this.#follow(options.step, advance);
+  }
+
+  async #follow(step: Stepper, advance: () => void): Promise<void> {
+    while (!this.#isStopped) {
+      await step.wait();
+      if (!this.#isStopped) advance();
+    }
   }
 
   get done(): boolean {
@@ -68,6 +81,7 @@ export class Index {
   }
 
   stop(): void {
+    this.#isStopped = true;
     clearInterval(this.#timer);
   }
 }

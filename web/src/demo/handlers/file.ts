@@ -1,8 +1,7 @@
 import { type Call, type Handlers, Refusal } from '../handler.ts';
 
 /** Tells every tab about the open files, after the answer. */
-const tellAll = ({ server, afterAnswer }: Call) =>
-  afterAnswer(() => server.sendToAll({ ev: 'files.updated', files: server.files }));
+const tellAll = ({ server, afterAnswer }: Call) => afterAnswer(() => server.tellFiles());
 
 export default {
   'file.open': ({ path, as }, call) => {
@@ -16,12 +15,15 @@ export default {
       throw new Refusal('internal', `The demo server reads \`${sample.name}\` only as ${sample.kind}.`);
     }
     const file = call.server.openFile(path);
+    call.server.sessions.added(path);
     tellAll(call);
-    return { file: file.info };
+    return { file: call.server.infoOf(file) };
   },
 
   'file.close': ({ file }, call) => {
+    const { path } = call.server.file(file).info;
     call.server.closeFile(file);
+    call.server.sessions.removed(path);
     tellAll(call);
     return {};
   },
