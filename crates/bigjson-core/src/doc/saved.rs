@@ -502,7 +502,7 @@ mod tests {
                 marks.steps[1] = marks.steps[0]
             }),
             ("steps too near", |_, marks| {
-                marks.steps[1] = marks.steps[0] + 63
+                marks.steps[2] = marks.steps[1] + 63
             }),
             ("a step too near to the start", |_, marks| {
                 marks.steps[0] = 63
@@ -631,38 +631,45 @@ mod tests {
     #[test]
     fn two_members_with_one_name_do_not_mix() {
         let place = tempfile::tempdir().expect("a folder");
-        let sizes = Sizes::default();
         // A path takes the last one. The saved index is that of the first one, as if
         // a pass had met it on its way.
-        let text = Arc::new(br#"{"a":[1,2,3],"a":[4,5]}"#.to_vec());
-        let path = |start| ContainerPath::Inside {
+        let text = Arc::new(br#"{"r":{"a":[1,2,3],"a":[4,5]}}"#.to_vec());
+        let path = |name: &str| ContainerPath::Inside {
             record: 1,
-            steps: vec![PathStep::Key(start)],
+            steps: vec![PathStep::Key(name.to_owned())],
         };
-        let kept = SavedIn {
-            min_bytes: 0,
-            ..SavedIn::new(folder(&place), identity(&text))
-        };
-        let text = Arc::new([br#"{"r":"#, &text[..], b"}"].concat());
-        let kept = SavedIn {
-            identity: identity(&text),
-            ..kept
-        };
+        let mut kept = SavedIn::new(folder(&place), identity(&text));
+        kept.min_bytes = 0;
         kept.save(&Finished {
-            path: Some(path("a".to_owned())),
+            path: Some(path("a")),
             file_bytes: text.len() as u64,
             span: Span::new(10, 17),
             kind: ContainerKind::List,
             count: 3,
             marks: Arc::default(),
         });
+        // The end of a member of a very large object is not known when it is opened.
+        let load = |start| {
+            let index = kept.load(&Wanted {
+                path: &path("a"),
+                kind: ContainerKind::List,
+                start,
+                end: None,
+                limit: text.len() as u64,
+                file_bytes: text.len() as u64,
+            });
+            index.map(|index| index.count)
+        };
+        assert_eq!(load(22), None);
+        // It is sound, so it is not deleted.
+        assert_eq!(load(10), Some(3));
         let open = || {
             let containers =
-                Containers::saved_with_sizes(sizes, folder(&place), identity(&text), 0);
+                Containers::saved_with_sizes(Sizes::default(), folder(&place), identity(&text), 0);
             let root = containers.document(text.clone(), 0).expect("it opens");
             root.index(&Cancel::new()).expect("it reads");
             containers
-                .open(&*root, &path("a".to_owned()), &Cancel::new())
+                .open(&*root, &path("a"), &Cancel::new())
                 .expect("it opens")
         };
         let list = open();
