@@ -1668,3 +1668,17 @@ fn a_search_that_wants_more_wakes_the_threads() {
         (vec![64, 128], End::End)
     );
 }
+
+/// Whoever begins a search can wait for the news before the first question.
+#[test]
+fn a_new_search_wakes_the_threads() {
+    let passes = Passes::new();
+    let file = Spy::new("file", lines(numbered(3, |_| true)), Gate::open());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    filtered.stop_counting();
+    let _workers = workers(&passes, 1);
+    wait_for("the thread to sleep", || passes.state().sleeping == 1);
+    let _search = filtered.search(CHUNK, Direction::Forward, true);
+    wait_for("its chunk", || filtered.count().checked == 8);
+    assert_eq!(file.walked(), [1]);
+}
