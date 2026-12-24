@@ -872,8 +872,14 @@ describe('under a filter', () => {
       const { size } = backend.server.file(1).info;
       const facts = { bytes: size + 20, records: 1_002, done: true };
       backend.push({ ev: 'index.progress', file: 1, container: [], ...facts });
-      expect(backend.count('view.window')).toBe(2);
-      expect(backend.count('cancel')).toBe(1);
+      // The answer that is on its way still counts, so that a file that grows all the time is read.
+      expect(backend.count('view.window')).toBe(1);
+      push([last], 'end');
+      expect(backend.requests('view.window').at(-1)).toMatchObject({
+        from: { id: last.id },
+        inclusive: true,
+      });
+      expect([backend.count('view.window'), windows.next(last.id, 1)]).toEqual([2, 'pending']);
       await settle();
       push([longer(last)], 'end');
       expect(windows.record(last.id)?.text).toBe('{"n":999,"more":1}');
