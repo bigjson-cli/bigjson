@@ -377,18 +377,20 @@ describe.each([
     await settle();
     expect(offer().hidden).toBe(true);
     indexes([], 'small');
-    counted({ elapsed: 2_000 });
+    counted({ elapsed: 2_000, cancelled: false });
     await settle();
     expect(offer().hidden).toBe(true);
     indexes([], 'inside');
-    counted({ elapsed: 2_100 });
+    counted({ elapsed: 2_100, cancelled: false });
     await settle();
     expect(offer().hidden).toBe(true);
     indexes(Array.from({ length: 16 }, (_, n) => ({ path: `f${n}`, state: 'ready' })));
-    counted({ elapsed: 2_200 });
+    counted({ elapsed: 2_200, cancelled: false });
     await settle();
     expect(offer().hidden).toBe(true);
     expect(session.place?.filter?.unindexed).toEqual(['level']);
+    indexes([]);
+    await until(() => !offer().hidden, 'the offer');
   });
 
   it('a program that knows no indexes is offered none', async () => {

@@ -551,6 +551,18 @@ describe.each([
     expect(backend.count('index.create')).toBe(0);
   });
 
+  it('what is done in the dialog that asks keeps the request', async () => {
+    const { panel, backend, session } = await page({ sessions: [EMPTY] });
+    panel.add(['level']);
+    const asking = document.body.appendChild(document.createElement('dialog'));
+    const name = asking.appendChild(document.createElement('input'));
+    name.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    press('a', name);
+    asking.remove();
+    await session.createSession('new', 'current');
+    await until(() => backend.count('index.create') === 1, 'the fields');
+  });
+
   it('what was asked for one file is not done on another', async () => {
     const { panel, backend, session } = await page({ sessions: [EMPTY] });
     panel.add(['level']);
