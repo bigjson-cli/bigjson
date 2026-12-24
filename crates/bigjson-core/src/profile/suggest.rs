@@ -66,7 +66,7 @@ pub(super) struct NumberEvidence {
     pub many: bool,
     /// The upper end, as it is written: the number at the high percentile.
     /// When numbers were thrown away and none that was kept lies above that
-    /// one, it is the largest kept number below the largest of all.
+    /// one, it is the next kept number below it.
     pub bound: String,
     /// How many are above it: an estimate when numbers were thrown away.
     pub above: f64,
@@ -872,6 +872,83 @@ mod tests {
         for text in &texts {
             let bound = text.split(" > ").nth(1).expect("an upper bound");
             assert!(bound.parse::<i64>().expect("a number") < 100, "{text}");
+        }
+    }
+
+    /// The share that each condition `column > x` states, and the share of the
+    /// records that it finds.
+    fn upper_ends(records: &[String]) -> Vec<(String, f64, f64)> {
+        let profile = of_lines(&(records.join("\n") + "\n"));
+        assert!(profile.whole, "the premise");
+        let found = profile
+            .suggestions
+            .iter()
+            .filter(|suggestion| suggestion.text.contains(" > "));
+        // A few columns stand for all of them: testing is slow.
+        found
+            .take(3)
+            .map(|suggestion| {
+                let condition = cond::compile(&suggestion.text).expect("it compiles");
+                let matches = records
+                    .iter()
+                    .filter(|record| {
+                        let subject = Subject {
+                            content: Content::Text(record.as_bytes()),
+                            number: None,
+                            key: None,
+                        };
+                        condition.test(&subject).is_true()
+                    })
+                    .count();
+                let truth = float(matches as u64) / float(records.len() as u64);
+                (suggestion.text.clone(), suggestion.share, truth)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_share_above_a_repeated_maximum_is_counted() {
+        type Value = fn(u64) -> String;
+        let cases: [(u64, usize, Value); 3] = [
+            // 1 in 10 is 100, the rest from 0 to 99.
+            (20_000, 30, |row| {
+                let value = if row % 10 == 3 { 100 } else { row * 7 % 100 };
+                value.to_string()
+            }),
+            // 3 in 4 are 1.0, the rest below.
+            (20_000, 30, |row| {
+                if row % 4 == 0 {
+                    format!("0.{:03}", row / 4 % 997)
+                } else {
+                    "1.0".to_owned()
+                }
+            }),
+            // All but 60 are the maximum.
+            (1_000, 4_000, |row| {
+                if row < 60 {
+                    format!("5.{row:02}")
+                } else {
+                    "6".to_owned()
+                }
+            }),
+        ];
+        for (case, (rows, columns, value)) in cases.into_iter().enumerate() {
+            let records: Vec<String> = (0..rows)
+                .map(|row| {
+                    let value = value(row);
+                    let members: Vec<String> =
+                        (0..columns).map(|c| format!("\"c{c}\":{value}")).collect();
+                    format!("{{{}}}", members.join(","))
+                })
+                .collect();
+            let found = upper_ends(&records);
+            assert_eq!(found.len(), 3, "case {case}: {found:?}");
+            for (text, given, truth) in found {
+                assert!(
+                    given < truth * 1.5 && given > truth / 1.5,
+                    "case {case}: {text}: {given} given, {truth} true"
+                );
+            }
         }
     }
 

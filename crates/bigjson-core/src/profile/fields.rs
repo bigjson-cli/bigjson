@@ -217,6 +217,8 @@ pub(super) struct Tree {
     values_bytes: u64,
     numbers_bytes: u64,
     numbers_limit: u64,
+    /// [`NUMBERS_MAX_BYTES`], or less in a test.
+    numbers_max: u64,
     /// Records that are not valid JSON.
     pub(super) broken: u64,
     /// A limit has left a field out.
@@ -235,6 +237,7 @@ impl Tree {
             values_bytes: 0,
             numbers_bytes: 0,
             numbers_limit: NUMBERS_MAX_BYTES,
+            numbers_max: NUMBERS_MAX_BYTES,
             broken: 0,
             partly: false,
         }
@@ -644,7 +647,7 @@ impl Tree {
             .filter(|(kept, _)| kept.list.len() > 1)
             .map(|(kept, node)| (kept.held(), node))
             .collect();
-        while self.numbers_bytes > NUMBERS_MAX_BYTES / 4 * 3
+        while self.numbers_bytes > self.numbers_max / 4 * 3
             && let Some((before, node)) = largest.pop()
         {
             let Some(kept) = &mut self.nodes[node].numbers else {
@@ -664,7 +667,9 @@ impl Tree {
             }
         }
         // With very many fields there is little to drop. Not again at once.
-        self.numbers_limit = NUMBERS_MAX_BYTES.max(self.numbers_bytes + NUMBERS_MAX_BYTES / 4);
+        self.numbers_limit = self
+            .numbers_max
+            .max(self.numbers_bytes + self.numbers_max / 4);
     }
 
     /// The fields, depth first. The conditions on each are given to
@@ -842,33 +847,33 @@ fn share(part: u64, whole: u64) -> f64 {
 /// The statistics of the numbers of a field, and what its conditions need.
 fn measured(mut kept: Kept, node: &Node) -> (Numbers, NumberEvidence) {
     let numbers = statistics(&mut kept);
-    let p95 = Number::written(&numbers.p95).equal;
-    let above = kept
-        .list
-        .iter()
-        .filter(|entry| suggest::greater(entry.1.equal, p95))
-        .count() as u64;
+    let above = |bound: Equal| {
+        let kept = kept.list.iter();
+        kept.filter(|entry| suggest::greater(entry.1.equal, bound))
+            .count() as u64
+    };
     let mut bound = numbers.p95.clone();
-    let total = kept.seen + node.long_numbers.len() as u64;
+    let p95 = Number::written(&bound).equal;
     let above = if !numbers.estimated {
         let long = node.long_numbers.iter();
         let long = long.filter(|&&number| suggest::greater(number, p95));
-        count(above + long.count() as u64)
-    } else if above > 0 {
-        // A part of what was kept, of all numbers.
-        share(above, kept.list.len() as u64) * count(total)
+        count(above(p95) + long.count() as u64)
     } else {
-        // So much was thrown away that the percentile is the largest that was
-        // kept. The record with the largest number of all passes a bound below
-        // that number. Of `m` numbers picked at random, one in `m + 1` is
-        // above the largest.
-        let maximum = Number::written(&numbers.maximum).equal;
-        let below = kept.list.iter().rev();
-        let mut below = below.filter(|entry| suggest::greater(maximum, entry.1.equal));
-        below.next().map_or(0.0, |entry| {
-            bound = entry.2.to_string();
-            count(total) / count(kept.list.len() as u64 + 1)
-        })
+        let mut found = above(p95);
+        if found == 0 {
+            // So much was thrown away that the percentile is the largest that
+            // was kept. The next kept number below it is the bound, so that
+            // the share is still one that was counted.
+            let below = kept.list.iter().rev();
+            let mut below = below.filter(|entry| suggest::greater(p95, entry.1.equal));
+            if let Some(entry) = below.next() {
+                bound = entry.2.to_string();
+                found = above(entry.1.equal);
+            }
+        }
+        // The same part of all numbers as of the kept ones.
+        let total = kept.seen + node.long_numbers.len() as u64;
+        share(found, kept.list.len() as u64) * count(total)
     };
     let evidence = NumberEvidence {
         many: node.different.is_none(),
@@ -906,7 +911,10 @@ fn statistics(kept: &mut Kept) -> Numbers {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+    use crate::cond::{self, Content, Subject};
 
     fn add(tree: &mut Tree, record: &str) {
         tree.add(record.as_bytes(), &Cancel::new())
@@ -988,5 +996,87 @@ mod tests {
         cancel.cancel();
         let found = tree.into_fields(&cancel, &mut Suggestions::default());
         assert!(matches!(found, Err(Error::Cancelled)));
+    }
+
+    /// A column of numbers: `share` in 100 are its largest, 1,000, and the rest
+    /// are spread over `different` values below.
+    fn column() -> impl Strategy<Value = (u64, u64, u64)> {
+        let share = prop::sample::select(&[0_u64, 2, 6, 10, 50, 94][..]);
+        (share, 60..1_000_u64, 1..1_000_u64)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(60))]
+
+        /// The error that the doc comment of `Suggestion::share` states.
+        #[test]
+        fn an_estimated_share_is_near_what_the_condition_finds(
+            columns in prop::collection::vec(column(), 3),
+            records in 1_500..3_000_u64,
+        ) {
+            let cancel = Cancel::new();
+            let mut tree = Tree::new();
+            // Small, so that a few records are thinned.
+            (tree.numbers_max, tree.numbers_limit) = (60_000, 60_000);
+            let value = |row: u64, (share, different, step): (u64, u64, u64)| {
+                let mixed = u64::from(scramble(row * 31 + step));
+                if mixed % 100 < share { 1_000 } else { mixed / 100 % different }
+            };
+            let texts: Vec<String> = (0..records)
+                .map(|row| {
+                    let members: Vec<String> = columns
+                        .iter()
+                        .enumerate()
+                        .map(|(at, &column)| format!("\"c{at}\":{}", value(row, column)))
+                        .collect();
+                    format!("{{{}}}", members.join(","))
+                })
+                .collect();
+            for text in &texts {
+                add(&mut tree, text);
+            }
+            let kept: Vec<(String, u64)> = tree.nodes[RECORD]
+                .children
+                .iter()
+                .map(|&node| {
+                    let step = tree.nodes[node].step.clone().expect("a field");
+                    let numbers = tree.nodes[node].numbers.as_ref().expect("numbers");
+                    prop_assert!(numbers.list.len() as u64 >= 50, "the premise");
+                    prop_assert!((numbers.list.len() as u64) < records, "thinned");
+                    Ok((FieldPath(vec![step]).to_string(), numbers.list.len() as u64))
+                })
+                .collect::<Result<_, _>>()?;
+
+            let mut suggestions = Suggestions::default();
+            tree.into_fields(&cancel, &mut suggestions).expect("not cancelled");
+            let found = suggestions.finish(records, &cancel).expect("not cancelled");
+            for suggestion in found {
+                let Some((path, _)) = suggestion.text.split_once(" > ") else {
+                    continue;
+                };
+                let condition = cond::compile(&suggestion.text).expect("it compiles");
+                let matches = texts
+                    .iter()
+                    .filter(|text| {
+                        let subject = Subject {
+                            content: Content::Text(text.as_bytes()),
+                            number: None,
+                            key: None,
+                        };
+                        condition.test(&subject).is_true()
+                    })
+                    .count();
+                prop_assert!(matches > 0, "{}", &suggestion.text);
+                let truth = count(matches as u64) / count(records);
+                let kept = kept.iter().find(|(other, _)| other == path).expect("a column");
+                let kept = count(kept.1);
+                let error = 5.0 * (truth * (1.0 - truth) / kept).sqrt() + 1.0 / kept;
+                prop_assert!(
+                    (suggestion.share - truth).abs() <= error,
+                    "{}: {} given, {} true, {} kept",
+                    &suggestion.text, suggestion.share, truth, kept
+                );
+            }
+        }
     }
 }
