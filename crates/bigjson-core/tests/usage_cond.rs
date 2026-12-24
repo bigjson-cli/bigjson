@@ -278,3 +278,38 @@ fn analyse_a_text_while_it_is_typed() {
     let blank = ask("  ");
     assert_eq!((blank.tokens, blank.error), (vec![], None));
 }
+
+/// A figure of this process in bytes, as Linux counts it.
+#[cfg(target_os = "linux")]
+fn memory(name: &str) -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").expect("Linux has it");
+    let line = status.lines().find_map(|line| line.strip_prefix(name));
+    let number = line.and_then(|line| line.trim_start_matches(':').split_whitespace().next());
+    let kib: usize = number.and_then(|kib| kib.parse().ok()).expect("a number");
+    kib * 1024
+}
+
+/// Each level of `any` starts at the end of the paths around it. They may not be
+/// written out at each level: that needs gigabytes here. The tests beside this
+/// one need far less than what is left.
+#[cfg(target_os = "linux")]
+#[test]
+fn nested_paths_need_memory_as_the_text_is_long() {
+    // More than any shape of a text was seen to need. See `compile`.
+    const FOR_EACH_BYTE: usize = 400;
+    let path = vec!["a"; 1_000].join(".");
+    let text = format!(
+        "{}a{}",
+        format!("any({path}, ").repeat(190),
+        ")".repeat(190)
+    );
+    let before = memory("VmRSS");
+    let compiled = condition(&text);
+    let added = memory("VmHWM").saturating_sub(before);
+    assert!(compiled.reads().more);
+    assert!(
+        added < FOR_EACH_BYTE * text.len(),
+        "{added} bytes for a text of {}",
+        text.len()
+    );
+}
