@@ -200,8 +200,10 @@ pub struct Suggestion {
     /// not always the field's `p95`: whoever shows it marks it with `≈`.
     ///
     /// The estimate is the share among the numbers that the field kept, which
-    /// are picked as if at random. With `m` of them it is almost always within
-    /// `5 * sqrt(s * (1 - s) / m) + 1 / m` of the true share `s`. A table with
+    /// are picked as if at random from those written with at most 4 KiB;
+    /// longer ones are counted exactly. With `m` kept it is almost always within
+    /// `5 * sqrt(s * (1 - s) / m) + 1 / m` of the true share, `s` being the true
+    /// share among the shorter numbers. A table with
     /// tens of number columns keeps thousands for each, and the estimate is
     /// then off by a few hundredths at most. A table with 10,000 columns keeps
     /// about ten, and the share can then be wrong several times over.

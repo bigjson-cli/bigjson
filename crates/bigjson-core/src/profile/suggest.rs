@@ -953,6 +953,31 @@ mod tests {
     }
 
     #[test]
+    fn numbers_too_long_to_be_kept_are_counted_above_an_estimated_end() {
+        for sign in ["", "-"] {
+            // Every second number of the first column has 4,200 digits.
+            let long = format!("{sign}1{}", "0".repeat(4_199));
+            let records: Vec<String> = (0..12_000_u64)
+                .map(|row| {
+                    let value = (row / 2 * 7 % 1_000).to_string();
+                    let mut members: Vec<String> =
+                        (0..80).map(|c| format!("\"c{c}\":{value}")).collect();
+                    if row % 2 == 1 {
+                        members[0] = format!("\"c0\":{long}");
+                    }
+                    format!("{{{}}}", members.join(","))
+                })
+                .collect();
+            let (text, given, truth) = upper_ends(&records).remove(0);
+            assert!(text.starts_with("c0 > "), "{text}");
+            assert!(
+                given < truth * 1.2 && given > truth / 1.2,
+                "\"{sign}\": {text}: {given} given, {truth} true"
+            );
+        }
+    }
+
+    #[test]
     fn a_field_is_measured_from_51_different_numbers_on() {
         let measured = |different: u32| {
             // Each three times, and 1 in three spellings.

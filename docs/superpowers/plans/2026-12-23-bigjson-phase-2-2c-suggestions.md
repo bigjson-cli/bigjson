@@ -117,4 +117,10 @@ No share of `path > x` is guessed. When the numbers were thinned and none that w
 | `a_field_is_measured_from_51_different_numbers_on` | 50 and 51 different numbers, each three times, 1 in three spellings | no conditions on numbers; some |
 | `escapes_and_what_stands_beside_the_texts_count_in_the_bytes` | 1,000 conditions on a name of quotes and backslashes | below 1 MiB as JSON |
 
+Numbers written with more than 4 KiB are not among the kept ones. They are counted exactly and added to the estimate for the others, so `s` above is the true share among the others.
+
+| Test | Input | Result |
+|---|---|---|
+| `numbers_too_long_to_be_kept_are_counted_above_an_estimated_end` | 12,000 records × 80 columns, every second number of one column with 4,200 digits, positive and negative | its share within a factor of 1.2 of what the condition finds |
+
 **For the page.** A suggestion of the group `numbers` whose text starts with `<field> > ` is an estimate when that field has `numbers.estimated`, also when the profile is `whole`; the page must show `≈` for it. Its `x` need not be the field's `p95`. The share can be off by a few hundredths when each column keeps thousands of numbers, and by several times when a table has so many columns that each keeps about ten.
