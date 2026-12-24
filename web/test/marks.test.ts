@@ -37,6 +37,37 @@ describe('plain texts', () => {
     expect(partsOf('"İİ Größe GRÖßE"', plain('größe', true))).toEqual(['Größe', 'GRÖßE']);
   });
 
+  it('case as the engine has it', () => {
+    // Both sides in lower case, by the full mapping of Unicode. No case folding.
+    expect(partsOf('"İstanbul"', plain('i', true))).toEqual(['İ']);
+    expect(partsOf('"aİİb Xi"', plain('İb x', true))).toEqual(['İb X']);
+    expect(partsOf('"İİ ab İ ab"', plain('AB', true))).toEqual(['ab', 'ab']);
+    expect(partsOf('"\u212A"', plain('k', true))).toEqual(['\u212A']); // the sign for Kelvin
+    expect(partsOf('"\u017F"', plain('s', true))).toEqual([]);
+    expect(partsOf('"Straße"', plain('STRASSE', true))).toEqual([]);
+    expect(partsOf('"ΟΔΟΣ"', plain('οδος', true))).toEqual(['ΟΔΟΣ']);
+    expect(partsOf('"ΟΔΟΣ"', plain('οδοσ', true))).toEqual([]);
+    expect(partsOf('"𐐀b"', plain('𐐨B', true))).toEqual(['𐐀b']);
+    expect(partsOf('"SAY \\"HI\\""', plain('say "hi"', true))).toEqual(['SAY \\"HI\\"']);
+  });
+
+  it('finds what a search one by one finds', () => {
+    // All short texts of two letters, against the search of the browser.
+    const words = (length: number): string[] =>
+      length === 0 ? [''] : words(length - 1).flatMap((word) => [`${word}a`, `${word}b`]);
+    for (const wanted of [1, 2, 3, 4].flatMap(words)) {
+      for (const text of words(8)) {
+        const places: [number, number][] = [];
+        for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + wanted.length)) {
+          const last = places.at(-1);
+          if (last?.[1] === at) last[1] = at + wanted.length;
+          else places.push([at, at + wanted.length]);
+        }
+        expect(marksIn(text, [plain(wanted)]).map(({ start, end }) => [start, end])).toEqual(places);
+      }
+    }
+  });
+
   it('marks that touch are one', () => {
     expect(partsOf('"aaaa b"', plain('a'))).toEqual(['aaaa']);
     expect(partsOf(`"${'a'.repeat(4_000)}"`, plain('a'))).toEqual(['a'.repeat(4_000)]); // one place, not 4,000
@@ -54,6 +85,138 @@ describe('plain texts', () => {
     marks.put(elements[1] as HTMLElement, 'a '.repeat(700), line);
     expect(elements.map((element) => element.querySelectorAll('mark').length)).toEqual([700, 300]);
     expect(elements[1]?.textContent).toBe('a '.repeat(700));
+  });
+});
+
+describe('the work of the marks', () => {
+  beforeEach(() => {
+    StandIn.all = [];
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Puts texts on the screen, and lets everything run. */
+  function draw(texts: string[], ...highlights: Highlight[]) {
+    const marks = new Marks(filterOf(...highlights), noWorker);
+    const host = document.createElement('div');
+    const elements = texts.map((text) => {
+      const element = document.createElement('span');
+      element.className = 'raw';
+      host.append(element);
+      marks.put(element, text, marks.newLine());
+      return element;
+    });
+    /** The steps of each turn: that of the frame, and those after it. */
+    const turns = [marks.steps];
+    marks.look(host);
+    while (vi.getTimerCount() > 0) {
+      const before = marks.steps;
+      vi.runOnlyPendingTimers();
+      turns.push(marks.steps - before);
+      if (turns.length > 1_000) throw new Error('it never ends');
+    }
+    return { marks, host, elements, turns, marked: () => host.querySelectorAll('mark').length };
+  }
+  const MOST = 1_700_000; // steps of a few nanoseconds, with the change to lower case: below a frame
+
+  it('grows with the text and the needle, not with their product', () => {
+    const text = 'a'.repeat(1_000_000);
+    for (const ignoreCase of [false, true]) {
+      for (const length of [1_000, 10_000, 65_000]) {
+        const needle = `b${'a'.repeat(length)}`; // the worst for a search from the end
+        const { marks, turns } = draw([text], plain(needle, ignoreCase));
+        expect(marks.steps).toBeLessThan(5 * (text.length + length));
+        expect(Math.max(...turns)).toBeLessThan(MOST);
+        const other = draw([`${text}b`], plain(`${'a'.repeat(length)}b`, ignoreCase));
+        expect(other.marked()).toBe(1); // at the very end, some turns later
+        expect(other.marks.steps).toBeLessThan(5 * (text.length + length));
+      }
+    }
+  });
+
+  it('a needle that nobody types is not looked for', () => {
+    const { marks, marked } = draw(['a'.repeat(1_000_000)], plain('a'.repeat(70_000)));
+    expect([marked(), marks.steps]).toEqual([0, 1]);
+  });
+
+  it('many texts to mark are spread over turns', () => {
+    const needles = Array.from({ length: 300 }, (_, i) => plain(`x${i}y`, i % 2 === 0));
+    const texts = Array.from({ length: 40 }, () => `${'ab'.repeat(3_000)} x7y x298Y`);
+    const { turns, marked, elements } = draw(texts, ...needles);
+    expect(turns.length).toBeGreaterThan(3);
+    expect(Math.max(...turns)).toBeLessThan(MOST);
+    expect(marked()).toBe(80); // and all are found in the end
+    expect(elements.map(({ textContent }) => textContent)).toEqual(texts);
+  });
+
+  it('a text gets only so much work', () => {
+    const needles = Array.from({ length: 5_000 }, (_, i) => plain(`x${i}y`));
+    const { marks, turns } = draw([`x1y ${'a'.repeat(1_000_000)}`], ...needles);
+    expect(Math.max(...turns)).toBeLessThan(MOST);
+    expect(marks.steps).toBeLessThan(60_000_000); // not 5,000 millions
+  });
+
+  it('what left the screen gets none', () => {
+    const marks = new Marks(filterOf(...Array.from({ length: 15 }, (_, i) => plain(`x${i}y`))), noWorker);
+    const host = document.createElement('div');
+    const element = document.createElement('span');
+    element.className = 'raw';
+    host.append(element);
+    marks.put(element, `${'a'.repeat(1_000_000)}x14y`, marks.newLine());
+    marks.look(host);
+    vi.runOnlyPendingTimers();
+    element.remove();
+    marks.look(host);
+    const before = marks.steps;
+    vi.runAllTimers();
+    expect(marks.steps).toBe(before);
+    host.append(element); // it comes back
+    marks.look(host);
+    vi.runAllTimers();
+    expect(element.querySelector('mark')?.textContent).toBe('x14y');
+    marks.put(element, 'a'.repeat(1_000_000), marks.newLine());
+    marks.look(host);
+    expect(vi.getTimerCount()).toBe(1);
+    marks.stop(); // nobody waits for the rest
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a pattern is tried after the plain texts', () => {
+    const highlights = [...Array.from({ length: 1_500 }, (_, i) => plain(`x${i}y`)), pattern('b')];
+    const marks = new Marks(filterOf(...highlights), () => new StandIn());
+    const host = document.createElement('div');
+    const element = document.createElement('span');
+    element.className = 'raw';
+    host.append(element);
+    marks.put(element, `b ${'a'.repeat(3_000)} x1499y`, marks.newLine());
+    marks.look(host);
+    expect(StandIn.all).toEqual([]);
+    vi.runAllTimers();
+    expect(element.querySelectorAll('mark')).toHaveLength(1);
+    StandIn.newest.load();
+    StandIn.newest.answer('b');
+    expect([...element.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['b', 'x1499y']);
+    marks.stop();
+  });
+
+  it('a filter that has gone is not given up later', () => {
+    const filter = filterOf(pattern('a'));
+    const told = vi.fn();
+    const marks = new Marks(filter, () => new StandIn(), told);
+    const host = document.createElement('div');
+    const element = document.createElement('span');
+    element.className = 'raw';
+    host.append(element);
+    marks.put(element, 'a', marks.newLine());
+    marks.look(host);
+    StandIn.newest.load();
+    expect(StandIn.newest.jobs).toHaveLength(1);
+    marks.stop();
+    vi.advanceTimersByTime(10_000);
+    expect(told).not.toHaveBeenCalled();
+    expect(isGivenUp(filter)).toBe(false); // the file may be shown again
   });
 });
 

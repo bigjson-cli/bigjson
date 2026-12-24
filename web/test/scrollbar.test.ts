@@ -339,3 +339,15 @@ it('a count draws no row', async () => {
   await settle();
   expect((shown.host.querySelector('canvas') as HTMLElement).hidden).toBe(true);
 });
+
+it('another theme paints the marks again', async () => {
+  const { pen } = paintings();
+  const shown = await show({ samples: [sparse(100)] });
+  document.body.append(shown.host);
+  await shown.session.setFilter('hit == 1');
+  await until(() => shown.session.place?.count?.done === true, 'the count');
+  const canvas = shown.host.querySelector('canvas') as HTMLCanvasElement;
+  canvas.style.color = 'blue'; // as the style sheet would do
+  shown.session.setTheme('light');
+  expect(pen.fillStyle).toBe('blue');
+});
