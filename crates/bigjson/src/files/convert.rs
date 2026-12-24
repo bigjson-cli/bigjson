@@ -521,7 +521,8 @@ mod tests {
         let mut suggestions: Vec<_> = (0..2_000)
             .map(|number| suggestion(SuggestionGroup::Values, long(number)))
             .collect();
-        suggestions.push(suggestion(SuggestionGroup::Large, "$bytes > 1".to_owned()));
+        // As long as the others: it does not fit into what they leave by chance.
+        suggestions.push(suggestion(SuggestionGroup::Large, long(9_999)));
         let given = Profile {
             fields: (0..1_000)
                 .map(|number| seen_field(long(number), vec![value.clone(); 2]))
@@ -545,7 +546,7 @@ mod tests {
         let count = answer.suggestions.len();
         assert!((10..2_000).contains(&count), "{count}");
         assert_eq!(answer.suggestions[0].text, long(0));
-        assert_eq!(answer.suggestions[count - 1].text, "$bytes > 1");
+        assert_eq!(answer.suggestions[count - 1].text, long(9_999));
     }
 
     #[test]

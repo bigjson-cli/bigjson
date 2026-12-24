@@ -420,12 +420,21 @@ fn a_closed_file_takes_its_failure_with_it() {
 
 #[test]
 fn a_zoomed_container_tells_its_size() {
-    let server = Place::new().start_with(&[], with_profile());
+    // An index that is done before the view is there is told with the view.
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..with_profile()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
     let path = server.write("a.jsonl", "[0]\n{\"items\": [1, 2, 3]}\n");
     let mut tab = server.tab();
     let file = tab.open(&path);
     let items = json!(["4", "items"]);
-    tab.view_in(&file, items.clone());
+    let view = tab.view_in(&file, items.clone());
+    assert_eq!(view["end"], Value::Null);
+    gate.open();
     let done = tab.next_that("the end of the index", |message| {
         message["ev"] == "index.progress"
             && message["container"] == items

@@ -256,7 +256,7 @@ fn many_changes_are_reported_once() {
 }
 
 /// Hooks that take the real profile and note how many records there were. Two
-/// profiles at once are a fault.
+/// profiles at once are a fault. The gate holds each but the first.
 fn counting(gate: Option<Gate>) -> (Hooks, Arc<Mutex<Vec<u64>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let calls = Arc::clone(&seen);
@@ -268,7 +268,8 @@ fn counting(gate: Option<Gate>) -> (Hooks, Arc<Mutex<Vec<u64>>>) {
             // A note that no file has the records for.
             let note = if others == 0 { records } else { u64::MAX };
             calls.lock().expect("no test failed").push(note);
-            if let Some(gate) = &gate {
+            let is_first = calls.lock().expect("no test failed").len() == 1;
+            if let Some(gate) = gate.as_ref().filter(|_| !is_first) {
                 gate.wait(cancel);
             }
             let result = profile(container, cancel);
@@ -358,27 +359,29 @@ fn a_file_that_grows_during_its_profile() {
     let path = server.write("a.jsonl", numbered_lines(10));
     let mut tab = server.tab();
     let file = tab.open(&path);
+    tab.event("profile.ready");
     let calls = || seen.lock().expect("no test failed").clone();
+    append(&server.path("a.jsonl"), &numbered_lines(10));
     let until = Instant::now() + support::PATIENCE;
-    while calls().is_empty() {
-        assert!(Instant::now() < until, "no profile is taken");
+    while calls().len() < 2 {
+        assert!(Instant::now() < until, "no second profile is taken");
         std::thread::sleep(Duration::from_millis(5));
     }
     append(&server.path("a.jsonl"), &numbered_lines(10));
-    listed(&mut tab, 20);
+    listed(&mut tab, 30);
     // Its answer waits until everything about the growth is done.
     tab.ask("hello", json!({}));
-    assert_eq!(calls(), [10]);
+    assert_eq!(calls(), [10, 20]);
     gate.open();
     // A tab that has not read the first event gets only the second one.
     let whole = json!({ "file": file["id"], "container": [] });
     loop {
         tab.event("profile.ready");
-        if tab.ask("profile.get", whole.clone())["sampled"] == 20 {
+        if tab.ask("profile.get", whole.clone())["sampled"] == 30 {
             break;
         }
     }
-    assert_eq!(calls(), [10, 20]);
+    assert_eq!(calls(), [10, 20, 30]);
 }
 
 #[test]

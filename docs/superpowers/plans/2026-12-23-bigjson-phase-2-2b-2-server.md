@@ -67,7 +67,7 @@ All in `crates/bigjson/`.
 | Test (added) | Input | Result |
 |---|---|---|
 | `a_tenth_is_enough` (`src/files/profiles.rs`) | sizes and numbers of records around both limits | taken again or not |
-| `a_file_that_grows_during_its_profile` (`tests/watch.rs`) | the hook holds at a gate while lines are added | one more profile after it, never two at once (each test that counts calls checks this too) |
+| `a_file_that_grows_during_its_profile` (`tests/watch.rs`) | the second profile is held at a gate while more lines are added | one more profile after it, never two at once (each test that counts calls checks this too) |
 
 - [x] Commit: `fix: take the profile of a file again when it has grown`
 
@@ -79,13 +79,15 @@ All in `crates/bigjson/`.
 
 ## Task 6: end
 
-- [ ] The full checks; each new test seen to fail once; `cargo test -p bigjson` 20 times in a row on two cores; the time and the memory of the worst texts
+- [x] The full checks; each new test seen to fail once; `cargo test -p bigjson` 20 times in a row on two cores; the time and the memory of the worst texts
+
+Found by breaking the code by hand: `a_wide_profile_fits_a_message` and `a_file_that_grows_during_its_profile` did not notice their fault at first and were sharpened.
 
 ## Decisions left to the package
 
 - **How the newest `analyze` is found.** By the `id` that the page gave the request, because the tasks of two requests can begin in the other order. The page counts its ids up. If one does not, its older request wins; nobody else is touched. The table lies in `Work` and holds a tab only while a request or a thread of it is at work.
 - **An older one that is already at work** ends with `cancelled` at once too. Its thread cannot be stopped, so it keeps its place until it is done, and the newer text of that tab waits for it: one tab never has two texts at work.
-- **How many at once.** Two for all tabs, in a limit of their own, `Work::conditions`. One text with 100 large regular expressions can take seconds and several hundred megabytes. `view.open` with a filter (2b-3) is to use the same limit.
+- **How many at once.** Two for all tabs, in a limit of their own, `Work::conditions`. One text with 100 large regular expressions took 3 seconds. A flood of them from six tabs took 2.2 GB at most, and 1.2 GB with a limit of one, where a short text of another tab then waited 19 seconds instead of 10. Windows were answered within 2 ms all the time. `view.open` with a filter (2b-3) is to use the same limit.
 - **The way to the container** takes no place that a window needs. The container of the file is there at once; one inside it goes through the limit of the records, at most one for each tab.
 - **An answer that is too long** is cut and not refused, because then the error and its place would be lost: at most 100,000 tokens, and completions up to 4 MiB.
 - **`Reads.more`** is not looked at: nothing in this package asks for the fields that a condition reads.
