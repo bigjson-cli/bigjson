@@ -15,7 +15,8 @@ use super::test_sources::Watched;
 use super::{CacheEntry, Kept, Lines, Sizes};
 use crate::cancel::Cancel;
 use crate::container::{Container, Direction, End, Found, Place, Query};
-use crate::limits::{KIB, MIB, SESSION_INDEX_SAVE_INTERVAL};
+use crate::error::Error;
+use crate::limits::{CACHED_INDEX_MIN_FILE_BYTES, KIB, MIB, SESSION_INDEX_SAVE_INTERVAL};
 use crate::path::ContainerPath;
 use crate::record::RecordNumber;
 use crate::saved::{IndexFolder, Seal};
@@ -755,4 +756,126 @@ fn a_forged_start_in_a_session_is_noticed() {
     lines.index(&Cancel::new()).expect("it reads");
     check(&lines, &bytes, 0).expect("every lookup is right");
     assert!(open_in(&own, &bytes).progress().done);
+}
+
+/// Lines of 64 KiB, made up while they are read.
+struct LongLines(u64);
+
+impl ReadAt for LongLines {
+    fn size(&self) -> u64 {
+        self.0
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let left = usize::try_from(self.0.saturating_sub(offset)).expect("it is small");
+        let count = left.min(buffer.len());
+        buffer[..count].fill(b'a');
+        let line = 64 * KIB;
+        let first = (line - 1 - offset % line) as usize;
+        for newline in (first..count).step_by(line as usize) {
+            buffer[newline] = b'\n';
+        }
+        Ok(count)
+    }
+}
+
+/// The sizes are those of the program, not of a test.
+#[test]
+fn the_cache_keeps_large_files() {
+    let folder = folder();
+    for (name, size, is_kept) in [
+        ("a", CACHED_INDEX_MIN_FILE_BYTES - 1, false),
+        ("b", CACHED_INDEX_MIN_FILE_BYTES, true),
+    ] {
+        let mut entry = entry(folder.path(), name, b"");
+        entry.identity.size = size;
+        let open = || {
+            Lines::new(
+                Arc::new(LongLines(size)),
+                0,
+                Some(Kept::Cache(entry.clone())),
+            )
+        };
+        let lines = open();
+        assert!(!lines.progress().done);
+        lines.index(&Cancel::new()).expect("it reads");
+        assert_eq!(saved(&entry).exists(), is_kept);
+        let again = open().progress();
+        assert_eq!((again.done, again.records == 4_096), (is_kept, is_kept));
+    }
+}
+
+#[test]
+fn an_identity_of_another_size_saves_nothing() {
+    let (folder, bytes) = (folder(), file());
+    let larger = [&bytes[..], b"x"].concat();
+    let own = session(folder.path(), "a", 1);
+    let lines = Lines::with_sizes(Arc::new(bytes.clone()), 0, None, SIZES);
+    lines.index(&Cancel::new()).expect("it reads");
+    // As when the file grows while the caller asks for its identity.
+    lines.keep_in(kept_in(&own, &larger));
+    lines.index(&Cancel::new()).expect("it reads");
+    assert!(!own.path().exists());
+    // The next growth puts it right.
+    lines.grow(Arc::new(larger.clone()), identity(&larger));
+    lines.index(&Cancel::new()).expect("it reads");
+    assert_eq!(own.identity(), Some(identity(&larger)));
+}
+
+#[test]
+fn runs_count_only_for_a_file_that_has_grown() {
+    let (folder, old) = (folder(), file());
+    let size = old.size();
+    let longer = [&old[..], &old].concat();
+    let longest = [&longer[..], &old].concat();
+    // What an earlier run has left.
+    let earlier = |name| {
+        let own = session(folder.path(), name, 1);
+        index_in(&own, &old);
+        let stamp = own.stamp().expect("it writes");
+        assert!(own.believes(stamp, size));
+        (session(folder.path(), name, 1), stamp)
+    };
+
+    // The file has grown, once before this run and once in it.
+    let (own, stamp) = earlier("grown");
+    let lines = open_in(&own, &old);
+    let this = own.stamp().expect("it writes");
+    lines.grow(Arc::new(longer.clone()), identity(&longer));
+    lines.index(&Cancel::new()).expect("it reads");
+    assert!(own.believes(stamp, size) && !own.believes(stamp, size + 1));
+    assert!(own.believes(this, longer.size()));
+    // This growth is saved only when the file is closed.
+    lines.grow(Arc::new(longest.clone()), identity(&longest));
+    lines.index(&Cancel::new()).expect("it reads");
+    assert_eq!(own.identity(), Some(identity(&longer)));
+    lines.keep_in(kept_in(&own, &longest));
+    assert_eq!(own.identity(), Some(identity(&longest)));
+    assert!(own.believes(stamp, size));
+    assert!(own.believes(this, longest.size()));
+
+    // Another file of the same size, and a larger one, in a folder that nobody has
+    // cleared.
+    let mut other = old.clone();
+    other[0] = b'y';
+    for (name, bytes) in [("other", &other), ("larger", &longer)] {
+        let (own, stamp) = earlier(name);
+        let this = own.stamp().expect("it writes");
+        let mut identity = identity(bytes);
+        identity.tail = [9; 32];
+        let kept = Kept::Session {
+            folder: own.clone(),
+            identity: identity.clone(),
+        };
+        let lines = Lines::with_sizes(Arc::new(bytes.clone()), 0, None, SIZES);
+        lines.index(&Cancel::new()).expect("it reads");
+        lines.keep_in(kept);
+        for own in [own, session(folder.path(), name, 1)] {
+            assert_eq!(own.identity(), Some(identity.clone()));
+            assert!(!own.believes(stamp, 0), "{name}: an old run counts");
+            assert!(!own.believes(this, 0), "{name}: this run counts");
+            let new = own.stamp().expect("it writes");
+            assert!(new != this && own.believes(new, bytes.size()));
+        }
+    }
 }

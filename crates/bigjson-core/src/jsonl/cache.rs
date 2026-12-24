@@ -30,6 +30,7 @@ use super::{CacheEntry, Kept};
 use crate::limits::INDEX_STEP;
 use crate::path::ContainerPath;
 use crate::saved::{self, CHECK_BYTES, Unusable, identity_bytes, read_checked};
+use crate::source::Identity;
 
 const FORMAT: &[u8] = b"bigjsonl";
 const VERSION: u32 = 1;
@@ -140,8 +141,9 @@ fn read_chunks(bytes: &[u8], empty: &Index) -> Option<Vec<Chunk>> {
 
 /// Saves a complete index. In the cache, the indexes that were used longest ago are
 /// then removed until all of them take at most `max_bytes`. In a session, the state
-/// of the file is told to the folder.
-pub(super) fn save(kept: &Kept, index: &Index, max_bytes: u64) {
+/// of the file is told to the folder, and `before` is one from which it has grown.
+/// `true`: the folder knows the new state.
+pub(super) fn save(kept: &Kept, index: &Index, before: Option<&Identity>, max_bytes: u64) -> bool {
     let mut bytes = header(kept, index);
     for chunk in index.chunks() {
         let lines = u32::try_from(chunk.lines).expect("a chunk is smaller than 4 GiB");
@@ -149,12 +151,15 @@ pub(super) fn save(kept: &Kept, index: &Index, max_bytes: u64) {
         bytes.extend(chunk.every.iter().flat_map(|start| start.to_le_bytes()));
     }
     match kept {
-        Kept::Cache(entry) => save_in_cache(entry, bytes, max_bytes),
+        Kept::Cache(entry) => {
+            save_in_cache(entry, bytes, max_bytes);
+            false
+        }
         Kept::Session { folder, identity } => {
             // Only what is on the disk vouches for a state.
-            if let Ok(Some(())) = folder.save_index(&ContainerPath::File, bytes) {
-                let _ = folder.set_identity(identity);
-            }
+            let is_saved = folder.save_index(&ContainerPath::File, bytes);
+            let before = before.unwrap_or(identity);
+            matches!(is_saved, Ok(Some(()))) && folder.set_grown_identity(identity, before).is_ok()
         }
     }
 }

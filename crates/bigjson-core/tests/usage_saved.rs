@@ -883,3 +883,28 @@ fn a_list_is_found_by_its_names() {
     assert_eq!(found, inside(9, &[]));
     assert_eq!(names_of(&*twice, &found), names(&["a"]));
 }
+
+#[test]
+fn a_folder_in_the_place_of_a_temporary_file_stops_nothing() {
+    let session = Session::new();
+    let bytes = lines_of_more_than_a_mebibyte();
+    // The second one is that of the file itself.
+    let names = ["identity.tmp", "4f53cda18c2baa0c.index.tmp"];
+    for name in names {
+        write(&session.path().join(name).join("notes.txt"), 5);
+    }
+    let folder = session.open();
+    let lines = Lines::new(Arc::clone(&bytes) as _, 0, Some(kept_in(&folder, &bytes)));
+    index(&lines);
+    assert_eq!(session.open().identity(), Some(state(bytes.len() as u64)));
+    assert!(folder.record_index(&ContainerPath::File).is_some());
+    // Nothing is left over, and what is not ours stays.
+    let mut all = vec!["4f53cda18c2baa0c.index", names[1], "identity", names[0]];
+    all.sort_unstable();
+    assert_eq!(session.names(), all);
+    // What a crash leaves then is known as ours.
+    let left = session.path().join("identity.0123456789abcdef.tmp");
+    write(&left, 5);
+    folder.clear().expect("it deletes");
+    assert_eq!(session.names(), [names[1], names[0]]);
+}

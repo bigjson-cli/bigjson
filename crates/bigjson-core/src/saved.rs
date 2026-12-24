@@ -186,24 +186,54 @@ impl IndexFolder {
     /// after it has saved, with [`Kept::Session`](crate::jsonl::Kept::Session); the
     /// server calls it only for an empty folder.
     ///
+    /// The numbers of all runs stay, so this is right only for the same file: it has
+    /// grown, or nothing was saved. Else pieces of field indexes about the old file
+    /// would be believed. For another file, [`clear`](Self::clear) comes first.
+    ///
     /// # Errors
     ///
     /// [`Error::Write`], [`Error::NoSpace`].
     pub fn set_identity(&self, identity: &Identity) -> Result<(), Error> {
+        self.set(identity, |_| true)
+    }
+
+    /// The same for a caller that knows only of one state that the file has grown from:
+    /// `before`. When another one is saved here, nobody knows what the file was then,
+    /// and the numbers of all runs go, that of this run too.
+    pub(crate) fn set_grown_identity(
+        &self,
+        identity: &Identity,
+        before: &Identity,
+    ) -> Result<(), Error> {
+        self.set(identity, |saved| saved == before || saved == identity)
+    }
+
+    /// Whether this is a clone of the other one.
+    pub(crate) fn is_clone_of(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+
+    /// `is_known` says of the saved state whether it is one of the same file.
+    fn set(&self, identity: &Identity, is_known: impl Fn(&Identity) -> bool) -> Result<(), Error> {
         self.while_current(|| {
             let _alone = lock(&self.shared.replacing);
             let before = self.ask(Saved::clone);
             let own = lock(&self.shared.known).own;
-            let mut runs = before
-                .as_ref()
-                .map_or_else(Vec::new, |old| old.runs.clone());
+            let known = before.as_ref().filter(|old| is_known(&old.identity));
+            let mut runs = known.map_or_else(Vec::new, |old| old.runs.clone());
             for run in &mut runs {
                 if Some(run.0) == own {
                     run.1 = identity.size;
                 }
             }
             let identity = identity.clone();
-            self.save(before.as_ref(), Saved { identity, runs })
+            let keeps_own = runs.iter().any(|run| Some(run.0) == own);
+            self.save(before.as_ref(), Saved { identity, runs })?;
+            if !keeps_own {
+                // The next piece gets a number that counts.
+                lock(&self.shared.known).own = None;
+            }
+            Ok(())
         })
         .map(|_| ())
     }
@@ -450,9 +480,16 @@ impl IndexFolder {
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), Error> {
         let write = || {
             self.make()?;
-            let mut temporary = path.to_owned().into_os_string();
-            temporary.push(TEMPORARY_END);
-            let temporary = PathBuf::from(temporary);
+            let named = |end: &str| {
+                let mut name = path.to_owned().into_os_string();
+                name.push(end);
+                PathBuf::from(name)
+            };
+            let mut temporary = named(TEMPORARY_END);
+            if is_folder(&temporary) {
+                // Somebody else has made it, so it stays.
+                temporary = named(&format!(".{:016x}{TEMPORARY_END}", random()));
+            }
             // One of a crash, or a link that somebody has put there.
             match fs::remove_file(&temporary) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -467,26 +504,58 @@ impl IndexFolder {
         write().map_err(|reason| not_written(path, reason))
     }
 
-    /// Deletes what bigjson has written here. The identity goes first: without it
-    /// nothing counts that a crash leaves behind.
+    /// Deletes what bigjson has written here.
     fn delete_all(&self) -> Result<(), Error> {
         if !self.is_in_place() {
             return Ok(());
         }
-        delete(&self.path.join(IDENTITY))?;
+        let (files, folders) = self.own_files();
+        files.iter().try_for_each(|file| delete(file))?;
+        for folder in folders {
+            // A link to a folder goes, but not what it leads to. One with a note in it
+            // stays.
+            let _ = fs::remove_file(&folder).or_else(|_| fs::remove_dir(&folder));
+        }
+        Ok(())
+    }
+
+    /// The files that bigjson has written here, in the order in which they are deleted,
+    /// and then the folders of the field indexes.
+    ///
+    /// A crash can come after each of them. A record index counts by itself, so these
+    /// go first. Field indexes count only with the numbers in the file `identity`, so
+    /// that goes before them.
+    fn own_files(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let (mut files, mut fields, mut folders) = (Vec::new(), Vec::new(), Vec::new());
+        let mut identity = vec![self.path.join(IDENTITY)];
         for entry in entries(&self.path) {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            let complete = name.strip_suffix(TEMPORARY_END).unwrap_or(name);
-            let is_file =
-                complete == IDENTITY || complete.strip_suffix(INDEX_END).is_some_and(is_container);
-            if is_file {
-                delete(&entry.path())?;
+            let complete = without_temporary_end(name);
+            if complete == IDENTITY && name != IDENTITY {
+                identity.push(entry.path());
+            } else if complete.strip_suffix(INDEX_END).is_some_and(is_container) {
+                files.push(entry.path());
             } else if is_container(name) {
-                delete_fields(&entry.path())?;
+                fields.extend(field_files(&entry.path()));
+                folders.push(entry.path());
             }
         }
-        Ok(())
+        files.append(&mut identity);
+        files.append(&mut fields);
+        (files, folders)
+    }
+}
+
+/// The name that a temporary file gets when it is complete. Any other name is given
+/// back.
+fn without_temporary_end(name: &str) -> &str {
+    let Some(complete) = name.strip_suffix(TEMPORARY_END) else {
+        return name;
+    };
+    match complete.rsplit_once('.') {
+        Some((before, number)) if is_container(number) => before,
+        _ => complete,
     }
 }
 
@@ -705,10 +774,14 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Whether a folder has this name, and not a link to one.
+fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|facts| facts.is_dir())
+}
+
 /// Deletes a file, or a link that has its name. A folder there is not ours.
 fn delete(path: &Path) -> Result<(), Error> {
-    let is_folder = |facts: fs::Metadata| facts.is_dir();
-    if fs::symlink_metadata(path).is_ok_and(is_folder) {
+    if is_folder(path) {
         return Ok(());
     }
     match fs::remove_file(path) {
@@ -717,19 +790,13 @@ fn delete(path: &Path) -> Result<(), Error> {
     }
 }
 
-/// Deletes the field indexes of a container, and their folder when nothing else is
-/// in it.
-fn delete_fields(folder: &Path) -> Result<(), Error> {
-    for entry in entries(folder) {
+/// The files of the field indexes of a container.
+fn field_files(folder: &Path) -> impl Iterator<Item = PathBuf> {
+    entries(folder).filter_map(|entry| {
         let name = entry.file_name();
-        let stem = name.to_str().and_then(|name| name.split_once('.'));
-        if stem.is_some_and(|(stem, _)| is_field_file(stem)) {
-            delete(&entry.path())?;
-        }
-    }
-    // A link to a folder goes, but not what it leads to. One with a note in it stays.
-    let _ = fs::remove_file(folder).or_else(|_| fs::remove_dir(folder));
-    Ok(())
+        let (stem, _) = name.to_str()?.split_once('.')?;
+        is_field_file(stem).then(|| entry.path())
+    })
 }
 
 /// Whether a file of field indexes begins like this: `records`, or 8 hex digits.
@@ -784,6 +851,40 @@ mod tests {
         }
         // The first digits of the SHA-256 of `[]`.
         assert_eq!(name_of(&ContainerPath::File), "4f53cda18c2baa0c");
+    }
+
+    #[test]
+    fn a_crash_while_clearing_leaves_nothing_that_counts() {
+        let place = tempfile::tempdir().expect("a folder");
+        let folder = || IndexFolder::new(place.path().join("a"), Seal::new([1; 32]));
+        let identity = Identity {
+            size: 7,
+            modified: SystemTime::UNIX_EPOCH,
+            head: [1; 32],
+            tail: [2; 32],
+        };
+        // The crash comes after so many of the three files.
+        for step in 0..=3 {
+            let whole = folder();
+            whole.set_identity(&identity).expect("it writes");
+            let stamp = whole.stamp().expect("it writes");
+            let saved = whole.save_index(&ContainerPath::File, vec![1, 2, 3]);
+            assert_eq!(saved.expect("it writes"), Some(()));
+            let fields = whole.path().join("0123456789abcdef");
+            make_folder(&fields).expect("it is made");
+            fs::write(fields.join("records.data"), b"x").expect("it writes");
+            let (files, _) = whole.own_files();
+            assert_eq!(files.len(), 3);
+            for file in &files[..step] {
+                delete(file).expect("it is deleted");
+            }
+            let left = folder();
+            let has_index = left.record_index(&ContainerPath::File).is_some();
+            assert_eq!(has_index, step == 0);
+            // As long as there are field indexes without their numbers, none counts.
+            assert_eq!(left.believes(stamp, 7), step < 2);
+            assert_eq!(fields.join("records.data").exists(), step < 3);
+        }
     }
 
     #[test]

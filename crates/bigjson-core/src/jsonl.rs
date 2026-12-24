@@ -122,6 +122,9 @@ struct State {
     last_save: Option<Instant>,
     /// Whether the index, or its older part, was a saved one.
     was_saved: bool,
+    /// A state from which the file has grown: the one that came with the place, or the
+    /// one that was saved there the last time.
+    before: Option<Identity>,
     /// Counts how often the index was thrown away. What was found out about an
     /// earlier index is not used for this one.
     generation: u64,
@@ -153,6 +156,10 @@ pub enum Kept {
     /// While the file grows, it is saved at most once in
     /// [`SESSION_INDEX_SAVE_INTERVAL`]. After each time the folder is told the state
     /// of the file, with [`IndexFolder::set_identity`].
+    ///
+    /// The folder is that of this file, or was cleared. When it holds a state from
+    /// which the file has not grown here, the numbers of all runs in it go, and with
+    /// them the indexes on fields: nobody knows whether they are about this file.
     Session {
         /// The folder of the file.
         folder: IndexFolder,
@@ -174,6 +181,16 @@ impl Kept {
         match self {
             Self::Cache(entry) => entry.identity = new,
             Self::Session { identity, .. } => *identity = new,
+        }
+    }
+
+    /// Whether both are the same folder of a session.
+    fn is_same_folder(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Session { folder, .. }, Self::Session { folder: other, .. }) => {
+                folder.is_clone_of(other)
+            }
+            _ => false,
         }
     }
 
@@ -249,6 +266,7 @@ impl Lines {
     fn with_sizes(bytes: Arc<dyn ReadAt>, start: u64, kept: Option<Kept>, sizes: Sizes) -> Self {
         let start = start.min(bytes.size());
         let empty = Index::new(start, bytes.size(), sizes.chunk_bytes);
+        let before = kept.as_ref().map(|kept| kept.identity().clone());
         let saved = kept
             .as_ref()
             .filter(|kept| kept.takes(&*bytes, sizes))
@@ -262,6 +280,7 @@ impl Lines {
                 saved: saved.is_some(),
                 last_save: None,
                 was_saved: saved.is_some(),
+                before,
                 generation: 0,
                 index: saved.unwrap_or(empty),
                 focus: start,
@@ -283,6 +302,14 @@ impl Lines {
     pub fn keep_in(&self, kept: Kept) {
         {
             let mut state = self.state();
+            // The same state in the same folder: what it has grown from stays known.
+            let goes_on = state
+                .kept
+                .as_ref()
+                .is_some_and(|old| old.is_same_folder(&kept) && old.identity() == kept.identity());
+            if !goes_on {
+                state.before = Some(kept.identity().clone());
+            }
             state.kept = Some(kept);
             state.saved = false;
             state.last_save = None;
@@ -382,7 +409,7 @@ impl Lines {
     fn save(&self) {
         let _one_at_a_time = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let now = (self.clock)();
-        let (kept, index) = {
+        let (kept, index, before) = {
             let mut state = self.state();
             let Some(kept) = &state.kept else { return };
             let wanted = kept.takes(&*state.bytes, self.sizes);
@@ -394,12 +421,19 @@ impl Lines {
             if state.saved || !wanted || was_just_saved || !state.index.is_done() {
                 return;
             }
-            let copy = (kept.clone(), state.index.clone());
+            let copy = (kept.clone(), state.index.clone(), state.before.clone());
             state.saved = true;
             state.last_save = Some(now);
             copy
         };
-        cache::save(&kept, &index, self.sizes.cache_max_bytes);
+        if cache::save(&kept, &index, before.as_ref(), self.sizes.cache_max_bytes) {
+            let mut state = self.state();
+            // Unless there is another place meanwhile.
+            let is_there = |now: &Kept| now.is_same_folder(&kept);
+            if state.before == before && state.kept.as_ref().is_some_and(is_there) {
+                state.before = Some(kept.identity().clone());
+            }
+        }
     }
 
     /// Told that the index of a generation does not fit the file. If it was a

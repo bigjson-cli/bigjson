@@ -629,6 +629,22 @@ mod tests {
     }
 
     #[test]
+    fn an_identity_of_another_size_saves_nothing() {
+        let place = tempfile::tempdir().expect("a folder");
+        let text = Arc::new(varied(false));
+        let containers = Containers::new();
+        let root = containers.document(text.clone(), 0).expect("it opens");
+        root.index(&Cancel::new()).expect("it reads");
+        let mut larger = identity(&text);
+        larger.size += 1;
+        let folder = folder(&place);
+        containers.keep_in(folder.clone(), larger);
+        assert_eq!(folder.record_index(&ContainerPath::File), None);
+        containers.keep_in(folder.clone(), identity(&text));
+        assert!(folder.record_index(&ContainerPath::File).is_some());
+    }
+
+    #[test]
     fn two_members_with_one_name_do_not_mix() {
         let place = tempfile::tempdir().expect("a folder");
         // A path takes the last one. The saved index is that of the first one, as if
