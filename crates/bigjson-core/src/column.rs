@@ -7,6 +7,7 @@
 
 mod packed;
 mod records;
+mod summary;
 #[cfg(test)]
 mod tests;
 mod values;
@@ -58,7 +59,20 @@ pub struct Column {
 /// long to keep: that one is in none of its figures.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
-    _figures: (),
+    /// The types that occur, one bit for each.
+    kinds: u8,
+    /// Whether a valid record does not have the field.
+    pub(crate) missing: bool,
+    /// Whether a value was too long to keep.
+    pub(crate) too_long: bool,
+    /// Whether a text names no moment.
+    pub(crate) other_texts: bool,
+    /// The smallest and the largest number, as doubles.
+    pub(crate) numbers: Option<(f64, f64)>,
+    /// The first and the last moment that a text names.
+    pub(crate) moments: Option<(i64, i64)>,
+    /// A Bloom filter over the values that a literal can be equal to.
+    filter: Vec<u64>,
 }
 
 /// Makes a column, record by record.
@@ -67,24 +81,13 @@ pub struct ColumnBuilder {
     ends: Vec<u32>,
     /// That of each record.
     numbers: Vec<u32>,
+    /// Whether a record had no value, and whether one had a value that is not kept.
+    missing: bool,
+    too_long: bool,
     /// Whether record `n` has had text `n` so far.
     in_order: bool,
     /// Finds a text again: the place of each, by its hash. The hash is another one
     /// in each builder, so that no file can make this slow on purpose.
     slots: Vec<u32>,
     hasher: RandomState,
-}
-
-impl Summary {
-    /// For [`read`](Self::read).
-    #[must_use]
-    pub fn to_bytes(&self) -> Vec<u8> {
-        Vec::new()
-    }
-
-    /// `None` when the bytes are not those of a summary.
-    #[must_use]
-    pub fn read(_bytes: &[u8]) -> Option<Self> {
-        None
-    }
 }

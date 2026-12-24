@@ -62,6 +62,8 @@ impl Default for ColumnBuilder {
             texts: Vec::new(),
             ends: Vec::new(),
             numbers: Vec::new(),
+            missing: false,
+            too_long: false,
             in_order: true,
             slots: vec![FREE; 16],
             hasher: RandomState::new(),
@@ -98,6 +100,8 @@ impl ColumnBuilder {
     }
 
     fn add_number(&mut self, number: usize) {
+        self.missing |= number == MISSING;
+        self.too_long |= number == TOO_LONG;
         self.in_order &= number == self.numbers.len() + FIRST_TEXT;
         // `number_of` gives no larger one.
         self.numbers.push(u32::try_from(number).unwrap_or(FREE));
@@ -171,7 +175,8 @@ impl ColumnBuilder {
             ends: self.ends,
             numbers,
         };
-        (Summary { _figures: () }, column)
+        let summary = Summary::of(&column, self.missing, self.too_long);
+        (summary, column)
     }
 }
 
