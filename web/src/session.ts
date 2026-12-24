@@ -16,10 +16,14 @@ import type {
   HistoryEntry,
   IndexProgress,
   Limits,
+  MendHow,
   OpenFile,
+  OpenSession,
   PrefsSet,
   ProfileReady,
   RecordId,
+  SessionFiles,
+  SessionId,
   Theme,
   ValuePath,
   View,
@@ -27,6 +31,7 @@ import type {
   ViewId,
   ViewRecord,
 } from './protocol/index.ts';
+import { placesFor } from './savestate.ts';
 import type { Fields } from './transport.ts';
 import { Windows } from './windows.ts';
 
@@ -45,7 +50,9 @@ export type Topic =
   /** The filter that is applied, the text in the input, a refusal, a fault of the pass. */
   | 'filter'
   | 'count'
-  | 'history';
+  | 'history'
+  /** The named session that is open, its name, its files that are missing. */
+  | 'session';
 
 export type GoTarget = { number: number } | { fraction: number } | 'first' | 'last';
 
@@ -137,6 +144,20 @@ export class Session {
   #isReady = false;
   /** Calls of `openFiles` that run: they choose the active file themselves. */
   #openings = 0;
+  /** The named session that is open. The class `Session` itself is one tab of the browser. */
+  #saved: OpenSession | null = null;
+  /**
+   * Requests that run and change which files are open. Until `session.updated` tells
+   * their places, no file is shown by itself.
+   */
+  #held = 0;
+  /** Those of them that open another session: nobody has to be told about it. */
+  #switching = 0;
+  /** Files that came since the last word about a session, while nothing was done in this tab. */
+  readonly #fresh = new Set<TabFile>();
+  /** The file to show first, when the preferences are there. */
+  #first: TabFile | null = null;
+
   /** The connection was lost: the server has none of our views any more. */
   #hasLostViews = false;
   /** The container that was on screen is gone, and the one around it is being opened. */
@@ -158,6 +179,7 @@ export class Session {
       // Another tab may have reloaded the file: then the view is gone.
       this.#hint();
     });
+    client.on('session.updated', ({ session }) => this.#takeSession(session));
     client.on('index.progress', (event) => this.#indexed(event));
     client.on('file.changed', (event) => this.#changedOnDisk(event));
     client.on('profile.ready', (event) => this.#profileReady(event));
@@ -168,6 +190,11 @@ export class Session {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') this.#focused();
     });
+    // Scrolling goes past this class. In a tab in which nobody does anything, a session
+    // may still move what is shown.
+    for (const gesture of ['pointerdown', 'keydown', 'wheel']) {
+      window.addEventListener(gesture, () => this.#used(), { capture: true, passive: true });
+    }
   }
 
   get files(): readonly FileTab[] {
@@ -179,6 +206,10 @@ export class Session {
   /** Of the active file. */
   get place(): Place | null {
     return this.#place;
+  }
+  /** The named session that is open. `null`: bigjson runs without one. */
+  get saved(): OpenSession | null {
+    return this.#saved;
   }
   get theme(): Theme {
     return this.#theme;
@@ -227,7 +258,10 @@ export class Session {
         });
       });
     }
-    this.#act(() => this.#takeFiles(client.hello?.files ?? []));
+    this.#act(() => {
+      this.#takeFiles(client.hello?.files ?? []);
+      this.#takeSession(client.hello?.session ?? null, true);
+    });
     // Without the preferences the page goes on with the defaults.
     const prefs = await client.request('prefs.get', {}).catch(() => null);
     this.#act(() => {
@@ -317,6 +351,11 @@ export class Session {
   }
 
   activate(file: FileTab): void {
+    this.#used();
+    this.#activate(file);
+  }
+
+  #activate(file: FileTab): void {
     const next = this.#fileOf(file.info.id);
     if (!next || next === this.#active) return;
     this.#act(() => {
@@ -396,7 +435,9 @@ export class Session {
         if (known !== before[index]) isNew = true;
         if (!known) {
           isNew = true;
-          return new TabFile(info, this.#depth);
+          const file = new TabFile(info, this.#depth);
+          this.#fresh.add(file);
+          return file;
         }
         const { kind } = known.info;
         if (known.take(info, this.#depth)) {
@@ -407,7 +448,9 @@ export class Session {
         return known;
       });
       for (const file of before) {
-        if (!this.#files.includes(file)) for (const place of file.places) this.#drop(place);
+        if (this.#files.includes(file)) continue;
+        this.#fresh.delete(file);
+        for (const place of file.places) this.#drop(place);
       }
       if (isNew) this.emit('files');
       const active = this.#active;
@@ -424,8 +467,102 @@ export class Session {
 
   /** Shows the file at a position, or the last one, when none is active. */
   #showAny(position = 0): void {
-    const file = this.#files[Math.min(position, this.#files.length - 1)];
-    if (file && !this.#active && this.#isReady && this.#openings === 0) this.activate(file);
+    if (this.#active || !this.#isReady || this.#openings > 0 || this.#held > 0) return;
+    const first = this.#files.find((file) => file === this.#first);
+    const file = first ?? this.#files[Math.min(position, this.#files.length - 1)];
+    this.#first = null;
+    if (file) this.#activate(file);
+  }
+
+  // ------------------------------------------------------------ named sessions
+
+  /** The user does something in this tab: from now on nobody else moves what it shows. */
+  #used(): void {
+    // Files of a session that is just being opened wait for their places.
+    if (this.#held === 0) this.#fresh.clear();
+  }
+
+  /**
+   * Another session is open, or none, or something about it is new. The files that came
+   * with it get their places back; all others stay as they are.
+   */
+  #takeSession(saved: OpenSession | null, isStart = false): void {
+    this.#act(() => {
+      const isOther = saved?.id !== this.#saved?.id;
+      this.#saved = saved;
+      this.emit('session');
+      if (isOther) {
+        this.#history = [];
+        this.#isHistoryFull = false;
+        this.emit('history');
+      }
+      const restored = new Set<TabFile>();
+      for (const file of saved ? this.#fresh : []) if (this.#restore(file, saved)) restored.add(file);
+      const active = this.#active;
+      if (!active || this.#fresh.has(active)) {
+        const wanted = this.#files.find(({ info }) => info.path === saved?.view.active);
+        const first = wanted ?? active ?? this.#files[0] ?? null;
+        if (!this.#isReady) this.#first = first;
+        else if (first && first !== active) this.#activate(first);
+        else if (first && restored.has(first)) this.#show();
+      }
+      this.#fresh.clear();
+      if (isOther && saved && !isStart && this.#switching === 0) {
+        this.tell(`Session ${saved.name} was opened in another tab`);
+      }
+    });
+  }
+
+  /** Says whether the file has other places now. */
+  #restore(file: TabFile, saved: OpenSession | null): boolean {
+    const places = saved ? placesFor(saved.view, file.info.path) : [];
+    const before = file.places;
+    if (!file.restore(places, this.#depth)) return false;
+    for (const place of before) this.#drop(place);
+    return true;
+  }
+
+  /** `null` leaves the session. Rejects with a `RequestError`; `busy`: ask, then `force`. */
+  async openSession(id: SessionId | null, force = false): Promise<void> {
+    // The server would do nothing, and send no event.
+    if (id === (this.#saved?.id ?? null)) return;
+    const fields = { session: id, ...(force && { force }) };
+    await this.#untilTold(() => this.client.request('session.open', fields), true);
+  }
+
+  async createSession(name: string, files: SessionFiles, force = false): Promise<void> {
+    const fields = { name, files, ...(force && { force }) };
+    await this.#untilTold(() => this.client.request('session.create', fields), true);
+  }
+
+  /** Missing files, in one request. `path` only with `move`. */
+  async mendFiles(files: readonly string[], how: MendHow, path?: string): Promise<void> {
+    const fields = { files: [...files], how, ...(path !== undefined && { path }) };
+    await this.#untilTold(() => this.client.request('session.mend', fields), false);
+  }
+
+  /** Runs a request that `session.updated` follows, and waits for that too. */
+  async #untilTold(request: () => Promise<unknown>, isSwitch: boolean): Promise<void> {
+    const { client } = this;
+    const stops: (() => void)[] = [];
+    // The event may come before the answer was read. Without a connection it never comes.
+    const told = new Promise<void>((resolve) => {
+      stops.push(
+        client.on('session.updated', () => resolve()),
+        client.onState(() => resolve()),
+      );
+    });
+    this.#held += 1;
+    if (isSwitch) this.#switching += 1;
+    try {
+      await request();
+      await told;
+    } finally {
+      for (const stop of stops) stop();
+      this.#held -= 1;
+      if (isSwitch) this.#switching -= 1;
+      this.#act(() => this.#showAny());
+    }
   }
 
   #changedOnDisk(event: FileChanged): void {
@@ -516,6 +653,7 @@ export class Session {
       void this.#open(place);
     }
     this.#loadProfile(place);
+    this.#loadName(place);
   }
 
   #drop(place: TabPlace): void {
@@ -560,7 +698,7 @@ export class Session {
     const isFirst = place.windows === null;
     place.opening = null;
     place.takeView(windows, stopCount);
-    place.filter = text ? { text, highlights: view.highlights ?? [] } : null;
+    place.filter = text ? { text, highlights: view.highlights ?? [], unindexed: view.unindexed ?? [] } : null;
     place.count = early.count ?? null;
     place.isBroken = early.isBroken ?? false;
     if (view.records !== null) place.progress((view.end ?? 0) - view.start, view.records, true);
@@ -913,6 +1051,22 @@ export class Session {
     }
   }
 
+  /**
+   * A session names a list in a document by an id, which means nothing to the user. Its
+   * name stands in the profile of the document.
+   */
+  async #loadName({ file, path }: TabPlace): Promise<void> {
+    const [id] = path;
+    if (id === undefined || file.info.kind !== 'json' || file.hasLabel([id])) return;
+    if (this.client.state !== 'open') return;
+    const fields = { file: file.info.id, container: [] };
+    const profile = await this.client.request('profile.get', fields).catch(() => null);
+    const member = profile?.members?.find((member) => member.id === id);
+    if (!member || file.hasLabel([id])) return;
+    file.setLabel([id], member.key);
+    if (file === this.#active) this.emit('files');
+  }
+
   #profileReady({ file, container }: ProfileReady): void {
     const place = this.#place;
     if (place && place === this.#fileOf(file)?.knownPlace(container)) this.#loadProfile(place);
@@ -933,8 +1087,12 @@ export class Session {
       this.#hasLostViews = false;
       for (const file of this.#files) for (const place of file.places) this.#drop(place);
       const active = this.#active;
+      this.#held += 1; // another session may be open by now: its places come first
       this.#takeFiles(client.hello?.files ?? []);
+      this.#held -= 1;
+      this.#takeSession(client.hello?.session ?? null);
       if (active && active === this.#active) this.#show();
+      else this.#showAny();
     });
   }
 

@@ -1,0 +1,355 @@
+// @vitest-environment happy-dom
+// The named session in the page: what it brings back, what is saved, and its actions.
+// The page runs on the demo server, with the real data view.
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { SampleFile } from '../src/demo/data.ts';
+import { type DemoOptions, DemoServer, type DemoSession } from '../src/demo/server.ts';
+import type { FileTab } from '../src/files.ts';
+import type { ContainerPath, SessionView } from '../src/protocol/index.ts';
+import { Session } from '../src/session.ts';
+import { failure, TestBackend, testClient, until } from './backend.ts';
+import { settle } from './connect.ts';
+import { fileOf, giveSizes, type Shown, showView } from './view.ts';
+
+const shownViews: Shown[] = [];
+const others: Session[] = [];
+beforeEach(giveSizes);
+afterEach(() => {
+  for (const { client } of [...shownViews.splice(0), ...others.splice(0)]) client.close();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const object = (n: number) => JSON.stringify({ n, odd: n % 2 === 1 });
+/** `/numbers.jsonl`: a thousand lines with `n` from 0. */
+const LINES: SampleFile = {
+  ...fileOf(Array.from({ length: 1_000 }, (_, n) => object(n))),
+  name: 'numbers.jsonl',
+};
+/** `/lists.json`: the lists `a` with 500 objects and `b`. */
+const LISTS: SampleFile = {
+  ...{ dir: '/', name: 'lists.json', kind: 'json', sizeLabel: '' },
+  content: [
+    { key: 'a', value: `[${Array.from({ length: 500 }, (_, n) => object(n)).join(', ')}]` },
+    { key: 'b', value: '[5, 6]' },
+  ],
+};
+const THIRD: SampleFile = { ...fileOf(['{"n": 1}', '{"n": 2}']), name: 'third.jsonl' };
+const SAMPLES = [LINES, LISTS, THIRD];
+const [NUMBERS, DOCUMENT, OTHER] = ['/numbers.jsonl', '/lists.json', '/third.jsonl'];
+
+/** The path of the list `a`, and the id of a record in a container. */
+const probe = new DemoServer({ samples: SAMPLES });
+const listA: ContainerPath = [probe.rootOf(DOCUMENT)?.record(0).id ?? ''];
+const idIn = (path: string, index: number, isList = false): string => {
+  const root = probe.rootOf(path);
+  return (isList ? root?.record(0).inside() : root)?.record(index).id ?? '';
+};
+
+/** The document is zoomed into `a`, with a filter, somewhere in the middle; the lines are at record 401. */
+const VIEW: SessionView = {
+  active: DOCUMENT,
+  places: [
+    { file: NUMBERS, container: [], anchor: { id: idIn(NUMBERS, 400), line: 0, px: 0 }, fraction: 0.4 },
+    {
+      ...{ file: DOCUMENT, container: listA, filter: 'n >= 100', fraction: 0.5 },
+      anchor: { id: idIn(DOCUMENT, 250, true), line: 0, px: 4 },
+    },
+    { file: DOCUMENT, container: [], fraction: 0 },
+  ],
+};
+const WORK: DemoSession = { name: 'work', files: [NUMBERS, DOCUMENT], view: VIEW };
+const EMPTY: DemoSession = { name: 'empty', files: [OTHER] };
+
+/** A page with a data view. `work` is open from the start, unless other sessions are given. */
+async function show(options: DemoOptions = {}, prepare?: (backend: TestBackend) => void) {
+  const sessions = [{ ...WORK, state: 'open' as const }, EMPTY];
+  const shown = await showView({ samples: SAMPLES, sessions, ...options }, {}, prepare);
+  shownViews.push(shown);
+  if (shown.session.place) await until(() => shown.rows().length > 0, 'the rows');
+  await settle();
+  const { session, backend } = shown;
+  const notices: (string | null)[] = [];
+  session.on('notice', () => notices.push(session.notice));
+  return {
+    ...shown,
+    notices,
+    idOf: async (name: string) =>
+      (await session.client.request('session.list', {})).sessions.find((one) => one.name === name)?.id ?? '',
+    file: (path: string) => session.files.find(({ info }) => info.path === path) as FileTab,
+    opened: () => backend.requests('view.open').map(({ container, spec }) => [container, spec]),
+  };
+}
+
+/** One more tab of the same server, without a data view. */
+async function second({ backend }: { backend: TestBackend }) {
+  const own = new TestBackend(backend.server);
+  const session = new Session(testClient(own));
+  others.push(session);
+  const notices: (string | null)[] = [];
+  session.on('notice', () => notices.push(session.notice));
+  await session.start();
+  await settle();
+  own.sent.length = 0;
+  return { session, backend: own, notices };
+}
+
+const active = (session: Session) => session.active?.info.path;
+const paths = (session: Session) => session.files.map(({ info }) => info.path);
+
+// ---------------------------------------------------------------- restoring
+
+it('a session comes back', async () => {
+  const { session, backend, numbers, anchor, notices } = await show();
+  expect(session.saved).toMatchObject({ name: 'work', missing: [] });
+  expect(active(session)).toBe(DOCUMENT);
+  expect(session.place).toMatchObject({
+    path: listA,
+    draft: 'n >= 100',
+    isDraft: false,
+    filter: { text: 'n >= 100', unindexed: [] },
+  });
+  expect(numbers()[0]).toBe('251');
+  expect(anchor()).toEqual({ id: idIn(DOCUMENT, 250, true), line: 0, px: 4 });
+  expect(backend.requests('view.open')).toHaveLength(1);
+  expect(backend.requests('view.window')[0]).toMatchObject({ from: { id: idIn(DOCUMENT, 250, true) } });
+  await until(() => session.place?.count?.done === true, 'the count');
+  expect(session.place?.count?.matched).toBe(400);
+  expect(notices).toEqual([]);
+});
+
+it('other files come back when they are activated', async () => {
+  const shown = await show();
+  const { session, backend, file, numbers } = shown;
+  const lines = file(NUMBERS);
+  expect(backend.requests('view.open').map((request) => request.file)).toEqual([file(DOCUMENT).info.id]);
+  backend.sent.length = 0;
+  session.activate(lines);
+  await until(() => numbers()[0] === '401', 'the place');
+  expect(backend.requests('view.window')[0]).toMatchObject({ from: { id: idIn(NUMBERS, 400) } });
+  // The document itself was looked at too.
+  expect(file(DOCUMENT).places.map(({ path }) => path)).toEqual([[], listA]);
+});
+
+it('a restored list has its name in the breadcrumb', async () => {
+  const { session, backend } = await show();
+  await until(() => session.place?.crumbs.at(-1)?.label === 'a', 'the name');
+  expect(session.place?.crumbs.map(({ label }) => label)).toEqual(['lists.json', 'a']);
+  expect(backend.requests('profile.get').map(({ container }) => container)).toEqual([listA, []]);
+});
+
+it('a record that is gone leads to its share', async () => {
+  const { backend, numbers } = await show({}, (backend) => {
+    backend.reply = (message) =>
+      message.op === 'view.window' && 'id' in message.from && backend.count('view.window') === 1
+        ? failure('bad_id')
+        : undefined;
+  });
+  expect(backend.requests('view.window')[1]?.from).toEqual({ fraction: 0.5 });
+  expect(Number(numbers()[0])).toBeGreaterThan(240);
+  expect(Number(numbers()[0])).toBeLessThan(260);
+});
+
+it('a container that is gone leads to the file', async () => {
+  const container = [...listA, 3, 'nothing'];
+  const view = { active: DOCUMENT, places: [{ file: DOCUMENT, container, fraction: 0.5 }] };
+  const { session } = await show({ sessions: [{ ...WORK, view, state: 'open' }] });
+  await until(() => Boolean(session.place?.windows), 'the view');
+  expect(session.place?.path).toEqual([...listA, 3]);
+  expect(session.notice).toBe('This part of the file is gone.');
+});
+
+it('a filter that does not compile becomes a draft', async () => {
+  const places = [{ file: NUMBERS, container: [], filter: 'n ==', fraction: 0 }];
+  const { session, numbers, opened } = await show({
+    sessions: [{ ...WORK, view: { active: NUMBERS, places }, state: 'open' }],
+  });
+  await until(() => numbers()[0] === '1', 'all records');
+  expect(session.place).toMatchObject({
+    ...{ filter: null, draft: 'n ==', isDraft: true },
+    refused: { message: 'Expected a value after "=="', start: 4, end: 4 },
+  });
+  expect(opened()).toEqual([
+    [[], { mode: 'filter', text: 'n ==' }],
+    [[], null],
+  ]);
+});
+
+it('another tab that did not ask is told', async () => {
+  const shown = await show({ sessions: [WORK, EMPTY] });
+  const tab = await second(shown);
+  const told = vi.fn();
+  tab.session.on('session', told);
+  await shown.session.openSession(await shown.idOf('work'));
+  await until(() => tab.session.place?.filter?.text === 'n >= 100', 'the place');
+  expect(told).toHaveBeenCalledOnce();
+  expect(tab.notices).toEqual(['Session work was opened in another tab']);
+  expect(shown.notices).toEqual([]);
+  expect(tab.session.saved?.name).toBe('work');
+  expect([active(tab.session), tab.session.place?.path]).toEqual([DOCUMENT, listA]);
+
+  // A new name is no other session.
+  await shown.session.client.request('session.rename', { session: await shown.idOf('work'), name: 'job' });
+  await until(() => tab.session.saved?.name === 'job', 'the name');
+  expect(tab.notices).toHaveLength(1);
+
+  await shown.session.openSession(null);
+  await until(() => tab.session.saved === null, 'the end');
+  expect([paths(tab.session), tab.session.place]).toEqual([[], null]);
+  expect(tab.notices).toHaveLength(1);
+});
+
+it('a lost connection keeps the place', async () => {
+  const { session, backend, numbers, notices } = await show();
+  session.goTo({ number: 400 });
+  await until(() => numbers()[0] === '400', 'the jump');
+  await session.setFilter('n >= 200');
+  backend.sent.length = 0;
+  backend.lose();
+  await until(() => session.client.state === 'open' && backend.count('view.open') > 0, 'the connection');
+  await settle();
+  expect(session.place).toMatchObject({ path: listA, filter: { text: 'n >= 200' } });
+  expect(numbers()[0]).toBe('400');
+  expect(backend.count('view.open')).toBe(1);
+  expect(session.saved?.name).toBe('work');
+  expect(notices).toEqual([]);
+});
+
+it('a session that was opened while the connection was lost is there afterwards', async () => {
+  const shown = await show();
+  const { session, backend, notices } = shown;
+  const tab = await second(shown);
+  const id = await shown.idOf('empty');
+  backend.lose();
+  await tab.session.openSession(id);
+  await until(() => session.saved?.name === 'empty', 'the other session');
+  await until(() => Boolean(session.place?.windows), 'the view');
+  expect(active(session)).toBe(OTHER);
+  expect(notices).toEqual(['Session empty was opened in another tab']);
+});
+
+/** The demo sends the events before the page has read the answer. A real connection does not. */
+it.each(['before the answer', 'after it'])('the events may come %s', async (order) => {
+  const shown = await show({ sessions: [WORK, EMPTY] });
+  const { session, backend, numbers } = shown;
+  const id = await shown.idOf('work');
+  let switched = Promise.resolve();
+  if (order === 'after it') {
+    // The same messages, one turn of the event loop for each.
+    const tab = await second(shown);
+    const messages: object[] = [];
+    tab.session.client.on('files.updated', (event) => messages.push(event));
+    tab.session.client.on('session.updated', (event) => messages.push(event));
+    const mute = vi.spyOn([...backend.server.tabs][0] as never as { send(): void }, 'send');
+    mute.mockImplementation(() => {});
+    await tab.session.client.request('session.open', { session: id });
+    await settle();
+    mute.mockRestore();
+    const opened = messages.at(-1) as { session: object };
+    backend.sent.length = 0;
+    backend.reply = ({ op }) => (op === 'session.open' ? { session: opened.session } : undefined);
+    switched = session.openSession(id);
+    await until(() => backend.count('session.open') === 1);
+    await settle();
+    for (const message of messages) {
+      backend.push(message);
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+  } else {
+    backend.sent.length = 0;
+    switched = session.openSession(id);
+  }
+  await switched;
+  expect(session.saved?.name).toBe('work'); // the state is whole
+  expect(active(session)).toBe(DOCUMENT);
+  await until(() => numbers()[0] === '251', 'the place');
+  await settle();
+  // In the second case the server has closed the old file for some time already.
+  const isHere = (id: number) => session.files.some(({ info }) => info.id === id);
+  const opened = backend.requests('view.open').filter(({ file }) => isHere(file));
+  expect(opened.map(({ container, spec }) => [container, spec])).toEqual([
+    [listA, { mode: 'filter', text: 'n >= 100' }],
+  ]);
+});
+
+it('a session that is made from open files moves nothing', async () => {
+  const shown = await show({ sessions: [WORK] });
+  const tab = await second(shown);
+  const { session, backend } = shown;
+  await session.setFilter('n >= 10');
+  await settle();
+  backend.sent.length = 0;
+  const place = session.place;
+  const elsewhere = tab.session.place;
+  await session.createSession('mine', 'current');
+  await until(() => tab.session.saved?.name === 'mine', 'the other tab');
+  await settle();
+  expect(session.saved).toMatchObject({ name: 'mine' });
+  expect([session.place, tab.session.place]).toEqual([place, elsewhere]);
+  expect(session.place?.filter?.text).toBe('n >= 10');
+  expect(backend.count('view.open') + tab.backend.count('view.open')).toBe(0);
+  expect(tab.notices).toEqual(['Session mine was opened in another tab']);
+
+  await session.createSession('blank', 'none');
+  expect([paths(session), session.saved?.name]).toEqual([[], 'blank']);
+});
+
+it('the active file may be missing', async () => {
+  const { session } = await show({
+    sessions: [
+      {
+        ...WORK,
+        files: ['/gone.jsonl', NUMBERS, DOCUMENT],
+        view: { ...VIEW, active: '/gone.jsonl' },
+        state: 'open',
+      },
+    ],
+  });
+  expect(session.saved?.missing.map(({ path }) => path)).toEqual(['/gone.jsonl']);
+  expect(active(session)).toBe(NUMBERS);
+  expect(session.place?.anchor?.id).toBe(idIn(NUMBERS, 400));
+});
+
+it('a file that was mended comes back to its place', async () => {
+  const sessions: DemoSession[] = [{ ...WORK, held: [DOCUMENT], state: 'open' }];
+  const { session, backend, file, place } = await show({ sessions });
+  expect(active(session)).toBe(NUMBERS);
+  const before = place();
+  backend.sent.length = 0;
+  await session.mendFiles([DOCUMENT], 'open');
+  expect(backend.requests('session.mend')).toEqual([
+    expect.objectContaining({ files: [DOCUMENT], how: 'open' }),
+  ]);
+  expect(session.saved?.missing).toEqual([]);
+  expect(session.place).toBe(before);
+  expect(file(DOCUMENT).place).toMatchObject({ path: listA, filter: { text: 'n >= 100' } });
+  expect(backend.count('view.open')).toBe(0);
+});
+
+it('a refused switch leaves everything', async () => {
+  const shown = await show({ sessions: [WORK, { ...EMPTY, state: 'elsewhere' }], exporting: true });
+  const { session } = shown;
+  const [before, place] = [paths(session), session.place];
+  await expect(session.openSession(await shown.idOf('empty'))).rejects.toMatchObject({
+    code: 'session_busy',
+  });
+  await expect(session.openSession(await shown.idOf('work'))).rejects.toMatchObject({ code: 'busy' });
+  expect([paths(session), session.place, session.saved]).toEqual([before, place, null]);
+  // Nothing is held back any more: when the file is closed, the next one is shown.
+  await session.close(session.active as FileTab);
+  expect(active(session)).toBe(DOCUMENT);
+  await session.openSession(await shown.idOf('work'), true);
+  expect(session.saved?.name).toBe('work');
+});
+
+it('a file that is opened again starts anew', async () => {
+  const { session, file, numbers } = await show();
+  await session.close(file(NUMBERS));
+  await session.openFiles([NUMBERS]);
+  await until(() => numbers()[0] === '1', 'the start');
+  await session.client.request('session.rename', { session: session.saved?.id ?? '', name: 'job' });
+  await settle();
+  expect(session.place).toMatchObject({ filter: null, path: [] });
+  expect(numbers()[0]).toBe('1');
+});

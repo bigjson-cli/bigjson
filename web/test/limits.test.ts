@@ -88,8 +88,8 @@ it.each([
 });
 
 describe('limits equal the Rust file', () => {
-  it('all seven are there', () => {
-    expect(Object.keys(ui)).toHaveLength(7);
+  it('all ten are there', () => {
+    expect(Object.keys(ui)).toHaveLength(10);
   });
 
   it.each(Object.entries(ui))('%s', (name, value) => {
