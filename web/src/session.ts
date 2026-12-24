@@ -620,8 +620,9 @@ export class Session {
         // What was typed meanwhile is another text.
         if (place.draft.trim() === text) {
           const before = place.draft.indexOf(text);
-          const { start, end } = span ?? { start: 0, end: text.length };
-          place.refused = { message, start: before + start, end: before + end };
+          place.refused = span
+            ? { message, start: before + span.start, end: before + span.end }
+            : { message };
         }
         if (!place.windows) void this.#open(place);
       } else if (!place.windows) {

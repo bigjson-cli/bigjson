@@ -60,11 +60,14 @@ export interface AppliedFilter {
   readonly highlights: readonly Highlight[];
 }
 
-/** Why the newest text was not applied. `start` and `end` are positions in that text. */
+/**
+ * Why the newest text was not applied. `start` and `end` are positions in that text,
+ * and are left out when the reason is about no place in it.
+ */
 export interface Refused {
   readonly message: string;
-  readonly start: number;
-  readonly end: number;
+  readonly start?: number;
+  readonly end?: number;
 }
 
 /** One container of one file, as this tab sees it. It lives as long as the file is open. */
