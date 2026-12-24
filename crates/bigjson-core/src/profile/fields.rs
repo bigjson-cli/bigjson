@@ -852,14 +852,19 @@ fn measured(mut kept: Kept, node: &Node) -> (Numbers, NumberEvidence) {
         kept.filter(|entry| suggest::greater(entry.1.equal, bound))
             .count() as u64
     };
+    // Those too long to be kept are all known, so they are counted.
+    let long_above = |bound: Equal| {
+        let long = node.long_numbers.iter();
+        long.filter(|&&number| suggest::greater(number, bound))
+            .count() as u64
+    };
     let mut bound = numbers.p95.clone();
     let p95 = Number::written(&bound).equal;
     let above = if !numbers.estimated {
-        let long = node.long_numbers.iter();
-        let long = long.filter(|&&number| suggest::greater(number, p95));
-        count(above(p95) + long.count() as u64)
+        count(above(p95) + long_above(p95))
     } else {
-        let mut found = above(p95);
+        let mut end = p95;
+        let mut found = above(end);
         if found == 0 {
             // So much was thrown away that the percentile is the largest that
             // was kept. The next kept number below it is the bound, so that
@@ -868,12 +873,12 @@ fn measured(mut kept: Kept, node: &Node) -> (Numbers, NumberEvidence) {
             let mut below = below.filter(|entry| suggest::greater(p95, entry.1.equal));
             if let Some(entry) = below.next() {
                 bound = entry.2.to_string();
-                found = above(entry.1.equal);
+                end = entry.1.equal;
+                found = above(end);
             }
         }
-        // The same part of all numbers as of the kept ones.
-        let total = kept.seen + node.long_numbers.len() as u64;
-        share(found, kept.list.len() as u64) * count(total)
+        // The same part of the short numbers as of the kept ones.
+        share(found, kept.list.len() as u64) * count(kept.seen) + count(long_above(end))
     };
     let evidence = NumberEvidence {
         many: node.different.is_none(),
