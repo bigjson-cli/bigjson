@@ -23,6 +23,7 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
 use super::App;
+use super::connection::Closer;
 use crate::failure::Failure;
 use crate::folders::{create_private_folder, is_real_folder, random_name};
 use crate::protocol::ErrorCode;
@@ -291,7 +292,7 @@ struct Sending {
 /// The file behind `id`, which is then used up, also when the connection breaks.
 /// When the server stops, a download gets the time that every request gets.
 /// `None` when nothing is offered under it, whatever the reason.
-pub(super) async fn download(app: &App, id: &str) -> Option<Response> {
+pub(super) async fn download(app: &App, id: &str, closer: Closer) -> Option<Response> {
     let Offer {
         file: own, name, ..
     } = app.downloads.take(id)?;
@@ -315,14 +316,20 @@ pub(super) async fn download(app: &App, id: &str) -> Option<Response> {
     // browser takes nothing, so the body could not see that this lasts too long.
     let (sender, parts) = mpsc::channel(WAITING_PARTS);
     let pause_max = app.hooks.download_pause_max.unwrap_or(PAUSE_MAX);
-    tokio::spawn(send(sending, sender, pause_max));
+    tokio::spawn(send(sending, sender, pause_max, closer));
     let body = Body::from_stream(stream::try_unfold((parts, size), next_part));
     Some((headers, body).into_response())
 }
 
 /// Reads the file until all of it is sent, reading fails, the browser is gone,
-/// or it has taken nothing for `pause_max`.
-async fn send(mut sending: Sending, sender: mpsc::Sender<Bytes>, pause_max: Duration) {
+/// or it has taken nothing for `pause_max`. In the last case the connection is
+/// closed, too.
+async fn send(
+    mut sending: Sending,
+    sender: mpsc::Sender<Bytes>,
+    pause_max: Duration,
+    closer: Closer,
+) {
     while sending.left > 0 {
         let mut part = Vec::with_capacity(PART_BYTES);
         let mut rest = (&mut sending.file).take(sending.left);
@@ -331,9 +338,11 @@ async fn send(mut sending: Sending, sender: mpsc::Sender<Bytes>, pause_max: Dura
             _ => return,
         };
         sending.left -= read as u64;
-        let sent = tokio::time::timeout(pause_max, sender.send(part.into())).await;
-        if !matches!(sent, Ok(Ok(()))) {
-            return;
+        match tokio::time::timeout(pause_max, sender.send(part.into())).await {
+            Ok(Ok(())) => {}
+            // The browser is gone.
+            Ok(Err(_)) => return,
+            Err(_) => return closer.close(),
         }
     }
 }

@@ -5,7 +5,7 @@
 mod support;
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -257,6 +257,11 @@ fn a_download_that_nobody_reads_is_ended() {
         running_downloads(server.running()) == 0
     });
     assert!(is_empty(&folder(&server.place)));
+    // The server closes the connection by itself. A client that still reads
+    // nothing learns it when it writes.
+    wait_until("the connection is closed", || {
+        (&stream).write_all(b"x").is_err()
+    });
     let mut rest = Vec::new();
     // The connection may also be reset.
     let _ = stream.read_to_end(&mut rest);
