@@ -99,15 +99,21 @@ impl Folders {
         }
     }
 
-    /// Empties `index` and `copies`. A folder that is not there is no error.
+    /// Empties `index`, `copies` and [`downloads`](Self::downloads). A folder
+    /// that is not there is no error. One that is a link is left as it is: what
+    /// lies behind it need not be bigjson's.
     ///
     /// # Errors
     ///
-    /// `internal` when something cannot be deleted. Everything else is deleted
-    /// all the same.
+    /// `internal` when something cannot be deleted, or when a folder is a link.
+    /// Everything else is deleted all the same.
     pub fn clear_cache(&self) -> Result<(), Failure> {
-        // Both run, also when the first one fails.
-        let results = [empty(&self.index), empty(&self.copies)];
+        // All run, also when the first one fails.
+        let results = [
+            empty(&self.index),
+            empty(&self.named_copies()),
+            empty(&self.downloads()),
+        ];
         results
             .into_iter()
             .collect::<io::Result<()>>()
@@ -119,10 +125,29 @@ impl Folders {
             })
     }
 
+    /// Exports that wait for their download. The folder lies beside the copies,
+    /// and not among them: those stay for days, and every `--root` allows them.
+    ///
+    /// It is named from `index` and not from `copies`: that one is canonical, so
+    /// when it is a link, what lies beside it is the user's.
+    #[must_use]
+    pub fn downloads(&self) -> PathBuf {
+        self.index.with_file_name("downloads")
+    }
+
+    /// `copies` by its name in the cache, which may be a link.
+    fn named_copies(&self) -> PathBuf {
+        self.index.with_file_name("copies")
+    }
+
     /// Deletes copies that are [`UPLOADED_COPY_MAX_AGE`] old or older at `now`,
     /// each together with its name file. Returns how many copies; name files
-    /// are not counted. A copy that cannot be deleted is skipped.
+    /// are not counted. A copy that cannot be deleted is skipped. Nothing is
+    /// deleted when the folder is a link.
     pub fn remove_old_copies(&self, now: SystemTime) -> usize {
+        if !is_real_folder(&self.named_copies()) {
+            return 0;
+        }
         let Ok(entries) = fs::read_dir(&self.copies) else {
             return 0;
         };
@@ -204,8 +229,21 @@ fn canonical(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Whether there is a folder at the path itself, and not a link to one. bigjson
+/// makes no links, so what lies behind one is not its own.
+pub(crate) fn is_real_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|facts| facts.is_dir())
+}
+
 /// Deletes what is in a folder. Goes on after a failure and gives the first one.
+/// The folder itself must not be a link.
 fn empty(folder: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(folder).is_ok() && !is_real_folder(folder) {
+        return Err(io::Error::other(format!(
+            "{} is not a folder but a link or a file, so it is left as it is",
+            folder.display()
+        )));
+    }
     let entries = match fs::read_dir(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         entries => entries?,

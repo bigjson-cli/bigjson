@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{FromRequestParts, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY, SET_COOKIE,
     X_CONTENT_TYPE_OPTIONS,
@@ -19,6 +19,7 @@ use bigjson_core::limits::MESSAGE_MAX_BYTES;
 
 use super::App;
 use super::access::{Host, has_cookie, is_own_origin, token_of_link};
+use super::connection::Closer;
 use super::download::download;
 use super::upload::upload;
 use crate::{assets, session};
@@ -99,14 +100,23 @@ async fn route(app: &Arc<App>, host: &Host, parts: &mut Parts, body: Body) -> Re
         (false, "/upload") if parts.method == Method::POST => {
             upload(app, &parts.headers, body).await
         }
-        (true, path) if path.starts_with(DOWNLOAD) => download(app, &path[DOWNLOAD.len()..])
-            .await
-            .unwrap_or_else(not_found),
+        (true, path) if path.starts_with(DOWNLOAD) => {
+            download(app, &path[DOWNLOAD.len()..], closer_of(parts))
+                .await
+                .unwrap_or_else(not_found)
+        }
         (_, path) if matches!(path, "/" | "/ws" | "/upload") || path.starts_with(DOWNLOAD) => {
             plain(StatusCode::METHOD_NOT_ALLOWED, "This is not possible here.")
         }
         _ => not_found(),
     }
+}
+
+/// Closes the connection of this request. Every request has one: `server` serves
+/// with it.
+fn closer_of(parts: &Parts) -> Closer {
+    let closer = parts.extensions.get::<ConnectInfo<Closer>>();
+    closer.map(|closer| closer.0.clone()).unwrap_or_default()
 }
 
 async fn page(app: &Arc<App>) -> Response {

@@ -1,5 +1,7 @@
 //! One error type for everything that the server reports to a page.
 
+use std::fmt::Display;
+
 use bigjson_core::cond::ConditionError;
 use bigjson_core::error::{Error, ErrorCode};
 
@@ -24,6 +26,29 @@ impl Failure {
             code,
             message: message.into(),
             span: None,
+        }
+    }
+
+    /// Why an export that becomes a download failed. Its file lies in a folder
+    /// of bigjson under a random name, which says nothing to the user, so the
+    /// message calls it the download.
+    #[must_use]
+    pub fn of_download(error: Error) -> Self {
+        let not_written = |reason: &dyn Display| {
+            Self::new(
+                protocol::ErrorCode::WriteFailed,
+                format!("The download cannot be written: {reason}"),
+            )
+        };
+        match error {
+            Error::NoSpace { .. } => Self::new(
+                protocol::ErrorCode::NoSpace,
+                "There is not enough space for the download",
+            ),
+            Error::Write { reason, .. } => not_written(&reason),
+            // Nobody is to be asked whether to replace it.
+            Error::Exists { .. } => not_written(&"its name is taken"),
+            error => error.into(),
         }
     }
 }
@@ -129,6 +154,39 @@ mod tests {
             failure.message,
             format!("There is not enough space for {shown}")
         );
+    }
+
+    #[test]
+    fn a_failed_download_does_not_show_where_it_was_written() {
+        let path = || std::path::PathBuf::from("/data/cache/downloads/0123456789abcdef");
+        for (error, code, message) in [
+            (
+                Error::NoSpace { path: path() },
+                protocol::ErrorCode::NoSpace,
+                "There is not enough space for the download",
+            ),
+            (
+                Error::Write {
+                    path: path(),
+                    reason: std::io::Error::other("the disk is gone"),
+                },
+                protocol::ErrorCode::WriteFailed,
+                "The download cannot be written: the disk is gone",
+            ),
+            (
+                Error::Exists { path: path() },
+                protocol::ErrorCode::WriteFailed,
+                "The download cannot be written: its name is taken",
+            ),
+            (
+                Error::Changed,
+                protocol::ErrorCode::Changed,
+                "The file changed since it was opened",
+            ),
+        ] {
+            let failure = Failure::of_download(error);
+            assert_eq!(failure, Failure::new(code, message));
+        }
     }
 
     #[test]
