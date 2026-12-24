@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use super::{Candidate, Filtered, News, Passes, RecordTest, Verdict};
+use super::{Answered, Candidate, Filtered, News, Passes, RecordTest, Verdict};
 use crate::cancel::Cancel;
 use crate::cond::{self, Condition, Content, Subject};
 use crate::container::{
@@ -14,7 +14,9 @@ use crate::container::{
 use crate::error::Error;
 use crate::jsonl::Lines;
 use crate::kind::ContainerKind;
+use crate::scan::validate;
 use crate::source::{Identity, ReadAt};
+use crate::span::Span;
 use crate::truth::Truth;
 
 /// How long a test waits for another thread before it fails.
@@ -321,6 +323,107 @@ impl RecordTest for ByCondition {
     fn needs_number(&self) -> bool {
         self.0.reads().meta.contains(&cond::MetaField::Line)
     }
+}
+
+/// A test that does chunks as a whole, and asks another one about single records.
+pub(super) struct ByChunk<F> {
+    pub(super) records: Arc<dyn RecordTest>,
+    pub(super) whole: F,
+    pub(super) is_kept: bool,
+}
+
+impl<F> ByChunk<F>
+where
+    F: Fn(&dyn Container, &Chunk, Walk<'_>) -> Result<Option<Answered>, Error> + Send + Sync,
+{
+    pub(super) fn new(records: Arc<dyn RecordTest>, whole: F) -> Arc<Self> {
+        Arc::new(Self {
+            records,
+            whole,
+            is_kept: true,
+        })
+    }
+}
+
+impl<F> RecordTest for ByChunk<F>
+where
+    F: Fn(&dyn Container, &Chunk, Walk<'_>) -> Result<Option<Answered>, Error> + Send + Sync,
+{
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        self.records.test(record, cancel)
+    }
+
+    fn cannot_match(&self, text: &[u8]) -> bool {
+        self.records.cannot_match(text)
+    }
+
+    fn needs_number(&self) -> bool {
+        self.records.needs_number()
+    }
+
+    fn whole_chunk(
+        &self,
+        container: &dyn Container,
+        chunk: &Chunk,
+        how: Walk<'_>,
+    ) -> Result<Option<Answered>, Error> {
+        (self.whole)(container, chunk, how)
+    }
+
+    fn is_kept(&self) -> bool {
+        self.is_kept
+    }
+}
+
+pub(super) fn set_bit(bits: &mut [u64], position: u32) {
+    bits[position as usize / 64] |= 1 << (position % 64);
+}
+
+/// What an index would say about a chunk: that of a test on each record. Nothing is
+/// said about the records that `is_open` picks, and about those that were not read.
+pub(super) fn answer(
+    container: &dyn Container,
+    chunk: &Chunk,
+    how: Walk<'_>,
+    test: &dyn RecordTest,
+    is_open: &dyn Fn(u32) -> bool,
+) -> Result<Answered, Error> {
+    let mut all: Vec<(u64, bool, bool, bool)> = Vec::new();
+    let mut last_end = None;
+    let records = container.walk(chunk, how, &mut |walked| {
+        let candidate = Candidate {
+            text: walked.text,
+            bytes: walked.record.text().map_or(0, Span::len),
+            number: walked.record.number.exact(),
+            key: walked.key.as_deref(),
+        };
+        let is_match = test.test(&candidate, how.cancel)?.truth.is_true();
+        let is_open = is_open(walked.position) || walked.text.is_none();
+        let is_valid = walked.text.is_some_and(|text| validate(text).is_ok());
+        last_end = walked.record.text_end;
+        all.push((walked.record.start, is_match, is_open, is_valid));
+        Ok(())
+    })?;
+    let words = records.div_ceil(64) as usize;
+    let mut answered = Answered {
+        records,
+        matches: vec![0; words],
+        open: vec![0; words],
+        valid: vec![0; words],
+        starts: all.iter().map(|record| record.0).collect(),
+        is_open_ended: last_end == Some(container.extent().span.end),
+    };
+    for ((_, is_match, is_open, is_valid), position) in all.into_iter().zip(0..) {
+        if is_open {
+            set_bit(&mut answered.open, position);
+        } else if is_match {
+            set_bit(&mut answered.matches, position);
+        }
+        if is_valid {
+            set_bit(&mut answered.valid, position);
+        }
+    }
+    Ok(answered)
 }
 
 /// Threads in [`Passes::work`]. At the end they are stopped, also when a test

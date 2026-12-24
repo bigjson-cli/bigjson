@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 874b9019194a9f816413e7cdd5ac760985a0cf957cdfdd8d8f761a09c270e625 # shrinks to file = File { bytes: [91, 49, 44, 50, 93], is_document: false }, condition = "\"Connection\"", chunk_bytes = 1, read_bytes = 1, threads = 1, seed = 0, answered = 8, open = 0, grows_from = None, most = 1
