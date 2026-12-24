@@ -9,7 +9,9 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use bigjson::server::testing::{Hooks, offer_download, running_downloads};
+use bigjson::cli::Options;
+use bigjson::server::testing::{Hooks, offer_download, running_downloads, runtime, start_with};
+use clap::Parser;
 use percent_encoding::percent_decode_str;
 use support::http::{Answer, connect, read_head, write_head};
 use support::server::{Place, Server, is_empty};
@@ -167,11 +169,18 @@ fn the_name_of_a_download_is_only_a_name() {
 
 #[test]
 fn the_files_go_when_the_server_stops() {
-    let server = Server::new();
-    offer(&server, b"1", "a.json");
-    assert!(!is_empty(&folder(&server.place)));
-    let place = server.stop();
+    let place = Place::new();
+    let options = Options::try_parse_from(["bigjson", "--port", "0"]).expect("options");
+    let runtime = runtime().expect("a runtime");
+    let server = runtime.block_on(start_with(options, place.folders(), Hooks::default()));
+    let server = server.expect("the server starts");
+    let _ = offer_download(&server, b"1", "a.json", None);
+    assert!(!is_empty(&folder(&place)));
+    runtime.block_on(server.stop());
+    // The runtime still runs, and with it the timer of the offer. So it is the
+    // end of the server that deletes, and not the end of everything.
     assert!(is_empty(&folder(&place)));
+    drop(runtime);
 }
 
 /// Asks for a download and reads only the head of the answer.
