@@ -501,6 +501,42 @@ describe.each([
     expect(backend.count('storage.get')).toBe(after + 1);
   });
 
+  it('every way leads on', async () => {
+    const { panel, backend, session } = await page();
+    panel.open();
+    button('Storage…', drawer()).click();
+    expect(ways.openStorage).toHaveBeenCalledOnce();
+    button('Close', drawer()).click();
+
+    const slow = async (text: string) => {
+      await session.setFilter(text);
+      await until(() => session.place?.count?.done === true, 'the count');
+      await settle();
+      backend.push({ ...session.place?.count, ev: 'view.count', elapsed: 2_000 });
+    };
+    await slow('level == "error"');
+    await until(() => isShown($('st-index-hint')), 'the offer');
+    $('st-index-hint').click();
+    expect(drawer().hidden).toBe(false);
+    await until(() => backend.count('index.create') === 1, 'the fields');
+    expect(backend.requests('index.create')[0]?.fields).toEqual(['level']);
+    expect(ways.saveAs).not.toHaveBeenCalled();
+
+    closePages();
+    const without = await page({ sessions: [EMPTY] });
+    await without.session.setFilter('level == "error"');
+    await until(() => without.session.place?.count?.done === true, 'the count');
+    await settle();
+    without.backend.push({ ...without.session.place?.count, ev: 'view.count', elapsed: 2_000 });
+    await until(() => isShown($('st-index-hint')), 'the offer');
+    $('st-index-hint').click();
+    expect(ways.saveAs).toHaveBeenCalledOnce();
+    expect(without.backend.count('index.create')).toBe(0);
+    await without.session.createSession('new', 'current');
+    await until(() => without.backend.count('index.create') === 1, 'the fields');
+    expect(without.backend.requests('index.create')[0]?.fields).toEqual(['level']);
+  });
+
   it('what was asked without a session is dropped when the user gives up', async () => {
     const { panel, backend, session } = await page({ sessions: [EMPTY] });
     panel.add(['level']);

@@ -1,10 +1,16 @@
 // The status bar, and "Go to".
 import { $, h } from './dom.ts';
 import { formatBytes, formatCount, formatPercent, formatSeconds, plural } from './format.ts';
+import { FIELDS_MAX, mentions, notIndexed } from './indexpanel.ts';
 import { closePopover, openPopover, togglePopover } from './layers.ts';
 import { isGivenUp } from './marks.ts';
 import type { ViewCount } from './protocol/index.ts';
 import type { GoTarget, Session } from './session.ts';
+
+/** A count that took longer than this is slow. In milliseconds. */
+const SLOW_COUNT = 1_000;
+/** From this part of the file on, the indexes get the credit. */
+const INDEXES_HELPED = 0.5;
 
 export interface StatusBar {
   /** Opens "Go to", or closes it. Nothing without a file. */
@@ -43,7 +49,7 @@ function describe({ matched, checked, share, done, cancelled, elapsed, skipped }
 /** Without a session, `addIndexes` asks for one first. */
 export type StatusBarActions = { openIndexes(): void; addIndexes(fields: readonly string[]): void };
 
-export function mountStatusBar(session: Session, _to: StatusBarActions): StatusBar {
+export function mountStatusBar(session: Session, to: StatusBarActions): StatusBar {
   const format = $('st-format');
   const records = $('st-records');
   const size = $('st-size');
@@ -54,6 +60,10 @@ export function mountStatusBar(session: Session, _to: StatusBarActions): StatusB
   const count = $('st-count');
   const stop = $('st-cancel');
   const progress = $('count-progress');
+  const fromIndex = $('st-from-index');
+  const hint = $('st-index-hint') as HTMLButtonElement;
+  /** The filters that an index was offered for, and the view on which it was. */
+  const offered = new Map<string, number>();
 
   const unmarked = h('span', { hidden: true }, 'Matches of the pattern are not marked');
   stop.after(unmarked);
@@ -123,6 +133,52 @@ export function mountStatusBar(session: Session, _to: StatusBarActions): StatusB
     progress.style.width = isRunning ? `${100 * facts.share}%` : '0';
   }
 
+  /** `· index`, when the indexes answered a good part of a count. */
+  function showFromIndex(): void {
+    const facts = session.place?.count;
+    const helped = facts?.done && !facts.cancelled && (facts.fromIndex ?? 0) >= INDEXES_HELPED;
+    fromIndex.hidden = !helped;
+    fromIndex.textContent = helped ? '· index' : '';
+    if (!helped) return;
+    const fields = session.indexes?.fields.map(({ path }) => path) ?? [];
+    const read = fields.filter((path) => mentions(session.place?.filter?.text ?? '', path));
+    const named = read.length > 0 ? read : fields;
+    const which = named.length === 1 ? 'index' : 'indexes';
+    fromIndex.title =
+      named.length === 0 ? 'Answered from indexes' : `Answered from the ${which} on ${named.join(', ')}`;
+  }
+
+  /** The fields to offer an index for, after a slow count. None: no offer. */
+  function wantedFields(): string[] {
+    const { place, indexes } = session;
+    const facts = place?.count;
+    const applied = place?.filter;
+    if (!facts?.done || facts.cancelled || facts.elapsed <= SLOW_COUNT || !applied) return [];
+    // A small file and a list inside a record cannot be indexed. Without a session one is made.
+    if (!indexes || indexes.refused === 'small' || indexes.refused === 'inside') return [];
+    // What the view named when it was opened: an index may have been made since.
+    return notIndexed(indexes, applied.unindexed).slice(0, FIELDS_MAX - indexes.fields.length);
+  }
+
+  /** `Index level`, once for each filter: on the view that it was offered on first. */
+  function showHint(): void {
+    let fields = wantedFields();
+    const facts = session.place?.count;
+    const text = session.place?.filter?.text;
+    if (fields.length > 0 && facts && text !== undefined) {
+      if ((offered.get(text) ?? facts.view) !== facts.view) fields = [];
+      else offered.set(text, facts.view);
+    }
+    const hadFocus = document.activeElement === hint;
+    hint.hidden = fields.length === 0;
+    hint.textContent = '';
+    if (fields.length > 0) {
+      hint.textContent = fields.length === 1 ? `Index ${fields[0]}` : `Index ${fields.length} fields`;
+    }
+    hint.onclick = () => to.addIndexes(fields);
+    if (hadFocus && hint.hidden) $('viewport').focus();
+  }
+
   function showUnmarked(): void {
     const applied = session.place?.filter;
     unmarked.hidden = !applied || !isGivenUp(applied);
@@ -169,6 +225,10 @@ export function mountStatusBar(session: Session, _to: StatusBarActions): StatusB
   session.on('count place files frame', showCount);
   session.on('frame filter place files', showUnmarked);
   session.on('frame place files', showPosition);
+  session.on('count place files frame filter indexes session', () => {
+    showFromIndex();
+    showHint();
+  });
   session.on('going', showGoing);
   return { goTo };
 }
