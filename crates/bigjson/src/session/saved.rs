@@ -811,6 +811,12 @@ mod tests {
         ] {
             assert_eq!(project(&root.join(given)), None, "{given}");
         }
+        // Also when what bigjson keeps lies elsewhere.
+        let elsewhere = root.join("var");
+        for given in ["home/me/sessions", "home/sessions"] {
+            let found = project_around(&root.join(given), Some(&home), &elsewhere);
+            assert_eq!(found, None, "{given}");
+        }
         let drive = root.ancestors().last().expect("the root");
         assert_eq!(project_around(&drive.join("sessions"), None, &data), None);
         assert_eq!(project_around(drive, None, &data), None);
