@@ -10,6 +10,7 @@ use super::lexer::{Arithmetic, Comparison};
 use super::number::Number;
 use super::outside::{Outside, PickedItems};
 use super::program::{Items, Logic, Operand, Program, Test, TestKind};
+use super::search::Search;
 use super::tree::{Function, Kind, Literal, TextTest};
 use super::value::{Val, compact, equal, is_unique, order};
 use super::watch::Watch;
@@ -264,10 +265,10 @@ impl<'a> Place<'_, 'a> {
                 negated,
                 list,
             } => self.is_in::<O>(value, *negated, list),
-            TestKind::Matches(value, regex) => {
+            TestKind::Matches(value, search) => {
                 self.read::<O>(value).some::<O>(self.watch(), |value| {
                     matches!(value, Val::Text(text)
-                        if self.watch().scans(text.as_bytes()) && regex.is_match(text))
+                        if self.watch().scans(text.as_bytes()) && search.is_match(text, self.watch()))
                 })
             }
             TestKind::Is {
@@ -279,7 +280,7 @@ impl<'a> Place<'_, 'a> {
                     && is_kind::<O>(value, *kind, self.watch()) != *negated
             }),
             TestKind::Search(needle) => self.finds::<O>(needle),
-            TestKind::SearchPattern(regex) => self.finds_pattern::<O>(regex),
+            TestKind::SearchPattern(search) => self.finds_pattern::<O>(search),
             TestKind::Bare(value) => self
                 .operand::<O>(value)
                 .some::<O>(self.watch(), Val::is_true),
@@ -329,12 +330,13 @@ impl<'a> Place<'_, 'a> {
         }
     }
 
-    fn finds_pattern<O: Outside>(self, regex: &regex::Regex) -> bool {
+    fn finds_pattern<O: Outside>(self, search: &Search) -> bool {
         match self.start.item {
-            None => self.record.is_worked_on() && regex.is_match(self.record.readable()),
-            Some(item) => {
-                item_text::<O>(item, self.watch()).is_some_and(|text| regex.is_match(&text))
+            None => {
+                self.record.is_worked_on() && search.is_match(self.record.readable(), self.watch())
             }
+            Some(item) => item_text::<O>(item, self.watch())
+                .is_some_and(|text| search.is_match(&text, self.watch())),
         }
     }
 

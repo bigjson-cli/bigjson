@@ -6,7 +6,7 @@ use crate::cancel::Cancel;
 use crate::limits::CHUNK_BYTES;
 
 /// How much work is done between two questions, in units.
-const UNITS: usize = 4_096;
+pub(super) const UNITS: usize = 4_096;
 
 /// So many bytes of a scan are one unit. A comparison of two values is one, too.
 const UNIT_BYTES: usize = CHUNK_BYTES as usize / UNITS;

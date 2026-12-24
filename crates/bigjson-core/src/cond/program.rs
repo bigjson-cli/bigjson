@@ -10,13 +10,14 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::mem::take;
+use std::sync::Arc;
 
 use memchr::memmem::Finder;
-use regex::Regex;
 
 use super::MetaField;
 use super::lexer::{Arithmetic, Comparison};
 use super::outside::Outside;
+use super::search::Search;
 use super::tree::{Function, Kind, Literal, TextTest, Tree};
 use crate::path::{FieldStep, PathStep};
 
@@ -72,7 +73,7 @@ pub(super) enum TestKind<P> {
         list: Vec<Literal>,
     },
     Text(TextTest, Operand<P>, Operand<P>),
-    Matches(Operand<P>, Regex),
+    Matches(Operand<P>, Arc<Search>),
     Is {
         value: Operand<P>,
         negated: bool,
@@ -81,7 +82,7 @@ pub(super) enum TestKind<P> {
     /// A text alone.
     Search(Finder<'static>),
     /// A regular expression alone.
-    SearchPattern(Regex),
+    SearchPattern(Arc<Search>),
     /// Any other value alone.
     Bare(Operand<P>),
 }
@@ -219,7 +220,7 @@ impl<O: Outside> Builder<O> {
                 TestKind::Text(*test, self.operand(left), self.operand(right))
             }
             Tree::Matches(value, pattern) => {
-                TestKind::Matches(self.operand(value), pattern.regex.clone())
+                TestKind::Matches(self.operand(value), pattern.search.clone())
             }
             Tree::Is {
                 value,
@@ -236,7 +237,7 @@ impl<O: Outside> Builder<O> {
             }
             Tree::Regex(pattern) => {
                 self.note(|uses| uses.content = true);
-                TestKind::SearchPattern(pattern.regex.clone())
+                TestKind::SearchPattern(pattern.search.clone())
             }
             other => TestKind::Bare(self.operand(other)),
         }
