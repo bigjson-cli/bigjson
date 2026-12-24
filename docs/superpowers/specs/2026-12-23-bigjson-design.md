@@ -64,7 +64,7 @@ Smaller limits are in [section 20](#20-limits).
 - No SolidJS and no CodeMirror. The approved preview works without them, so it is carried over as it is, with fewer parts from outside.
 - The server analyses the filter text (colours, errors, completions), so the language is written once.
 
-**Changed after your approval:** corrections found while phase 0 was planned in detail. [Section 23](#23-changed-after-approval) lists each one.
+**Changed after your approval:** corrections found while phase 0 was planned in detail, and while phases 1 and 2 were planned and built. [Section 23](#23-changed-after-approval) lists each one.
 
 ---
 
@@ -1175,7 +1175,7 @@ These points come from memory or have not been tried. Check each before use, and
 
 ## 23. Changed after approval
 
-The owner approved this document on 2026-12-23. The corrections below were found the same day, while phase 0 was planned in detail with compiled code.
+The owner approved this document on 2026-12-23. The corrections below were found while phase 0 was planned in detail with compiled code, and while phases 1 and 2 were planned and built.
 
 | Section | It said | It says now | Why |
 |---|---|---|---|
@@ -1283,3 +1283,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 8 | A kept result takes at most 1 bit per record | That holds for the matches; the density and the fixed data of the chunks have a bound of their own | A container with few large records has more fixed data than matches |
 | 8, 12 | All shares are exact when the sample holds every record; nothing about estimated numbers | The median, the 95th percentile and the suggestion that rests on it can still be estimates; `estimated?` tells it | With very many numbers only a part of them is kept |
 | 19 | No message tells the page that a new profile is there | `profile.ready` does after growth; open are a bulk change, an undo of one, and Save | Phase 2 takes the profile again after growth |
+| First page, 23 | All corrections come from planning phase 0 | They come from phases 0, 1 and 2 | The table has rows from all three |
