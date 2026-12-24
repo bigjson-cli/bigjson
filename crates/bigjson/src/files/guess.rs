@@ -23,6 +23,9 @@ const PATTERN_BYTES: u64 = 120 * KIB;
 const CHARACTER_BYTES: u64 = 300;
 const CLASS_BYTES: u64 = 8 * KIB;
 const LARGE_CLASS_BYTES: u64 = 64 * KIB;
+/// And for each range of characters in brackets, `a-z` or only `a`.
+const ASCII_RANGE_BYTES: u64 = 8;
+const RANGE_BYTES: u64 = 160;
 
 /// The core refuses an expression that takes more than 10 MiB when it is compiled.
 /// What it keeps beside that for long texts takes about as much again.
@@ -36,23 +39,11 @@ const AUTOMATONS: u64 = 2;
 
 /// A text that needs so many states of one automaton hardly exists.
 const DOUBLINGS_MAX: u64 = 12;
-/// The states in the middle of a character of a large class.
+/// The states in the middle of a character of a large class, at most.
 const LARGE_CLASS_STATES: u64 = 120;
 
-/// The words after which a `/` begins an expression. After any other it divides.
-const KEYWORDS: [&str; 11] = [
-    "and",
-    "or",
-    "not",
-    "in",
-    "is",
-    "contains",
-    "icontains",
-    "startswith",
-    "endswith",
-    "matches",
-    "date",
-];
+/// The language compiles no more expressions than this of one text.
+const PATTERNS_MAX: usize = 100;
 
 /// The guess for the text of a filter that `threads` test records with.
 pub(crate) fn filter_bytes(text: &str, threads: usize) -> u64 {
@@ -60,48 +51,130 @@ pub(crate) fn filter_bytes(text: &str, threads: usize) -> u64 {
     let own = text.len() as u64 * TEXT_BYTE_BYTES + words * WORD_BYTES;
     let patterns = patterns
         .iter()
-        .map(|pattern| pattern_bytes(pattern, threads));
+        .map(|(pattern, flags)| pattern_bytes(pattern, flags, threads));
     patterns.fold(own, u64::saturating_add)
 }
 
-/// The regular expressions in the text of a condition, as the language finds them,
-/// and the number of words outside of quotes.
-fn scan(text: &str) -> (Vec<&str>, u64) {
+/// What stands before a place in the text of a condition, as far as it says what a
+/// `/` or a word at that place is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Before {
+    /// Something that can be divided: a `/` after it divides.
+    Operand,
+    /// A dot that ends here. The word that touches it is a name.
+    Dot(usize),
+    Is,
+    IsNot,
+    /// After all else a `/` begins an expression.
+    Other,
+}
+
+/// The regular expressions in the text of a condition with their flags, and the
+/// number of words outside of quotes.
+///
+/// It follows the lexer of the core step by step. The core gives its tokens only
+/// together with the compiled expressions, and here nothing may be compiled yet.
+/// Where a text is no condition the two can differ: then nothing is opened.
+fn scan(text: &str) -> (Vec<(&str, &str)>, u64) {
     let (mut patterns, mut words) = (Vec::new(), 0);
-    let mut divides = false;
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
+    let mut before = Before::Other;
+    let mut at = 0;
+    while let Some(first) = text[at..].chars().next() {
+        let rest = &text[at..];
         let mut length = first.len_utf8();
         match first {
+            _ if first.is_whitespace() || first == '\u{feff}' => {}
             '"' | '\'' => {
                 length = closed(rest, first, false).unwrap_or(rest.len());
-                divides = true;
+                before = Before::Operand;
             }
-            '/' if !divides => {
-                let end = closed(rest, '/', true);
-                length = end.unwrap_or(rest.len());
-                patterns.push(&rest[1..end.map_or(rest.len(), |end| end - 1)]);
-                divides = true;
-                // The flags.
-                let flags = rest[length..].bytes().take_while(u8::is_ascii_alphabetic);
-                length += flags.count();
+            '/' if !matches!(before, Before::Operand | Before::Dot(_)) => {
+                let Some(end) = closed(rest, '/', true) else {
+                    break;
+                };
+                let flags = rest[end..].bytes().take_while(u8::is_ascii_alphabetic);
+                length = end + flags.count();
+                patterns.push((&rest[1..end - 1], &rest[end..length]));
+                if patterns.len() == PATTERNS_MAX {
+                    break;
+                }
+                before = Before::Operand;
             }
-            _ if first.is_alphanumeric() || first == '_' || first == '$' => {
+            '0'..='9' => {
+                length = number_length(rest);
+                before = Before::Operand;
+            }
+            '$' => {
+                let letters = rest[1..].bytes().take_while(u8::is_ascii_alphabetic);
+                length += letters.count();
+                words += 1;
+                before = Before::Operand;
+            }
+            // `a-b` is no condition, but `date-time` is one word.
+            _ if first.is_alphabetic() || first == '_' => {
                 let is_part = |other: char| other.is_alphanumeric() || other == '_';
                 let end = rest[length..].find(|other| !is_part(other));
                 length = end.map_or(rest.len(), |end| length + end);
-                let word = &rest[..length];
-                words += u64::from(!first.is_numeric());
-                divides = !KEYWORDS
-                    .iter()
-                    .any(|known| known.eq_ignore_ascii_case(word));
+                let is_date = rest[..length].eq_ignore_ascii_case("date");
+                let time = "-time".len();
+                if is_date
+                    && let Some(more) = rest.get(length..length + time)
+                    && more.eq_ignore_ascii_case("-time")
+                    && !rest[length + time..].starts_with(is_part)
+                {
+                    length += time;
+                }
+                words += 1;
+                before = after_word(before, at, &rest[..length]);
             }
-            _ if first.is_whitespace() || first == '\u{feff}' => {}
-            _ => divides = matches!(first, ')' | ']' | '.'),
+            ')' | ']' => before = Before::Operand,
+            '.' => before = Before::Dot(at + 1),
+            // `is !email` is `is not email`.
+            '!' if before == Before::Is && !rest.starts_with("!=") => before = Before::IsNot,
+            _ => before = Before::Other,
         }
-        rest = &rest[length..];
+        at += length;
     }
     (patterns, words)
+}
+
+/// What a word at `at` is depends on what stands before it.
+fn after_word(before: Before, at: usize, word: &str) -> Before {
+    if before == Before::Dot(at) {
+        return Before::Operand;
+    }
+    match (word.to_lowercase().as_str(), before) {
+        ("not", Before::Is) => Before::IsNot,
+        ("not", _) => Before::Other,
+        // The name of a kind.
+        (_, Before::Is | Before::IsNot) => Before::Other,
+        ("is", _) => Before::Is,
+        (
+            "and" | "or" | "in" | "contains" | "icontains" | "startswith" | "endswith" | "matches",
+            _,
+        ) => Before::Other,
+        _ => Before::Operand,
+    }
+}
+
+/// The length of a number: `12`, `1.5`, `1e-3`.
+fn number_length(text: &str) -> usize {
+    let digits = |from: usize| {
+        let digits = text[from..].bytes().take_while(u8::is_ascii_digit);
+        digits.count()
+    };
+    let mut length = digits(0);
+    if text[length..].starts_with('.') && digits(length + 1) > 0 {
+        length += 1 + digits(length + 1);
+    }
+    if text[length..].starts_with(['e', 'E']) {
+        let sign = usize::from(text[length + 1..].starts_with(['+', '-']));
+        let exponent = digits(length + 1 + sign);
+        if exponent > 0 {
+            length += 1 + sign + exponent;
+        }
+    }
+    length
 }
 
 /// The length of what stands between two `end`, both included.
@@ -131,8 +204,8 @@ struct Part {
     /// Those that fit many characters, so that a search can be at many places of
     /// the expression at once.
     wide: u64,
-    /// The large ones among them.
-    large: u64,
+    /// The states in the middle of their characters.
+    middles: u64,
     /// It holds a `|`.
     is_choice: bool,
     /// How often the number of states can double: see [`is_steady`].
@@ -145,7 +218,7 @@ impl Part {
             bytes: self.bytes.saturating_add(other.bytes),
             characters: self.characters.saturating_add(other.characters),
             wide: self.wide.saturating_add(other.wide),
-            large: self.large.saturating_add(other.large),
+            middles: self.middles.saturating_add(other.middles),
             doublings: self.doublings.saturating_add(other.doublings),
             is_choice: self.is_choice,
         }
@@ -156,7 +229,7 @@ impl Part {
             bytes: self.bytes.saturating_mul(count),
             characters: self.characters.saturating_mul(count),
             wide: self.wide.saturating_mul(count),
-            large: self.large.saturating_mul(count),
+            middles: self.middles.saturating_mul(count),
             doublings: self.doublings.saturating_mul(count),
             is_choice: false,
         }
@@ -175,24 +248,79 @@ impl Part {
             bytes,
             characters: 1,
             wide: 1,
-            large: u64::from(bytes >= LARGE_CLASS_BYTES),
+            middles: LARGE_CLASS_STATES * u64::from(bytes >= LARGE_CLASS_BYTES),
             doublings: 1,
             is_choice: false,
         }
     }
 }
 
-fn pattern_bytes(pattern: &str, threads: usize) -> u64 {
+/// `flags` are those behind the expression.
+fn pattern_bytes(pattern: &str, flags: &str, threads: usize) -> u64 {
+    let bare = without_blanks(pattern);
+    // Flags inside of it, `(?x)`, hold for a part of it. Here they hold for all.
+    let has = |flag: char| flags.contains(flag) || sets(pattern, flag) || sets(&bare, flag);
+    let flags = Flags {
+        ignore_case: has('i'),
+        many_lines: has('m'),
+    };
+    let as_written = guess(pattern, flags, threads);
+    if has('x') {
+        // `\w {40}` repeats the `\w`.
+        as_written.max(guess(&bare, flags, threads))
+    } else {
+        as_written
+    }
+}
+
+/// The flags that matter for the memory.
+#[derive(Clone, Copy)]
+struct Flags {
+    ignore_case: bool,
+    /// `^` is at the beginning of each line.
+    many_lines: bool,
+}
+
+/// Whether `(?…)` or `(?…:` somewhere in an expression sets or clears a flag.
+fn sets(pattern: &str, flag: char) -> bool {
+    pattern.split("(?").skip(1).any(|group| {
+        let end = group.find(|other: char| !other.is_ascii_alphabetic() && other != '-');
+        let (letters, rest) = group.split_at(end.unwrap_or(group.len()));
+        rest.starts_with([':', ')']) && letters.contains(flag)
+    })
+}
+
+/// An expression as the flag `x` reads it: without blanks and comments.
+fn without_blanks(pattern: &str) -> String {
+    let mut bare = String::with_capacity(pattern.len());
+    let mut characters = pattern.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '\\' => {
+                bare.push(character);
+                bare.extend(characters.next());
+            }
+            '#' => {
+                characters.find(|other| *other == '\n');
+            }
+            _ if character.is_whitespace() => {}
+            _ => bare.push(character),
+        }
+    }
+    bare
+}
+
+fn guess(pattern: &str, flags: Flags, threads: usize) -> u64 {
     // The flags in front, such as `(?i)`, do not matter here.
-    let flags = pattern.strip_prefix("(?").and_then(|rest| {
+    let first = pattern.strip_prefix("(?").and_then(|rest| {
         let length = rest.find(|other: char| !other.is_ascii_alphabetic() && other != '-')?;
         rest[length..].strip_prefix(')')
     });
-    let pattern = flags.unwrap_or(pattern);
-    let mut part = measure(pattern);
+    let pattern = first.unwrap_or(pattern);
+    let mut part = measure(pattern, flags);
     // More than these are refused anyway, and the numbers stay small.
     part.characters = part.characters.min(MIB);
-    if is_steady(pattern) {
+    if is_steady(pattern, flags) {
         part.doublings = 0;
     }
     let compiled = part.bytes.saturating_add(PATTERN_BYTES);
@@ -204,10 +332,11 @@ fn pattern_bytes(pattern: &str, threads: usize) -> u64 {
         .filter(u8::is_ascii)
         .for_each(|byte| known[usize::from(byte)] = true);
     let different = known.iter().filter(|known| **known).count() as u64;
-    let columns = (2 * different + 8 * part.wide.min(4)).max(if part.large > 0 { 128 } else { 0 });
+    let columns =
+        (2 * different + 8 * part.wide.min(4)).max(if part.middles > 0 { 128 } else { 0 });
     let columns = columns.min(256).next_power_of_two();
 
-    let begun = part.characters + 1 + LARGE_CLASS_STATES * part.large.min(40);
+    let begun = part.characters + 1 + part.middles.min(40 * LARGE_CLASS_STATES);
     let states = begun.saturating_add(2 << part.doublings.min(DOUBLINGS_MAX));
     let state_bytes = 60 + 4 * columns + 2 * part.characters;
     let automaton = states.saturating_mul(state_bytes).min(AUTOMATON_MAX_BYTES);
@@ -223,12 +352,12 @@ fn pattern_bytes(pattern: &str, threads: usize) -> u64 {
 ///
 /// They do when a search has to remember which of the last characters began a
 /// match: `a.{20}b` has two answers for each of twenty.
-fn is_steady(pattern: &str) -> bool {
+fn is_steady(pattern: &str, flags: Flags) -> bool {
     if pattern.starts_with('^') {
-        return !pattern.contains(['*', '+', '?', ',', '|']);
+        return !flags.many_lines && !pattern.contains(['*', '+', '?', ',', '|']);
     }
     let first = match pattern.chars().next() {
-        Some('[') => class(pattern).0,
+        Some('[') => class(pattern, flags).0,
         Some('\\') => escaped(pattern).0,
         Some('.') => 1,
         _ => return false,
@@ -241,7 +370,7 @@ fn is_steady(pattern: &str) -> bool {
     !rest.contains(['.', '*', '+', '?', '[', '(', '|', '{', '\\'])
 }
 
-fn measure(pattern: &str) -> Part {
+fn measure(pattern: &str, flags: Flags) -> Part {
     // For each open group what is in it so far, and first what is outside.
     let mut groups = vec![Part::default()];
     let mut last = Part::default();
@@ -285,11 +414,13 @@ fn measure(pattern: &str) -> Part {
                 part
             }
             '[' => {
-                let (class, part) = class(rest);
+                let (class, part) = class(rest, flags);
                 length = class;
                 part
             }
             '.' => Part::class(4 * KIB),
+            // Whether it is `a?` or `a*?`, it repeats nothing.
+            '?' => Part::default(),
             // What is before it can be there again and again.
             '*' | '+' => Part {
                 wide: u64::from(last.wide == 0),
@@ -306,7 +437,12 @@ fn measure(pattern: &str) -> Part {
         if let Some(group) = groups.last_mut() {
             *group = group.plus(part);
         }
-        last = part;
+        // `a{2}{3}` is six of them.
+        last = if matches!(character, '{' | '*' | '+' | '?') {
+            last.plus(part)
+        } else {
+            part
+        };
         rest = &rest[length..];
     }
     groups.into_iter().fold(Part::default(), Part::plus)
@@ -356,8 +492,9 @@ fn escaped(text: &str) -> (usize, Part) {
     }
     let part = match kind {
         'p' if is_script(&text[2..length]) => Part::class(CLASS_BYTES),
-        'w' | 'W' | 'p' | 'P' => Part::class(LARGE_CLASS_BYTES),
-        'd' | 'D' | 's' | 'S' => Part::class(CLASS_BYTES),
+        // All but the digits is a large one, and all but the blanks is not.
+        'w' | 'W' | 'p' | 'P' | 'D' => Part::class(LARGE_CLASS_BYTES),
+        'd' | 's' | 'S' => Part::class(CLASS_BYTES),
         _ => Part::character(1),
     };
     (length, part)
@@ -377,36 +514,107 @@ fn is_script(name: &str) -> bool {
 }
 
 /// The same for `[…]`, with the classes in it: they become one.
-fn class(text: &str) -> (usize, Part) {
+fn class(text: &str, flags: Flags) -> (usize, Part) {
     let (mut depth, mut length, mut bytes) = (0_usize, 0, 2 * KIB);
+    // What it names by itself: `a` and `b-d` as the first and the last one.
+    let mut ranges: Vec<(char, char)> = Vec::new();
+    let mut is_range = false;
     while let Some(character) = text[length..].chars().next() {
-        let (step, part) = match character {
-            '\\' => escaped(&text[length..]),
-            other => (other.len_utf8(), Part::character(other.len_utf8())),
+        let step = if character == '\\' {
+            let (step, part) = escaped(&text[length..]);
+            // `\pL`, and `\x{e9}`, which is taken for one that has no neighbour.
+            let is_long = step > 2 && part.wide == 0;
+            let own = if is_long { RANGE_BYTES } else { part.bytes };
+            if is_long || part.wide > 0 {
+                bytes = bytes.saturating_add(own);
+                // `[^\d]` is `\D`.
+                if text.starts_with("[^") {
+                    bytes = bytes.max(LARGE_CLASS_BYTES);
+                }
+            }
+            step
+        } else {
+            character.len_utf8()
         };
-        bytes = bytes.max(part.bytes);
         // A `]` that comes first stands for itself.
         let is_first = text[1..length.max(1)].chars().all(|other| other == '^');
+        let one = text[length..length + step].chars().next_back();
         length += step;
         match character {
             '[' => depth += 1,
             ']' if !(depth == 1 && is_first) => depth -= 1,
-            _ => {}
+            '-' if !ranges.is_empty() && !is_range => {
+                is_range = true;
+                continue;
+            }
+            _ => match (one, ranges.last_mut()) {
+                (Some(one), Some(last)) if is_range => last.1 = one,
+                (Some(one), _) => ranges.push((one, one)),
+                _ => {}
+            },
         }
+        is_range = false;
         if depth == 0 {
             break;
         }
     }
-    (length, Part::class(bytes))
+    // Neighbours are one range.
+    ranges.sort_unstable();
+    let mut end = None;
+    let (mut own, mut middles) = (0, 0);
+    for (from, to) in ranges {
+        let is_apart = end.is_none_or(|end: u32| u32::from(from) > end.saturating_add(1));
+        if is_apart && from.is_ascii() {
+            own += ASCII_RANGE_BYTES;
+        } else if is_apart {
+            own += RANGE_BYTES;
+            middles += 1;
+        }
+        end = end.max(Some(u32::from(to)));
+    }
+    if flags.ignore_case {
+        // Each letter has two forms then.
+        own *= 2;
+        middles *= 2;
+    }
+    let mut part = Part::class(bytes.saturating_add(own));
+    part.middles = part.middles.max(middles).min(LARGE_CLASS_STATES);
+    (length, part)
 }
 
 #[cfg(test)]
 mod tests {
-    use bigjson_core::cond::{Highlight, compile};
+    use bigjson_core::cond::{TokenKind, analyze};
+    use bigjson_core::kind::ContainerKind;
 
     use super::*;
 
-    /// Every condition of the cases file, and some with a `/` in odd places.
+    /// The expressions that the lexer of the core finds, with their slashes and
+    /// flags. `None` when a part of the text is no token.
+    fn expressions(text: &str) -> Option<Vec<String>> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let tokens = analyze(text, 0, ContainerKind::List, None).tokens;
+        if tokens.iter().any(|token| token.kind == TokenKind::Error) {
+            return None;
+        }
+        let found = tokens.iter().filter(|token| token.kind == TokenKind::Regex);
+        let found = found.map(|token| &units[token.span.start..token.span.end]);
+        Some(found.map(String::from_utf16_lossy).collect())
+    }
+
+    /// Returns how many there are.
+    fn check(text: &str) -> usize {
+        let Some(wanted) = expressions(text) else {
+            return 0;
+        };
+        let scanned = scan(text).0.into_iter();
+        let scanned: Vec<String> = scanned
+            .map(|(pattern, flags)| format!("/{pattern}/{flags}"))
+            .collect();
+        assert_eq!(scanned, wanted, "{text}");
+        wanted.len()
+    }
+
     #[test]
     fn the_expressions_of_a_text_are_found() {
         let cases = include_str!(concat!(
@@ -415,37 +623,94 @@ mod tests {
         ));
         let cases: Vec<serde_json::Value> = serde_json::from_str(cases).expect("JSON");
         let cases = cases.iter().filter_map(|case| case["condition"].as_str());
-        let own = [
-            "/a/ and b / 2 > 1 or c matches /d[/]e\\/{2}/i",
-            "any(items, . / 2 > 1) and not /x/",
-            "\"/a/\" and 'it\\'s /b/' and /c/",
-            "(a + 1) / 2 == 1 / b and (/x/ or /y/)",
-            "$bytes / 2 > 1 and \"a b\" / 1 == 2 or a.b[0] / 2 == 1 and /q/",
-            "A MATCHES /x/ AND /y/",
-        ];
-        let mut found = 0;
-        for text in cases.chain(own) {
-            let Ok(condition) = compile(text) else {
-                continue;
-            };
-            let wanted = condition.highlights().iter();
-            let wanted: Vec<&str> = wanted
-                .filter_map(|highlight| match highlight {
-                    Highlight::Pattern { pattern, .. } => Some(pattern.as_str()),
-                    Highlight::Text { .. } => None,
-                })
-                .collect();
-            // Of `a == /x/` the language says nothing to mark, but it compiles it.
-            let scanned = scan(text).0;
-            let mut rest = scanned.iter();
-            let has_all = wanted.iter().all(|one| rest.any(|other| other == one));
-            assert!(has_all, "{text}: {scanned:?}, not {wanted:?}");
-            if own.contains(&text) {
-                assert_eq!(scanned, wanted, "{text}");
-            }
-            found += wanted.len();
+        let found = cases.map(check).sum::<usize>();
+        assert!(found > 10, "{found}");
+        for (text, count) in [
+            ("/a/ and b / 2 > 1 or c matches /d[/]e\\/{2}/i", 2),
+            ("any(items, . / 2 > 1) and not /x/", 1),
+            ("\"/a/\" and 'it\\'s /b/' and /c/", 1),
+            ("(a + 1) / 2 == 1 / b and (/x/ or /y/)", 2),
+            ("$bytes / 2 > 1 and a.b[0] / 2 == 1 and /q/", 1),
+            ("A MATCHES /x/ AND /y/", 2),
+            ("date / 2 > 1 or a matches /0{100}/ or /b/", 2),
+            ("b.in / 2 > 1 or a.is / 2 > 1 or /b/", 1),
+            ("a is date-time and /x/", 1),
+            ("a is !email or 1.5 / 2 > 1 or /b/", 1),
+        ] {
+            assert_eq!(check(text), count, "{text}");
         }
-        assert!(found > 20, "{found}");
+    }
+
+    /// Whatever stands beside each other, the core and this read it alike.
+    #[test]
+    fn a_text_is_read_as_the_core_reads_it() {
+        const PIECES: [&str; 47] = [
+            "date",
+            "date-time",
+            "Date-Time",
+            "is",
+            "IS",
+            "not",
+            "!",
+            "!=",
+            "and",
+            "or",
+            "in",
+            "matches",
+            "contains",
+            "a",
+            "Größe",
+            "_b",
+            ".",
+            ".",
+            ".in",
+            ".is",
+            "$bytes",
+            "$",
+            "(",
+            ")",
+            "[",
+            "]",
+            "[*]",
+            ",",
+            "*",
+            "+",
+            "-",
+            "%",
+            "/",
+            "/",
+            "/x/",
+            "/x y/i",
+            "/[/]\\//",
+            "'/'",
+            "\"\\\"/\"",
+            "1",
+            "1.5",
+            "1e3",
+            "2026-12-15",
+            "2026-12-15T10:00:00.5Z",
+            "email",
+            "true",
+            "\u{a0}",
+        ];
+        let mut seed = 7_u64;
+        let mut below = |count: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % count as u64).expect("it is small")
+        };
+        let (mut read, mut found) = (0, 0);
+        for _ in 0..20_000 {
+            let mut text = String::new();
+            for _ in 0..2 + below(8) {
+                text.push_str(PIECES[below(PIECES.len())]);
+                text.push_str(["", " ", " "][below(3)]);
+            }
+            read += usize::from(expressions(&text).is_some());
+            found += check(&text);
+        }
+        assert!(read > 5_000 && found > 2_000, "{read} texts, {found}");
     }
 
     #[test]
@@ -459,6 +724,25 @@ mod tests {
         let words = vec!["a"; 20_000].join(" or ");
         let guessed = filter_bytes(&words, 4);
         assert!((20 * MIB..100 * MIB).contains(&guessed), "{guessed}");
+    }
+
+    #[test]
+    fn each_expression_and_each_range_counts() {
+        let one = "a matches /[a-c].{200}x/";
+        let all = |count: usize| filter_bytes(&vec![one; count].join(" or "), 1);
+        assert!(all(100) > 99 * all(1));
+        // The language refuses the next one.
+        assert!(all(101) - all(100) < all(1) / 2);
+
+        // Neighbours are one range.
+        let class = |step: usize| -> u64 {
+            let characters = (0x4e00..).step_by(step).take(2_500);
+            let class: String = characters.filter_map(char::from_u32).collect();
+            pattern_bytes(&format!("[{class}]{{40}}"), "", 1)
+        };
+        assert!(class(1) < MIB, "{}", class(1));
+        // More than all that the thread keeps.
+        assert!(class(2) > 10 * MIB, "{}", class(2));
     }
 
     #[test]
@@ -484,9 +768,9 @@ mod tests {
             ".",
             "|",
         ] {
-            assert!(pattern_bytes(pattern, 1_000) > 0, "{pattern}");
+            assert!(pattern_bytes(pattern, "x", 1_000) > 0, "{pattern}");
         }
         let most = COMPILED_MAX_BYTES + 4 * MIB + COMPILED_MAX_BYTES / 4 + THREAD_BYTES;
-        assert_eq!(pattern_bytes(r"(\w{1000}){1000}a.", 1), most);
+        assert_eq!(pattern_bytes(r"(\w{1000}){1000}a.", "", 1), most);
     }
 }

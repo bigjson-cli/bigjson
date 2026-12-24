@@ -200,11 +200,6 @@ impl Track {
         of_index.unwrap_or_else(|| error.into())
     }
 
-    /// Whether it is the container at this path of a file.
-    pub(crate) fn is_at(&self, file: FileId, path: &ContainerPath) -> bool {
-        self.job.file == file && self.job.path == *path
-    }
-
     /// How often the index has ended early.
     pub(crate) fn index_failures(&self) -> u64 {
         lock(&self.job.index).failures

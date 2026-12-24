@@ -156,3 +156,17 @@ Further decisions:
 
 - **The guess can be far too high, not too low.** Whether an expression fills the caches depends on the texts. It is taken as if it did, except for forms that never do, such as `\w{40}`, `[a-c]{3,20}x` and `[0-9a-f]{8}-[0-9a-f]{4}`.
 - **Twice the limit is possible for a moment**, while a large filter replaces another one, and as long as an export still writes the replaced one.
+
+## After the third review
+
+| Point | Test | Result |
+|---|---|---|
+| The guess lost its place after `date / 2` and `b.in / 2` | `the_expressions_of_a_text_are_found`, `a_text_is_read_as_the_core_reads_it` | it follows the lexer of the core, compared with it on 20,000 texts |
+| It was far too low with the flags `x` and `m`, for classes of many characters, and for `{2}{3}` | `the_guess_is_near_the_real_memory` | never below half |
+| Many small filters took gigabytes | `small_filters_have_a_limit_together`, `a_small_filter_needs_no_room_beside_large_ones` | 1 GiB for all small ones; the first two of each tab are always allowed |
+| The filter that the next one replaces had no test for "newest" and "same list" | `a_filter_may_replace_another`, `a_heavy_filter_in_another_list_needs_its_own_room` | the conditions know the lists of their views themselves now, so the hub does not look for it any more |
+| A quick second heavy filter was refused | `a_filter_may_replace_one_that_is_not_compiled_yet`, `a_heavy_filter_replaces_one_that_is_not_there_yet` | the newest one that is still being compiled does not count, too |
+| No test for a last count after a growth that was not told | `a_count_that_was_done_before_the_file_grew_has_a_last_one` | there is one |
+
+- **Three times the limit is possible for a moment**: the open filter, the one that is being compiled, and the next one.
+- **The lexer of the core cannot be used itself**: it gives its tokens only with the compiled expressions.
