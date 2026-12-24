@@ -27,6 +27,7 @@ import type {
   SessionFiles,
   SessionId,
   SessionListAnswer,
+  SessionOpenAnswer,
   StorageGetAnswer,
   StorageKind,
   Theme,
@@ -106,6 +107,16 @@ const filterLost = (isConnected: boolean, isRemoval: boolean): string => {
   return `${what}, because the records were opened again. Press Enter to ${isRemoval ? 'remove' : 'apply'} it.`;
 };
 
+/**
+ * After the answer to a request about the session, its event follows at once. If none has
+ * come for so many milliseconds, none will.
+ */
+const EVENT_PATIENCE = 5_000;
+
+/** The files of a session that are not open, for comparing. */
+const missingOf = (saved: OpenSession | null): string =>
+  JSON.stringify(saved?.missing.map(({ path }) => path) ?? []);
+
 /** What tells that something else may be on the screen. */
 const SCREEN_TOPICS: readonly Topic[] = ['frame', 'files', 'place', 'filter'];
 
@@ -165,12 +176,18 @@ export class Session {
   #held = 0;
   /** Those of them that open another session: nobody has to be told about it. */
   #switching = 0;
-  /** Files that came since the last word about a session, while nothing was done in this tab. */
-  readonly #fresh = new Set<TabFile>();
+  /** Files that came since the last word about a session. */
+  readonly #arrived = new Set<TabFile>();
+  /** The file that the user has made active since then. */
+  #chosen: TabFile | null = null;
+  /** The session that this tab has asked for last, until it is open. */
+  #asked: SessionId | null = null;
   /** The user did something in this tab since the session was opened. Only then it saves. */
   #isUsed = false;
   /** What was on the screen when it was last looked at: see `#noteScreen`. */
   #screen = '';
+  /** The place that it was then, and whether its records were there. */
+  #noted: { place: TabPlace; isDrawn: boolean } | null = null;
   /** Since when something is on the screen that the session does not know. */
   #unsentSince: number | null = null;
   #sentAt = Number.NEGATIVE_INFINITY;
@@ -199,6 +216,7 @@ export class Session {
       // Another tab has closed the file on the screen: nobody here has asked for the next one.
       const isGone = shown !== undefined && !files.some(({ id }) => id === shown);
       if (isGone && this.#closings === 0) this.#isUsed = false;
+      this.#settle();
       this.#takeFiles(files);
       // Another tab may have reloaded the file: then the view is gone.
       this.#hint();
@@ -219,7 +237,13 @@ export class Session {
     // Scrolling goes past this class. In a tab in which nobody does anything, a session
     // may still move what is shown.
     for (const gesture of ['pointerdown', 'keydown', 'wheel']) {
-      window.addEventListener(gesture, () => this.#used(), { capture: true, passive: true });
+      window.addEventListener(
+        gesture,
+        () => {
+          this.#isUsed = true;
+        },
+        { capture: true, passive: true },
+      );
     }
   }
 
@@ -290,7 +314,7 @@ export class Session {
     }
     this.#act(() => {
       this.#takeFiles(client.hello?.files ?? []);
-      this.#takeSession(client.hello?.session ?? null, true);
+      this.#takeSession(client.hello?.session ?? null, { isStart: true });
     });
     // Without the preferences the page goes on with the defaults.
     const prefs = await client.request('prefs.get', {}).catch(() => null);
@@ -361,7 +385,7 @@ export class Session {
 
   /** Opens files one after the other; the last one that opens becomes active. Returns the errors by path. */
   async openFiles(paths: readonly string[], as?: FileKind): Promise<{ path: string; error: RequestError }[]> {
-    this.#used();
+    this.#isUsed = true;
     const errors: { path: string; error: RequestError }[] = [];
     let last: FileId | null = null;
     this.#openings += 1;
@@ -371,6 +395,8 @@ export class Session {
         last = file.id;
         const others = this.#files.map(({ info }) => info).filter(({ id }) => id !== file.id);
         if (others.length === this.#files.length) this.#takeFiles([...others, file]);
+        const tab = this.#fileOf(file.id);
+        if (tab) tab.isOwn = true;
       } catch (error) {
         errors.push({ path, error: asError(error) });
       }
@@ -383,8 +409,9 @@ export class Session {
   }
 
   activate(file: FileTab): void {
-    this.#used();
     this.#activate(file);
+    this.#chosen = this.#active;
+    this.#moved();
   }
 
   #activate(file: FileTab): void {
@@ -404,7 +431,7 @@ export class Session {
 
   /** One that cannot be closed is told, and the others go on. */
   async closeAll(files: readonly FileTab[]): Promise<void> {
-    this.#used();
+    this.#isUsed = true;
     // Otherwise one that is about to be closed could become active and be read.
     const stays = this.#files.find((file) => !files.includes(file));
     if (files.length > 1 && stays && this.#active && files.includes(this.#active)) this.activate(stays);
@@ -471,7 +498,7 @@ export class Session {
         if (!known) {
           isNew = true;
           const file = new TabFile(info, this.#depth);
-          this.#fresh.add(file);
+          this.#arrived.add(file);
           return file;
         }
         const { kind } = known.info;
@@ -484,7 +511,7 @@ export class Session {
       });
       for (const file of before) {
         if (this.#files.includes(file)) continue;
-        this.#fresh.delete(file);
+        this.#arrived.delete(file);
         for (const place of file.places) this.#drop(place);
       }
       if (isNew) this.emit('files');
@@ -511,20 +538,31 @@ export class Session {
 
   // ------------------------------------------------------------ named sessions
 
-  /** The user does something in this tab: from now on nobody else moves what it shows. */
-  #used(): void {
+  /** The user changes what the file on the screen shows. A gesture alone does not say that. */
+  #moved(): void {
     this.#isUsed = true;
-    // Files of a session that is just being opened wait for their places.
-    if (this.#held === 0) this.#fresh.clear();
+    if (this.#active) this.#active.isMoved = true;
+  }
+
+  /**
+   * Before a list of files is taken: what was moved until now stays as it is. Only what
+   * is moved between the list of another session and its `session.updated`, which follows
+   * at once, still gets its places from there.
+   */
+  #settle(): void {
+    for (const file of this.#arrived) if (file.isMoved) file.isOwn = true;
   }
 
   /**
    * Another session is open, or none, or something about it is new. The files that came
    * with it get their places back; all others stay as they are.
+   *
+   * @param isBack  after a lost connection: the same session may have been opened again
    */
-  #takeSession(saved: OpenSession | null, isStart = false): void {
+  #takeSession(saved: OpenSession | null, { isStart = false, isBack = false } = {}): void {
     this.#act(() => {
-      const isOther = saved?.id !== this.#saved?.id;
+      const before = this.#saved;
+      const isOther = saved?.id !== before?.id;
       this.#saved = saved;
       this.emit('session');
       if (isOther) {
@@ -535,25 +573,31 @@ export class Session {
         this.#isUsed = false;
         this.#unsentSince = null;
         clearTimeout(this.#saveTimer);
+        for (const file of this.#files) for (const place of file.places) place.indexes = null;
       }
-      if (isOther) for (const file of this.#files) for (const place of file.places) place.indexes = null;
       const shown = this.#place;
+      // A switch changes all files at once. A session that is made from open files does not.
+      const isSwitch = (isOther || isBack) && this.#files.every((file) => this.#arrived.has(file));
+      const isMended = !isOther && missingOf(saved) !== missingOf(before);
       const restored = new Set<TabFile>();
-      for (const file of saved ? this.#fresh : []) if (this.#restore(file, saved)) restored.add(file);
-      const active = this.#active;
-      if (!active || this.#fresh.has(active)) {
-        const wanted = this.#files.find(({ info }) => info.path === saved?.view.active);
-        const first = wanted ?? active ?? this.#files[0] ?? null;
-        if (!this.#isReady) this.#first = first;
-        else if (first && first !== active) this.#activate(first);
-        else if (first && restored.has(first)) this.#show();
+      for (const file of saved && (isSwitch || isMended) ? this.#arrived : []) {
+        if (!file.isOwn && this.#restore(file, saved)) restored.add(file);
       }
-      this.#fresh.clear();
+      const active = this.#active;
+      // What the user has chosen meanwhile stays on the screen.
+      const isFree = !active || (isSwitch && !active.isOwn && active !== this.#chosen);
+      const wanted = isFree && this.#files.find(({ info }) => info.path === saved?.view.active);
+      const first = wanted || active || this.#files[0] || null;
+      if (!this.#isReady) this.#first = first;
+      else if (first && first !== active) this.#activate(first);
+      else if (first && restored.has(first)) this.#show();
+      this.#arrived.clear();
+      this.#chosen = null;
       // A place that is shown only now asks by itself.
       if (isOther && shown && shown === this.#place) void this.#loadIndexes(shown);
-      if (isOther && saved && !isStart && this.#switching === 0) {
-        this.tell(`Session ${saved.name} was opened in another tab`);
-      }
+      const isAsked = isStart || this.#switching > 0 || saved?.id === this.#asked;
+      if (isOther && saved && !isAsked) this.tell(`Session ${saved.name} was opened in another tab`);
+      if (isOther) this.#asked = null;
     });
   }
 
@@ -568,21 +612,45 @@ export class Session {
 
   /** `null` leaves the session. Rejects with a `RequestError`; `busy`: ask, then `force`. */
   async openSession(id: SessionId | null, force = false): Promise<void> {
-    // The server would do nothing, and send no event.
-    if (id === (this.#saved?.id ?? null)) return;
+    const isOpen = () => id === (this.#saved?.id ?? null);
+    if (isOpen()) return;
     await this.#saveNow();
+    if (isOpen()) return; // another tab was faster
     const fields = { session: id, ...(force && { force }) };
-    await this.#untilTold(() => this.client.request('session.open', fields), true);
+    await this.#switch(() => this.client.request('session.open', fields));
   }
 
   async createSession(name: string, files: SessionFiles, force = false): Promise<void> {
     await this.#saveNow();
     const fields = { name, files, ...(force && { force }) };
-    await this.#untilTold(async () => {
-      await this.client.request('session.create', fields);
-      // Nothing else tells the server what is on the screen.
-      if (files === 'current') void this.#sendView();
-    }, true);
+    await this.#switch(async () => {
+      const answer = await this.client.request('session.create', fields);
+      if (files === 'current') {
+        // No file changes, so there is nothing to wait for.
+        this.#takeSession(answer.session);
+        // Nothing else tells the server what is on the screen.
+        void this.#sendView();
+      }
+      return answer;
+    });
+  }
+
+  /** Runs a request that opens another session, and waits until this tab has it. */
+  async #switch(request: () => Promise<SessionOpenAnswer>): Promise<void> {
+    this.#switching += 1;
+    try {
+      await this.#untilTold(
+        async () => {
+          this.#asked = (await request()).session?.id ?? null;
+          return this.#asked;
+        },
+        // Events of a switch that another tab has asked for can come in between.
+        (id) => (this.#saved?.id ?? null) === id,
+      );
+    } finally {
+      this.#switching -= 1;
+      this.#planSave(); // it has waited; after a switch there is nothing left
+    }
   }
 
   sessions(): Promise<SessionListAnswer> {
@@ -624,6 +692,9 @@ export class Session {
       : '';
     if (screen === this.#screen) return;
     this.#screen = screen;
+    // Not when it is only being drawn for the first time.
+    if (this.#isUsed && place && place === this.#noted?.place && this.#noted.isDrawn) this.#moved();
+    this.#noted = place && { place, isDrawn: place.anchor !== null };
     if (!this.#saved || !this.#isUsed) return;
     this.#unsentSince ??= performance.now();
     this.#planSave();
@@ -641,8 +712,10 @@ export class Session {
 
   /** Sends what the session does not know yet, if there is anything. Never rejects. */
   async #saveNow(): Promise<void> {
-    // Without a connection it waits for the next one.
-    if (this.#unsentSince !== null && this.client.state === 'open') await this.#sendView();
+    // Without a connection it waits for the next one. While another session is being opened,
+    // the server might take it for a view of that one.
+    if (this.#unsentSince === null || this.client.state !== 'open' || this.#switching > 0) return;
+    await this.#sendView();
   }
 
   async #sendView(): Promise<void> {
@@ -662,29 +735,38 @@ export class Session {
   /** Missing files, in one request. `path` only with `move`. */
   async mendFiles(files: readonly string[], how: MendHow, path?: string): Promise<void> {
     const fields = { files: [...files], how, ...(path !== undefined && { path }) };
-    await this.#untilTold(() => this.client.request('session.mend', fields), false);
+    let isTold = false;
+    const stop = this.client.on('session.updated', () => {
+      isTold = true;
+    });
+    await this.#untilTold(
+      () => this.client.request('session.mend', fields),
+      () => isTold,
+    ).finally(stop);
   }
 
-  /** Runs a request that `session.updated` follows, and waits for that too. */
-  async #untilTold(request: () => Promise<unknown>, isSwitch: boolean): Promise<void> {
+  /**
+   * Runs a request that `session.updated` follows, and waits until `isDone` says that it
+   * was there: it may be so before the answer is read. No file is shown by itself until
+   * then. The waiting ends too when the connection is lost, or when no event comes.
+   */
+  async #untilTold<T>(request: () => Promise<T>, isDone: (answer: T) => boolean): Promise<void> {
     const { client } = this;
-    const stops: (() => void)[] = [];
-    // The event may come before the answer was read. Without a connection it never comes.
-    const told = new Promise<void>((resolve) => {
-      stops.push(
-        client.on('session.updated', () => resolve()),
-        client.onState(() => resolve()),
-      );
-    });
     this.#held += 1;
-    if (isSwitch) this.#switching += 1;
+    const stops: (() => void)[] = [];
     try {
-      await request();
-      await told;
+      const answer = await request();
+      await new Promise<void>((resolve) => {
+        const look = () => {
+          if (isDone(answer) || client.state !== 'open') resolve();
+        };
+        const patience = setTimeout(resolve, EVENT_PATIENCE);
+        stops.push(client.on('session.updated', look), client.onState(look), () => clearTimeout(patience));
+        look();
+      });
     } finally {
       for (const stop of stops) stop();
       this.#held -= 1;
-      if (isSwitch) this.#switching -= 1;
       this.#act(() => this.#showAny());
     }
   }
@@ -718,7 +800,7 @@ export class Session {
 
   /** Shows a container. `label` names it in the breadcrumb, if it is new. */
   zoomTo(path: ContainerPath, label?: string): void {
-    this.#used();
+    this.#moved();
     const file = this.#active;
     if (!file) return;
     const place = file.placeAt(path, this.#depth);
@@ -989,6 +1071,7 @@ export class Session {
 
   /** What was typed. Nothing is applied. */
   draftFilter(text: string): void {
+    this.#moved();
     const place = this.#place;
     if (!place) return;
     if (text !== place.draft) place.refused = null;
@@ -1003,7 +1086,7 @@ export class Session {
    * nearest before.
    */
   async setFilter(text: string): Promise<boolean> {
-    this.#used();
+    this.#moved();
     const place = this.#place;
     if (!place) return false;
     this.draftFilter(text);
@@ -1062,7 +1145,7 @@ export class Session {
 
   /** Removes the filter and keeps the record of this line where it is on the screen. */
   async showInContext(line: LineRef): Promise<void> {
-    this.#used();
+    this.#moved();
     const place = this.#place;
     if (!place?.filter) return;
     this.#wishes.delete(place);
@@ -1273,10 +1356,11 @@ export class Session {
       this.#hasLostViews = false;
       for (const file of this.#files) for (const place of file.places) this.#drop(place);
       const active = this.#active;
+      this.#settle();
       this.#held += 1; // another session may be open by now: its places come first
       this.#takeFiles(client.hello?.files ?? []);
       this.#held -= 1;
-      this.#takeSession(client.hello?.session ?? null);
+      this.#takeSession(client.hello?.session ?? null, { isBack: true });
       if (active && active === this.#active) this.#show();
       else this.#showAny();
       this.#planSave();
@@ -1305,6 +1389,7 @@ export class Session {
   // -------------------------------------------------------- folding and look
 
   toggleFold(line: LineRef, fully = false): void {
+    this.#moved();
     const { place } = this;
     if (!place) return;
     if (line.kind === 'lazy') {
@@ -1364,7 +1449,7 @@ export class Session {
   // ---------------------------------------------------------------- positions
 
   goTo(target: GoTarget): void {
-    this.#used();
+    this.#moved();
     const place = this.#place;
     if (!place) return;
     const waits =

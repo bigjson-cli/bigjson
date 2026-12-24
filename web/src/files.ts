@@ -226,6 +226,10 @@ export class TabFile implements FileTab {
   indexed = 0;
   found = 0;
   disk: FileChanged | null = null;
+  /** The user has moved what this file shows. */
+  isMoved = false;
+  /** It was opened or moved in this tab, so no session may move it. */
+  isOwn = false;
   /** What a session has brought back, as JSON text. */
   restored = '[]';
   #place: TabPlace;

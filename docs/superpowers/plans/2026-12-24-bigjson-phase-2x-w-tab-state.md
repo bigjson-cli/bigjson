@@ -8,7 +8,7 @@ All paths are below `web/`. Work is test-first: the tests of a task, see them fa
 
 ## Task 1: the demo server
 
-Files: new `src/demo/{sessions,fieldindexes}.ts`, `src/demo/handlers/{sessions,indexes,storage}.ts`; `src/demo/{server,indexing,evaluate,limits,main}.ts`, `src/demo/handlers/{file,hello,prefs,reload,view}.ts`; new `test/demo-sessions.test.ts`, `test/{limits,demo-filter,views}.test.ts`.
+Files: new `src/demo/{sessions,fieldindexes}.ts`, `src/demo/handlers/{sessions,indexes,storage}.ts`; `src/demo/{server,indexing,evaluate,limits,main}.ts`, `src/demo/handlers/{file,hello,prefs,reload,view}.ts`; new `test/demo-sessions.test.ts`, `test/limits.test.ts`.
 
 | Test (`test/demo-sessions.test.ts`) | Input | Result |
 |---|---|---|
@@ -38,7 +38,7 @@ Commit: `feat: let the demo server keep sessions and indexes`
 
 ## Task 2: restoring
 
-Files: new `src/savestate.ts`; `src/{session,files}.ts`; new `test/{saved-session,savestate}.test.ts`, `test/{files,marks,session}.test.ts`.
+Files: new `src/savestate.ts`; `src/{session,files}.ts`; new `test/saved-session.test.ts`, `test/{limits,marks,render}.test.ts` (a literal each in the last two).
 
 | Test (`test/saved-session.test.ts`) | Input | Result |
 |---|---|---|
@@ -62,7 +62,7 @@ Commit: `feat: restore what a session shows`
 
 ## Task 3: saving
 
-Files: `src/{savestate,session,limits}.ts`; `test/{savestate,saved-session,limits}.test.ts`.
+Files: `src/{savestate,session,limits}.ts`; new `test/savestate.test.ts`, `test/saved-session.test.ts`.
 
 | Test | Input | Result |
 |---|---|---|
@@ -83,7 +83,7 @@ Commit: `feat: save what a session shows`
 
 ## Task 4: actions and stubs
 
-Files: `src/{session,files,layout,panels}.ts`, `index.html`, `demo.html`; new `src/{sessionspanel,indexpanel,storagepanel}.ts`, `src/styles/{sessions,indexes}.css`; the signature lines of `src/{help,sidebar,statusbar,topbar}.ts`; `test/{saved-session,layout,panels-page}.test.ts`.
+Files: `src/{session,files,layout,panels}.ts`, `index.html`, `demo.html`; new `src/{sessionspanel,indexpanel,storagepanel}.ts`, `src/styles/{sessions,indexes}.css`; the signature lines of `src/{help,sidebar,statusbar,topbar}.ts`; `test/{saved-session,layout}.test.ts`.
 
 - `every way leads to its place` (`test/layout.test.ts`): with stand-ins for the mounts, each handed-over function calls the right one, also when it was mounted later
 - **+** `every action is one request`: each member of `SessionAdditions` and the fields that it sends; a refusal rejects with its code
@@ -93,6 +93,14 @@ Files: `src/{session,files,layout,panels}.ts`, `index.html`, `demo.html`; new `s
 - `the page has every element`, `both pages link the eight style sheets, in the same order`: with the new ones
 
 Commit: `feat: add the actions and elements for sessions and indexes`
+
+## Task 5: after the review
+
+`test/saved-session.test.ts` runs as a whole in both orders: the events in the turn of their answer, as the demo sends them, and each message in a turn of its own, as over a WebSocket. `test/backend.ts` can deliver so (`inTurns`), and keep messages back (`keepsBack`, `letIn`).
+
+- [x] Page: two tabs that open one session; another tab's switch in between; no save during a switch, and one after a refused one; a file opened while a session is opened, made or mended; a key or the wheel between the two events, here and in another tab; a lost connection and a missing event end the waiting; files wait for their places after a lost connection; the first view of a new session is sent again
+- [x] Demo: a session from an open one; a duplicate; a damaged one; `move`; `active`; a missing file that is opened; what is unused; a ready index; the order of `refused`; `unindexed` without a session and with 16 fields
+- [x] Each rule was broken by hand, and a test failed
 
 ## At the end
 
@@ -106,9 +114,11 @@ Commit: `feat: add the actions and elements for sessions and indexes`
 
 Further decisions:
 
-- **When a place is restored.** Only for files that came since the last word about a session, and in whose tab nothing was done since. So a session made from open files moves nothing, in no tab, and neither does a new name.
+- **When a place is restored.** When the session is another one and all files came since the last word about a session, or when other files are missing than before; then for the files that came since. A session made from open files, and a new name, fit neither, so they move nothing.
+- **What the user does in between.** A file that was opened here is left alone. One that was moved (scrolled, filtered, zoomed) is left alone from the next `files.updated` on. A move between the list of another session and its `session.updated`, which follows at once, does not count: a turn of the wheel in that moment would lose the place for good.
 - **A file is held back** from the start of a request that opens, makes or mends until its `session.updated` is there. A tab that did not ask cannot know what comes; there the first view is replaced by the restored one.
-- **`openSession` settles when the state of the page is whole**, that is after `session.updated`. The session that is open already, and leaving without one, ask nothing: the server would send no event.
+- **`openSession` and `createSession` settle when this tab has the session of the answer**, not at any `session.updated`: that of another tab can come in between. `mendFiles` waits for the event. All three end too when the connection is lost, and 5 seconds after the answer if no event comes. The session that is open already, and leaving without one, ask nothing.
+- **Nothing is saved while the own switch runs.** The server could take it for a view of the new session. After a refused switch it is made up for.
 - **"The user did something"** is a pointer press, a key, a turn of the wheel, or an action of `Session` that changes what is shown. It counts until another session comes.
 - **What counts as new on the screen:** the file, the container, the filter, the top line. The share alone does not count: it changes when a file grows, in tabs that nobody uses.
 - **The name of a restored list.** A session names a list in a document by an id. The page asks once more for `profile.get` of the document and takes the name from its members. For a record of lines the breadcrumb says `record`: nothing tells its number.
@@ -116,4 +126,4 @@ Further decisions:
 - **A file that was never looked at** is left out of the view: it would come back the same way.
 - **`#drawer`** is there again, as in the preview, empty and hidden, with its frame in `indexes.css`: g fills it, and may not change the layout.
 - **More options of the demo:** `indexableFrom` lowers the 256 MiB for tests, `indexing` takes a `Stepper`, a `DemoSession` can be `open` at the start and have `held` files; `demo.html?session=api errors` and `?exporting=1`.
-- **The demo:** `refused` is `session` before `inside` before `small`. `march import` has 96 MB of indexes that no file of it needs any more, so that there is something unused to clear.
+- **The demo:** `refused` is `inside` before `small` before `session`: a session would not help a small file. `march import` has 96 MB of indexes that no file of it needs any more, so that there is something unused to clear.
