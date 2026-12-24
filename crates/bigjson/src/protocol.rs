@@ -10,7 +10,9 @@ mod common;
 mod events;
 mod fields;
 mod files;
+mod indexes;
 mod requests;
+mod sessions;
 mod views;
 
 pub use changes::*;
@@ -18,5 +20,7 @@ pub use common::*;
 pub use events::*;
 pub use fields::*;
 pub use files::*;
+pub use indexes::*;
 pub use requests::*;
+pub use sessions::*;
 pub use views::*;

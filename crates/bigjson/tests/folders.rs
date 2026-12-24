@@ -47,6 +47,8 @@ fn under_puts_everything_below_one_folder() {
             copies: real.join("cache").join("copies"),
             config: data.path().join("config"),
             start: fs::canonicalize(start.path()).expect("it exists"),
+            data: data.path().to_owned(),
+            sessions: data.path().join("sessions"),
             user: Vec::new(),
             spotlight: false,
         }

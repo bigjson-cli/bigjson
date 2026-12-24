@@ -996,6 +996,47 @@ fn a_test_that_fails_ends_the_pass() {
     assert_eq!(failure.code(), ErrorCode::Internal);
 }
 
+/// A build of an index is a test, and it says why it cannot go on.
+#[test]
+fn the_reason_of_a_failed_test_is_kept() {
+    let errors: [(fn() -> Error, _, _); 3] = [
+        (
+            || Error::IndexRefused {
+                reason: "The index on level would save too little.".to_owned(),
+            },
+            ErrorCode::IndexRefused,
+            "The index on level would save too little.",
+        ),
+        (
+            || Error::NoSpace {
+                path: "indexes/level.data".into(),
+            },
+            ErrorCode::NoSpace,
+            "There is not enough space for indexes/level.data",
+        ),
+        (
+            || Error::Write {
+                path: "indexes/level.data".into(),
+                reason: io::Error::other("the disk is gone"),
+            },
+            ErrorCode::WriteFailed,
+            "indexes/level.data cannot be written: the disk is gone",
+        ),
+    ];
+    for (error, code, sentence) in errors {
+        let file = lines(numbered(10, |number| number == 42));
+        let test = Asks::new(move |record, _| {
+            if record.text.is_some_and(|text| text[0] == b'x') {
+                return Err(error());
+            }
+            verdict(false)
+        });
+        let failure = fails_alone(&file, test);
+        assert_eq!(failure.code(), code);
+        assert_eq!(failure.to_string(), sentence);
+    }
+}
+
 #[test]
 fn a_test_that_panics_ends_the_pass() {
     let file = lines(numbered(10, |number| number == 42));

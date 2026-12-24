@@ -15,7 +15,7 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::doc::{Containers, detect_kind};
 use bigjson_core::error::{Error, ErrorCode as CoreCode};
-use bigjson_core::jsonl::{CacheEntry, Lines};
+use bigjson_core::jsonl::{CacheEntry, Kept, Lines};
 use bigjson_core::kind;
 use bigjson_core::source::{SourceFile, first_record_offset};
 use same_file::is_same_file;
@@ -490,7 +490,7 @@ impl Files {
                     file: path.to_owned(),
                     identity,
                 });
-                let container = Arc::new(Lines::new(source.clone(), start, cache));
+                let container = Arc::new(Lines::new(source.clone(), start, cache.map(Kept::Cache)));
                 lines = Some(Arc::clone(&container));
                 container
             }
@@ -656,6 +656,7 @@ impl File {
                 .files
                 .upgrade()
                 .and_then(|files| files.own_copy.state(&self.path)),
+            indexes: None,
         }
     }
 }

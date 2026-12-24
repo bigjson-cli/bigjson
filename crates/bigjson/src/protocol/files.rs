@@ -4,13 +4,14 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::common::{Empty, FileId};
+use super::sessions::OpenSession;
 
 /// `hello`: the first request of a page. Phase 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Hello {}
 
 /// The answer to `hello`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HelloAnswer {
     /// The version of bigjson. If it is not the page's own, the page reloads once.
@@ -28,6 +29,10 @@ pub struct HelloAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub open_dialog: Option<String>,
+    /// The named session that is open. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session: Option<OpenSession>,
 }
 
 /// The limits that the UI must know, so that it does not repeat their numbers.
@@ -266,6 +271,11 @@ pub struct OpenFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub input: Option<InputState>,
+    /// What its indexes on fields take on the disk, in bytes. Absent when there are
+    /// none. Closing the file deletes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub indexes: Option<u64>,
 }
 
 /// Whether more of standard input can come.

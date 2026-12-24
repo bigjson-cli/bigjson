@@ -274,6 +274,7 @@ impl Context {
             limits: limits(),
             files: hub.list(),
             open_dialog: app.open_dialog.clone(),
+            session: None,
         });
         self.tab.is_greeted.store(true, Ordering::Release);
         for failure in hub.startup.drain(..) {

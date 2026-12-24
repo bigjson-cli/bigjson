@@ -18,6 +18,14 @@ use super::files::{
     FsListAnswer, FsLocate, FsLocateAnswer, FsRecent, FsRecentAnswer, Hello, HelloAnswer, Prefs,
     PrefsGet, PrefsSet,
 };
+use super::indexes::{
+    ContainerIndexes, IndexCreate, IndexDelete, IndexList, IndexRebuild, IndexStop, StorageClear,
+    StorageClearAnswer, StorageGet, StorageGetAnswer,
+};
+use super::sessions::{
+    SessionCreate, SessionDelete, SessionDuplicate, SessionDuplicateAnswer, SessionList,
+    SessionListAnswer, SessionMend, SessionOpen, SessionOpenAnswer, SessionRename, SessionSave,
+};
 use super::views::{
     RecordGet, RecordGetAnswer, ViewClose, ViewHint, ViewOpen, ViewOpenAnswer, ViewWindow,
     ViewWindowAnswer,
@@ -100,6 +108,21 @@ requests! {
     Analyze "analyze" => AnalyzeAnswer;
     Export "export" => ExportAnswer;
     Cancel "cancel" => Empty;
+    SessionList "session.list" => SessionListAnswer;
+    SessionOpen "session.open" => SessionOpenAnswer;
+    SessionCreate "session.create" => SessionOpenAnswer;
+    SessionRename "session.rename" => Empty;
+    SessionDuplicate "session.duplicate" => SessionDuplicateAnswer;
+    SessionDelete "session.delete" => Empty;
+    SessionSave "session.save" => Empty;
+    SessionMend "session.mend" => Empty;
+    IndexList "index.list" => ContainerIndexes;
+    IndexCreate "index.create" => Empty;
+    IndexRebuild "index.rebuild" => Empty;
+    IndexStop "index.stop" => Empty;
+    IndexDelete "index.delete" => Empty;
+    StorageGet "storage.get" => StorageGetAnswer;
+    StorageClear "storage.clear" => StorageClearAnswer;
     ChangeAdd "change.add" => ChangeAddAnswer;
     ChangeUndo "change.undo" => Empty;
     ChangeRedo "change.redo" => Empty;

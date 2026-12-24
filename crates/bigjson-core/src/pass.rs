@@ -31,7 +31,7 @@ use self::chunk::Job;
 use self::density::{Density, draw};
 use self::state::{Asked, Next, Pass, State, again};
 use crate::cancel::Cancel;
-use crate::container::{Container, Direction};
+use crate::container::{Chunk, Container, Direction, Walk};
 use crate::error::Error;
 use crate::limits::KEPT_RESULTS_MAX_BYTES;
 use crate::truth::Truth;
@@ -77,6 +77,47 @@ pub trait RecordTest: Send + Sync {
     /// until its first number is known. This is all that a pass has to know about
     /// what the test reads. It is asked once, when the pass is opened.
     fn needs_number(&self) -> bool;
+
+    /// Does a whole chunk in its own way, for example from an index. `None`: the
+    /// pass reads the records of the chunk and tests each. What is said here must be
+    /// what [`test`](Self::test) would say. So far no pass asks.
+    ///
+    /// # Errors
+    ///
+    /// Those of `test`.
+    fn whole_chunk(
+        &self,
+        _container: &dyn Container,
+        _chunk: &Chunk,
+        _how: Walk<'_>,
+    ) -> Result<Option<Answered>, Error> {
+        Ok(None)
+    }
+
+    /// Whether the result is worth keeping when nobody holds the pass any more. So far
+    /// no pass asks.
+    fn is_kept(&self) -> bool {
+        true
+    }
+}
+
+/// What a test knows of a chunk that it did as a whole. The records are counted
+/// from 0; bit `n % 64` of word `n / 64` belongs to record `n`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answered {
+    /// The number of records in the chunk.
+    pub records: u32,
+    /// These match.
+    pub matches: Vec<u64>,
+    /// About these it cannot say: the pass reads and tests them. No record is in
+    /// both.
+    pub open: Vec<u64>,
+    /// These are one valid JSON value each.
+    pub valid: Vec<u64>,
+    /// Where each record starts in the file. May be empty when nothing matches.
+    pub starts: Vec<u64>,
+    /// The last record ends with the file, so it can go on when the file grows.
+    pub is_open_ended: bool,
 }
 
 /// A record to test.
@@ -401,6 +442,7 @@ impl Filtered {
                 broken: tally.broken,
                 elapsed: pass.worked(),
                 density: draw(pass.densities().flat_map(Density::spots), extent),
+                from_index: 0.0,
             }
         })
     }
@@ -471,4 +513,7 @@ pub struct Count {
     /// [`DENSITY_PARTS`](crate::limits::DENSITY_PARTS) equal parts of the
     /// container's bytes. Their sum is `matched`.
     pub density: Vec<u64>,
+    /// The part of the container's bytes that [`RecordTest::whole_chunk`] answered,
+    /// from 0 to 1. So far always 0.
+    pub from_index: f64,
 }

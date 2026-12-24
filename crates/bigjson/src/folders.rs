@@ -7,10 +7,12 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bigjson_core::limits::UPLOADED_COPY_MAX_AGE;
+use bigjson_core::saved::Seal;
 use directories::{ProjectDirs, UserDirs};
 
 use crate::failure::Failure;
 use crate::protocol::ErrorCode;
+use crate::saved_sessions::not_yet;
 
 /// For tests: everything of bigjson lies below the folder that it names.
 const DATA_DIR_VARIABLE: &str = "BIGJSON_DATA_DIR";
@@ -31,6 +33,11 @@ pub struct Folders {
     pub copies: PathBuf,
     /// Preferences.
     pub config: PathBuf,
+    /// The data folder of the user: the secret, and the folder of sessions.
+    pub data: PathBuf,
+    /// The sessions of the user, unless `--session-dir` names another folder:
+    /// `sessions` in `data`.
+    pub sessions: PathBuf,
     /// The folder in which bigjson was started, canonical.
     pub start: PathBuf,
     /// Downloads, Desktop and Documents, those that exist.
@@ -81,6 +88,10 @@ impl Folders {
             index: own.cache_dir().join("index"),
             copies: canonical(&own.cache_dir().join("copies")),
             config: own.config_dir().to_path_buf(),
+            // Not the other one that Windows has: it goes from computer to computer
+            // with the user, and the indexes in a session can take many GB.
+            data: own.data_local_dir().to_path_buf(),
+            sessions: own.data_local_dir().join("sessions"),
             start: canonical(start),
             user,
             spotlight: cfg!(target_os = "macos"),
@@ -88,7 +99,8 @@ impl Folders {
     }
 
     /// Everything below `data`: `data/cache/index`, `data/cache/copies`,
-    /// `data/config`. `user` is empty and `spotlight` is false. For tests.
+    /// `data/config`, `data/sessions`. `user` is empty and `spotlight` is false. For
+    /// tests.
     #[must_use]
     pub fn under(data: &Path, start: &Path) -> Self {
         let cache = data.join("cache");
@@ -96,10 +108,23 @@ impl Folders {
             index: cache.join("index"),
             copies: canonical(&cache.join("copies")),
             config: data.join("config"),
+            data: data.to_owned(),
+            sessions: data.join("sessions"),
             start: canonical(start),
             user: Vec::new(),
             spotlight: false,
         }
+    }
+
+    /// The secret of this user, made at the first call: 32 random bytes in the file
+    /// `key` of `data`, which only the user can read. Another process that makes it at
+    /// the same time gets the same one. So far there is none.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when it cannot be read or made.
+    pub fn seal(&self) -> Result<Seal, Failure> {
+        Err(not_yet())
     }
 
     /// Empties `index`, `copies` and [`downloads`](Self::downloads). A folder

@@ -6,6 +6,8 @@ use ts_rs::TS;
 use super::changes::Anchor;
 use super::common::{ContainerPath, FileId, RecordId, ViewId, is_false};
 use super::files::OpenFile;
+use super::indexes::ContainerIndexes;
+use super::sessions::SessionUpdated;
 use super::views::{DocumentError, ViewRecord, WindowEnd};
 
 /// A message that the server sends by itself: `{"ev": "view.count", …}`.
@@ -31,6 +33,10 @@ pub enum ServerEvent {
     FileChanged(FileChanged),
     #[serde(rename = "save.progress")]
     SaveProgress(SaveProgress),
+    #[serde(rename = "session.updated")]
+    SessionUpdated(SessionUpdated),
+    #[serde(rename = "index.updated")]
+    IndexUpdated(ContainerIndexes),
     #[serde(rename = "error")]
     Error(ErrorReport),
 }
@@ -61,7 +67,7 @@ pub struct ProfileReady {
 }
 
 /// `view.count`: how many records match, as far as counted. Phase 2; `kinds`
-/// from phase 4.
+/// from phase 4, `fromIndex` from phase 2x.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ViewCount {
     pub view: ViewId,
@@ -90,6 +96,11 @@ pub struct ViewCount {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kinds: Option<Vec<KindCount>>,
+    /// The part of the container's bytes that indexes on fields answered, from 0 to
+    /// 1. Absent when it is 0.
+    #[serde(default, rename = "fromIndex", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from_index: Option<f64>,
 }
 
 /// A kind of violation and the number of records that have it.
@@ -257,6 +268,12 @@ pub struct TextRange {
 /// - `read_failed`: the system reported an error while a file was read. The
 ///   message has the system's reason.
 /// - `cancelled`: the request was stopped with `cancel`.
+/// - `session_busy`: another bigjson has the session open.
+/// - `session_damaged`: the state of the session cannot be read.
+/// - `no_session`: the request needs an open session.
+/// - `busy`: something runs that the request would stop, or the session is open.
+/// - `bad_name`: a session cannot have this name.
+/// - `index_refused`: an index cannot be made or kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -287,4 +304,10 @@ pub enum ErrorCode {
     NotOpen,
     ReadFailed,
     Cancelled,
+    SessionBusy,
+    SessionDamaged,
+    NoSession,
+    Busy,
+    BadName,
+    IndexRefused,
 }

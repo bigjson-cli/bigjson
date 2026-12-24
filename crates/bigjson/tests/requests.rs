@@ -563,6 +563,7 @@ fn requests_of_later_phases_are_refused() {
     let id = file["id"].clone();
     let action = json!({ "op": "delete" });
     let change = json!({ "kind": "delete", "container": [], "id": "0" });
+    let nothing_shown = json!({ "active": null, "places": [] });
     for (op, fields) in [
         ("change.add", json!({ "file": id, "change": change })),
         ("change.undo", json!({ "file": id })),
@@ -575,6 +576,33 @@ fn requests_of_later_phases_are_refused() {
         ("save", json!({ "file": id })),
         ("save.as", json!({ "file": id, "path": "b.jsonl" })),
         ("schema.infer", json!({ "file": id, "container": [] })),
+        ("session.list", json!({})),
+        ("session.open", json!({ "session": "a-12345678" })),
+        ("session.create", json!({ "name": "a", "files": "current" })),
+        (
+            "session.rename",
+            json!({ "session": "a-12345678", "name": "b" }),
+        ),
+        (
+            "session.duplicate",
+            json!({ "session": "a-12345678", "name": "b" }),
+        ),
+        ("session.delete", json!({ "session": "a-12345678" })),
+        ("session.save", json!({ "view": nothing_shown })),
+        ("session.mend", json!({ "files": [path], "how": "open" })),
+        ("index.list", json!({ "file": id, "container": [] })),
+        (
+            "index.create",
+            json!({ "file": id, "container": [], "fields": ["a"] }),
+        ),
+        ("index.rebuild", json!({ "file": id })),
+        ("index.stop", json!({ "file": id, "container": [] })),
+        (
+            "index.delete",
+            json!({ "file": id, "container": [], "fields": ["a"] }),
+        ),
+        ("storage.get", json!({})),
+        ("storage.clear", json!({ "what": "cache" })),
     ] {
         let request = tab.send(op, fields);
         let error = tab.answer(request);
@@ -583,6 +611,29 @@ fn requests_of_later_phases_are_refused() {
             error["message"],
             "This version of bigjson cannot do this yet."
         );
+    }
+}
+
+/// The fields of sessions and of indexes on fields are left out, not `null` or 0.
+#[test]
+fn without_a_session_nothing_is_said_of_one() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", numbered_lines(10));
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let view = tab.filter(&file, "a > 5");
+    let count = tab.counted(&view);
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["files"][0]["path"], file["path"]);
+    for (said, field) in [
+        (&hello, "session"),
+        (&hello["files"][0], "indexes"),
+        (&file, "indexes"),
+        (&view, "unindexed"),
+        (&count, "fromIndex"),
+    ] {
+        let said = said.as_object().expect("an object");
+        assert!(!said.contains_key(field), "`{field}` is there");
     }
 }
 

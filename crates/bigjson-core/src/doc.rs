@@ -14,8 +14,9 @@ use crate::container::{Container, Direction, Place, Query, Record};
 use crate::error::Error;
 use crate::kind::{FileKind, ValueKind};
 use crate::path::{ContainerPath, PathStep};
+use crate::saved::IndexFolder;
 use crate::scan::{OneLine, Validity};
-use crate::source::ReadAt;
+use crate::source::{Identity, ReadAt};
 
 mod chunks;
 mod locate;
@@ -94,6 +95,52 @@ impl Containers {
         Self {
             registry: Arc::default(),
         }
+    }
+
+    /// As [`new`](Self::new), and complete indexes of containers of
+    /// [`SESSION_INDEX_MIN_FILE_BYTES`](crate::limits::SESSION_INDEX_MIN_FILE_BYTES) or
+    /// more are kept in the folder. `identity` is that of the open file: indexes for
+    /// another one are not used. So far nothing is kept.
+    #[must_use]
+    pub fn saved_in(_folder: IndexFolder, _identity: Identity) -> Self {
+        Self::new()
+    }
+
+    /// The same for containers that are open already, as
+    /// [`Lines::keep_in`](crate::jsonl::Lines::keep_in). So far it does nothing.
+    pub fn keep_in(&self, _folder: IndexFolder, _identity: Identity) {}
+
+    /// The path of the container that is reached by these names from the root of a
+    /// document: the member of the root with the first name, and so on.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ContainerGone`] when the names lead to nothing, or to no list or
+    /// object, or when the root is not an object: so far always.
+    /// [`Error::Cancelled`], [`Error::Changed`], [`Error::Read`]. It may read the file
+    /// up to that member.
+    pub fn find(
+        &self,
+        _file: &dyn Container,
+        _names: &[String],
+        _cancel: &Cancel,
+    ) -> Result<ContainerPath, Error> {
+        Err(Error::ContainerGone)
+    }
+
+    /// The other way round. `None` when a step of the path is a position, or when the
+    /// file is no object: so far always.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`find`](Self::find), except [`Error::ContainerGone`].
+    pub fn names_of(
+        &self,
+        _file: &dyn Container,
+        _path: &ContainerPath,
+        _cancel: &Cancel,
+    ) -> Result<Option<Vec<String>>, Error> {
+        Ok(None)
     }
 
     /// With small chunks and reads, so that few bytes cross many borders.

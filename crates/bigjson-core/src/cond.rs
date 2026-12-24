@@ -5,6 +5,7 @@
 //! (`docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md`) defines
 //! the language. Its section 14 wins over the others.
 
+mod columns;
 mod complete;
 mod eval;
 mod facts;
@@ -37,6 +38,8 @@ use crate::path::FieldPath;
 use crate::profile::Profile;
 use crate::truth::Truth;
 use outside::{Core, Outside};
+
+pub use columns::{ChunkColumns, Decided, Plan, field_path};
 
 /// The stack of a thread that compiles, analyses or tests conditions.
 ///

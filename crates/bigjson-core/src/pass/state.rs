@@ -208,9 +208,23 @@ pub(super) fn again(error: &Error) -> Error {
             place: place.clone(),
         },
         &Error::TooLarge { bytes, limit } => Error::TooLarge { bytes, limit },
-        Error::Read(reason) => Error::Read(std::io::Error::new(reason.kind(), reason.to_string())),
+        Error::Read(reason) => Error::Read(same_reason(reason)),
+        // What ends the build of an index.
+        Error::NoSpace { path } => Error::NoSpace { path: path.clone() },
+        Error::Write { path, reason } => Error::Write {
+            path: path.clone(),
+            reason: same_reason(reason),
+        },
+        Error::IndexRefused { reason } => Error::IndexRefused {
+            reason: reason.clone(),
+        },
         _ => Error::Fault,
     }
+}
+
+/// The kind and the text of an error of the system.
+fn same_reason(reason: &std::io::Error) -> std::io::Error {
+    std::io::Error::new(reason.kind(), reason.to_string())
 }
 
 impl State {

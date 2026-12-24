@@ -68,6 +68,11 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<Highlight>>", optional)]
     pub highlights: Vec<Highlight>,
+    /// Fields that the filter reads, that have no index and could have one: the
+    /// first few, as in the field list. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub unindexed: Vec<String>,
 }
 
 /// A text to mark in the records of a view (Conditions reference, section 9).

@@ -196,3 +196,16 @@ fn a_view_names_the_texts_to_mark() {
     );
     assert!(plain.view.highlights.is_empty());
 }
+
+#[test]
+fn a_view_names_what_could_be_indexed() {
+    let named = answer::<ViewOpen>(
+        r#"{"re": 11, "view": {"id": 3, "kind": "list", "records": 4, "start": 0, "end": 52,
+            "unindexed": ["level", "user.id"]}}"#,
+    );
+    assert_eq!(named.view.unindexed, ["level", "user.id"]);
+    let none = answer::<ViewOpen>(
+        r#"{"re": 11, "view": {"id": 3, "kind": "list", "records": 4, "start": 0, "end": 52}}"#,
+    );
+    assert!(none.view.unindexed.is_empty());
+}

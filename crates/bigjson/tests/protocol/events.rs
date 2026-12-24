@@ -39,6 +39,16 @@ const EVENTS: &[&str] = &[
     r#"{"ev": "save.progress", "file": 1, "written": 10, "total": 60, "done": false}"#,
     r#"{"ev": "save.progress", "file": 1, "written": 60, "total": 60, "done": true,
         "anchors": [{"view": 3, "container": [], "anchor": "12", "ids": {"9": "12"}}]}"#,
+    r#"{"ev": "session.updated", "session": null}"#,
+    r#"{"ev": "session.updated", "session": {"id": "a-12345678", "name": "a",
+        "folder": "/work/sessions", "view": {"active": "/data/a.jsonl", "places": [
+            {"file": "/data/a.jsonl", "container": [], "fraction": 0.5}]},
+        "missing": [{"path": "/data/b.json", "name": "b.json", "why": "held",
+                     "message": "Not opened: somebody else made this session"}]}}"#,
+    r#"{"ev": "index.updated", "file": 1, "container": [],
+        "records": {"state": "building", "share": 0.5, "bytes": 0, "builtAt": null},
+        "fields": [{"path": "level", "state": "ready", "share": 1.0, "bytes": 9, "builtAt": 3}],
+        "refused": "session"}"#,
     r#"{"ev": "error", "code": "internal", "message": "Something went wrong."}"#,
     r#"{"ev": "error", "re": 7, "code": "not_found", "message": "No file at `/a`", "view": 3,
         "file": 1}"#,
@@ -56,6 +66,8 @@ fn name(event: &ServerEvent) -> &'static str {
         ServerEvent::FilesUpdated(_) => "files.updated",
         ServerEvent::FileChanged(_) => "file.changed",
         ServerEvent::SaveProgress(_) => "save.progress",
+        ServerEvent::SessionUpdated(_) => "session.updated",
+        ServerEvent::IndexUpdated(_) => "index.updated",
         ServerEvent::Error(_) => "error",
     }
 }
@@ -78,6 +90,8 @@ fn every_event_survives_a_round_trip() {
             "files.updated",
             "file.changed",
             "save.progress",
+            "session.updated",
+            "index.updated",
             "error",
         ]
     );
@@ -90,8 +104,41 @@ fn the_error_codes_are_those_of_the_spec() {
         "container_gone", "filter", "regex", "schema", "schema_ref", "counting", "too_large",
         "changed", "no_space", "cannot_replace", "locked", "write_failed", "exists", "upload",
         "internal", "outside_root", "read_only", "saving", "bad_request", "not_open", "read_failed",
-        "cancelled"]"#;
+        "cancelled", "session_busy", "session_damaged", "no_session", "busy", "bad_name",
+        "index_refused"]"#;
     round_trip::<Vec<ErrorCode>>(codes);
+}
+
+#[test]
+fn the_new_codes_are_written_as_in_the_spec() {
+    for (code, text) in [
+        (ErrorCode::SessionBusy, "session_busy"),
+        (ErrorCode::SessionDamaged, "session_damaged"),
+        (ErrorCode::NoSession, "no_session"),
+        (ErrorCode::Busy, "busy"),
+        (ErrorCode::BadName, "bad_name"),
+        (ErrorCode::IndexRefused, "index_refused"),
+    ] {
+        assert_eq!(serde_json::to_value(code).expect("it can be written"), text);
+        assert_eq!(round_trip::<ErrorCode>(&format!("{text:?}")), code);
+    }
+}
+
+#[test]
+fn a_count_tells_what_indexes_answered() {
+    let from_index = |more: &str| {
+        let text = format!(
+            r#"{{"ev": "view.count", "view": 3, "matched": 0, "checked": 9, "done": true,
+                "total": 9, "share": 1.0, "skipped": 0, "broken": 0, "elapsed": 0,
+                "ticks": []{more}}}"#
+        );
+        let ServerEvent::ViewCount(count) = round_trip(&text) else {
+            panic!("not a count: {text}");
+        };
+        count.from_index
+    };
+    assert_eq!(from_index(r#", "fromIndex": 0.75"#), Some(0.75));
+    assert_eq!(from_index(""), None);
 }
 
 #[test]
