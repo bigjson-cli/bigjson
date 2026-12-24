@@ -11,6 +11,8 @@ use bigjson::server::testing::Hooks;
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{Place, Server};
+#[cfg(unix)]
+use support::tab::window;
 
 /// One field of each open file.
 fn each(hello: &Value, field: &str) -> Vec<Value> {
@@ -470,6 +472,6 @@ fn without_handles_the_rest_is_left_out() {
     // What is open can be read.
     let last = hello["files"][open - 1].clone();
     let view = tab.view(&last);
-    let window = tab.window(&view, json!({ "fraction": 0 }), 1, 9);
-    assert_eq!(window["records"][0]["text"], "1");
+    let id = tab.send("view.window", window(&view, json!({ "fraction": 0 }), 1, 9));
+    assert_eq!(tab.whole_window(id).0[0]["text"], "1");
 }

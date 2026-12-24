@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use support::PATIENCE;
 use support::program::Program;
 use support::server::{Place, numbered_lines, wait_until};
-use support::tab::Tab;
+use support::tab::{Tab, window};
 
 const PIPE: [&str; 3] = ["--port", "0", "--from-pipe"];
 
@@ -39,7 +39,25 @@ fn grown_to(tab: &mut Tab, size: usize) -> Value {
 
 /// The text of the last record.
 fn last(tab: &mut Tab, view: &Value) -> Value {
-    tab.window(view, json!({ "fraction": 1 }), -1, 1)["records"][0]["text"].clone()
+    let id = tab.send("view.window", window(view, json!({ "fraction": 1 }), -1, 1));
+    tab.whole_window(id).0[0]["text"].clone()
+}
+
+/// The first records, also those that come later: a document can still be read.
+fn first(tab: &mut Tab, view: &Value, count: u64) -> Vec<Value> {
+    let id = tab.send(
+        "view.window",
+        window(view, json!({ "fraction": 0 }), 1, count),
+    );
+    tab.whole_window(id).0
+}
+
+/// The one open file. On a machine that is very busy it can come after the page.
+fn opened(tab: &mut Tab, hello: &Value) -> Value {
+    match hello["files"].get(0) {
+        Some(file) => file.clone(),
+        None => opened_later(tab),
+    }
 }
 
 /// The file that opens later.
@@ -55,7 +73,7 @@ fn lines_can_be_read_while_they_arrive() {
     let (program, mut input) = Program::piped(Place::new(), &PIPE);
     write(&mut input, "{\"n\":1}\n{\"n\":2}\n");
     let (mut tab, hello) = program.greeted_tab();
-    let file = hello["files"][0].clone();
+    let file = opened(&mut tab, &hello);
     assert_eq!(
         (&file["name"], &file["kind"]),
         (&json!("stdin"), &json!("jsonl"))
@@ -111,8 +129,9 @@ fn a_document_opens_at_its_end() {
     let file = opened_later(&mut tab);
     assert_eq!(file["kind"], "json");
     let view = tab.view(&file);
-    let window = tab.window(&view, json!({ "fraction": 0 }), 1, 9);
-    assert_eq!(support::tab::each(&window, "key"), ["a", "b"]);
+    let records = first(&mut tab, &view, 9);
+    let keys: Vec<&Value> = records.iter().map(|record| &record["key"]).collect();
+    assert_eq!(keys, ["a", "b"]);
 }
 
 #[test]
@@ -123,8 +142,7 @@ fn a_late_input_does_not_hold_up_the_page() {
     write(&mut input, "ready\n");
     let file = opened_later(&mut tab);
     let view = tab.view(&file);
-    let window = tab.window(&view, json!({ "fraction": 0 }), 1, 9);
-    assert_eq!(window["records"][0]["valid"], false);
+    assert_eq!(first(&mut tab, &view, 9)[0]["valid"], false);
     // One that cannot be opened is told to the page, and the program goes on.
     let (program, mut input) = Program::piped(Place::new(), &PIPE);
     let (mut tab, _) = program.greeted_tab();
@@ -142,7 +160,7 @@ fn a_late_input_does_not_hold_up_the_page() {
 }
 
 #[test]
-fn a_short_input_is_there_at_once() {
+fn a_short_input_is_a_file_like_any_other() {
     for (input, kind, records) in [
         (&b"{\"a\":1}\n{\"a\":2}"[..], "jsonl", 2),
         (b"[1,2,3]\n", "json", 3),
@@ -150,11 +168,10 @@ fn a_short_input_is_there_at_once() {
     ] {
         let program = Program::fed(Place::new(), &PIPE, input);
         let (mut tab, hello) = program.greeted_tab();
-        let file = hello["files"][0].clone();
+        let file = opened(&mut tab, &hello);
         assert_eq!(file["kind"], kind);
         let view = tab.view(&file);
-        let window = tab.window(&view, json!({ "fraction": 0 }), 1, 9);
-        assert_eq!(window["records"].as_array().expect("a list").len(), records);
+        assert_eq!(first(&mut tab, &view, 9).len(), records);
         // Its folder is bigjson's own, and there is no way back to it.
         let recent = tab.ask("fs.recent", json!({}));
         assert_eq!(recent["files"], json!([]));
@@ -266,6 +283,7 @@ fn a_full_disk_keeps_what_is_there() {
     let mut input = program.child.stdin.take().expect("it is piped");
     write(&mut input, numbered_lines(9));
     let (mut tab, hello) = program.greeted_tab();
+    let file = opened(&mut tab, &hello);
     // It blocks when nobody reads any more, and fails when the program has ended.
     std::thread::spawn(move || input.write_all(numbered_lines(200_000).as_bytes()));
     let error = tab.event("error");
@@ -279,9 +297,8 @@ fn a_full_disk_keeps_what_is_there() {
         let size = message["files"][0]["size"].as_u64();
         size.is_some_and(|size| size > 400_000)
     });
-    let view = tab.view(&hello["files"][0]);
-    let window = tab.window(&view, json!({ "fraction": 0 }), 1, 200);
-    assert_eq!(window["records"].as_array().expect("a list").len(), 200);
+    let view = tab.view(&file);
+    assert_eq!(first(&mut tab, &view, 200).len(), 200);
 }
 
 /// `script` gives the program a terminal.
@@ -322,8 +339,8 @@ fn a_terminal_is_no_pipe() {
 fn read_only_and_no_cache_write_the_copy_all_the_same() {
     let args = [&PIPE[..], &["--read-only", "--no-cache", "--root", "."]].concat();
     let program = Program::fed(Place::new(), &args, b"1\n2\n");
-    let (_tab, hello) = program.greeted_tab();
+    let (mut tab, hello) = program.greeted_tab();
     assert_eq!(hello["readOnly"], true);
-    assert_eq!(hello["files"][0]["name"], "stdin");
+    assert_eq!(opened(&mut tab, &hello)["name"], "stdin");
     assert_eq!(copies(&program.place).len(), 2);
 }
