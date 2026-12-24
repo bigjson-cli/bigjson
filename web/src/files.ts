@@ -95,6 +95,8 @@ export interface Place {
   readonly draft: string;
   /** The trimmed draft is not the applied filter. */
   readonly isDraft: boolean;
+  /** The text of the filter of the view that is being opened; `null` while none is. */
+  readonly applying: string | null;
   /** Set by a refused `Enter`; `null` again as soon as the draft changes. */
   readonly refused: Refused | null;
   /** The newest count of the view. `null` without a filter and before the first one. */
@@ -137,8 +139,11 @@ export class TabPlace implements Place {
   #indexed: number | null = null;
   /** Stops the count of the view. */
   stopCount: () => void = () => {};
-  /** The view that is being opened. An answer to an older request is dropped. */
-  opening: symbol | null = null;
+  /**
+   * The view that is being opened, and the text of its filter. An answer to an older
+   * request is dropped.
+   */
+  opening: { readonly text: string } | null = null;
   /** The newest request for the profile. */
   profileRequest: symbol | null = null;
 
@@ -155,6 +160,10 @@ export class TabPlace implements Place {
       crumbs.push({ label: this.file.labelOf(path), path });
     }
     return crumbs;
+  }
+
+  get applying(): string | null {
+    return this.opening?.text ?? null;
   }
 
   get isDraft(): boolean {
