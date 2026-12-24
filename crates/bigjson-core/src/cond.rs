@@ -10,6 +10,7 @@ mod complete;
 mod eval;
 mod facts;
 mod fan;
+mod figures;
 mod lexer;
 mod moment;
 mod needs;
@@ -40,6 +41,7 @@ use crate::truth::Truth;
 use outside::{Core, Outside};
 
 pub use columns::{ChunkColumns, Decided, Plan, field_path};
+pub(crate) use figures::figures;
 
 /// The stack of a thread that compiles, analyses or tests conditions.
 ///

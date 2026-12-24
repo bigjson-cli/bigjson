@@ -160,6 +160,15 @@ pub(super) fn walk<'a, O: Outside>(
     }
 }
 
+/// What steps without `[*]` lead to, as the picker would find it.
+pub(super) fn inside<'a, O: Outside>(
+    value: Val<'a>,
+    steps: &[FieldStep],
+    watch: &'a Watch<'a>,
+) -> Val<'a> {
+    follow::<O>(value, steps, watch).0
+}
+
 /// Follows steps up to the first `[*]` on an array. The steps after it are given
 /// back with the array.
 fn follow<'a, 's, O: Outside>(
