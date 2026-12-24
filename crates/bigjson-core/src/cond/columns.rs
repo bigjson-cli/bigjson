@@ -10,6 +10,8 @@ mod chunks;
 mod decide;
 mod known;
 mod plan;
+#[cfg(test)]
+mod property_tests;
 mod sets;
 #[cfg(test)]
 mod tests;

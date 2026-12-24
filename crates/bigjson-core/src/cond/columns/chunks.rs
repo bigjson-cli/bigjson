@@ -105,6 +105,23 @@ impl TestChunk {
         Self::of(&texts.iter().map(|text| &text[..]).collect::<Vec<_>>(), "x")
     }
 
+    /// Puts what was read from the bytes of each part in its place.
+    pub(super) fn read_again(&mut self) {
+        let records = Records::read(0, &self.records.to_bytes());
+        self.records = records.expect("they are sound");
+        for (summary, column) in self.columns.iter_mut().flatten() {
+            *summary = Summary::read(&summary.to_bytes()).expect("they are sound");
+            let read = Column::read(self.records.len(), &column.to_bytes());
+            *column = read.expect("they are sound");
+        }
+    }
+
+    /// How many different values each field has.
+    pub(super) fn different_values(&self) -> Vec<usize> {
+        let columns = self.columns.iter().flatten();
+        columns.map(|(_, column)| column.texts().len()).collect()
+    }
+
     pub(super) fn len(&self) -> usize {
         self.texts.len()
     }
