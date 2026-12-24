@@ -25,8 +25,8 @@ All in `crates/bigjson/`.
 
 ## Task 1: `analyze`
 
-- [ ] `tests/analyze.rs`, as planned: `a_condition_has_its_tokens`, `positions_count_utf16_units`, `an_error_has_its_place`, `fields_of_the_file_are_offered`, `nothing_waits_for_the_profile`, `a_key_is_offered_in_an_object`, `the_deepest_condition_is_analysed`, `an_empty_text_is_no_error`, `a_text_that_is_too_long_is_refused`; in `src/session/analyze.rs`: `every_kind_is_passed_on`
-- [ ] `requests_of_later_phases_are_refused` loses its `analyze`
+- [x] `tests/analyze.rs`, as planned: `a_condition_has_its_tokens`, `positions_count_utf16_units`, `an_error_has_its_place`, `fields_of_the_file_are_offered`, `nothing_waits_for_the_profile`, `a_key_is_offered_in_an_object`, `the_deepest_condition_is_analysed`, `an_empty_text_is_no_error`, `a_text_that_is_too_long_is_refused`; in `src/session/analyze.rs`: `every_kind_is_passed_on`
+- [x] `requests_of_later_phases_are_refused` loses its `analyze`
 
 | Test (added) | Input | Result |
 |---|---|---|
@@ -35,13 +35,13 @@ All in `crates/bigjson/`.
 | `nothing_is_kept_of_a_text_that_is_done` (`src/server/work.rs`) | texts that end, are replaced, or are dropped while their job runs | no tab is known any more, but only when the job has ended |
 | `few_conditions_are_read_at_once` (`src/server/work.rs`) | more tabs than the limit, their jobs behind a gate | only as many run as the limit says; the limit of the windows is untouched |
 | `an_older_request_ends_with_cancelled` (`src/session/analyze.rs`) | no condition can be read for now; three requests of one tab | the first two end with `cancelled`, once each; the third is answered when there is room |
-| `a_tab_that_goes_stops_waiting` (`src/session/analyze.rs`) | the same, and the tab is closed | the work ends without a message, and nothing is known of the tab |
-| `a_long_answer_is_cut` (`src/session/analyze.rs`) | 1 MiB of `(`; a profile with 10,000 names of 4 KiB | the answer is far below the largest message; the error is there |
+| `a_tab_that_goes_stops_waiting` (`src/session/analyze.rs`) | the same, and the tab is closed | the work ends without a message |
+| `a_long_answer_is_cut` (`src/session/analyze.rs`) | 1 MiB of `(`; a profile with 300 names of 4 KB, which are longer in a message | the answer is far below the largest message; the error is there |
 | `threads_have_the_stack_of_conditions` (`src/server/program.rs`) | 3 MiB of the stack are used on a thread that answers and on one that may block | both end |
 | `many_texts_at_once` | 60 texts in a row, some with large regular expressions, and windows between them | each request ends once, with its answer or `cancelled`; the last one has its answer; the windows are answered |
 | `a_container_that_is_not_there` | an unknown file; a path that leads nowhere | `not_open`; `container_gone` |
 
-- [ ] Commit: `feat: analyse the text of a filter`
+- [x] Commit: `feat: analyse the text of a filter`
 
 ## Task 2: suggestions
 

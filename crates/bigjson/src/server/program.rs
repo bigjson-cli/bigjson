@@ -6,6 +6,7 @@ use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use bigjson_core::cond::STACK_BYTES;
 use tokio::runtime::{Builder, Runtime};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
@@ -55,13 +56,17 @@ pub(super) fn run(mut options: Options) -> ExitCode {
     code
 }
 
-/// The runtime of the server, for the program and for tests.
+/// The runtime of the server, for the program and for tests. Its threads, those
+/// for work that blocks included, have the stack that conditions need.
 ///
 /// # Errors
 ///
 /// The system gives no threads, or no way to wait for events.
 pub fn runtime() -> io::Result<Runtime> {
-    Builder::new_multi_thread().enable_all().build()
+    Builder::new_multi_thread()
+        .thread_stack_size(STACK_BYTES)
+        .enable_all()
+        .build()
 }
 
 async fn serve(options: Options, folders: Folders) -> ExitCode {
@@ -207,5 +212,41 @@ impl Interrupts {
             _ = self.ctrl_c.recv() => {}
             _ = self.ctrl_break.recv() => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::hint::black_box;
+
+    use super::*;
+
+    /// Calls itself until so much of the stack is in use. More than a thread has
+    /// that nobody asked for. A stack that is too small ends the test program.
+    #[inline(never)]
+    fn use_the_stack(from: Option<usize>) -> usize {
+        let frame = black_box([0_u8; 4_096]);
+        let here = frame.as_ptr() as usize;
+        let from = from.unwrap_or(here);
+        let used = from.abs_diff(here);
+        if used >= STACK_BYTES / 4 * 3 {
+            return used;
+        }
+        // The frame is needed after the call, so it stays.
+        use_the_stack(Some(from)).max(usize::from(frame[0]))
+    }
+
+    #[test]
+    fn threads_have_the_stack_of_conditions() {
+        let runtime = runtime().expect("a runtime");
+        let (answers, blocks) = runtime.block_on(async {
+            let answers = tokio::spawn(async { use_the_stack(None) });
+            let blocks = tokio::task::spawn_blocking(|| use_the_stack(None));
+            (
+                answers.await.expect("it ends"),
+                blocks.await.expect("it ends"),
+            )
+        });
+        assert!(answers.min(blocks) >= STACK_BYTES / 4 * 3);
     }
 }

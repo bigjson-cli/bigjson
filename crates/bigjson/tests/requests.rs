@@ -485,10 +485,6 @@ fn requests_of_later_phases_are_refused() {
     let action = json!({ "op": "delete" });
     let change = json!({ "kind": "delete", "container": [], "id": "0" });
     for (op, fields) in [
-        (
-            "analyze",
-            json!({ "file": id, "container": [], "text": "", "cursor": 0 }),
-        ),
         ("export", json!({ "view": 1, "format": "json" })),
         (
             "view.open",

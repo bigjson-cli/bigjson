@@ -1,0 +1,240 @@
+//! `analyze`: what the filter bar learns about a text that is being typed
+//! (design spec, section 12; Conditions reference, sections 12 and 13).
+
+mod support;
+
+use std::sync::Arc;
+
+use bigjson::server::testing::{Gate, Hooks};
+use bigjson_core::limits::{CONDITION_MAX_DEPTH, MIB};
+use bigjson_core::profile::Profile;
+use serde_json::{Value, json};
+use support::server::{OpenAtEnd, Place, Server};
+use support::tab::{Tab, each, window};
+
+const LINES: &str = "{\"level\":\"error\",\"n\":1}\n{\"level\":\"info\",\"n\":2}\n";
+
+/// A tab with an open file of these lines.
+fn with_lines(hooks: Hooks) -> (Server, Tab, Value) {
+    let server = Place::new().start_with(&[], hooks);
+    let path = server.write("a.jsonl", LINES);
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    (server, tab, file)
+}
+
+fn fields(file: &Value, text: &str, cursor: usize) -> Value {
+    json!({ "file": file["id"], "container": [], "text": text, "cursor": cursor })
+}
+
+/// The answer for a cursor at the end.
+fn analyze(tab: &mut Tab, file: &Value, text: &str) -> Value {
+    let cursor = text.encode_utf16().count();
+    tab.ask("analyze", fields(file, text, cursor))
+}
+
+fn labels(answer: &Value) -> Vec<String> {
+    let offers = answer["completions"].as_array().expect("a list");
+    let label = |offer: &'_ Value| offer["label"].as_str().expect("a text").to_owned();
+    offers.iter().map(label).collect()
+}
+
+#[test]
+fn a_condition_has_its_tokens() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    let answer = analyze(&mut tab, &file, "level == \"error\"");
+    assert_eq!(
+        answer["tokens"],
+        json!([
+            { "start": 0, "end": 5, "type": "field" },
+            { "start": 6, "end": 8, "type": "op" },
+            { "start": 9, "end": 16, "type": "string" },
+        ])
+    );
+    assert_eq!(answer["error"], Value::Null);
+}
+
+#[test]
+fn positions_count_utf16_units() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    let answer = analyze(&mut tab, &file, "a == \"😀\" and b");
+    let last = answer["tokens"].as_array().and_then(|tokens| tokens.last());
+    assert_eq!(
+        last,
+        Some(&json!({ "start": 14, "end": 15, "type": "field" }))
+    );
+}
+
+#[test]
+fn an_error_has_its_place() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    let answer = analyze(&mut tab, &file, "level ==");
+    assert_eq!(
+        answer["error"],
+        json!({ "start": 8, "end": 8, "message": "Expected a value after \"==\"" })
+    );
+    // The error of a pattern is one of the text, not of the request.
+    let answer = analyze(&mut tab, &file, "a matches /(?=b)/");
+    assert_eq!(
+        answer["error"],
+        json!({
+            "start": 10, "end": 17, "message": "Look-around such as (?=…) is not supported",
+        })
+    );
+}
+
+#[test]
+fn fields_of_the_file_are_offered() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    let whole = json!({ "file": file["id"], "container": [] });
+    tab.ask("profile.get", whole);
+    let answer = tab.ask("analyze", fields(&file, "le", 2));
+    assert_eq!(
+        answer["completions"][0],
+        json!({
+            "label": "level", "kind": "field", "detail": "str · 100%",
+            "insert": "level ", "from": 0, "to": 2,
+        })
+    );
+    // Only what stands before the cursor counts.
+    let answer = tab.ask("analyze", fields(&file, "level == n", 1));
+    assert_eq!(answer["completions"][0]["to"], 1);
+}
+
+#[test]
+fn nothing_waits_for_the_profile() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let (_server, mut tab, file) = with_lines(Hooks {
+        profile: Some(Arc::new(move |_, cancel| {
+            held.wait(cancel);
+            Ok(Profile::default())
+        })),
+        ..Hooks::default()
+    });
+    let _opened = OpenAtEnd(gate);
+    let answer = analyze(&mut tab, &file, "le");
+    assert_eq!(labels(&answer), ["len(value)"]);
+}
+
+#[test]
+fn a_key_is_offered_in_an_object() {
+    let server = Server::new();
+    let mut tab = server.tab();
+    for (name, content, is_offered) in [
+        ("object.json", "{\"a\":1,\n\"b\":2}", true),
+        ("list.json", "[1,\n2]", false),
+    ] {
+        let path = server.write(name, content);
+        let file = tab.open(&path);
+        let answer = analyze(&mut tab, &file, "$");
+        let labels = labels(&answer);
+        assert!(labels.contains(&"$line".to_owned()), "{labels:?}");
+        assert_eq!(
+            labels.contains(&"$key".to_owned()),
+            is_offered,
+            "{name}: {labels:?}"
+        );
+    }
+}
+
+#[test]
+fn a_container_inside_the_file_is_the_one_that_counts() {
+    let server = Server::new();
+    let mut tab = server.tab();
+    let path = server.write("list.jsonl", "[1]\n{\"a\":1}\n");
+    let file = tab.open(&path);
+    let mut inside = fields(&file, "$k", 2);
+    inside["container"] = json!(["4"]);
+    let answer = tab.ask("analyze", inside);
+    assert_eq!(labels(&answer), ["$key"]);
+}
+
+#[test]
+fn the_deepest_condition_is_analysed() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    let nested = |levels| format!("{}a{}", "(".repeat(levels), ")".repeat(levels));
+    let answer = analyze(&mut tab, &file, &nested(CONDITION_MAX_DEPTH));
+    assert_eq!(answer["error"], Value::Null);
+    let answer = analyze(&mut tab, &file, &nested(CONDITION_MAX_DEPTH + 1));
+    assert_eq!(
+        answer["error"]["message"],
+        "This condition is nested too deeply"
+    );
+    let answer = analyze(&mut tab, &file, "a");
+    assert_eq!(answer["error"], Value::Null);
+}
+
+#[test]
+fn an_empty_text_is_no_error() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    for text in ["", " \t"] {
+        let answer = analyze(&mut tab, &file, text);
+        assert_eq!(
+            (&answer["tokens"], &answer["error"]),
+            (&json!([]), &Value::Null)
+        );
+    }
+}
+
+#[test]
+fn a_text_that_is_too_long_is_refused() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    let most = usize::try_from(MIB).expect("it is small");
+    let quoted = |length: usize| format!("\"{}\"", "x".repeat(length - 2));
+    let answer = analyze(&mut tab, &file, &quoted(most));
+    assert_eq!(answer["error"], Value::Null);
+    let id = tab.send("analyze", fields(&file, &quoted(most + 1), 0));
+    let error = tab.answer(id);
+    assert_eq!(
+        (&error["code"], &error["message"]),
+        (&json!("filter"), &json!("This filter is too long"))
+    );
+}
+
+#[test]
+fn a_container_that_is_not_there() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    let missing = json!({ "file": 9, "container": [], "text": "a", "cursor": 1 });
+    assert_eq!(tab.refused("analyze", missing), "not_open");
+    let mut nowhere = fields(&file, "a", 1);
+    nowhere["container"] = json!(["0", "nothing"]);
+    assert_eq!(tab.refused("analyze", nowhere), "container_gone");
+}
+
+/// What a person who types fast sends, and what an attacker sends.
+#[test]
+fn many_texts_at_once() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    let view = tab.view(&file);
+    let mut texts = Vec::new();
+    let mut windows = Vec::new();
+    for n in 0..60 {
+        let text = if n % 7 == 0 {
+            // A large expression, which takes a while.
+            format!("a matches /(\\w{{20}}){{2}}{n}/")
+        } else {
+            format!("level == {n}")
+        };
+        texts.push(tab.send("analyze", fields(&file, &text, 0)));
+        windows.push(tab.send("view.window", window(&view, json!({ "number": 1 }), 1, 1)));
+    }
+    for id in windows {
+        assert_eq!(each(&tab.answer(id), "number"), [1]);
+    }
+    let last = texts.pop().expect("there are some");
+    for id in texts {
+        let answer = tab.answer(id);
+        if answer.get("ev").is_some() {
+            assert_eq!(answer["code"], "cancelled", "{answer}");
+        }
+    }
+    assert_eq!(tab.answer(last)["error"], Value::Null);
+    // Each has ended once.
+    tab.ask("prefs.get", json!({}));
+    let again = tab
+        .waiting
+        .iter()
+        .find(|message| message.get("re").is_some());
+    assert_eq!(again, None);
+}

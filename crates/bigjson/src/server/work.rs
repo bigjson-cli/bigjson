@@ -1,11 +1,13 @@
 //! Runs work that blocks, away from the threads that answer.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{Semaphore, watch};
 
 use crate::failure::Failure;
+use crate::files::lock;
 use crate::protocol::ErrorCode;
 
 /// How long a job that asks for files by their path may take. A network drive
@@ -34,6 +36,12 @@ pub(crate) struct Work {
     pub profiles: Arc<Semaphore>,
     /// Indexes of containers inside a value. A file has its own thread always.
     pub inner_indexes: Arc<Semaphore>,
+    /// Reading the text of conditions. One text with a hundred large regular
+    /// expressions takes seconds and several hundred megabytes, and it cannot be
+    /// stopped, so there are never many at once.
+    pub conditions: Arc<Semaphore>,
+    /// The texts that are being typed, by the id of their tab.
+    typing: Arc<Mutex<HashMap<u64, Typing>>>,
     /// How many jobs run.
     busy: Arc<watch::Sender<usize>>,
 }
@@ -53,6 +61,8 @@ impl Work {
             searches: limit(2),
             profiles: limit(2),
             inner_indexes: limit(32),
+            conditions: limit(2),
+            typing: Arc::default(),
             busy: Arc::new(watch::Sender::new(0)),
         }
     }
@@ -106,6 +116,125 @@ impl Work {
     }
 }
 
+/// What is known of a tab in which a filter is being typed. It is there as long
+/// as somebody has a [`Hold`] on it.
+#[derive(Debug)]
+struct Typing {
+    holds: usize,
+    /// How many texts have come.
+    count: u64,
+    newest: Arc<watch::Sender<Order>>,
+    /// Held by the text that is at work, until its thread is free.
+    turn: Arc<Semaphore>,
+}
+
+/// Which text is newer: the one whose request has the higher id. The tasks of
+/// two requests can begin in the other order, so that says nothing. Between
+/// equal ids, which no page sends, the one that came later wins.
+type Order = (u64, u64);
+
+struct Hold {
+    typing: Arc<Mutex<HashMap<u64, Typing>>>,
+    tab: u64,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut all = lock(&self.typing);
+        if let Some(typing) = all.get_mut(&self.tab) {
+            typing.holds -= 1;
+            if typing.holds == 0 {
+                all.remove(&self.tab);
+            }
+        }
+    }
+}
+
+/// The text of one request of a tab. A newer one of the same tab makes it
+/// useless.
+pub(crate) struct Typed {
+    work: Work,
+    order: Order,
+    newest: Arc<watch::Sender<Order>>,
+    turn: Arc<Semaphore>,
+    hold: Hold,
+}
+
+impl Work {
+    /// Notes a text of a tab. `request` is the id that the page gave.
+    pub fn typed(&self, tab: u64, request: u64) -> Typed {
+        let mut all = lock(&self.typing);
+        let typing = all.entry(tab).or_insert_with(|| Typing {
+            holds: 0,
+            count: 0,
+            newest: Arc::new(watch::Sender::new((0, 0))),
+            turn: Arc::new(Semaphore::new(1)),
+        });
+        typing.holds += 1;
+        typing.count += 1;
+        let order = (request, typing.count);
+        typing.newest.send_if_modified(|newest| {
+            let is_newer = order > *newest;
+            if is_newer {
+                *newest = order;
+            }
+            is_newer
+        });
+        Typed {
+            work: self.clone(),
+            order,
+            newest: Arc::clone(&typing.newest),
+            turn: Arc::clone(&typing.turn),
+            hold: self.hold(tab),
+        }
+    }
+
+    /// The caller has counted it.
+    fn hold(&self, tab: u64) -> Hold {
+        Hold {
+            typing: Arc::clone(&self.typing),
+            tab,
+        }
+    }
+}
+
+impl Typed {
+    /// Returns when there is a newer text.
+    pub async fn replaced(&self) {
+        // The sender is in `self`, so this waits for the value only.
+        let mut newest = self.newest.subscribe();
+        let _ = newest.wait_for(|newest| *newest > self.order).await;
+    }
+
+    /// Runs the job that reads the text, on a thread with room for it. It waits
+    /// for an older text of the tab that is still at work: so a tab never takes
+    /// more than one place. To be dropped when the text is
+    /// [`replaced`](Self::replaced).
+    pub async fn run<T: Send + 'static>(
+        &self,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, Failure> {
+        // Nobody closes it.
+        let turn = Arc::clone(&self.turn).acquire_owned().await;
+        let hold = {
+            let mut all = lock(&self.work.typing);
+            if let Some(typing) = all.get_mut(&self.hold.tab) {
+                typing.holds += 1;
+            }
+            drop(all);
+            self.work.hold(self.hold.tab)
+        };
+        let limit = &self.work.conditions;
+        let job = move || {
+            // The next text of the tab finds the turn taken as long as this
+            // thread works, also when nobody waits for the result any more.
+            let _kept = (turn, hold);
+            job()
+        };
+        self.work.run(limit, job).await
+    }
+}
+
 /// A job that runs.
 pub(crate) struct Counted(Arc<watch::Sender<usize>>);
 
@@ -122,4 +251,151 @@ pub(crate) fn internal() -> Failure {
         ErrorCode::Internal,
         "Something went wrong inside bigjson. Try again.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::FutureExt;
+    use tokio::sync::mpsc;
+    use tokio::time::timeout;
+
+    use super::*;
+    use crate::server::testing::{Gate, runtime};
+    use bigjson_core::cancel::Cancel;
+
+    /// The same as in the tests of the server.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// Opens a gate at the end, also after a failure: the runtime waits for its
+    /// threads.
+    struct OpenAtEnd(Gate);
+
+    impl Drop for OpenAtEnd {
+        fn drop(&mut self) {
+            self.0.open();
+        }
+    }
+
+    fn known(work: &Work) -> usize {
+        lock(&work.typing).len()
+    }
+
+    async fn soon<T>(what: &str, wait: impl Future<Output = T>) -> T {
+        let result = timeout(PATIENCE, wait).await;
+        result.unwrap_or_else(|_| panic!("{what} did not come"))
+    }
+
+    /// A job that says that it has begun and waits at a gate.
+    fn held(gate: &Gate, begun: &mpsc::UnboundedSender<u64>, name: u64) -> impl FnOnce() + use<> {
+        let (gate, begun) = (gate.clone(), begun.clone());
+        move || {
+            begun.send(name).expect("the test waits");
+            gate.wait(&Cancel::new());
+        }
+    }
+
+    #[test]
+    fn the_newest_text_wins() {
+        let runtime = runtime().expect("a runtime");
+        let gate = OpenAtEnd(Gate::new());
+        runtime.block_on(async {
+            let work = Work::new();
+            let (begun, mut names) = mpsc::unbounded_channel();
+            let (first, second) = (work.typed(1, 1), work.typed(1, 2));
+            assert!(first.replaced().now_or_never().is_some());
+            assert!(second.replaced().now_or_never().is_none());
+
+            let mut job = Box::pin(second.run(held(&gate.0, &begun, 2)));
+            tokio::select! {
+                _ = &mut job => panic!("the gate is closed"),
+                name = soon("the second text", names.recv()) => assert_eq!(name, Some(2)),
+            }
+            let third = work.typed(1, 3);
+            soon("the news", second.replaced()).await;
+            // Its thread works on, so there is no turn for the third one yet.
+            drop(job);
+            drop(second);
+            let mut job = Box::pin(third.run(held(&gate.0, &begun, 3)));
+            assert!((&mut job).now_or_never().is_none());
+            assert_eq!(third.turn.available_permits(), 0);
+            assert_eq!(work.conditions.available_permits(), 1);
+            gate.0.open();
+            soon("the third text", job).await.expect("no panic");
+            assert_eq!(names.recv().await, Some(3));
+        });
+    }
+
+    #[test]
+    fn an_older_text_that_comes_late_is_replaced() {
+        let work = Work::new();
+        let (newer, older) = (work.typed(1, 5), work.typed(1, 4));
+        let other = work.typed(2, 1);
+        assert!(older.replaced().now_or_never().is_some());
+        assert!(newer.replaced().now_or_never().is_none());
+        assert!(other.replaced().now_or_never().is_none());
+        // No page sends an id twice. One that does gets one answer.
+        let again = work.typed(1, 5);
+        assert!(newer.replaced().now_or_never().is_some());
+        assert!(again.replaced().now_or_never().is_none());
+    }
+
+    #[test]
+    fn nothing_is_kept_of_a_text_that_is_done() {
+        let runtime = runtime().expect("a runtime");
+        let gate = OpenAtEnd(Gate::new());
+        runtime.block_on(async {
+            let work = Work::new();
+            let text = work.typed(1, 1);
+            assert_eq!(soon("the text", text.run(|| 7)).await, Ok(7));
+            drop((text, work.typed(1, 2), work.typed(1, 1)));
+            // The thread gives its hold back just after its result.
+            soon("the end", work.idle(PATIENCE)).await;
+            assert_eq!(known(&work), 0);
+
+            let (begun, mut names) = mpsc::unbounded_channel();
+            let text = work.typed(1, 1);
+            let mut job = Box::pin(text.run(held(&gate.0, &begun, 1)));
+            tokio::select! {
+                _ = &mut job => panic!("the gate is closed"),
+                name = soon("the text", names.recv()) => assert_eq!(name, Some(1)),
+            }
+            drop(job);
+            drop(text);
+            assert_eq!(known(&work), 1);
+            // What comes now still finds the turn taken.
+            assert_eq!(work.typed(1, 2).turn.available_permits(), 0);
+            gate.0.open();
+            soon("the end", work.idle(PATIENCE)).await;
+            assert_eq!(known(&work), 0);
+        });
+    }
+
+    #[test]
+    fn few_conditions_are_read_at_once() {
+        let runtime = runtime().expect("a runtime");
+        let gate = OpenAtEnd(Gate::new());
+        runtime.block_on(async {
+            let work = Work::new();
+            let windows = work.windows.available_permits();
+            let most = work.conditions.available_permits() as u64;
+            let (begun, mut names) = mpsc::unbounded_channel();
+            let jobs: Vec<_> = (0..most + 3)
+                .map(|tab| {
+                    let (text, job) = (work.typed(tab, 1), held(&gate.0, &begun, tab));
+                    tokio::spawn(async move { text.run(job).await })
+                })
+                .collect();
+            for _ in 0..most {
+                soon("a job", names.recv()).await;
+            }
+            assert_eq!(work.conditions.available_permits(), 0);
+            assert!(names.try_recv().is_err(), "one too many");
+            assert_eq!(work.windows.available_permits(), windows);
+            gate.0.open();
+            for job in jobs {
+                let result = soon("the end of a job", job).await;
+                assert_eq!(result.expect("no panic"), Ok(()));
+            }
+        });
+    }
 }

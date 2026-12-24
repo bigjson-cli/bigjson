@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bigjson_core::container::Container;
+use bigjson_core::error::Error;
 use bigjson_core::limits::{SAMPLE_AFTER_INDEX_UNDER_BYTES, SAMPLE_MAX_RECORDS};
 use bigjson_core::profile::{Profile, profile};
 use tokio::time::{Instant, timeout_at};
@@ -22,15 +23,39 @@ const FIRST_RECORDS_TIME_MAX: Duration = Duration::from_secs(1);
 /// Changed only under the hub, because a page either gets an answer or an event.
 #[derive(Default)]
 pub(crate) struct ProfileState {
-    latest: Option<Profile>,
+    latest: Option<Latest>,
     is_running: bool,
     /// The `profile.get` that wait for the first one.
     waiting: Vec<(Arc<Tab>, Arc<Call>)>,
 }
 
+/// A profile that is there.
+struct Latest {
+    /// Shared with the thread that reads a condition.
+    profile: Arc<Profile>,
+    /// What `profile.get` answers. Made once, because it can be long.
+    answer: ProfileGetAnswer,
+}
+
+impl Latest {
+    /// When the file has grown since, the sample no longer holds every record.
+    fn compare(&mut self, container: &dyn Container) {
+        if self.profile.whole && container.progress().records > self.profile.sampled {
+            Arc::make_mut(&mut self.profile).whole = false;
+            self.answer.whole = false;
+        }
+    }
+}
+
 impl ProfileState {
     pub fn waiting(&self) -> usize {
         self.waiting.len()
+    }
+
+    fn latest(&mut self, container: &dyn Container) -> Option<&Latest> {
+        let latest = self.latest.as_mut()?;
+        latest.compare(container);
+        Some(latest)
     }
 }
 
@@ -54,23 +79,23 @@ impl Files {
         {
             let _hub = self.hub();
             let mut state = lock(&job.profile);
-            if let Some(profile) = &state.latest {
-                let answer = answer(profile, job.container());
-                drop(state);
-                tab.answer(call, &answer);
+            if let Some(latest) = state.latest(job.container()) {
+                tab.answer(call, &latest.answer);
                 return;
             }
             state.waiting.push((Arc::clone(tab), Arc::clone(call)));
         }
         self.start_profile(job);
     }
-}
 
-fn answer(profile: &Profile, container: &dyn Container) -> ProfileGetAnswer {
-    let mut answer = convert::profile(profile);
-    // When the file has grown since, the sample no longer holds every record.
-    answer.whole &= container.progress().records <= profile.sampled;
-    answer
+    /// The profile that is there at this moment, for `analyze`. Nobody waits for
+    /// one.
+    pub(crate) fn latest_profile(&self, track: &Track) -> Option<Arc<Profile>> {
+        let job = track.job();
+        let mut state = lock(&job.profile);
+        let latest = state.latest(job.container())?;
+        Some(Arc::clone(&latest.profile))
+    }
 }
 
 async fn run(files: Files, job: Arc<Job>) {
@@ -126,17 +151,21 @@ async fn take_all(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
     Ok(())
 }
 
-async fn take(files: &Files, job: &Arc<Job>) -> Result<Profile, Failure> {
+async fn take(files: &Files, job: &Arc<Job>) -> Result<Latest, Failure> {
     let hook = files.shared.hooks.profile.clone();
     let shared = Arc::clone(job);
     let work = &files.shared.work;
     let taken = work
         .run(&work.profiles, move || {
             let (container, cancel) = (shared.container(), shared.signal());
-            match hook {
+            let profile = match hook {
                 Some(make) => make(container, cancel),
                 None => profile(container, cancel),
-            }
+            }?;
+            Ok::<_, Error>(Latest {
+                answer: convert::profile(&profile),
+                profile: Arc::new(profile),
+            })
         })
         .await;
     if job.signal().is_cancelled() {
@@ -147,22 +176,20 @@ async fn take(files: &Files, job: &Arc<Job>) -> Result<Profile, Failure> {
 
 /// Gives the profile to those who wait and tells the others. Returns whether a
 /// better one has to follow.
-fn store(files: &Files, job: &Job, profile: Profile) -> bool {
+fn store(files: &Files, job: &Job, mut latest: Latest) -> bool {
     let hub = files.hub();
-    let is_provisional = profile.provisional;
-    let answer = answer(&profile, job.container());
-    let waiting = {
-        let mut state = lock(&job.profile);
-        state.latest = Some(profile);
-        std::mem::take(&mut state.waiting)
-    };
+    let is_provisional = latest.profile.provisional;
+    latest.compare(job.container());
+    let mut state = lock(&job.profile);
     let mut answered = Vec::new();
-    for (tab, call) in waiting {
+    for (tab, call) in std::mem::take(&mut state.waiting) {
         // A request that was stopped has had its last message.
-        if tab.answer(&call, &answer) {
+        if tab.answer(&call, &latest.answer) {
             answered.push(tab.id);
         }
     }
+    state.latest = Some(latest);
+    drop(state);
     hub.tell_all_but(&job.profile_ready(), &answered);
     is_provisional
 }

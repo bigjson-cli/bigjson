@@ -1,5 +1,7 @@
 //! Between the types of the core and those of the protocol.
 
+use std::io;
+
 use bigjson_core::container::{Record, SyntaxError};
 use bigjson_core::doc::{self, Content, Drawn, Opened};
 use bigjson_core::kind::{ContainerKind, ValueKind};
@@ -7,6 +9,7 @@ use bigjson_core::path;
 use bigjson_core::profile::{Profile, Scalar, SeenType};
 use bigjson_core::record::{self, RecordNumber};
 use bigjson_core::scan::Validity;
+use serde::Serialize;
 
 use crate::protocol::{
     ContainerPath, DocumentError, Field, FormatShare, Member, NumberStats, Outline, OutlinePart,
@@ -205,6 +208,47 @@ fn json_text(value: &Scalar) -> String {
         Scalar::Number(text) => text.clone(),
         Scalar::String(text) => serde_json::Value::from(text.as_str()).to_string(),
     }
+}
+
+/// The first of these that take at most so many bytes in a message, and whether
+/// these are all.
+pub(crate) fn first_that_fit<T: Serialize>(
+    all: impl IntoIterator<Item = T>,
+    most_bytes: usize,
+) -> (Vec<T>, bool) {
+    let mut left = most_bytes;
+    let mut fit = Vec::new();
+    for one in all {
+        // With the comma behind it.
+        match left.checked_sub(message_bytes(&one) + 1) {
+            Some(rest) => left = rest,
+            None => return (fit, false),
+        }
+        fit.push(one);
+    }
+    (fit, true)
+}
+
+/// How many bytes a part of a message takes.
+fn message_bytes(part: &impl Serialize) -> usize {
+    /// Counts what is written.
+    struct Count(usize);
+
+    impl io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut count = Count(0);
+    // Counting does not fail, and every message can be written.
+    let _ = serde_json::to_writer(&mut count, part);
+    count.0
 }
 
 #[cfg(test)]
