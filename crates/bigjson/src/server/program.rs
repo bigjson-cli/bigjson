@@ -12,7 +12,7 @@ use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use super::{Running, StartError, start};
+use super::{Running, StartError, list_sessions, start};
 use crate::cli::Options;
 use crate::folders::Folders;
 
@@ -45,7 +45,8 @@ pub(super) fn run(mut options: Options) -> ExitCode {
     };
     if options.clear_cache {
         let cleared = folders.clear_cache();
-        if options.sources.list.is_empty() {
+        let is_alone = options.sources.list.is_empty() && options.session.is_none();
+        if is_alone && !options.sessions {
             return cleared.map_or_else(|failure| fail(&failure), |()| ExitCode::SUCCESS);
         }
         // The files can be opened all the same.
@@ -53,6 +54,20 @@ pub(super) fn run(mut options: Options) -> ExitCode {
             complain(failure);
         }
         options.clear_cache = false;
+    }
+    if options.sessions {
+        let given = options.session_dir.as_deref();
+        return match list_sessions(&folders, given) {
+            Ok(lines) => {
+                let mut out = io::stdout().lock();
+                for line in lines {
+                    // Written by hand: a closed output is no fault.
+                    let _ = writeln!(out, "{}", printable(&line));
+                }
+                ExitCode::SUCCESS
+            }
+            Err(error) => fail(&error),
+        };
     }
     let runtime = match runtime() {
         Ok(runtime) => runtime,
@@ -115,7 +130,7 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
             notice = running.notice() => complain(notice),
         }
     }
-    running.stop().await;
+    running.stop().await.iter().for_each(complain);
     ExitCode::SUCCESS
 }
 
@@ -164,18 +179,24 @@ fn fail(reason: &impl Display) -> ExitCode {
 /// Prints a line about a problem. A file name can hold control characters, which
 /// could change what the terminal shows.
 fn complain(text: impl Display) {
-    let text: String = text
-        .to_string()
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                char::REPLACEMENT_CHARACTER
-            } else {
-                character
-            }
-        })
-        .collect();
-    let _ = writeln!(io::stderr(), "{text}");
+    let _ = writeln!(io::stderr(), "{}", printable(&text.to_string()));
+}
+
+/// The text without what a terminal acts on, or what turns the direction of the text
+/// around: with that, a name can look like another one.
+fn printable(text: &str) -> String {
+    let acts = |character: char| {
+        character.is_control()
+            || matches!(character, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let shown = text.chars().map(|character| {
+        if acts(character) {
+            char::REPLACEMENT_CHARACTER
+        } else {
+            character
+        }
+    });
+    shown.collect()
 }
 
 /// Ctrl+C, and what else asks a program to end.

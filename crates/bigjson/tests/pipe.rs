@@ -6,11 +6,16 @@ mod support;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::ChildStdin;
+#[cfg(unix)]
+use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 
 use serde_json::{Value, json};
+#[cfg(target_os = "linux")]
 use support::PATIENCE;
 use support::program::{Program, tab_at};
 use support::server::{Place, is_empty, numbered_lines, saved_file, wait_until};

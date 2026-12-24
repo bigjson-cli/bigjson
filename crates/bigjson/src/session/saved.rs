@@ -1,0 +1,824 @@
+//! The named session that is open (design spec, section 14a): which of its files are
+//! missing, when its state is written, and what is deleted after that. Also
+//! `session.save` and `session.mend`.
+//!
+//! The state itself is in [`Locked`]. A change is made there at once, and then
+//! [`Current::is_due_in`] says how long the writing may take.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use bigjson_core::cancel::Cancel;
+use bigjson_core::limits::{SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
+use bigjson_core::saved::IndexFolder;
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+use super::message::bad_request;
+use super::requests::Context;
+use super::tab::Kind;
+use crate::browse::{remove_copy, shown_path};
+use crate::failure::Failure;
+use crate::files::{File, Files, lock};
+use crate::folders::{canonical, is_real_folder, name_file};
+use crate::pipe::Notices;
+use crate::prefs;
+use crate::protocol::{
+    Empty, ErrorCode, Held, HistoryEntry, MendHow, MissingFile, MissingWhy, OpenSession, PrefsSet,
+    SessionMend, SessionPlace, SessionSave, SessionView,
+};
+use crate::saved_sessions::{FileKey, FilePlace, Locked, NamedContainer, SavedFile, State};
+use crate::server::in_short;
+use crate::server::testing::{Clock, Gate, Hooks};
+
+/// The session that is open.
+pub(crate) struct Current {
+    locked: Arc<Locked>,
+    /// The folder of sessions, when it was given with `--session-dir`.
+    given: Option<PathBuf>,
+    project: Option<PathBuf>,
+    /// Its folder for copies. `None` when there can be none.
+    copies: Option<PathBuf>,
+    /// The files that are not open, and why.
+    missing: Mutex<Vec<(FileKey, MissingFile)>>,
+    /// The pages were not told of a change of `missing`.
+    is_untold: AtomicBool,
+    /// The folders of indexes. One for each file, because two that are not clones of
+    /// each other know nothing of each other.
+    folders: Mutex<HashMap<FileKey, IndexFolder>>,
+    /// The number of the newest view.
+    newest_view: Mutex<u64>,
+    /// One request after the other mends files.
+    mending: tokio::sync::Mutex<()>,
+    /// Set when the session is let go.
+    stopping: Cancel,
+    /// When the state has to be written.
+    due: watch::Sender<Option<Duration>>,
+    timer: Timer,
+    /// Held while the state is written, and what is not in it any more is deleted.
+    /// Whether the last writing has failed.
+    writing: Mutex<bool>,
+    writes: AtomicU64,
+    /// What a state on the disk may still name.
+    doomed: Mutex<Vec<Doomed>>,
+    /// Files whose places are newer than the state on the disk.
+    unkept: Mutex<HashMap<FileKey, Weak<File>>>,
+    written_gate: Option<Gate>,
+    disk_gate: Option<Gate>,
+    no_deleting: bool,
+    has_started: AtomicBool,
+    notices: Notices,
+}
+
+/// What a file that was taken out of the session leaves behind.
+struct Doomed {
+    key: FileKey,
+    /// Its name in the folder of copies.
+    copy: Option<String>,
+}
+
+/// The time since the session was opened.
+#[derive(Clone)]
+struct Timer {
+    begun: Instant,
+    hook: Option<Clock>,
+}
+
+impl Timer {
+    fn now(&self) -> Duration {
+        match &self.hook {
+            Some(clock) => clock.now(),
+            None => self.begun.elapsed(),
+        }
+    }
+
+    async fn until(&self, time: Duration) {
+        match &self.hook {
+            Some(clock) => clock.until(time).await,
+            None => tokio::time::sleep_until(self.begun + time).await,
+        }
+    }
+}
+
+impl Current {
+    /// `given` is the folder of `--session-dir`, canonical. `project` is what
+    /// [`project_around`] says of it.
+    pub fn new(
+        locked: Locked,
+        given: Option<PathBuf>,
+        project: Option<PathBuf>,
+        hooks: &Hooks,
+        notices: Notices,
+    ) -> Self {
+        let copies = locked.copies().inspect_err(|failure| {
+            tracing::warn!("There is no place for copies: {failure}");
+        });
+        Self {
+            locked: Arc::new(locked),
+            given,
+            project,
+            copies: copies.ok(),
+            missing: Mutex::default(),
+            is_untold: AtomicBool::new(false),
+            folders: Mutex::default(),
+            newest_view: Mutex::new(0),
+            mending: tokio::sync::Mutex::default(),
+            stopping: Cancel::new(),
+            due: watch::Sender::new(None),
+            timer: Timer {
+                begun: Instant::now(),
+                hook: hooks.clock.clone(),
+            },
+            writing: Mutex::new(false),
+            writes: AtomicU64::new(0),
+            doomed: Mutex::default(),
+            unkept: Mutex::default(),
+            disk_gate: hooks.disk_gate.clone(),
+            written_gate: hooks.written_gate.clone(),
+            no_deleting: hooks.no_deleting,
+            has_started: AtomicBool::new(false),
+            notices,
+        }
+    }
+
+    pub fn locked(&self) -> &Arc<Locked> {
+        &self.locked
+    }
+
+    /// Set when the session is let go.
+    pub fn stopping(&self) -> &Cancel {
+        &self.stopping
+    }
+
+    pub fn copies(&self) -> Option<&Path> {
+        self.copies.as_deref()
+    }
+
+    /// The folder around the one of `--session-dir`, when it is a project.
+    pub fn project(&self) -> Option<&Path> {
+        self.project.as_deref()
+    }
+
+    /// The places of this file are in the state now. As soon as that is on the disk, the
+    /// file's own state and its indexes are kept.
+    pub fn is_to_be_kept(&self, file: &Arc<File>) {
+        if let Some(key) = file.key() {
+            lock(&self.unkept).insert(key, Arc::downgrade(file));
+        }
+    }
+
+    /// Says something in the terminal.
+    pub fn say(&self, text: &str) {
+        // Nobody listens when the program ends.
+        let _ = self.notices.send(text.to_owned());
+    }
+
+    // --------------------------------------------------------------- its files
+
+    /// Where the indexes of a file lie. Always the same folder for a file.
+    pub fn folder_of(&self, key: &FileKey) -> IndexFolder {
+        let mut folders = lock(&self.folders);
+        let folder = folders.entry(key.clone());
+        folder
+            .or_insert_with(|| self.locked.indexes_of(key))
+            .clone()
+    }
+
+    /// Drops the indexes of a file, and gives its folder anew. `None` when they cannot
+    /// be deleted: then nothing is kept for this file, because what is left there is
+    /// about another state of it.
+    pub fn new_folder_of(&self, key: &FileKey) -> Option<IndexFolder> {
+        let old = self.folder_of(key);
+        // After an error, the next call goes on with what is left.
+        let new = old.clear().or_else(|_| old.clear());
+        let new = new.inspect_err(|error| {
+            tracing::warn!("Old indexes cannot be deleted: {error}");
+        });
+        let new = new.ok()?;
+        lock(&self.folders).insert(key.clone(), new.clone());
+        Some(new)
+    }
+
+    /// The path of a file of the state. A copy lies nowhere when there is no folder for
+    /// copies.
+    pub fn path_of(&self, place: &FilePlace) -> PathBuf {
+        match place {
+            FilePlace::Path(path) => path.clone(),
+            FilePlace::Copy(name) => match &self.copies {
+                Some(copies) => copies.join(name),
+                None => name.into(),
+            },
+        }
+    }
+
+    /// How the state names a file at a canonical path.
+    pub fn place_of(&self, path: &Path) -> FilePlace {
+        let name = path.file_name().and_then(|name| name.to_str());
+        match name {
+            Some(name) if self.copies.is_some() && path.parent() == self.copies() => {
+                FilePlace::Copy(name.to_owned())
+            }
+            _ => FilePlace::Path(path.to_owned()),
+        }
+    }
+
+    /// The name of a file for the user. That of a copy is in its name file.
+    pub fn name_of(&self, place: &FilePlace) -> String {
+        let path = self.path_of(place);
+        let dropped_as = match place {
+            FilePlace::Path(_) => None,
+            FilePlace::Copy(_) => name_beside(&path),
+        };
+        dropped_as.unwrap_or_else(|| {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            name.to_string_lossy().into_owned()
+        })
+    }
+
+    /// Says that a file is not open, and why. A new reason takes the place of the old
+    /// one.
+    pub fn is_missing(&self, file: &SavedFile, why: Failure, is_held: bool) {
+        let row = MissingFile {
+            path: shown_path(&self.path_of(&file.place)),
+            name: self.name_of(&file.place),
+            why: if is_held {
+                MissingWhy::Held(Held::Held)
+            } else {
+                MissingWhy::Failed(why.code)
+            },
+            message: why.message,
+        };
+        let mut missing = lock(&self.missing);
+        match missing.iter_mut().find(|(key, _)| *key == file.key) {
+            Some(old) => old.1 = row,
+            None => missing.push((file.key.clone(), row)),
+        }
+        self.is_untold.store(true, Ordering::Release);
+    }
+
+    /// The reasons, but for the files that somebody else named: they were not opened.
+    pub fn why_missing(&self) -> Vec<Failure> {
+        let missing = lock(&self.missing);
+        let failed = missing.iter().filter_map(|(_, row)| match row.why {
+            MissingWhy::Failed(code) => Some(Failure::new(code, row.message.clone())),
+            MissingWhy::Held(_) => None,
+        });
+        failed.collect()
+    }
+
+    /// The files are open now, or out of the session.
+    pub fn are_not_missing(&self, keys: &[FileKey]) {
+        let mut missing = lock(&self.missing);
+        let before = missing.len();
+        missing.retain(|(key, _)| !keys.contains(key));
+        if missing.len() < before {
+            self.is_untold.store(true, Ordering::Release);
+        }
+    }
+
+    /// The missing files with these paths.
+    ///
+    /// # Errors
+    ///
+    /// `not_found`: one of them is not the path of a missing file.
+    fn missing_at(&self, paths: &[String]) -> Result<Vec<FileKey>, Failure> {
+        let missing = lock(&self.missing);
+        let mut keys: HashMap<&str, Vec<&FileKey>> = HashMap::new();
+        for (key, row) in &*missing {
+            keys.entry(&row.path).or_default().push(key);
+        }
+        let mut seen = HashSet::new();
+        let mut found = Vec::new();
+        for path in paths {
+            let Some(keys) = keys.get(path.as_str()) else {
+                return Err(Failure::new(
+                    ErrorCode::NotFound,
+                    "One of these files is not a missing file of this session",
+                ));
+            };
+            if seen.insert(path) {
+                found.extend(keys.iter().copied().cloned());
+            }
+        }
+        Ok(found)
+    }
+
+    /// Takes files out of the state. Their indexes and copies are deleted when that is
+    /// on the disk.
+    pub fn take_out(&self, keys: &[FileKey]) {
+        let mut taken = Vec::new();
+        self.locked.change(|state| {
+            let gone = state.files.extract_if(.., |file| keys.contains(&file.key));
+            taken = gone.collect();
+            // Two entries can have one path, in a state that somebody else wrote.
+            let stays: HashSet<String> = state.files.iter().map(|file| self.shown(file)).collect();
+            let gone = |path: &str| {
+                let is_of = |file: &SavedFile| self.shown(file) == path;
+                !stays.contains(path) && taken.iter().any(is_of)
+            };
+            let view = &mut state.view;
+            view.places.retain(|place| !gone(&place.file));
+            view.active = view.active.take().filter(|active| !gone(active));
+            state.named.retain(|named| !keys.contains(&named.file));
+        });
+        let doomed = taken.into_iter().map(|file| Doomed {
+            key: file.key,
+            copy: match file.place {
+                FilePlace::Copy(name) => Some(name),
+                FilePlace::Path(_) => None,
+            },
+        });
+        lock(&self.doomed).extend(doomed);
+        self.are_not_missing(keys);
+        self.is_due_in(SESSION_WRITE_DELAY);
+    }
+
+    /// The path of a file as the pages know it.
+    pub fn shown(&self, file: &SavedFile) -> String {
+        shown_path(&self.path_of(&file.place))
+    }
+
+    /// Deletes the files in the folder of copies that the state does not name: input
+    /// that never opened, and what a crash has left. To be called before a new copy is
+    /// begun.
+    pub fn remove_unnamed_copies(&self) {
+        let Some(copies) = self
+            .copies
+            .as_deref()
+            .filter(|copies| is_real_folder(copies))
+        else {
+            return;
+        };
+        let mut named = HashSet::new();
+        for file in self.locked.state().files {
+            if let FilePlace::Copy(name) = file.place {
+                named.insert(name_file(Path::new(&name)).into_os_string());
+                named.insert(name.into());
+            }
+        }
+        for entry in fs::read_dir(copies).into_iter().flatten().flatten() {
+            // The entry itself: a link is deleted, and not followed.
+            let is_file = entry.file_type().is_ok_and(|kind| !kind.is_dir());
+            if is_file
+                && !named.contains(&entry.file_name())
+                && let Err(error) = fs::remove_file(entry.path())
+            {
+                tracing::warn!("A copy that nobody names cannot be deleted: {error}");
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ for the pages
+
+    /// The newest state, also when it is not written yet.
+    pub fn open_session(&self) -> OpenSession {
+        let state = self.locked.state();
+        let order: HashMap<&FileKey, usize> = state
+            .files
+            .iter()
+            .enumerate()
+            .map(|(at, file)| (&file.key, at))
+            .collect();
+        let mut missing = lock(&self.missing).clone();
+        missing.sort_by_key(|(key, _)| order.get(key).copied());
+        OpenSession {
+            id: self.locked.id().clone(),
+            name: state.name,
+            folder: self.given.as_deref().map(shown_path),
+            view: state.view,
+            missing: missing.into_iter().map(|(_, row)| row).collect(),
+        }
+    }
+
+    /// Whether the pages have to hear of a change of the missing files. Asked once for
+    /// each.
+    pub fn is_untold(&self) -> bool {
+        self.is_untold.swap(false, Ordering::AcqRel)
+    }
+
+    pub fn history(&self) -> Vec<HistoryEntry> {
+        self.locked.state().history
+    }
+
+    /// Does a `prefs.set` that is about the history. Gives any other one back.
+    ///
+    /// # Errors
+    ///
+    /// `filter`, as [`Store::set`](crate::prefs::Store::set).
+    pub fn change_history(&self, change: PrefsSet) -> Result<Option<PrefsSet>, Failure> {
+        let mut result = Ok(None);
+        self.locked
+            .change(|state| result = prefs::change_history(&mut state.history, change));
+        if matches!(result, Ok(None)) {
+            self.is_due_in(SESSION_WRITE_DELAY);
+        }
+        result
+    }
+
+    /// What a page shows. `open` are the paths of the open files, and `names` the names
+    /// that lead to the containers. An older view than the last one is of no use.
+    ///
+    /// The page never names a file that is missing, and it can have missed that one was
+    /// opened. So the places of a file that it does not name stay.
+    fn show(
+        &self,
+        number: u64,
+        view: SessionView,
+        open: &HashSet<String>,
+        names: Vec<NamedContainer>,
+    ) {
+        let mut newest = lock(&self.newest_view);
+        if number <= *newest {
+            return;
+        }
+        *newest = number;
+        self.locked.change(|state| {
+            let files: HashMap<String, FileKey> = state
+                .files
+                .iter()
+                .map(|file| (self.shown(file), file.key.clone()))
+                .collect();
+            // One can have been closed since `open` was made.
+            let is_known = |path: &str| open.contains(path) && files.contains_key(path);
+            let mut places: Vec<SessionPlace> = view.places;
+            places.retain(|place| is_known(&place.file));
+            let shown: HashSet<String> = places.iter().map(|place| place.file.clone()).collect();
+            let old = std::mem::take(&mut state.view.places);
+            places.extend(old.into_iter().filter(|place| !shown.contains(&place.file)));
+            state.view.places = places;
+            let is_missing = |path: &str| files.contains_key(path) && !open.contains(path);
+            let old = state.view.active.take();
+            let new = view.active.filter(|active| is_known(active));
+            state.view.active = new.or(old.filter(|active| is_missing(active)));
+            for name in names {
+                let is_there = |other: &NamedContainer| {
+                    other.file == name.file && other.container == name.container
+                };
+                if !state.named.iter().any(is_there) {
+                    state.named.push(name);
+                }
+            }
+            drop_unused_names(state, &files);
+        });
+        drop(newest);
+        self.is_due_in(SESSION_VIEW_INTERVAL);
+    }
+
+    // ------------------------------------------------------------- the writing
+
+    /// The state was changed, and has to be on the disk after this time.
+    pub fn is_due_in(&self, time: Duration) {
+        let at = self.timer.now() + time;
+        self.due.send_if_modified(|due| {
+            let is_sooner = due.is_none_or(|due| at < due);
+            if is_sooner {
+                *due = Some(at);
+            }
+            is_sooner
+        });
+    }
+
+    /// Writes the state if it was changed, and then deletes what it does not name any
+    /// more. Blocks. Gives what the user has to hear of: each file that has no room,
+    /// and that the state cannot be written, once until it can be again.
+    pub fn write(&self) -> Vec<Failure> {
+        let mut has_failed = lock(&self.writing);
+        // Before the writing: a change that comes from here on is due anew.
+        self.due.send_replace(None);
+        // Everything in it was taken out of the state before this.
+        let doomed = std::mem::take(&mut *lock(&self.doomed));
+        let unkept = std::mem::take(&mut *lock(&self.unkept));
+        if let Some(gate) = &self.disk_gate {
+            gate.wait(&Cancel::new());
+        }
+        let written = self.locked.write();
+        let mut told = self.locked.refused();
+        match written {
+            Ok(()) => {
+                *has_failed = false;
+                for file in unkept.values().filter_map(Weak::upgrade) {
+                    file.keep_from_now(self);
+                }
+                if let Some(gate) = &self.written_gate {
+                    gate.wait(&self.stopping);
+                }
+                if !self.no_deleting {
+                    self.delete(&doomed);
+                }
+            }
+            Err(failure) => {
+                lock(&self.doomed).extend(doomed);
+                let mut later = lock(&self.unkept);
+                for (key, file) in unkept {
+                    // One that was read again since then counts.
+                    later.entry(key).or_insert(file);
+                }
+                drop(later);
+                if !std::mem::replace(&mut *has_failed, true) {
+                    told.push(failure);
+                }
+            }
+        }
+        self.writes.fetch_add(1, Ordering::Release);
+        told
+    }
+
+    /// How often [`write`](Self::write) has ended.
+    pub fn writes(&self) -> u64 {
+        self.writes.load(Ordering::Acquire)
+    }
+
+    fn delete(&self, doomed: &[Doomed]) {
+        for Doomed { key, .. } in doomed {
+            let folder = self.folder_of(key);
+            lock(&self.folders).remove(key);
+            // Whoever still builds an index there writes nothing any more.
+            if let Err(error) = folder.clear() {
+                tracing::warn!("Old indexes cannot be deleted: {error}");
+            }
+            // One in which somebody else has put something stays.
+            let _ = fs::remove_dir(folder.path());
+        }
+        let copies: Vec<_> = doomed.iter().filter_map(|it| it.copy.as_ref()).collect();
+        if copies.is_empty() {
+            return;
+        }
+        // The user can have opened it again.
+        let state = self.locked.state();
+        for copy in copies {
+            let place = FilePlace::Copy(copy.clone());
+            if !state.files.iter().any(|file| file.place == place) {
+                remove_copy(&self.path_of(&place));
+            }
+        }
+    }
+
+    /// Tells the user of the files that the state has left out just now. At the start
+    /// they wait for the first [`write`](Self::write), to be told with the others.
+    pub fn tell_refused(&self, files: &Files) {
+        if self.has_started.load(Ordering::Acquire) {
+            self.tell(files, &self.locked.refused());
+        }
+    }
+
+    /// The start is over: the user has heard of everything up to now.
+    pub fn has_started(&self) {
+        self.has_started.store(true, Ordering::Release);
+    }
+
+    /// Tells the user what came up later, on the page and in the terminal.
+    pub fn tell(&self, files: &Files, failures: &[Failure]) {
+        for failure in failures {
+            self.say(&failure.message);
+        }
+        for failure in in_short(failures, "") {
+            files.report(failure);
+        }
+    }
+
+    /// Ends with the session.
+    pub async fn write_when_due(files: Files, current: Weak<Self>) {
+        let (mut due, timer) = match current.upgrade() {
+            Some(current) => (current.due.subscribe(), current.timer.clone()),
+            None => return,
+        };
+        // It must not keep the open files alive.
+        let files = files.downgrade();
+        loop {
+            let at = *due.borrow_and_update();
+            let is_over = match at {
+                None => {
+                    if due.changed().await.is_err() {
+                        return;
+                    }
+                    false
+                }
+                Some(at) => tokio::select! {
+                    changed = due.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                        false
+                    }
+                    () = timer.until(at) => true,
+                },
+            };
+            if !is_over {
+                continue;
+            }
+            let (Some(current), Some(files)) = (current.upgrade(), files.upgrade()) else {
+                return;
+            };
+            let work = files.work().clone();
+            let write = move || {
+                let told = current.write();
+                current.tell(&files, &told);
+            };
+            // A panic is told by the thread itself.
+            let _ = work.run(&work.prefs, write).await;
+        }
+    }
+}
+
+/// The project of a folder of sessions that was given: the folder around it. There is none
+/// when that is the home folder, the root of a drive or a folder around the home folder,
+/// or when it has to do with what bigjson keeps (design spec, section 14a, "What is
+/// trusted"). `given` is canonical.
+pub(crate) fn project_around(given: &Path, home: Option<&Path>, data: &Path) -> Option<PathBuf> {
+    let around = given.parent()?;
+    let home = home.map(canonical);
+    let data = canonical(data);
+    let is_project = around.parent().is_some()
+        && !home.is_some_and(|home| home.starts_with(around))
+        && !data.starts_with(around)
+        && !around.starts_with(&data);
+    is_project.then(|| around.to_owned())
+}
+
+/// Drops the names of containers that are neither in the view nor indexed.
+pub(crate) fn drop_unused_names(state: &mut State, files: &HashMap<String, FileKey>) {
+    let mut used = HashSet::new();
+    for place in &state.view.places {
+        if let Some(key) = files.get(&place.file) {
+            used.insert((key, &place.container));
+        }
+    }
+    for file in &state.files {
+        let indexed = file.indexed.iter();
+        used.extend(indexed.map(|indexed| (&file.key, &indexed.container)));
+    }
+    let is_used = |named: &NamedContainer| used.contains(&(&named.file, &named.container));
+    state.named.retain(is_used);
+}
+
+/// The text of the name file of a copy. Somebody else can have written it, so it is
+/// read only up to a limit, and without control characters.
+pub(crate) fn name_beside(copy: &Path) -> Option<String> {
+    use std::io::Read;
+    /// bigjson writes at most 255 bytes.
+    const MAX_BYTES: u64 = 1_024;
+    let path = name_file(copy);
+    let is_file = fs::symlink_metadata(&path).is_ok_and(|facts| facts.is_file());
+    let mut bytes = Vec::new();
+    let file = is_file.then(|| fs::File::open(&path).ok()).flatten()?;
+    file.take(MAX_BYTES).read_to_end(&mut bytes).ok()?;
+    let name = String::from_utf8_lossy(&bytes);
+    let name: String = name.chars().filter(|letter| !letter.is_control()).collect();
+    (!name.is_empty()).then_some(name)
+}
+
+fn no_session() -> Failure {
+    Failure::new(
+        ErrorCode::NoSession,
+        "No session is open. Save the open files as a session first.",
+    )
+}
+
+/// `session.save`. `context.number` says which view is the newest: two tasks can end in
+/// another order than they were begun in.
+pub(super) async fn save(context: &Context, request: SessionSave) -> Result<(), Failure> {
+    let files = &context.app.files;
+    let current = files.current().ok_or_else(no_session)?;
+    let view = request.view;
+    let open: HashMap<String, Arc<File>> = {
+        let hub = files.hub();
+        let open = hub.files().iter();
+        open.map(|file| (shown_path(file.path()), Arc::clone(file)))
+            .collect()
+    };
+    // Those that are known need not be looked for.
+    let wanted: Vec<(Arc<File>, &SessionPlace)> = {
+        let known = current.locked.state().named;
+        let places = view.places.iter();
+        let inside = places.filter(|place| !place.container.0.is_empty());
+        inside
+            .filter_map(|place| Some((Arc::clone(open.get(&place.file)?), place)))
+            .filter(|(file, place)| {
+                let key = file.key();
+                let is_known = |named: &NamedContainer| {
+                    Some(&named.file) == key.as_ref() && named.container == place.container
+                };
+                file.has_names() && !known.iter().any(is_known)
+            })
+            .collect()
+    };
+    let names = if wanted.is_empty() {
+        Vec::new()
+    } else {
+        let wanted: Vec<_> = wanted
+            .into_iter()
+            .map(|(file, place)| (file, place.container.clone()))
+            .collect();
+        let _turn = context.tab.turn(Kind::Record).await;
+        let work = &context.app.work;
+        let cancel = context.call.cancel.clone();
+        let names = move || -> Vec<NamedContainer> {
+            let named = wanted.into_iter().filter_map(|(file, container)| {
+                Some(NamedContainer {
+                    names: file.names_of(&container, &cancel)?,
+                    file: file.key()?,
+                    container,
+                })
+            });
+            named.collect()
+        };
+        // Without them, the view is kept all the same.
+        work.run(&work.records, names).await.unwrap_or_default()
+    };
+    let open = open.into_keys().collect();
+    // The state can be large, and is copied for a change.
+    current.show(context.number, view, &open, names);
+    context.answer(&Empty {});
+    Ok(())
+}
+
+/// `session.mend`.
+pub(super) async fn mend(context: &Context, request: SessionMend) -> Result<(), Failure> {
+    let files = &context.app.files;
+    let current = files.current().ok_or_else(no_session)?;
+    let is_right = match request.how {
+        MendHow::Move => request.path.is_some() && request.files.len() == 1,
+        MendHow::Open | MendHow::Remove => request.path.is_none(),
+    };
+    if !is_right {
+        return Err(bad_request(
+            "`path` is there only with `move`, which is for one file",
+        ));
+    }
+    let _turn = context.tab.turn(Kind::Open).await;
+    let _one_at_a_time = current.mending.lock().await;
+    let mended = {
+        let (files, current) = (files.clone(), Arc::clone(&current));
+        let app = Arc::clone(&context.app);
+        let work = &context.app.work;
+        let job = move || {
+            let keys = current.missing_at(&request.files)?;
+            let to = request.path.map(PathBuf::from);
+            let is_move = to.is_some();
+            let opened = if request.how == MendHow::Remove {
+                current.take_out(&keys);
+                Vec::new()
+            } else {
+                files.mend(&current, &keys, to.as_deref())
+            };
+            if is_move && let Some(file) = opened.first() {
+                crate::server::remember(&app.store, file.path());
+            }
+            Ok::<_, Failure>(opened)
+        };
+        work.run(&work.opens, job).await??
+    };
+    {
+        let hub = files.hub();
+        context.answer(&Empty {});
+        hub.tell_files();
+        // Always, also when no reason has changed: the page waits for it.
+        current.is_untold();
+        files.tell_session(&hub);
+    }
+    for file in &mended {
+        files.start(file);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn not_every_folder_is_a_project() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let root = fs::canonicalize(folder.path()).expect("the folder");
+        let (home, data) = (root.join("home/me"), root.join("home/me/.data/bigjson"));
+        fs::create_dir_all(&data).expect("the folders");
+        let project = |given: &Path| project_around(given, Some(&home), &data);
+        for given in ["home/me/shop/sessions", "srv/shop/sessions"] {
+            let given = root.join(given);
+            assert_eq!(project(&given).as_deref(), given.parent());
+        }
+        for given in [
+            "home/me/sessions",
+            "home/sessions",
+            "sessions",
+            "home/me/.data/sessions",
+            "home/me/.data/bigjson/sessions",
+            "home/me/.data/bigjson/x/sessions",
+        ] {
+            assert_eq!(project(&root.join(given)), None, "{given}");
+        }
+        // Also when what bigjson keeps lies elsewhere.
+        let elsewhere = root.join("var");
+        for given in ["home/me/sessions", "home/sessions"] {
+            let found = project_around(&root.join(given), Some(&home), &elsewhere);
+            assert_eq!(found, None, "{given}");
+        }
+        let drive = root.ancestors().last().expect("the root");
+        assert_eq!(project_around(&drive.join("sessions"), None, &data), None);
+        assert_eq!(project_around(drive, None, &data), None);
+    }
+}

@@ -7,6 +7,7 @@ use clap::builder::PossibleValue;
 use clap::{ArgMatches, Args, Command, Error, FromArgMatches, ValueEnum};
 
 use crate::protocol::FileKind;
+use crate::saved_sessions::checked_name;
 
 /// View, filter and edit very large JSON and JSONL files in the browser
 //
@@ -48,12 +49,29 @@ pub struct Options {
     #[arg(long)]
     pub clear_cache: bool,
 
+    /// Open this session, or make it. It remembers the files, their filters,
+    /// places and indexes. Files that are given too are added to it
+    #[arg(long, value_name = "NAME", value_parser = session_name)]
+    pub session: Option<String>,
+
+    /// Keep the sessions in this folder instead of your data folder
+    #[arg(long, value_name = "DIR")]
+    pub session_dir: Option<PathBuf>,
+
+    /// List the sessions and exit
+    #[arg(long)]
+    pub sessions: bool,
+
     /// Log what the server does to the terminal, never the content of records
     #[arg(short, long)]
     pub verbose: bool,
 
     #[command(flatten)]
     pub sources: Sources,
+}
+
+fn session_name(name: &str) -> Result<String, String> {
+    checked_name(name).map_err(|failure| failure.message)
 }
 
 /// What to open (design spec, section 13, "Several files at once").
@@ -125,7 +143,7 @@ struct SourceArgs {
     recursive: bool,
 
     /// Read what is piped into bigjson. Data is shown while it arrives, from a
-    /// copy that is deleted when bigjson ends
+    /// copy that is deleted when bigjson ends, unless a session is open
     #[arg(
         long,
         value_name = "WHAT",

@@ -68,9 +68,15 @@ pub(crate) struct Gone {
 
 /// The same for the end of the server.
 pub(super) struct AllGone {
-    _files: Vec<Arc<File>>,
+    files: Vec<Arc<File>>,
     _tabs: Vec<Arc<Tab>>,
     _views: Ended,
+}
+
+impl AllGone {
+    pub fn files(&self) -> &[Arc<File>] {
+        &self.files
+    }
 }
 
 impl Hub {
@@ -90,7 +96,7 @@ impl Hub {
         file.cloned().ok_or_else(|| not_open("file"))
     }
 
-    pub(super) fn files(&self) -> &[Arc<File>] {
+    pub fn files(&self) -> &[Arc<File>] {
         &self.files
     }
 
@@ -313,7 +319,7 @@ impl Hub {
             tab.close();
         }
         AllGone {
-            _files: std::mem::take(&mut self.files),
+            files: std::mem::take(&mut self.files),
             _tabs: std::mem::take(&mut self.tabs),
             _views: Ended(self.views.drain().map(|(_, view)| view).collect()),
         }

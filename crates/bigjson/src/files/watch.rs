@@ -31,7 +31,7 @@ pub const COLLECT_TIME: Duration = Duration::from_millis(200);
 
 /// What is known about a file on the disk.
 pub(super) struct Disk {
-    source: Arc<SourceFile>,
+    pub source: Arc<SourceFile>,
     /// The state that the pages were told last, with `canSaveAs`. `None` as long
     /// as the file is the one that was opened.
     told: Option<(FileChange, bool)>,
@@ -345,7 +345,7 @@ impl Files {
 
     /// Goes on with a file to which lines were added. The pages are told when
     /// the new part is indexed.
-    fn grow(&self, file: &File, now: SourceFile) {
+    pub(super) fn grow(&self, file: &File, now: SourceFile) {
         let Some(lines) = &file.lines else { return };
         let identity = now.identity().clone();
         let now = Arc::new(now);
@@ -353,6 +353,10 @@ impl Files {
             // Under the hub, so that no event about the old part comes in
             // between, and that about the new part after both.
             let _hub = self.hub();
+            // Its last state may be on its way into the session.
+            if file.is_closed() {
+                return;
+            }
             let before = lines.progress();
             lines.grow(now.clone(), identity);
             self.passes().grown(&file.root);

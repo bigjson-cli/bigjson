@@ -7,6 +7,7 @@ pub mod http;
 pub mod page;
 pub mod program;
 pub mod server;
+pub mod session;
 pub mod tab;
 
 use std::time::Duration;

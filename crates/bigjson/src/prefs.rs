@@ -115,16 +115,10 @@ impl Store {
     /// nothing is changed. `internal`: the setting could not be stored. The store
     /// then still has the new value for this run.
     pub fn set(&self, change: PrefsSet) -> Result<(), Failure> {
-        match change {
-            // No filter at all: nothing to keep, and no fault of the user.
-            PrefsSet::HistoryUse(text) if text.trim().is_empty() => Ok(()),
-            PrefsSet::HistoryUse(text) => {
-                check_length(&text)?;
-                self.change_history(Step::Use(text))
-            }
-            PrefsSet::HistoryStar(entry) => self.change_history(Step::Star(entry)),
-            PrefsSet::HistoryClear(_) => self.change_history(Step::Clear),
-            value => self.set_value(&value),
+        match Step::of(change)? {
+            Change::Nothing => Ok(()),
+            Change::Step(step) => self.change_history(step),
+            Change::Value(value) => self.set_value(&value),
         }
     }
 
@@ -279,6 +273,33 @@ pub(crate) fn check_length(filter: &str) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Does a change of the filter history on a list that is not in the file: that of a
+/// session. Gives any other change back.
+///
+/// # Errors
+///
+/// `filter`, as [`Store::set`]. The list is as before then.
+pub(crate) fn change_history(
+    history: &mut Vec<HistoryEntry>,
+    change: PrefsSet,
+) -> Result<Option<PrefsSet>, Failure> {
+    match Step::of(change)? {
+        Change::Nothing => {}
+        Change::Step(step) => step.do_on_list(history)?,
+        Change::Value(value) => return Ok(Some(value)),
+    }
+    Ok(None)
+}
+
+/// What a `prefs.set` asks for.
+enum Change {
+    /// A filter without a text.
+    Nothing,
+    Step(Step),
+    /// Not about the history.
+    Value(PrefsSet),
+}
+
 /// One change of the filter history.
 #[derive(Debug)]
 enum Step {
@@ -291,20 +312,48 @@ enum Step {
 }
 
 impl Step {
+    /// # Errors
+    ///
+    /// `filter`: the used one is too long.
+    fn of(change: PrefsSet) -> Result<Change, Failure> {
+        Ok(Change::Step(match change {
+            // No filter at all: nothing to keep, and no fault of the user.
+            PrefsSet::HistoryUse(text) if text.trim().is_empty() => return Ok(Change::Nothing),
+            PrefsSet::HistoryUse(text) => {
+                check_length(&text)?;
+                Self::Use(text)
+            }
+            PrefsSet::HistoryStar(entry) => Self::Star(entry),
+            PrefsSet::HistoryClear(_) => Self::Clear,
+            value => return Ok(Change::Value(value)),
+        }))
+    }
+
     /// Changes the history in `content`.
     ///
     /// # Errors
     ///
-    /// `filter`: those with a star leave no room for the used one. Nothing is
-    /// changed then.
+    /// As [`do_on_list`](Self::do_on_list).
     fn do_on(&self, content: &mut Content) -> Result<(), Failure> {
         let mut history: Vec<HistoryEntry> = list(content, HISTORY);
+        self.do_on_list(&mut history)?;
+        // Texts and flags can always be written.
+        let history = serde_json::to_value(history).unwrap_or_default();
+        content.insert(HISTORY.to_owned(), history);
+        Ok(())
+    }
+
+    /// # Errors
+    ///
+    /// `filter`: those with a star leave no room for the used one. Nothing is
+    /// changed then.
+    fn do_on_list(&self, history: &mut Vec<HistoryEntry>) -> Result<(), Failure> {
         match self {
             Self::Use(text) => {
                 let starred = history
                     .iter()
                     .any(|entry| entry.starred && entry.text == *text);
-                if !starred && bytes_with_star(&history) + text.len() > HISTORY_MAX_BYTES {
+                if !starred && bytes_with_star(history) + text.len() > HISTORY_MAX_BYTES {
                     return Err(Failure::new(
                         ErrorCode::Filter,
                         "The filter history is full. Remove a starred filter first.",
@@ -321,10 +370,7 @@ impl Step {
             }
             Self::Clear => history.retain(|entry| entry.starred),
         }
-        drop_oldest(&mut history);
-        // Texts and flags can always be written.
-        let history = serde_json::to_value(history).unwrap_or_default();
-        content.insert(HISTORY.to_owned(), history);
+        drop_oldest(history);
         Ok(())
     }
 

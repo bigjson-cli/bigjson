@@ -563,7 +563,6 @@ fn requests_of_later_phases_are_refused() {
     let id = file["id"].clone();
     let action = json!({ "op": "delete" });
     let change = json!({ "kind": "delete", "container": [], "id": "0" });
-    let nothing_shown = json!({ "active": null, "places": [] });
     for (op, fields) in [
         ("change.add", json!({ "file": id, "change": change })),
         ("change.undo", json!({ "file": id })),
@@ -588,8 +587,6 @@ fn requests_of_later_phases_are_refused() {
             json!({ "session": "a-12345678", "name": "b" }),
         ),
         ("session.delete", json!({ "session": "a-12345678" })),
-        ("session.save", json!({ "view": nothing_shown })),
-        ("session.mend", json!({ "files": [path], "how": "open" })),
         ("index.list", json!({ "file": id, "container": [] })),
         (
             "index.create",
@@ -634,6 +631,13 @@ fn without_a_session_nothing_is_said_of_one() {
     ] {
         let said = said.as_object().expect("an object");
         assert!(!said.contains_key(field), "`{field}` is there");
+    }
+    let nothing_shown = json!({ "active": null, "places": [] });
+    for (op, fields) in [
+        ("session.save", json!({ "view": nothing_shown })),
+        ("session.mend", json!({ "files": [path], "how": "open" })),
+    ] {
+        assert_eq!(tab.refused(op, fields), "no_session", "{op}");
     }
 }
 

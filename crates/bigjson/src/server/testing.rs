@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::io::ErrorKind;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -9,6 +10,7 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::error::Error;
 use bigjson_core::profile::Profile;
+use tokio::sync::watch;
 
 use super::Running;
 pub use super::program::runtime;
@@ -55,6 +57,25 @@ pub struct Hooks {
     pub upload_pause_max: Option<Duration>,
     /// How long the browser may take nothing of a download.
     pub download_pause_max: Option<Duration>,
+    /// Decides when the open session is written.
+    pub clock: Option<Clock>,
+    /// The system gives no more handles for files than these.
+    pub handles: Option<Handles>,
+    /// The state of the session was written, and what it does not name any more is not
+    /// deleted before this gate is open.
+    pub written_gate: Option<Gate>,
+    /// The state of the session is not written before this gate is open: a disk that
+    /// hangs.
+    pub disk_gate: Option<Gate>,
+    /// No list is looked for by its names before this gate is open.
+    pub find_gate: Option<Gate>,
+    /// How long lists are looked for.
+    pub find_time_max: Option<Duration>,
+    /// How long the end waits for the session to be written.
+    pub session_end_max: Option<Duration>,
+    /// bigjson ends between the writing of a session and the deleting of what it does
+    /// not name any more: nothing is deleted.
+    pub no_deleting: bool,
 }
 
 /// How long changes on disk are collected before a file is looked at.
@@ -69,6 +90,14 @@ pub fn load(server: &Running) -> Load {
         passes: files.passes().in_use(),
         ..load
     }
+}
+
+/// How often the state of the open session was written, or was tried to, and what it does
+/// not name was deleted. 0 without a session.
+#[must_use]
+pub fn session_writes(server: &Running) -> u64 {
+    let session = server.app.files.current();
+    session.map_or(0, |session| session.writes())
 }
 
 /// How much memory a filter is thought to need when so many threads test records.
@@ -119,6 +148,91 @@ pub fn lists_told(server: &Running) -> u64 {
 #[must_use]
 pub fn opening(server: &Running) -> usize {
     server.app.work.opening()
+}
+
+/// A clock that stands still until the test turns it.
+#[derive(Clone, Debug)]
+pub struct Clock(Arc<(watch::Sender<Duration>, AtomicUsize)>);
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Clock {
+    #[must_use]
+    pub fn new() -> Self {
+        Self(Arc::new((
+            watch::Sender::new(Duration::ZERO),
+            AtomicUsize::new(0),
+        )))
+    }
+
+    pub fn advance(&self, by: Duration) {
+        self.0.0.send_modify(|now| *now += by);
+    }
+
+    /// Whether something is due at a later time.
+    #[must_use]
+    pub fn is_awaited(&self) -> bool {
+        self.0.1.load(Ordering::SeqCst) > 0
+    }
+
+    pub(crate) fn now(&self) -> Duration {
+        *self.0.0.borrow()
+    }
+
+    /// Returns when the clock says this time or a later one.
+    pub(crate) async fn until(&self, time: Duration) {
+        /// Also when nobody waits for it any more.
+        struct Awaited<'a>(&'a AtomicUsize);
+        impl Drop for Awaited<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let mut now = self.0.0.subscribe();
+        self.0.1.fetch_add(1, Ordering::SeqCst);
+        let _awaited = Awaited(&self.0.1);
+        // The sender is in `self`, so this waits for the time only.
+        let _ = now.wait_for(|now| *now >= time).await;
+    }
+}
+
+/// So many files can be open at once.
+#[derive(Clone, Debug)]
+pub struct Handles(Arc<Mutex<usize>>);
+
+impl Handles {
+    #[must_use]
+    pub fn new(count: usize) -> Self {
+        Self(Arc::new(Mutex::new(count)))
+    }
+
+    pub(crate) fn are_gone(&self) -> bool {
+        *self.left() == 0
+    }
+
+    /// `None` when there is no more.
+    pub(crate) fn take(&self) -> Option<Handle> {
+        let mut left = self.left();
+        *left = left.checked_sub(1)?;
+        Some(Handle(self.clone()))
+    }
+
+    fn left(&self) -> MutexGuard<'_, usize> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Given back when it is dropped.
+pub(crate) struct Handle(Handles);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        *self.0.left() += 1;
+    }
 }
 
 /// Holds threads until it is opened.

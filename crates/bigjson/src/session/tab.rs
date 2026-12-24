@@ -406,9 +406,24 @@ impl Outbox {
     /// nothing for hours has only the newest state in line.
     fn replace_with(&mut self, mut event: Event, load: &watch::Sender<Load>) -> Event {
         let mut freed = 0;
+        let is_files = |line: &Line| matches!(line, Line::Event(old) if old.topic == Topic::Files);
+        let is_session =
+            |line: &Line| matches!(line, Line::Event(old) if old.topic == Topic::Session);
+        // A list that a session in line follows stays with it: the page learns of the
+        // files before it learns of the session.
+        let last_session = self.messages.iter().rposition(is_session);
+        // The last list belongs to the new session. Those before it are of no use.
+        let last_files = self.messages.iter().rposition(is_files);
+        let mut at = 0;
         self.messages.retain(|line| {
+            at += 1;
             let Line::Event(old) = line else { return true };
-            if !event.topic.replaces(&old.topic) {
+            let is_useless = match event.topic {
+                Topic::Files if is_files(line) => last_session.is_none_or(|last| at > last),
+                Topic::Session if is_files(line) => last_files.is_some_and(|last| at <= last),
+                _ => event.topic.replaces(&old.topic),
+            };
+            if !is_useless {
                 return true;
             }
             freed += old.text.len();
@@ -446,6 +461,8 @@ enum Topic {
         is_last: bool,
     },
     Files,
+    /// The open session. It follows the list of files that belongs to it.
+    Session,
     Disk(FileChanged),
     /// The same failure again says nothing new.
     Error(ErrorReport),
@@ -505,6 +522,7 @@ impl Event {
                 is_last: count.done || count.cancelled,
             },
             ServerEvent::FilesUpdated(_) => Topic::Files,
+            ServerEvent::SessionUpdated(_) => Topic::Session,
             ServerEvent::FileChanged(changed) => Topic::Disk(changed.clone()),
             ServerEvent::Error(report) => Topic::Error(report.clone()),
             _ => Topic::Other,
@@ -641,6 +659,57 @@ mod tests {
 
         tab.tell(&grown(None));
         assert_eq!(in_line(&tab)[3].get("added"), None);
+    }
+
+    fn listed(size: u64) -> Event {
+        let file = crate::protocol::OpenFile {
+            id: FileId(1),
+            path: String::new(),
+            name: String::new(),
+            kind: crate::protocol::FileKind::Json,
+            size,
+            pending: 0,
+            records: None,
+            input: None,
+            indexes: None,
+        };
+        Event::new(ServerEvent::FilesUpdated(FilesUpdated {
+            files: vec![file],
+        }))
+    }
+
+    /// The page learns of the files of a session before it learns of the session, also
+    /// when it has not read for long.
+    #[test]
+    fn the_list_of_files_stays_before_its_session() {
+        let tab = Tab::new(1);
+        let session = Event::new(ServerEvent::SessionUpdated(
+            crate::protocol::SessionUpdated { session: None },
+        ));
+        let line = || -> Vec<String> {
+            let lines = in_line(&tab);
+            let name = |line: &serde_json::Value| match line["ev"].as_str() {
+                Some("files.updated") => format!("files {}", line["files"][0]["size"]),
+                _ => "session".to_owned(),
+            };
+            lines.iter().map(name).collect()
+        };
+        tab.tell(&listed(1));
+        tab.tell(&listed(2));
+        tab.tell(&session);
+        assert_eq!(line(), ["files 2", "session"]);
+        // A later list, as after a close, does not take the place of that one.
+        tab.tell(&listed(3));
+        tab.tell(&listed(4));
+        assert_eq!(line(), ["files 2", "session", "files 4"]);
+        // A new session needs only the list before it.
+        tab.tell(&session);
+        assert_eq!(line(), ["files 4", "session"]);
+        // A new name comes without a list.
+        tab.tell(&session);
+        assert_eq!(line(), ["files 4", "session"]);
+        let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
+        assert_eq!(tab.load().unsent_bytes, bytes);
     }
 
     fn count(view: u64, matched: u64, done: bool, cancelled: bool) -> Event {

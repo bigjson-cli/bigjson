@@ -8,10 +8,14 @@ use std::io::Write;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use bigjson::browse::shown_path;
 use bigjson::server::testing::{Hooks, offer_download};
 use serde_json::{Value, json};
 use support::http::{Answer, connect, read_answer, send, write_head};
 use support::server::{Place, Server, is_empty};
+#[cfg(unix)]
+use support::session::hello_that;
+use support::session::{forge, missing, open, state_of};
 use support::tab::Tab;
 
 const NO_TOKEN: &str = "Open the link that bigjson printed in the terminal.";
@@ -476,4 +480,123 @@ fn an_export_outside_the_root() {
     assert_eq!(old.expect("the file"), b"old");
     let fields = json!({ "view": view["id"], "format": "jsonl", "path": "in/b.jsonl" });
     assert_eq!(tab.ask("export", fields)["records"], 2);
+}
+
+/// Whoever wrote the session: its paths are checked as those of a page are.
+#[test]
+fn the_root_holds_for_a_session() {
+    let place = Place::new();
+    place.write("in/a.json", "[1]");
+    let there = place.write("out/there.json", "[1]");
+    let root = shown_path(&place.path("in"));
+    let gone = shown_path(&place.path("out/gone.json"));
+    let up = |name: &str| format!("{root}/../out/{name}.json");
+    let (up_there, up_gone) = (up("there"), up("gone"));
+    let mut paths = vec![&*there, &*gone, &*up_there, &*up_gone];
+    let links = [format!("{root}/link.json"), format!("{root}/nowhere.json")];
+    #[cfg(unix)]
+    for (to, link) in [&there, &gone].into_iter().zip(&links) {
+        std::os::unix::fs::symlink(to, link).expect("a link");
+        paths.push(link);
+    }
+    #[cfg(not(unix))]
+    let _ = links;
+    let inside = shown_path(&place.path("in/a.json"));
+    paths.push(&inside);
+
+    // One that this user has made, so that nothing is held.
+    let args = ["--session", "a", "--root", &root];
+    let sessions = place.folders().sessions;
+    forge(&sessions, "a-12345678", &state_of("a", &paths));
+    let server = place.start(&args);
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(hello["files"], json!([]));
+    let all = |session: &Value| {
+        let wrong = missing(session);
+        let codes = wrong.iter().map(|(_, why)| why.as_str());
+        (codes.collect::<Vec<_>>().join(" "), wrong.len())
+    };
+    let wanted = (
+        ["outside_root"].repeat(paths.len() - 1).join(" "),
+        paths.len() - 1,
+    );
+    let say_nothing = |session: &Value| {
+        for row in session["missing"].as_array().expect("a list") {
+            let path = row["path"].as_str().expect("a path");
+            let message = format!("{path} is outside the folders given with --root");
+            assert_eq!(row["message"], message);
+        }
+    };
+    tab.ask("session.mend", json!({ "files": paths, "how": "open" }));
+    let session = tab.event("session.updated")["session"].take();
+    assert_eq!(all(&session), wanted);
+    say_nothing(&session);
+    // The way of a file that is moved.
+    let to = |path: &str| json!({ "files": [there], "how": "move", "path": path });
+    for path in [
+        &gone,
+        &up_there,
+        &up_gone,
+        "../out/there.json",
+        "../out/gone.json",
+    ] {
+        tab.ask("session.mend", to(path));
+        let session = tab.event("session.updated")["session"].take();
+        assert_eq!(all(&session), wanted, "{path}");
+    }
+    drop(tab);
+    // And at the next start, when the session is the user's own.
+    let server = server.stop().start(&args);
+    let hello = server.greeted_tab().1;
+    assert_eq!(open(&hello), ["a.json"]);
+    assert_eq!(all(&hello["session"]), wanted);
+    say_nothing(&hello["session"]);
+    // One of the command line: it is missing, and nothing is said about it.
+    let server = server
+        .stop()
+        .start(&[&args[..], &["../files/out/none.json"]].concat());
+    let session = &server.greeted_tab().1["session"];
+    let last = session["missing"].as_array().expect("a list").last();
+    assert_eq!(last.expect("a row")["why"], "outside_root");
+}
+
+/// The folder of the open session need not lie in a root, and that of another one is
+/// not allowed.
+#[cfg(unix)]
+#[test]
+fn only_the_copies_of_the_open_session_are_allowed() {
+    use support::program::Program;
+    let place = std::sync::Arc::new(Place::new());
+    place.write("in/a.json", "[1]");
+    let root = shown_path(&place.path("in"));
+    let mut copies = Vec::new();
+    for name in ["a", "b"] {
+        let args = [
+            "--port",
+            "0",
+            "--session",
+            name,
+            "--root",
+            &root,
+            "--from-pipe",
+        ];
+        let program = Program::fed(std::sync::Arc::clone(&place), &args, b"1\n2\n");
+        let mut tab = program.greeted_tab().0;
+        let hello = hello_that(&mut tab, "the end of the input", |hello| {
+            hello["files"][0]["input"] == "ended"
+        });
+        let files = &hello["files"];
+        copies.push(files[0]["path"].as_str().expect("a path").to_owned());
+        program.interrupt();
+        assert_eq!(program.end().0, Some(0));
+    }
+    let place = std::sync::Arc::into_inner(place).expect("nobody else has it");
+    let server = place.start(&["--session", "a", "--root", &root]);
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(hello["files"][0]["path"], copies[0]);
+    let open = |tab: &mut Tab, path: &str| tab.refused("file.open", json!({ "path": path }));
+    assert_eq!(open(&mut tab, &copies[1]), "outside_root");
+    drop(tab);
+    let server = server.stop().start(&["--root", &root]);
+    assert_eq!(open(&mut server.tab(), &copies[0]), "outside_root");
 }

@@ -1,12 +1,16 @@
 //! Preferences, the filter history and recent files.
 
+mod support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use bigjson::prefs::Store;
 use bigjson::protocol::{Empty, ErrorCode, HistoryEntry, Prefs, PrefsSet, Theme};
 use bigjson_core::limits::MESSAGE_MAX_BYTES;
-use serde_json::Value;
+use serde_json::{Value, json};
+use support::server::Place;
+use support::session::state;
 use tempfile::TempDir;
 
 fn folder() -> TempDir {
@@ -605,4 +609,69 @@ fn a_change_that_was_not_stored_is_stored_with_the_next() {
     };
     assert_eq!(store.prefs(), expected);
     assert_eq!(open(&config).prefs(), expected);
+}
+
+/// While a session is open, its history takes the place of the user's own.
+#[test]
+fn the_history_goes_into_the_session() {
+    let set = |key: &str, value: Value| ("prefs.set", json!({ "key": key, "value": value }));
+    let star = |text: &str| set("historyStar", json!({ "text": text, "starred": true }));
+    let history = |tab: &mut support::tab::Tab| {
+        let history = tab.ask("prefs.get", json!({}))["history"].take();
+        let history = history.as_array().expect("a list").clone();
+        let entry = |entry: &Value| {
+            let mark = if entry["starred"] == true { "*" } else { "" };
+            format!("{}{mark}", entry["text"].as_str().expect("text"))
+        };
+        history.iter().map(entry).collect::<Vec<_>>()
+    };
+    let server = Place::new().start(&[]);
+    let mut tab = server.tab();
+    for (op, fields) in [
+        set("historyUse", "a".into()),
+        set("historyUse", "b".into()),
+        star("a"),
+    ] {
+        tab.ask(op, fields);
+    }
+    drop(tab);
+    let place = server.stop();
+    let own = file(&place.folders().config);
+    let before = fs::read(&own).expect("the preferences");
+
+    // A new one begins with the filters that have a star.
+    let server = place.start(&["--session", "s"]);
+    let mut tab = server.tab();
+    assert_eq!(history(&mut tab), ["a*"]);
+    for (op, fields) in [
+        set("historyUse", "c".into()),
+        set("historyUse", "d".into()),
+        set("historyUse", " ".into()),
+        star("d"),
+        star("none"),
+        set("historyUse", "a".into()),
+    ] {
+        tab.ask(op, fields);
+    }
+    assert_eq!(history(&mut tab), ["a*", "d*", "c"]);
+    let long = set("historyUse", "x".repeat(2 << 20).into());
+    assert_eq!(tab.refused(long.0, long.1), "filter");
+    let (op, fields) = set("historyClear", json!({}));
+    tab.ask(op, fields);
+    assert_eq!(history(&mut tab), ["a*", "d*"]);
+    assert_eq!(fs::read(&own).expect("the preferences"), before);
+    // Everything else belongs to the user.
+    let (op, fields) = set("wrap", true.into());
+    tab.ask(op, fields);
+    drop(tab);
+    let place = server.stop();
+    assert_eq!(content(&place.folders().config)["wrap"], true);
+    assert_eq!(content(&place.folders().config)["history"][1]["text"], "a");
+    let wanted = json!([{ "text": "a", "starred": true }, { "text": "d", "starred": true }]);
+    assert_eq!(state(&place)["history"], wanted);
+
+    let server = place.start(&["--session", "s"]);
+    assert_eq!(history(&mut server.tab()), ["a*", "d*"]);
+    let server = server.stop().start(&[]);
+    assert_eq!(history(&mut server.tab()), ["b", "a*"]);
 }

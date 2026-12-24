@@ -6,6 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use bigjson_core::cancel::Cancel;
 use bigjson_core::doc::detect_kind;
 use bigjson_core::kind::FileKind as CoreKind;
 use bigjson_core::limits::{ENCODING_PROBE_BYTES, PIPE_FIRST_LINE_MAX_BYTES, PIPE_PART_BYTES};
@@ -17,6 +18,7 @@ use crate::browse::{Browser, NamedCopy, remove_copy};
 use crate::failure::Failure;
 use crate::files::{Files, lock};
 use crate::protocol::{ErrorCode, FileKind};
+use crate::saved_sessions::Origin;
 
 /// The name on the page.
 const NAME: &str = "stdin";
@@ -37,24 +39,30 @@ enum State {
     Empty,
     There {
         path: PathBuf,
-        /// Keeps other programs of bigjson from deleting it.
-        lock: File,
+        /// Keeps other programs of bigjson from deleting it. `None` in a session,
+        /// whose own lock does that.
+        lock: Option<File>,
+        /// A session names it. It stays when the reading ends, and goes when the file
+        /// is taken out of the session, after that is on the disk.
+        is_kept: bool,
     },
     /// Nothing is made or read any more.
     Ended,
 }
 
 impl Place {
-    fn make(&self, browser: &Browser) -> io::Result<(PathBuf, File)> {
+    /// `session` is the folder of copies of the open session.
+    fn make(&self, browser: &Browser, session: Option<&Path>) -> io::Result<(PathBuf, File)> {
         // Under the lock, so that a copy that is made at the end is seen there.
         let mut state = lock(&self.0);
         if matches!(*state, State::Ended) {
             return Err(io::Error::other("bigjson has stopped"));
         }
-        let NamedCopy { path, file, lock } = browser.begin_named_copy(NAME)?;
+        let NamedCopy { path, file, lock } = browser.begin_named_copy(NAME, session)?;
         *state = State::There {
             path: path.clone(),
             lock,
+            is_kept: false,
         };
         Ok((path, file))
     }
@@ -64,20 +72,47 @@ impl Place {
         if matches!(*state, State::Ended) {
             return;
         }
-        if let State::There { path, lock } = std::mem::replace(&mut *state, new) {
+        let old = std::mem::replace(&mut *state, new);
+        if let State::There {
+            path,
+            lock,
+            is_kept,
+        } = old
+        {
             // Windows deletes no file that is locked.
             drop(lock);
-            remove_copy(&path);
+            if !is_kept {
+                remove_copy(&path);
+            }
         }
     }
 
-    /// The copy is of no use.
-    fn delete(&self) {
-        self.put(State::Empty);
+    /// Whether the end of the reading leaves the copy where it is.
+    fn keep(&self, keep: bool) {
+        if let State::There { is_kept, .. } = &mut *lock(&self.0) {
+            *is_kept = keep;
+        }
+    }
+
+    /// The copy at `path` is of no use, although it was to be kept.
+    fn delete(&self, path: &Path) {
+        let has_ended = {
+            let mut state = lock(&self.0);
+            if let State::There { is_kept, .. } = &mut *state {
+                *is_kept = false;
+            }
+            matches!(*state, State::Ended)
+        };
+        if has_ended {
+            remove_copy(path);
+        } else {
+            self.put(State::Empty);
+        }
     }
 
     /// Nobody needs the copy any more: bigjson ends, or the file was closed. The
-    /// reading ends with the next part that arrives.
+    /// reading ends with the next part that arrives. A copy that a session names
+    /// stays.
     pub fn end(&self) {
         self.put(State::Ended);
     }
@@ -116,7 +151,9 @@ pub(crate) fn follow(
         let reason = format!("Standard input cannot be stored: {error}");
         Failure::new(code_of_write(error), reason)
     };
-    let (path, file) = place.make(browser).map_err(|error| not_begun(&error))?;
+    let copies = files.saved().map(|session| session.copies()).transpose()?;
+    let made = place.make(browser, copies.as_deref());
+    let (path, file) = made.map_err(|error| not_begun(&error))?;
     files.set_own_copy(&path, place.clone());
     // On Windows the time of a file that is being written changes late, at the
     // latest when it is closed, and a file with another time and the same size
@@ -128,6 +165,7 @@ pub(crate) fn follow(
         path,
         files: files.clone(),
         place,
+        is_in_session: copies.is_some(),
         first: Some(first),
         notices,
     };
@@ -142,6 +180,8 @@ struct Copying {
     path: PathBuf,
     files: Files,
     place: Place,
+    /// The copy lies in the open session.
+    is_in_session: bool,
     /// Taken by the first result.
     first: Option<oneshot::Sender<Result<(), Failure>>>,
     notices: Notices,
@@ -194,14 +234,22 @@ impl Copying {
 
     /// Whether the copy is open now. If not, nobody can use it.
     fn open(&mut self, kind: FileKind) -> bool {
-        let failure = match self.files.open(&self.path, Some(kind)) {
-            Ok(_) => {
+        // Before it is open: from then on the session names it, and the program can end
+        // at any moment.
+        self.place.keep(self.is_in_session);
+        let opened = self
+            .files
+            .open_from(&self.path, Some(kind), Origin::Pipe, &Cancel::new());
+        let failure = match opened {
+            Ok(file) => {
+                // The session can have no room for it.
+                self.place.keep(file.key().is_some());
                 self.answer(Ok(()));
                 return true;
             }
             Err(failure) => failure,
         };
-        self.place.delete();
+        self.place.delete(&self.path);
         if let Some(Err(failure)) = self.answer(Err(failure)) {
             self.tell(failure);
         }
@@ -574,7 +622,7 @@ mod tests {
         };
         let files = Files::new(folders, access, true, Work::new(), hooks);
         let place = DeletedAtEnd::default();
-        let (path, file) = place.0.make(&browser).expect("a copy");
+        let (path, file) = place.0.make(&browser, None).expect("a copy");
         files.set_own_copy(&path, place.0.clone());
         let (first, mut opening) = oneshot::channel();
         let (notices, mut told) = mpsc::unbounded_channel();
@@ -582,6 +630,7 @@ mod tests {
             path: path.clone(),
             files: files.clone(),
             place: place.0.clone(),
+            is_in_session: false,
             first: Some(first),
             notices,
         };
@@ -653,6 +702,42 @@ mod tests {
         assert_eq!((found.failures, found.left), (Vec::new(), vec![false; 3]));
     }
 
+    /// The end can come at any moment: before the copy is open, while it is being opened,
+    /// and after that.
+    #[test]
+    fn a_copy_stays_only_when_a_session_names_it() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let browser = Browser::new(folders, access);
+        let copies = folder.path().join("copies");
+        let make = || {
+            let place = Place::default();
+            let (path, _) = place.make(&browser, Some(&copies)).expect("a copy");
+            assert!(!lock_file(&path).exists());
+            (place, path)
+        };
+        let there = |path: &Path| (path.exists(), name_file(path).exists());
+
+        let (place, path) = make();
+        place.end();
+        assert_eq!(there(&path), (false, false));
+
+        let (place, path) = make();
+        place.keep(true);
+        place.end();
+        assert_eq!(there(&path), (true, true));
+        // It could not be opened after all.
+        place.delete(&path);
+        assert_eq!(there(&path), (false, false));
+
+        let (place, path) = make();
+        place.keep(true);
+        place.delete(&path);
+        assert_eq!(there(&path), (false, false));
+        place.end();
+    }
+
     #[test]
     fn nothing_is_made_after_the_end() {
         let folder = tempfile::tempdir().expect("a temporary folder");
@@ -661,7 +746,7 @@ mod tests {
         let browser = Browser::new(folders.clone(), access);
         let place = Place::default();
         drop(DeletedAtEnd(place.clone()));
-        assert!(place.make(&browser).is_err());
+        assert!(place.make(&browser, None).is_err());
         assert!(!folders.copies.exists());
     }
 }

@@ -6,8 +6,12 @@ use bigjson::cli::{Input, Options, Source, Sources};
 use bigjson::protocol::FileKind;
 use clap::Parser;
 
+/// `_` stands for a blank in an argument.
 fn read(arguments: &str) -> Result<Options, clap::Error> {
-    Options::try_parse_from(std::iter::once("bigjson").chain(arguments.split_whitespace()))
+    let arguments = arguments
+        .split_whitespace()
+        .map(|word| word.replace('_', " "));
+    Options::try_parse_from(std::iter::once("bigjson".to_owned()).chain(arguments))
 }
 
 #[test]
@@ -21,6 +25,9 @@ fn every_option_has_its_long_and_short_form() {
         kind: Some(FileKind::Jsonl),
         no_cache: true,
         clear_cache: true,
+        session: Some("a b".to_owned()),
+        session_dir: Some("s".into()),
+        sessions: true,
         verbose: true,
         sources: Sources {
             list: vec![
@@ -33,7 +40,8 @@ fn every_option_has_its_long_and_short_form() {
         },
     };
     let rest = "--host 0.0.0.0 --no-open --read-only --root a --root b --as jsonl \
-                --no-cache --clear-cache --recursive --yes";
+                --no-cache --clear-cache --recursive --yes --session a_b \
+                --session-dir s --sessions";
     let short = read(&format!("-p 5000 {rest} -v x.json --from-dir d y")).expect("short forms");
     assert_eq!(short, all);
     let long = read(&format!(
@@ -59,6 +67,9 @@ fn nothing_given_is_the_default() {
             kind: None,
             no_cache: false,
             clear_cache: false,
+            session: None,
+            session_dir: None,
+            sessions: false,
             verbose: false,
             sources: Sources::default(),
         }
@@ -91,6 +102,9 @@ fn help_lists_every_option() {
             "jsonl",
             "--no-cache",
             "--clear-cache",
+            "--session <NAME>",
+            "--session-dir <DIR>",
+            "--sessions",
             "--from-file <MANIFEST>",
             "--from-dir <DIR>",
             "--recursive",
@@ -176,4 +190,31 @@ fn recursive_needs_a_folder() {
     let error = read("--recursive a.json").expect_err("there is no folder");
     assert_eq!(error.exit_code(), 2);
     assert!(read("--from-dir d --recursive").is_ok());
+}
+
+#[test]
+fn the_session_options() {
+    for line in ["--session a f.jsonl", "f.jsonl --session=a"] {
+        let options = read(line).expect(line);
+        assert_eq!(options.session.as_deref(), Some("a"));
+        assert_eq!(options.sources.list, [Source::File("f.jsonl".into())]);
+    }
+    // White space around a name is left out.
+    let options = read("--session _a_ --session-dir d").expect("they go together");
+    assert_eq!(options.session.as_deref(), Some("a"));
+    assert_eq!(options.session_dir, Some("d".into()));
+    let long = format!("--session {}", "x".repeat(65));
+    for wrong in [
+        "f.jsonl --session",
+        "--session=",
+        "--session _",
+        "--session a/b",
+        r"--session a\b",
+        "--session a --session b",
+        &long,
+    ] {
+        assert_eq!(read(wrong).expect_err(wrong).exit_code(), 2, "{wrong}");
+    }
+    let error = read("--session a/b").expect_err("not allowed").to_string();
+    assert!(error.contains("1 to 64 characters"), "{error}");
 }
