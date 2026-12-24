@@ -39,6 +39,8 @@ const shortcuts = (): [string, [string, string][]][] => [
     'General',
     [
       [keyLabel('O'), 'Open files'],
+      ['Shift S', 'All sessions'],
+      ['I', 'Indexes of the container on screen'],
       ['?', 'This list'],
       ['Shift click', 'Add a condition with "and"'],
       ['Esc', 'Close a menu, dialog or card'],
@@ -98,6 +100,8 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     }
     if (event.altKey || isTyping(event.target)) return null;
     if (event.key === '?') return openHelp;
+    if (event.key === 'S' && event.shiftKey) return actions.openSessions;
+    if (event.key === 'i' || event.key === 'I') return session.active ? actions.openIndexes : null;
     if (event.key === '/') return session.active ? focusFilter : null;
     if (event.key === 'g' || event.key === 'G') return session.active ? actions.goTo : null;
     const isZoomed = (session.place?.path.length ?? 0) > 0;
