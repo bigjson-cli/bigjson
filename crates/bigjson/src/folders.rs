@@ -99,15 +99,19 @@ impl Folders {
         }
     }
 
-    /// Empties `index` and `copies`. A folder that is not there is no error.
+    /// Empties `index`, `copies` and [`downloads`](Self::downloads). A folder that is not there is no error.
     ///
     /// # Errors
     ///
     /// `internal` when something cannot be deleted. Everything else is deleted
     /// all the same.
     pub fn clear_cache(&self) -> Result<(), Failure> {
-        // Both run, also when the first one fails.
-        let results = [empty(&self.index), empty(&self.copies)];
+        // All run, also when the first one fails.
+        let results = [
+            empty(&self.index),
+            empty(&self.copies),
+            empty(&self.downloads()),
+        ];
         results
             .into_iter()
             .collect::<io::Result<()>>()
@@ -117,6 +121,13 @@ impl Folders {
                     format!("The cache cannot be emptied: {error}"),
                 )
             })
+    }
+
+    /// Exports that wait for their download. The folder lies beside the copies,
+    /// and not among them: those stay for days, and every `--root` allows them.
+    #[must_use]
+    pub fn downloads(&self) -> PathBuf {
+        self.copies.with_file_name("downloads")
     }
 
     /// Deletes copies that are [`UPLOADED_COPY_MAX_AGE`] old or older at `now`,

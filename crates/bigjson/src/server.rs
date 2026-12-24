@@ -263,9 +263,7 @@ fn prepare(
     }
     let old = folders.remove_old_copies(SystemTime::now());
     tracing::debug!("Deleted {old} old copies");
-    // Beside the copies, and not among them: those stay for days, and every
-    // `--root` allows them.
-    let downloads = Downloads::new(folders.copies.with_file_name("downloads"));
+    let downloads = Downloads::new(folders.downloads());
     downloads.remove_old(SystemTime::now());
     let access = Access::new(&options.root, &folders).map_err(StartError::Other)?;
     let (store, prefs_failure) = Store::open(&folders.config);

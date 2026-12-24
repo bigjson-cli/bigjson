@@ -54,17 +54,22 @@ fn under_puts_everything_below_one_folder() {
 }
 
 #[test]
-fn clearing_empties_both_folders() {
+fn clearing_empties_the_cache() {
     let (_data, folders) = made();
     fs::write(folders.index.join("a"), "1").expect("a file");
     fs::create_dir(folders.index.join("b")).expect("a folder");
     fs::write(folders.index.join("b").join("c"), "1").expect("a file");
     fs::write(folders.copies.join("d.json"), "1").expect("a file");
+    // Beside the copies: exports that nobody has fetched.
+    let downloads = folders.copies.with_file_name("downloads");
+    fs::create_dir(&downloads).expect("a folder");
+    fs::write(downloads.join("f"), "1").expect("a file");
     fs::write(folders.config.join("e.json"), "1").expect("a file");
 
     assert_eq!(folders.clear_cache(), Ok(()));
     assert!(names(&folders.index).is_empty());
     assert!(names(&folders.copies).is_empty());
+    assert!(names(&downloads).is_empty());
     assert_eq!(names(&folders.config), [PathBuf::from("e.json")]);
 
     assert_eq!(folders.clear_cache(), Ok(()));
