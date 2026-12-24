@@ -21,12 +21,15 @@ use crate::source::{Identity, ReadAt};
 mod chunks;
 mod locate;
 mod marks;
+mod names;
 mod pass;
+mod saved;
 mod show;
 mod stream;
 pub(crate) mod value;
 
 use locate::Search;
+use saved::SavedIn;
 use value::{List, Registry, Shape};
 
 /// Decides how a file is read (design spec, section 6, "Encoding and kind",
@@ -100,47 +103,67 @@ impl Containers {
     /// As [`new`](Self::new), and complete indexes of containers of
     /// [`SESSION_INDEX_MIN_FILE_BYTES`](crate::limits::SESSION_INDEX_MIN_FILE_BYTES) or
     /// more are kept in the folder. `identity` is that of the open file: indexes for
-    /// another one are not used. So far nothing is kept.
+    /// another one are not used.
+    ///
+    /// A container with a saved index is done as soon as it is opened. One is saved
+    /// when its index is complete, before [`index`](Container::index) returns. After a
+    /// syntax error nothing is saved.
+    ///
+    /// The folder is not told the identity: that is up to the caller. Nothing here
+    /// causes an error. A damaged index is deleted and built again.
     #[must_use]
-    pub fn saved_in(_folder: IndexFolder, _identity: Identity) -> Self {
-        Self::new()
+    pub fn saved_in(folder: IndexFolder, identity: Identity) -> Self {
+        let containers = Self::new();
+        containers.keep_in(folder, identity);
+        containers
     }
 
     /// The same for containers that are open already, as
-    /// [`Lines::keep_in`](crate::jsonl::Lines::keep_in). So far it does nothing.
-    pub fn keep_in(&self, _folder: IndexFolder, _identity: Identity) {}
+    /// [`Lines::keep_in`](crate::jsonl::Lines::keep_in): those that are complete are
+    /// saved before this returns.
+    pub fn keep_in(&self, folder: IndexFolder, identity: Identity) {
+        self.registry.keep_in(SavedIn::new(folder, identity));
+    }
 
     /// The path of the container that is reached by these names from the root of a
-    /// document: the member of the root with the first name, and so on.
+    /// document: the member of the root with the first name, and so on. No names lead
+    /// to the root itself. When a name occurs twice, [`PathStep::Key`] says which
+    /// member counts.
+    ///
+    /// The index of `file` may still be incomplete. Then [`open`](Self::open) can
+    /// refuse the path until the index has come so far.
     ///
     /// # Errors
     ///
     /// [`Error::ContainerGone`] when the names lead to nothing, or to no list or
-    /// object, or when the root is not an object: so far always.
-    /// [`Error::Cancelled`], [`Error::Changed`], [`Error::Read`]. It may read the file
-    /// up to that member.
+    /// object, or when the root is not an object. [`Error::Cancelled`],
+    /// [`Error::Changed`], [`Error::Read`]. It may read the file up to that member.
     pub fn find(
         &self,
-        _file: &dyn Container,
-        _names: &[String],
-        _cancel: &Cancel,
+        file: &dyn Container,
+        names: &[String],
+        cancel: &Cancel,
     ) -> Result<ContainerPath, Error> {
-        Err(Error::ContainerGone)
+        names::find(&self.registry, file, names, cancel)
     }
 
     /// The other way round. `None` when a step of the path is a position, or when the
-    /// file is no object: so far always.
+    /// file is no object. Also `None` when the record in the path is not there, or has
+    /// a name that is not valid UTF-8 or longer than
+    /// [`ONE_LINE_MAX_BYTES`](crate::limits::ONE_LINE_MAX_BYTES).
+    ///
+    /// Whether the other steps lead to something is not looked at.
     ///
     /// # Errors
     ///
     /// Those of [`find`](Self::find), except [`Error::ContainerGone`].
     pub fn names_of(
         &self,
-        _file: &dyn Container,
-        _path: &ContainerPath,
-        _cancel: &Cancel,
+        file: &dyn Container,
+        path: &ContainerPath,
+        cancel: &Cancel,
     ) -> Result<Option<Vec<String>>, Error> {
-        Ok(None)
+        names::names_of(file, path, cancel)
     }
 
     /// With small chunks and reads, so that few bytes cross many borders.
@@ -149,6 +172,21 @@ impl Containers {
         Self {
             registry: Arc::new(Registry::with_sizes(sizes)),
         }
+    }
+
+    /// The same, and all indexes of `min_bytes` or more are kept in the folder.
+    #[cfg(test)]
+    pub(crate) fn saved_with_sizes(
+        sizes: value::Sizes,
+        folder: IndexFolder,
+        identity: Identity,
+        min_bytes: u64,
+    ) -> Self {
+        let containers = Self::with_sizes(sizes);
+        let mut place = SavedIn::new(folder, identity);
+        place.min_bytes = min_bytes;
+        containers.registry.keep_in(place);
+        containers
     }
 
     /// The root value of a document, from offset `start` on, as a container.
@@ -189,12 +227,8 @@ impl Containers {
         start: u64,
         cancel: &Cancel,
     ) -> Result<Arc<dyn Container>, Error> {
-        Ok(Arc::new(List::document(
-            Arc::clone(&self.registry),
-            bytes,
-            start,
-            cancel,
-        )?))
+        let root = List::document(Arc::clone(&self.registry), bytes, start, cancel)?;
+        Ok(Registry::root(&self.registry, root))
     }
 
     /// Opens the container at `path`: zoom. `file` is the container of the
@@ -256,9 +290,8 @@ impl Containers {
         Ok(Registry::open(
             &self.registry,
             bytes,
-            shape,
-            spot.start,
-            spot.end,
+            path,
+            (shape, spot.start, spot.end),
             limit,
         ))
     }

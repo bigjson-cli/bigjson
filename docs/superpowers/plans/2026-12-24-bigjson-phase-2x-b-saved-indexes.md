@@ -94,7 +94,7 @@ Files: `src/doc.rs`, new `src/doc/{names,saved}.rs`, `src/doc/{locate,marks,pass
 | `saved_equals_new_in_small_chunks` (added, `src/doc/saved.rs`) | random documents, chunks and reads of a few bytes, which only a test inside the crate can ask for | the same |
 | `a_wrong_index_is_not_believed` (`src/doc/saved.rs`) | sound seal, but starts that go down, lie outside the container, or counts that do not fit | built again |
 
-Commits: `feat: keep the indexes of a document in a session`, `feat: find a container by names`
+Commit: `feat: keep the indexes of a document in a session, and find its lists by name`
 
 ## Task 4: whole chunks
 

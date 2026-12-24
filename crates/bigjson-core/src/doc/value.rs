@@ -12,10 +12,12 @@ use crate::container::{
 use crate::doc::chunks::{Course, Cuts, Piece};
 use crate::doc::marks::{Finished, Growing, Marks};
 use crate::doc::pass::Pass;
+use crate::doc::saved::{SavedIn, Wanted};
 use crate::doc::stream::{Stream, find};
 use crate::error::Error;
 use crate::kind::ContainerKind;
 use crate::limits::{CHUNK_BYTES, INDEX_STEP, KIB};
+use crate::path::ContainerPath;
 use crate::record::RecordNumber;
 use crate::scan::machine::{Machine, Step};
 use crate::scan::text::is_space;
@@ -62,6 +64,10 @@ pub(super) struct Registry {
     kept: Mutex<HashMap<u64, Arc<Finished>>>,
     /// The containers that somebody holds, by the same offset.
     open: Mutex<HashMap<u64, Weak<List>>>,
+    /// The root of the document, as long as somebody holds it.
+    root: Mutex<Weak<List>>,
+    /// Where complete indexes are saved.
+    place: Mutex<Option<SavedIn>>,
 }
 
 impl Registry {
@@ -73,38 +79,116 @@ impl Registry {
         }
     }
 
+    /// Keeps the index of a large container as long as the file is open.
     pub(super) fn keep(&self, index: Finished) {
-        lock(&self.kept).insert(index.span.start, Arc::new(index));
+        let index = Arc::new(index);
+        lock(&self.kept).insert(index.span.start, Arc::clone(&index));
+        self.save(&index);
     }
 
-    /// The container that starts at `start`: the open one, or a new one.
-    /// `end` is its end, if that is known already, and `limit` the end of the
+    /// From now on complete indexes are saved there: these at once.
+    pub(super) fn keep_in(&self, place: SavedIn) {
+        // Before the lists are asked. One that is complete a moment later saves
+        // itself there.
+        *lock(&self.place) = Some(place);
+        let mut lists: Vec<Arc<List>> = Vec::new();
+        lists.extend(lock(&self.root).upgrade());
+        lists.extend(lock(&self.open).values().filter_map(Weak::upgrade));
+        for list in lists {
+            list.save();
+        }
+        let kept: Vec<_> = lock(&self.kept).values().cloned().collect();
+        for index in kept {
+            self.save(&index);
+        }
+    }
+
+    fn save(&self, index: &Finished) {
+        let place = lock(&self.place).clone();
+        if let Some(place) = place {
+            place.save(index);
+        }
+    }
+
+    /// Gives the list its saved index, if there is one.
+    fn load(&self, list: &List) {
+        let place = lock(&self.place).clone();
+        if let (Some(place), Some(path)) = (place, &list.path) {
+            let index = place.load(&Wanted {
+                path,
+                kind: list.kind(),
+                start: list.start,
+                end: list.value_end,
+                limit: list.limit,
+                file_bytes: list.bytes.size(),
+            });
+            if let Some(index) = index {
+                list.take_over(&index);
+            }
+        }
+    }
+
+    /// The root of the document.
+    pub(super) fn root(this: &Arc<Self>, list: List) -> Arc<List> {
+        this.load(&list);
+        let list = Arc::new(list);
+        *lock(&this.root) = Arc::downgrade(&list);
+        list
+    }
+
+    /// The container that starts at `start`, if somebody holds it.
+    fn held(&self, start: u64) -> Option<Arc<List>> {
+        let list = lock(&self.open).get(&start).and_then(Weak::upgrade);
+        list.or_else(|| {
+            lock(&self.root)
+                .upgrade()
+                .filter(|root| root.start == start)
+        })
+    }
+
+    /// The container at `path`, which starts at `start`: the open one, or a new
+    /// one. `end` is its end, if that is known already, and `limit` the end of the
     /// text that it lies in.
     pub(super) fn open(
         this: &Arc<Self>,
         bytes: Arc<dyn ReadAt>,
-        shape: Shape,
-        start: u64,
-        end: Option<u64>,
+        path: &ContainerPath,
+        (shape, start, end): (Shape, u64, Option<u64>),
         limit: u64,
     ) -> Arc<List> {
-        let kept = lock(&this.kept).get(&start).cloned();
-        let mut open = lock(&this.open);
         // When a line of a file goes on after the file has grown, a container
         // that ended with the old line does not know the rest.
-        if let Some(list) = open.get(&start).and_then(Weak::upgrade)
-            && (limit <= list.limit || list.is_closed())
-        {
+        let there = |open: &HashMap<u64, Weak<List>>| {
+            let list = open.get(&start).and_then(Weak::upgrade);
+            list.filter(|list| limit <= list.limit || list.is_closed())
+        };
+        let known = there(&lock(&this.open));
+        if let Some(list) = known {
             return list;
         }
         let mut list = List::new(Arc::clone(this), bytes, shape, false, start, limit);
         list.value_end = end;
-        if let Some(kept) = kept {
-            list.take_over(&kept);
+        list.path = Some(path.clone());
+        let kept = lock(&this.kept).get(&start).cloned();
+        match &kept {
+            Some(kept) => list.take_over(kept),
+            // This reads a file, so nothing is locked.
+            None => this.load(&list),
         }
         let list = Arc::new(list);
-        open.retain(|_, list| list.strong_count() > 0);
-        open.insert(start, Arc::downgrade(&list));
+        {
+            let mut open = lock(&this.open);
+            // Another thread can have opened it meanwhile.
+            if let Some(other) = there(&open) {
+                return other;
+            }
+            open.retain(|_, list| list.strong_count() > 0);
+            open.insert(start, Arc::downgrade(&list));
+        }
+        if kept.is_some_and(|kept| kept.path.is_none()) {
+            // Now its path is known.
+            list.save();
+        }
         list
     }
 
@@ -120,7 +204,7 @@ impl Registry {
         if let Some(index) = kept {
             return question(&index.marks);
         }
-        let list = lock(&self.open).get(&start).and_then(Weak::upgrade)?;
+        let list = self.held(start)?;
         let known = lock(&list.known);
         question(&known.marks)
     }
@@ -139,6 +223,8 @@ pub(super) enum Shape {
 pub(super) struct List {
     pub(super) registry: Arc<Registry>,
     pub(super) bytes: Arc<dyn ReadAt>,
+    /// The way to it. Without one its index is not saved.
+    pub(super) path: Option<ContainerPath>,
     pub(super) shape: Shape,
     /// Whether this is the root of a document, so that text behind it is an
     /// error.
@@ -236,7 +322,9 @@ impl List {
             [b'{'] => Shape::Object,
             _ => Shape::Single,
         };
-        Ok(Self::new(registry, bytes, shape, true, start, limit))
+        let mut list = Self::new(registry, bytes, shape, true, start, limit);
+        list.path = Some(ContainerPath::File);
+        Ok(list)
     }
 
     fn new(
@@ -251,6 +339,7 @@ impl List {
         let mut list = Self {
             registry,
             bytes,
+            path: None,
             shape,
             is_document,
             start,
@@ -289,6 +378,29 @@ impl List {
             cuts,
         };
         *lock(&self.turn) = Turn::Done;
+    }
+
+    /// Its index, when it is complete and there is no syntax error.
+    fn finished(&self) -> Option<Finished> {
+        let known = lock(&self.known);
+        if !known.done || known.error.is_some() {
+            return None;
+        }
+        Some(Finished {
+            path: self.path.clone(),
+            file_bytes: self.bytes.size(),
+            span: Span::new(self.start, known.end?),
+            kind: self.kind(),
+            count: known.complete,
+            marks: Arc::clone(&known.marks),
+        })
+    }
+
+    /// Saves the index, if it is complete and there is a place for it.
+    fn save(&self) {
+        if let Some(index) = self.finished() {
+            self.registry.save(&index);
+        }
     }
 
     /// Whether there is a closing bracket, as far as anybody knows.
@@ -720,6 +832,8 @@ impl Container for List {
         };
         if let Some(pass) = &mut running.pass {
             pass.run(self, cancel)?;
+            // Whoever waits for the end of the index finds it on the disk.
+            self.save();
         }
         running.done = true;
         Ok(())

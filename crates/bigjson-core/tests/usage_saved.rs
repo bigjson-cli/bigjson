@@ -10,10 +10,11 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::Container;
+use bigjson_core::container::{Container, Direction, Found, Place, Query};
+use bigjson_core::doc::Containers;
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::jsonl::{Kept, Lines};
-use bigjson_core::path::ContainerPath;
+use bigjson_core::path::{ContainerPath, PathStep};
 use bigjson_core::saved::{IndexFolder, Seal};
 use bigjson_core::source::Identity;
 use tempfile::TempDir;
@@ -649,4 +650,236 @@ fn only_the_user_can_read_it() {
     assert_eq!(bits(path.parent().expect("a folder")), 0o700);
     assert_eq!(bits(&path), 0o700);
     assert_eq!(bits(&path.join("identity")), 0o600);
+}
+
+/// `{"orders":[ … ]}` with 5 MiB of orders. The name starts at 1.
+fn document_with_orders() -> Arc<Vec<u8>> {
+    let order = |number: u32| format!("{{\"id\":{number},\"customer\":\"c{}\"}}", number % 97);
+    let orders: Vec<String> = (0..190_000).map(order).collect();
+    let text = format!("{{\"orders\":[{}]}}", orders.join(","));
+    assert!(text.len() > 5 << 20);
+    Arc::new(text.into_bytes())
+}
+
+fn inside(record: u64, names: &[&str]) -> ContainerPath {
+    let step = |name: &&str| PathStep::Key((*name).to_owned());
+    ContainerPath::Inside {
+        record,
+        steps: names.iter().map(step).collect(),
+    }
+}
+
+/// The document as the next run of the program opens it, with the containers in it.
+fn open_document(session: &Session, bytes: &Arc<Vec<u8>>) -> (Containers, Arc<dyn Container>) {
+    let containers = Containers::saved_in(session.open(), state(bytes.len() as u64));
+    let root = containers.document(Arc::clone(bytes) as _, 0);
+    (containers, root.expect("it opens"))
+}
+
+fn index(container: &dyn Container) {
+    container.index(&Cancel::new()).expect("it reads");
+    assert!(container.progress().done);
+}
+
+fn from_number(container: &dyn Container, number: u64) -> Found {
+    let query = Query {
+        from: Place::Number(number),
+        direction: Direction::Forward,
+        count: 50,
+        inclusive: true,
+    };
+    container.records(&query, &Cancel::new()).expect("it reads")
+}
+
+#[test]
+fn a_document_opens_with_its_index() {
+    let session = Session::new();
+    let bytes = document_with_orders();
+    let open_orders = |containers: &Containers, root: &dyn Container| {
+        let orders = containers.open(root, &inside(1, &[]), &Cancel::new());
+        orders.expect("it opens")
+    };
+    let (containers, new_root) = open_document(&session, &bytes);
+    assert!(!new_root.progress().done);
+    index(&*new_root);
+    let new_orders = open_orders(&containers, &*new_root);
+    assert!(!new_orders.progress().done);
+    index(&*new_orders);
+
+    let (containers, root) = open_document(&session, &bytes);
+    assert!(root.progress().done);
+    let orders = open_orders(&containers, &*root);
+    assert!(orders.progress().done);
+    assert_eq!(orders.progress().records, 190_000);
+    for (saved, new) in [(&root, &new_root), (&orders, &new_orders)] {
+        assert_eq!(saved.progress(), new.progress());
+        assert_eq!(saved.extent(), new.extent());
+        assert_eq!(saved.chunks(), new.chunks());
+        for chunk in 0..new.chunks().known {
+            assert_eq!(saved.chunk(chunk), new.chunk(chunk));
+        }
+        for number in [1, 64, 65, 100_000, 190_000] {
+            assert_eq!(from_number(&**saved, number), from_number(&**new, number));
+        }
+    }
+    assert_eq!(orders.chunks().known, 2);
+
+    // Another state of the file.
+    let identity = Identity {
+        tail: [9; 32],
+        ..state(bytes.len() as u64)
+    };
+    let containers = Containers::saved_in(session.open(), identity);
+    let root = containers.document(Arc::clone(&bytes) as _, 0);
+    assert!(!root.expect("it opens").progress().done);
+}
+
+#[test]
+fn a_record_index_tells_its_size_and_time() {
+    let session = Session::new();
+    let bytes = document_with_orders();
+    let started = SystemTime::now() - Duration::from_secs(5);
+    let (containers, root) = open_document(&session, &bytes);
+    index(&*root);
+    let orders = containers.open(&*root, &inside(1, &[]), &Cancel::new());
+    index(&*orders.expect("it opens"));
+
+    let folder = session.open();
+    let facts = |path| folder.record_index(&path).expect("it was saved");
+    let (file, orders) = (facts(ContainerPath::File), facts(inside(1, &[])));
+    // One record, and one start for each 64 of 190,000.
+    assert!((100..400).contains(&file.0), "{} bytes", file.0);
+    let steps = 189_999 / 64 * 8;
+    assert!(
+        (steps..steps + 400).contains(&orders.0),
+        "{} bytes",
+        orders.0
+    );
+    assert_eq!(folder.sizes(), (file.0 + orders.0, 0));
+    for (_, saved) in [file, orders] {
+        assert!(saved >= started && saved <= SystemTime::now() + Duration::from_secs(5));
+    }
+    assert_eq!(folder.record_index(&inside(2, &[])), None);
+
+    // To use one does not change when it was saved.
+    let (_, root) = open_document(&session, &bytes);
+    assert!(root.progress().done);
+    assert_eq!(facts(ContainerPath::File), file);
+}
+
+#[test]
+fn open_containers_are_kept_from_now_on() {
+    let session = Session::new();
+    let list = format!("[{}0]", "1234567,".repeat(200_000));
+    let text = format!("{{\"a\":{list},\"b\":{list},\"small\":[1,2]}}");
+    let bytes = Arc::new(text.into_bytes());
+    let containers = Containers::new();
+    let root = containers.document(Arc::clone(&bytes) as _, 0);
+    let root = root.expect("it opens");
+    index(&*root);
+    let paths = ["a", "b", "small"].map(|name| {
+        let path = containers.find(&*root, &[name.to_owned()], &Cancel::new());
+        path.expect("it is there")
+    });
+    let open = |path| containers.open(&*root, path, &Cancel::new());
+    let [a, b, small] = paths.each_ref().map(|path| open(path).expect("it opens"));
+    index(&*a);
+    index(&*small);
+    assert!(session.names().is_empty());
+
+    let folder = session.open();
+    containers.keep_in(folder.clone(), state(bytes.len() as u64));
+    let is_saved = |path: &ContainerPath| folder.record_index(path).is_some();
+    assert!(is_saved(&ContainerPath::File));
+    assert_eq!(paths.each_ref().map(is_saved), [true, false, false]);
+    index(&*b);
+    assert_eq!(paths.each_ref().map(is_saved), [true, true, false]);
+
+    let (containers, root) = open_document(&session, &bytes);
+    assert!(root.progress().done);
+    let is_done = paths.each_ref().map(|path| {
+        let list = containers.open(&*root, path, &Cancel::new());
+        list.expect("it opens").progress().done
+    });
+    assert_eq!(is_done, [true, true, false]);
+}
+
+#[test]
+fn a_document_that_breaks_is_not_saved() {
+    let session = Session::new();
+    let mut text = document_with_orders().to_vec();
+    text.push(b'x');
+    let bytes = Arc::new(text);
+    let (_, root) = open_document(&session, &bytes);
+    index(&*root);
+    assert!(root.syntax_error().is_some());
+    assert_eq!(session.open().record_index(&ContainerPath::File), None);
+    assert!(session.names().is_empty());
+}
+
+#[test]
+fn a_list_is_found_by_its_names() {
+    let containers = Containers::new();
+    let open = |text: &str| {
+        let root = containers.document(Arc::new(text.as_bytes().to_vec()), 0);
+        let root = root.expect("it opens");
+        index(&*root);
+        root
+    };
+    let find = |root: &dyn Container, names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+        let found = containers.find(root, &names, &Cancel::new());
+        found.map_err(|error| error.code())
+    };
+    let gone = Err(ErrorCode::ContainerGone);
+    let names_of = |root: &dyn Container, path: &ContainerPath| {
+        let names = containers.names_of(root, path, &Cancel::new());
+        names.expect("it reads")
+    };
+
+    let root = open(r#"{"meta":{},"data":{"orders":[1,{}],"v":7}}"#);
+    let path = inside(11, &["orders"]);
+    assert_eq!(find(&*root, &["data", "orders"]), Ok(path.clone()));
+    assert_eq!(find(&*root, &["data"]), Ok(inside(11, &[])));
+    assert_eq!(find(&*root, &[]), Ok(ContainerPath::File));
+    let list = containers.open(&*root, &path, &Cancel::new());
+    index(&*list.expect("the path leads there"));
+    let names = |names: &[&str]| Some(names.iter().map(|&name| name.to_owned()).collect());
+    assert_eq!(names_of(&*root, &path), names(&["data", "orders"]));
+    assert_eq!(names_of(&*root, &inside(11, &[])), names(&["data"]));
+    assert_eq!(names_of(&*root, &ContainerPath::File), names(&[]));
+    let ContainerPath::Inside { record, mut steps } = path else {
+        unreachable!("it lies in a record")
+    };
+    steps.push(PathStep::Position(3));
+    let position = ContainerPath::Inside { record, steps };
+    assert_eq!(names_of(&*root, &position), None);
+    assert_eq!(
+        names_of(&*root, &inside(12, &[])),
+        None,
+        "no record starts there"
+    );
+
+    let changed = open(r#"{"meta":{"by":"bigjson"},"data":{"orders":[1,{}]}}"#);
+    assert_eq!(
+        find(&*changed, &["data", "orders"]),
+        Ok(inside(25, &["orders"]))
+    );
+
+    for names in [
+        &["gone"][..],
+        &["data", "gone"],
+        &["data", "v"],
+        &["data", "orders", "0"],
+    ] {
+        assert_eq!(find(&*root, names), gone, "{names:?}");
+    }
+    let list = open(r#"[{"data":[1]}]"#);
+    assert_eq!(find(&*list, &["data"]), gone);
+    assert_eq!(names_of(&*list, &inside(1, &["data"])), None);
+
+    let twice = open(r#"{"a":[1],"\u0061":[2,3]}"#);
+    let found = find(&*twice, &["a"]).expect("it is there");
+    assert_eq!(found, inside(9, &[]));
+    assert_eq!(names_of(&*twice, &found), names(&["a"]));
 }
