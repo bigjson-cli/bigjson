@@ -40,36 +40,45 @@ const EVENTS_TIME: Duration = Duration::from_millis(1_050);
 /// Whether a text is empty or only white space, as the language of conditions
 /// counts it. Such a filter is none.
 pub(super) fn is_blank(text: &str) -> bool {
-    text.chars().all(|character| {
-        // The byte-order mark is a blank there, and "next line" is not.
-        (character.is_whitespace() && character != '\u{85}') || character == '\u{feff}'
-    })
+    text.chars().all(is_space)
+}
+
+/// The byte-order mark is a blank there, and "next line" is not.
+fn is_space(character: char) -> bool {
+    (character.is_whitespace() && character != '\u{85}') || character == '\u{feff}'
 }
 
 /// A filter that compiles.
 pub(super) struct CompiledFilter {
     /// Two filters with one name give the same results.
-    name: String,
+    name: Arc<str>,
     condition: Placed,
 }
 
 impl CompiledFilter {
-    /// `text` is not [blank](is_blank).
+    /// `text` is not [blank](is_blank). `replaced` is the name of the filter whose
+    /// view will be closed when this one is open.
     ///
     /// # Errors
     ///
     /// Those of [`Work::compile`] and of
-    /// [`Conditions::place`](crate::files::conditions::Conditions::place).
-    pub async fn new(files: &Files, work: &Work, text: String) -> Result<Self, Failure> {
+    /// [`Conditions::room`](crate::files::conditions::Conditions::room).
+    pub async fn new(
+        files: &Files,
+        work: &Work,
+        text: String,
+        replaced: Option<Arc<str>>,
+    ) -> Result<Self, Failure> {
         // One that is in use is not compiled again, whatever blanks are around it.
         check_length(&text)?;
-        let name = format!("filter:{}", text.trim());
+        let name: Arc<str> = format!("filter:{}", text.trim_matches(is_space)).into();
         let conditions = files.conditions();
         let condition = match conditions.find(&name) {
             Some(condition) => condition,
             None => {
-                let condition = work.compile(text).await?;
-                conditions.place(&name, condition)?
+                // Before it is compiled: that is what takes the memory.
+                let room = conditions.room(&name, &text, replaced.as_deref())?;
+                room.place(work.compile(text).await?)
             }
         };
         Ok(Self { name, condition })
@@ -140,6 +149,7 @@ fn highlight(highlight: &cond::Highlight) -> Highlight {
 
 /// The filter of an open view.
 pub(crate) struct Filter {
+    name: Arc<str>,
     highlights: Vec<Highlight>,
     /// How often the index had failed before the pass was opened.
     failures_before: u64,
@@ -154,8 +164,9 @@ pub(crate) struct Filter {
 
 /// A part of a pass that keeps it going, and is counted.
 ///
-/// The condition is dropped last: the pass has stopped then, or somebody else has
-/// the condition too.
+/// The condition is dropped after `pass`, which stops the pass if nobody else needs
+/// it. The other way round, a thread at work would miss the condition in a pass that
+/// nobody has stopped: a fault, and the result would not be kept.
 pub(super) struct Held<T> {
     pub pass: T,
     condition: Placed,
@@ -205,12 +216,18 @@ impl Filter {
             in_use: passes.hold(),
         };
         Ok(Self {
+            name,
             highlights,
             failures_before,
             held: Mutex::new(Some(held)),
             news,
             told: Mutex::new(Told::Nothing),
         })
+    }
+
+    /// Two filters with one name are the same.
+    pub(crate) fn name(&self) -> &Arc<str> {
+        &self.name
     }
 
     pub(super) fn highlights(&self) -> Vec<Highlight> {
@@ -379,8 +396,17 @@ pub(super) fn tell_first_count(tab: &Tab, view: &View) {
         return;
     };
     // The task tells the reason.
-    count.cancelled = failure.is_some();
+    if failure.is_some() {
+        end(&mut count);
+    }
     tell(tab, &mut lock(&filter.told), count);
+}
+
+/// Makes a count the last one of a pass that has failed. It can have been given up
+/// just after its last chunk: then every record was tested, and it is done.
+fn end(count: &mut ViewCount) {
+    count.done = count.share >= 1.0;
+    count.cancelled = !count.done;
 }
 
 /// Puts a count in line. The caller holds the hub.
@@ -537,10 +563,17 @@ fn tell_failure(
     if !hub.has_view(view.id) || *told == (Told::End { is_stopped: true }) {
         return;
     }
-    if *told != (Told::End { is_stopped: false }) {
-        count.cancelled = true;
+    let is_told = match &*told {
+        Told::End { .. } => true,
+        // It stays, unless the pass went on after that because the file has grown.
+        Told::Count(old) => old.done && (old.checked, old.share) == (count.checked, count.share),
+        Told::Nothing => false,
+    };
+    if !is_told {
+        end(&mut count);
         tell(tab, &mut told, count);
     }
+    *told = Told::End { is_stopped: false };
     if failure.code != ErrorCode::Changed {
         tab.tell(&Event::new(ServerEvent::Error(ErrorReport {
             re: None,
@@ -561,11 +594,11 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
-    use crate::files::File;
     use crate::files::conditions::{ChunkEnd, Conditions};
+    use crate::files::{File, PassThreads};
     use crate::folders::Folders;
     use crate::protocol::{ContainerPath, PathStep};
-    use crate::server::testing::{Hooks, runtime};
+    use crate::server::testing::{Hooks, PassGate, runtime};
     use crate::session::requests::show;
     use crate::session::tab::Call;
     use futures_util::FutureExt;
@@ -574,8 +607,8 @@ mod tests {
     /// The condition is there as long as the first value is.
     fn test_of(text: &str) -> (Placed, ByCondition) {
         let condition = compile(text).expect("it compiles");
-        let placed = Conditions::default().place(text, condition);
-        let placed = placed.expect("there is room");
+        let room = Conditions::default().room(text, text, None);
+        let placed = room.expect("there is room").place(condition);
         let test = ByCondition::new(&placed);
         (placed, test)
     }
@@ -593,6 +626,10 @@ mod tests {
     impl Place {
         /// Inside a runtime.
         fn new() -> Self {
+            Self::with(None)
+        }
+
+        fn with(pass_gate: Option<PassGate>) -> Self {
             let folder = tempfile::tempdir().expect("a temporary folder");
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, "1\n2\n3\n[4]\n").expect("it is written");
@@ -600,6 +637,7 @@ mod tests {
             let access = Access::new(&[], &folders).expect("no roots");
             let hooks = Hooks {
                 no_watcher: true,
+                pass_gate,
                 ..Hooks::default()
             };
             let work = Work::new();
@@ -627,8 +665,8 @@ mod tests {
         }
 
         async fn view_in(&self, call: &Call, path: ContainerPath, text: &str) -> View {
-            let condition = CompiledFilter::new(&self.files, &self.work, text.to_owned()).await;
-            let condition = condition.expect("it compiles");
+            let condition = CompiledFilter::new(&self.files, &self.work, text.to_owned(), None);
+            let condition = condition.await.expect("it compiles");
             let track = self.file.track(&path, &Cancel::new());
             let track = track.expect("a container");
             let filter = Filter::open(&self.files, &track, condition, 0).expect("a pass");
@@ -779,7 +817,8 @@ mod tests {
     #[test]
     fn a_failed_pass_has_one_last_count() {
         in_runtime(async {
-            let place = Place::new();
+            // Else the pass could be done before it fails.
+            let place = Place::with(Some(PassGate::new()));
             for is_early in [true, false] {
                 let call = place.call();
                 let view = place.view(&call, ". > 1").await;
@@ -790,6 +829,11 @@ mod tests {
                 let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
                 // Read at once: in line, a newer count would replace the older.
                 let mut messages: Vec<Value> = std::iter::from_fn(|| place.message()).collect();
+                let first = messages
+                    .iter()
+                    .find(|message| message["ev"] == "view.count");
+                let first = first.expect("the first count");
+                assert_eq!(first["cancelled"] == true, is_early, "{first}");
                 if !is_early {
                     forget(&view);
                 }
@@ -806,6 +850,114 @@ mod tests {
                     .collect();
                 assert_eq!(last.len(), 1, "early: {is_early}, {last:?}");
             }
+        });
+    }
+
+    fn events(place: &Place, name: &str) -> Vec<Value> {
+        let messages = std::iter::from_fn(|| place.message());
+        messages.filter(|message| message["ev"] == name).collect()
+    }
+
+    /// It has all that was asked for.
+    #[test]
+    fn a_count_that_is_done_stays_when_the_file_changes() {
+        in_runtime(async {
+            let place = Place::new();
+            for is_told in [true, false] {
+                let call = place.call();
+                let view = place.view(&call, ". > 1").await;
+                if is_told {
+                    place.counted(&view).await;
+                }
+                let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
+                // Else it ends after the first count, and nobody has looked again.
+                place.counted(&view).await;
+                let mut all = events(&place, "view.count");
+                place.files.passes().forget(&view.track);
+                let mut pace = Pace::new();
+                look_at_count(&place.files, &place.tab, &view, &mut pace);
+                all.extend(events(&place, "view.count"));
+                let last = all.last().expect("a count");
+                assert_eq!((&last["done"], &last["checked"]), (&true.into(), &4.into()));
+                assert!(
+                    all.iter().all(|count| count["cancelled"] != true),
+                    "{all:?}"
+                );
+                let done = all.iter().filter(|count| count["done"] == true);
+                assert_eq!(done.count(), 1, "{all:?}");
+            }
+        });
+    }
+
+    /// Every record was tested, though the result is gone again.
+    #[test]
+    fn a_first_count_can_be_done_in_a_pass_that_was_given_up() {
+        in_runtime(async {
+            let place = Place::new();
+            let call = place.call();
+            let view = place.view(&call, ". > 1").await;
+            place.counted(&view).await;
+            place.files.passes().forget(&view.track);
+            show(&mut place.files.hub(), &place.tab, &call, view);
+            let counts = events(&place, "view.count");
+            let first = counts.first().expect("a count");
+            assert_eq!(first["done"], true, "{first}");
+            assert!(first["cancelled"] != true, "{first}");
+        });
+    }
+
+    #[test]
+    fn a_count_that_the_user_has_stopped_tells_no_fault() {
+        in_runtime(async {
+            let place = Place::new();
+            let call = place.call();
+            let view = place.view(&call, ". > 1").await;
+            let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
+            let filter = view.filter.as_ref().expect("a filter");
+            for (is_stopped, errors) in [(true, 0), (false, 1)] {
+                place.drain();
+                *lock(&filter.told) = Told::End { is_stopped };
+                let (count, _) = filter.count(view.id).expect("it is open");
+                tell_failure(&place.files, &place.tab, &view, filter, count, Error::Fault);
+                assert_eq!(events(&place, "error").len(), errors);
+            }
+        });
+    }
+
+    /// Looks for the condition when it is dropped.
+    struct Probe(Arc<Slot>, Arc<Mutex<bool>>);
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            *lock(&self.1) = self.0.with(|_| ()).is_some();
+        }
+    }
+
+    #[test]
+    fn a_condition_outlives_its_pass() {
+        let (condition, _) = test_of("a = 1");
+        let was_there = Arc::new(Mutex::new(false));
+        drop(Held {
+            pass: Probe(condition.slot(), Arc::clone(&was_there)),
+            condition,
+            in_use: PassThreads::new(Work::new()).hold(),
+        });
+        drop(ChunkEnd);
+        assert!(*lock(&was_there));
+    }
+
+    #[test]
+    fn a_name_has_no_blanks_around_it() {
+        in_runtime(async {
+            let place = Place::new();
+            let call = place.call();
+            let view = place.view(&call, "\u{feff}\u{a0} . > 1\n\u{3000}").await;
+            let name = view.filter.as_ref().expect("a filter").name();
+            assert_eq!(&**name, "filter:. > 1");
+            // The language does not call this one a blank.
+            let text = ". > 1\u{85}".to_owned();
+            let other = CompiledFilter::new(&place.files, &place.work, text, None).await;
+            assert!(other.is_err());
         });
     }
 

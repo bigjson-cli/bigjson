@@ -281,6 +281,38 @@ pub const UPLOADED_COPY_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60
 /// 12, "Transport").
 pub const COPY_NAME_MAX_BYTES: usize = 255;
 
+// --------------------------------------- the command line, sections 13 and 14
+
+/// Files that a manifest, folders and a list of paths may name together without
+/// `--yes` (spec section 13, "Several files at once").
+pub const SOURCE_FILES_UNASKED_MAX: usize = 100;
+
+/// The same with `--yes`. Each open file keeps a handle (spec section 13).
+pub const SOURCE_FILES_MAX: usize = 500;
+
+/// Largest manifest, and largest list of paths (spec section 13).
+pub const SOURCE_LIST_MAX_BYTES: u64 = 4 * MIB;
+
+/// File handles that are kept back while the files of the command line are
+/// opened (spec section 13).
+pub const RESERVED_HANDLES: usize = 64;
+
+/// Files of the command line that cannot be opened, of which the first tab is
+/// told one by one (spec section 12, "Events").
+pub const START_FAILURES_TOLD: usize = 3;
+
+/// How much of standard input is read at once (spec section 14, "Standard
+/// input").
+pub const PIPE_PART_BYTES: u64 = 64 * KIB;
+
+/// Longest first line of standard input that decides its kind before the end
+/// (spec section 14, "Standard input").
+pub const PIPE_FIRST_LINE_MAX_BYTES: u64 = 4 * MIB;
+
+/// How long the start waits until standard input can be shown (spec section 14,
+/// "Standard input").
+pub const PIPE_START_WAIT: Duration = Duration::from_secs(1);
+
 // --------------------------------------------------------------- UI, section 15
 
 /// Characters of the one-line text that the UI draws without Wrap (spec

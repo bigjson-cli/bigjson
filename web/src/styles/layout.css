@@ -313,11 +313,20 @@ kbd {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+/* Many files leave room for the fields below them. */
 .files {
   flex: none;
+  max-height: 45%;
   margin: 0;
   padding: 0;
+  overflow-y: auto;
   list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+.close-listed {
+  flex: none;
+  margin: 6px 12px 0;
 }
 .drop-hint {
   flex: none;

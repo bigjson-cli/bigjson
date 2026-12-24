@@ -60,7 +60,7 @@ it('a file row while indexing', async () => {
 
 it('closing by keyboard', async () => {
   const { session } = await openPage({ samples: [events, orders] });
-  const close = vi.spyOn(session, 'close');
+  const close = vi.spyOn(session, 'closeAll');
   const x = button('Close events-2026-12.jsonl', $('files'));
   // A button that the Tab key reaches: the browser turns Enter on it into a click.
   expect(x.tabIndex).toBe(0);
@@ -72,11 +72,143 @@ it('closing by keyboard', async () => {
   x.focus();
   expect(document.activeElement).toBe(x);
   x.click();
-  expect(close).toHaveBeenCalledExactlyOnceWith(session.files[0]);
+  expect(close).toHaveBeenCalledExactlyOnceWith([session.files[0]]);
   await until(() => session.files.length === 1);
   expect($('files').querySelectorAll('li')).toHaveLength(1);
   // The focus does not fall back to the start of the page.
   expect(document.activeElement).toBe($('files').querySelector('.open'));
+});
+
+const many = (count: number): SampleFile[] =>
+  Array.from({ length: count }, (_, n) => ({ ...events, dir: `/data/${n % 2}/`, name: `Log-${n}.jsonl` }));
+const listed = () =>
+  [...$('files').querySelectorAll<HTMLElement>('li.file:not([hidden]) .name')].map(
+    (name) => name.textContent,
+  );
+const find = (text: string) => {
+  const search = $('file-search') as HTMLInputElement;
+  search.value = text;
+  search.dispatchEvent(new Event('input'));
+};
+const inMenu = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+    ({ textContent }) => textContent === label,
+  );
+
+it('files are found by name when there are many', async () => {
+  const { session } = await openPage({ samples: many(21) });
+  const search = $('file-search') as HTMLInputElement;
+  const closeListed = $('close-listed');
+  expect([search.hidden, closeListed.hidden]).toEqual([false, true]);
+  find(' LOG-1 ');
+  // 1 and 10 to 19. The number of files stays the total.
+  expect(listed()).toHaveLength(11);
+  expect($('file-count').textContent).toBe('21');
+  expect(closeListed.textContent).toBe('Close 11 files');
+  find('nothing');
+  expect(listed()).toEqual([]);
+  expect($('files').textContent).toContain('No matching file');
+  expect(closeListed.hidden).toBe(true);
+  find('log-1');
+  closeListed.focus();
+  closeListed.click();
+  await until(() => session.files.length === 10);
+  expect(document.activeElement).toBe($('files').querySelector('.active .open'));
+  // Few are left, so all are shown and there is nothing to look for.
+  expect(listed()).toEqual([0, 2, 3, 4, 5, 6, 7, 8, 9, 20].map((n) => `Log-${n}.jsonl`));
+  expect([search.hidden, search.value, closeListed.hidden]).toEqual([true, '', true]);
+  expect($('files').textContent).not.toContain('No matching file');
+});
+
+it('the focus stays in the list that is found', async () => {
+  const { session } = await openPage({ samples: many(30) });
+  const closeOf = async (name: string) => {
+    const files = session.files.length;
+    const x = button(`Close ${name}`, $('files'));
+    x.focus();
+    x.click();
+    await until(() => session.files.length === files - 1);
+  };
+  const focused = () => document.activeElement?.closest('li')?.querySelector('.name')?.textContent;
+  // The active file, the first one, is not among those that are found.
+  find('log-2');
+  await closeOf('Log-22.jsonl');
+  expect(focused()).toBe('Log-23.jsonl');
+  // After the last one comes the one before it.
+  await closeOf('Log-29.jsonl');
+  expect(focused()).toBe('Log-28.jsonl');
+  find('log-13');
+  await closeOf('Log-13.jsonl');
+  expect(document.activeElement).toBe($('file-search'));
+  // The active file is listed: it gets the focus, as without a search.
+  find('log-0');
+  session.activate(session.files[5] as never);
+  find('log-');
+  await closeOf('Log-7.jsonl');
+  expect(focused()).toBe('Log-5.jsonl');
+});
+
+it('closing many reads none of them, and goes on after a failure', async () => {
+  const { backend, session } = await openPage({ samples: many(5) });
+  const views = vi.fn();
+  backend.reply = ({ op, file }: { op: string; file?: number }) => {
+    if (op === 'view.open') views();
+    return op === 'file.close' && file === 2
+      ? { ev: 'error', code: 'internal', message: 'It cannot be closed.' }
+      : undefined;
+  };
+  const [first, , , , last] = session.files;
+  expect(session.active).toBe(first);
+  await session.closeAll(session.files.slice(0, 4));
+  expect(session.files.map(({ info }) => info.name)).toEqual(['Log-1.jsonl', 'Log-4.jsonl']);
+  expect(session.notice).toBe('It cannot be closed.');
+  // Only the file that stays has come on screen.
+  expect(session.active).toBe(last);
+  expect(views).toHaveBeenCalledTimes(1);
+});
+
+it('few files need no search', async () => {
+  await openPage({ samples: many(20) });
+  expect($('file-search').hidden).toBe(true);
+});
+
+it('all files but one are closed', async () => {
+  const { session } = await openPage({ samples: many(5) });
+  button('More', $('files').querySelectorAll('li')[3]).click();
+  inMenu('Close the others')?.click();
+  await until(() => session.files.length === 1);
+  expect(listed()).toEqual(['Log-3.jsonl']);
+  expect(session.active?.info.name).toBe('Log-3.jsonl');
+  button('More', $('files')).click();
+  expect(inMenu('Close the others')).toBeUndefined();
+});
+
+it('standard input is closed only after a question', async () => {
+  const { backend, session } = await openPage({ samples: many(3) });
+  const piped = (input: 'arriving' | 'ended') =>
+    backend.push({
+      ev: 'files.updated',
+      files: session.files.map(({ info }, n) => (n === 1 ? { ...info, name: 'stdin', input } : info)),
+    });
+  const dialog = () => document.querySelector('dialog');
+  piped('arriving');
+  button('Close stdin', $('files')).click();
+  expect(dialog()?.querySelector('h2')?.textContent).toBe('Close stdin?');
+  expect(dialog()?.textContent).toContain('stops reading standard input');
+  expect(dialog()?.textContent).not.toContain('other');
+  button('Cancel', dialog() as HTMLElement).click();
+  expect([dialog(), session.files.length]).toEqual([null, 3]);
+  // The same for several files at once: none is closed before the answer.
+  piped('ended');
+  button('More', $('files').querySelectorAll('li')[0]).click();
+  inMenu('Close the others')?.click();
+  expect(session.files).toHaveLength(3);
+  expect(dialog()?.textContent).not.toContain('stops reading');
+  expect(dialog()?.querySelector('h2')?.textContent).toBe('Close stdin and 1 other file?');
+  expect(dialog()?.textContent).toContain('The other file stays on the disk as it is.');
+  expect(dialog()?.textContent).toContain('cannot be opened again');
+  button('Close and delete', dialog() as HTMLElement).click();
+  await until(() => session.files.length === 1);
 });
 
 it("reopen from the file's menu", async () => {

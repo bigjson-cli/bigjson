@@ -7,6 +7,7 @@ import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, renameSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 /** The root of the repository. */
@@ -70,6 +71,8 @@ export function dropFromMemory(path: string): void {
 export interface Program {
   /** The link that it printed, with the token. */
   readonly url: string;
+  /** Its standard input, if it was started with `piped`. The caller ends it. */
+  readonly input: Writable | null;
   /** Asks it to end, and waits until it has. A second call does nothing. */
   stop(): Promise<void>;
 }
@@ -80,6 +83,10 @@ export interface StartOptions {
   /** The folder in which it is started. */
   cwd?: string;
   files?: string[];
+  /** Something is piped into it. */
+  piped?: boolean;
+  /** All of what is piped into it. */
+  text?: string;
   /** `null`: the program chooses, as for a user. */
   port?: number | null;
   /** Further options of the command line, such as `--read-only`. */
@@ -96,8 +103,11 @@ export async function startProgram(options: StartOptions): Promise<Program> {
   const child = spawn(PROGRAM, args, {
     cwd,
     env: { ...process.env, BIGJSON_DATA_DIR: join(data, 'data') },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [options.piped ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
+  // It may end before it has read everything.
+  child.stdin?.on('error', () => {});
+  if (options.text !== undefined) child.stdin?.end(options.text);
   const ended = new Promise<void>((resolve) => child.once('close', () => resolve()));
   const stop = () => end(child, ended);
   // A test run that is stopped leaves no program behind.
@@ -105,7 +115,7 @@ export async function startProgram(options: StartOptions): Promise<Program> {
   process.once('exit', kill);
   void ended.then(() => process.off('exit', kill));
   try {
-    return { url: await linkOf(child), stop };
+    return { url: await linkOf(child), input: child.stdin, stop };
   } catch (error) {
     await stop();
     throw error;

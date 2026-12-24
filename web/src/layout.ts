@@ -52,7 +52,9 @@ const MARKUP = `
 <div class="main" id="main">
   <aside class="sidebar" aria-label="Files and fields">
     <div class="side-head"><h2>Files</h2><span class="count" id="file-count"></span><span class="grow"></span><button class="icon-btn" id="add-file" aria-label="Open files" title="Open files"><svg class="i"><use href="#i-plus"/></svg></button></div>
+    <input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden>
     <ul class="files" id="files"></ul>
+    <button class="btn close-listed" id="close-listed" type="button" hidden></button>
     <div class="drop-hint">Drop files anywhere to open</div>
     <div class="side-head fields-head"><h2>Fields</h2><span class="count" id="field-count"></span></div>
     <input class="field-search" id="field-search" type="search" placeholder="Find a field" aria-label="Find a field" autocomplete="off" spellcheck="false">
