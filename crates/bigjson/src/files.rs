@@ -709,7 +709,10 @@ mod tests {
         // The next close is told again.
         let until = std::time::Instant::now() + Duration::from_secs(20);
         while !files.tell_files_soon() {
-            assert!(std::time::Instant::now() < until, "no list is told any more");
+            assert!(
+                std::time::Instant::now() < until,
+                "no list is told any more"
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
         files.stop();
