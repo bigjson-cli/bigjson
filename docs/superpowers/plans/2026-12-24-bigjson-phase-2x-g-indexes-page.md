@@ -75,3 +75,12 @@ All paths are below `web/`. Files: `src/indexpanel.ts`, `src/statusbar.ts`, `src
 | `a field that is refused late does not go into the input of another file` | the refusal after a switch | the input stays empty |
 | `a field whose request failed is not announced` | the field is made by another tab later | nothing is said |
 | `an old answer about the sizes does not replace a newer one` | answers in the wrong order | the newer one stays |
+
+## After the second review
+
+| Test | Input | Result |
+|---|---|---|
+| `the count says that an index helped` | building, stopped, failed, with and without a built part | the tooltip names what is built and read; else `Answered from indexes` |
+| `the names that a filter reads` | keywords in capitals, texts in single quotes, two divisions | only real reads |
+| `a field that is not in the text costs no pattern` | 10,000 fields | no `RegExp` is made |
+| `a zoomed list has its own offer` | the same text in two lists of a document | offered in both |

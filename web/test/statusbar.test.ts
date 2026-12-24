@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { layOut } from '../src/demo/containers.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
-import { type DemoOptions, Stepper } from '../src/demo/server.ts';
+import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import { $, h } from '../src/dom.ts';
 import type { AppliedFilter } from '../src/files.ts';
 import { Marks } from '../src/marks.ts';
@@ -290,12 +290,12 @@ describe.each([
     /** The server says what it has counted, with these facts. */
     const counted = (facts: { [K in keyof ViewCount]?: ViewCount[K] | undefined }) =>
       backend.push({ ...session.place?.count, ...facts, ev: 'view.count' });
-    const indexes = (fields: { path: string; state: string }[], refused?: string) =>
+    const indexes = (fields: { path: string; state: string; share?: number }[], refused?: string) =>
       backend.push({
         ev: 'index.updated',
         ...{ file: session.active?.info.id, container: [] },
         records: { state: 'ready', share: 1, bytes: 0, builtAt: null },
-        fields: fields.map((one) => ({ ...one, share: 1, bytes: 1, builtAt: null })),
+        fields: fields.map((one) => ({ share: 1, ...one, bytes: 1, builtAt: null })),
         ...(refused && { refused }),
       });
     return { ...shown, apply, counted, indexes };
@@ -306,10 +306,8 @@ describe.each([
 
   it('the count says that an index helped', async () => {
     const { counted, indexes } = await filtered('level == "error" and msg contains "level"');
-    indexes([
-      { path: 'level', state: 'ready' },
-      { path: 'latency_ms', state: 'ready' },
-    ]);
+    const built = (path: string, state: string, share: number) => ({ path, state, share });
+    indexes([built('level', 'ready', 1), built('latency_ms', 'ready', 1)]);
     const seen: (string | null)[] = [];
     for (const share of [1, 0.5, 0.49, undefined]) {
       counted({ fromIndex: share });
@@ -320,22 +318,24 @@ describe.each([
     counted({ fromIndex: 1 });
     await settle();
     expect(fromIndex().title).toBe('Answered from the index on level');
-    indexes([
-      { path: 'level', state: 'ready' },
-      { path: 'msg', state: 'ready' },
-    ]);
-    await until(() => fromIndex().title === 'Answered from the indexes on level, msg', 'both');
-    // Only what is ready is named: what is built, has failed or was stopped is not.
-    indexes([
-      { path: 'level', state: 'building' },
-      { path: 'msg', state: 'ready' },
-    ]);
-    await until(() => fromIndex().title === 'Answered from the index on msg', 'the ready one');
-    indexes([
-      { path: 'level', state: 'failed' },
-      { path: 'msg', state: 'stopped' },
-    ]);
-    await until(() => fromIndex().title === 'Answered from indexes', 'none is ready');
+    const titled = async (fields: ReturnType<typeof built>[], title: string) => {
+      indexes(fields);
+      await until(() => fromIndex().title === title, title);
+    };
+    const both = 'Answered from the indexes on level, msg';
+    await titled([built('level', 'ready', 1), built('msg', 'ready', 1)], both);
+    // What is built answers too, whatever stopped the rest.
+    await titled([built('level', 'building', 0.9), built('msg', 'ready', 1)], both);
+    await titled(
+      [built('level', 'building', 0), built('msg', 'stopped', 0.3)],
+      'Answered from the index on msg',
+    );
+    await titled(
+      [built('level', 'failed', 0.2), built('msg', 'failed', 0)],
+      'Answered from the index on level',
+    );
+    // None that the filter reads is built: none is named.
+    await titled([built('level', 'building', 0), built('latency_ms', 'ready', 1)], 'Answered from indexes');
     // Not before the count is done.
     counted({ fromIndex: 1, done: false });
     await settle();
@@ -380,6 +380,29 @@ describe.each([
     await apply('level == "error"');
     counted({ elapsed: 2_000 });
     await until(() => !offer().hidden, 'the offer again');
+  });
+
+  it('a zoomed list has its own offer', async () => {
+    const list = `[${Array.from({ length: 100 }, (_, n) => logLine(n)).join(', ')}]`;
+    const document: SampleFile = {
+      ...{ dir: '/', name: 'lists.json', kind: 'json', sizeLabel: '' },
+      content: [
+        { key: 'a', value: list },
+        { key: 'b', value: list },
+      ],
+    };
+    const root = new DemoServer({ samples: [document] }).rootOf('/lists.json');
+    const { apply, counted, session } = await filtered('', {
+      samples: [document],
+      sessions: [{ name: 'work', files: ['/lists.json'], state: 'open' }],
+    });
+    for (const [at, key] of ['a', 'b'].entries()) {
+      session.zoomTo([root?.record(at).id ?? ''], key);
+      await until(() => session.place?.windows != null, key);
+      await apply('level == "error"');
+      counted({ elapsed: 2_000 });
+      await until(() => !offer().hidden, `the offer in ${key}`);
+    }
   });
 
   it('the offer goes away when the index is made', async () => {

@@ -713,12 +713,35 @@ describe.each([
   it('the names that a filter reads', () => {
     expect(mentions('a / b > 1', 'b')).toBe(true);
     expect(mentions('(a) / b > 1 / c', 'c')).toBe(true);
+    expect(mentions('(a) / b > 1 / c', 'b')).toBe(true);
+    // Keywords ignore case, and a text may stand in single quotes.
+    for (const filter of ['msg MATCHES /level/', 'x == 1 AND /level/', 'NOT /level/', "msg == 'level'"]) {
+      expect(mentions(filter, 'level'), filter).toBe(false);
+    }
+    expect(mentions('msg MATCHES /"/ and level == "x"', 'level')).toBe(true);
+    expect(mentions("msg == '\"' and level == 1", 'level')).toBe(true);
     expect(mentions('."a/b" == 1 or ."c/d" == 2', '."a/b"')).toBe(true);
     expect(mentions('."a/b" == 1 or level == 2', 'level')).toBe(true);
     expect(mentions('msg matches /x[/] level/i and b', 'level')).toBe(false);
     expect(mentions('a == "level" or /level/', 'level')).toBe(false);
     expect(mentions('msg matches /x/ and level == 1', 'level')).toBe(true);
     expect(mentions('user.id == 1', 'id')).toBe(false);
+  });
+
+  it('a field that is not in the text costs no pattern', () => {
+    let made = 0;
+    class Counted extends RegExp {
+      constructor(pattern: string | RegExp, flags?: string) {
+        super(pattern, flags);
+        if (typeof pattern === 'string') made += 1;
+      }
+    }
+    vi.stubGlobal('RegExp', Counted);
+    const paths = Array.from({ length: 10_000 }, (_, n) => `field_${n}`);
+    expect(paths.filter((path) => mentions('level == "field_1"', path))).toEqual([]);
+    expect(made).toBe(0);
+    expect(mentions('field_7 == 1', 'field_7')).toBe(true);
+    expect(made).toBe(1);
   });
 
   // -------------------------------------------------- the card and the file row

@@ -140,10 +140,10 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     fromIndex.hidden = !helped;
     fromIndex.textContent = helped ? '· index' : '';
     if (!helped) return;
-    const ready = session.indexes?.fields.filter(({ state }) => state === 'ready') ?? [];
-    const fields = ready.map(({ path }) => path);
-    const read = fields.filter((path) => mentions(session.place?.filter?.text ?? '', path));
-    const named = read.length > 0 ? read : fields;
+    // What is built of an index answers, also of one that is not ready.
+    const built = session.indexes?.fields.filter(({ share }) => share > 0) ?? [];
+    const text = session.place?.filter?.text ?? '';
+    const named = built.map(({ path }) => path).filter((path) => mentions(text, path));
     const which = named.length === 1 ? 'index' : 'indexes';
     fromIndex.title =
       named.length === 0 ? 'Answered from indexes' : `Answered from the ${which} on ${named.join(', ')}`;

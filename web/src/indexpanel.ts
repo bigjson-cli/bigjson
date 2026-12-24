@@ -55,9 +55,9 @@ export const notIndexed = (indexes: ContainerIndexes, fields: readonly string[])
  * The tokens of a filter that decide what a `/` is, and what is no field: a text, a
  * name or number, and any other sign (Conditions reference, 2.1 and 14.1).
  */
-const TOKEN = /"(?:\\.|[^"\\])*"|[\p{L}\p{N}_$]+|\S/gu;
+const TOKEN = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[\p{L}\p{N}_$]+|\S/gu;
 const PATTERN = /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])*\/[a-z]*/y;
-/** After these words no operand has ended. */
+/** After these words, in any case, no operand has ended. */
 const KEYWORDS = new Set('and or not in is contains icontains startswith endswith matches'.split(' '));
 
 /** A filter without its texts and patterns. A name in quotes stays. */
@@ -71,7 +71,7 @@ function withoutTexts(filter: string): string {
     const [token] = match;
     const at = match.index;
     const isName = filter[at - 1] === '.';
-    let isText = token.length > 1 && token.startsWith('"') && !isName;
+    let isText = token.length > 1 && /^["']/.test(token) && !isName;
     let end = tokens.lastIndex;
     if (token === '/' && !isOperand) {
       PATTERN.lastIndex = at;
@@ -90,16 +90,19 @@ function withoutTexts(filter: string): string {
       isName ||
       token === ')' ||
       token === ']' ||
-      (/^["\p{L}\p{N}_$]/u.test(token) && !KEYWORDS.has(token));
+      (/^["'\p{L}\p{N}_$]/u.test(token) && !KEYWORDS.has(token.toLowerCase()));
   }
   return code + filter.slice(done);
 }
 
 /** Whether the text of a filter reads a field. */
 export function mentions(filter: string, path: string): boolean {
+  const code = withoutTexts(filter);
+  // Before a pattern is made: a file can have thousands of fields.
+  if (!code.includes(path)) return false;
   const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const name = new RegExp(`(?<![\\p{L}\\p{N}_.$])${escaped}(?![\\p{L}\\p{N}_])`, 'u');
-  return name.test(withoutTexts(filter));
+  return name.test(code);
 }
 
 const percent = (share: number): number => Math.floor(share * 100);
