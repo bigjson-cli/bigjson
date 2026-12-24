@@ -120,3 +120,45 @@ impl AsyncWrite for Connection {
         Pin::new(&mut self.stream).poll_shutdown(context)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::io::AsyncWriteExt;
+    use tokio::time::timeout;
+
+    use super::*;
+
+    /// The client does nothing at all, so nothing but `close` can wake the task
+    /// that writes.
+    #[test]
+    fn a_write_that_waits_ends_when_the_connection_is_closed() {
+        let runtime = super::super::testing::runtime().expect("a runtime");
+        runtime.block_on(async {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("a port");
+            let mut connections = Connections(listener);
+            let address = connections.local_addr().expect("an address");
+            let client = TcpStream::connect(address).await.expect("it listens");
+            let (mut connection, _) = connections.accept().await;
+            let closer = connection.closer.clone();
+            // More than the system takes for a client that does not read.
+            let bytes = vec![7; 100 * 1024 * 1024];
+            let write = async {
+                let mut write = std::pin::pin!(connection.write_all(&bytes));
+                // Goes on until the system takes no more. When this is too
+                // early, the test proves less and does not fail.
+                let early = timeout(Duration::from_millis(100), &mut write).await;
+                assert!(early.is_err(), "nobody reads");
+                tokio::join!(timeout(Duration::from_secs(20), write), async {
+                    closer.close();
+                })
+                .0
+            };
+            let written = write.await.expect("the write ends");
+            let error = written.expect_err("it was closed");
+            assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+            drop(client);
+        });
+    }
+}

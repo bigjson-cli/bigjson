@@ -143,6 +143,6 @@ After the second review:
 | Other old files in the folder of downloads | `files_of_an_earlier_run_are_deleted` | a start deletes only names that bigjson gives |
 | A name that was free only a moment ago | `a_name_that_was_just_free_can_be_used_at_once` | the export succeeds |
 | Each look at the temporary file | `a_file_that_was_swapped_at_the_last_moment_is_no_success`, `a_temporary_file_that_somebody_wrote_to_gets_no_name`, `a_reserved_name_that_somebody_took_is_not_deleted` | an error; the file of the other one stays |
-| The connection of a download that nobody reads | `a_download_that_nobody_reads_is_ended` | the server closes it, with `src/server/connection.rs` |
+| The connection of a download that nobody reads | `a_download_that_nobody_reads_is_ended`, `a_write_that_waits_ends_when_the_connection_is_closed` | the server closes it, with `src/server/connection.rs` |
 
 **Decision:** after the rename, Windows knows the file only by its size. The time at which it was made is not kept with a name that was free less than 15 seconds ago.
