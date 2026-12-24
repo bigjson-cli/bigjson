@@ -21,7 +21,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, sleep};
 
 use super::conditions::ChunkEnd;
-use super::passes::PassStops;
+use super::passes::PassLinks;
 use super::profiles::ProfileState;
 use super::{File, Files, Shown, lock, not_open};
 use crate::failure::Failure;
@@ -79,7 +79,7 @@ impl Pools {
 /// hold the container.
 pub(crate) struct Track {
     job: Arc<Job>,
-    stops: PassStops,
+    links: PassLinks,
     /// How often the file had grown when the path was followed last.
     checked_at: AtomicU64,
 }
@@ -145,10 +145,10 @@ impl Track {
         owner: Weak<File>,
         file: FileId,
         container: Arc<dyn Container>,
-        stops: PassStops,
+        links: PassLinks,
     ) -> Arc<Self> {
         let path = ContainerPath(Vec::new());
-        Self::inside(owner, file, path, container, 0, stops)
+        Self::inside(owner, file, path, container, 0, links)
     }
 
     pub(super) fn inside(
@@ -157,10 +157,10 @@ impl Track {
         path: ContainerPath,
         container: Arc<dyn Container>,
         checked_at: u64,
-        stops: PassStops,
+        links: PassLinks,
     ) -> Arc<Self> {
         Arc::new_cyclic(|track| Self {
-            stops,
+            links,
             job: Arc::new(Job {
                 track: Weak::clone(track),
                 owner,
@@ -177,8 +177,8 @@ impl Track {
         })
     }
 
-    pub(super) fn stops(&self) -> &PassStops {
-        &self.stops
+    pub(super) fn links(&self) -> &PassLinks {
+        &self.links
     }
 
     /// Why a pass, or a question about it, has failed. When the index ended
@@ -226,6 +226,7 @@ impl Track {
 impl Drop for Track {
     fn drop(&mut self) {
         self.job.cancel();
+        self.links.container_is_closed();
     }
 }
 
@@ -282,7 +283,7 @@ impl Container for Track {
         each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
     ) -> Result<u32, Error> {
         // Only passes walk.
-        self.stops.before_a_chunk(how.cancel)?;
+        self.links.before_a_chunk(how.cancel)?;
         let _end = ChunkEnd;
         self.job.container.walk(chunk, how, each)
     }
@@ -780,7 +781,7 @@ mod tests {
             Weak::new(),
             FileId(1),
             Arc::new(Chunked),
-            PassStops::default(),
+            PassLinks::default(),
         );
         assert_eq!(track.chunks(), Chunked.chunks());
         assert_eq!(track.chunk(5), Chunked.chunk(5));
@@ -813,7 +814,7 @@ mod tests {
             Weak::new(),
             FileId(1),
             Arc::new(Chunked),
-            PassStops::default(),
+            PassLinks::default(),
         );
         let progress = Progress {
             bytes: 5,
@@ -976,7 +977,7 @@ mod tests {
                 Arc::downgrade(&file),
                 FileId(77),
                 slow,
-                PassStops::default(),
+                PassLinks::default(),
             );
             let begun = Instant::now();
             track.job().start_index(&files);
@@ -1010,7 +1011,7 @@ mod tests {
                 Arc::downgrade(&file),
                 FileId(77),
                 slow,
-                PassStops::default(),
+                PassLinks::default(),
             );
             let wait = || async {
                 let mut waiter = Waiter::new(&track);
@@ -1037,7 +1038,7 @@ mod tests {
                 Arc::downgrade(&file),
                 FileId(77),
                 Arc::new(Chunked),
-                PassStops::default(),
+                PassLinks::default(),
             );
             let job = track.job();
             let failure = Failure::new(ErrorCode::ReadFailed, "The file cannot be read");
@@ -1065,7 +1066,7 @@ mod tests {
             Weak::new(),
             FileId(1),
             Arc::new(Chunked),
-            PassStops::default(),
+            PassLinks::default(),
         );
         let fail = || {
             let mut run = lock(&track.job.index);

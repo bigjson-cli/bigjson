@@ -1,7 +1,9 @@
 //! The passes of the program and the threads that work for them.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
+
+use tokio::sync::Notify;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::STACK_BYTES;
@@ -10,7 +12,7 @@ use bigjson_core::error::Error;
 use bigjson_core::limits::PASS_SPARE_CORES;
 use bigjson_core::pass::{Filtered, News, Passes, RecordTest};
 
-use super::{Track, lock};
+use super::{Shared, Track, lock};
 use crate::failure::Failure;
 use crate::server::testing::{Hooks, PassGate};
 use crate::server::work::{Work, internal};
@@ -102,9 +104,9 @@ impl PassThreads {
         self.passes.forget(&as_container(track));
     }
 
-    /// Drops the results of containers that are closed. Nothing tells the passes
-    /// that one is.
-    pub fn tidy(&self) {
+    /// Drops the results of containers that are closed. Nothing else tells the
+    /// passes that one is.
+    fn tidy(&self) {
         self.passes.kept_bytes();
     }
 
@@ -140,19 +142,40 @@ fn threads() -> usize {
     cores.saturating_sub(PASS_SPARE_CORES).max(1)
 }
 
-/// Where a test holds the passes, or lets one fail. The program has none.
+/// What a container has to do with the passes that are open on it.
 #[derive(Clone, Default)]
-pub(super) struct PassStops {
+pub(super) struct PassLinks {
+    /// Told when a container is closed: the results of its passes are of no use
+    /// then. It is closed on any thread, also on one in the middle of a question to
+    /// the passes, so only a note is left here.
+    closed: Arc<Notify>,
+    /// Where a test holds the passes, or lets one fail. The program has none.
     gate: Option<PassGate>,
     fault: Arc<AtomicBool>,
 }
 
-impl PassStops {
+/// Drops the results of closed containers, until the files are gone.
+pub(super) async fn tidy(files: Weak<Shared>, links: PassLinks) {
+    loop {
+        links.closed.notified().await;
+        let Some(shared) = files.upgrade() else {
+            return;
+        };
+        shared.passes.tidy();
+    }
+}
+
+impl PassLinks {
     pub fn new(hooks: &Hooks) -> Self {
         Self {
+            closed: Arc::default(),
             gate: hooks.pass_gate.clone(),
             fault: Arc::new(AtomicBool::new(hooks.pass_fault)),
         }
+    }
+
+    pub fn container_is_closed(&self) {
+        self.closed.notify_one();
     }
 
     /// Before a pass reads a chunk.
@@ -170,7 +193,6 @@ impl PassStops {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Weak;
     use std::time::{Duration, Instant};
 
     use bigjson_core::jsonl::Lines;
@@ -211,7 +233,7 @@ mod tests {
             Weak::new(),
             FileId(1),
             Arc::new(lines),
-            PassStops::default(),
+            PassLinks::default(),
         )
     }
 

@@ -136,8 +136,9 @@ impl Reader {
                     // It is closed, not sent.
                     let _ = before.await;
                 }
-                if let Some(hook) = &context.app.hooks.before_request {
-                    hook(&op);
+                if let Some(hook) = context.app.hooks.before_request.clone() {
+                    let op = op.clone();
+                    apart(move || hook(&op)).await;
                 }
                 context.work(request, charge).await
             };
@@ -201,7 +202,7 @@ impl Context {
             ClientRequest::ViewOpen(request) => self.open_view(request).await,
             ClientRequest::ViewWindow(request) => windows::answer(self, request, charge).await,
             ClientRequest::ViewHint(request) => self.hint(&request),
-            ClientRequest::ViewClose(request) => self.close_view(&request),
+            ClientRequest::ViewClose(request) => self.close_view(&request).await,
             ClientRequest::RecordGet(request) => records::answer(self, request).await,
             ClientRequest::ProfileGet(request) => self.profile(request, charge).await,
             ClientRequest::Analyze(request) => analyze::answer(self, request).await,
@@ -425,7 +426,7 @@ impl Context {
             show(&mut hub, &self.tab, &self.call, view)
         };
         if !is_wanted {
-            files.let_go(view);
+            drop(view);
             return Ok(());
         }
         // After the pass was opened: an index that fails ends it.
@@ -451,20 +452,20 @@ impl Context {
         Ok(())
     }
 
-    fn close_view(&self, request: &ViewClose) -> Result<(), Failure> {
+    async fn close_view(&self, request: &ViewClose) -> Result<(), Failure> {
         let view = self.app.files.hub().remove_view(&self.tab, request.view)?;
         // Without the lock of the hub: this can be the last use of a file. And
         // before the answer: after it, the pass of the view reads nothing more.
-        self.give_back(view);
+        self.give_back(view).await;
         self.answer(&Empty {});
         Ok(())
     }
 
-    fn give_back(&self, ended: Ended) {
-        if let Some(gate) = &self.app.hooks.end_gate {
-            gate.wait(&Cancel::new());
+    async fn give_back(&self, ended: Ended) {
+        if let Some(gate) = self.app.hooks.end_gate.clone() {
+            apart(move || gate.wait(&Cancel::new())).await;
         }
-        self.app.files.let_go(ended);
+        drop(ended);
     }
 
     async fn profile(
@@ -479,6 +480,16 @@ impl Context {
         // It is taken only as long as somebody holds the container.
         self.call.ended().await;
         Ok(())
+    }
+}
+
+/// Runs a hook of a test on a thread that may block. One that answers may not:
+/// another task can wait for just this thread. A panic goes on here.
+async fn apart(hook: impl FnOnce() + Send + 'static) {
+    if let Err(error) = tokio::task::spawn_blocking(hook).await
+        && error.is_panic()
+    {
+        std::panic::resume_unwind(error.into_panic());
     }
 }
 

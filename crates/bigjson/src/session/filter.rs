@@ -720,6 +720,8 @@ mod tests {
             let place = Place::new();
             let call = place.call();
             let view = place.view(&call, ". > 1").await;
+            // A thread at work has the condition until the end of its chunk.
+            place.counted(&view).await;
             let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
             // `view` stands for a task that still looks at it.
             let ended = place.files.hub().remove_view(&place.tab, view.id);
@@ -818,9 +820,19 @@ mod tests {
             place.files.start_track(&view.track);
             assert_eq!(place.counted(&view).await.checked, 1);
             let kept = Arc::downgrade(&slot_of(&view));
-            place.files.let_go(view);
-            assert!(kept.upgrade().is_none(), "the result is still there");
+            drop(view);
+            is_dropped(&kept).await;
         });
+    }
+
+    /// The thread that has tested the last chunk lets go of its test only after
+    /// the count is known.
+    async fn is_dropped(kept: &Weak<Slot>) {
+        let until = Instant::now() + PATIENCE;
+        while kept.strong_count() > 0 {
+            assert!(Instant::now() < until, "the result is still there");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
     }
 
     fn slot_of(view: &View) -> Arc<Slot> {
@@ -842,7 +854,7 @@ mod tests {
             // Somebody holds the file a moment longer.
             let file = Arc::clone(&place.file);
             place.files.close(file.id()).expect("it is open");
-            assert!(kept.upgrade().is_none(), "the result is still there");
+            is_dropped(&kept).await;
         });
     }
 

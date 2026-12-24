@@ -60,7 +60,7 @@ pub(crate) async fn run(app: Arc<App>, socket: WebSocket) {
     tab.close();
     let views = app.files.hub().remove_tab(&tab);
     // Without the lock: this can be the last use of a file.
-    app.files.let_go(views);
+    drop(views);
     let _ = tokio::time::timeout(CLOSE_TIME_MAX, sink.close()).await;
     tracing::debug!("Tab {} is gone", tab.id);
 }

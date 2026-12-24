@@ -40,7 +40,7 @@ use crate::protocol::{self, ErrorCode, FileId, FileKind, OpenFile};
 use crate::server::testing::Hooks;
 use crate::server::work::Work;
 use conditions::Conditions;
-use passes::PassStops;
+use passes::PassLinks;
 use track::Pools;
 use watch::{Disk, Watcher};
 
@@ -65,7 +65,7 @@ struct Shared {
     pools: Pools,
     passes: PassThreads,
     conditions: Conditions,
-    stops: PassStops,
+    links: PassLinks,
     pub work: Work,
     hooks: Hooks,
     /// The threads of the core start tasks here.
@@ -106,6 +106,13 @@ struct Shown {
     records: Option<u64>,
 }
 
+impl Drop for Shared {
+    fn drop(&mut self) {
+        // Nobody upgrades it any more, so the task ends.
+        self.links.container_is_closed();
+    }
+}
+
 impl Files {
     /// Has to be called inside a tokio runtime.
     pub(crate) fn new(
@@ -116,6 +123,7 @@ impl Files {
         hooks: Hooks,
     ) -> Self {
         let runtime = Handle::current();
+        let links = PassLinks::new(&hooks);
         let shared = Arc::new_cyclic(|shared| Shared {
             hub: Mutex::default(),
             folders,
@@ -124,12 +132,14 @@ impl Files {
             pools: Pools::default(),
             passes: PassThreads::new(work.clone()),
             conditions: Conditions::default(),
-            stops: PassStops::new(&hooks),
+            links: links.clone(),
             work,
             watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
             hooks,
             runtime,
         });
+        let files = Arc::downgrade(&shared);
+        shared.runtime.spawn(passes::tidy(files, links));
         Self { shared }
     }
 
@@ -242,14 +252,7 @@ impl Files {
         for track in gone.file.tracks() {
             self.passes().forget(&track);
         }
-        self.let_go(gone);
-    }
-
-    /// Drops what was taken out of the hub, without its lock, and then the results
-    /// of the containers that nobody holds any more.
-    pub(crate) fn let_go<T>(&self, gone: T) {
         drop(gone);
-        self.passes().tidy();
     }
 
     /// Reads the file again under the same id and ends all its views. Blocks.
@@ -380,7 +383,7 @@ impl Files {
             },
             lines,
             containers,
-            root: Track::root(file.clone(), id, container, self.shared.stops.clone()),
+            root: Track::root(file.clone(), id, container, self.shared.links.clone()),
             inside: Mutex::default(),
             disk: Mutex::new(Disk::new(source)),
             grown: AtomicU64::new(0),
@@ -469,7 +472,7 @@ impl File {
             path.clone(),
             container,
             grown,
-            self.root.stops().clone(),
+            self.root.links().clone(),
         );
         inside.insert(key, Arc::downgrade(&track));
         drop(inside);
