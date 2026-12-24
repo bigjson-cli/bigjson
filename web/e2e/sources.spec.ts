@@ -1,0 +1,100 @@
+// The ways to give many files on the command line, and data that is piped in.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, openPage, record, screen, test } from './page.ts';
+
+/** Writes files with one line each, which holds the name. */
+function write(folder: string, names: string[]): void {
+  for (const name of names) {
+    const path = join(folder, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `{"file":"${name}"}\n`);
+  }
+}
+
+const names = (page: Page) => page.locator('#files .file .name');
+
+test('opens the files of a manifest', async ({ page, run }, testInfo) => {
+  const cwd = testInfo.outputPath('files');
+  write(cwd, ['list/a.jsonl', 'b.log', 'list/c.jsonl']);
+  const entries = ['a.jsonl', { path: '../b.log', as: 'jsonl' }, 'missing.jsonl', 'c.jsonl'];
+  writeFileSync(join(cwd, 'list', 'manifest.json'), JSON.stringify(entries));
+  const program = await run({ cwd, files: ['--from-file', join('list', 'manifest.json')] });
+  await openPage(page, program);
+  await expect(names(page)).toHaveText(['a.jsonl', 'b.log', 'c.jsonl']);
+  await expect(page.locator('.toast')).toContainText('missing.jsonl');
+  await page.getByRole('button', { name: /^b\.log/ }).click();
+  await expect(record(page, '1')).toContainText('"b.log"');
+});
+
+test('opens the files of a folder', async ({ page, run }, testInfo) => {
+  const cwd = testInfo.outputPath('files');
+  write(cwd, ['logs/b.jsonl', 'logs/a.jsonl', 'logs/notes.txt', 'logs/old/c.jsonl', 'logs/.git/d.jsonl']);
+  const top = await run({ cwd, files: ['--from-dir', 'logs'] });
+  await openPage(page, top);
+  await expect(names(page)).toHaveText(['a.jsonl', 'b.jsonl']);
+  const all = await run({ cwd, files: ['--from-dir', 'logs', '--recursive'] });
+  await openPage(page, all);
+  await expect(names(page)).toHaveText(['a.jsonl', 'b.jsonl', 'c.jsonl']);
+});
+
+test('opens the files of a list', async ({ page, run }, testInfo) => {
+  const cwd = testInfo.outputPath('files');
+  write(cwd, ['one.jsonl', 'two words.jsonl']);
+  // The list has to end before there is a link.
+  const started = run({
+    cwd,
+    files: ['--from-pipe=paths'],
+    piped: true,
+    text: 'two words.jsonl\r\none.jsonl\n',
+  });
+  await openPage(page, await started);
+  await expect(names(page)).toHaveText(['two words.jsonl', 'one.jsonl']);
+  await expect(record(page, '1')).toContainText('"two words.jsonl"');
+});
+
+test('shows what is piped in while it arrives', async ({ page, run }) => {
+  const program = await run({ files: ['--from-pipe'], piped: true });
+  const line = (n: number) => `{"line":${n},"text":"number ${n}"}\n`;
+  // Nothing came before the page was there. The file appears by itself.
+  await page.goto(program.url);
+  await expect(page.locator('#empty')).toBeVisible();
+  program.input?.write(line(1) + line(2));
+  await expect(record(page, '2')).toContainText('number 2');
+  await expect(page.locator('#file-name')).toHaveText('stdin');
+  const info = page.locator('#files .file .info');
+  await expect(info).toContainText('JSONL · 2 records');
+  const before = await screen(page);
+  program.input?.write(line(3) + line(4).slice(0, 9));
+  await expect(record(page, '3')).toContainText('number 3');
+  program.input?.write(line(4).slice(9));
+  await expect(record(page, '4')).toContainText('number 4');
+  // What was there has not moved.
+  expect((await screen(page)).slice(0, before.length)).toEqual(before);
+  program.input?.end(line(5));
+  await expect(info).toContainText('5 records');
+  await expect(page.locator('.banner.disk')).toBeHidden();
+});
+
+test('500 files can be used', async ({ page, run }, testInfo) => {
+  const cwd = testInfo.outputPath('files');
+  const all = Array.from({ length: 500 }, (_, n) => `f${String(n).padStart(3, '0')}.jsonl`);
+  write(cwd, all);
+  const program = await run({ cwd, files: ['--from-dir', '.', '--yes'] });
+  await openPage(page, program);
+  await expect(page.locator('#file-count')).toHaveText('500');
+  await expect(page.locator('#files .file .info', { hasText: '1 records' })).toHaveCount(500);
+  // The last one is far below, and the fields under the list keep their place.
+  await expect(page.locator('#field-search')).toBeInViewport();
+  await page.getByRole('button', { name: /^f499\.jsonl/ }).click();
+  await expect(record(page, '1')).toContainText('"f499.jsonl"');
+  await page.getByRole('button', { name: 'Close f498.jsonl' }).click();
+  await expect(names(page)).toHaveCount(499);
+  await expect(page.locator('#file-name')).toHaveText('f499.jsonl');
+  await program.stop();
+  const banner = page.locator('.banner.connection');
+  await expect(banner).toContainText('bigjson stopped.', { timeout: 7_000 });
+  // It names all the files, and does not cover the records.
+  expect((await banner.boundingBox())?.height).toBeLessThan(720 / 2);
+});
