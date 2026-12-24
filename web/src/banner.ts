@@ -38,7 +38,8 @@ function mountDiskBanner(session: Session): void {
 
   session.on('disk files', show);
   session.client.on('file.changed', ({ file, what, added }) => {
-    if (what === 'grown') grew(file, added ?? Number.NaN);
+    // None is new when a half-written last line was completed: that goes without a word.
+    if (what === 'grown' && added !== 0) grew(file, added ?? Number.NaN);
   });
 
   /**

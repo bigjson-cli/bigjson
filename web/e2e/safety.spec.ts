@@ -109,8 +109,11 @@ test('a hostile pattern does not hold the page', async ({ page, run, browserName
   await expect(page.locator('#viewport mark').first()).toBeVisible();
   await page.locator('#viewport').focus();
   await page.keyboard.press('/');
+  // Before the key: a page that is held does not even take it.
+  const pressed = Date.now();
   await page.keyboard.press('z');
-  await expect(query(page)).toHaveValue(/z/, { timeout: 2_000 });
+  await expect(query(page)).toHaveValue(/z/);
+  expect(Date.now() - pressed, 'milliseconds until the letter is in the input').toBeLessThan(2_000);
   // WebKit may give up such a pattern by itself, and then nothing tells.
   if (browserName !== 'webkit') {
     await expect(page.getByText('Matches of the pattern are not marked')).toBeVisible();

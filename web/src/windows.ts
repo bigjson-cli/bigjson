@@ -61,6 +61,8 @@ interface Edge {
 interface Running {
   stop(): void;
   checked: number;
+  /** The server is searching: its last word had no record, and more are to come. */
+  waits: boolean;
   /** How often the file had grown when it was asked for … */
   readonly growth: number;
   /** … and where it ended then. */
@@ -74,8 +76,6 @@ interface Wish {
 }
 
 interface Search extends Wish, Running {
-  /** The server answered, but the records are still to come. */
-  waits: boolean;
   /** Nothing was found in the direction that was asked for. */
   isOtherWay: boolean;
   /** The records in the cache are out of date: none of them stays. */
@@ -127,6 +127,10 @@ export class Windows {
 
   #search: Search | null = null;
   #nextSearch: Wish | null = null;
+  /** Set while the user has stopped the search: the records that it had tested. */
+  #stopped: number | null = null;
+  /** From where on the file grew while the search was stopped, so that it has to be read again. */
+  #missed: number | null = null;
   /** A record outside the cache that `next` has looked for. */
   #lookedFor: RecordId | null = null;
 
@@ -185,6 +189,60 @@ export class Windows {
     return running?.checked ?? 0;
   }
 
+  /** A search, or a window that waits for more, has found nothing yet. */
+  get searching(): boolean {
+    return [this.#search, this.#edges[1].fetch, this.#edges[-1].fetch].some((running) => running?.waits);
+  }
+
+  /**
+   * `null`, or how many records were tested when the user stopped the search. Nothing
+   * is asked for beyond the records that are here, until `seek`, `searchOn`, or `moved`.
+   */
+  get stopped(): number | null {
+    return this.#stopped;
+  }
+
+  /** Ends the search and every window that waits for more, with `cancel`. */
+  stopSearching(): void {
+    const running = this.#search ?? this.#edges[1].fetch ?? this.#edges[-1].fetch;
+    if (!this.#isFiltered || !running) return;
+    this.#stopped = running.checked;
+    this.#search?.stop();
+    this.#search = null;
+    this.#nextSearch = null;
+    if (this.#rereading) this.#miss(this.#rereading.at);
+    this.#rereading = null;
+    for (const edge of Object.values(this.#edges)) {
+      edge.fetch?.stop();
+      edge.fetch = null;
+    }
+    this.#changed();
+  }
+
+  searchOn(): void {
+    if (this.#stopped === null) return;
+    this.#lookedFor = null;
+    this.#unstop();
+    this.#changed();
+  }
+
+  /** The user has moved: a stopped search is taken up with the next request. */
+  moved(): void {
+    this.#unstop();
+  }
+
+  #miss(from: number): void {
+    this.#missed = Math.min(from, this.#missed ?? from);
+  }
+
+  #unstop(): void {
+    if (this.#stopped === null) return;
+    this.#stopped = null;
+    const missed = this.#missed;
+    this.#missed = null;
+    if (missed !== null) this.#readEndAgain(missed);
+  }
+
   /** A record that is in the cache. */
   record(id: RecordId): ViewRecord | null {
     const position = this.#positions.get(id);
@@ -199,7 +257,7 @@ export class Windows {
   next(id: RecordId, dir: Direction): Neighbour {
     const position = this.#positions.get(id);
     if (position === undefined) {
-      if (!this.#isOver && !this.#search && this.#lookedFor !== id) {
+      if (!this.#isOver && this.#stopped === null && !this.#search && this.#lookedFor !== id) {
         this.#start({ from: { id }, dir, found: nothing });
         this.#lookedFor = id;
       }
@@ -228,6 +286,7 @@ export class Windows {
       return;
     }
     this.#unblock();
+    this.#unstop();
     const wish = { from, dir, found };
     const search = this.#search;
     // One that waits for the index may wait for minutes.
@@ -539,7 +598,7 @@ export class Windows {
   #fetch(dir: Direction): void {
     const edge = this.#edges[dir];
     const from = dir === 1 ? this.#records.at(-1) : this.#records[0];
-    if (this.#isOver || !from || edge.fetch || edge.ended || edge.blocked) return;
+    if (this.#isOver || !from || edge.fetch || edge.ended || edge.blocked || this.#stopped !== null) return;
     const fetch = this.#ask({ id: from.id }, dir, this.#limits.windowRecords, false, {
       part: (part) => this.#extend(dir, fetch, part),
       failed: (error) => this.#fetchFailed(dir, fetch, error),
@@ -552,6 +611,7 @@ export class Windows {
     const edge = this.#edges[dir];
     if (edge.fetch !== fetch) return;
     fetch.checked = part.checked;
+    fetch.waits = part.end === 'pending' && part.records.length === 0;
     if (part.end !== 'pending') edge.fetch = null;
     if (part.end === 'end') edge.ended = true;
     // The server never does this. It would be asked again with every frame.
@@ -674,6 +734,10 @@ export class Windows {
     const edge = this.#edges[1];
     let from = edge.ended ? this.#records.at(-1) : undefined;
     edge.ended = false;
+    if (this.#stopped !== null) {
+      this.#miss(end);
+      return;
+    }
     // Not only the last one: an answer can bring records of the new part before the page
     // is told of it, and one from before that can put an older line back above them.
     for (let at = this.#records.length - 1; at >= 0; at--) {
@@ -764,7 +828,13 @@ export class Windows {
     // `isOld`: the file has grown since the request.
     on: { part(part: WindowPart, isOld: boolean): void; failed(error: RequestError): void },
   ): Running {
-    const running: Running = { stop: nothing, checked: 0, growth: this.#growth, end: this.#endOfFile };
+    const running: Running = {
+      stop: nothing,
+      checked: 0,
+      waits: false,
+      growth: this.#growth,
+      end: this.#endOfFile,
+    };
     if (this.#isOver) return running;
     const fields = { view: this.view.id, from, dir, count, inclusive, ...(this.#whole && { whole: true }) };
     const cancel = this.#client.window(fields, {

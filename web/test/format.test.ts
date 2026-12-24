@@ -31,3 +31,15 @@ it('the other texts are those of the preview', () => {
   }
   expect(ours.plural(2, 'entry', 'entries')).toBe('2 entries');
 });
+
+it('a percentage is written one way, without zeros at its end', () => {
+  // "up to 2 decimals" (UI reference, section 5)
+  expect([0.001, 0.031, 0.0312, 0.1, 0.5].map((share) => ours.formatPercent(share, 2))).toEqual([
+    '0.1%',
+    '3.1%',
+    '3.12%',
+    '10%',
+    '50%',
+  ]);
+  expect(ours.formatPercent(0.1, 0)).toBe('10%');
+});

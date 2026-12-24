@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pathInside, pathText } from '../src/paths.ts';
+import { pathInside, pathText, suggestedName } from '../src/paths.ts';
 import type { ContainerPath, ValuePath, ViewKind, ViewRecord } from '../src/protocol/index.ts';
 
 const record = (fields: Partial<ViewRecord>): ViewRecord => ({
@@ -37,5 +37,19 @@ describe('a path as text', () => {
     [[], '.'],
   ])('%j', (steps, text) => {
     expect(pathText(steps)).toBe(text);
+  });
+});
+
+describe('the name of an export', () => {
+  // As the server calls a download: the last extension is cut, whatever it is.
+  it.each([
+    ['events.jsonl', 'events.filtered.jsonl'],
+    ['events.log', 'events.filtered.jsonl'],
+    ['a.b.json', 'a.b.filtered.jsonl'],
+    ['Data.NDJSON', 'Data.filtered.jsonl'],
+    ['data', 'data.filtered.jsonl'],
+    ['.hidden', '.hidden.filtered.jsonl'],
+  ])('%s', (name, suggested) => {
+    expect(suggestedName(name)).toBe(suggested);
   });
 });

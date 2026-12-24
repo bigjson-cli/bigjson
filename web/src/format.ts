@@ -18,7 +18,9 @@ export function formatPercent(share: number, digits = 1): string {
   const smallest = 10 ** -digits;
   if (percent < smallest) return `<${smallest}%`;
   if (percent > 100 - smallest) return `>${(100 - smallest).toFixed(digits)}%`;
-  return `${percent.toFixed(digits).replace(/\.0+$/, '')}%`;
+  const written = percent.toFixed(digits);
+  // Zeros at the end say nothing: up to so many decimals.
+  return `${digits > 0 ? written.replace(/\.?0+$/, '') : written}%`;
 }
 
 /** A share estimated from a sample. "All of them" needs no sign. */
