@@ -233,7 +233,9 @@ impl Drop for Search {
 }
 
 /// All matches in file order. It waits for the pass, and it asks for the chunks
-/// that it needs. So it needs the threads in [`Passes::work`].
+/// that it needs. So it needs the threads in [`Passes::work`], and an index that
+/// runs or is complete: see [`Passes`] about one that fails, and
+/// [`Passes::grown`] about a file that grows meanwhile.
 pub struct InOrder {
     search: Search,
 }

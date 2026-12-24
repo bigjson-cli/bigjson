@@ -322,9 +322,9 @@ fn searches_take_turns() {
     wait_for("both", || lock(&one.walks).len() == 20);
     let walks = lock(&one.walks);
     let names: String = walks.iter().map(|(name, _)| &name[2..3]).collect();
-    // `e` is the old one, `h` the new one. That catches up first, and from there
-    // on they take turns.
-    assert_eq!(names, "eeeeehhhhhehehehehehe"[..20].to_owned());
+    // `e` is the old one, `h` the new one. That does not get what the old one had
+    // before it came: they take turns at once.
+    assert_eq!(names, "eeeee".to_owned() + "eheheheheh" + "hhhhh");
 }
 
 #[test]
@@ -1681,4 +1681,142 @@ fn a_new_search_wakes_the_threads() {
     let _search = filtered.search(CHUNK, Direction::Forward, true);
     wait_for("its chunk", || filtered.count().checked == 8);
     assert_eq!(file.walked(), [1]);
+}
+
+/// A stream of searches takes no more than every second chunk from an export.
+#[test]
+fn an_export_goes_on_while_searches_keep_coming() {
+    let passes = Passes::new();
+    let export = Spy::new("export", lines(numbered(400, |_| false)), Gate::shut());
+    let beside = |text| {
+        Arc::new(Spy {
+            name: "search",
+            walks: Arc::clone(&export.walks),
+            gate: Gate::open(),
+            asked: AtomicUsize::new(0),
+            inner: lines(text),
+        })
+    };
+    let filtered = open(&passes, &export, "x", starts_with_x());
+    filtered.stop_counting();
+    let _all = filtered.in_order();
+    let _workers = workers(&passes, 1);
+    // It has had many chunks already.
+    export.gate.let_through(99);
+    wait_for("many chunks", || export.walked().len() == 100);
+
+    // Long ones, and short ones that end with their first chunk.
+    let (long, short) = (
+        beside(numbered(20, |_| false)),
+        beside(numbered(60, |_| true)),
+    );
+    let found = open(&passes, &short, "x", starts_with_x());
+    found.stop_counting();
+    let none = open(&passes, &long, "x", starts_with_x());
+    none.stop_counting();
+    let first = none.search(0, Direction::Forward, true);
+    export.gate.let_through(usize::MAX);
+    wait_for("the long search", || long.inner.progress().done);
+    drop(first);
+    for chunk in 0..60 {
+        let from = chunk * CHUNK;
+        assert_eq!(
+            search(&found, from, Direction::Forward, 1),
+            (vec![from], End::More)
+        );
+    }
+    let walks = lock(&export.walks);
+    let last = walks.iter().rposition(|(name, _)| *name == "search");
+    let (mut exported, mut searched) = (0, 0);
+    for (name, _) in &walks[100..last.expect("there are some")] {
+        if *name == "search" {
+            searched += 1;
+        } else {
+            exported += 1;
+        }
+        assert!(
+            searched <= exported + 1,
+            "{searched} for searches, {exported} for the export"
+        );
+    }
+    assert_eq!(searched, 79);
+}
+
+/// A search that had enough for a long time does not make up for it.
+#[test]
+fn a_search_that_goes_on_makes_up_for_nothing() {
+    let passes = Passes::new();
+    let one = Spy::new("one", lines(numbered(40, |n| n == 0)), Gate::open());
+    let other = Arc::new(Spy {
+        name: "other",
+        walks: Arc::clone(&one.walks),
+        gate: Gate::shut(),
+        asked: AtomicUsize::new(0),
+        inner: lines(numbered(40, |_| false)),
+    });
+    let first = open(&passes, &one, "x", starts_with_x());
+    first.stop_counting();
+    let mut early = first.search(0, Direction::Forward, true);
+    let _workers = workers(&passes, 1);
+    wait_for("its first chunk", || one.walked() == [0]);
+    let second = open(&passes, &other, "x", starts_with_x());
+    second.stop_counting();
+    let _long = second.search(0, Direction::Forward, true);
+    other.gate.let_through(19);
+    wait_for("many chunks", || other.walked().len() == 20);
+    let found = early.next(5, &Cancel::new()).expect("it reads");
+    assert_eq!((starts(&found.records), found.end), (vec![0], End::Pending));
+    other.gate.let_through(usize::MAX);
+    wait_for("both", || lock(&one.walks).len() == 80);
+    let walks = lock(&one.walks);
+    let names: String = walks[21..].iter().map(|(name, _)| &name[2..3]).collect();
+    // `e` is the early one. It is also the older one, so it begins.
+    assert_eq!(names, "eh".repeat(20) + &"e".repeat(19));
+}
+
+/// The signal does not depend on the test: it is asked before each record.
+#[test]
+fn a_test_that_ignores_the_signal_is_stopped() {
+    let passes = Passes::new();
+    // All of them are in one read.
+    let text = "x\n".repeat(2_000);
+    let file = Arc::new(crate::jsonl::Lines::with_chunks(
+        Arc::new(text.into_bytes()),
+        0,
+        4_096,
+        4_096,
+    ));
+    let began = Arc::new(AtomicBool::new(false));
+    let own = Arc::clone(&began);
+    let test = Asks::new(move |_, cancel| {
+        own.store(true, Ordering::SeqCst);
+        wait_for("the signal", || cancel.is_cancelled());
+        verdict(true)
+    });
+    let filtered = open(
+        &passes,
+        &file,
+        "x",
+        Arc::clone(&test) as Arc<dyn RecordTest>,
+    );
+    let _workers = workers(&passes, 1);
+    wait_for("the first record", || began.load(Ordering::SeqCst));
+    drop(filtered);
+    another_pass_runs(&passes);
+    assert_eq!(test.calls(), 1);
+}
+
+#[test]
+fn a_closed_container_does_not_count() {
+    let passes = Passes::new();
+    let file = lines(numbered(3, |_| true));
+    {
+        let _workers = workers(&passes, 1);
+        wait_until_done(&open(&passes, &file, "a", starts_with_x()));
+    }
+    assert!(passes.kept_bytes() > 0);
+    drop(file);
+    // Nothing else happens in between.
+    assert_eq!(passes.kept_bytes(), 0);
+    assert!(passes.state().passes.is_empty());
 }

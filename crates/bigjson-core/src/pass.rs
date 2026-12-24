@@ -106,6 +106,25 @@ pub struct Verdict {
 }
 
 /// All passes of the program.
+///
+/// What the caller has to do:
+///
+/// - It runs [`Container::index`] beside a pass. When that fails, or is never
+///   called, a container in a document gets no more chunks, and a pass or an
+///   [`InOrder`] waits for them until it is cancelled. So after an error of `index`
+///   it calls [`forget`](Self::forget).
+/// - It calls [`grown`](Self::grown) after
+///   [`Lines::grow`](crate::jsonl::Lines::grow), and `forget` when the file was
+///   changed in another way.
+/// - It calls `forget` when it closes a container. Nothing tells the passes that
+///   the last [`Arc`] of a container is gone: its results would take memory until
+///   the next chunk of any pass is done, a [`Filtered`] is opened or dropped, or
+///   [`kept_bytes`](Self::kept_bytes) is asked.
+///
+/// A test, a [`News`] and the reason of an error may own anything, also a
+/// [`Filtered`]: they are never called or dropped while the passes are locked. Only
+/// the questions of a [`Container`] about its chunks, its extent and its progress
+/// are asked then, so these must not ask the passes.
 pub struct Passes {
     /// Never held while the file is read, a record is tested or [`News`] is
     /// called.
@@ -269,6 +288,11 @@ impl Passes {
     ///
     /// Such are the last old chunk, when it was not full, and the one in which the
     /// last old record starts, when that had no line end.
+    ///
+    /// A [`Search`] or an [`InOrder`] that is under way goes on into the new part,
+    /// but not back. So what it finds in all can differ from that of a new one in
+    /// one record: the old last line, when it had no line end. It was handed out
+    /// as it was then, or passed over because it did not match.
     pub fn grown(&self, container: &Arc<dyn Container>) {
         let news = self.state().grown(container);
         self.work.notify_all();
@@ -285,9 +309,15 @@ impl Passes {
         drop(gone);
     }
 
-    /// The bytes that the results of all passes take, those in use included.
+    /// The bytes that the results of all passes take, those in use included. Results
+    /// of containers that are closed are dropped first.
     pub fn kept_bytes(&self) -> u64 {
-        self.state().bytes()
+        let (gone, bytes) = {
+            let mut state = self.state();
+            (state.clean(self.max_bytes), state.bytes())
+        };
+        drop(gone);
+        bytes
     }
 }
 
@@ -413,7 +443,8 @@ pub struct Count {
     /// unknown result.
     pub too_large: u64,
     /// Matches that are broken records. One above that size is not read, so it
-    /// does not count here.
+    /// does not count here. An export does read it, so this is no upper bound for
+    /// what [`export`](crate::save::export) leaves out of a JSON array.
     pub broken: u64,
     /// The time in which the pass worked, without its pauses.
     pub elapsed: Duration,
