@@ -698,11 +698,11 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `export` | `view`, `format`: `jsonl` or `json`, `path?`, `overwrite?` | `records`, `skipped`, `path` or `download` | 2 |
 | `cancel` | `target` | empty | 1 |
 | `session.list` | | `folder`, `sessions` (`id`, `name`, `state`, `files`, `first`, `bytes`, `usedAt`) | 2x |
-| `session.open` | `id` or `null`, `force?` | `session` (`id`, `name`, `view`, `missing`) or `null` | 2x |
+| `session.open` | `session` (an id) or `null`, `force?` | `session` (`id`, `name`, `folder?`, `view`, `missing`) or `null` | 2x |
 | `session.create` | `name`, `files`: `current` or `none`, `force?` | `session` | 2x |
-| `session.rename` | `id`, `name` | empty | 2x |
-| `session.duplicate` | `id`, `name` | `id` | 2x |
-| `session.delete` | `id` | empty | 2x |
+| `session.rename` | `session`, `name` | empty | 2x |
+| `session.duplicate` | `session`, `name` | `id` | 2x |
+| `session.delete` | `session` | empty | 2x |
 | `session.save` | `view` (`active`, `places`: `file`, `container`, `filter?`, `anchor?`, `fraction`) | empty | 2x |
 | `session.mend` | `files`, `how`: `open`, `move` or `remove`, `path?` | empty | 2x |
 | `index.list` | `file`, `container` | `file`, `container`, `records`, `fields`, `refused?` | 2x |
@@ -760,9 +760,9 @@ Details:
 Sessions, indexes and storage:
 
 - **`state`** of a session is `free`, `open` (here), `elsewhere` (in another bigjson) or `damaged`. `first` has the names of the first three files, and `bytes` is the size of the whole folder.
-- **`session.open`** and **`session.create`** act for all tabs ([section 14a](#14a-sessions), "Switching"). The answer comes when the files are open or are in `missing`. `files.updated` and `session.updated` follow. Failures: `not_found`, `session_busy`, `session_damaged`, `busy`; for `create` also `bad_name` and `exists`. After a failure nothing has changed. With `id: null` no session and no file is open afterwards.
+- **`session.open`** and **`session.create`** act for all tabs ([section 14a](#14a-sessions), "Switching"). The answer comes when the files are open or are in `missing`. `files.updated` and `session.updated` follow. Failures: `not_found`, `session_busy`, `session_damaged`, `busy`; for `create` also `bad_name` and `exists`. After a failure nothing has changed. With `session: null` no session and no file is open afterwards.
 - **`session.create`** with `current` closes nothing: the open files, and the views, stay as they are ([section 14a](#14a-sessions), "A session from open files").
-- **`id`** of a session is the name of its folder. bigjson takes it from the page only when it has the form of a name that it makes itself. Anything else is `not_found`, before the disk is touched.
+- **`id`** of a session is the name of its folder. A request names the session in `session`, because `id` is the number of the request. bigjson takes it from the page only when it has the form of a name that it makes itself. Anything else is `not_found`, before the disk is touched.
 - **`session.rename`** and **`session.duplicate`** fail with `bad_name` or `exists`. **`session.delete`** of the session that is open here fails with `busy`, and of one that is open elsewhere with `session_busy`. A duplicate has the same files, filters, copies and indexed fields. The indexes themselves are built when it is opened.
 - **`session.save`** carries what a tab shows. The page sends it 2 seconds after the last change, at most every 5 seconds, and when it becomes hidden. The tab that made a session sends it at once after the answer to `session.create`, because nothing else would tell the server what is on the screen. Without an open session it fails with `no_session`. Files in it that are not open are left out.
 - **`folder?`** of the open session (`hello`, `session.updated`) is the folder of sessions, only when it was given with `--session-dir`. The page needs it for the command that starts bigjson again.
@@ -1709,6 +1709,7 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 6 | The index is saved for files of 256 MiB or more, in the cache | The same without a session. In a session, for every file of 1 MiB or more, in the session, and it goes on after the file has grown | Reopening a session is to be instant. Below 1 MiB a saved index saves nothing |
 | 11 | Save starts the passes again | In a session it also builds the field indexes again | An index describes one state of the file |
 | 12 | No messages for sessions, indexes and storage | 15 requests, 2 events, `session` in `hello`, `indexes` of a file, `unindexed` in a view, `fromIndex` in `view.count`, 6 codes | The page manages them |
+| 12 | `session.open`, `session.rename`, `session.duplicate` and `session.delete` have a field `id` for the session | The field is `session` | `id` is the number of every request |
 | 12 | The filter history belongs to the user | While a session is open, the history is the session's | The owner wants it so |
 | 13 | No options for sessions | `--session`, `--session-dir`, `--sessions` | Section 14a |
 | 14 | Copies are deleted after 7 days, and that of standard input when bigjson ends | Not those in a session | The session would lose its file |

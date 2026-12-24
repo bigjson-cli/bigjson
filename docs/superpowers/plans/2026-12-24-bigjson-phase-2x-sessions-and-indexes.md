@@ -681,6 +681,8 @@ impl FieldReader {
 
 Fields, failures and rules are in the spec, section 12, "Sessions, indexes and storage". `protocol/sessions.rs`:
 
+A request names a session in the field `session`, because `id` is the number of the request in the same JSON object. The Rust field is called `id` all the same. In answers and events the field is `id`.
+
 ```rust
 /// The name of a session's folder. It stays when the session is renamed. Taken from
 /// the page only when it has the form of a folder name that bigjson makes; anything
@@ -736,7 +738,7 @@ pub enum SessionState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SessionOpen {
     /// `null` leaves the session: no session and no file is open then.
-    #[serde(deserialize_with = "nullable")]
+    #[serde(rename = "session", deserialize_with = "nullable")]
     pub id: Option<SessionId>,
     /// Stops the exports that run. Without it they are the reason for `busy`.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -772,6 +774,7 @@ pub enum SessionFiles {
 /// `session.rename`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SessionRename {
+    #[serde(rename = "session")]
     pub id: SessionId,
     pub name: String,
 }
@@ -780,6 +783,7 @@ pub struct SessionRename {
 /// fields. The indexes themselves are built when it is opened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SessionDuplicate {
+    #[serde(rename = "session")]
     pub id: SessionId,
     pub name: String,
 }
@@ -794,6 +798,7 @@ pub struct SessionDuplicateAnswer {
 /// the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SessionDelete {
+    #[serde(rename = "session")]
     pub id: SessionId,
 }
 
@@ -1079,7 +1084,7 @@ pub struct StorageClearAnswer {
 }
 ```
 
-The table of requests, after `"schema.infer"`:
+The table of requests, after `"cancel"`, as in the spec:
 
 ```rust
 SessionList "session.list" => SessionListAnswer;
@@ -1380,7 +1385,7 @@ After the merge of w nobody edits `app.ts`, `layout.ts`, `panels.ts` or the HTML
 | Test | Input | Result |
 |---|---|---|
 | `mending_names_files_and_says_how` | `files` with two paths and `open`; `move` with `path` | as shown under "Seams"; no field `path` in the first |
-| `a_session_is_left_with_null` | `{"op":"session.open","id":null}`; the same without `id` | read; refused |
+| `a_session_is_left_with_null` | `{"op":"session.open","session":null}`; the same without `session` | read; refused |
 | `force_is_left_out_when_it_is_off` | `SessionOpen` with `force` false and true | no field; `"force":true` |
 | `a_missing_file_says_why` | `why` as `not_found` and as `held` | `"why":"not_found"`, `"why":"held"`; both read back as they were |
 | `a_place_leaves_out_what_it_has_not` | a `SessionPlace` without filter and anchor | neither field |
@@ -1943,7 +1948,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `a_refused_switch_changes_nothing` | busy elsewhere, damaged, no such id | the failure; files, views and counts go on |
 | `standard_input_is_a_reason_to_ask` | `session.open` while it arrives, in a session and in none; after its end, in none and in a session; each with `force` | `busy` three times, not the fourth; with `force` the reading ends; the copy in the session stays with what has arrived, the other is deleted |
 | `an_export_is_a_reason_to_ask` | an export held at a gate | `busy`; with `force` it ends with `cancelled` and leaves no file |
-| `leaving_opens_nothing` | `id: null` | no files; the user's own history again; the state has all files |
+| `leaving_opens_nothing` | `session: null` | no files; the user's own history again; the state has all files |
 | `a_close_just_before_a_switch` | `file.close` and `session.open` within 20 ms | no page gets a list with a file of the old session after `session.updated`; the state of the old session does not have the closed file |
 | `the_same_session_again_does_nothing` | `open` with the id of the open one | the answer; no event; the views stay |
 | `two_switches_at_once` | two tabs ask for two sessions | one after the other; the last one is open; no lock is left behind |
