@@ -1112,10 +1112,14 @@ Acceptance:
 | Inside a record, a member with a duplicate key that a path does not name can be changed only by a raw edit, so not in a record above 1 MiB | Paths name the last one. In an object whose text is larger than 64 MiB, a path names the first member with that name. |
 | Bulk changes wait for the complete count | Section 10 |
 | Patterns: no look-around, no back-references | Section 8 |
+| At most 100 regular expressions in one filter | One with more is refused |
+| A filter text of at most 1 MiB | A longer one is refused, also for the history |
+| The texts of the filter history take at most 4 MiB together | The oldest ones without a star are dropped first. If the starred ones leave no room, a used filter is not added. |
 | Outside schema references are not followed | `$defs` work |
 | At most 1,000 violation kinds counted separately | Section 9 |
 | Export as a JSON array leaves broken records out | Their number is shown. Export as JSONL keeps them. |
 | Field list, suggestions and inferred schemas come from a sample | At most 20,000 records; marked `≈`, unless the sample holds every record |
+| At most 10,000 fields in the field list; inside one field at most 1,000 names; no path with more than 64 steps or 4 KiB of names | `partly` in the answer to `profile.get` tells that fields are left out |
 | The kind of a file can be guessed wrong if its JSONL has one line or a broken first line, and its name does not end in `.jsonl` or `.ndjson` | "Reopen as JSONL" or `--as` |
 | No encryption with `--host` | bigjson warns |
 | On a computer shared with other people, the link with its token can show in the list of running programs while the browser starts | `--no-open` avoids that |
@@ -1274,3 +1278,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 8, 12 | Nothing about the profile of a file that grows | It is taken again after growth by a tenth, or by any amount if it covered the whole file and had fewer than 1,000 records; `profile.ready` tells it | In a small file each new record can change the profile much; a log that grows all the time costs one sample for each tenth |
 | 11 | Nothing about exporting records that span several lines, members, or to a file that is open | One line for each record; only the values of members; never over an open file | JSONL has one record per line; the names would need an object, which is no list; the export holds only a part of the file |
 | 19 | Two open points for phase 2: the texts to mark, and the filter history of two tabs | They are gone | Section 12 settles both |
+| 20 | No limits for the regular expressions, the length of a filter, the size of the history and the number of fields | 100 regular expressions; 1 MiB for a filter, 4 MiB for the history; 10,000 fields, 1,000 names in one field, 64 steps and 4 KiB for a path | Each regular expression takes memory; the history must fit in one message; a file can have any number of names |
