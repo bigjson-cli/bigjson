@@ -434,6 +434,47 @@ fn a_name_is_needed() {
 }
 
 #[test]
+fn a_name_that_windows_cannot_have_is_refused() {
+    let place = Place::new();
+    let access =
+        |name: &str| both(&place).map(|access| access.resolve_new(&Path::new("in").join(name)));
+    let refusal = Failure::new(
+        ErrorCode::NotFound,
+        "The path does not end with the name of a file",
+    );
+    for name in [
+        "CON",
+        "con",
+        "PRN",
+        "Aux",
+        "NUL",
+        "nul.json",
+        "Nul.tar.gz",
+        "nul .json",
+        "COM1",
+        "com9",
+        "LPT1.jsonl",
+        "lpt9",
+        "COM\u{b2}",
+        "a.",
+        "a.json..",
+        "a ",
+        "a.json ",
+    ] {
+        for refused in access(name) {
+            assert_eq!(refused, Err(refusal.clone()), "{name:?}");
+        }
+    }
+    for name in [
+        "CONSOLE", "con1", "a.con", "COM", "COM0", "COM10", "lpt.json", "nul_", ".nul", " a", ".a",
+    ] {
+        for new in access(name) {
+            assert_eq!(new, Ok(place.at("in").join(name)), "{name:?}");
+        }
+    }
+}
+
+#[test]
 fn a_folder_that_is_not_there() {
     let place = Place::new();
     for access in both(&place) {
