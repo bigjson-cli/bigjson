@@ -1284,3 +1284,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 8, 12 | All shares are exact when the sample holds every record; nothing about estimated numbers | The median, the 95th percentile and the suggestion that rests on it can still be estimates; `estimated?` tells it | With very many numbers only a part of them is kept |
 | 19 | No message tells the page that a new profile is there | `profile.ready` does after growth; open are a bulk change, an undo of one, and Save | Phase 2 takes the profile again after growth |
 | First page, 23 | All corrections come from planning phase 0 | They come from phases 0, 1 and 2 | The table has rows from all three |
+| Conditions reference, 14.5, 14.6 | No error for too many regular expressions or a very long filter | Both, with their messages | The limits of section 20 need them |
