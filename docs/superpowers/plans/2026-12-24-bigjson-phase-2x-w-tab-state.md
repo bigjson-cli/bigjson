@@ -102,6 +102,12 @@ Commit: `feat: add the actions and elements for sessions and indexes`
 - [x] Demo: a session from an open one; a duplicate; a damaged one; `move`; `active`; a missing file that is opened; what is unused; a ready index; the order of `refused`; `unindexed` without a session and with 16 fields
 - [x] Each rule was broken by hand, and a test failed
 
+## For the packages that follow
+
+- **f and g:** `test/backend.ts` is a shared helper. It gained `inTurns` (each message in a turn of its own), `keepsBack` and `letIn` (messages of the server that wait).
+- **f:** draw again on the topic `session`, not when the promise of `mendFiles` settles: that can be just before `missing` is new.
+- **e2:** `files.updated` comes before `session.updated` always, on `session.create` too, also when the list has not changed.
+
 ## At the end
 
 - [x] The demo page in Chromium, both themes, 1280 px and 380 px: a session opened through the class, no message in the console
@@ -114,11 +120,11 @@ Commit: `feat: add the actions and elements for sessions and indexes`
 
 Further decisions:
 
-- **When a place is restored.** When the session is another one and all files came since the last word about a session, or when other files are missing than before; then for the files that came since. A session made from open files, and a new name, fit neither, so they move nothing.
+- **When a place is restored.** When the session is another one and all files came since the last word about a session, or when other files are missing than before; then for the files that came since. A session made from open files, and a new name, fit neither, so they move nothing. In the tab that makes one from open files, all of them count as its own, whoever has opened them.
 - **What the user does in between.** A file that was opened here is left alone. One that was moved (scrolled, filtered, zoomed) is left alone from the next `files.updated` on. A move between the list of another session and its `session.updated`, which follows at once, does not count: a turn of the wheel in that moment would lose the place for good.
 - **A file is held back** from the start of a request that opens, makes or mends until its `session.updated` is there. A tab that did not ask cannot know what comes; there the first view is replaced by the restored one.
 - **`openSession` and `createSession` settle when this tab has the session of the answer**, not at any `session.updated`: that of another tab can come in between. `mendFiles` waits for the event. All three end too when the connection is lost, and 5 seconds after the answer if no event comes. The session that is open already, and leaving without one, ask nothing.
-- **Nothing is saved while the own switch runs.** The server could take it for a view of the new session. After a refused switch it is made up for.
+- **Nothing is saved while the own switch runs.** The server could take it for a view of the new session. After a refused switch it is made up for. When the event is late, saving waits for it, or for the next connection.
 - **"The user did something"** is a pointer press, a key, a turn of the wheel, or an action of `Session` that changes what is shown. It counts until another session comes.
 - **What counts as new on the screen:** the file, the container, the filter, the top line. The share alone does not count: it changes when a file grows, in tabs that nobody uses.
 - **The name of a restored list.** A session names a list in a document by an id. The page asks once more for `profile.get` of the document and takes the name from its members. For a record of lines the breadcrumb says `record`: nothing tells its number.

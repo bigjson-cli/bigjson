@@ -623,6 +623,8 @@ export class Session {
   async createSession(name: string, files: SessionFiles, force = false): Promise<void> {
     await this.#saveNow();
     const fields = { name, files, ...(force && { force }) };
+    // These files stay, whoever has opened them: their places are those of this tab.
+    if (files === 'current') this.#arrived.clear();
     await this.#switch(async () => {
       const answer = await this.client.request('session.create', fields);
       if (files === 'current') {
@@ -714,7 +716,9 @@ export class Session {
   async #saveNow(): Promise<void> {
     // Without a connection it waits for the next one. While another session is being opened,
     // the server might take it for a view of that one.
-    if (this.#unsentSince === null || this.client.state !== 'open' || this.#switching > 0) return;
+    // Its event can come late, after the waiting for it has ended.
+    const isSwitching = this.#switching > 0 || (this.#asked !== null && this.#asked !== this.#saved?.id);
+    if (this.#unsentSince === null || this.client.state !== 'open' || isSwitching) return;
     await this.#sendView();
   }
 
@@ -1361,6 +1365,7 @@ export class Session {
       this.#takeFiles(client.hello?.files ?? []);
       this.#held -= 1;
       this.#takeSession(client.hello?.session ?? null, { isBack: true });
+      this.#asked = null; // whatever became of it, this is the session now
       if (active && active === this.#active) this.#show();
       else this.#showAny();
       this.#planSave();

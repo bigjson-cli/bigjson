@@ -1043,6 +1043,174 @@ describe.each([
     expect(file(DOCUMENT).place.filter?.text).toBe('n >= 100'); // the others are where they were
   });
 
+  /** An empty session is open here. Another tab opens files in it, and tells a place of the first one. */
+  async function openedElsewhere(files = [NUMBERS, OTHER]) {
+    const shown = await show({ sessions: [{ name: 'blank', files: [], state: 'open' }, LATER] });
+    const tab = await second(shown);
+    await tab.session.openFiles(files);
+    await until(() => shown.numbers()[0] === '1', 'the file');
+    await settle();
+    const tell = async () => {
+      const places = [{ file: NUMBERS, container: [], filter: 'n >= 5', fraction: 0 }];
+      await tab.session.client.request('session.save', { view: { active: OTHER, places } });
+    };
+    return { ...shown, tab, tell };
+  }
+
+  it('a session from files that another tab has opened keeps the filter of this one', async () => {
+    const { session, backend, numbers, tell } = await openedElsewhere();
+    await session.setFilter('n >= 77');
+    await until(() => numbers()[0] === '78', 'the filter');
+    await tell();
+    session.draftFilter('typed');
+    const { place } = session;
+    backend.sent.length = 0;
+    await session.createSession('mine', 'current');
+    await settle();
+    expect(session.place).toBe(place);
+    expect(session.place).toMatchObject({ filter: { text: 'n >= 77' }, draft: 'typed' });
+    expect(backend.count('view.open')).toBe(0);
+    // What was not sent yet goes to the session of before, and then all of it to the new one.
+    const saved = backend.requests('session.save').map(({ view }) => view);
+    expect(saved.map(({ active }) => active)).toEqual([NUMBERS, NUMBERS]);
+    expect(saved.map(({ places }) => places[0]?.filter)).toEqual(['n >= 77', 'n >= 77']);
+  });
+
+  it('a session from files that another tab has opened keeps what was only looked at', async () => {
+    const { session, backend, tell } = await openedElsewhere();
+    await tell();
+    const { place } = session;
+    backend.sent.length = 0;
+    await session.createSession('mine', 'current');
+    await settle();
+    expect(session.place).toBe(place);
+    expect(session.place?.filter).toBeNull();
+    expect(backend.count('view.open')).toBe(0);
+  });
+
+  it('a file of another tab stays where it is when others were here before', async () => {
+    const shown = await show({ sessions: [WORK] });
+    const { session, file } = shown;
+    const tab = await second(shown);
+    await session.close(file(OTHER));
+    await tab.session.openFiles([OTHER]);
+    await until(() => paths(session).includes(OTHER), 'the file');
+    const { place } = session;
+    // It is made without a session in between, so the view of the event is told by hand.
+    const places = [NUMBERS, OTHER].map((path) => ({
+      ...{ file: path, container: [], filter: 'n == 2', fraction: 0 },
+    }));
+    const view = { active: OTHER, places };
+    shown.backend.push({ ev: 'session.updated', session: { id: 'made-1', name: 'made', view, missing: [] } });
+    expect(session.saved?.name).toBe('made');
+    expect(session.place).toBe(place);
+    expect(file(OTHER).place.filter).toBeNull();
+  });
+
+  it('a new name moves no file that another tab has opened', async () => {
+    const { session, tab, tell } = await openedElsewhere();
+    await tell();
+    const { place } = session;
+    await tab.session.renameSession(session.saved?.id ?? '', 'job');
+    await until(() => session.saved?.name === 'job', 'the name');
+    await settle();
+    expect(session.saved?.view.places).toHaveLength(1);
+    expect(session.place).toBe(place);
+    expect(session.place?.filter).toBeNull();
+  });
+
+  it('a file that is chosen before the event stays on the screen', async () => {
+    const all: DemoSession = { ...WORK, name: 'all', files: [NUMBERS, DOCUMENT, OTHER] };
+    const shown = await show({ sessions: [{ ...EMPTY, state: 'open' }, all] });
+    const { session, backend, file } = shown;
+    const tab = await second(shown);
+    const id = await shown.idOf('all');
+    backend.keepsBack = (message) => 'ev' in message && message.ev === 'session.updated';
+    await tab.session.openSession(id);
+    await until(() => active(session) === NUMBERS && session.files.length === 3, 'the files');
+    session.activate(file(OTHER));
+    backend.letIn();
+    await until(() => session.saved?.name === 'all', 'the event');
+    await settle();
+    expect(active(session)).toBe(OTHER);
+    expect(file(DOCUMENT).place.filter?.text).toBe('n >= 100');
+  });
+
+  it('a file of another tab stays where it was scrolled to when the connection comes back', async () => {
+    const { session, backend, numbers, wheel, tell } = await openedElsewhere([NUMBERS]);
+    wheel(440);
+    await until(() => numbers()[0] === '21', 'the place');
+    await tell();
+    backend.lose();
+    await until(() => session.client.state === 'open', 'the connection');
+    await settle();
+    expect(session.saved?.view.places).toHaveLength(1);
+    expect(session.place?.filter).toBeNull();
+    expect(numbers()[0]).toBe('21');
+  });
+
+  it('the first drawing after a key is no move', async () => {
+    const shown = await show({ sessions: [{ ...EMPTY, state: 'open' }, WORK] });
+    const { session, backend, numbers } = shown;
+    const tab = await second(shown);
+    const id = await shown.idOf('work');
+    backend.keepsBack = (message) => 'ev' in message && message.ev === 'session.updated';
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    await tab.session.openSession(id);
+    await until(() => active(session) === NUMBERS, 'the files');
+    shown.key('x');
+    backend.release();
+    await until(() => numbers()[0] === '1' && session.place?.anchor !== null, 'the rows');
+    await settle();
+    backend.push({ ev: 'files.updated', files: backend.server.files });
+    backend.letIn();
+    await until(() => session.saved?.name === 'work', 'the event');
+    await settle();
+    expect(shown.file(NUMBERS).place.anchor?.id).toBe(idIn(NUMBERS, 400));
+  });
+
+  it('what the old session does not know stays here when the event comes late', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    const id = await shown.idOf('empty');
+    const { sent, pass } = await clock(backend);
+    backend.keepsBack = (message) => 'ev' in message && message.ev !== 'error';
+    const opened = session.openSession(id);
+    await pass(1_000);
+    shown.wheel(100);
+    await pass(20_000); // the waiting has ended
+    await opened;
+    hide('hidden');
+    await pass(10);
+    hide('visible');
+    expect(sent).toEqual([]);
+    backend.letIn();
+    await pass(1_000);
+    expect(session.saved?.name).toBe('empty');
+    void session.setFilter('n == 2'); // from here on it is saved again
+    await pass(20_000);
+    expect(sent.map(({ view }) => view.active)).toEqual([OTHER]);
+  });
+
+  it('it is saved again when the connection came back and the switch did not happen', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    const { sent, pass } = await clock(backend);
+    const { reply } = backend;
+    // The answer says one thing, and `hello` another.
+    const answer = { session: { id: 'never-1', name: 'never', view: VIEW, missing: [] } };
+    backend.reply = (message) => (message.op === 'session.open' ? answer : reply(message));
+    const opened = session.openSession('never-1');
+    await pass(100);
+    backend.lose();
+    await pass(5_000);
+    await opened;
+    expect(session.saved?.name).toBe('work');
+    shown.wheel(100);
+    await pass(20_000);
+    expect(sent).toHaveLength(1);
+  });
+
   it('a lost connection ends the waiting for mended files too', async () => {
     const { session, backend } = await show({
       sessions: [{ ...WORK, held: [DOCUMENT], state: 'open' }],
