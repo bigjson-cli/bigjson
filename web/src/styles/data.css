@@ -1,5 +1,9 @@
 /* biome-ignore-all lint/style/noDescendingSpecificity: the rules stand part by part, as in the preview; parts that never meet cannot overrule each other. */
 /* Rows of data and the scrollbar. */
+/* The text in the filter was refused: these are the rows of the filter before it. */
+.viewport.stale .flow {
+  opacity: 0.6;
+}
 .viewport .flow.waiting {
   opacity: 0.35;
   pointer-events: none;
@@ -31,6 +35,19 @@
 }
 .row.current {
   background: var(--bg-hover);
+}
+/* Where "Show in context" has led. With reduced motion it is `found`, and stands still. */
+.row.found {
+  background: var(--accent-soft);
+}
+.row.flash {
+  animation: flash 900ms ease-in;
+}
+@keyframes flash {
+  from,
+  40% {
+    background: var(--accent-soft);
+  }
 }
 .gut {
   position: relative;
@@ -205,6 +222,14 @@
   text-decoration: underline;
 }
 
+/* What the filter looks for. It takes no room, so that a mark that comes later moves nothing. */
+mark {
+  border-radius: 2px;
+  background: var(--mark-bg);
+  box-shadow: inset 0 -1px var(--mark-line);
+  color: inherit;
+}
+
 /* ------------------------------------------------- notes above and below */
 .edge-note {
   height: var(--line);
@@ -235,6 +260,14 @@
 }
 .track.off .thumb {
   visibility: hidden;
+}
+/* Where the matches are. The colour is read by scrollbar.ts. */
+.track canvas {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 3px;
+  color: var(--accent);
 }
 .thumb {
   position: absolute;

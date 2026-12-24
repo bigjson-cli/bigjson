@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 // The top bar, the tab title, the empty screen and the sidebar on a narrow window.
+import { readFile } from 'node:fs/promises';
 import { afterEach, expect, it } from 'vitest';
 import { START_COMMAND } from '../src/banner.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
@@ -85,4 +86,32 @@ it('900 pixels are narrow, 901 are not', async () => {
   expect(open()).toBe(true);
   setWidth(900);
   await until(() => !open(), 'the sidebar to close');
+});
+
+it('the top bar fits in 380 pixels', async () => {
+  // No layout here: the test looks at the rules, and an end-to-end test measures the boxes.
+  const css = await readFile('src/styles/layout.css', 'utf8');
+  const rule = (selector: string, from = css) =>
+    from
+      .slice(from.indexOf(`${selector} {`))
+      .slice(0, from.slice(from.indexOf(`${selector} {`)).indexOf('}'));
+  await openPage({ samples: [events] });
+  for (const width of [380, 320]) {
+    setWidth(width);
+    // The path is what gives way, and says so with `…`; the name is in the tooltip.
+    expect($('file-name').closest('.top-path')).not.toBeNull();
+    expect($('file-name').closest<HTMLElement>('.top-path')?.title).toBe(
+      '/var/log/shop/events-2026-12.jsonl',
+    );
+  }
+  expect(rule('.top-file')).toContain('min-width: 0');
+  expect(rule('.top-path')).toContain('min-width: 0');
+  const name = rule('.top-path strong');
+  for (const part of ['min-width: 0', 'overflow: hidden', 'text-overflow: ellipsis']) {
+    expect(name).toContain(part);
+  }
+  // Everything else keeps its size, and what nobody needs there is gone.
+  for (const fixed of ['.icon-btn', '.btn', '.badge', '.vr']) expect(rule(fixed)).toContain('flex: none');
+  const narrow = css.slice(css.indexOf('@media (max-width: 480px)'));
+  expect(narrow).toMatch(/\.topbar :is\(\.vr, \.btn kbd\)[^{]*\{\s*display: none;/);
 });

@@ -1,9 +1,11 @@
 // The records on screen: joins the window cache, the folds and the scroller, and
 // handles the keys and clicks of the rows.
 
+import { h } from './dom.ts';
 import type { LineRef, Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
 import { buildLines, errorLine, type Line } from './lines.ts';
+import { Marks } from './marks.ts';
 import type { Direction, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { numberText, renderLine } from './render.ts';
 import { Scroller, type Source } from './scroller.ts';
@@ -39,6 +41,7 @@ class Rows implements Source {
   readonly #session: Session;
   readonly #place: Place;
   readonly windows: Windows;
+  readonly #marks: Marks | null;
   /** The oldest first. */
   readonly #entries = new Map<RecordId, Entry>();
   #lineCount = 0;
@@ -49,6 +52,19 @@ class Rows implements Source {
     this.#session = session;
     this.#place = place;
     this.windows = windows;
+    // The status bar tells that a pattern was given up. It looks with every frame.
+    const tell = () => session.emit('frame');
+    this.#marks = place.filter && new Marks(place.filter, undefined, tell);
+  }
+
+  /** Rows were drawn into this element. */
+  drawn(host: HTMLElement): void {
+    this.#marks?.look(host);
+  }
+
+  /** Other rows are shown instead of these. */
+  stop(): void {
+    this.#marks?.stop();
   }
 
   /** Something in the cache is new: every entry is looked at again before it is used. */
@@ -143,7 +159,7 @@ class Rows implements Source {
   }
 
   draw(line: Line): HTMLElement {
-    return renderLine(line, this.windows.record(line.id), this.#session.look.wrap);
+    return renderLine(line, this.windows.record(line.id), this.#session.look.wrap, this.#marks);
   }
 
   next(id: RecordId, dir: Direction): RecordId | 'pending' | 'end' {
@@ -167,6 +183,10 @@ class Rows implements Source {
   }
 
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
+    if (this.hasNoMatch) {
+      found(null);
+      return;
+    }
     this.windows.seek(from, dir, (record) => {
       this.changed(); // the cache is new, and `found` reads it before `onChange` comes
       found(record?.id ?? (this.windows.syntaxError ? NO_RECORD : null));
@@ -182,7 +202,13 @@ class Rows implements Source {
   }
 
   get isEmpty(): boolean {
-    return !this.windows.view.records;
+    return !this.windows.view.records || this.hasNoMatch;
+  }
+
+  /** Every record was counted, and none matches. */
+  get hasNoMatch(): boolean {
+    const { count } = this.#place;
+    return count?.done === true && count.matched === 0;
   }
 
   look(top: RecordId, bottom: RecordId, dir: Direction): void {
@@ -196,9 +222,9 @@ class Rows implements Source {
   }
 
   get note(): string {
-    if (this.isPartly) return 'reading the file…';
     const { checked } = this.windows;
-    return checked > 0 ? `searching… ${formatCount(checked)} records checked` : 'searching…';
+    if (checked > 0) return `searching… ${formatCount(checked)} records checked`;
+    return this.isPartly ? 'reading the file…' : 'searching…';
   }
 
   digits(ids: ReadonlySet<RecordId>): number {
@@ -245,6 +271,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         place.anchor = { ...anchor };
         place.fraction = rows.fraction(anchor.id, 0);
       }
+      const flow = host.querySelector<HTMLElement>('.flow');
+      if (flow) rows?.drawn(flow);
       session.emit('frame');
     },
     current() {
@@ -268,6 +296,39 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   const topRecord = () => (scroller.anchor && rows?.windows.record(scroller.anchor.id)) ?? null;
 
+  // ------------------------------------------------- in place of the records
+
+  const said = h('span');
+  const remedy = h('button.btn', { type: 'button' });
+  const message = h('div.nothing', { role: 'status', hidden: true }, said, remedy);
+
+  /** The container has records, but none of them matches. That it has none at all, `banner.ts` says. */
+  const hasNoMatch = () =>
+    scroller.nothing === 'empty' && Boolean(place?.filter) && rows?.windows.view.records !== 0;
+
+  function tellState(): void {
+    if (session.place?.isBroken) {
+      tellInstead('Something went wrong while filtering', 'Try again', () => session.tryAgain());
+    } else if (place === session.place && hasNoMatch()) {
+      tellInstead('No record matches the filter', 'Clear the filter', () => session.setFilter(''));
+    } else if (!message.hidden) {
+      const hadFocus = message.contains(document.activeElement);
+      message.hidden = true;
+      if (hadFocus) host.focus();
+    }
+  }
+
+  function tellInstead(text: string, action: string, run: () => void): void {
+    said.textContent = text;
+    remedy.textContent = action;
+    remedy.onclick = run;
+    message.hidden = false;
+    if (!message.isConnected) host.append(message);
+  }
+
+  /** The rows are out of date, or something stands over them. */
+  const isOff = () => scroller.waiting || !message.hidden;
+
   // ---------------------------------------------------------------- showing
 
   function show(next: Place): void {
@@ -276,6 +337,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     place = next;
     drag = null;
     const { windows } = next;
+    rows?.stop();
     const shown = windows && new Rows(session, next, windows);
     rows = shown;
     stopListening =
@@ -301,11 +363,26 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     scroller.setWrap(wrap);
   }
 
-  session.on('look', applyLook);
+  session.on('look', () => {
+    applyLook();
+    scroller.recolour(); // the theme may be another one
+  });
+  session.on('count place', () => {
+    scroller.setTicks(session.place?.count?.ticks ?? null);
+    if (!rows || place !== session.place || place?.windows !== rows.windows) return;
+    if (rows.hasNoMatch) {
+      if (scroller.nothing === null) scroller.none();
+    } else if (scroller.nothing === 'empty' && place.count?.matched) {
+      scroller.changed(); // the file grew, and now there is a match
+    }
+  });
+  session.on('frame filter count place', tellState);
+  session.on('filter place', () => host.classList.toggle('stale', Boolean(session.place?.refused)));
   session.on('place', () => {
     if (session.place) return;
     stopListening(); // the last file was closed
     place = null;
+    rows?.stop();
     rows = null;
     scroller.show(null, { anchor: null, fraction: 0, current: null }, false);
   });
@@ -362,7 +439,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     }
     if (drag) drag.to = null;
     if (fraction >= 1) scroller.jump({ fraction: 1 }, -1, 'bottom');
-    else scroller.jump({ fraction }, 1, 'top');
+    else scroller.jump({ fraction }, 1, target === 'first' ? 'select' : 'top');
   }
 
   // ------------------------------------------------------ what a line can do
@@ -402,7 +479,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   host.addEventListener('click', (event) => {
     const target = event.target as Element;
-    const line = scroller.waiting ? null : scroller.lineAt(target);
+    const line = isOff() ? null : scroller.lineAt(target);
     if (!line) return;
     const action = target.closest<HTMLElement>('[data-act]')?.dataset.act;
     if (action) {
@@ -431,10 +508,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   /** For the current line, unless the rows are out of date. */
   const ofCurrent = (run: (line: Line) => void) => () => {
-    if (scroller.current && !scroller.waiting) run(scroller.current);
+    if (scroller.current && !isOff()) run(scroller.current);
   };
   const toNeighbour = (dir: Direction) => () => {
-    if (!scroller.waiting) scroller.selectNeighbour(dir);
+    if (!isOff()) scroller.selectNeighbour(dir);
   };
   const keys: Record<string, (event: KeyboardEvent) => void> = {
     ArrowDown: toNeighbour(1),
@@ -466,16 +543,19 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return record && { record, fraction: scroller.fraction };
     },
     get waiting() {
-      return scroller.waiting;
+      return isOff();
     },
     get nothing() {
-      return scroller.nothing;
+      return hasNoMatch() ? null : scroller.nothing;
     },
     lineAt(element) {
       const line = scroller.lineAt(element);
       return line && refOf(line);
     },
     elementOf: (line) => scroller.elementOf(line),
-    flash() {}, // package 2e
+    flash(id) {
+      const isCalm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      scroller.flash(id, isCalm ? 'found' : 'flash');
+    },
   };
 }

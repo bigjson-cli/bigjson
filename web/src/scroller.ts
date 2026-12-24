@@ -24,6 +24,8 @@ export const LINE = 22;
 const OVERSCAN = 3 * LINE;
 /** Elements kept for reuse. */
 const POOL = 400;
+/** Milliseconds for which a record is pointed out. */
+const FLASH_TIME = 900;
 /** Milliseconds a search may take before the rows on screen count as out of date. */
 const PATIENCE = 150;
 
@@ -83,6 +85,9 @@ interface Layout {
   bottom: number;
 }
 
+/** How a record is pointed out: with a movement, or without. The rules are in data.css. */
+const LOOKS = ['flash', 'found'] as const;
+
 const NO_ROWS: Layout = { rows: [], tail: null, bottom: 0 };
 
 const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === undefined;
@@ -128,6 +133,7 @@ export class Scroller {
   #digits = 0;
   readonly #pool = new Map<string, { line: Line; element: HTMLElement }>();
   #heights = new WeakMap<Line, number>();
+  #flashing: { id: RecordId; look: (typeof LOOKS)[number] } | null = null;
   #isScheduled = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -252,6 +258,18 @@ export class Scroller {
   fail(): void {
     this.#nothing = 'failed';
     this.#clear();
+  }
+
+  /** It is known that no record is left: nothing is looked for any more. */
+  none(): void {
+    if (!this.#source) return;
+    const isSearching = this.#search !== null;
+    this.#search = null;
+    this.#anchor = null;
+    this.#wheel = 0;
+    this.#nothing = 'empty';
+    if (isSearching) this.#source.stopSeek();
+    this.schedule();
   }
 
   setWrap(wrap: boolean): void {
@@ -494,6 +512,18 @@ export class Scroller {
     }
   }
 
+  /** Points a record out for a moment. */
+  flash(id: RecordId, look: (typeof LOOKS)[number]): void {
+    const flashing = { id, look };
+    this.#flashing = flashing;
+    this.schedule();
+    setTimeout(() => {
+      if (this.#flashing !== flashing) return;
+      this.#flashing = null;
+      this.schedule();
+    }, FLASH_TIME);
+  }
+
   // ---------------------------------------------------------------- drawing
 
   schedule(): void {
@@ -535,14 +565,14 @@ export class Scroller {
     this.#wait();
   }
 
-  /** While a search runs, the rows get dim after a while. */
+  /** While a search runs, the rows get dim after a while, and a note over them says how it goes. */
   #wait(): void {
     if (!this.#search) return;
     if (performance.now() - this.#search.since < PATIENCE) {
       this.#wakeAfter(this.#search.since);
       return;
     }
-    if (this.#layout.rows.length === 0) this.#note(this.#tailEl, true);
+    this.#note(this.#layout.rows.length === 0 ? this.#tailEl : this.#headEl, true);
     if (this.#isDim) return;
     this.#setDim(true);
     this.#on.frame();
@@ -632,6 +662,12 @@ export class Scroller {
     let cursor = this.#rowsEl.firstChild;
     shown.forEach((element, index) => {
       element.classList.toggle('current', rows[index]?.line === this.#current);
+      for (const look of LOOKS) {
+        element.classList.toggle(
+          look,
+          this.#flashing?.look === look && rows[index]?.id === this.#flashing.id,
+        );
+      }
       if (element === cursor) cursor = cursor.nextSibling;
       else this.#rowsEl.insertBefore(element, cursor);
     });
@@ -684,9 +720,31 @@ export class Scroller {
     const isAtEnd = tail === 'end' && bottom <= this.#height + 0.5;
     const isAll = isAtEnd && first.index === 0 && first.y === 0 && source.next(first.id, -1) === 'end';
     const top = source.fraction(first.id, first.index / first.lines.length);
-    const end = isAtEnd ? 1 : source.fraction(last.id, (last.index + 1) / last.lines.length);
     this.#fraction = isAll ? 0 : isAtEnd ? 1 : top;
-    this.#bar.update(this.#fraction, end - top, isAll);
+    this.#bar.update(this.#fraction, this.#shareOnScreen(rows.slice(0, rows.indexOf(last) + 1)), isAll);
+  }
+
+  /** The bytes of the records on screen, as a part of all. What a filter hides between them does not count. */
+  #shareOnScreen(rows: readonly Row[]): number {
+    const source = this.#source as Source;
+    let share = 0;
+    rows.forEach((row, index) => {
+      if (rows[index - 1]?.id === row.id) return;
+      const last = rows.findLast(({ id }) => id === row.id) as Row;
+      const count = row.lines.length;
+      share += source.fraction(row.id, (last.index + 1) / count) - source.fraction(row.id, row.index / count);
+    });
+    return share;
+  }
+
+  /** The matches in each part of the container, for the scrollbar. No row is drawn for it. */
+  setTicks(ticks: readonly number[] | null): void {
+    this.#bar.setTicks(ticks);
+  }
+
+  /** The colours of the page are others now. */
+  recolour(): void {
+    this.#bar.drawTicks();
   }
 
   // -------------------------------------------------------- the current line
