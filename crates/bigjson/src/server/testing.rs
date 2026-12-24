@@ -39,6 +39,8 @@ pub struct Hooks {
     pub pass_fault: bool,
     /// No view that is closed gives its pass back before this gate is open.
     pub end_gate: Option<Gate>,
+    /// The list of files is not told after a close before this gate is open.
+    pub list_gate: Option<Gate>,
     /// An export waits here after its last record, and cannot be stopped there: as
     /// when a slow disk takes its last bytes.
     pub flush_gate: Option<Gate>,
@@ -104,6 +106,13 @@ pub fn running_downloads(server: &Running) -> usize {
 #[must_use]
 pub fn waiting_for_profiles(server: &Running) -> usize {
     server.app.files.hub().waiting_for_profiles()
+}
+
+/// How often the list of open files was told to the pages, whether or not there
+/// was one.
+#[must_use]
+pub fn lists_told(server: &Running) -> u64 {
+    server.app.files.hub().lists_told()
 }
 
 /// How many files are being opened or read again.

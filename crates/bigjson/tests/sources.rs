@@ -7,10 +7,10 @@ use std::fs;
 
 use bigjson::browse::shown_path;
 use bigjson::server::StartError;
-use bigjson::server::testing::Hooks;
+use bigjson::server::testing::{Gate, Hooks, lists_told};
 use serde_json::{Value, json};
 use support::program::Program;
-use support::server::{Place, Server};
+use support::server::{OpenAtEnd, Place, Server};
 #[cfg(unix)]
 use support::tab::window;
 
@@ -391,33 +391,33 @@ fn more_than_500_files_are_refused() {
     assert_eq!(code, Some(2), "{errors}");
 }
 
-/// The page is not sent the whole list for each of many files that it closes.
+/// The whole list is not made and sent for each of many files that a page
+/// closes. The gate stands for the moment in which the closes come, so the speed
+/// of the machine does not count.
 #[test]
 fn files_that_are_closed_together_are_told_together() {
     let place = Place::new();
     numbered(&place, "d", 40);
-    let server = place.start(&["--from-dir", "d"]);
+    let gate = Gate::new();
+    let hooks = Hooks {
+        list_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = place.start_with(&["--from-dir", "d"], hooks);
+    let _opened = OpenAtEnd(gate.clone());
     let (mut tab, hello) = server.greeted_tab();
     let mut other = server.tab();
     let ids = each(&hello, "id");
-    let closing: Vec<u64> = ids[1..]
-        .iter()
-        .map(|id| tab.send("file.close", json!({ "file": id })))
-        .collect();
-    for request in closing {
-        assert_eq!(tab.answer(request).get("ev"), None);
+    let before = lists_told(server.running());
+    for id in &ids[1..] {
+        tab.ask("file.close", json!({ "file": id }));
     }
+    assert_eq!(lists_told(server.running()), before);
+    gate.open();
     for tab in [&mut tab, &mut other] {
-        let mut lists = 0;
-        loop {
-            let updated = tab.event("files.updated");
-            lists += 1;
-            if each(&updated, "id") == ids[..1] {
-                break;
-            }
-        }
-        assert!(lists < 39, "{lists}");
+        assert_eq!(each(&tab.event("files.updated"), "id"), ids[..1]);
     }
+    assert_eq!(lists_told(server.running()), before + 1);
 }
 
 /// Names that are no new files do not hide the others: all are opened, or it is
