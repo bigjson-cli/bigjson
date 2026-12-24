@@ -4,6 +4,7 @@
 //! All functions here block. The server calls them on a blocking thread.
 
 mod access;
+mod folder;
 mod list;
 mod locate;
 mod paths;
@@ -13,8 +14,10 @@ use std::fs;
 use std::path::Path;
 
 pub use access::Access;
+pub(crate) use paths::path_failure;
 pub use paths::shown_path;
 pub use upload::Upload;
+pub(crate) use upload::remove_copy;
 
 use crate::folders::{Folders, name_file};
 use locate::Running;

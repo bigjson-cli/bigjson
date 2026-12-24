@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
@@ -71,6 +71,29 @@ struct Shared {
     /// The threads of the core start tasks here.
     runtime: Handle,
     watcher: Watcher,
+    own_copy: OwnCopy,
+}
+
+/// The one file that bigjson itself writes while it is open: the copy of
+/// standard input.
+#[derive(Default)]
+struct OwnCopy {
+    path: OnceLock<PathBuf>,
+    /// Held while a part is written, and while the file is compared. The system
+    /// changes size and time one after the other, and between the two the file
+    /// looks as if it had changed in another way than by growing.
+    turn: Mutex<()>,
+}
+
+impl OwnCopy {
+    fn is_at(&self, path: &Path) -> bool {
+        self.path.get().is_some_and(|own| own == path)
+    }
+
+    /// Keeps the file at `path` as it is, if it is this one.
+    fn hold(&self, path: &Path) -> Option<MutexGuard<'_, ()>> {
+        self.is_at(path).then(|| lock(&self.turn))
+    }
 }
 
 /// An open file, as it was when it was opened or read again. After a reload
@@ -137,6 +160,7 @@ impl Files {
             watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
             hooks,
             runtime,
+            own_copy: OwnCopy::default(),
         });
         let files = Arc::downgrade(&shared);
         shared.runtime.spawn(passes::tidy(files, links));
@@ -320,6 +344,34 @@ impl Files {
         hub.files().iter().map(|file| file.path.clone()).collect()
     }
 
+    /// Names the file that bigjson itself is going to write. There is one at
+    /// most, and it is not open yet.
+    pub(crate) fn set_own_copy(&self, path: &Path) {
+        let is_first = self.shared.own_copy.path.set(path.to_owned()).is_ok();
+        debug_assert!(is_first, "standard input is read once");
+    }
+
+    /// Writes a part of the file that was named with
+    /// [`set_own_copy`](Self::set_own_copy), and has the open file looked at.
+    /// The system may report the writes to an open file late or not at all.
+    pub(crate) fn write_own_copy<T>(&self, path: &Path, write: impl FnOnce() -> T) -> T {
+        let written = {
+            let _turn = self.shared.own_copy.hold(path);
+            write()
+        };
+        let file = self.hub().file_at(path);
+        if let Some(file) = file {
+            self.shared.watcher.mark(&file);
+        }
+        written
+    }
+
+    /// Tells the pages of a failure that no request has caused. Without a page
+    /// the next one learns of it.
+    pub(crate) fn report(&self, failure: Failure) {
+        self.hub().tell_failure(failure);
+    }
+
     /// Failures of the start, for the first tab.
     pub(crate) fn report_to_first_tab(&self, failures: impl Iterator<Item = Failure>) {
         self.hub().startup.extend(failures);
@@ -347,7 +399,10 @@ impl Files {
         if let Some(gate) = &self.shared.hooks.open_gate {
             gate.wait(cancel);
         }
-        let source = SourceFile::open(real).map_err(failure_of_file)?;
+        let source = {
+            let _still = self.shared.own_copy.hold(path);
+            SourceFile::open(real).map_err(failure_of_file)?
+        };
         let start = first_record_offset(&source)?;
         let kind = detect_kind(&source, start, path, kind.map(to_core))?;
         let identity = source.identity().clone();
@@ -360,7 +415,9 @@ impl Files {
                 if cancel.is_cancelled() {
                     return Err(Error::Cancelled.into());
                 }
-                let cache = self.shared.caches.then(|| CacheEntry {
+                // The copy goes when bigjson ends.
+                let is_kept = self.shared.caches && !self.shared.own_copy.is_at(path);
+                let cache = is_kept.then(|| CacheEntry {
                     folder: self.shared.folders.index.clone(),
                     file: path.to_owned(),
                     identity,

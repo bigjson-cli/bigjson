@@ -21,6 +21,13 @@ use crate::folders::Folders;
 const END_TIME_MAX: Duration = Duration::from_millis(200);
 
 pub(super) fn run(mut options: Options) -> ExitCode {
+    // Before anything else is done, and never a wait for somebody who types.
+    if options.sources.input().is_some() && io::stdin().is_terminal() {
+        complain(
+            "Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe",
+        );
+        return ExitCode::from(2);
+    }
     if options.verbose {
         log_to_terminal();
     }
@@ -38,7 +45,7 @@ pub(super) fn run(mut options: Options) -> ExitCode {
     };
     if options.clear_cache {
         let cleared = folders.clear_cache();
-        if options.files.is_empty() {
+        if options.sources.list.is_empty() {
             return cleared.map_or_else(|failure| fail(&failure), |()| ExitCode::SUCCESS);
         }
         // The files can be opened all the same.
@@ -84,13 +91,14 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
         started = start(options, folders) => started,
         () = interrupted.next() => return ExitCode::SUCCESS,
     };
-    let running = match started {
+    let mut running = match started {
         Ok(running) => running,
         Err(error) => {
             if let StartError::NoFileOpened(failures) = &error {
                 failures.iter().for_each(complain);
             }
-            return fail(&error);
+            complain(&error);
+            return ExitCode::from(error.exit_code());
         }
     };
     running.failures().iter().for_each(complain);
@@ -101,7 +109,12 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
         );
     }
     announce(&running, opens_browser);
-    interrupted.next().await;
+    loop {
+        tokio::select! {
+            () = interrupted.next() => break,
+            notice = running.notice() => complain(notice),
+        }
+    }
     running.stop().await;
     ExitCode::SUCCESS
 }

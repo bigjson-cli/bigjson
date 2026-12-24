@@ -4,18 +4,17 @@
 mod support;
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
 use std::net::{IpAddr, SocketAddr, TcpListener};
-use std::process::{Child, ChildStderr, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use bigjson::browse::shown_path;
 use bigjson::server::testing::Hooks;
 use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
 use serde_json::json;
-use support::PATIENCE;
 use support::http::send;
+use support::program::{Program, read_link};
 use support::server::Place;
 use support::tab::Tab;
 
@@ -38,90 +37,6 @@ fn the_first_free_port_is_taken() {
         eprintln!("port {FIRST_PORT} is in use: only the range is checked");
         assert!((FIRST_PORT..=LAST_PORT).contains(&port), "{port}");
     }
-}
-
-/// The program itself, with a folder of its own. It is ended when it is
-/// dropped.
-struct Program {
-    child: Child,
-    out: Option<Receiver<String>>,
-    errors: Option<ChildStderr>,
-    _place: Place,
-}
-
-impl Program {
-    fn start(place: Place, args: &[&str]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_bigjson"))
-            .args(["--no-open"])
-            .args(args)
-            .env("BIGJSON_DATA_DIR", place.data())
-            .current_dir(place.folders().start)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the program starts");
-        let out = BufReader::new(child.stdout.take().expect("it is piped"));
-        let (sender, receiver) = channel();
-        std::thread::spawn(move || {
-            for line in out.lines().map_while(Result::ok) {
-                let _ = sender.send(line);
-            }
-        });
-        Self {
-            errors: child.stderr.take(),
-            child,
-            out: Some(receiver),
-            _place: place,
-        }
-    }
-
-    /// The next line that it prints.
-    fn line(&self) -> String {
-        let out = self.out.as_ref().expect("it was not read to its end");
-        out.recv_timeout(PATIENCE).expect("a line in time")
-    }
-
-    /// Waits for its end: the code, and the rest of what it printed.
-    fn end(mut self) -> (Option<i32>, String, String) {
-        let until = Instant::now() + PATIENCE;
-        let code = loop {
-            if let Some(status) = self.child.try_wait().expect("it can be asked") {
-                break status.code();
-            }
-            assert!(Instant::now() < until, "the program does not end");
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        let out = self.out.take().expect("it was not read to its end");
-        let mut errors = String::new();
-        let mut stream = self.errors.take().expect("it was not read");
-        stream.read_to_string(&mut errors).expect("text");
-        let out: Vec<String> = out.iter().collect();
-        (code, out.join("\n"), errors)
-    }
-
-    #[cfg(unix)]
-    fn interrupt(&self) {
-        let id = self.child.id().to_string();
-        let sent = Command::new("kill").args(["-INT", &id]).status();
-        // It fails when the program has ended.
-        sent.expect("kill is there");
-    }
-}
-
-impl Drop for Program {
-    fn drop(&mut self) {
-        // It fails when the program has ended.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// `http://127.0.0.1:4190/?t=…` as an address and a token.
-fn read_link(link: &str) -> (SocketAddr, String) {
-    let rest = link.strip_prefix("http://").expect("a link");
-    let (address, token) = rest.split_once("/?t=").expect("a token");
-    (address.parse().expect("an address"), token.to_owned())
 }
 
 #[test]

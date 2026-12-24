@@ -1,0 +1,419 @@
+//! Which files a manifest, a folder or a list of paths names (design spec,
+//! section 13, "Several files at once"). All functions here block.
+
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use bigjson_core::limits::{SOURCE_FILES_MAX, SOURCE_FILES_UNASKED_MAX, SOURCE_LIST_MAX_BYTES};
+use serde_json::Value;
+
+use crate::browse::{Browser, path_failure, shown_path};
+use crate::cli::{Input, Source, Sources};
+use crate::failure::Failure;
+use crate::protocol::{ErrorCode, FileKind};
+
+const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
+
+/// What to do at the start, one after the other.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Open {
+        path: PathBuf,
+        /// `None`: the file itself tells.
+        kind: Option<FileKind>,
+        /// A plain argument. For a folder, the dialog opens there.
+        is_plain: bool,
+    },
+    /// The data of standard input.
+    Data,
+    /// Something that names files cannot be used, or a part of it.
+    Failed(Failure),
+}
+
+/// Why nothing is opened at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TooMany {
+    /// So many, and `--yes` was not given.
+    Unasked(usize),
+    /// More than [`SOURCE_FILES_MAX`]. Nobody counted how many.
+    Refused,
+}
+
+/// Follows the sources in their order. `kind` is that of `--as`, and `input` is
+/// read only for a list of paths.
+///
+/// # Errors
+///
+/// Too many files, without those that are plain arguments.
+pub(crate) fn steps(
+    sources: &Sources,
+    kind: Option<FileKind>,
+    browser: &Browser,
+    start: &Path,
+    input: &mut dyn Read,
+) -> Result<Vec<Step>, TooMany> {
+    let mut steps = Vec::new();
+    let mut names = Names::new(browser, start);
+    for source in &sources.list {
+        let named = match source {
+            Source::File(path) => {
+                names.is_new(path);
+                steps.push(Step::Open {
+                    path: path.clone(),
+                    kind,
+                    is_plain: true,
+                });
+                continue;
+            }
+            Source::Input(Input::Data) => {
+                steps.push(Step::Data);
+                continue;
+            }
+            Source::Manifest(path) => manifest(path, browser, start),
+            Source::Folder(path) => browser
+                .json_files(path, sources.recursive, SOURCE_FILES_MAX)
+                .map(|files| {
+                    let files = files.into_iter();
+                    files
+                        .map(|file| file.map(|path| Named { path, kind: None }))
+                        .collect()
+                }),
+            Source::Input(Input::Paths) => list(input, b'\n'),
+            Source::Input(Input::Paths0) => list(input, 0),
+        };
+        for named in named.unwrap_or_else(|failure| vec![Err(failure)]) {
+            match named {
+                Ok(named) if names.is_new(&named.path) => {
+                    names.count += 1;
+                    if names.count > SOURCE_FILES_MAX {
+                        return Err(TooMany::Refused);
+                    }
+                    steps.push(Step::Open {
+                        path: named.path,
+                        kind: named.kind.or(kind),
+                        is_plain: false,
+                    });
+                }
+                Ok(_) => {}
+                Err(failure) => steps.push(Step::Failed(failure)),
+            }
+        }
+    }
+    if names.count > SOURCE_FILES_UNASKED_MAX && !sources.yes {
+        return Err(TooMany::Unasked(names.count));
+    }
+    Ok(steps)
+}
+
+/// A file that a source names.
+#[derive(Debug, PartialEq, Eq)]
+struct Named {
+    path: PathBuf,
+    /// The `as` of its entry.
+    kind: Option<FileKind>,
+}
+
+/// The files that were named before.
+struct Names<'a> {
+    browser: &'a Browser,
+    start: &'a Path,
+    /// As they were given, so that a long list of the same names is no work.
+    given: HashSet<PathBuf>,
+    real: HashSet<PathBuf>,
+    /// How many came from something else than a plain argument.
+    count: usize,
+}
+
+impl<'a> Names<'a> {
+    fn new(browser: &'a Browser, start: &'a Path) -> Self {
+        Self {
+            browser,
+            start,
+            given: HashSet::new(),
+            real: HashSet::new(),
+            count: 0,
+        }
+    }
+
+    /// Whether a file was not named yet, also not under another name.
+    fn is_new(&mut self, path: &Path) -> bool {
+        let given = self.start.join(path);
+        if self.given.contains(&given) {
+            return false;
+        }
+        // One that is not there, or not allowed, is known by its name.
+        let real = self.browser.access().resolve(&given);
+        let is_new = self.real.insert(real.unwrap_or_else(|_| given.clone()));
+        self.given.insert(given);
+        is_new
+    }
+}
+
+/// Reads to the end, but no more than the limit.
+///
+/// # Errors
+///
+/// The reason as a part of a sentence.
+fn read_short(from: impl Read) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let read = from.take(SOURCE_LIST_MAX_BYTES + 1).read_to_end(&mut bytes);
+    read.map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > SOURCE_LIST_MAX_BYTES {
+        let limit = SOURCE_LIST_MAX_BYTES / bigjson_core::limits::MIB;
+        return Err(format!("it is larger than {limit} MiB"));
+    }
+    if bytes.starts_with(BYTE_ORDER_MARK) {
+        bytes.drain(..BYTE_ORDER_MARK.len());
+    }
+    Ok(bytes)
+}
+
+// ---------------------------------------------------------------- a manifest
+
+fn manifest(
+    path: &Path,
+    browser: &Browser,
+    start: &Path,
+) -> Result<Vec<Result<Named, Failure>>, Failure> {
+    let real = browser.access().resolve(path)?;
+    let wrong = |reason: String| {
+        Failure::new(
+            ErrorCode::ReadFailed,
+            format!("{} is not a manifest: {reason}", shown_path(path)),
+        )
+    };
+    // Asked before opening: opening a pipe waits for its writer.
+    if !real.is_file() {
+        return Err(wrong("it is not a file".to_owned()));
+    }
+    let file = File::open(&real).map_err(|error| path_failure(path, error))?;
+    let bytes = read_short(file).map_err(wrong)?;
+    // The folder as it was named: a link to a manifest stands for one there.
+    let given = start.join(path);
+    let folder = given.parent().unwrap_or(start);
+    let named = read_manifest(&bytes, folder).map_err(wrong)?;
+    Ok(named.into_iter().map(Ok).collect())
+}
+
+/// # Errors
+///
+/// The reason as a part of a sentence.
+fn read_manifest(text: &[u8], folder: &Path) -> Result<Vec<Named>, String> {
+    let text = std::str::from_utf8(text).map_err(|_| "it is not UTF-8".to_owned())?;
+    let entries: Value =
+        serde_json::from_str(text).map_err(|error| format!("it is not JSON ({error})"))?;
+    let Value::Array(entries) = entries else {
+        return Err("it is not an array".to_owned());
+    };
+    if entries.is_empty() {
+        return Err("it names no files".to_owned());
+    }
+    let named = entries.iter().zip(1_usize..).map(|(entry, number)| {
+        let (path, kind) = read_entry(entry).ok_or_else(|| {
+            format!(
+                "entry {number} must be a path, or an object with \"path\" and, \
+                 if wanted, \"as\": \"json\" or \"jsonl\""
+            )
+        })?;
+        Ok(Named {
+            path: folder.join(path),
+            kind,
+        })
+    });
+    named.collect()
+}
+
+fn read_entry(entry: &Value) -> Option<(&str, Option<FileKind>)> {
+    let (path, kind) = match entry {
+        Value::String(path) => (path.as_str(), None),
+        Value::Object(fields) => {
+            let mut kind = None;
+            for (name, value) in fields {
+                match name.as_str() {
+                    "path" => {}
+                    "as" => {
+                        kind = Some(match value.as_str()? {
+                            "json" => FileKind::Json,
+                            "jsonl" => FileKind::Jsonl,
+                            _ => return None,
+                        });
+                    }
+                    // A misspelled `as` would do nothing, and nobody would know.
+                    _ => return None,
+                }
+            }
+            (fields.get("path")?.as_str()?, kind)
+        }
+        _ => return None,
+    };
+    (!path.is_empty()).then_some((path, kind))
+}
+
+// ------------------------------------------------------------ a list of paths
+
+fn list(input: &mut dyn Read, end: u8) -> Result<Vec<Result<Named, Failure>>, Failure> {
+    let paths = read_short(input).and_then(|bytes| read_list(&bytes, end));
+    let paths = paths.map_err(|reason| {
+        Failure::new(
+            ErrorCode::ReadFailed,
+            format!("Standard input is not a list of paths: {reason}"),
+        )
+    })?;
+    let named = paths.into_iter().map(|path| Ok(Named { path, kind: None }));
+    Ok(named.collect())
+}
+
+/// `end` is the byte after each path. Before a line end, `\r` belongs to it.
+///
+/// # Errors
+///
+/// The reason as a part of a sentence.
+fn read_list(bytes: &[u8], end: u8) -> Result<Vec<PathBuf>, String> {
+    let is_lines = end == b'\n';
+    let paths = bytes
+        .split(|&byte| byte == end)
+        .map(|path| match path.strip_suffix(b"\r") {
+            Some(path) if is_lines => path,
+            _ => path,
+        })
+        .filter(|path| !(path.is_empty() || is_lines && path.trim_ascii().is_empty()))
+        .map(|path| path_of(path).ok_or_else(|| "it is not UTF-8".to_owned()))
+        .collect::<Result<Vec<_>, _>>()?;
+    if paths.is_empty() {
+        return Err("it names no files".to_owned());
+    }
+    Ok(paths)
+}
+
+/// A path can be any bytes there.
+#[cfg(unix)]
+#[expect(clippy::unnecessary_wraps, reason = "on Windows it can fail")]
+fn path_of(bytes: &[u8]) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(std::ffi::OsStr::from_bytes(bytes).into())
+}
+
+#[cfg(not(unix))]
+fn path_of(bytes: &[u8]) -> Option<PathBuf> {
+    std::str::from_utf8(bytes).ok().map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    fn named(text: &str) -> Result<Vec<Named>, String> {
+        read_short(text.as_bytes()).and_then(|bytes| read_manifest(&bytes, Path::new("base")))
+    }
+
+    #[test]
+    fn a_manifest_names_paths_and_kinds() {
+        let text = "\u{feff} [\"a.json\", {\"path\": \"logs/b.log\", \"as\": \"jsonl\"},\n\
+                    {\"as\": \"json\", \"path\": \"c\"}, {\"path\": \"d\"}]\r\n";
+        let entry = |path: &str, kind| Named {
+            path: Path::new("base").join(path),
+            kind,
+        };
+        assert_eq!(
+            named(text).expect("a manifest"),
+            [
+                entry("a.json", None),
+                entry("logs/b.log", Some(FileKind::Jsonl)),
+                entry("c", Some(FileKind::Json)),
+                entry("d", None),
+            ]
+        );
+        let full = std::env::temp_dir().join("x.json");
+        let text = serde_json::to_string(&[&full]).expect("JSON");
+        assert_eq!(named(&text).expect("a manifest")[0].path, full);
+    }
+
+    #[test]
+    fn a_wrong_manifest_says_what_is_wrong() {
+        for (text, reason) in [
+            ("", "it is not JSON (EOF"),
+            (
+                "a.json\nb.json\n",
+                "it is not JSON (expected value at line 1",
+            ),
+            ("[\"a\"] x", "it is not JSON (trailing characters"),
+            ("{\"files\": [\"a\"]}", "it is not an array"),
+            ("\"a.json\"", "it is not an array"),
+            ("[]", "it names no files"),
+        ] {
+            let found = named(text).expect_err(text);
+            assert!(found.starts_with(reason), "{text}: {found}");
+        }
+        for entry in [
+            "1",
+            "null",
+            "[\"a\"]",
+            "\"\"",
+            "{}",
+            "{\"path\": 1}",
+            "{\"path\": \"\"}",
+            "{\"as\": \"json\"}",
+            "{\"path\": \"a\", \"as\": \"csv\"}",
+            "{\"path\": \"a\", \"as\": null}",
+            "{\"path\": \"a\", \"As\": \"json\"}",
+        ] {
+            let found = named(&format!("[\"a\", {entry}]")).expect_err(entry);
+            assert!(found.starts_with("entry 2 must be"), "{entry}: {found}");
+        }
+        let wide: Vec<u8> = "[\"a\"]"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let wide = [&b"\xff\xfe"[..], &wide].concat();
+        let found = read_manifest(&wide, Path::new("base"));
+        assert_eq!(found, Err("it is not UTF-8".to_owned()));
+    }
+
+    fn paths(bytes: &[u8], end: u8) -> Vec<String> {
+        let bytes = read_short(bytes).expect("it is short");
+        let paths = read_list(&bytes, end).expect("a list");
+        let paths = paths.iter().map(|path| path.to_str().expect("text"));
+        paths.map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_list_has_one_path_on_each_line() {
+        let text = b"\xef\xbb\xbfa.json\n\n b c.jsonl \r\n  \t\r\n\r\n#d.json\n./e\r";
+        assert_eq!(
+            paths(text, b'\n'),
+            ["a.json", " b c.jsonl ", "#d.json", "./e"]
+        );
+        for nothing in [&b""[..], b"\n", b"\r\n \n"] {
+            let found = read_list(nothing, b'\n');
+            assert_eq!(found, Err("it names no files".to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_list_with_zero_bytes_keeps_line_ends() {
+        assert_eq!(paths(b"a\nb\0c\r\0\0 \0d", 0), ["a\nb", "c\r", " ", "d"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_need_not_be_text() {
+        use std::os::unix::ffi::OsStrExt;
+        let found = read_list(b"a\xff.json\n", b'\n').expect("a list");
+        assert_eq!(found[0].as_os_str().as_bytes(), b"a\xff.json");
+    }
+
+    /// One that never ends is not read further than needed.
+    #[test]
+    fn a_long_list_is_refused() {
+        let limit = SOURCE_LIST_MAX_BYTES;
+        let read = |bytes| read_short(io::repeat(b'a').take(bytes)).map(|read| read.len() as u64);
+        assert_eq!(read(limit), Ok(limit));
+        assert_eq!(read(limit + 1), Err("it is larger than 4 MiB".to_owned()));
+        let endless = read_short(io::repeat(b'a'));
+        assert_eq!(endless, Err("it is larger than 4 MiB".to_owned()));
+    }
+}

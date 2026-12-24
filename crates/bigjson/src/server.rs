@@ -11,9 +11,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use axum::Router;
-use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
+use bigjson_core::limits::{
+    FIRST_PORT, LAST_PORT, PIPE_START_WAIT, RESERVED_HANDLES, SOURCE_FILES_MAX,
+    SOURCE_FILES_UNASKED_MAX, START_FAILURES_TOLD,
+};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 mod access;
@@ -41,8 +45,10 @@ use crate::cli::Options;
 use crate::failure::Failure;
 use crate::files::Files;
 use crate::folders::{Folders, random_name};
+use crate::pipe::{self, DeletedAtEnd, Notices};
 use crate::prefs::Store;
-use crate::protocol::ErrorCode;
+use crate::protocol::{ErrorCode, FileKind};
+use crate::sources::{self, Step, TooMany};
 
 /// How long each step of [`Running::stop`] waits for what does not end by
 /// itself. What still runs then hangs in the system.
@@ -88,6 +94,10 @@ pub struct Running {
     app: Arc<App>,
     stop: watch::Sender<bool>,
     server: JoinHandle<()>,
+    /// What comes up later about standard input.
+    notices: mpsc::UnboundedReceiver<String>,
+    /// Dropped after everything has stopped.
+    _pipe: DeletedAtEnd,
 }
 
 /// Opens the files, binds the port, and serves until [`Running::stop`]. Does
@@ -115,9 +125,17 @@ pub async fn start_with(
     let host = options.host.unwrap_or(addresses::OWN_COMPUTER);
     let port = options.port;
     let read_only = options.read_only;
+    // Held here, so that the copy of standard input also goes when the start
+    // fails, or when nobody waits for it any more.
+    let pipe = DeletedAtEnd::default();
+    let (notifier, notices) = mpsc::unbounded_channel();
     let prepared = {
         let (work, hooks) = (work.clone(), hooks.clone());
-        tokio::task::spawn_blocking(move || prepare(options, folders, work, hooks))
+        let pipe = PipeLinks {
+            place: pipe.0.clone(),
+            notices: notifier,
+        };
+        tokio::task::spawn_blocking(move || prepare(options, folders, work, hooks, pipe))
             .await
             .map_err(|_| StartError::Other(work::internal()))??
     };
@@ -177,6 +195,8 @@ pub async fn start_with(
         app,
         stop,
         server,
+        notices,
+        _pipe: pipe,
     })
 }
 
@@ -197,6 +217,15 @@ impl Running {
     #[must_use]
     pub fn failures(&self) -> &[Failure] {
         &self.failures
+    }
+
+    /// The next sentence for the terminal about something that came up after the
+    /// start. Waits for one, and for ever when none can come any more.
+    pub async fn notice(&mut self) -> String {
+        match self.notices.recv().await {
+            Some(notice) => notice,
+            None => std::future::pending().await,
+        }
     }
 
     /// Closes all connections, stops all work, and returns.
@@ -233,14 +262,32 @@ pub enum StartError {
     /// The reason for each file is inside.
     #[error("None of the files can be opened.")]
     NoFileOpened(Vec<Failure>),
+    #[error("These are {0} files. Add --yes to open more than {SOURCE_FILES_UNASKED_MAX} at once.")]
+    NeedsYes(usize),
+    #[error(
+        "These are more than {SOURCE_FILES_MAX} files. That is the most that bigjson opens at \
+         once from a manifest, a folder or a list."
+    )]
+    TooManyFiles,
     /// A wrong `--root`, no home folder, an address that is not of this
     /// computer.
     #[error("{0}")]
     Other(Failure),
 }
 
-/// The whole program: `main` calls it with `Options::parse()`. Every
-/// [`StartError`] gives exit code 1.
+impl StartError {
+    /// 2 when other options are needed, as clap does for wrong ones.
+    #[must_use]
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            Self::NeedsYes(_) | Self::TooManyFiles => 2,
+            Self::PortInUse(_) | Self::NoFreePort | Self::NoFileOpened(_) | Self::Other(_) => 1,
+        }
+    }
+}
+
+/// The whole program: `main` calls it with `Options::parse()`. A
+/// [`StartError`] gives its [`exit_code`](StartError::exit_code).
 #[must_use]
 pub fn run(options: Options) -> ExitCode {
     program::run(options)
@@ -256,12 +303,19 @@ struct Prepared {
     failures: Vec<Failure>,
 }
 
+/// What the reader of standard input needs from the server around it.
+struct PipeLinks {
+    place: pipe::Place,
+    notices: Notices,
+}
+
 /// Blocks.
 fn prepare(
     options: Options,
     folders: Folders,
     work: Work,
     hooks: Hooks,
+    pipe: PipeLinks,
 ) -> Result<Prepared, StartError> {
     if options.clear_cache
         && let Err(failure) = folders.clear_cache()
@@ -277,33 +331,29 @@ fn prepare(
     let access = Access::new(&options.root, &folders).map_err(StartError::Other)?;
     let (store, prefs_failure) = Store::open(&folders.config);
     let browser = Browser::new(folders.clone(), access.clone());
+    let steps = sources::steps(
+        &options.sources,
+        options.kind,
+        &browser,
+        &folders.start,
+        &mut io::stdin(),
+    );
+    let steps = steps.map_err(|too_many| match too_many {
+        TooMany::Unasked(count) => StartError::NeedsYes(count),
+        TooMany::Refused => StartError::TooManyFiles,
+    })?;
     let files = Files::new(folders, access, !options.no_cache, work, hooks);
 
-    let mut open_dialog = None;
-    let mut failures = Vec::new();
-    let mut is_any_open = false;
-    for path in &options.files {
-        match files.open(path, options.kind) {
-            Ok(file) => {
-                is_any_open = true;
-                remember(&store, file.path());
-            }
-            Err(failure) if failure.code == ErrorCode::IsFolder => {
-                match browser.access().resolve(path) {
-                    Ok(folder) => {
-                        open_dialog.get_or_insert_with(|| shown_path(&folder));
-                    }
-                    Err(failure) => failures.push(failure),
-                }
-            }
-            Err(failure) => failures.push(failure),
-        }
-    }
-    if !options.files.is_empty() && !is_any_open && open_dialog.is_none() {
+    let Opened {
+        open_dialog,
+        mut failures,
+        is_any_open,
+    } = open_all(steps, options.kind, &files, &browser, &store, &pipe);
+    if !options.sources.list.is_empty() && !is_any_open && open_dialog.is_none() {
         files.stop();
         return Err(StartError::NoFileOpened(failures));
     }
-    files.report_to_first_tab(prefs_failure.into_iter().chain(failures.iter().cloned()));
+    files.report_to_first_tab(prefs_failure.into_iter().chain(in_short(&failures)));
     // Only for the terminal: the page says it when somebody drops or exports a
     // file.
     failures.extend(
@@ -319,6 +369,141 @@ fn prepare(
         downloads,
         failures,
     })
+}
+
+/// What opening the files of the command line has given.
+struct Opened {
+    open_dialog: Option<String>,
+    failures: Vec<Failure>,
+    /// Also when standard input can still open.
+    is_any_open: bool,
+}
+
+/// Goes through the steps in their order. Blocks.
+fn open_all(
+    steps: Vec<Step>,
+    kind: Option<FileKind>,
+    files: &Files,
+    browser: &Browser,
+    store: &Store,
+    pipe: &PipeLinks,
+) -> Opened {
+    let mut open_dialog = None;
+    let mut failures = Vec::new();
+    let mut is_any_open = false;
+    let mut recent = Vec::new();
+    let mut spare = SpareHandles::take();
+    let mut left_out = 0_usize;
+    for step in steps {
+        match step {
+            Step::Open { .. } if left_out > 0 => left_out += 1,
+            Step::Open {
+                path,
+                kind,
+                is_plain,
+            } => match files.open(&path, kind) {
+                Ok(file) => {
+                    is_any_open = true;
+                    recent.push(file);
+                }
+                Err(_) if spare.are_needed() => {
+                    left_out = 1;
+                    spare = SpareHandles::default();
+                }
+                Err(failure) if is_plain && failure.code == ErrorCode::IsFolder => {
+                    match browser.access().resolve(&path) {
+                        Ok(folder) => {
+                            open_dialog.get_or_insert_with(|| shown_path(&folder));
+                        }
+                        Err(failure) => failures.push(failure),
+                    }
+                }
+                Err(failure) => failures.push(failure),
+            },
+            Step::Data => match open_input(kind, files, browser, pipe) {
+                Ok(()) => is_any_open = true,
+                Err(failure) => failures.push(failure),
+            },
+            Step::Failed(failure) => failures.push(failure),
+        }
+    }
+    if left_out > 0 {
+        failures.push(Failure::new(
+            ErrorCode::ReadFailed,
+            format!(
+                "The system lets bigjson open no more files, so {left_out} of them {} left out. \
+                 On macOS and Linux, \"ulimit -n\" with a higher number before the start allows \
+                 more.",
+                if left_out == 1 { "was" } else { "were" }
+            ),
+        ));
+    }
+    // Together, because the list is stored each time.
+    if let Err(failure) = store.add_all_recent(recent.iter().map(|file| file.path())) {
+        tracing::warn!("{failure}");
+    }
+    Opened {
+        open_dialog,
+        failures,
+        is_any_open,
+    }
+}
+
+/// Starts to read standard input, and waits a moment until it can be shown.
+fn open_input(
+    kind: Option<FileKind>,
+    files: &Files,
+    browser: &Browser,
+    pipe: &PipeLinks,
+) -> Result<(), Failure> {
+    let (place, notices) = (pipe.place.clone(), pipe.notices.clone());
+    let mut opening = pipe::follow(io::stdin(), kind, files, browser, place, notices)?;
+    let wait = async { tokio::time::timeout(PIPE_START_WAIT, &mut opening).await };
+    if let Ok(opened) = Handle::current().block_on(wait) {
+        return opened.unwrap_or_else(|_| Err(work::internal()));
+    }
+    // From here on the reader tells a failure itself. It can have ended just now.
+    opening.close();
+    opening.try_recv().unwrap_or_else(|_| {
+        let notice = "Standard input is not open yet. It opens on the page by itself: lines as \
+                      soon as there are two, a JSON document when all of it is here.";
+        let _ = pipe.notices.send(notice.to_owned());
+        Ok(())
+    })
+}
+
+/// File handles that nothing else gets while many files are opened. Without them
+/// those files could take the last one, and the server could not even answer.
+#[derive(Default)]
+struct SpareHandles(Vec<std::fs::File>);
+
+impl SpareHandles {
+    fn take() -> Self {
+        let nothing = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let handles = (0..RESERVED_HANDLES).map(|_| std::fs::File::open(nothing));
+        Self(handles.map_while(Result::ok).collect())
+    }
+
+    /// Whether the system gives no further one.
+    fn are_needed(&self) -> bool {
+        let one = self.0.first();
+        one.is_some_and(|handle| handle.try_clone().is_err())
+    }
+}
+
+/// The page shows one message after the other, so it is told only of the first
+/// ones, and how many there are.
+fn in_short(failures: &[Failure]) -> Vec<Failure> {
+    let told = failures.iter().take(START_FAILURES_TOLD).cloned();
+    let others = failures.len().saturating_sub(START_FAILURES_TOLD);
+    let rest = (others > 0).then(|| {
+        let problems = if others == 1 { "problem" } else { "problems" };
+        Failure::new(
+            ErrorCode::Internal,
+            format!("{others} more {problems} at the start. The terminal names them all."),
+        )
+    });
+    told.chain(rest).collect()
 }
 
 /// Puts a file first in the list of recent files. A failure is no reason not to

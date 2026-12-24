@@ -44,13 +44,9 @@ impl Browser {
             Failure::new(ErrorCode::Upload, "The name of the file cannot be read")
         })?;
         let name = last_part(&name);
-        // Looked at each time: a link can have been put there since the start.
-        let copies = self.folders.own_copies().ok_or_else(|| {
-            failure(&io::Error::other(
-                "the folder for copies is a link or a file, so it is left alone",
-            ))
-        })?;
-        let (path, file) = create(copies, extension(&name)).map_err(|error| failure(&error))?;
+        let (path, file) = self
+            .create_copy(extension(&name))
+            .map_err(|error| failure(&error))?;
         Ok(Upload {
             path,
             name: name[..name.floor_char_boundary(COPY_NAME_MAX_BYTES)].to_owned(),
@@ -58,6 +54,37 @@ impl Browser {
             failed: None,
         })
     }
+
+    /// A new copy that is shown as `name` from the start, and not only when it
+    /// is complete. Its path is canonical. Whoever makes it also deletes it.
+    pub(crate) fn begin_named_copy(&self, name: &str) -> io::Result<(PathBuf, File)> {
+        let (path, file) = self.create_copy(None)?;
+        let named = create_private_file(&name_file(&path))
+            .and_then(|mut file| file.write_all(name.as_bytes()))
+            .and_then(|()| fs::canonicalize(&path));
+        match named {
+            Ok(path) => Ok((path, file)),
+            Err(error) => {
+                drop(file);
+                remove_copy(&path);
+                Err(error)
+            }
+        }
+    }
+
+    fn create_copy(&self, extension: Option<String>) -> io::Result<(PathBuf, File)> {
+        // Looked at each time: a link can have been put there since the start.
+        let copies = self.folders.own_copies().ok_or_else(|| {
+            io::Error::other("the folder for copies is a link or a file, so it is left alone")
+        })?;
+        create(copies, extension)
+    }
+}
+
+/// Deletes a copy together with its name file.
+pub(crate) fn remove_copy(path: &Path) {
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(name_file(path));
 }
 
 impl Upload {
@@ -106,8 +133,7 @@ impl Drop for Upload {
         if let Some(file) = self.file.take() {
             // Closed first: Windows deletes no open file.
             drop(file);
-            let _ = fs::remove_file(&self.path);
-            let _ = fs::remove_file(name_file(&self.path));
+            remove_copy(&self.path);
         }
     }
 }

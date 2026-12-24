@@ -1,0 +1,475 @@
+//! Files from a manifest, a folder and a list of paths (design spec, section 13,
+//! "Several files at once").
+
+mod support;
+
+use std::fs;
+
+use bigjson::browse::shown_path;
+use bigjson::server::StartError;
+use bigjson::server::testing::Hooks;
+use serde_json::{Value, json};
+use support::program::Program;
+use support::server::{Place, Server};
+
+/// One field of each open file.
+fn each(hello: &Value, field: &str) -> Vec<Value> {
+    let files = hello["files"].as_array().expect("a list");
+    files.iter().map(|file| file[field].clone()).collect()
+}
+
+fn names(server: &Server) -> Vec<Value> {
+    each(&server.greeted_tab().1, "name")
+}
+
+/// Writes files with one record each.
+fn write_all(place: &Place, names: &[&str]) {
+    for name in names {
+        place.write(name, "[1]\n");
+    }
+}
+
+fn refusal(place: Place, args: &[&str]) -> StartError {
+    let started = place.try_start(args, Hooks::default());
+    started.err().expect("it does not start")
+}
+
+/// Why no file was opened.
+fn failures(place: Place, args: &[&str]) -> Vec<String> {
+    match refusal(place, args) {
+        StartError::NoFileOpened(failures) => failures
+            .into_iter()
+            .map(|failure| failure.message)
+            .collect(),
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+fn every_way_opens_its_files() {
+    let place = Place::new();
+    write_all(
+        &place,
+        &[
+            "1.json",
+            "m/2.json",
+            "3.json",
+            "d/4.json",
+            "d/5.jsonl",
+            "6.json",
+            "7.txt",
+            "8.json",
+        ],
+    );
+    place.write("m/list.json", "[\"2.json\", {\"path\": \"../3.json\"}]");
+    let args = [
+        "--port",
+        "0",
+        "1.json",
+        "--from-file",
+        "m/list.json",
+        "--from-dir",
+        "d",
+        "--from-pipe=paths",
+        "8.json",
+    ];
+    let list = b"6.json\r\n\n./7.txt";
+    let program = Program::fed(place, &args, list);
+    let (_tab, hello) = program.greeted_tab();
+    assert_eq!(
+        each(&hello, "name"),
+        [
+            "1.json", "2.json", "3.json", "4.json", "5.jsonl", "6.json", "7.txt", "8.json"
+        ]
+    );
+}
+
+#[test]
+fn a_list_can_have_zero_bytes() {
+    let place = Place::new();
+    write_all(&place, &["a b.json", "c.json"]);
+    let args = ["--port", "0", "--from-pipe=paths0"];
+    let program = Program::fed(place, &args, b"a b.json\0c.json\0");
+    let (_tab, hello) = program.greeted_tab();
+    assert_eq!(each(&hello, "name"), ["a b.json", "c.json"]);
+}
+
+#[test]
+fn a_folder_opens_in_the_order_of_the_dialog() {
+    let place = Place::new();
+    let shown = ["d/a.JSON", "d/B.ndjson", "d/c.jsonl", "d/.hidden.json"];
+    write_all(&place, &shown);
+    write_all(&place, &["d/no.txt", "d/json", "d/in/deep.json"]);
+    let server = place.start(&["--from-dir", "d"]);
+    let wanted = [".hidden.json", "a.JSON", "B.ndjson", "c.jsonl"];
+    assert_eq!(names(&server), wanted);
+}
+
+#[test]
+fn recursive_goes_into_subfolders() {
+    let place = Place::new();
+    write_all(
+        &place,
+        &[
+            "d/z.json",
+            "d/b/2.json",
+            "d/b/x/3.json",
+            "d/c/4.json",
+            "d/.git/no.json",
+            "d/node_modules/p/no.json",
+            "d/b/node_modules/no.json",
+            "out/5.json",
+        ],
+    );
+    let mut wanted = vec!["z.json", "2.json", "3.json", "4.json"];
+    #[cfg(unix)]
+    {
+        // A folder in a circle, one outside, and a file outside.
+        std::os::unix::fs::symlink("..", place.path("d/b/up")).expect("a link");
+        std::os::unix::fs::symlink("../out", place.path("d/out")).expect("a link");
+        std::os::unix::fs::symlink("../../out/5.json", place.path("d/c/5.json")).expect("a link");
+        wanted.push("5.json");
+    }
+    let server = place.start(&["--from-dir", "d", "--recursive"]);
+    assert_eq!(names(&server), wanted);
+
+    // A folder that is named itself is read, whatever its name is.
+    let place = Place::new();
+    write_all(&place, &["node_modules/a.json", ".b/c.json"]);
+    let args = ["--from-dir", "node_modules", "--from-dir", ".b"];
+    assert_eq!(names(&place.start(&args)), ["a.json", "c.json"]);
+}
+
+#[test]
+fn a_file_named_twice_opens_once() {
+    let place = Place::new();
+    write_all(&place, &["d/a.json", "d/b.json"]);
+    let mut entries = vec!["d/b.json", "./d/../d/a.json", "d/b.json"];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("d/a.json", place.path("link.json")).expect("a link");
+        entries.push("link.json");
+    }
+    place.write("m.json", json!(entries).to_string());
+    let server = place.start(&["d/a.json", "--from-file", "m.json", "--from-dir", "d"]);
+    assert_eq!(names(&server), ["a.json", "b.json"]);
+
+    // One that is missing is told once.
+    let place = Place::new();
+    place.write("m.json", "[\"no.json\", \"no.json\", \"./no.json\"]");
+    assert_eq!(failures(place, &["--from-file", "m.json"]).len(), 1);
+}
+
+#[test]
+fn the_kind_of_an_entry_wins() {
+    let place = Place::new();
+    write_all(&place, &["a.jsonl", "b.json", "c.jsonl"]);
+    let entries = json!([{ "path": "a.jsonl" }, { "path": "b.json", "as": "jsonl" }]);
+    place.write("m.json", entries.to_string());
+    let server = place.start(&["--as", "json", "--from-file", "m.json", "c.jsonl"]);
+    let (_tab, hello) = server.greeted_tab();
+    assert_eq!(each(&hello, "kind"), ["json", "jsonl", "json"]);
+}
+
+/// The options, and what the message about them holds.
+const FAULTS: [(&[&str], &str); 13] = [
+    (&["--from-file", "none.json"], "No file at none.json"),
+    (
+        &["--from-file", "folder"],
+        "folder is not a manifest: it is not a file",
+    ),
+    (
+        &["--from-file", "text.txt"],
+        "text.txt is not a manifest: it is not JSON (expected",
+    ),
+    (
+        &["--from-file", "object.json"],
+        "object.json is not a manifest: it is not an array",
+    ),
+    (
+        &["--from-file", "wrong.json"],
+        "wrong.json is not a manifest: entry 2 must be a path",
+    ),
+    (
+        &["--from-file", "empty.json"],
+        "empty.json is not a manifest: it names no files",
+    ),
+    (
+        &["--from-file", "large.json"],
+        "large.json is not a manifest: it is larger than 4 MiB",
+    ),
+    (&["--from-file", "missing.json"], "No file at"),
+    (&["--from-file", "folders.json"], "is a folder"),
+    (&["--from-dir", "none"], "none is not a folder"),
+    (&["--from-dir", "text.txt"], "text.txt is not a folder"),
+    (
+        &["--from-dir", "folder"],
+        "No JSON or JSONL files in folder",
+    ),
+    (
+        &["--from-dir", "folder", "--recursive"],
+        "No JSON or JSONL files in folder",
+    ),
+];
+
+fn place_with_faults() -> Place {
+    let place = Place::new();
+    write_all(&place, &["good.json", "folder/a.txt"]);
+    place.write("text.txt", "good.json\n");
+    place.write("object.json", "{\"path\": \"good.json\"}");
+    place.write("wrong.json", "[\"good.json\", 2]");
+    place.write("empty.json", "[]");
+    let large = format!("[\"good.json\"{}]", " ".repeat(4 << 20));
+    place.write("large.json", large);
+    place.write("missing.json", "[\"none.json\"]");
+    place.write("folders.json", "[\"folder\"]");
+    place
+}
+
+#[test]
+fn faults_of_a_source_do_not_stop_the_others() {
+    for (args, message) in FAULTS {
+        let server = place_with_faults().start(&[args, &["good.json"]].concat());
+        let (mut tab, hello) = server.greeted_tab();
+        assert_eq!(each(&hello, "name"), ["good.json"], "{args:?}");
+        assert_eq!(hello.get("openDialog"), None, "{args:?}");
+        let failures = server.running().failures();
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].message.contains(message), "{failures:?}");
+        assert_eq!(tab.event("error")["message"], failures[0].message);
+    }
+}
+
+#[test]
+fn only_faults_end_with_code_1() {
+    for (args, message) in FAULTS {
+        let found = failures(place_with_faults(), args);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains(message), "{found:?}");
+    }
+    let (code, out, errors) = Program::start(place_with_faults(), FAULTS[5].0).end();
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert_eq!(
+        errors,
+        format!("{}\nNone of the files can be opened.", FAULTS[5].1)
+    );
+    // An empty list, and one without an end.
+    for (list, message) in [
+        (
+            &b"\n"[..],
+            "Standard input is not a list of paths: it names no files",
+        ),
+        (&[b'a'; (4 << 20) + 1], "it is larger than 4 MiB"),
+    ] {
+        let program = Program::fed(Place::new(), &["--from-pipe=paths"], list);
+        let (code, _, errors) = program.end();
+        assert_eq!(code, Some(1));
+        assert!(errors.contains(message), "{errors}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_subfolder_that_cannot_be_read_is_told() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new();
+    write_all(&place, &["d/a.json", "d/b/no.json", "d/c.json"]);
+    let closed = place.path("d/b");
+    let mode = |bits| fs::set_permissions(&closed, fs::Permissions::from_mode(bits));
+    mode(0o000).expect("it is closed");
+    if fs::read_dir(&closed).is_ok() {
+        eprintln!("left out: this user may read everything");
+        mode(0o700).expect("it is opened");
+        return;
+    }
+    let server = place.start(&["--from-dir", "d", "--recursive"]);
+    mode(0o700).expect("it is opened");
+    assert_eq!(names(&server), ["a.json", "c.json"]);
+    let failures = server.running().failures();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].message.starts_with("You may not read"));
+}
+
+/// So many files, `0.json` and so on.
+fn numbered(place: &Place, folder: &str, count: usize) {
+    for number in 0..count {
+        place.write(&format!("{folder}/{number}.json"), "[1]");
+    }
+}
+
+#[test]
+fn more_than_100_files_need_yes() {
+    let open = |place: Place, args: &[&str]| names(&place.start(args)).len();
+    let place = || {
+        let place = Place::new();
+        numbered(&place, "d100", 100);
+        numbered(&place, "d1", 1);
+        // Two of them have two names.
+        place.write("m.json", "[\"d100/7.json\", \"d1/../d100/8.json\"]");
+        place
+    };
+    let hundred = ["--from-dir", "d100"];
+    let twice = [&hundred[..], &["--from-file", "m.json"]].concat();
+    assert_eq!(open(place(), &twice), 100);
+    // Plain arguments do not count.
+    assert_eq!(open(place(), &["d1/0.json", "--from-dir", "d100"]), 101);
+
+    let more = [&hundred[..], &["--from-dir", "d1"]].concat();
+    let refused = refusal(place(), &more);
+    assert!(matches!(refused, StartError::NeedsYes(101)), "{refused}");
+    assert_eq!(open(place(), &[&more[..], &["--yes"]].concat()), 101);
+
+    let (code, out, errors) = Program::start(place(), &more).end();
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    assert_eq!(
+        errors,
+        "These are 101 files. Add --yes to open more than 100 at once."
+    );
+}
+
+#[test]
+fn plain_files_are_never_too_many() {
+    let place = Place::new();
+    numbered(&place, "d", 101);
+    let files: Vec<String> = (0..101).map(|number| format!("d/{number}.json")).collect();
+    let args: Vec<&str> = files.iter().map(String::as_str).collect();
+    assert_eq!(names(&place.start(&args)).len(), 101);
+}
+
+#[test]
+fn more_than_500_files_are_refused() {
+    let place = || {
+        let place = Place::new();
+        numbered(&place, "d/a", 250);
+        numbered(&place, "d/b", 251);
+        place
+    };
+    let args = ["--from-dir", "d", "--recursive", "--yes"];
+    let (code, out, errors) = Program::start(place(), &args).end();
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    assert!(errors.contains("more than 500 files"), "{errors}");
+    // Names count, whether or not something is there.
+    let list: String = (0..501).map(|number| format!("{number}\n")).collect();
+    let args = ["--from-pipe=paths", "--yes"];
+    let (code, _, errors) = Program::fed(Place::new(), &args, list.as_bytes()).end();
+    assert_eq!(code, Some(2), "{errors}");
+}
+
+#[test]
+fn nothing_outside_the_roots_is_opened() {
+    let place = || {
+        let place = Place::new();
+        write_all(&place, &["in/a.json", "in/b/c.txt", "out/x.json"]);
+        place.write(
+            "in/m.json",
+            "[\"a.json\", \"../out/x.json\", \"../out/none.json\"]",
+        );
+        place.write("out/m.json", "[\"../in/a.json\"]");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("../out", place.path("in/link")).expect("a link");
+            std::os::unix::fs::symlink("../../out/x.json", place.path("in/b/y.json"))
+                .expect("a link");
+        }
+        place
+    };
+    let root = ["--root", "in"];
+    let server = place().start(&[&root[..], &["--from-file", "in/m.json"]].concat());
+    assert_eq!(names(&server), ["a.json"]);
+    let codes: Vec<Value> = server
+        .running()
+        .failures()
+        .iter()
+        .map(|failure| json!(failure.code))
+        .collect();
+    // The second one is not there, which is not told.
+    assert_eq!(codes, ["outside_root", "outside_root"]);
+
+    for source in [["--from-file", "out/m.json"], ["--from-dir", "out"]] {
+        let found = failures(place(), &[root, source].concat());
+        assert!(
+            found[0].ends_with("is outside the folders given with --root"),
+            "{found:?}"
+        );
+    }
+    // A link that leads outside is not even there.
+    let found = failures(place(), &["--root", "in", "--from-dir", "in/b"]);
+    assert_eq!(found, ["No JSON or JSONL files in in/b"]);
+
+    let full = shown_path(&Place::new().path("a.json"));
+    let list = format!("out/x.json\nin/../out/x.json\n{full}\n");
+    let args = ["--root", "in", "--from-pipe=paths"];
+    let (code, _, errors) = Program::fed(place(), &args, list.as_bytes()).end();
+    assert_eq!(code, Some(1));
+    let outside = errors.matches("is outside the folders").count();
+    assert_eq!(outside, 3, "{errors}");
+}
+
+#[test]
+fn many_missing_files_are_told_in_short() {
+    let place = Place::new();
+    write_all(&place, &["good.json"]);
+    let mut entries: Vec<String> = (0..30).map(|number| format!("no{number}.json")).collect();
+    entries.push("good.json".to_owned());
+    place.write("m.json", json!(entries).to_string());
+    let server = place.start(&["--from-file", "m.json"]);
+    // What the terminal prints.
+    assert_eq!(server.running().failures().len(), 30);
+    let mut tab = server.tab();
+    tab.settle();
+    let told = tab.waiting.iter().filter(|event| event["ev"] == "error");
+    let told: Vec<&str> = told
+        .map(|event| event["message"].as_str().expect("text"))
+        .collect();
+    assert_eq!(told.len(), 4, "{told:?}");
+    for (told, number) in told[..3].iter().zip(0..) {
+        assert!(told.contains(&format!("no{number}.json")), "{told}");
+    }
+    assert_eq!(
+        told[3],
+        "27 more problems at the start. The terminal names them all."
+    );
+}
+
+#[test]
+fn clear_cache_goes_before_the_sources() {
+    let place = Place::new();
+    write_all(&place, &["d/a.json"]);
+    let copy = place.folders().copies.join("a.json");
+    fs::create_dir_all(&place.folders().copies).expect("the folder");
+    fs::write(&copy, "1").expect("a copy");
+    let args = ["--port", "0", "--clear-cache", "--from-dir", "d"];
+    let program = Program::start(place, &args);
+    let (_tab, hello) = program.greeted_tab();
+    assert_eq!(each(&hello, "name"), ["a.json"]);
+    assert!(!copy.exists());
+}
+
+/// The server keeps enough handles for itself, so that it still answers.
+#[cfg(unix)]
+#[test]
+fn without_handles_the_rest_is_left_out() {
+    use std::process::{Command, Stdio};
+    let place = Place::new();
+    numbered(&place, "d", 150);
+    let mut limited = Command::new("sh");
+    limited.args(["-c", "ulimit -n 128 && exec \"$0\" \"$@\""]);
+    limited.arg(env!("CARGO_BIN_EXE_bigjson"));
+    let args = ["--port", "0", "--yes", "--from-dir", "d"];
+    let program = Program::spawn(place, &args, &mut limited, Stdio::null());
+    let (mut tab, hello) = program.greeted_tab();
+    let open = hello["files"].as_array().expect("a list").len();
+    assert!((10..100).contains(&open), "{open}");
+    let told = program.problem();
+    let left = 150 - open;
+    assert!(
+        told.contains(&format!("no more files, so {left} of them were left out")),
+        "{told}"
+    );
+    assert_eq!(tab.event("error")["message"], told);
+    // What is open can be read.
+    let last = hello["files"][open - 1].clone();
+    let view = tab.view(&last);
+    let window = tab.window(&view, json!({ "fraction": 0 }), 1, 9);
+    assert_eq!(window["records"][0]["text"], "1");
+}
