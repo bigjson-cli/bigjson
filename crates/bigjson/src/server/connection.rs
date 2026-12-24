@@ -144,18 +144,16 @@ mod tests {
             let closer = connection.closer.clone();
             // More than the system takes for a client that does not read.
             let bytes = vec![7; 100 * 1024 * 1024];
-            let write = async {
-                let mut write = std::pin::pin!(connection.write_all(&bytes));
-                // Goes on until the system takes no more. When this is too
-                // early, the test proves less and does not fail.
-                let early = timeout(Duration::from_millis(100), &mut write).await;
-                assert!(early.is_err(), "nobody reads");
-                tokio::join!(timeout(Duration::from_secs(20), write), async {
-                    closer.close();
-                })
-                .0
-            };
-            let written = write.await.expect("the write ends");
+            // In a task of its own: a time limit around the write itself would ask
+            // it again at the end, as if it had been woken.
+            let write = tokio::spawn(async move { connection.write_all(&bytes).await });
+            // Until the system takes no more. When this is too early, the test
+            // proves less and does not fail.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(!write.is_finished(), "nobody reads");
+            closer.close();
+            let written = timeout(Duration::from_secs(20), write).await;
+            let written = written.expect("the write ends").expect("no panic");
             let error = written.expect_err("it was closed");
             assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
             drop(client);
