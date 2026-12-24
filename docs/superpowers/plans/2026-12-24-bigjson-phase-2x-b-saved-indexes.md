@@ -14,7 +14,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 
 - **The bytes of the index of a document.** All numbers little-endian: the format `bigjsond` and a version; `INDEX_STEP`; SHA-256 of the container path; the identity of the file, written as in the cache; whether it is a list or an object; the span and the number of records; how many marks of each of the three kinds follow; the starts of the records 64, 128 and so on; the other kept records as index and start; the large ones as number, start, name, start and end of the text. The seal comes last. The chunks are not saved: they follow from the marks.
 - **How `FirstBytes` and `Lines::grow` share the handle.** By the `Arc`. `FirstBytes` holds a clone of the source and only limits it; `grow` then gets the source itself. So the file is opened once.
-- **The 16 of the open records** is measured in task 5.
+- **The 16 of the open records is 64.** Up to there reading one by one is faster than a walk, by up to ten times for short items of a list. Only large items of a list lose, about 0.6 ms for a chunk. The table is in task 5.
 
 **Others**
 
@@ -98,18 +98,19 @@ Commit: `feat: keep the indexes of a document in a session, and find its lists b
 
 ## Task 4: whole chunks
 
-Files: `src/pass.rs`, `src/pass/{chunk,matches,state,test_support,tests,property_tests}.rs`, `tests/{pass_property,usage_pass}.rs`.
+Files: `src/pass.rs`, `src/pass/{chunk,state,test_support,tests,property_tests}.rs`, `tests/usage_pass.rs`.
 
 | Test (`src/pass/tests.rs`) | Input | Result |
 |---|---|---|
 | `a_whole_chunk_counts_like_its_records` | a test that answers every second chunk | `matched`, `checked`, `broken`, `too_large`, `density`, windows and `in_order` as without it |
-| `open_records_are_tested` | 3 open ones, 17 open ones, all open, one of them above 16 MiB and one above 64 MiB | the same results; the `ReadAt` sees only their parts in the first case |
+| `open_records_are_tested`, `large_open_records_are_tested` | 3 open ones, 17, 64 and 65 open ones, all open; in the second test one of them above 16 MiB and one above 64 MiB | the same results; the `ReadAt` sees only their parts in the first case; only one record above 16 MiB is in memory at a time |
 | `open_members_get_their_names` (added) | open records in an object container | `key` is that of a walk |
 | `a_chunk_that_is_answered_wrongly_long_is_a_fault` | bitmaps that are too short, a bit behind the last record, a record in both | `Error::Fault` for this pass, and nothing else |
 | `an_answered_chunk_is_asked_again_after_growth` | `is_open_ended`, and the last chunk | as `a_grown_file_is_tested_on` and `a_long_last_line_that_goes_on_is_tested_again` of phase 2 |
 | `a_build_is_not_kept` | `is_kept` false, the hold is dropped | the pass is gone; two kept filters stay |
 | `from_index_is_the_share_of_the_bytes` | every second chunk | the bytes of these chunks, divided by all |
 | `an_answer_can_be_stopped` | `whole_chunk` that waits at a gate; `cancel` | as for a walk |
+| `a_whole_chunk_that_fails_ends_the_pass` (added) | `whole_chunk` that gives `IndexRefused`, and one that panics | the pass fails with this error, and with `Fault`; nothing else |
 | `whole_chunks_never_change_a_pass` (`src/pass/property_tests.rs`) | random files, lines and documents, and a test that answers a random part of the chunks, with random open records | everything that a pass answers is equal |
 
 `tests/usage_pass.rs`: `answer_whole_chunks` (added) shows how a caller does it.
@@ -123,3 +124,42 @@ Commit: `feat: let a test do a whole chunk`
 - From `SourceFile::open` to `progress().done` for a file of 2 GiB with a saved index. Goal: under 20 ms.
 
 The last two are measured with a program outside of the repository, because no package owns a benchmark for them.
+
+**Results.** Linux, 4 virtual cores, release build, files in the memory of the system.
+
+**The pass before and after.** `cargo bench --bench pass` strays by up to 30 in 100 between two runs of one program on this machine, so it cannot show 3 in 100. (Four runs of each version in turn, with 256 MiB: the best run after was between 0.76 and 1.20 times as fast as the best run before, 0.99 in the middle of the 96 lines, and 43 of them were below 0.97.) So both versions were built into one program, which ran the conditions of the benchmark with one version after the other. The number is the time after divided by the time before, in the middle of the pairs. One thread: 32 MiB, 45 pairs. Four threads: 128 MiB, 30 pairs, and 50 to 250 for the lines that then stood above 1.03 and for the two shortest.
+
+| Condition | 1 thread | 1 thread, indexed | 4 threads | 4 threads, indexed |
+|---|---|---|---|---|
+| 1 field | 1.014 | 1.012 | 1.017 | 1.002 |
+| 2 fields | 1.005 | 1.003 | 1.017 | 0.994 |
+| 2 fields, 1% match | 1.001 | 0.994 | 1.021 | 1.022 |
+| 2 fields, all match | 1.000 | 1.001 | 1.020 | 1.007 |
+| 5 fields | 1.025 | 1.022 | 1.019 | 1.014 |
+| 10 fields | 1.006 | 1.015 | 1.003 | 0.997 |
+| text in none | 1.004 | 1.009 | 0.989 | 0.992 |
+| text in all | 0.997 | 0.995 | 0.997 | 1.008 |
+| search | 1.004 | 1.009 | 0.997 | 0.992 |
+| search, all match | 1.016 | 1.014 | 0.997 | 0.979 |
+| regex | 1.016 | 1.013 | 1.003 | 0.993 |
+| `$line`, 2 fields | 1.015 | 1.013 | 1.023 | 1.002 |
+
+The old version against itself gave 0.981 to 1.025. On the way this showed two small losses, 3 in 100 each, from calls that were made for each record. They are inlined now.
+
+| From `SourceFile::open` to `progress().done`, 2 GiB, median of 21 | Saved index | Time |
+|---|---|---|
+| lines of 100 bytes, 21.6 million | 1.35 MB | 1.5 ms |
+| lines of 1,000 bytes, 2.15 million | 0.14 MB | 0.2 ms |
+
+A file of 2 GiB that has grown by 100 MiB is open, indexed to its end and saved again after 13 to 23 ms.
+
+Open records of a chunk, one by one and in a walk, in microseconds for each chunk of 4 MiB:
+
+| Records | 4 | 16 | 32 | 64 | 128 |
+|---|---|---|---|---|---|
+| lines of 100 bytes | 94, 1,037 | 540, 1,042 | 431, 1,067 | 468, 1,080 | 541, 990 |
+| lines of 1,000 bytes | 104, 553 | 445, 567 | 474, 571 | 518, 582 | 556, 611 |
+| lines of 10,000 bytes | 224, 534 | 453, 521 | 493, 527 | 585, 601 | 765, 714 |
+| items of 100 bytes | 45, 4,249 | 161, 4,205 | 405, 4,505 | 685, 4,632 | 1,130, 4,342 |
+| items of 1,000 bytes | 61, 1,279 | 330, 1,526 | 431, 1,201 | 1,127, 1,814 | 2,522, 1,865 |
+| items of 10,000 bytes | 460, 1,190 | 1,718, 1,315 | 1,830, 1,402 | 1,954, 1,328 | 2,179, 1,574 |
