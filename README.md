@@ -41,7 +41,8 @@ missing(trace_id)
 ```
 
 The status bar shows the matches as they are counted; `Cancel` there stops the
-count and the search, and `Search on` takes the search up again. The two buttons beside the input show your recent filters and the syntax,
+count and the search. `Search on`, or scrolling on, starts the search again from
+the same place. The two buttons beside the input show your recent filters and the syntax,
 and the suggested conditions below can be clicked (Shift-click adds one with
 `and`). The [conditions reference](docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md)
 describes the whole language.
