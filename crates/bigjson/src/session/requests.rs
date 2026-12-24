@@ -401,7 +401,12 @@ impl Context {
             Some(ViewSpec::Schema { .. }) => return Err(not_yet()),
             Some(ViewSpec::Filter { text }) if filter::is_blank(&text) => None,
             Some(ViewSpec::Filter { text }) => {
-                Some(CompiledFilter::new(&self.app.files, &self.app.work, text).await?)
+                let files = &self.app.files;
+                let replaced = {
+                    let hub = files.hub();
+                    hub.replaced_filter(&self.tab, request.file, &request.container)
+                };
+                Some(CompiledFilter::new(files, &self.app.work, text, replaced).await?)
             }
         };
         let (file, track) = self.track(request.file, request.container).await?;

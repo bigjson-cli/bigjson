@@ -69,6 +69,12 @@ pub fn load(server: &Running) -> Load {
     }
 }
 
+/// How much memory a filter is thought to need when so many threads test records.
+#[must_use]
+pub fn guessed_filter_bytes(text: &str, threads: usize) -> u64 {
+    crate::files::guess::filter_bytes(text, threads)
+}
+
 /// Offers these bytes as a download, as an export will do, and gives the id. The
 /// usual lifetime when `lifetime` is `None`.
 #[must_use]

@@ -22,6 +22,7 @@ use tokio::runtime::Handle;
 
 pub(crate) mod conditions;
 pub(crate) mod convert;
+pub(crate) mod guess;
 mod hub;
 mod passes;
 mod profiles;
