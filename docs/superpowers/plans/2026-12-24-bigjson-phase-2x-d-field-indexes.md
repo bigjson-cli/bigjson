@@ -100,31 +100,31 @@ The six tests of the phase plan. And:
 
 `benches/fields.rs`, and its table in the report.
 
-**Results.** 1 GiB of generated log lines (3,221,827, about 333 bytes each) in the memory of the system, on a cloud machine with 4 virtual cores (Intel Xeon, 2.1 GHz), Linux, release build, medians of 3 runs. "In passes" compares the build on 4 threads with a pass of `missing(<field>)`, which reads the field of each record.
+**Results.** 1 GiB of generated log lines (3,221,827, about 333 bytes each) in the memory of the system, on a cloud machine with 4 virtual cores (Intel Xeon, 2.1 GHz), Linux, release build. Each number is a median of 3; where there are two, the whole benchmark ran twice, and the machine was about a sixth slower the second time. "In passes" compares the build on 4 threads with a pass of `missing(<field>)`, which reads the field of each record.
 
 | Building | 1 thread | 4 threads | In passes | Size | Of the file |
 |---|---|---|---|---|---|
-| `level` | 1.89 s | 0.58 s | 1.24 | 3 MB | 0.3% |
-| `latency_ms` | 1.84 s | 0.73 s | 1.61 | 10 MB | 0.9% |
-| `path` | 2.73 s | 0.65 s | 1.13 | 70 MB | 6.6% |
-| `ts` | 2.46 s | 0.60 s | 1.15 | 94 MB | 8.8% |
-| `user.id` | 2.71 s | 0.88 s | 1.69 | 98 MB | 9.1% |
-| `trace_id` | 2.28 s | 0.63 s | 1.05 | 69 MB | 6.4% |
-| all six at once | 5.47 s | 1.62 s | 2.55 | 344 MB | 32.0% |
+| `level` | 1.89 s | 0.58, 0.55 s | 1.24, 0.97 | 3 MB | 0.3% |
+| `latency_ms` | 1.84 s | 0.73, 0.55 s | 1.61, 1.06 | 10 MB | 0.9% |
+| `path` | 2.73 s | 0.65, 0.79 s | 1.13, 1.39 | 70 MB | 6.6% |
+| `ts` | 2.46 s | 0.60, 0.68 s | 1.15, 1.17 | 94 MB | 8.8% |
+| `user.id` | 2.71 s | 0.88, 0.70 s | 1.69, 1.41 | 98 MB | 9.1% |
+| `trace_id` | 2.28 s | 0.63, 0.76 s | 1.05, 1.55 | 69 MB | 6.4% |
+| all six at once | 5.47 s | 1.62, 1.54 s | 2.55, 2.06 | 344 MB | 32.0% |
 
 | Filter, in ms | Pass, 4 threads | Index, 4 threads | Index, 1 thread |
 |---|---|---|---|
-| `level == "error"` | 109 | 16.0 | 45.3 |
-| `level != "info"` | 526 | 17.5 | 57.7 |
-| `level in ["warn","error"] and latency_ms > 1000` | 583 | 34.4 | 111.3 |
-| one day of `ts` | 661 | 12.9 | 38.2 |
-| five minutes of `ts` | 618 | 8.2 | 29.2 |
-| `latency_ms > 5000` | 525 | 30.6 | 105.5 |
-| `trace_id == "…"`, one record | 80 | 7.3 | 27.7 |
-| `user.id startswith "da28"` | 80 | 108.8 | 471.0 |
-| `path matches /orders.10\d\d$/` | 612 | 258.7 | 475.4 |
-| `level == "error" and msg contains "lock"` | 93 | 85.4 | 328.4 |
-| `level == "error" or msg contains "lock"` | 363 | 329.4 | 1,142.5 |
+| `level == "error"` | 109, 123 | 16.0, 17.2 | 45.3, 47.8 |
+| `level != "info"` | 526, 683 | 17.5, 21.0 | 57.7, 62.3 |
+| `level in ["warn","error"] and latency_ms > 1000` | 583, 710 | 34.4, 36.3 | 111.3, 133.9 |
+| one day of `ts` | 661, 777 | 12.9, 13.5 | 38.2, 39.5 |
+| five minutes of `ts` | 618, 652 | 8.2, 8.5 | 29.2, 30.3 |
+| `latency_ms > 5000` | 525, 610 | 30.6, 38.1 | 105.5, 113.5 |
+| `trace_id == "…"`, one record | 80, 89 | 7.3, 8.0 | 27.7, 29.4 |
+| `user.id startswith "da28"` | 80, 87 | 108.8, 113.6 | 471.0, 425.3 |
+| `path matches /orders.10\d\d$/` | 612, 676 | 258.7, 252.3 | 475.4, 481.8 |
+| `level == "error" and msg contains "lock"` | 93, 109 | 85.4, 99.6 | 328.4, 351.4 |
+| `level == "error" or msg contains "lock"` | 363, 358 | 329.4, 343.5 | 1,142.5, 1,212.6 |
 
 | | |
 |---|---|
