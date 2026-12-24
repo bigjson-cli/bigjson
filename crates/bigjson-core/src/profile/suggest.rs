@@ -952,6 +952,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_field_is_measured_from_51_different_numbers_on() {
+        let measured = |different: u32| {
+            // Each three times, and 1 in three spellings.
+            let values = (0..different).flat_map(|n| {
+                if n == 1 {
+                    ["1".to_owned(), "1.0".to_owned(), "1e0".to_owned()]
+                } else {
+                    [n.to_string(), n.to_string(), n.to_string()]
+                }
+            });
+            let profile = of_values("a", values);
+            !of_group(&profile, SuggestionGroup::Numbers).is_empty()
+        };
+        assert!(!measured(50));
+        assert!(measured(51));
+    }
+
+    #[test]
+    fn escapes_and_what_stands_beside_the_texts_count_in_the_bytes() {
+        // A name of quotes and backslashes: each takes 4 bytes in the message.
+        let path = FieldPath(vec![FieldStep::Key("\"\\".repeat(60))]);
+        let text = format!("missing({path})");
+        let mut suggestions = Suggestions::default();
+        for _ in 0..1_000 {
+            suggestions.push(SuggestionGroup::Missing, text.clone(), 1.0, Some(&path));
+        }
+        let found = suggestions
+            .finish(30_000, &Cancel::new())
+            .expect("not cancelled");
+        assert!(found.len() > 800, "{}", found.len());
+        let bytes = as_json(&found);
+        assert!(bytes < 1 << 20, "{bytes} bytes");
+    }
+
     /// A value of a field, as it is written.
     fn value() -> impl Strategy<Value = String> {
         prop_oneof![
