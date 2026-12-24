@@ -14,6 +14,9 @@ mod reader;
 mod search;
 #[cfg(test)]
 mod test_sources;
+mod walk;
+#[cfg(test)]
+mod walk_tests;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -22,7 +25,10 @@ use std::time::Duration;
 use self::index::{Index, Job, scan};
 use self::search::Search;
 use crate::cancel::Cancel;
-use crate::container::{Container, Extent, Found, Place, Progress, Query, SyntaxError};
+use crate::container::{
+    Chunk, Chunks, Container, Extent, Found, Place, Progress, Query, Record, SyntaxError, Walk,
+    Walked,
+};
 use crate::error::Error;
 use crate::kind::ContainerKind;
 use crate::limits::{CACHED_INDEX_MIN_FILE_BYTES, CHUNK_BYTES, INDEX_CACHE_MAX_BYTES, KIB};
@@ -54,6 +60,9 @@ const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(20);
 ///   [`Place::Number`](crate::container::Place::Number) can be pending.
 /// - A number is exact when all chunks up to the record are indexed. Otherwise
 ///   it is an estimate; it is unknown as long as no chunk is indexed.
+/// - Its chunks are those of the index: the lines that start in the same
+///   [`CHUNK_BYTES`]. All are known at once, and a file without a byte has none.
+///   An offset at the end of the file belongs to the last one.
 pub struct Lines {
     /// Where the first line starts.
     start: u64,
@@ -404,6 +413,46 @@ impl Container for Lines {
             (Arc::clone(&state.bytes), state.generation, lookup)
         };
         Search::new(self, &*bytes, generation, lookup, cancel).records(query)
+    }
+
+    fn chunks(&self) -> Chunks {
+        Chunks {
+            known: self.state().index.chunks().len() as u64,
+            complete: true,
+        }
+    }
+
+    fn chunk(&self, index: u64) -> Option<Chunk> {
+        let state = self.state();
+        let place = usize::try_from(index).ok()?;
+        Some(Chunk {
+            index,
+            span: state.index.span_of(place)?,
+            first: state.index.first_number(place),
+        })
+    }
+
+    fn chunk_at(&self, offset: u64) -> Option<u64> {
+        let place = self.state().index.holder_of(offset)?;
+        Some(place as u64)
+    }
+
+    fn walk(
+        &self,
+        chunk: &Chunk,
+        how: Walk<'_>,
+        each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        self.walk_chunk(chunk, how, each)
+    }
+
+    fn pick(
+        &self,
+        chunk: &Chunk,
+        positions: &[u32],
+        cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        self.pick_lines(chunk, positions, cancel)
     }
 }
 

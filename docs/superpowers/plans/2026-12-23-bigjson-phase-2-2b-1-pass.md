@@ -34,34 +34,35 @@ All in `crates/bigjson-core/`.
 
 ## Task 2: Chunks of lines
 
-- [ ] `walks_give_every_record_once` (`src/jsonl/walk_tests.rs`, property): lines of random length, longer than a chunk, empty, `\r\n`, without a last line end; chunks of 16 to 80 bytes, reads of 1 to 100 bytes, walked in random order; the records of a plain split, positions from 0 without a gap, and the text of each.
-- [ ] `a_walk_hands_back_the_index`: all chunks walked; `progress().done`, exact numbers, `index` reads nothing.
-- [ ] `a_walk_and_the_index_share_the_work`: `index` on one thread, walks on three; all end; the records of a plain split.
-- [ ] `the_first_number_is_known_when_all_before_are_indexed`: chunks 0, 2, 1; `first` of chunk 2 is `None`, `None`, then its number.
-- [ ] `a_very_large_line_is_not_read`: a line of 65 MiB; `text` is `None`, its end is right, and the walk never asks for more than one read at once.
-- [ ] `large_lines_are_held_one_at_a_time`: four lines of 17 MiB on four threads; `alone` is held in each call, never two texts at once.
-- [ ] Added: `the_limits_count_the_text_alone`: lines of exactly 64 MiB and one byte more, ended by `\r\n`.
-- [ ] Added: `picked_lines_are_those_walked` (property): random positions, with and without an index.
-- [ ] Added: `a_walk_can_be_stopped`, also while it waits for `alone`; `a_file_that_became_shorter_ends_the_walk` (`Changed`); `a_walk_notices_another_number_of_lines` (`Changed`); `an_error_gives_the_chunk_back`.
-- [ ] Added: `a_chunk_of_a_growing_file` (property): walks before and after `grow`.
-- [ ] Commit.
+- [x] `walks_give_every_record_once` (`src/jsonl/walk_tests.rs`, property): lines of random length, longer than a chunk, empty, `\r\n`, without a last line end; chunks of 16 to 80 bytes, reads of 1 to 100 bytes, walked in random order; the records of a plain split, positions from 0 without a gap, and the text of each.
+- [x] `a_walk_hands_back_the_index`: all chunks walked; `progress().done`, exact numbers, `index` reads nothing.
+- [x] `a_walk_and_the_index_share_the_work`: `index` on one thread, walks on three; all end; the records of a plain split.
+- [x] `the_first_number_is_known_when_all_before_are_indexed`: chunks 0, 2, 1; `first` of chunk 2 is `None`, `None`, then its number.
+- [x] `a_very_large_line_is_not_read`: a line of 65 MiB; `text` is `None`, its end is right, and the walk never asks for more than one read at once.
+- [x] `large_lines_are_held_one_at_a_time`: four lines of 17 MiB on four threads; `alone` is held in each call, never two texts at once.
+- [x] Added: `the_limits_count_the_text_alone`: lines of exactly 64 MiB and one byte more, ended by `\r\n`.
+- [x] Added: `picked_lines_are_those_walked` (property): random positions, with and without an index.
+- [x] Added: `a_walk_can_be_stopped`, also while it waits for `alone`; `a_file_that_became_shorter_ends_the_walk` (`Changed`); `a_walk_notices_another_number_of_lines` (`Changed`); `an_error_gives_the_chunk_back`.
+- [x] Added: `a_chunk_of_a_growing_file` (property): walks before and after `grow`.
+- [x] Commit.
 
 ## Task 3: Chunks of a document
 
-- [ ] `chunks_of_a_document_appear_while_it_is_indexed` (`tests/doc_property.rs`): a gate in the middle; `known` grows, `complete` is false, then true.
-- [ ] `members_have_their_names`: names with escapes; `key` decoded, `text` only the value.
-- [ ] `a_document_that_breaks_ends_its_chunks`: a fault after 100 records; 100 records, `complete`.
-- [ ] `walks_equal_records` (`tests/doc_property.rs`, property): random documents.
-- [ ] Added: `small_chunks_equal_records` (`src/doc/chunks.rs`, property): the same with chunks and reads of a few bytes, whole and broken documents, and `pick`.
-- [ ] Added: `a_large_record_of_a_document`: items of 17 and 65 MiB: `alone`, and no text. `blanks_between_records_are_not_kept`.
-- [ ] `src/container.rs` loses the default bodies; `TestLines` and `TestRecord` write the five methods out.
-- [ ] Commit.
+- [x] `chunks_of_a_document_appear_while_it_is_indexed` (`tests/doc_property.rs`): a gate in the middle; `known` grows, `complete` is false, then true.
+- [x] `members_have_their_names`: names with escapes; `key` decoded, `text` only the value.
+- [x] `a_document_that_breaks_ends_its_chunks`: a fault after 100 records; 100 records, `complete`.
+- [x] `walks_equal_records` (`tests/doc_property.rs`, property): random documents.
+- [x] Added: `small_chunks_equal_records` (`src/doc/chunks.rs`, property): the same with chunks and reads of a few bytes, whole and broken documents, and `pick`.
+- [x] Added: `a_large_record_of_a_document`: items of 17 and 65 MiB: `alone`, and no text. `blanks_between_records_are_not_kept`, `a_window_never_grows_with_the_blanks`, `a_member_with_a_very_long_name_is_not_read`.
+- [x] Added (`tests/doc_property.rs`): `a_walk_over_a_document_can_be_stopped`, `a_walk_over_a_document_that_changed_ends`; the chunks of a list that was indexed on the way, in `a_large_inner_list_is_indexed_on_the_way`.
+- [x] `src/container.rs` loses the default bodies; `TestLines` and `TestRecord` write the five methods out.
+- [x] Commit.
 
 ## Task 4: The result of a chunk
 
-- [ ] `a_result_gives_back_its_positions` (`src/pass/matches.rs`, property): random sets among 0 to 100,000 records; the same positions; at most `records / 8` + 32 bytes.
-- [ ] Added: `parts_of_a_result` (property): the first ones from a position on, the last ones before one, and how many there are.
-- [ ] Commit.
+- [x] `a_result_gives_back_its_positions` (`src/pass/matches.rs`, property): random sets among 0 to 100,000 records; the same positions; at most `records / 8` + 32 bytes.
+- [x] Added: `parts_of_a_result` (property): the first ones from a position on, the last ones before one, and how many there are.
+- [x] Commit.
 
 ## Task 5: The pass
 

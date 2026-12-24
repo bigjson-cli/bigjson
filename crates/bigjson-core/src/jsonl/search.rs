@@ -180,7 +180,7 @@ impl<'a> Search<'a> {
 
     /// The record that starts at `start`, where `next` is the start of the one
     /// after it.
-    fn record(&mut self, start: u64, next: Option<u64>) -> Result<Record, Error> {
+    pub(super) fn record(&mut self, start: u64, next: Option<u64>) -> Result<Record, Error> {
         let newline = match next {
             Some(next) => Some(next - 1),
             None => (self.reader.byte(self.size - 1)? == b'\n').then(|| self.size - 1),
@@ -200,7 +200,7 @@ impl<'a> Search<'a> {
     }
 
     /// Whether a line starts at `offset`.
-    fn starts_line(&mut self, offset: u64) -> Result<bool, Error> {
+    pub(super) fn starts_line(&mut self, offset: u64) -> Result<bool, Error> {
         let inside = self.start <= offset && offset < self.size;
         Ok(inside && (offset == self.start || self.reader.byte(offset - 1)? == b'\n'))
     }
@@ -218,7 +218,7 @@ impl<'a> Search<'a> {
 
     /// The first line that starts at `from` or later. A line starts after each
     /// newline that is not the last byte of the file.
-    fn next_start(&mut self, from: u64) -> Result<Option<u64>, Error> {
+    pub(super) fn next_start(&mut self, from: u64) -> Result<Option<u64>, Error> {
         if from <= self.start {
             return Ok((self.start < self.size).then_some(self.start));
         }

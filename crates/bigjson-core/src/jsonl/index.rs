@@ -69,6 +69,19 @@ pub(super) struct Counted {
     every: Vec<u32>,
 }
 
+impl Counted {
+    /// A line starts at `offset`, which lies in the bytes of the job.
+    #[inline]
+    pub fn line_at(&mut self, offset: u64, job: &Job) {
+        if (job.lines_before + self.lines).is_multiple_of(INDEX_STEP) {
+            let start = u32::try_from(offset - job.origin);
+            self.every
+                .push(start.expect("a chunk is smaller than 4 GiB"));
+        }
+        self.lines += 1;
+    }
+}
+
 /// Where the line with some number is.
 pub(super) enum Lookup {
     /// There are no lines.
@@ -188,17 +201,53 @@ impl Index {
             (Some(before), Some(after)) if focus - before < after - focus => before,
             (before, after) => after.or(before)?,
         };
+        Some(self.take(chunk))
+    }
+
+    /// The same for one certain chunk. `None` when it is indexed, or when
+    /// somebody works on it.
+    pub fn claim_chunk(&mut self, chunk: usize) -> Option<Job> {
+        self.open.contains(&chunk).then(|| self.take(chunk))
+    }
+
+    fn take(&mut self, chunk: usize) -> Job {
         self.open.remove(&chunk);
         self.claimed.insert(chunk);
         let origin = self.origin_of(chunk);
         let known = &self.chunks[chunk];
-        Some(Job {
+        Job {
             chunk,
             origin,
             starts: Span::new(origin + known.bytes, origin + self.length_of(chunk)),
             first: chunk == 0 && known.bytes == 0,
             lines_before: known.lines,
-        })
+        }
+    }
+
+    /// The bytes in which the lines of a chunk start. `None` when there is no
+    /// such chunk.
+    pub fn span_of(&self, chunk: usize) -> Option<Span> {
+        let origin = self.origin_of(chunk);
+        (chunk < self.chunks.len()).then(|| Span::new(origin, origin + self.length_of(chunk)))
+    }
+
+    /// The chunk that holds `offset`. An offset outside the file counts as its
+    /// nearest end. `None` when there are no lines.
+    pub fn holder_of(&self, offset: u64) -> Option<usize> {
+        let last = self.chunks.len().checked_sub(1)?;
+        Some(self.chunk_of(offset.max(self.start)).min(last))
+    }
+
+    /// The number of the first line of a chunk, when all before it are indexed.
+    pub fn first_number(&self, chunk: usize) -> Option<u64> {
+        self.totals.get(chunk).map(|before| before + 1)
+    }
+
+    /// The chunk that covers exactly these bytes, if it is indexed.
+    pub fn indexed(&self, span: Span) -> Option<&Chunk> {
+        let chunk = self.holder_of(span.start)?;
+        let is_same = self.span_of(chunk) == Some(span) && self.is_complete(chunk);
+        is_same.then(|| &self.chunks[chunk])
     }
 
     /// Takes in what a job found.
@@ -354,17 +403,8 @@ pub(super) fn scan(
     cancel: &Cancel,
 ) -> Result<Counted, Error> {
     let mut counted = Counted::default();
-    let mut line_at = |offset: u64| {
-        if (job.lines_before + counted.lines).is_multiple_of(INDEX_STEP) {
-            let start = u32::try_from(offset - job.origin);
-            counted
-                .every
-                .push(start.expect("a chunk is smaller than 4 GiB"));
-        }
-        counted.lines += 1;
-    };
     let mut from = if job.first {
-        line_at(job.starts.start);
+        counted.line_at(job.starts.start, job);
         job.starts.start
     } else {
         job.starts.start - 1
@@ -375,7 +415,7 @@ pub(super) fn scan(
         buffer.resize(in_memory(count), 0);
         read_whole(bytes, from, buffer, cancel)?;
         for newline in memchr::memchr_iter(b'\n', buffer) {
-            line_at(from + newline as u64 + 1);
+            counted.line_at(from + newline as u64 + 1, job);
         }
         from += count;
     }

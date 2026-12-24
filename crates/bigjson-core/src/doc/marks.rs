@@ -14,7 +14,7 @@ const KEEP_AFTER_BYTES: u64 = MIB;
 
 /// Of a record above this size both ends are kept, so that a search can leave
 /// it out.
-const KEEP_WHOLE_ABOVE_BYTES: u64 = 256 * KIB;
+pub(super) const KEEP_WHOLE_ABOVE_BYTES: u64 = 256 * KIB;
 
 /// Kept record starts of one container, in the order of the file. The first
 /// record is not kept: it is found from the start of the container.
@@ -66,6 +66,24 @@ impl Marks {
         let number = |record: &Record| record.number.exact().unwrap_or(0);
         let place = self.large.binary_search_by_key(&(index + 1), number);
         place.ok().map(|at| self.large[at])
+    }
+
+    /// The large records among the `count` ones from `index` on.
+    pub(super) fn large_among(&self, index: u64, count: u64) -> Vec<Record> {
+        let number = |record: &Record| record.number.exact().unwrap_or(0);
+        let from = self.large.partition_point(|record| number(record) <= index);
+        let to = self
+            .large
+            .partition_point(|record| number(record) <= index + count);
+        self.large[from..to].to_vec()
+    }
+
+    /// The records with the indexes 64, 128 and so on, without the first `known`
+    /// of them: index and start.
+    pub(super) fn steps_from(&self, known: usize) -> impl Iterator<Item = (u64, u64)> {
+        let index = |step: usize| (step as u64 + 1) * INDEX_STEP;
+        let steps = self.steps.iter().enumerate().skip(known);
+        steps.map(move |(step, &start)| (index(step), start))
     }
 
     /// Moves the marks of `new`, which come behind all of these, to the end.

@@ -17,6 +17,7 @@ use crate::path::{ContainerPath, PathStep};
 use crate::scan::{OneLine, Validity};
 use crate::source::ReadAt;
 
+mod chunks;
 mod locate;
 mod marks;
 mod pass;
@@ -92,6 +93,14 @@ impl Containers {
     pub fn new() -> Self {
         Self {
             registry: Arc::default(),
+        }
+    }
+
+    /// With small chunks and reads, so that few bytes cross many borders.
+    #[cfg(test)]
+    pub(crate) fn with_sizes(sizes: value::Sizes) -> Self {
+        Self {
+            registry: Arc::new(Registry::with_sizes(sizes)),
         }
     }
 

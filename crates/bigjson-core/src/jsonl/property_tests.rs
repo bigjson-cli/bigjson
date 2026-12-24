@@ -17,7 +17,7 @@ const MARK: &[u8] = b"\xef\xbb\xbf";
 /// A file and the offset of its first line: up to 400 lines of 0 to 200 bytes,
 /// with every kind of line end, with and without the last one, with and without
 /// a byte-order mark.
-fn files() -> impl Strategy<Value = (Vec<u8>, u64)> {
+pub(super) fn files() -> impl Strategy<Value = (Vec<u8>, u64)> {
     let byte = prop::sample::select(b"ab \r\xff".to_vec());
     let short = prop::collection::vec(byte.clone(), 0..4);
     let long = prop::collection::vec(byte, 0..=200);
@@ -50,7 +50,7 @@ fn sizes() -> impl Strategy<Value = Sizes> {
 }
 
 /// The lines of a file, found by splitting it.
-fn split(bytes: &[u8], first: u64) -> Vec<Record> {
+pub(super) fn split(bytes: &[u8], first: u64) -> Vec<Record> {
     let mut start = first;
     let mut records = Vec::new();
     let lines = bytes[usize::try_from(first).expect("it is short")..]

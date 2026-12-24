@@ -26,6 +26,9 @@ pub mod container;
 pub mod doc;
 pub mod error;
 pub mod formats;
+#[cfg(test)]
+#[path = "../tests/generated/mod.rs"]
+mod generated;
 pub mod jsonl;
 pub mod kind;
 pub mod limits;
