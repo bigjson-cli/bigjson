@@ -27,8 +27,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use self::chunk::Job;
 use self::density::{Density, draw};
-use self::state::{Next, Pass, State};
+use self::state::{Asked, Next, Pass, State, again};
 use crate::cancel::Cancel;
 use crate::container::{Container, Direction};
 use crate::error::Error;
@@ -142,54 +143,79 @@ impl Passes {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn wake(&self) {
-        self.work.notify_all();
-        self.answers.notify_all();
-    }
-
     /// Tests chunks until [`stop`](Self::stop) is called. The program calls it on
     /// threads of its own, each with the stack that its tests need.
     ///
     /// A panic in a test, or while the file is read, ends the pass that it belongs
     /// to with [`Error::Fault`], and nothing else.
     pub fn work(&self) {
-        let mut state = self.state();
-        while !state.is_stopped {
-            let (next, news) = state.next();
+        while let Some((job, news)) = self.next_job() {
             if !news.is_empty() {
-                // Asked again afterwards, so nothing gets lost here but time.
-                drop(state);
+                // An export waits for the end of an index too. It would look by
+                // itself, but later.
                 self.answers.notify_all();
-                tell(&news);
-                state = self.state();
+                tell(news);
             }
-            let job = match next {
-                Next::Test(job) => job,
-                Next::Nothing { .. } if !news.is_empty() => continue,
+            if let Some(job) = job {
+                self.run(&job);
+            }
+        }
+    }
+
+    /// Waits for a chunk to test, or for something to tell. `None` when the
+    /// passes were stopped.
+    ///
+    /// The lock is free when the caller gets the news, and so when they are
+    /// dropped: this can be the last one to hold them.
+    fn next_job(&self) -> Option<(Option<Box<Job>>, Vec<News>)> {
+        let mut state = self.state();
+        loop {
+            if state.is_stopped {
+                return None;
+            }
+            let (next, news) = state.next();
+            match next {
+                Next::Test(job) => return Some((Some(job), news)),
+                Next::Nothing { .. } if !news.is_empty() => return Some((None, news)),
                 Next::Nothing { asks_again: true } => {
                     let waited = self.work.wait_timeout(state, CONTAINER_CHECK_INTERVAL);
                     state = waited.unwrap_or_else(PoisonError::into_inner).0;
-                    continue;
                 }
                 Next::Nothing { asks_again: false } => {
+                    #[cfg(test)]
+                    {
+                        state.sleeping += 1;
+                    }
                     let waited = self.work.wait(state);
                     state = waited.unwrap_or_else(PoisonError::into_inner);
-                    continue;
+                    #[cfg(test)]
+                    {
+                        state.sleeping -= 1;
+                    }
                 }
-            };
-            drop(state);
-            let result = catch_unwind(AssertUnwindSafe(|| job.run(&self.alone)));
-            let result = result.unwrap_or(Err(Error::Fault));
-            let mut done = self.state();
-            let news = done.commit(&job, result);
-            let gone = done.clean(self.max_bytes);
-            drop(done);
-            self.wake();
-            tell(&news);
-            // These can be the last ones to hold a container or a test.
-            drop((gone, job));
-            state = self.state();
+            }
         }
+    }
+
+    fn run(&self, job: &Job) {
+        let result = catch_unwind(AssertUnwindSafe(|| job.run(&self.alone)));
+        let result = result.unwrap_or(Err(Error::Fault));
+        // The error of a source can hold anything. Only its kind and its text go
+        // behind the lock.
+        let result = result.map_err(|error| again(&error));
+        let (news, gone) = {
+            let mut state = self.state();
+            let news = state.commit(job, result);
+            (news, state.clean(self.max_bytes))
+        };
+        // This thread looks for the next chunk itself. But a chunk can also give
+        // the others work: the next numbers are known, or a chunk is to be tested
+        // again. Without this they would only come later, or not help.
+        self.work.notify_all();
+        // An export that waits would look by itself, but later.
+        self.answers.notify_all();
+        tell(news);
+        drop(gone);
     }
 
     /// Ends every [`work`](Self::work), soon and for good.
@@ -198,7 +224,9 @@ impl Passes {
     /// [`InOrder`] does, ends with [`Error::Cancelled`].
     pub fn stop(&self) {
         self.state().stop();
-        self.wake();
+        self.work.notify_all();
+        // An export that waits would look by itself, but later.
+        self.answers.notify_all();
     }
 
     /// Starts a pass, or goes on with one for the same container, `name` and `rev`
@@ -220,12 +248,14 @@ impl Passes {
         focus: u64,
         news: News,
     ) -> Filtered {
+        let needs_number = test.needs_number();
+        let test = Asked { test, needs_number };
         let mut state = self.state();
-        let (pass, hold) = state.open(container, name, test, rev, focus, news);
-        let gone = state.drop_older(container, rev);
+        let (pass, hold, spare) = state.open(container, name, test, rev, focus, news);
+        let gone = state.clean(self.max_bytes);
         drop(state);
-        self.wake();
-        drop(gone);
+        self.work.notify_all();
+        drop((spare, gone));
         Filtered {
             passes: Arc::clone(self),
             container: Arc::clone(container),
@@ -241,16 +271,17 @@ impl Passes {
     /// last old record starts, when that had no line end.
     pub fn grown(&self, container: &Arc<dyn Container>) {
         let news = self.state().grown(container);
-        self.wake();
-        tell(&news);
+        self.work.notify_all();
+        tell(news);
     }
 
     /// Drops what is kept of a container and ends its passes with
     /// [`Error::Changed`].
     pub fn forget(&self, container: &Arc<dyn Container>) {
         let (gone, news) = self.state().forget(container);
-        self.wake();
-        tell(&news);
+        // An export that waits would look by itself, but later.
+        self.answers.notify_all();
+        tell(news);
         drop(gone);
     }
 
@@ -260,8 +291,9 @@ impl Passes {
     }
 }
 
-/// Calls each of them. A panic in one does not end the thread.
-fn tell(news: &[News]) {
+/// Calls each of them. A panic in one does not end the thread. They are dropped
+/// here, and the lock is free.
+fn tell(news: Vec<News>) {
     for news in news {
         let _ = catch_unwind(AssertUnwindSafe(|| news()));
     }
@@ -359,8 +391,6 @@ impl Drop for Filtered {
 /// Ends a hold or a search.
 fn leave(passes: &Passes, pass: u64, hold_or_wish: u64) {
     let gone = passes.state().leave(pass, hold_or_wish, passes.max_bytes);
-    // The other passes may have more threads now.
-    passes.wake();
     drop(gone);
 }
 

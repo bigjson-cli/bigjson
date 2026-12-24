@@ -1,9 +1,11 @@
 //! What all passes know, and which chunk is tested next.
 //!
-//! All of this is behind one lock. Nothing here reads the file, tests a record or
-//! calls [`News`]: what has to be called or dropped is handed to the caller, who
-//! does it when the lock is free. Containers are only asked questions that they
-//! answer at once.
+//! All of this is behind one lock. Nothing here reads the file, asks a
+//! [`RecordTest`] or calls [`News`]. Nor is one of them dropped here, or an error
+//! that somebody else made: they can own anything, also something that asks the
+//! passes when it goes. So what a function here takes out or does not need, it
+//! hands back, and it is dropped when the lock is free. Containers are only asked
+//! questions that they answer at once.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
@@ -27,6 +29,9 @@ pub(super) struct State {
     pub(super) passes: BTreeMap<u64, Pass>,
     /// Counts passes, holds, wishes and turns.
     clock: u64,
+    /// The threads that wait until something is to be tested.
+    #[cfg(test)]
+    pub(super) sleeping: usize,
 }
 
 /// What a thread finds to do.
@@ -96,7 +101,17 @@ pub(super) struct Tally {
     bytes: u64,
 }
 
-struct Hold {
+/// What a pass asks its test for once and for all, asked before the lock was
+/// taken.
+pub(super) struct Asked {
+    pub(super) test: Arc<dyn RecordTest>,
+    pub(super) needs_number: bool,
+}
+
+/// What is to be dropped without the lock.
+pub(super) type Gone = (Option<Hold>, Vec<Pass>);
+
+pub(super) struct Hold {
     news: News,
     counts: bool,
 }
@@ -196,16 +211,16 @@ impl State {
     }
 
     /// The pass for this container, name and `rev`, with one more hold: its number
-    /// and that of the hold.
+    /// and that of the hold. The test comes back when it is not needed.
     pub(super) fn open(
         &mut self,
         container: &Arc<dyn Container>,
         name: &str,
-        test: Arc<dyn RecordTest>,
+        test: Asked,
         rev: u64,
         focus: u64,
         news: News,
-    ) -> (u64, u64) {
+    ) -> (u64, u64, Option<Asked>) {
         let hold = self.tick();
         let known = self.passes.iter().find(|(_, pass)| {
             pass.is_for(container)
@@ -214,8 +229,12 @@ impl State {
                 // To open again after a fault is to try again.
                 && pass.failure.is_none()
         });
+        let mut spare = None;
         let id = match known {
-            Some((&id, _)) => id,
+            Some((&id, _)) => {
+                spare = Some(test);
+                id
+            }
             None => {
                 let id = self.tick();
                 let pass = Pass::new(container, name.to_owned(), test, rev);
@@ -231,34 +250,42 @@ impl State {
             pass.focus = focus;
             pass.refresh(&**container);
         }
-        (id, hold)
+        (id, hold, spare)
     }
 
-    /// Ends a hold or a wish. What must be dropped without the lock is returned.
-    pub(super) fn leave(&mut self, id: u64, hold_or_wish: u64, limit: u64) -> Vec<Pass> {
+    /// Ends a hold or a wish.
+    pub(super) fn leave(&mut self, id: u64, hold_or_wish: u64, limit: u64) -> Gone {
         let now = self.tick();
+        let mut hold = None;
         if let Some(pass) = self.passes.get_mut(&id) {
-            pass.holds.remove(&hold_or_wish);
+            hold = pass.holds.remove(&hold_or_wish);
             pass.wishes.remove(&hold_or_wish);
             if !pass.is_used() {
                 pass.cancel.cancel();
                 pass.last_use = now;
             }
         }
-        self.clean(limit)
+        (hold, self.clean(limit))
     }
 
     /// Takes out the results that are no longer kept.
     pub(super) fn clean(&mut self, limit: u64) -> Vec<Pass> {
         let mut unused: Vec<(u64, u64)> = Vec::new();
         let mut gone = Vec::new();
+        // The newest `rev` of each container, also of a pass in use.
+        let mut newest: BTreeMap<*const (), u64> = BTreeMap::new();
+        for pass in self.passes.values() {
+            let rev = newest.entry(pass.address()).or_default();
+            *rev = pass.rev.max(*rev);
+        }
         for (&id, pass) in &self.passes {
             if pass.is_used() {
                 continue;
             }
             let is_useless = pass.failure.is_some()
                 || pass.tally.done == 0
-                || pass.container.strong_count() == 0;
+                || pass.container.strong_count() == 0
+                || pass.rev < newest[&pass.address()];
             if is_useless {
                 gone.push(id);
             } else {
@@ -292,12 +319,6 @@ impl State {
 
     pub(super) fn bytes(&self) -> u64 {
         self.passes.values().map(Pass::bytes).sum()
-    }
-
-    /// The unused results for older changes of a container are of no use any more.
-    pub(super) fn drop_older(&mut self, container: &Arc<dyn Container>, rev: u64) -> Vec<Pass> {
-        let older = |pass: &Pass| !pass.is_used() && pass.is_for(container) && pass.rev < rev;
-        self.take_out(older)
     }
 
     fn take_out(&mut self, is_gone: impl Fn(&Pass) -> bool) -> Vec<Pass> {
@@ -433,7 +454,7 @@ impl State {
         })
     }
 
-    /// Takes in what became of a chunk.
+    /// Takes in what became of a chunk. An error is one that [`again`] made.
     pub(super) fn commit(&mut self, job: &Job, result: Result<Checked, Error>) -> Vec<News> {
         self.version += 1;
         // A kept result can be dropped while its last chunks end.
@@ -475,18 +496,13 @@ impl State {
 }
 
 impl Pass {
-    fn new(
-        container: &Arc<dyn Container>,
-        name: String,
-        test: Arc<dyn RecordTest>,
-        rev: u64,
-    ) -> Self {
+    fn new(container: &Arc<dyn Container>, name: String, test: Asked, rev: u64) -> Self {
         Self {
             container: Arc::downgrade(container),
             name,
             rev,
-            needs_number: test.needs_number(),
-            test,
+            needs_number: test.needs_number,
+            test: test.test,
             focus: 0,
             slots: Vec::new(),
             open: BTreeSet::new(),

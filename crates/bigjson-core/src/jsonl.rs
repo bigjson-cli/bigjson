@@ -225,13 +225,15 @@ impl Lines {
             return;
         }
         state.index.grow(bytes.size());
-        state.bytes = bytes;
+        let old = std::mem::replace(&mut state.bytes, bytes);
         state.saved = false;
         if let Some(entry) = &mut state.cache {
             entry.identity = identity;
         }
         drop(state);
         self.changed.notify_all();
+        // Without the lock: a source can do anything when it goes.
+        drop(old);
     }
 
     /// The state is sound after a panic of another thread: no code that can

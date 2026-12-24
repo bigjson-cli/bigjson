@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Mutex, MutexGuard, TryLockError, mpsc};
+use std::sync::{Arc, Barrier, Mutex, MutexGuard, OnceLock, TryLockError, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -32,7 +32,11 @@ fn with_sizes(bytes: Arc<dyn ReadAt>, first: u64, chunk_bytes: u64, read_bytes: 
 
 /// Chunks of 64 bytes.
 fn small(bytes: impl Into<Vec<u8>>) -> Lines {
-    with_sizes(Arc::new(bytes.into()), 0, 64, 64)
+    small_of(Arc::new(bytes.into()))
+}
+
+fn small_of(bytes: Arc<dyn ReadAt>) -> Lines {
+    with_sizes(bytes, 0, 64, 64)
 }
 
 /// A record as a walk gave it, with its position and a copy of its text.
@@ -588,4 +592,39 @@ fn an_error_gives_the_chunk_back() {
     assert_eq!(count, 3);
     lines.index(&Cancel::new()).expect("it reads");
     assert_eq!(lines.progress().records, 80);
+}
+
+#[test]
+fn an_old_source_is_dropped_without_a_lock() {
+    /// Asks the lines when it is dropped.
+    struct Asks(Vec<u8>, Arc<OnceLock<Weak<Lines>>>);
+    impl ReadAt for Asks {
+        fn size(&self) -> u64 {
+            self.0.size()
+        }
+        fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+            self.0.read_at(offset, buffer)
+        }
+    }
+    impl Drop for Asks {
+        fn drop(&mut self) {
+            if let Some(lines) = self.1.get().and_then(Weak::upgrade) {
+                lines.progress();
+            }
+        }
+    }
+    let (send, ended) = mpsc::channel();
+    thread::spawn(move || {
+        let place = Arc::default();
+        let lines = Arc::new(small_of(Arc::new(Asks(
+            b"1\n".to_vec(),
+            Arc::clone(&place),
+        ))));
+        assert!(place.set(Arc::downgrade(&lines)).is_ok());
+        let longer = b"1\n2\n".to_vec();
+        lines.grow(Arc::new(longer.clone()), identity(&longer));
+        send.send(lines.extent().span.end)
+    });
+    let end = ended.recv_timeout(PATIENCE).expect("no lock is held");
+    assert_eq!(end, 4);
 }

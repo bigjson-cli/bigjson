@@ -38,7 +38,7 @@ impl Search {
             pass.wish(id, Wish::new(from, direction, wanted), &*container);
         }
         drop(state);
-        filtered.passes.wake();
+        filtered.passes.work.notify_all();
         Self {
             passes: Arc::clone(&filtered.passes),
             container,
@@ -221,6 +221,7 @@ impl Search {
             wish.wanted = wanted;
         }
         drop(state);
+        // The threads may sleep, because the search had enough until now.
         self.passes.work.notify_all();
     }
 }
