@@ -453,3 +453,15 @@ it('every example is a condition', async () => {
     expect(answer?.error, example).toBeNull();
   }
 });
+
+it('a count that broke is not shown as running', async () => {
+  const stepper = new Stepper();
+  const sample = fileOf(Array.from({ length: 4_000 }, (_, n) => JSON.stringify({ n })));
+  const { backend, session } = await page([sample], { filtering: { records: 1_000, step: stepper } });
+  await session.setFilter('n > 5');
+  await until(() => text('filter-summary') === '0 so far', 'the first count');
+  const view = session.place?.windows?.view.id;
+  backend.push({ ev: 'error', code: 'internal', message: 'Something went wrong while filtering', view });
+  await until(() => session.place?.isBroken === true, 'the fault');
+  expect(text('filter-summary')).toBe('');
+});

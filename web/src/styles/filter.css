@@ -281,3 +281,11 @@ button.example:focus-visible {
 .suggest.closed .icon-btn .i {
   transform: rotate(180deg);
 }
+
+/* The filter keys made the list of shortcuts long: two columns do not fit a narrow window.
+   (`layers.css` comes later, so the dialog is named too.) */
+@media (max-width: 480px) {
+  .dialog .shortcuts {
+    columns: 1;
+  }
+}

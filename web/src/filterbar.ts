@@ -205,7 +205,9 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
 
   function showSummary(): void {
     const { place } = session;
-    summary.textContent = place?.isDraft ? 'Enter to apply' : resultOf(place?.count ?? null);
+    // After a fault of the pass nothing is counting; the data view tells what happened.
+    const count = place?.isBroken ? null : (place?.count ?? null);
+    summary.textContent = place?.isDraft ? 'Enter to apply' : resultOf(count);
   }
 
   function showState(): void {
