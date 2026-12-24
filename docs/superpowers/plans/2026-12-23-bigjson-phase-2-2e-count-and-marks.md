@@ -79,9 +79,9 @@ Commit: `fix: mend what phase 1 left in the page`
 
 ## At the end
 
-- [ ] The page of the demo in Chromium with `?filtering=`, both themes, 1280 px and 380 px: wheel, keys, the scrollbar with its marks; no message in the console
-- [ ] The worker loads under the policy of the program
-- [ ] All checks of "Global Constraints", `npm run contract`, `npm run e2e -- --project=chromium`; `git status --porcelain` prints nothing
+- [x] The page of the demo in Chromium with `?filtering=`, both themes, 1280 px and 380 px: wheel, keys, the scrollbar with its marks; no message in the console
+- [x] The worker loads under the policy of the program
+- [x] All checks of "Global Constraints", `npm run contract`, `npm run e2e -- --project=chromium`; `git status --porcelain` prints nothing
 
 ## Decisions left to the package
 
@@ -96,3 +96,6 @@ Further decisions:
 - **The height of the thumb** counts the bytes of the records on screen, not those between them, which a filter hides. Without a filter the two are the same.
 - **With reduced motion** the record gets a still background for the same time, under another class.
 - **`Cancel` while an export runs** stops it and closes the dialog, as `Esc` and `×` do.
+- **The order of the row actions** is `Copy value`, `Filter by this`, `More`. The preview has `Filter by this` first, but the end-to-end test `row actions` of phase 1 goes to `Copy value` with one `Tab`, and that file belongs to another package.
+- **At 600 pixels and less** the status bar shows the count in the place of the facts of the file, so that `Cancel` stays in reach.
+- **A value about which no condition can be written,** such as a whole record that is one long text, gets the line `Click on a value in the record to filter by it.` in the menu.

@@ -174,8 +174,8 @@ export function mountRowActions(session: Session): void {
   const group = h(
     'div.row-actions',
     { role: 'group', 'aria-label': 'Actions for this line', hidden: true },
+    copy, // the first stop of the Tab key, as since the first release
     filter,
-    copy,
     more,
   );
 

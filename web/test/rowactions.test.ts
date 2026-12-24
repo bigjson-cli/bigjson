@@ -293,6 +293,13 @@ it('filter by a value', async () => {
   expect(await offered(0)).toEqual(['n == 9007199254740993', 's == "a"']);
 });
 
+it('the first action is still the one that copies', async () => {
+  const { group, hover } = await withRow();
+  hover();
+  const names = [...(group()?.children ?? [])].map((action) => action.getAttribute('aria-label'));
+  expect(names).toEqual(['Copy value', 'Filter by this', 'More']);
+});
+
 it('filter by a broken line', async () => {
   const { offered } = await withRecords(fileOf(['{"a":'], false));
   expect(await offered(0)).toEqual(['$valid == false']);
