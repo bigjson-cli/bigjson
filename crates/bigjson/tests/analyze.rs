@@ -10,7 +10,7 @@ use bigjson_core::limits::{CONDITION_MAX_DEPTH, MIB};
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
 use support::server::{OpenAtEnd, Place, Server};
-use support::tab::{Tab, each, window};
+use support::tab::{Tab, window};
 
 const LINES: &str = "{\"level\":\"error\",\"n\":1}\n{\"level\":\"info\",\"n\":2}\n";
 
@@ -206,6 +206,9 @@ fn a_container_that_is_not_there() {
 #[test]
 fn many_texts_at_once() {
     let (_server, mut tab, file) = with_lines(Hooks::default());
+    // A window by number is answered without records before its record is
+    // indexed, and the records follow.
+    tab.indexed(&file);
     let view = tab.view(&file);
     let mut texts = Vec::new();
     let mut windows = Vec::new();
@@ -220,7 +223,8 @@ fn many_texts_at_once() {
         windows.push(tab.send("view.window", window(&view, json!({ "number": 1 }), 1, 1)));
     }
     for id in windows {
-        assert_eq!(each(&tab.answer(id), "number"), [1]);
+        let answer = tab.answer(id);
+        assert_eq!(answer["records"][0]["number"], 1, "{answer}");
     }
     let last = texts.pop().expect("there are some");
     for id in texts {
