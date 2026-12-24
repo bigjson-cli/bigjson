@@ -23,36 +23,62 @@ const PLACEHOLDER = 'Filter records, e.g. level == "error" and latency_ms > 500'
 /** A refusal that the session does not keep, because nothing is wrong with the text itself. */
 const failures = new WeakMap<Place, { draft: string; message: string }>();
 
-/** The newest application in each place: an older one has nothing to tell any more. */
-const newestCalls = new WeakMap<Place, symbol>();
+/** A notice, and whether the line under the input tells it, so that no toast has to. */
+interface Notice {
+  message: string;
+  isTaken: boolean;
+}
+const newestNotices = new WeakMap<Session, Notice>();
+/** How many filters are being applied: so long a notice may turn out to be the reason of one. */
+const applications = new WeakMap<Session, number>();
+
+/** Calls `show` for each notice of the session, except those that the filter bar shows itself. */
+export function showNotices(session: Session, show: (message: string) => void): void {
+  session.on('notice', () => {
+    if (session.notice === null) return;
+    const notice: Notice = { message: session.notice, isTaken: false };
+    newestNotices.set(session, notice);
+    if (!applications.get(session)) {
+      show(notice.message);
+      return;
+    }
+    // Whether it is taken is known within this turn.
+    setTimeout(() => {
+      if (!notice.isTaken) show(notice.message);
+    });
+  });
+}
 
 /**
  * Applies a condition, or with `add` joins it to the applied filter. A refusal
  * that is about no place in the text is kept here, so that the bar can show it.
- * The session tells such a reason as a notice, which the page also shows as a toast.
+ * The session tells such a reason as a notice: see `showNotices`.
  */
 export async function applyFilter(session: Session, text: string, add = false): Promise<void> {
   const { place } = session;
   if (!place) return;
-  const call = Symbol('apply');
-  newestCalls.set(place, call);
   if (failures.delete(place)) session.emit('filter');
-  let told: string | null = null;
+  let told: Notice | null = null;
   const stop = session.on('notice', () => {
-    told = session.notice;
+    told = newestNotices.get(session) ?? null;
     // The reason of this call comes in the same turn as its result. Anything
     // told in an earlier turn is about something else.
     setTimeout(() => {
       told = null;
     });
   });
+  applications.set(session, (applications.get(session) ?? 0) + 1);
   const applying = add ? session.useCondition(text, true) : session.setFilter(text);
   const { draft } = place; // the text that is applied
   const isApplied = await applying;
+  applications.set(session, (applications.get(session) ?? 1) - 1);
   stop();
-  const isStale = newestCalls.get(place) !== call || place.draft !== draft;
-  if (isApplied || isStale || place.refused || told === null) return;
-  failures.set(place, { draft, message: told });
+  // Of a text that was changed meanwhile the line has nothing to tell.
+  const reason = told as Notice | null;
+  if (isApplied || place.draft !== draft || place.refused || !reason) return;
+  failures.set(place, { draft, message: reason.message });
+  // Another place is on screen: the line cannot be seen now, so the toast stays.
+  reason.isTaken = session.place === place;
   session.emit('filter');
 }
 

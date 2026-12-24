@@ -19,6 +19,7 @@ const input = () => $('query') as HTMLInputElement;
 const mirror = () => $('query-mirror');
 const pieces = () => [...mirror().children].map((span) => [span.textContent, span.className]);
 const message = () => ($('filter-error').hidden ? '' : text('filter-error'));
+const toasts = () => [...document.querySelectorAll('.toast')].map((toast) => toast.textContent);
 const isRed = () => $('query-box').classList.contains('invalid');
 const wrong = () => [...mirror().querySelectorAll('.wrong')].map((span) => span.textContent).join('');
 
@@ -263,6 +264,9 @@ it('a refusal of another kind is shown', async () => {
   type('level == "warn"');
   press('Enter', input());
   await until(() => message() === refusal, 'the refusal');
+  // Under the input only: no toast says it again.
+  await settle();
+  expect(toasts()).toEqual([]);
   expect(isRed()).toBe(true);
   expect(input().value).toBe('level == "warn"');
   expect(text('filter-summary')).toBe('Enter to apply');
@@ -618,4 +622,91 @@ it('a slow history does not take the focus from who goes on', async () => {
   $('filter-history').click();
   backend.release();
   await until(() => popover() !== null, 'the history');
+});
+
+// ------------------------------------------------------ the line or the toast
+
+const holdViews = ({ op }: RequestMessage) => (op === 'view.open' ? 'hold' : undefined);
+const LOST = 'The filter was not applied: the connection to bigjson was lost.';
+
+it('a lost filter is told under the input alone', async () => {
+  const { backend } = await page([few()]);
+  backend.reply = holdViews;
+  type('level == "x"');
+  press('Enter', input());
+  backend.lose();
+  await until(() => message() === LOST, 'the reason');
+  await settle();
+  expect(toasts()).toEqual([]);
+});
+
+it('a reason about a text that is gone is a toast', async () => {
+  const { backend } = await page([few()]);
+  backend.reply = holdViews;
+  type('level == "x"');
+  press('Enter', input());
+  type('level == "xy"');
+  backend.lose();
+  await until(() => toasts().includes(LOST), 'the toast');
+  expect(message()).not.toBe(LOST);
+});
+
+it('a reason about a place that is not on screen is a toast', async () => {
+  const other = { ...few(), name: 'other.jsonl' };
+  const { backend, session } = await page([few(), other]);
+  backend.reply = holdViews;
+  type('level == "x"');
+  press('Enter', input());
+  const [first, second] = session.files;
+  session.activate(second as NonNullable<typeof session.active>);
+  backend.lose();
+  await until(() => toasts().includes(LOST), 'the toast');
+  expect(message()).toBe('');
+  session.activate(first as NonNullable<typeof session.active>);
+  expect(message()).toBe(LOST);
+});
+
+it('another notice is a toast while a filter is applied', async () => {
+  const { backend, session } = await page([few()]);
+  backend.reply = holdViews;
+  type('level == "x"');
+  press('Enter', input());
+  session.tell('Copied');
+  await until(() => toasts().includes('Copied'), 'the toast');
+});
+
+it('an old message goes once the new text is applied, before its answer', async () => {
+  const { backend, session } = await page([few()]);
+  type('a === 1');
+  await until(() => message() !== '', 'the message');
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('level == "x"');
+  expect(message()).not.toBe(''); // the earlier one stays while the answer is on its way
+  press('Enter', input());
+  await until(() => session.place?.filter?.text === 'level == "x"', 'the filter');
+  expect([message(), isRed()]).toEqual(['', false]);
+});
+
+it('a notice of an earlier turn is not the reason', async () => {
+  const { backend, session } = await page([few()]);
+  await session.setFilter('level == "error"');
+  backend.reply = holdViews;
+  type('level == "x"');
+  press('Enter', input());
+  session.tell('Copied');
+  await new Promise((resolve) => setTimeout(resolve));
+  // "Show in context" takes the place of the filter on its way, which then ends without a
+  // word. Its answer is on the way before the other view is asked for, which stays held.
+  backend.release();
+  backend.reply = holdViews;
+  void session.showInContext({ id: '0', key: '', path: [], kind: 'compact' });
+  await until(() => backend.count('view.close') === 1, 'the end of the filter on its way');
+  await settle();
+  expect([message(), isRed()]).toEqual(['', false]);
+});
+
+it('a notice outside an application is a toast at once', async () => {
+  const { session } = await page([few()]);
+  session.tell('Copied');
+  expect(toasts()).toEqual(['Copied']);
 });
