@@ -843,6 +843,10 @@ pub enum MendHow {
 pub struct OpenSession {
     pub id: SessionId,
     pub name: String,
+    /// The folder of sessions, only when it was given with `--session-dir`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder: Option<String>,
     /// What was on the screen when the session was used last.
     pub view: SessionView,
     /// Its files that are not open, and why.
@@ -1200,7 +1204,9 @@ pub(crate) struct NamedContainer {
 pub(crate) struct SavedFile {
     pub key: FileKey,
     pub place: FilePlace,
-    /// The kind that the user chose with `--as` or "Reopen as".
+    /// The kind that was given: by `--as`, by "Reopen as", or by the `as` of a manifest
+    /// entry. For standard input always the kind that it was opened as, because the copy
+    /// alone does not tell it.
     pub kind: Option<FileKind>,
     pub origin: Origin,
     /// Somebody else named this file, and the user has not said yet to open it.
@@ -1370,7 +1376,7 @@ After the merge of w nobody edits `app.ts`, `layout.ts`, `panels.ts` or the HTML
 - Change and create: those of the map.
 - Only the lines that the compiler or the seams ask for, in files of others:
   - core: `src/cond.rs` (`mod columns; pub use`), `src/pass.rs` (two trait methods, `Answered`, `Count::from_index`, which is 0 until b), `src/pass/state.rs` (`again`), `src/jsonl.rs` (`Kept`; `Kept::Session` is treated as no cache, and `keep_in` does nothing, until b), `src/doc.rs` (`saved_in`, which is `new` until b; `keep_in` does nothing, `find` and `names_of` give `ContainerGone` and `None`), `src/source.rs` (`FirstBytes`), and the calls of `Lines::new` and literals of `Count` in tests
-  - `crates/bigjson/`: `src/files.rs` (`Kept::Cache`), `src/files/hub.rs` (`unindexed`), `src/session/filter.rs` (`from_index`), `src/session/requests.rs` (`session: None` in `hello`), `src/folders.rs` (the fields `data` and `sessions`; `seal` answers `internal` until c), and the literals of these types in tests
+  - `crates/bigjson/`: `src/files.rs` (`Kept::Cache`, and `indexes: None` in `File::info`), `src/files/hub.rs` (`unindexed`), `src/session/filter.rs` (`from_index`), `src/session/requests.rs` (`session: None` in `hello`), `src/folders.rs` (the fields `data` and `sessions`; `seal` answers `internal` until c), and the literals of these types in tests
   - `web/`: only what `npm run typecheck` asks for
 - Must not touch: `docs/superpowers/specs/`; any body that belongs to another package, except those that "Seams" gives to s.
 
@@ -1392,7 +1398,7 @@ After the merge of w nobody edits `app.ts`, `layout.ts`, `panels.ts` or the HTML
 | `a_field_index_is_flat` | a `FieldIndexInfo` | `path`, `state`, `share`, `bytes`, `builtAt` side by side |
 | `why_no_field_can_be_indexed` | `refused` with each of its three values, and absent | `"session"`, `"small"`, `"inside"`, no field |
 | `the_new_codes_are_written_as_in_the_spec` | the six codes | `session_busy`, `session_damaged`, `no_session`, `busy`, `bad_name`, `index_refused` |
-| `hello_has_the_session` | with and without | the field; no field |
+| `hello_has_the_session` | with and without; the session with and without `folder` | the field; no field, both times |
 | `a_file_tells_what_its_indexes_take` | `OpenFile` with and without `indexes` | the field; no field |
 
 `tests/typescript/usage.ts` uses each new request, both events and each new field once.
@@ -1855,10 +1861,13 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | Test (`tests/cli.rs`, `tests/start.rs`) | Input | Result |
 |---|---|---|
 | `the_session_options` | `--session a f.jsonl`, `--session=a`, `--session` at the end | the name and the file, twice; a usage error, exit code 2 |
-| `a_session_is_made_and_found_again` | start with `--session a f.jsonl`, stop, start with `--session A` | the file is open; `hello.session.name` is `a` |
+| `a_session_is_made_and_found_again` | start with `--session a f.jsonl`, stop, start with `--session A` | the file is open; `hello.session.name` is `a`; `folder` is there only with `--session-dir` |
 | `files_are_added_once` | the same file twice, and through a link | one file |
 | `sources_go_into_the_session` | `--session a` with a manifest, a folder and a plain file, twice | the files once, each with its origin; the last one is on the screen; more than 100 without `--yes`: exit code 2 and no session is made |
-| `a_pipe_goes_into_the_session` | `--session a --from-pipe`, some lines, the end of the input, the end of bigjson; start again without a pipe | the copy lies in the session from its first byte and is still there; the file opens as `stdin`, indexed, with `input: "ended"` |
+| `a_pipe_goes_into_the_session` | `--session a --from-pipe`, some lines, the end of the input, the end of bigjson; start again without a pipe | the copy lies in the session from its first byte and is still there; the file opens as `stdin`, indexed, with `input: "ended"`. With a first line `Starting server`, and with one JSON line that was opened with `--as jsonl`: the same kind after the new start |
+| `two_pipes_in_one_session` | the same session, a second run with a new pipe; then one of the two files is closed | both have `input`, the first one `ended`; only the copy of the closed one is deleted |
+| `the_kind_of_a_manifest_comes_back` | a manifest entry with `as`, for a file whose text says another kind; start again without the manifest | the same kind |
+| `copies_that_nobody_names_go` | input that never opens (a document that is cut off by the end of bigjson, text in UTF-16); a session with a copy that its state names, one that it does not, and the name files of both | no copy is left; the named copy and its name file stay, the other two are gone |
 | `a_pipe_without_a_session_leaves_nothing` | the tests of 2h | unchanged |
 | `sessions_are_listed` | `--sessions` with none and with two, one with a control character in a file name | exit code 0; the lines, the character replaced |
 | `a_busy_session_ends_the_program` | the session is open in another server | exit code 1 and the sentence of spec 17 |
@@ -1901,6 +1910,8 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 - `clear` gives a new `IndexFolder`. A `Lines` that still has the old one must not be the one that is shown.
 - The secret must not be in the log.
 - `DeletedAtEnd` deletes the copy of standard input when the server ends. In a session it must only end the reading. A build of the record index is refused for that copy today (`is_kept` in `Files::read`): in a session it is kept.
+- `OwnCopy` knows one copy. `input` of a restored copy comes from its origin in the state (`Pipe`) and is `ended`; `OwnCopy` stays for the one that arrives now.
+- Files in `copies` are deleted only after the state was read without a fault and the lock is held, and before new input gets its copy.
 
 **Done when** all checks pass, and by hand: a session with a file of 2 GiB, closed and opened again; the report has the time from the start of the program to the answer of the first `view.window`, with and without the session. Serves acceptance points 1, 5 and 6.
 
@@ -1951,7 +1962,7 @@ Second line: `{"seal":"<64 hex digits>"}`, over the bytes of the first line with
 | `an_index_that_runs_is_saved_too` | the same while the index is held at a gate | the views stay open; the index is on the disk when it is done |
 | `a_copy_goes_into_the_session` | a dropped copy; stop; delete the cache; start | the view stays open at first; then the file opens from the session, under the name that it was dropped with; `records` is known in `hello` and no chunk is read |
 | `a_view_of_a_copy_is_remembered` | the same, with a filter and a place | they are restored |
-| `a_pipe_that_still_runs` | standard input that is `arriving`; `create` with `current`, then with `force`; the same after it has ended | `busy`; the file stays open and is not in the session; copied, and there after a new start with `input: "ended"` |
+| `a_pipe_that_still_runs` | standard input that is `arriving`; `create` with `current`, then with `force`; the same after it has ended | `busy`; the file stays open and is not in the session; copied, and there after a new start with `input: "ended"`. The ended one also with a first line `Starting server`, and with one JSON line that was opened with `--as jsonl`: the same kind after the new start |
 | `a_copy_of_an_earlier_session_stays_there` | a session with a copy, `create` with `current` | both sessions have it; the view stays open; "Reload" reads the new one |
 | `a_session_from_a_session` | another session is open | the old one has its files and is free; the new one has the same files, filters and places, the names of the indexed fields, and no index of a field yet; the history has the starred filters only |
 | `a_refused_name_makes_nothing` | `a/b`; a name that is taken; a folder that cannot be written | `bad_name`, `exists`, `write_failed`; the old session is still open and no half one is left |
@@ -2026,7 +2037,7 @@ In `tests/upload.rs`:
 | `files of somebody else wait for a word` | two that are held | the banner with the number; `Open them all` sends one request with both |
 | `the empty screen goes on` | none, two, seven sessions | no list; two; five and `All sessions…` |
 | `closing many files asks once` | `Close the others` and `Close N files` with 3 files, 2 of them with indexes; the same with `stdin` among them | one question with the sum; the question of 2h with the sentence about the indexes |
-| `a stopped bigjson names the session` | the connection is lost, with and without a session | `Start it again with --session NAME.`; the files as before |
+| `a stopped bigjson names the session` | the connection is lost, without a session; with the names `a`, `my logs`, `x; rm -rf ~` and `$(x)`; with `folder` | the files as before; `--session=a`, `--session="my logs"`, `--session="x; rm -rf ~"`, and `Start it again with this session.` without a command; also `--session-dir=…`, quoted |
 | `the menu of a file leads to its indexes` | `Indexes…`, after `Close the others`, for a file that is not active | the file is active, the file itself is on the screen, `openIndexes` was called |
 | `the empty screen leads to all sessions` | `All sessions…` | `openSessions` was called |
 | `closing asks only for indexes` | a file with and without field indexes, with and without a session | asks only in the first case |

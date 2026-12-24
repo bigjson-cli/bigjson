@@ -1047,7 +1047,9 @@ For what was piped in, the question of the design document, section 14, comes in
 
 ### bigjson has stopped
 
-With a session, the message of a lost connection says `Start it again with --session NAME.` in place of the list of files.
+With a session, the command in the message of a lost connection has `--session=NAME` in place of the list of files, and `--session-dir=FOLDER` before it when the sessions lie in a folder that was given with `--session-dir`.
+
+The command is pasted into a shell, and somebody else may have chosen the name. The folder is quoted as the paths of files are. The name stands bare when it has only letters, digits and `_ . / : -`, and otherwise in double quotes, which every shell reads. It cannot be quoted safely when it has a control character, a curly quote or one of `` $ ` % ! " \ ``. When the name or the folder cannot be quoted safely, there is no command, and the message says `Start it again with this session.`
 
 ---
 
