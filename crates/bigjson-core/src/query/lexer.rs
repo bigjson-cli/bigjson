@@ -84,7 +84,7 @@ impl Mistake {
 }
 
 /// A place in bytes as one in UTF-16 units.
-fn span(text: &str, start: usize, end: usize) -> TextSpan {
+pub(super) fn span(text: &str, start: usize, end: usize) -> TextSpan {
     let units = |text: &str| text.encode_utf16().count();
     let before = units(&text[..start]);
     TextSpan {

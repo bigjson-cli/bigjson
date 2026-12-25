@@ -57,8 +57,9 @@ impl QueryError {
 
 /// A query that was read. Several threads can run it at once.
 pub struct Query {
-    #[expect(dead_code, reason = "nothing looks at it yet")]
     tree: Tree,
+    /// The name of the step that tells the columns of a table.
+    deciding: TextSpan,
     needs_whole_record: bool,
     needs_number: bool,
 }
@@ -78,7 +79,9 @@ pub fn compile(text: &str) -> Result<Query, QueryError> {
     }
     let tree = parser::parse(text, &lexer::tokens(text));
     let tree = tree.map_err(|mistake| mistake.into_error(text))?;
+    let deciding = tree.deciding_step();
     Ok(Query {
+        deciding: lexer::span(text, deciding.start, deciding.end),
         needs_whole_record: tree.needs_whole_record(),
         needs_number: tree.reads_the_number(),
         tree,
