@@ -760,6 +760,46 @@ describe.each([
     await session.deleteIndex(['n']); // nothing is there
   });
 
+  it('the row of a file that is not on the screen hears of its indexes', async () => {
+    const { session, backend, file } = await show({ indexableFrom: 100 });
+    await until(() => session.indexes !== null, 'the indexes');
+    session.activate(file(NUMBERS));
+    await until(() => session.indexes?.file === file(NUMBERS).info.id, 'the indexes of the other file');
+    const [indexes, index] = [vi.fn(), vi.fn()];
+    session.on('indexes', indexes);
+    session.on('index', index);
+    const at = { file: file(DOCUMENT).info.id, container: listA };
+    const field = { path: 'n', state: 'building', share: 0.4, bytes: 0, builtAt: null };
+    backend.push({ ...session.indexes, ...at, fields: [field], ev: 'index.updated' });
+    expect(index).toHaveBeenCalledTimes(1);
+    expect(indexes).not.toHaveBeenCalled();
+    expect(file(DOCUMENT).place.indexes?.fields).toEqual([field]);
+  });
+
+  it('a place whose view was dropped knows no indexes any more', async () => {
+    const samples = Array.from({ length: 6 }, (_, n) => ({ ...THIRD, name: `f${n}.jsonl` }));
+    const files = samples.map(({ dir, name }) => dir + name);
+    const { session, backend, file } = await show({
+      ...{ samples, indexableFrom: 1 },
+      sessions: [{ name: 'many', files, state: 'open' }],
+    });
+    const [first, ...rest] = files.map(file);
+    await until(() => session.indexes !== null, 'the indexes');
+    // One whose answer comes only after its view was dropped.
+    backend.reply = ({ op }) => (op === 'index.list' ? 'hold' : undefined);
+    for (const next of rest) {
+      session.activate(next);
+      await until(() => Boolean(session.place?.windows), 'the view');
+    }
+    const [second] = rest;
+    expect([first?.place.windows, second?.place.windows]).toEqual([null, null]);
+    expect(first?.place.indexes).toBeNull();
+    backend.release();
+    await until(() => session.indexes !== null, 'the indexes of the last one');
+    await settle();
+    expect(second?.place.indexes).toBeNull();
+  });
+
   it('the indexes are asked for again when the session is another one', async () => {
     const shown = await show({ sessions: [WORK], indexableFrom: 100 });
     const { session } = shown;

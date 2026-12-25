@@ -877,6 +877,9 @@ export class Session {
 
   #drop(place: TabPlace): void {
     place.dropView();
+    // Without a view, nothing more is told about them.
+    place.indexes = null;
+    place.indexesRequest = null;
     this.#recent = this.#recent.filter((other) => other !== place);
   }
 
@@ -1306,7 +1309,8 @@ export class Session {
 
   #takeIndexes(place: TabPlace, indexes: ContainerIndexes): void {
     place.indexes = indexes;
-    if (place === this.#place) this.emit('indexes');
+    // The row of a file tells what is being built in it, wherever the user looks.
+    this.emit(place === this.#place ? 'indexes' : 'index');
   }
 
   // ----------------------------------------------------------------- profiles
