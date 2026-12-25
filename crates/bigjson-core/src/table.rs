@@ -7,8 +7,15 @@ mod json;
 use cell::Cells;
 use json::Writer;
 
+use crate::limits::GIB;
 use crate::query::{Raw, TableColumn, Value};
 use crate::scan;
+
+/// How much the outputs of a record may go over without writing a byte: white space of
+/// the file, and members that are left out. Made values share their parts, so the same ones
+/// can come again and again, and the limit of the text never ends that. A record whose
+/// outputs share nothing comes nowhere near it.
+pub(crate) const IDLE_MAX: u64 = GIB;
 
 /// The formats of an export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -47,7 +54,9 @@ impl Missing {
     pub fn write(json: &str) -> Option<Self> {
         let value = scan::validate(json.as_bytes()).ok()?;
         let mut out = Vec::new();
-        let mut writer = Writer::new(&mut out, usize::MAX);
+        // White space around a value of the user is no danger: it is read once.
+        let mut idle = u64::MAX;
+        let mut writer = Writer::new(&mut out, usize::MAX, &mut idle);
         writer.compact(&json.as_bytes()[value.span.range()]).ok()?;
         Some(Self::Write(json::into_text(out)))
     }
@@ -106,7 +115,9 @@ impl Form {
         write: impl FnOnce(Cells<'_>, &mut Writer<'_>) -> Result<(), TooLarge>,
     ) -> Vec<u8> {
         let mut out = Vec::new();
-        let written = write(self.cells(), &mut Writer::new(&mut out, usize::MAX));
+        let mut idle = u64::MAX;
+        let mut writer = Writer::new(&mut out, usize::MAX, &mut idle);
+        let written = write(self.cells(), &mut writer);
         debug_assert!(written.is_ok(), "nothing limits it");
         out
     }
@@ -205,6 +216,23 @@ impl Form {
     /// The limit holds while it writes, and the text is never measured afterwards: made
     /// values share their parts, so a small one can have a text without end.
     pub fn write(&self, output: &Value<'_>, out: &mut Vec<u8>, most: usize) -> Written {
+        self.write_within(output, out, most, &mut { IDLE_MAX })
+    }
+
+    /// The same, and what is gone over without writing a byte is taken from `idle`. When
+    /// that is used up, the answer is [`Written::TooLarge`].
+    ///
+    /// Whoever writes the outputs of a record begins each record with one [`IDLE_MAX`] and
+    /// hands the same `idle` to every call here and to [`json_text_within`]: a record can
+    /// give a million outputs that each go over the same blanks. One call has no signal
+    /// and can take about a second, so the caller looks at its `cancel` between two.
+    pub(crate) fn write_within(
+        &self,
+        output: &Value<'_>,
+        out: &mut Vec<u8>,
+        most: usize,
+        idle: &mut u64,
+    ) -> Written {
         if matches!((output, &self.missing), (Value::Missing, Missing::Omit)) {
             return Written::LeftOut;
         }
@@ -212,7 +240,7 @@ impl Form {
         if self.format == Format::Json {
             out.extend_from_slice(b",\n");
         }
-        let mut writer = Writer::new(out, most);
+        let mut writer = Writer::new(out, most, idle);
         let written = if self.format.is_table() {
             self.row(output, &mut writer)
         } else {
@@ -270,11 +298,25 @@ pub struct Frame {
 /// one that is not there, `Err(TooLarge)` as soon as it takes more than `most` bytes.
 #[allow(dead_code, reason = "a query that runs needs it")]
 pub(crate) fn json_text(value: &Value<'_>, most: usize) -> Result<Option<String>, TooLarge> {
+    json_text_within(value, most, &mut { IDLE_MAX })
+}
+
+/// The same, and what is gone over without writing a byte is taken from `idle`. When that
+/// is used up, the answer is `Err(TooLarge)`.
+///
+/// A query that runs calls this one, with the `idle` of the record that it works on, as
+/// [`Form::write_within`] says, and looks at its `cancel` between two calls.
+#[allow(dead_code, reason = "a query that runs needs it")]
+pub(crate) fn json_text_within(
+    value: &Value<'_>,
+    most: usize,
+    idle: &mut u64,
+) -> Result<Option<String>, TooLarge> {
     if matches!(value, Value::Missing) {
         return Ok(None);
     }
     let mut out = Vec::new();
-    Writer::new(&mut out, most).json(value, &Missing::Omit)?;
+    Writer::new(&mut out, most, idle).json(value, &Missing::Omit)?;
     Ok(Some(json::into_text(out)))
 }
 

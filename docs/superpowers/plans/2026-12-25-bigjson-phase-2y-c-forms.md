@@ -14,7 +14,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - **Whether `Form` keeps the paths in another form:** yes, as above, made once in `Form::new`. The cell for a value that is not there is made there too, with its quotes.
 - **The buffer for JSON inside a cell:** none. Each cell is written plain to the end of `out`. When it holds a sign that the format must change, the cell is widened where it stands, from its end to its start. Texts go the same way, so there is one place that knows quotes and escapes.
 - **A path leads through made objects only.** The columns of a query come from literals (reference, 12.1, rule 3), so nothing else can stand there. A path that meets another value leads to nothing: the cell is that of a value that is not there.
-- **What is gone over without a byte written:** a member that is left out and white space of the file give no byte, so the limit of the text never ends them, and made values share their parts: a million times the same object with a million members that are not there would run for hours. A private limit holds this: 1 GiB for each output, white space counted by the byte and a member as 8 bytes. Beyond it the output is `TooLarge`. No output without shared parts comes near it.
+- **What is gone over without a byte written:** a member that is left out and white space of the file give no byte, so the limit of the text never ends them, and made values share their parts: a million times the same object with a million members that are not there would run for hours. A limit holds this: 1 GiB (`table::IDLE_MAX`), white space counted by the byte and a member as 8 bytes. Beyond it the output is `TooLarge`. No output without shared parts comes near it. `Form::write` and `json_text` begin with a new allowance at each call; `Form::write_within` and `json_text_within`, inside of the crate, take that of the caller, so that package b holds one for each record: a record can give a million outputs.
 
 ## Task 1: an output as JSON
 
@@ -35,8 +35,9 @@ Files: `src/table.rs`, new `src/table/json.rs`, new `tests/usage_table.rs`.
 | `json_text_leaves_the_setting_alone` | `{a: undefined, b: [undefined]}` with a `Form` that writes `0`; `undefined` | `{"b":[null]}`; `None` |
 | `a_shared_value_does_not_explode` | 60 lists, each with the one before twice; every form and `json_text`, `most` 1 MiB | `TooLarge` in under a second; `out` as before, never above its limit |
 | `what_gives_no_byte_has_a_limit_too` (added) | an object whose members are not there, and white space, each shared by a list, with a small limit | `TooLarge`; `Yes` when the limit is not reached |
+| `outputs_can_share_what_they_go_over` (added after the review) | two outputs with one allowance that is enough for one, in every form and for `json_text_within`; the same with `write` and `json_text` | the second is `TooLarge` and taken away; both are written |
 
-Commit: `feat: write an output as JSON`
+Commit: `feat: write an output as JSON`; after the review `fix: let the outputs of a record share what they go over`
 
 ## Task 2: an output as a row
 

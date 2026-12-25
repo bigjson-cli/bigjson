@@ -3,15 +3,8 @@
 
 use super::{Missing, TooLarge};
 use crate::kind::ValueKind;
-use crate::limits::GIB;
 use crate::query::Value;
 use crate::scan::text::is_space;
-
-/// How much one output may go over without writing a byte: white space of the file, and
-/// members that are left out. Made values share their parts, so the same ones can come
-/// again and again, and the limit of the text never ends that. An output without shared
-/// parts comes nowhere near it.
-const SKIPPED_MAX: u64 = GIB;
 
 /// What a member that is left out counts there, in bytes. It takes about as long.
 const MEMBER_BYTES: u64 = 8;
@@ -23,14 +16,14 @@ pub(super) struct Writer<'o> {
     /// The length that the buffer may have at most.
     end: usize,
     /// What may still be gone over without a byte.
-    skips: u64,
+    skips: &'o mut u64,
 }
 
 impl<'o> Writer<'o> {
-    /// A writer that appends no more than `most` bytes.
-    pub(super) fn new(out: &'o mut Vec<u8>, most: usize) -> Self {
+    /// A writer that appends no more than `most` bytes, and takes what it goes over
+    /// without a byte from `skips`.
+    pub(super) fn new(out: &'o mut Vec<u8>, most: usize, skips: &'o mut u64) -> Self {
         let end = out.len().saturating_add(most);
-        let skips = SKIPPED_MAX;
         Self { out, end, skips }
     }
 
@@ -50,8 +43,10 @@ impl<'o> Writer<'o> {
     }
 
     fn skip(&mut self, bytes: u64) -> Result<(), TooLarge> {
-        self.skips = self.skips.checked_sub(bytes).ok_or(TooLarge)?;
-        Ok(())
+        let left = self.skips.checked_sub(bytes);
+        // What is used up stays so, also for a smaller part.
+        *self.skips = left.unwrap_or(0);
+        left.map(|_| ()).ok_or(TooLarge)
     }
 
     /// The JSON of a value. It calls itself for made values only, and these are at most
@@ -179,7 +174,7 @@ mod tests {
     use super::*;
     use crate::limits::MIB;
     use crate::query::{Raw, TableColumn};
-    use crate::table::{Form, Format, Written, json_text};
+    use crate::table::{Form, Format, Written, json_text, json_text_within};
 
     fn list(items: Vec<Value<'_>>) -> Value<'_> {
         Value::List(Rc::new(items))
@@ -242,16 +237,51 @@ mod tests {
         let blanks = Value::Json(ValueKind::Array, Raw::Record(b"[ \r\n\t    1        ]"));
         for (value, skipped, text) in [(nothing, 16, "{}"), (blanks, 16, "[1]")] {
             let thrice = list(vec![value.clone(), value.clone(), value]);
-            let write = |skips| {
+            let write = |mut skips| {
                 let mut out = Vec::new();
-                let mut writer = Writer::new(&mut out, 1_000);
-                writer.skips = skips;
+                let mut writer = Writer::new(&mut out, 1_000, &mut skips);
                 let is_written = writer.json(&thrice, &Missing::Omit).is_ok();
                 is_written.then(|| into_text(out))
             };
             assert_eq!(write(3 * skipped - 1), None);
             let expected = format!("[{text},{text},{text}]");
             assert_eq!(write(3 * skipped), Some(expected));
+        }
+    }
+
+    #[test]
+    fn outputs_can_share_what_they_go_over() {
+        // Each takes 16 of what may be gone over.
+        let nothing = object(vec![("a", Value::Missing), ("b", Value::Missing)]);
+        let blanks = Value::Json(ValueKind::Array, Raw::Record(b"[ \r\n\t    1        ]"));
+        let column = TableColumn {
+            path: vec!["a".to_owned()],
+        };
+        for value in [nothing, blanks] {
+            for format in [Format::Jsonl, Format::Json, Format::Csv, Format::Tsv] {
+                let (columns, output) = if format.is_table() {
+                    (vec![column.clone()], object(vec![("a", value.clone())]))
+                } else {
+                    (Vec::new(), value.clone())
+                };
+                let form = Form::new(format, Missing::Omit, columns);
+                let (mut out, mut idle) = (Vec::new(), 31);
+                let mut write = |out: &mut _| form.write_within(&output, out, 1_000, &mut idle);
+                assert_eq!(write(&mut out), Written::Yes);
+                let first = out.clone();
+                assert_eq!(write(&mut out), Written::TooLarge);
+                assert_eq!(out, first, "the second one is taken away");
+                assert_eq!(idle, 0, "what is used up stays so");
+                // By itself each output has an allowance of its own.
+                assert_eq!(form.write(&output, &mut out, 1_000), Written::Yes);
+                assert_eq!(form.write(&output, &mut out, 1_000), Written::Yes);
+            }
+
+            let mut idle = 31;
+            assert!(json_text_within(&value, 1_000, &mut idle).is_ok());
+            assert_eq!(idle, 15);
+            assert!(json_text_within(&value, 1_000, &mut idle).is_err());
+            assert!(json_text(&value, 1_000).is_ok());
         }
     }
 }
