@@ -102,7 +102,12 @@ Further decisions:
 - **What a filter keeps.** Its test has a place for the reader and not the reader itself. So whoever ends the indexes of a file takes all readers back at once, also those of kept results, and no `Passes::forget` is needed when a session is made from open files: the open filters go on.
 - **One `FieldIndexes` for each folder and container.** All that are open are known in one place, also those that only a thread at its last chunk still holds. Opening one that is still held gives the same one. A session is left, and its lock given back, when none of its own is held any more.
 - **A file that has changed on the disk and was not read again** gets no answer from its indexes, and nothing is built: they are about the file as it was. The open file itself remembers the change, so a container that is asked for later, and a session that is made from the open files, begin with it.
-- **A change that nobody has noticed yet.** A build reads whatever is there and seals it for the file as it was opened. So when a build has ended, was stopped or was dropped, and has added chunks, the file is compared with the opened one before anything is `ready`. The same, or more at its end, is fine. Otherwise the field files of the container are deleted. What remains: the program is killed between the change and the comparison, or a thread of a dropped pass ends its last chunk after the comparison, and later the file gets the same bytes and the same time again. To close it, the library would have to compare the file before it seals each chunk.
+- **A change that nobody has noticed yet.** A build reads whatever is there and seals it for the file as it was opened. So when a build has ended, was stopped or was dropped, and has read chunks, the file is compared with the opened one before anything is `ready`. The same, or more at its end, is fine. Otherwise the field files of the container are deleted. What counts are the chunks that builds have begun to read, which only go up, and not those that are there: a deleted field or a damaged chunk would make room for new ones that nobody has compared. What remains, each time only when the file gets the same bytes and the same time again:
+  - the program is killed between the change and the comparison;
+  - a thread of a dropped pass ends its last chunk after the comparison;
+  - there and back within one build: the file changes, chunks are read, and the old bytes and time are back before anybody looks. The comparison then says the same, `ready` is told, and the wrong count stays, also after `file.reload`. This is accepted as a limit.
+
+  To close the first two, the library would have to compare the file before it seals each chunk. To close all three, it would also have to know more than bytes and time, such as the time of the last change of the state of the file (`ctime`), which cannot be set back.
 - **A copy in the session that differs from the open file in anything but its time** gets no index of what is open: the build says at once that the file has to be reloaded. A copy that is only longer is refused, too.
 - **A stopped index goes on after a new start.** The state of a session has the fields and not whether the user has stopped one.
 - **An index that is too large** is shown as `failed` until the file is closed, and is not remembered.
@@ -136,13 +141,15 @@ On a cloud machine with 4 virtual cores (Intel Xeon, 2.1 GHz; three threads work
 
 **Filters without an index are as fast as before.** Five filters on 1 GB, without a session, the median of five runs each, the start commit against this branch: 132 and 132 ms (`level == "error"`), 748 and 736, 742 and 748, 119 and 121, 160 and 160. The first version was up to six times slower: a value that lets go of the condition when it is dropped was made and dropped for each record. `a_thread_keeps_a_condition_through_a_walk` (`src/session/filter.rs`) fails with that.
 
-After the review, once more with 400 MiB of events and filters that test every record, 26 rounds in turn. The review had measured 3 to 6% more time on another machine. Here the runs of one program differ by much more than that, so this neither confirms nor refutes it. Medians of the processor time of all threads, in ms:
+The review measured filters that test every record on another machine: 400 MiB of events, two series of 24 rounds in turn. Medians in ms:
 
-| Filter | Start commit | Reviewed | With one question less for each record |
+| Filter | Start commit | First version (35bfd33) | With one question less for each record (2466781) |
 |---|---|---|---|
-| `latency_ms > 900` | 1767 | 1789 | 1767 |
-| `level != "info"` | 1436 | 1430 | 1447 |
-| `level == "info" and "lock"` | 199 | 199 | 206 |
+| `latency_ms > 900` | 314 | 326 | 323 |
+| `level != "info"` | 295 | 307 | 301 |
+| `level == "info" and "lock"` | 288 | 301 | 297 |
+
+So 2 to 3% remain, and are accepted. Selective filters are equal.
 
 ## Tests that say nothing on some machines
 
@@ -153,6 +160,8 @@ After the review, once more with 400 MiB of events and filters that test every r
 29 rules were broken by hand, one at a time, in a copy of the repository, among them: two builds at a time, readers that are taken back, one open index for a folder, the room that comes back in each of three ways, the pause of a changed file, the wait for builds at a switch, damage that is repaired once, the order of what is refused, and the clearing for another kind. 26 were seen by a test at once. For two more, tests were added: the pause (`a_list_in_a_changed_file_is_read`) and the wait for the index of a document (`a_list_in_a_changed_document_is_indexed_again`, by a gate). A link in the place of a probe is guarded twice, and seen when both guards are gone.
 
 After the review, 16 more. 13 were seen by a test. Three are guarded twice, so no test fails when only one guard is broken: that a container which is asked for later knows of the change on the disk, that a session made from the open files does, and that growth wakes the builds. The first two are also caught by the comparison at the end of a build, the third by the end of the index of the records. The tests of the first two failed before the comparison was there.
+
+After the second pass, two more, both seen: that a file which has grown is still the same, and that the reads of a build are counted.
 
 In Chromium, on the release program with the file above and a second one of 400 MiB. This was before the mend of the speed that "Measured" names, so counts without an index took longer than they do now. A slow count offered `Index 2 fields`; that asked for a session, and both fields were built after it, with their progress in the drawer. `Stop` left both at 3%; `Go on` went on; with the other file on the screen, the row of the first one said `indexing level 4%`. After that `level != "info" and path matches …` took 0.7 s, with `· index` and its tooltip. The storage dialog said 375 MB, as the disk did. `Delete` and `Rebuild all…` did what they say. No error in the console.
 
