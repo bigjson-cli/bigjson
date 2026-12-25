@@ -468,6 +468,15 @@ impl Filtered {
         self.with(|pass| pass.failure())
     }
 
+    /// What the pass has found out about a chunk. `None` when it has not tested it, when
+    /// the chunk has other records by now, and when a record in it was too large to test:
+    /// nobody knows then which one.
+    #[must_use]
+    pub fn tested(&self, _chunk: &Chunk) -> Option<TestedChunk> {
+        // It never says so yet. Whoever asks then tests the records.
+        None
+    }
+
     /// Looks for matching records from the record on that starts at or after
     /// `from` ([`Direction::Forward`]), or at or before it
     /// ([`Direction::Backward`]). `inclusive: false` leaves out a record that
@@ -498,6 +507,15 @@ impl Drop for Filtered {
 fn leave(passes: &Passes, pass: u64, hold_or_wish: u64) {
     let gone = passes.state().leave(pass, hold_or_wish, passes.max_bytes);
     drop(gone);
+}
+
+/// The records of a chunk that match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestedChunk {
+    /// The number of records in the chunk.
+    pub records: u32,
+    /// The positions of the matches, going up.
+    pub matches: Vec<u32>,
 }
 
 /// How far a pass is, and what it has found.

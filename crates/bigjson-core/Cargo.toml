@@ -49,3 +49,11 @@ harness = false
 [[bench]]
 name = "fields"
 harness = false
+
+[[bench]]
+name = "export"
+harness = false
+
+[[bench]]
+name = "query"
+harness = false

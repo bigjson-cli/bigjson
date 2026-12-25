@@ -13,14 +13,17 @@ use bigjson_core::fields::{FieldIndexes, FieldReader, Room};
 use bigjson_core::jsonl::{Kept, Lines};
 use bigjson_core::pass::{Filtered, InOrder, Passes, RecordTest, Search};
 use bigjson_core::profile::Profile;
-use bigjson_core::save::Matching;
+use bigjson_core::query::{Outputs, Query};
+use bigjson_core::save::{AsIs, Maker, Matching};
 use bigjson_core::saved::{IndexFolder, Seal};
 use bigjson_core::scan::Picker;
 use bigjson_core::source::{FirstBytes, ReadAt, SourceFile};
+use bigjson_core::table::Form;
 
 #[test]
 fn what_threads_share_can_be_shared() {
     fn shared<T: Send + Sync + 'static + ?Sized>() {}
+    shared::<AsIs>();
     shared::<Cancel>();
     shared::<Chunk>();
     shared::<Column>();
@@ -31,13 +34,16 @@ fn what_threads_share_can_be_shared() {
     shared::<FieldReader>();
     shared::<Filtered>();
     shared::<FirstBytes>();
+    shared::<Form>();
     shared::<IndexFolder>();
     shared::<Kept>();
     shared::<Lines>();
+    shared::<Outputs>();
     shared::<Passes>();
     shared::<Picker>();
     shared::<Plan>();
     shared::<Profile>();
+    shared::<Query>();
     shared::<Records>();
     shared::<Room>();
     shared::<Seal>();
@@ -45,6 +51,7 @@ fn what_threads_share_can_be_shared() {
     shared::<Summary>();
     shared::<Walk<'static>>();
     shared::<dyn Container>();
+    shared::<dyn Maker>();
     shared::<dyn ReadAt>();
     shared::<dyn RecordTest>();
 }
@@ -66,4 +73,11 @@ fn files_and_lines_implement_their_traits() {
     source::<Vec<u8>>();
     container::<Lines>();
     matching::<InOrder>();
+}
+
+#[test]
+fn makers_implement_their_trait() {
+    fn maker<T: Maker>() {}
+    maker::<AsIs>();
+    maker::<Outputs>();
 }

@@ -17,8 +17,10 @@
 //! | [`profile`] | Samples a container and describes its fields |
 //! | [`column`](mod@column) | Keeps the values of one field in the records of a chunk |
 //! | [`cond`] | The filter language |
+//! | [`query`] | The language of an export: what it makes of a record |
+//! | [`table`] | The bytes of an output in each format |
 //! | [`pass`] | Tests all records of a container and keeps which ones match |
-//! | [`save`] | Writes the matching records |
+//! | [`save`] | Writes the matching records, or what is made of them |
 //! | [`saved`] | Seals what a session keeps of a file, and knows where it lies |
 //! | [`fields`] | The indexes on fields of a container |
 //! | [`schema`], [`overlay`] | Defined in later phases |
@@ -43,6 +45,7 @@ pub mod overlay;
 pub mod pass;
 pub mod path;
 pub mod profile;
+pub mod query;
 pub mod record;
 pub mod save;
 pub mod saved;
@@ -50,4 +53,5 @@ pub mod scan;
 pub mod schema;
 pub mod source;
 pub mod span;
+pub mod table;
 pub mod truth;
