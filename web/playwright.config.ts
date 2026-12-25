@@ -1,4 +1,8 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+import { LARGE_FOLDER } from './e2e/program.ts';
 
 // `npm run e2e`: the built program and the built page in a browser. See
 // `e2e/program.ts` for what has to be built first. One browser is chosen with
@@ -7,7 +11,11 @@ import { defineConfig, devices } from '@playwright/test';
 /** A Chromium that is on the machine already, of another revision than Playwright's own. */
 const chromium = process.env.BIGJSON_CHROMIUM;
 
+// Each worker reads this file, too, and has the variable of the first process.
+process.env[LARGE_FOLDER] ??= mkdtempSync(join(tmpdir(), 'bigjson-e2e-'));
+
 export default defineConfig({
+  globalTeardown: './e2e/teardown.ts',
   testDir: 'e2e',
   outputDir: '../target/e2e-results',
   // Each test has a program of its own, and some a large file.
