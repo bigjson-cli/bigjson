@@ -1628,20 +1628,20 @@ Acceptance:
 
 ### Phase 2z: Stages (release 0.2z)
 
-**Decision (owner):** it is built after phase 2y.
+**Decision (owner):** it is built alongside phase 2y. The seams of phase 2y are merged first and those of this phase follow them; after that the packages of both phases run side by side.
 
 At its end the user can filter step by step, go back to any stage, branch from it, sort the rest away, and find the whole tree again when the session is opened ([section 8b](#8b-stages)).
 
 | Package | Files | Needs |
 |---|---|---|
-| s Seams | the types of all others | phase 2y |
+| s Seams | the types of all others | package s of phase 2y |
 | a A chain as one condition | core `cond`, `pass` | s |
 | b Stages in the server and in the session | `session`, `saved_sessions` in `crates/bigjson` | a |
 | w Tab state and demo server | `web/`: `session`, `savestate`, `demo` | s |
 | f The chain, Next stage and the tree | `web/`: `stagebar` (new), `stagespanel` (new), `filterbar`, `sidebar` | w |
 | j Joining | contract and end-to-end tests in `web/`, README, UI reference | all others |
 
-The plan is written when phase 2y is under way.
+The plan is `docs/superpowers/plans/2026-12-25-bigjson-phase-2z-stages.md`.
 
 Acceptance:
 
