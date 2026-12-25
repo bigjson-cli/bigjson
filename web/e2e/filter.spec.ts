@@ -546,7 +546,7 @@ async function holdTheIndex(page: Page, total: number): Promise<() => void> {
           });
         }
         if (message.view) Object.assign(message.view, { records: null, end: null });
-        for (const file of [message.file, ...(message.files ?? [])]) if (file) file.records = null;
+        for (const file of [message.file, ...(message.files ?? [])]) if (file instanceof Object) file.records = null;
         socket.send(JSON.stringify(message));
       }
     });
