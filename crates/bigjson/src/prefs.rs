@@ -1,5 +1,5 @@
-//! Preferences, filter history and recent files, stored in the user's
-//! configuration folder in one JSON file.
+//! Preferences, the histories of filters and queries, and recent files, stored in the
+//! user's configuration folder in one JSON file.
 //!
 //! All functions here block.
 
@@ -8,7 +8,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use bigjson_core::limits::{FILTER_HISTORY_MAX, MIB, RECENT_FILES_MAX};
+use bigjson_core::limits::{
+    FILTER_HISTORY_MAX, MIB, QUERY_HISTORY_MAX, QUERY_MAX_BYTES, RECENT_FILES_MAX,
+};
+use bigjson_core::query;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
@@ -21,16 +24,16 @@ const FILE_NAME: &str = "bigjson.json";
 /// The key of the recent files. The other keys are those of [`Prefs`].
 const RECENT: &str = "recent";
 
-/// The key of the filter history.
-const HISTORY: &str = "history";
-
 /// The longest text of a filter.
 pub(crate) const FILTER_MAX_BYTES: usize = MIB as usize;
 
-/// The most that the texts of the filter history take together, so that the
-/// answer to `prefs.get` fits into a message, also when every character needs an
-/// escape.
+/// The most that the texts of the filter history take together. With those of the
+/// queries, the answer to `prefs.get` fits into a message, also when every character
+/// needs an escape.
 const HISTORY_MAX_BYTES: usize = 4 * MIB as usize;
+
+/// The same for the history of queries.
+const QUERY_HISTORY_MAX_BYTES: usize = 2 * MIB as usize;
 
 /// The content of the file, also the keys that this version does not know.
 type Content = Map<String, Value>;
@@ -48,8 +51,8 @@ struct State {
     content: Content,
     /// Changes that could not be stored. The next change stores them, too.
     unsaved: Content,
-    /// The same for the history, as steps: another program may have changed the
-    /// list in the meantime.
+    /// The same for the two histories, as steps: another program may have changed the
+    /// lists in the meantime.
     unsaved_steps: Vec<Step>,
 }
 
@@ -102,8 +105,8 @@ impl Store {
             colours: value(content, "colours").unwrap_or(true),
             depth: value(content, "depth").unwrap_or(Some(2)),
             strip_folded: value(content, "stripFolded").unwrap_or(false),
-            history: list(content, HISTORY),
-            queries: Vec::new(),
+            history: list(content, List::Filters.key()),
+            queries: list(content, List::Queries.key()),
         }
     }
 
@@ -112,7 +115,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// `filter`: a used filter is too long, or the history has no room for it;
+    /// `filter`, `query`: what was used is too long, or its history has no room for it;
     /// nothing is changed. `internal`: the setting could not be stored. The store
     /// then still has the new value for this run.
     pub fn set(&self, change: PrefsSet) -> Result<(), Failure> {
@@ -136,12 +139,12 @@ impl Store {
         self.change(&key, |_| new)
     }
 
-    /// Does one step on the history that is in the file now.
+    /// Does one step on a history that is in the file now.
     fn change_history(&self, step: Step) -> Result<(), Failure> {
         let mut state = self.state();
         let stored = self.read_again(&mut state);
-        if let Step::Star(star) = &step
-            && !list::<HistoryEntry>(&state.content, HISTORY)
+        if let Edit::Star(star) = &step.edit
+            && !list::<HistoryEntry>(&state.content, step.list.key())
                 .iter()
                 .any(|entry| entry.text == star.text)
         {
@@ -274,138 +277,232 @@ pub(crate) fn check_length(filter: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Does a change of the filter history on a list that is not in the file: that of a
-/// session. Gives any other change back.
+/// Refuses the text of a query above [`QUERY_MAX_BYTES`].
 ///
 /// # Errors
 ///
-/// `filter`, as [`Store::set`]. The list is as before then.
+/// `query`.
+pub(crate) fn check_query_length(text: &str) -> Result<(), Failure> {
+    if text.len() as u64 > QUERY_MAX_BYTES {
+        return Err(Failure::new(ErrorCode::Query, "This query is too long"));
+    }
+    Ok(())
+}
+
+/// Does a change of a history on lists that are not in the file: those of a session.
+/// Gives any other change back.
+///
+/// # Errors
+///
+/// `filter` and `query`, as [`Store::set`]. The lists are as before then.
 pub(crate) fn change_history(
-    history: &mut Vec<HistoryEntry>,
+    filters: &mut Vec<HistoryEntry>,
+    queries: &mut Vec<HistoryEntry>,
     change: PrefsSet,
 ) -> Result<Option<PrefsSet>, Failure> {
     match Step::of(change)? {
         Change::Nothing => {}
-        Change::Step(step) => step.do_on_list(history)?,
+        Change::Step(step) => step.do_on_list(match step.list {
+            List::Filters => filters,
+            List::Queries => queries,
+        })?,
         Change::Value(value) => return Ok(Some(value)),
     }
     Ok(None)
 }
 
+/// The two histories. They follow the same rules, but for what this type tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum List {
+    Filters,
+    Queries,
+}
+
+impl List {
+    /// Its key in the file.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Filters => "history",
+            Self::Queries => "queries",
+        }
+    }
+
+    /// How many entries without a star it keeps.
+    fn max(self) -> usize {
+        match self {
+            Self::Filters => FILTER_HISTORY_MAX,
+            Self::Queries => QUERY_HISTORY_MAX,
+        }
+    }
+
+    /// The most that its texts take together.
+    fn max_bytes(self) -> usize {
+        match self {
+            Self::Filters => HISTORY_MAX_BYTES,
+            Self::Queries => QUERY_HISTORY_MAX_BYTES,
+        }
+    }
+
+    /// Whether a used text asks for no more than all records.
+    fn is_nothing(self, text: &str) -> bool {
+        match self {
+            Self::Filters => text.trim().is_empty(),
+            Self::Queries => query::is_all(text),
+        }
+    }
+
+    /// # Errors
+    ///
+    /// `filter` or `query`: the text is too long.
+    fn check_length(self, text: &str) -> Result<(), Failure> {
+        match self {
+            Self::Filters => check_length(text),
+            Self::Queries => check_query_length(text),
+        }
+    }
+
+    fn is_full(self) -> Failure {
+        match self {
+            Self::Filters => Failure::new(
+                ErrorCode::Filter,
+                "The filter history is full. Remove a starred filter first.",
+            ),
+            Self::Queries => Failure::new(
+                ErrorCode::Query,
+                "The query history is full. Remove a starred query first.",
+            ),
+        }
+    }
+}
+
 /// What a `prefs.set` asks for.
 enum Change {
-    /// A filter without a text.
+    /// The use of a text that is no filter or no query.
     Nothing,
     Step(Step),
-    /// Not about the history.
+    /// Not about a history.
     Value(PrefsSet),
 }
 
-/// One change of the filter history.
+/// One change of a history.
 #[derive(Debug)]
-enum Step {
-    /// Puts a filter first, with the star that it has.
+struct Step {
+    list: List,
+    edit: Edit,
+}
+
+#[derive(Debug)]
+enum Edit {
+    /// Puts a text first, with the star that it has.
     Use(String),
-    /// Sets or takes away the star of a filter, if it is there.
+    /// Sets or takes away the star of a text, if it is there.
     Star(HistoryEntry),
-    /// Drops every filter without a star.
+    /// Drops every text without a star.
     Clear,
 }
 
 impl Step {
     /// # Errors
     ///
-    /// `filter`: the used one is too long. `internal`: it is about queries.
+    /// `filter`, `query`: the used text is too long.
     fn of(change: PrefsSet) -> Result<Change, Failure> {
-        Ok(Change::Step(match change {
-            // No filter at all: nothing to keep, and no fault of the user.
-            PrefsSet::HistoryUse(text) if text.trim().is_empty() => return Ok(Change::Nothing),
-            PrefsSet::HistoryUse(text) => {
-                check_length(&text)?;
-                Self::Use(text)
-            }
-            PrefsSet::HistoryStar(entry) => Self::Star(entry),
-            PrefsSet::HistoryClear(_) => Self::Clear,
-            // As values they would be written into the settings of the user.
-            PrefsSet::QueryUse(_) | PrefsSet::QueryStar(_) | PrefsSet::QueryClear(_) => {
-                return Err(Failure::not_yet());
-            }
+        let (list, edit) = match change {
+            PrefsSet::HistoryUse(text) => (List::Filters, Edit::Use(text)),
+            PrefsSet::HistoryStar(entry) => (List::Filters, Edit::Star(entry)),
+            PrefsSet::HistoryClear(_) => (List::Filters, Edit::Clear),
+            PrefsSet::QueryUse(text) => (List::Queries, Edit::Use(text)),
+            PrefsSet::QueryStar(entry) => (List::Queries, Edit::Star(entry)),
+            PrefsSet::QueryClear(_) => (List::Queries, Edit::Clear),
             value => return Ok(Change::Value(value)),
-        }))
+        };
+        if let Edit::Use(text) = &edit {
+            // Nothing to keep, and no fault of the user.
+            if list.is_nothing(text) {
+                return Ok(Change::Nothing);
+            }
+            list.check_length(text)?;
+        }
+        Ok(Change::Step(Self { list, edit }))
     }
 
-    /// Changes the history in `content`.
+    /// Changes its history in `content`.
     ///
     /// # Errors
     ///
     /// As [`do_on_list`](Self::do_on_list).
     fn do_on(&self, content: &mut Content) -> Result<(), Failure> {
-        let mut history: Vec<HistoryEntry> = list(content, HISTORY);
+        let key = self.list.key();
+        let mut history: Vec<HistoryEntry> = list(content, key);
         self.do_on_list(&mut history)?;
         // Texts and flags can always be written.
         let history = serde_json::to_value(history).unwrap_or_default();
-        content.insert(HISTORY.to_owned(), history);
+        content.insert(key.to_owned(), history);
         Ok(())
     }
 
+    /// `history` is the list that the step is for.
+    ///
     /// # Errors
     ///
-    /// `filter`: those with a star leave no room for the used one. Nothing is
+    /// `filter`, `query`: those with a star leave no room for the used one. Nothing is
     /// changed then.
     fn do_on_list(&self, history: &mut Vec<HistoryEntry>) -> Result<(), Failure> {
-        match self {
-            Self::Use(text) => {
+        match &self.edit {
+            Edit::Use(text) => {
                 let starred = history
                     .iter()
                     .any(|entry| entry.starred && entry.text == *text);
-                if !starred && bytes_with_star(history) + text.len() > HISTORY_MAX_BYTES {
-                    return Err(Failure::new(
-                        ErrorCode::Filter,
-                        "The filter history is full. Remove a starred filter first.",
-                    ));
+                if !starred && bytes_with_star(history) + text.len() > self.list.max_bytes() {
+                    return Err(self.list.is_full());
                 }
                 history.retain(|entry| entry.text != *text);
                 let text = text.clone();
                 history.insert(0, HistoryEntry { text, starred });
             }
-            Self::Star(HistoryEntry { text, starred }) => {
+            Edit::Star(HistoryEntry { text, starred }) => {
                 for entry in history.iter_mut().filter(|entry| entry.text == *text) {
                     entry.starred = *starred;
                 }
             }
-            Self::Clear => history.retain(|entry| entry.starred),
+            Edit::Clear => history.retain(|entry| entry.starred),
         }
-        drop_oldest(history);
+        drop_oldest(history, self.list);
         Ok(())
     }
 
     /// The length of the text that it carries.
     fn bytes(&self) -> usize {
-        match self {
-            Self::Use(text) | Self::Star(HistoryEntry { text, .. }) => text.len(),
-            Self::Clear => 0,
+        match &self.edit {
+            Edit::Use(text) | Edit::Star(HistoryEntry { text, .. }) => text.len(),
+            Edit::Clear => 0,
         }
     }
 }
 
 impl State {
     /// Keeps a step until it is stored. On a disk that stays full they would
-    /// grow without end, so the oldest ones go when they are too long together.
+    /// grow without end, so the oldest ones of a list go when they are too long
+    /// together.
     fn keep(&mut self, step: Step) {
+        let list = step.list;
         self.unsaved_steps.push(step);
-        let mut bytes = 0;
-        let kept = self.unsaved_steps.iter().rev().take_while(|step| {
-            bytes += step.bytes();
-            bytes <= HISTORY_MAX_BYTES
+        let of_list = self.unsaved_steps.iter().filter(|step| step.list == list);
+        // Those of a step and of all behind it.
+        let mut bytes: usize = of_list.map(Step::bytes).sum();
+        self.unsaved_steps.retain(|step| {
+            if step.list != list {
+                return true;
+            }
+            let has_room = bytes <= list.max_bytes();
+            bytes -= step.bytes();
+            has_room
         });
-        let dropped = self.unsaved_steps.len() - kept.count();
-        self.unsaved_steps.drain(..dropped);
     }
 }
 
-/// Drops the oldest filters without a star, until neither they are too many nor
+/// Drops the oldest entries without a star, until neither they are too many nor
 /// all texts together too long.
-fn drop_oldest(history: &mut Vec<HistoryEntry>) {
+fn drop_oldest(history: &mut Vec<HistoryEntry>, list: List) {
     let mut bytes = bytes_with_star(history);
     let mut not_starred = 0;
     history.retain(|entry| {
@@ -415,7 +512,7 @@ fn drop_oldest(history: &mut Vec<HistoryEntry>) {
         // Behind one that is dropped, none is kept: the sums only grow.
         not_starred += 1;
         bytes += entry.text.len();
-        not_starred <= FILTER_HISTORY_MAX && bytes <= HISTORY_MAX_BYTES
+        not_starred <= list.max() && bytes <= list.max_bytes()
     });
 }
 
@@ -488,20 +585,35 @@ mod tests {
         fs::write(&config, "a file in the way").expect("a file");
         let (store, _) = Store::open(&config);
         let text = |number: usize| number.to_string().repeat(FILTER_MAX_BYTES);
+        // In turn: neither list takes the room of the other.
+        let query = |number: usize| number.to_string().repeat(QUERY_MAX_BYTES as usize);
         for number in 0..6 {
             assert!(store.set(PrefsSet::HistoryUse(text(number))).is_err());
+            assert!(store.set(PrefsSet::QueryUse(query(number))).is_err());
         }
-        // The star of a filter that is not there needs no room.
-        let star = HistoryEntry {
+        for number in 6..10 {
+            assert!(store.set(PrefsSet::QueryUse(query(number))).is_err());
+        }
+        // The star of one that is not there needs no room.
+        let star = || HistoryEntry {
             text: "x".repeat(2 * HISTORY_MAX_BYTES),
             starred: true,
         };
-        assert_eq!(store.set(PrefsSet::HistoryStar(star)), Ok(()));
+        assert_eq!(store.set(PrefsSet::HistoryStar(star())), Ok(()));
+        assert_eq!(store.set(PrefsSet::QueryStar(star())), Ok(()));
         let state = store.state();
-        let waiting = state.unsaved_steps.iter().map(|step| match step {
-            Step::Use(text) => &text[..1],
-            _ => "another step",
-        });
-        assert_eq!(waiting.collect::<Vec<_>>(), ["2", "3", "4", "5"]);
+        let waiting = |list: List| -> Vec<&str> {
+            let steps = state.unsaved_steps.iter().filter(|step| step.list == list);
+            let text = steps.map(|step| match &step.edit {
+                Edit::Use(text) => &text[..1],
+                _ => "another step",
+            });
+            text.collect()
+        };
+        assert_eq!(waiting(List::Filters), ["2", "3", "4", "5"]);
+        assert_eq!(
+            waiting(List::Queries),
+            ["2", "3", "4", "5", "6", "7", "8", "9"]
+        );
     }
 }

@@ -538,15 +538,16 @@ impl Current {
         self.locked.state().history
     }
 
-    /// Does a `prefs.set` that is about the history. Gives any other one back.
+    /// Does a `prefs.set` that is about a history. Gives any other one back.
     ///
     /// # Errors
     ///
-    /// `filter`, as [`Store::set`](crate::prefs::Store::set).
+    /// `filter` and `query`, as [`Store::set`](crate::prefs::Store::set).
     pub fn change_history(&self, change: PrefsSet) -> Result<Option<PrefsSet>, Failure> {
         let mut result = Ok(None);
-        self.locked
-            .change(|state| result = prefs::change_history(&mut state.history, change));
+        self.locked.change(|state| {
+            result = prefs::change_history(&mut state.history, &mut state.queries, change);
+        });
         if matches!(result, Ok(None)) {
             self.is_due_in(SESSION_WRITE_DELAY);
         }
