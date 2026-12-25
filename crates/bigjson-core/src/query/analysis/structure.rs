@@ -9,6 +9,7 @@ use super::super::hint::{
     Called, FUNCTIONS, FunctionKind, METHODS, MethodKind, is_group, is_keyword,
 };
 use super::super::lexer::{Lexeme, Lexical, tokens_before};
+use super::work::count;
 
 /// The text before the cursor.
 pub(super) struct Structure<'a> {
@@ -20,9 +21,10 @@ pub(super) struct Structure<'a> {
     /// For each token, and for the place behind the last one: the innermost bracket that is
     /// open there. A closing bracket has the one that it closes.
     around: Vec<Option<usize>>,
-    /// For the same places: the `=>` of the function whose body the place is in, when it
-    /// stands directly in that bracket.
+    /// For the same places: the `=>` of the innermost function whose body the place is in.
     arrows: Vec<Option<usize>>,
+    /// For each `=>` the token behind the body of its function.
+    ends: Vec<Option<usize>>,
     /// For each bracket the one that belongs to it.
     partners: Vec<Option<usize>>,
     /// How many commas stand directly in the innermost open bracket.
@@ -34,6 +36,9 @@ struct Open {
     at: usize,
     /// The run of characters that begins a template is a bracket too: `` ` ``.
     symbol: &'static str,
+    /// The innermost function that the bracket itself is in.
+    outer: Option<usize>,
+    /// The function that is read, or the outer one.
     arrow: Option<usize>,
     commas: usize,
 }
@@ -97,6 +102,7 @@ impl<'a> Structure<'a> {
             is_in_comment,
             around: Vec::with_capacity(count + 1),
             arrows: Vec::with_capacity(count + 1),
+            ends: vec![None; count],
             partners: vec![None; count],
             commas: 0,
         };
@@ -106,24 +112,23 @@ impl<'a> Structure<'a> {
 
     fn find_brackets(&mut self) {
         // The whole text is the outermost bracket.
-        let mut top = Open {
-            at: 0,
-            symbol: "",
-            arrow: None,
-            commas: 0,
-        };
+        let mut top = Open::new(0, "", None);
         let mut open: Vec<Open> = Vec::new();
+        // How many of them are `{` and `${`.
+        let mut braces = 0;
         for at in 0..self.tokens.len() {
+            count(1);
             let is_top = open.is_empty();
             let inner = open.last_mut().unwrap_or(&mut top);
             self.around.push((!is_top).then_some(inner.at));
             self.arrows.push(inner.arrow);
+            let outer = inner.arrow;
             let is_in_template = inner.symbol == "`";
             let Some(symbol) = self.symbol(at) else {
                 if is_in_template || self.source(at).starts_with('`') {
                     let is_first = !is_in_template;
                     match (is_first, self.ends_template(at, is_first)) {
-                        (true, false) => open.push(Open::new(at, "`")),
+                        (true, false) => open.push(Open::new(at, "`", outer)),
                         (false, true) => self.close(&mut open),
                         _ => {}
                     }
@@ -131,23 +136,33 @@ impl<'a> Structure<'a> {
                 continue;
             };
             match symbol {
-                "(" | "[" | "{" | "${" => open.push(Open::new(at, symbol)),
+                "(" | "[" | "{" | "${" => {
+                    braces += usize::from(matches!(symbol, "{" | "${"));
+                    open.push(Open::new(at, symbol, outer));
+                }
                 ")" if inner.symbol == "(" => self.close(&mut open),
                 "]" if inner.symbol == "[" => self.close(&mut open),
                 // As the lexer has it: it ends the last `{` or `${`, whatever is open in it.
-                "}" => {
-                    let braces = open
-                        .iter()
-                        .rposition(|open| matches!(open.symbol, "{" | "${"));
-                    if let Some(brace) = braces {
-                        open.truncate(brace + 1);
-                        self.around[at] = Some(open[brace].at);
-                        self.close(&mut open);
+                // Nothing is looked for when there is none: each bracket is passed once.
+                "}" if braces > 0 => {
+                    braces -= 1;
+                    while open
+                        .pop_if(|open| !matches!(open.symbol, "{" | "${"))
+                        .is_some()
+                    {
+                        count(1);
                     }
+                    self.around[at] = open.last().map(|brace| brace.at);
+                    self.close(&mut open);
                 }
                 "=>" if self.names_before(at).is_some() => inner.arrow = Some(at),
                 "," => {
-                    inner.arrow = None;
+                    if inner.arrow != inner.outer
+                        && let Some(arrow) = inner.arrow
+                    {
+                        self.ends[arrow] = Some(at);
+                    }
+                    inner.arrow = inner.outer;
                     inner.commas += 1;
                 }
                 _ => {}
@@ -165,6 +180,11 @@ impl<'a> Structure<'a> {
         if let Some(open) = open.pop() {
             self.partners[open.at] = Some(closing);
             self.partners[closing] = Some(open.at);
+            if open.arrow != open.outer
+                && let Some(arrow) = open.arrow
+            {
+                self.ends[arrow] = Some(closing);
+            }
         }
     }
 
@@ -268,6 +288,13 @@ impl<'a> Structure<'a> {
         self.around(at).is_none() && at > 0 && self.word(0) == Some("$")
     }
 
+    /// Whether a `[` begins a list. Behind a `.` it is nothing: a name is missing there.
+    pub(super) fn is_list(&self, bracket: usize) -> bool {
+        self.symbol(bracket) == Some("[")
+            && !self.is_access(bracket)
+            && self.symbol_before(bracket) != Some(".")
+    }
+
     /// Whether a `[` reaches into a value and does not begin a list.
     pub(super) fn is_access(&self, bracket: usize) -> bool {
         self.symbol(bracket) == Some("[")
@@ -314,7 +341,7 @@ impl<'a> Structure<'a> {
             return Callee::Method(None);
         };
         if let Some(group) = self.word(receiver).filter(|word| is_group(word)) {
-            return Callee::Function(function(&format!("{group}.{word}")));
+            return Callee::Function(function_of(group, word));
         }
         if matches!(self.tokens[receiver].kind, Lexical::PatternLeft) {
             return Callee::Test;
@@ -376,13 +403,10 @@ impl<'a> Structure<'a> {
 
     /// The `=>` of the functions that a place is in, from the inside.
     pub(super) fn functions(&self, at: usize) -> impl Iterator<Item = usize> {
-        let mut place = Some(at);
-        std::iter::from_fn(move || {
-            let at = place?;
-            place = self.around(at);
-            Some(self.arrows[at])
+        std::iter::successors(self.arrows[at], |arrow| {
+            count(1);
+            self.arrows[self.around(*arrow)?]
         })
-        .flatten()
     }
 
     /// The names of a function, in their order.
@@ -411,15 +435,14 @@ impl<'a> Structure<'a> {
 
     /// The tokens of the body of the function that a call has as its first argument.
     pub(super) fn body(&self, call: usize) -> Option<(usize, usize)> {
-        let end = self.partner(call)?;
+        self.partner(call)?;
         let first = call + 1;
         let arrow = match self.partner(first) {
             Some(last) if self.symbol(first) == Some("(") => last + 1,
             _ => first + 1,
         };
-        let is_arrow = arrow < end && self.symbol(arrow) == Some("=>");
-        (is_arrow && self.names_before(arrow).is_some())
-            .then(|| (arrow + 1, self.end_of_part(arrow + 1, end)))
+        // One that has names and an end.
+        Some((arrow + 1, (*self.ends.get(arrow)?)?))
     }
 
     /// Where the part of a list, an object or a call ends that begins at a token: at the
@@ -427,6 +450,7 @@ impl<'a> Structure<'a> {
     pub(super) fn end_of_part(&self, first: usize, end: usize) -> usize {
         let mut at = first;
         while at < end {
+            count(1);
             if self.symbol(at) == Some(",") {
                 return at;
             }
@@ -437,11 +461,12 @@ impl<'a> Structure<'a> {
 }
 
 impl Open {
-    fn new(at: usize, symbol: &'static str) -> Self {
+    fn new(at: usize, symbol: &'static str, outer: Option<usize>) -> Self {
         Self {
             at,
             symbol,
-            arrow: None,
+            outer,
+            arrow: outer,
             commas: 0,
         }
     }
@@ -449,4 +474,12 @@ impl Open {
 
 fn function(name: &str) -> Option<&'static Called<FunctionKind>> {
     FUNCTIONS.iter().find(|function| function.name == name)
+}
+
+/// `Math` and `max`. The word can be as long as the text, so it is not copied.
+fn function_of(group: &str, word: &str) -> Option<&'static Called<FunctionKind>> {
+    FUNCTIONS.iter().find(|function| {
+        let names = function.name.split_once('.');
+        names == Some((group, word))
+    })
 }

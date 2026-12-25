@@ -9,12 +9,21 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use super::structure::{Link, Role, Structure};
+use super::work::count;
 use crate::path::FieldStep;
 use crate::profile::{Field, Profile, SeenType};
 
-/// How many tokens and brackets are looked at for one analysis: some milliseconds. Beyond
-/// it nothing is known.
-const BUDGET: usize = 2_000_000;
+/// How many steps are taken for one analysis, besides some for each token and field. A text
+/// can ask for the same value over and over. Beyond it nothing is known.
+const BUDGET: usize = 50_000;
+
+/// How many steps for each token and each field.
+const BUDGET_FOR_EACH: usize = 4;
+
+/// What it costs to look at a name: 1, and more for a long one.
+fn price(name: &str) -> usize {
+    1 + name.len() / 16
+}
 
 /// How often a name can lead to another value.
 const DEPTH_MAX: usize = 200;
@@ -37,6 +46,8 @@ pub(super) enum Known {
 pub(super) struct Fields<'a> {
     nodes: Vec<Node<'a>>,
     places: HashMap<(usize, Step<'a>), usize>,
+    /// The price of all their names.
+    price: usize,
 }
 
 struct Node<'a> {
@@ -59,6 +70,7 @@ impl<'a> Fields<'a> {
                 members: Vec::new(),
             }],
             places: HashMap::with_capacity(profile.fields.len()),
+            price: 0,
         };
         // The way to the field before: the next one mostly begins as it does.
         let mut way: Vec<(Step<'a>, usize)> = Vec::new();
@@ -94,6 +106,7 @@ impl<'a> Fields<'a> {
                     field: None,
                     members: Vec::new(),
                 });
+                self.price += step.map_or(1, price);
                 if let Some(name) = step {
                     self.nodes[parent].members.push((name, node));
                 }
@@ -164,10 +177,12 @@ enum Part<'a> {
 
 impl<'a> Finder<'a> {
     pub(super) fn new(structure: &'a Structure<'a>, fields: Option<&'a Fields<'a>>) -> Self {
+        let names = fields.map_or(0, |fields| fields.price);
+        let all = structure.len() + price(structure.text) + names;
         Self {
             structure,
             fields,
-            left: Cell::new(BUDGET),
+            left: Cell::new(BUDGET + BUDGET_FOR_EACH * all),
         }
     }
 
@@ -177,6 +192,7 @@ impl<'a> Finder<'a> {
     }
 
     fn take(&self, steps: usize) -> bool {
+        count(steps);
         let left = self.left.get();
         self.left.set(left.saturating_sub(steps));
         left > 0
@@ -185,7 +201,7 @@ impl<'a> Finder<'a> {
     /// What is known of the value that ends with a token, and where that value begins. It is
     /// a chain at most: for `a + b` the value is `b`.
     pub(super) fn value_before(&self, last: usize, depth: usize) -> (Known, usize) {
-        if depth > DEPTH_MAX {
+        if depth > DEPTH_MAX || !self.go_on() {
             return (Known::Nothing, last);
         }
         let mut links = Vec::new();
@@ -257,7 +273,7 @@ impl<'a> Finder<'a> {
     /// What is known of a name at a place.
     fn name(&self, word: &str, at: usize, depth: usize) -> Known {
         for arrow in self.structure.functions(at) {
-            if !self.go_on() {
+            if !self.take(price(word)) {
                 break;
             }
             let mut names = self.structure.names(arrow);
@@ -361,6 +377,9 @@ impl<'a> Finder<'a> {
 
     /// Where a member comes from. The last one with the name counts.
     fn source_of(&self, of: &Known, name: &str, depth: usize) -> Option<Source> {
+        if !self.take(price(name)) {
+            return None;
+        }
         match of {
             Known::Field(node) => match self.fields?.inside(*node, Some(name)) {
                 Known::Field(member) => Some(Source::Field(member)),
@@ -369,6 +388,9 @@ impl<'a> Finder<'a> {
             Known::Object(object) if depth <= DEPTH_MAX => {
                 let mut found = None;
                 self.each_part(*object, &mut |part| match part {
+                    // Only names of one length are compared.
+                    Part::Named(known, _)
+                        if known.len() == name.len() && !self.take(price(name)) => {}
                     Part::Named(known, source) if known == name => found = Some(source),
                     Part::Named(..) => {}
                     Part::Spread(first, end) => {
@@ -387,6 +409,7 @@ impl<'a> Finder<'a> {
         if let Known::Field(node) = of {
             // Each name once, as the profile has them.
             let members = self.fields.map_or(&[][..], |fields| fields.members(*node));
+            count(members.len());
             return members
                 .iter()
                 .map(|(name, member)| (*name, Source::Field(*member)))
@@ -402,12 +425,19 @@ impl<'a> Finder<'a> {
             Known::Field(node) => {
                 let known = self.fields.map_or(&[][..], |fields| fields.members(*node));
                 for (name, member) in known {
+                    if !self.take(price(name)) {
+                        break;
+                    }
                     members.put(name, Source::Field(*member));
                 }
             }
             Known::Object(object) if depth <= DEPTH_MAX => {
                 self.each_part(*object, &mut |part| match part {
-                    Part::Named(name, source) => members.put(name, source),
+                    Part::Named(name, source) => {
+                        if self.take(price(name)) {
+                            members.put(name, source);
+                        }
+                    }
                     Part::Spread(first, end) => {
                         let spread = self.value(first, end, depth + 1);
                         self.put_members(&spread, members, depth + 1);
@@ -425,7 +455,7 @@ impl<'a> Finder<'a> {
             return;
         };
         let mut first = object + 1;
-        while first < close {
+        while first < close && self.left.get() > 0 {
             let end = structure.end_of_part(first, close);
             if !self.take(end + 1 - first) {
                 break;

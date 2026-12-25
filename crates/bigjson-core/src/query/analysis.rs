@@ -6,9 +6,13 @@ mod first;
 mod known;
 mod reading;
 mod structure;
+#[cfg(test)]
+mod tests;
+mod work;
 
-use super::{Completion, QueryError, TableColumn, Token, is_all};
+use super::{Completion, QueryError, TableColumn, Token, compile, is_all};
 use crate::kind::ContainerKind;
+use crate::limits::QUERY_MAX_BYTES;
 use crate::profile::Profile;
 
 /// This package was the last one to call it, and `query.rs` belongs to another one, which
@@ -22,7 +26,8 @@ pub struct Analysis {
     pub tokens: Vec<Token>,
     /// What [`compile`](super::compile) would answer, or
     /// [`Query::columns`](super::Query::columns) when a table is wanted. `None` for a text
-    /// without a query. The message has at most 300 characters, and no control characters.
+    /// without a query. The message has at most 300 characters, and shows signs for
+    /// control characters and direction marks.
     pub error: Option<QueryError>,
     /// Best first.
     pub completions: Vec<Completion>,
@@ -39,6 +44,9 @@ pub struct Analysis {
 ///
 /// The verdicts on the last patterns are remembered for all callers, so that a pattern is
 /// compiled once and not at each key.
+///
+/// A text above [`QUERY_MAX_BYTES`] is not looked at: the answer has the error of
+/// [`compile`](super::compile) and nothing else, no colours and no offers.
 #[must_use]
 pub fn analyze(
     text: &str,
@@ -47,6 +55,15 @@ pub fn analyze(
     is_table: bool,
     profile: Option<&Profile>,
 ) -> Analysis {
+    if text.len() as u64 > QUERY_MAX_BYTES {
+        return Analysis {
+            tokens: Vec::new(),
+            error: compile(text).err(),
+            completions: Vec::new(),
+            columns: None,
+            whole: false,
+        };
+    }
     let reading = reading::read(text);
     let tokens = colours::colours(text, &reading.tokens);
     let completions = complete::complete(&text[..byte_at(text, cursor)], container, profile);
@@ -96,32 +113,37 @@ fn byte_at(text: &str, cursor: usize) -> usize {
 const MESSAGE_MAX: usize = 300;
 
 /// A message names what stands in the text, and that can be 256 KiB of anything. Here it
-/// loses its middle when it is long, and shows a sign for each control character.
+/// loses its middle when it is long.
 fn for_the_page(message: &str) -> String {
-    let mut shown = String::with_capacity(message.len().min(4 * MESSAGE_MAX));
-    let mut show = |part: &mut dyn Iterator<Item = char>| {
-        shown.extend(part.map(|character| {
-            match character {
-                // `␀` to `␟`, and `␡`.
-                '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(character)),
-                '\u{7f}' => Some('\u{2421}'),
-                _ if character.is_control() => None,
-                _ => Some(character),
-            }
-            .unwrap_or(char::REPLACEMENT_CHARACTER)
-        }));
-    };
     let count = message.chars().count();
     if count <= MESSAGE_MAX {
-        show(&mut message.chars());
-    } else {
-        // What is wrong stands before the name or behind it.
-        let part = (MESSAGE_MAX - 1) / 2;
-        show(&mut message.chars().take(part));
-        show(&mut std::iter::once('…'));
-        show(&mut message.chars().skip(count - part));
+        return shown(message.chars());
     }
-    shown
+    // What is wrong stands before the name or behind it.
+    let part = (MESSAGE_MAX - 1) / 2;
+    let before = message.chars().take(part);
+    let behind = message.chars().skip(count - part);
+    shown(before.chain(std::iter::once('…')).chain(behind))
+}
+
+/// A text of the user or of a file as the page shows it: with a sign for each character that
+/// has none or that turns the direction of the others.
+fn shown(text: impl Iterator<Item = char>) -> String {
+    text.map(|character| match character {
+        // `␀` to `␟`, and `␡`.
+        '\0'..='\u{1f}' => {
+            char::from_u32(0x2400 + u32::from(character)).unwrap_or(char::REPLACEMENT_CHARACTER)
+        }
+        '\u{7f}' => '\u{2421}',
+        '\u{80}'..='\u{9f}'
+        | '\u{61c}'
+        | '\u{200e}'
+        | '\u{200f}'
+        | '\u{2028}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}' => char::REPLACEMENT_CHARACTER,
+        _ => character,
+    })
+    .collect()
 }
 
 /// The first query for a container, from the fields of its records (Queries reference,

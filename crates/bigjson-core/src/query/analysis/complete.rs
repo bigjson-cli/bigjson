@@ -11,7 +11,9 @@ use super::super::tree::Method;
 use super::super::{Completion, CompletionKind, Number, TextSpan};
 use super::first::{from_fields, is_word};
 use super::known::{Fields, Finder, Kinds, Known};
+use super::shown;
 use super::structure::{Callee, Role, Structure};
+use super::work::count;
 use crate::cond::{quoted, share_text, type_name};
 use crate::kind::ContainerKind;
 use crate::limits::TOP_VALUES_MAX;
@@ -50,10 +52,7 @@ pub(super) fn complete(
             start: end - units(&text[typed.start..]),
             end,
         },
-        needle: text[typed.start..]
-            .chars()
-            .flat_map(char::to_lowercase)
-            .collect(),
+        needle: Needle::new(&text[typed.start..]),
         typed,
         end,
         container,
@@ -167,10 +166,33 @@ fn place(structure: &Structure<'_>, at: usize, is_in_text: bool) -> Place {
         };
     };
     if structure.word(before) == Some("in") {
-        return value(structure, at, None);
+        let is_behind_a_value = before > 0 && structure.ends_a_value(before - 1);
+        return if is_behind_a_value {
+            value(structure, at, None)
+        } else {
+            Place::Nothing
+        };
     }
     let bracket = structure.around(at);
+    // Behind a dot stands a name, or a `[` when it is a `?.`.
+    let is_dotted = match structure.symbol_before(before) {
+        Some(".") => true,
+        Some("?.") => structure.symbol(before) != Some("["),
+        _ => false,
+    };
+    if is_dotted && structure.symbol(before).is_some() {
+        return Place::Nothing;
+    }
+    // A sign before a value, and one between two.
+    let is_behind_a_value = before
+        .checked_sub(1)
+        .is_some_and(|left| structure.ends_a_value(left));
     match structure.symbol(before) {
+        Some("!") if is_behind_a_value => Place::Nothing,
+        Some(
+            "==" | "===" | "!=" | "!==" | "?" | "??" | "&&" | "||" | "+" | "*" | "/" | "%" | "<"
+            | "<=" | ">" | ">=",
+        ) if !is_behind_a_value => Place::Nothing,
         // Nothing but a name stands behind a dot.
         Some("." | "?.") if is_in_text => Place::Nothing,
         Some(dot @ ("." | "?.")) => behind_a_dot(structure, before, dot),
@@ -181,16 +203,12 @@ fn place(structure: &Structure<'_>, at: usize, is_in_text: bool) -> Place {
             .map_or(Place::Nothing, |of| Place::Key { of }),
         Some(",") => match bracket.map(|bracket| (bracket, structure.symbol(bracket))) {
             Some((bracket, Some("("))) => argument(structure, bracket, at),
-            Some((bracket, Some("["))) if !structure.is_access(bracket) => {
-                value(structure, at, None)
-            }
+            Some((bracket, Some("["))) if structure.is_list(bracket) => value(structure, at, None),
             _ => Place::Nothing,
         },
         Some("...") => match bracket.map(|bracket| (bracket, structure.symbol(bracket))) {
             Some((_, Some("{"))) => value(structure, at, None),
-            Some((bracket, Some("["))) if !structure.is_access(bracket) => {
-                value(structure, at, None)
-            }
+            Some((bracket, Some("["))) if structure.is_list(bracket) => value(structure, at, None),
             _ => Place::Nothing,
         },
         Some("==" | "===" | "!=" | "!==") => value(structure, at, before.checked_sub(1)),
@@ -324,8 +342,7 @@ struct Offers<'a> {
     structure: &'a Structure<'a>,
     finder: Finder<'a>,
     typed: Typed<'a>,
-    /// The typed part in lower case.
-    needle: Vec<char>,
+    needle: Needle,
     /// The typed part, in UTF-16 units.
     replace: TextSpan,
     /// The cursor, in UTF-16 units.
@@ -410,14 +427,9 @@ impl<'a> Offers<'a> {
     /// Adds an offer when its `key` fits the typed part. The offer is made only when there is
     /// room for it: a profile can have 10,000 fields.
     fn offer(&mut self, kind: CompletionKind, key: &str, make: impl FnOnce() -> Offer) {
-        let list = match fit(key, &self.needle) {
-            Some(Fit::Begins) => &mut self.begins,
-            Some(Fit::Holds) => &mut self.holds,
-            None => return,
-        };
-        if list.len() == OFFERS_MAX {
+        let Some(fit) = self.fit(key) else {
             return;
-        }
+        };
         let Offer {
             label,
             insert,
@@ -429,13 +441,27 @@ impl<'a> Offers<'a> {
             insert == self.typed.text
         };
         if !is_typed {
+            let list = match fit {
+                Fit::Begins => &mut self.begins,
+                Fit::Holds => &mut self.holds,
+            };
             list.push(Completion {
-                label,
+                label: shown(label.chars()),
                 kind,
                 detail,
                 insert,
                 replace: self.replace,
             });
+        }
+    }
+
+    /// How a key fits, when there is room for one more that fits so.
+    fn fit(&self, key: &str) -> Option<Fit> {
+        if self.needle.begins(key) {
+            (self.begins.len() < OFFERS_MAX).then_some(Fit::Begins)
+        } else {
+            let is_open = self.holds.len() < OFFERS_MAX;
+            (is_open && self.needle.is_held(key)).then_some(Fit::Holds)
         }
     }
 
@@ -455,9 +481,18 @@ impl<'a> Offers<'a> {
 
     /// The members of a value, behind a dot or inside of `["`.
     fn members(&mut self, known: &Known, dot: Option<usize>) {
+        // Where the dot is that is replaced with a name that is no word. A `?.` stays:
+        // `?.["user-agent"]`.
+        let dotted = dot
+            .filter(|dot| self.structure.symbol(*dot) == Some("."))
+            .and_then(|dot| self.structure.token(dot))
+            .map(|dot| self.end - units(&self.structure.text[dot.start..]));
         for (name, source) in self.finder.members(known) {
+            if self.begins.len() == OFFERS_MAX {
+                break;
+            }
             // Finding out more is dear, and most do not fit.
-            if fit(name, &self.needle).is_none() || self.begins.len() == OFFERS_MAX {
+            if self.fit(name).is_none() {
                 continue;
             }
             let detail = self.describe(&self.finder.known_from(source, 1));
@@ -469,19 +504,15 @@ impl<'a> Offers<'a> {
             } else if is_word(name) {
                 self.offer(CompletionKind::Field, name, || Offer::plain(name, &detail));
             } else {
-                self.in_brackets(name, detail, dot);
+                self.in_brackets(name, detail, dotted);
             }
         }
     }
 
-    /// `["user-agent"]` in place of `.us`. A `?.` stays: `?.["user-agent"]`.
-    fn in_brackets(&mut self, name: &str, detail: String, dot: Option<usize>) {
+    /// `["user-agent"]` in place of `.us`.
+    fn in_brackets(&mut self, name: &str, detail: String, dotted: Option<usize>) {
         let replace = self.replace;
-        if let Some(dot) = dot.filter(|dot| self.structure.symbol(*dot) == Some("."))
-            && let Some(dot) = self.structure.token(dot)
-        {
-            self.replace.start = self.end - units(&self.structure.text[dot.start..]);
-        }
+        self.replace.start = dotted.unwrap_or(replace.start);
         self.offer(CompletionKind::Field, name, || {
             Offer::new(name, format!("[{}]", quoted(name)), detail)
         });
@@ -713,29 +744,72 @@ enum Fit {
     Holds,
 }
 
-/// How a word fits what is typed, which is in lower case.
-fn fit(word: &str, needle: &[char]) -> Option<Fit> {
-    if begins(word, needle) {
-        return Some(Fit::Begins);
-    }
-    let mut before = None;
-    for (at, character) in word.char_indices() {
-        let is_part = match before {
-            Some('_' | '-') => true,
-            Some(before) => char::is_lowercase(before) && character.is_uppercase(),
-            None => false,
-        };
-        if is_part && begins(&word[at..], needle) {
-            return Some(Fit::Holds);
-        }
-        before = Some(character);
-    }
-    None
+/// What is typed, in lower case.
+struct Needle {
+    letters: Vec<char>,
+    /// For each place in it: how many letters before it are also its first ones. So a letter
+    /// of a name is not looked at again when the next ones differ.
+    again: Vec<usize>,
 }
 
-fn begins(word: &str, needle: &[char]) -> bool {
-    let mut letters = word.chars().flat_map(char::to_lowercase);
-    needle.iter().all(|letter| letters.next() == Some(*letter))
+impl Needle {
+    fn new(typed: &str) -> Self {
+        let letters: Vec<_> = typed.chars().flat_map(char::to_lowercase).collect();
+        let mut again = vec![0; letters.len()];
+        let mut same = 0;
+        for at in 1..letters.len() {
+            count(1);
+            while same > 0 && letters[at] != letters[same] {
+                same = again[same - 1];
+            }
+            same += usize::from(letters[at] == letters[same]);
+            again[at] = same;
+        }
+        Self { letters, again }
+    }
+
+    fn begins(&self, word: &str) -> bool {
+        let mut letters = word.chars().flat_map(char::to_lowercase);
+        self.letters.iter().all(|letter| {
+            count(1);
+            letters.next() == Some(*letter)
+        })
+    }
+
+    /// Whether a part of a word begins with it that is not the first one.
+    fn is_held(&self, word: &str) -> bool {
+        // It is shorter than the word. A letter has at most four times the bytes in lower case.
+        if self.letters.is_empty() || self.letters.len() > 4 * word.len() {
+            return false;
+        }
+        // For each letter whether a part begins there.
+        let mut parts = Vec::with_capacity(word.len());
+        let mut before = None;
+        let mut same = 0;
+        for character in word.chars() {
+            let mut is_part = match before {
+                Some('_' | '-') => true,
+                Some(before) => char::is_lowercase(before) && character.is_uppercase(),
+                None => false,
+            };
+            before = Some(character);
+            for letter in character.to_lowercase() {
+                count(1);
+                parts.push(std::mem::take(&mut is_part));
+                while same > 0 && self.letters[same] != letter {
+                    same = self.again[same - 1];
+                }
+                same += usize::from(self.letters[same] == letter);
+                if same == self.letters.len() {
+                    if parts[parts.len() - same] {
+                        return true;
+                    }
+                    same = self.again[same - 1];
+                }
+            }
+        }
+        false
+    }
 }
 
 #[cfg(test)]
@@ -757,9 +831,21 @@ mod tests {
             ("user", "ser", None),
             ("größeÄra", "är", Some(Fit::Holds)),
             ("", "a", None),
+            // What is typed holds its own beginning.
+            ("x_a_a_a_b", "a_a_b", Some(Fit::Holds)),
+            ("xa_a_ab", "a_ab", Some(Fit::Holds)),
+            ("aa-aab", "aab", Some(Fit::Holds)),
+            ("x_aaab", "aab", None),
+            // Two letters in lower case.
+            ("a_İb", "i̇b", Some(Fit::Holds)),
         ] {
-            let needle: Vec<_> = typed.chars().collect();
-            assert_eq!(fit(word, &needle), expected, "{word} {typed}");
+            let needle = Needle::new(typed);
+            let found = if needle.begins(word) {
+                Some(Fit::Begins)
+            } else {
+                needle.is_held(word).then_some(Fit::Holds)
+            };
+            assert_eq!(found, expected, "{word} {typed}");
         }
     }
 }

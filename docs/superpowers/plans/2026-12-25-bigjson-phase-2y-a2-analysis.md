@@ -53,7 +53,7 @@ Files: `src/query/analysis.rs`, `src/query/analysis/{reading,colours,structure,k
 | `a_name_that_is_no_word` | `r.us` with the field `user-agent` | `["user-agent"]` in place of `.us` |
 | `an_offer_can_be_taken` (proptest) | random queries cut at every place, each offer put in | the text has no new error before the place; outside of a template it can be ended to a query |
 | `a_long_text_fits_the_stack` | the longest text of `a+a+…`, of `r.a.a…`, and 256 KiB of `(`; long chains of steps and nested functions (added) | an answer, on a thread with `STACK_BYTES` |
-| `an_unfinished_text_has_colours` | each case of the cases file, cut at every place; the few long ones at some places | tokens in order, never a panic |
+| `an_unfinished_text_has_colours` | each case of the cases file, cut at every place; the few long ones at some places | tokens in order, never a panic; none for a text that is too long |
 | `every_token_has_its_colour` (added) | each row of the reference, 2.2 | the kinds |
 | `the_error_is_that_of_the_reader` | all cases, with and without a table | as `compile` and `columns`; `None` for a blank text |
 | `patterns_are_as_the_reader_has_them` (added) | good, bad and too large ones, 17 of them, in an open template, with characters outside ASCII, each twice | as `compile` |
@@ -62,3 +62,23 @@ Files: `src/query/analysis.rs`, `src/query/analysis/{reading,colours,structure,k
 | `whole_records` | `r => r`, `{...r}`, `Object.keys(r)`, `r[x]`, `r == 1`, `{...r.a}`, `"a" in r` | `false`, `true` four times, `false`, `true` |
 
 Commit: `feat: analyse a query for the editor`
+
+## Task 3: what the review found
+
+Files: those of task 2, `src/query/analysis/{work,tests}.rs`.
+
+- **Work.** One analysis does work that grows with the text and the fields and not faster. `work.rs` counts steps in tests only. The budget for what is known of a value is 50,000 steps and 4 for each token and field, and long names cost more.
+- **A text above `QUERY_MAX_BYTES`** is not looked at: the answer is the error and nothing else, as in the demo server.
+- **Direction marks** are shown as U+FFFD in messages and labels, as the page shows them. What is put in stays as it is.
+- **Signs:** an operator between two values has a value before it, a `!` has none, and behind a `.` only a name can stand. Otherwise nothing is offered.
+
+| Test | Input | Result |
+|---|---|---|
+| `the_work_grows_with_the_text` | braces that close nothing, spreads of spreads and many of the record, long bodies and objects that are asked for often, names in many brackets and functions; 10,000 fields | steps in proportion to the text and the fields |
+| `the_work_grows_with_the_names` | 10,000 names of 4 KB, all parts alike, and typed beginnings of them | the same |
+| `the_memory_of_patterns_has_a_limit` | wrong flags and too many, 200 patterns of 8 KB | not remembered; at most 1 MiB |
+| `members_come_before_methods` | a field that is a text and an object | the order |
+| `signs_stand_for_what_turns_a_text` | direction marks in names, values and errors | signs in label and message, the characters in `insert` |
+| `a_text_that_is_too_long_is_not_read` | 400,000 bytes, 256 KiB of white space and more | the error alone |
+
+Commit: `fix: bound the work of an analysis and offer nothing where nothing fits`

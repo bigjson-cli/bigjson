@@ -404,6 +404,10 @@ fn every_place_has_its_offers() {
             ("$.map(r => !", values(&["r"])),
             ("$.map(r => \"a\" in ", values(&["r"])),
             ("$.map(r => r.items[", values(&["r"])),
+            ("$.map(r => r.items?.[", values(&["r"])),
+            ("$.map(r => r.id - ", values(&["r"])),
+            ("$.map(r => r.id + -", values(&["r"])),
+            ("$.map(r => r.id && !", values(&["r"])),
             ("$.map(r => Math.max(r.id, ", values(&["r"])),
             ("$.map(r => /a/.test(", values(&["r"])),
             ("$.map(r => is(", values(&["r"])),
@@ -513,6 +517,21 @@ fn every_place_has_its_offers() {
             "$.map(r => typeof ",
             "$.map(r => # ",
             "$.map(r => + .",
+            // A sign that does not fit what stands before it.
+            "$.map(r => r.a !",
+            "$.map(r => (r.a) !",
+            "$.map(r => * ",
+            "$.map(r => (== ",
+            "$.map(r => r.a + && ",
+            "$.map(r => in ",
+            // A name is missing behind the dot.
+            "$.map(r => r.[",
+            "$.map(r => r.[\"",
+            "$.map(r => r.[1, ",
+            "$.map(r => r.(",
+            "$.map(r => r?.(",
+            "$.map(r => r.!",
+            "$.map(r => r.-",
         ] {
             assert_eq!(labels(text), nothing, "{text}");
         }
@@ -812,6 +831,11 @@ fn what_is_known_of_a_value() {
                 user,
             ),
             ("$.map(r => ({...r.user, id: r.user})).map(x => x.id.", user),
+            // The last one is that of the spread.
+            (
+                "$.map(r => ({id: r.user, ...r.user})).map(x => x.id.",
+                &ON_A_TEXT,
+            ),
             ("$.map(r => ({a: {b: r.user}})).map(x => x.a.b.", user),
             ("$.map(r => ({a: r.id + r.user})).map(x => x.a.", &ON_BOTH),
             (
@@ -863,6 +887,87 @@ fn what_is_known_of_a_value() {
         ] {
             assert_eq!(labels(text), expected, "{text}");
         }
+    });
+}
+
+#[test]
+fn members_come_before_methods() {
+    with_a_stack(|| {
+        use SeenType::{Object, String};
+        let profile = profile_of(vec![
+            field(&["both"], 1.0, &[String, Object]),
+            field(&["both", "zone"], 1.0, &[String]),
+            field(&["both", "trim_at"], 1.0, &[String]),
+        ]);
+        let labels = |text: &str| -> Vec<_> {
+            let found = analyze(text, text.len(), ContainerKind::List, false, Some(&profile));
+            let offers = found.completions.into_iter();
+            offers.map(|offer| offer.label).collect()
+        };
+        let expected = [&["zone", "trim_at"][..], &ON_A_TEXT].concat();
+        assert_eq!(labels("$.map(r => r.both."), expected);
+        assert_eq!(labels("$.map(r => r.both.tr"), ["trim_at", "trim()"]);
+    });
+}
+
+#[test]
+fn signs_stand_for_what_turns_a_text() {
+    with_a_stack(|| {
+        let name = "a\u{202e}b\u{7}\u{2066}";
+        let mut profile = named(&[name]);
+        profile.fields[0].values = vec![SeenValue {
+            value: Scalar::String("x\u{200f}\u{85}y".to_owned()),
+            share: 1.0,
+        }];
+        let first = |text: &str| {
+            let found = analyze(text, text.len(), ContainerKind::List, false, Some(&profile));
+            let offer = found.completions.into_iter().next().expect("an offer");
+            (offer.label, offer.insert)
+        };
+        // What is put in is the name as it is.
+        let shown = "a\u{fffd}b\u{2407}\u{fffd}".to_owned();
+        let quoted = "\"a\u{202e}b\\u0007\u{2066}\"";
+        assert_eq!(first("$.map(r => r."), (shown, format!("[{quoted}]")));
+        assert_eq!(
+            first(&format!("$.map(r => r[{quoted}] == ")),
+            (
+                "\"x\u{fffd}\u{fffd}y\"".to_owned(),
+                "\"x\u{200f}\u{85}y\"".to_owned()
+            )
+        );
+        let error = |text: &str| analysed(text).error.expect("it is wrong").message;
+        assert_eq!(error("$.map(r => \u{202e})"), "Unexpected \"\u{fffd}\"");
+        assert_eq!(error("$.map(r => \u{61c})"), "Unexpected \"\u{fffd}\"");
+        assert_eq!(error("$.map(r => \u{200b})"), "Unexpected \"\u{200b}\"");
+    });
+}
+
+#[test]
+fn a_text_that_is_too_long_is_not_read() {
+    with_a_stack(|| {
+        for text in ["r.".repeat(200_000), " ".repeat(256 * 1024 + 1)] {
+            let text = format!("$.map(r => r.a + {text}");
+            for is_table in [false, true] {
+                let end = text.len();
+                let profile = events();
+                let found = analyze(&text, end, ContainerKind::List, is_table, Some(&profile));
+                let error = QueryError {
+                    message: "This query is too long".to_owned(),
+                    span: None,
+                };
+                let expected = Analysis {
+                    tokens: Vec::new(),
+                    error: Some(error),
+                    completions: Vec::new(),
+                    columns: None,
+                    whole: false,
+                };
+                assert_eq!(found, expected);
+            }
+        }
+        // The longest one is read.
+        let text = format!("{}$.", " ".repeat(256 * 1024 - 2));
+        assert_eq!(labels(&text).len(), 3);
     });
 }
 
@@ -1199,6 +1304,10 @@ fn has_colours(text: &str, profile: &Profile) {
         true,
         Some(profile),
     );
+    if text.len() > 256 * 1024 {
+        assert_eq!(analysis.tokens, []);
+        return;
+    }
     let mut at = 0;
     let is_space = |from: usize, to: usize| {
         let between = String::from_utf16(&units[from..to]).expect("whole characters");

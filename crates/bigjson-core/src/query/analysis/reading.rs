@@ -13,11 +13,16 @@ use super::super::lexer::{Bad, Lexeme, Lexical, Mistake, tokens, tokens_before};
 use super::super::parser::parse;
 use super::super::{Query, QueryError, compile};
 use crate::cond::Pattern;
-use crate::limits::{QUERY_MAX_BYTES, QUERY_PATTERN_MAX_BYTES, QUERY_PATTERNS_MAX};
+use crate::limits::{QUERY_PATTERN_MAX_BYTES, QUERY_PATTERNS_MAX};
 
-/// How many patterns are remembered: those of several queries. Each has at most
-/// [`QUERY_PATTERN_MAX_BYTES`] and its flags.
+/// How many patterns are remembered: those of several queries.
 const REMEMBERED_MAX: usize = 256;
+
+/// The bytes of all of them together, with their messages.
+const REMEMBERED_MAX_BYTES: usize = 1024 * 1024;
+
+/// The flags that a pattern can have, the cheap ones first.
+const FLAGS: &str = "smxi";
 
 /// What was read of a text.
 pub(super) struct Reading {
@@ -27,7 +32,7 @@ pub(super) struct Reading {
     pub(super) query: Result<Query, QueryError>,
 }
 
-/// Reads a text. The answer is that of [`compile`].
+/// Reads a text that is not too long for a query. The answer is that of [`compile`].
 pub(super) fn read(text: &str) -> Reading {
     let patterns = check_patterns(text);
     if patterns.is_empty() {
@@ -49,9 +54,6 @@ pub(super) fn read(text: &str) -> Reading {
         }
     }
     let query = compile(&light).map_err(|error| {
-        if text.len() as u64 > QUERY_MAX_BYTES {
-            return error;
-        }
         // A message can name what stands in the text.
         let exact = parse(text, &tokens).err();
         exact.map_or(error, |mistake: Mistake| mistake.into_error(text))
@@ -84,10 +86,13 @@ fn check_patterns(text: &str) -> Vec<Known> {
         let literal = &text[token.start..token.end];
         let slash = literal.rfind('/').expect("a pattern ends with a slash");
         let source = &literal[1..slash];
-        if source.len() as u64 > QUERY_PATTERN_MAX_BYTES {
+        let flags = &literal[slash + 1..];
+        let has_wrong_flags =
+            flags.len() > FLAGS.len() || flags.contains(|flag| !FLAGS.contains(flag));
+        if source.len() as u64 > QUERY_PATTERN_MAX_BYTES || has_wrong_flags {
             break;
         }
-        let message = check(literal, source, &literal[slash + 1..]);
+        let message = check(literal, source, flags);
         let is_bad = message.is_some();
         known.push(Known {
             start: token.start,
@@ -106,30 +111,55 @@ fn check_patterns(text: &str) -> Vec<Known> {
 type Checked = (String, Option<String>);
 
 /// The patterns that were looked at last, the newest at the end.
-static REMEMBERED: Mutex<VecDeque<Checked>> = Mutex::new(VecDeque::new());
+static REMEMBERED: Mutex<Remembered> = Mutex::new(Remembered {
+    all: VecDeque::new(),
+    bytes: 0,
+});
+
+struct Remembered {
+    all: VecDeque<Checked>,
+    /// Of the patterns and their messages.
+    bytes: usize,
+}
+
+impl Remembered {
+    /// What is known of a pattern. It becomes the newest one.
+    fn find(&mut self, literal: &str) -> Option<Option<String>> {
+        let at = self.all.iter().rposition(|(known, _)| known == literal)?;
+        let checked = self.all.remove(at)?;
+        let message = checked.1.clone();
+        self.all.push_back(checked);
+        Some(message)
+    }
+
+    fn put(&mut self, checked: Checked) {
+        self.bytes += size(&checked);
+        self.all.push_back(checked);
+        while self.all.len() > REMEMBERED_MAX || self.bytes > REMEMBERED_MAX_BYTES {
+            let Some(oldest) = self.all.pop_front() else {
+                break;
+            };
+            self.bytes -= size(&oldest);
+        }
+    }
+}
+
+fn size((literal, message): &Checked) -> usize {
+    literal.len() + message.as_ref().map_or(0, String::len)
+}
 
 /// What is wrong with a pattern. It is compiled only when nobody remembers it.
 fn check(literal: &str, source: &str, flags: &str) -> Option<String> {
     let remembered = || REMEMBERED.lock().unwrap_or_else(PoisonError::into_inner);
-    {
-        let mut all = remembered();
-        if let Some(at) = all.iter().rposition(|(known, _)| known == literal)
-            && let Some(checked) = all.remove(at)
-        {
-            let message = checked.1.clone();
-            all.push_back(checked);
-            return message;
-        }
+    let known = remembered().find(literal);
+    if let Some(message) = known {
+        return message;
     }
     #[cfg(test)]
     COMPILED.with(|compiled| compiled.set(compiled.get() + 1));
     // Others go on meanwhile.
     let message = Pattern::new(source, flags).err();
-    let mut all = remembered();
-    if all.len() >= REMEMBERED_MAX {
-        all.pop_front();
-    }
-    all.push_back((literal.to_owned(), message.clone()));
+    remembered().put((literal.to_owned(), message.clone()));
     message
 }
 
@@ -157,8 +187,8 @@ fn lightened(text: &str, patterns: &[Known]) -> String {
             // They can be what is wrong.
             light.push_str(&text[pattern.flags..pattern.end]);
         } else {
-            // The cheap ones first. A sound pattern has each at most once.
-            light.push_str(&"smxi"[..pattern.end - pattern.flags]);
+            // A sound pattern has each at most once.
+            light.push_str(&FLAGS[..pattern.end - pattern.flags]);
         }
         at = pattern.end;
     }
@@ -199,8 +229,37 @@ mod tests {
         for at in 0..=REMEMBERED_MAX {
             compiled(&format!("$.map(r => /once more {at}/.test(r))"));
         }
-        assert!(REMEMBERED.lock().expect("nobody has failed").len() <= REMEMBERED_MAX);
+        remembered();
         assert_eq!(compiled(&text("1", "2", "r")), 2);
+    }
+
+    /// The bytes that are remembered, counted anew.
+    fn remembered() -> usize {
+        let remembered = REMEMBERED.lock().expect("nobody has failed");
+        let bytes = remembered.all.iter().map(size).sum();
+        assert_eq!(remembered.bytes, bytes);
+        assert!(remembered.all.len() <= REMEMBERED_MAX);
+        bytes
+    }
+
+    #[test]
+    fn the_memory_of_patterns_has_a_limit() {
+        // Flags that are not known, and too many of them: the reader refuses them unseen.
+        for flags in ["z".repeat(100_000), "i".repeat(100_000), "z".to_owned()] {
+            let text = format!("$.map(r => /unseen/{flags}.test(r))");
+            assert_eq!(compiled(&text), 0);
+            let known = &REMEMBERED.lock().expect("nobody has failed").all;
+            assert!(
+                !known
+                    .iter()
+                    .any(|(literal, _)| literal.starts_with("/unseen/"))
+            );
+        }
+        for at in 0..200 {
+            compiled(&format!("$.map(r => /{at}{}/.test(r))", "é".repeat(4_000)));
+            assert!(remembered() <= REMEMBERED_MAX_BYTES);
+        }
+        assert!(remembered() > REMEMBERED_MAX_BYTES / 2);
     }
 
     #[test]
