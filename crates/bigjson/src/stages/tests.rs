@@ -715,3 +715,71 @@ fn a_place_gets_the_tree_from_here() {
     trees.put_into(&mut empty);
     assert_eq!(empty, emptied(&told[2]));
 }
+
+#[test]
+fn a_file_has_so_many_trees() {
+    let mut trees = Trees::default();
+    let name = |number: usize| list(&number.to_string());
+    let say = |failure: Failure| (failure.code, failure.message);
+    for number in 0..TREES_MAX {
+        trees
+            .change(FILE, &name(number), add(None, "a"))
+            .expect("it is added");
+    }
+    let full = "A file has at most 100 lists with stages. Delete the stages of some first.";
+    let full = said(ErrorCode::StageRefused, full);
+    let refused = trees.change(FILE, &list("new"), add(None, "a"));
+    assert_eq!(refused.map_err(say), Err(full));
+    assert_eq!(trees.get(FILE, &list("new")), None);
+    // What is there can still be changed, and another file has a limit of its own.
+    trees
+        .change(FILE, &name(1), add(None, "b"))
+        .expect("it is added");
+    trees
+        .change(FileId(2), &name(1), add(None, "a"))
+        .expect("it is added");
+    let gone = trees.change(FILE, &list("new"), delete(1));
+    assert_eq!(gone.map_err(say), Err(is_gone()));
+
+    // Those that are empty again have given ids, so they are kept, but not without an end.
+    for number in 0..LISTS_MAX {
+        let _ = trees.change(FILE, &name(number), delete(1));
+        let _ = trees.change(FILE, &name(number), delete(2));
+        trees
+            .change(FILE, &name(number), add(None, "c"))
+            .expect("it is added");
+        let last = trees.files[&FILE].trees[&name(number)].last;
+        trees
+            .change(FILE, &name(number), delete(last))
+            .expect("it is there");
+    }
+    let more = "This file cannot have stages in more lists. Close it and open it again.";
+    let refused = trees.change(FILE, &list("new"), add(None, "a"));
+    assert_eq!(
+        refused.map_err(say),
+        Err(said(ErrorCode::StageRefused, more))
+    );
+    let again = trees
+        .change(FILE, &name(5), add(None, "a"))
+        .expect("it is added");
+    assert_eq!(again.stage, Some(StageId(3)));
+}
+
+#[test]
+fn what_is_refused_leaves_no_list_behind() {
+    let mut trees = Trees::default();
+    for change in [add(None, " "), edit(1, "a"), rename(1, None), delete(1)] {
+        trees
+            .change(FILE, &list("a"), change)
+            .expect_err("it is refused");
+        assert!(trees.files.is_empty());
+    }
+    // Nor does a file that is read again and again.
+    trees.put(FILE, &list("a"), vec![stage(1, "a")]);
+    for _ in 0..5 {
+        trees.follow(FILE, |_| None);
+        trees.is_all_known(FILE);
+        assert!(trees.files[&FILE].trees.is_empty());
+        assert_eq!(trees.get(FILE, &list("a")), Some(&[][..]));
+    }
+}

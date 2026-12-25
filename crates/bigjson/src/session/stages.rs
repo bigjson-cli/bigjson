@@ -3,35 +3,47 @@
 //! A tree is changed under the lock of the hub, and the answer and the event are put in line
 //! under the same one: so all tabs see the changes in one order.
 
+use std::sync::{Arc, MutexGuard};
+
 use bigjson_core::cond::{self, ChainError, Link, joined_text};
 
 use super::chain::Chain;
 use super::requests::Context;
-use super::tab::{Call, Event, Tab};
+use super::tab::{Call, Event, Kind, Tab};
 use crate::browse::shown_path;
 use crate::failure::Failure;
-use crate::files::{Files, Hub};
+use crate::files::{File, Files, Hub};
 use crate::prefs::FILTER_MAX_BYTES;
 use crate::protocol::{
-    ContainerPath, ErrorCode, FileId, ServerEvent, StageChange, StageFilter, StagesAnswer,
-    StagesChange, StagesGet, StagesText, StagesTextAnswer, StagesUpdated,
+    ContainerPath, ErrorCode, ServerEvent, StageChange, StageFilter, StagesAnswer, StagesChange,
+    StagesGet, StagesText, StagesTextAnswer, StagesUpdated,
 };
 use crate::server::work::Work;
 use crate::stages::filter_of;
 
 /// `stages.get`.
 pub(super) async fn get(context: &Context, request: StagesGet) -> Result<(), Failure> {
-    tell_tree(&context.app.files, &context.tab, &context.call, &request)
+    tell_tree(&context.app.files, &context.tab, &context.call, &request).await
 }
 
-fn tell_tree(files: &Files, tab: &Tab, call: &Call, request: &StagesGet) -> Result<(), Failure> {
+/// A list that the file does not have is one without stages.
+async fn tell_tree(
+    files: &Files,
+    tab: &Tab,
+    call: &Call,
+    request: &StagesGet,
+) -> Result<(), Failure> {
     let StagesGet { file, container } = request;
-    with_tree(files, *file, container, |hub| {
-        let stages = hub.trees.get(*file, container).unwrap_or_default().to_vec();
-        let stage = None;
-        tab.answer(call, &StagesAnswer { stage, stages });
-        Ok(())
-    })
+    // The answer can be large, and the tab may read none.
+    let _turn = tab.turn(Kind::Record).await;
+    loop {
+        if let Some(hub) = hub_with_tree(files, &files.get(*file)?, container)? {
+            let stages = hub.trees.get(*file, container).unwrap_or_default().to_vec();
+            let stage = None;
+            tab.answer(call, &StagesAnswer { stage, stages });
+            return Ok(());
+        }
+    }
 }
 
 /// `stages.change`.
@@ -47,83 +59,150 @@ async fn change_tree(
     call: &Call,
     request: StagesChange,
 ) -> Result<(), Failure> {
-    let StagesChange {
-        file,
-        container,
-        change,
-    } = request;
-    if let StageChange::Add { text, .. } | StageChange::Edit { text, .. } = &change {
+    if let StageChange::Add { text, .. } | StageChange::Edit { text, .. } = &request.change {
         // Nothing is compiled for a file that is closed.
-        files.get(file)?;
+        files.get(request.file)?;
         filter_of(text)?;
         // As it was sent, so that the place of an error is right. Only to look at it: many
         // stages are never shown.
         drop(work.compile(text.clone()).await?);
     }
-    with_tree(files, file, &container, |hub| {
-        let changed = hub.trees.change(file, &container, change)?;
-        let stages = hub.trees.get(file, &container).unwrap_or_default().to_vec();
-        let answer = StagesAnswer {
-            stage: changed.stage,
-            stages,
-        };
-        tab.answer(call, &answer);
-        if changed.is_changed {
-            let event = Event::new(ServerEvent::StagesUpdated(StagesUpdated {
-                file,
-                container: container.clone(),
-                stages: answer.stages,
-            }));
-            hub.tell_all_but(&event, &[tab.id]);
+    let _turn = tab.turn(Kind::Record).await;
+    loop {
+        let file = files.get(request.file)?;
+        let there = is_there(files, work, call, &file, &request.container).await;
+        // What the file of before says is of no use when it was read again meanwhile.
+        let is_same = Arc::ptr_eq(&file, &files.get(request.file)?);
+        if is_same {
+            there?;
+            if change_in(files, tab, call, &file, &request)? {
+                return Ok(());
+            }
         }
-        Ok(())
-    })
+    }
 }
 
-/// Runs `then` under the lock of the hub, which knows the tree of the container by then: that
-/// of the open session if nobody has asked before.
+/// Whether the file has this list.
 ///
 /// # Errors
 ///
-/// `not_open`, and those of `then`.
-fn with_tree(
+/// As for `view.open`: `container_gone` when it has not.
+async fn is_there(
     files: &Files,
-    file: FileId,
+    work: &Work,
+    call: &Call,
+    file: &Arc<File>,
     container: &ContainerPath,
-    then: impl FnOnce(&mut Hub) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
+    if container.0.is_empty() {
+        return Ok(());
+    }
+    let (of, path) = (Arc::clone(file), container.clone());
+    let cancel = call.cancel.clone();
+    let track = work.run(&work.records, move || of.track(&path, &cancel).map(drop));
+    let track = track.await?;
+    if let Err(failure) = &track
+        && failure.code == ErrorCode::Changed
     {
-        let mut hub = files.hub();
-        hub.file(file)?;
-        // Once known, a tree stays known as long as the file is open.
-        if hub.trees.get(file, container).is_some() {
-            return then(&mut hub);
+        files.check(file);
+    }
+    track
+}
+
+/// `false`: the file was read again, and nothing was done.
+fn change_in(
+    files: &Files,
+    tab: &Tab,
+    call: &Call,
+    file: &Arc<File>,
+    request: &StagesChange,
+) -> Result<bool, Failure> {
+    let StagesChange {
+        file: id,
+        container,
+        change,
+    } = request;
+    let Some(mut hub) = hub_with_tree(files, file, container)? else {
+        return Ok(false);
+    };
+    let changed = hub.trees.change(*id, container, change.clone())?;
+    let stages = hub.trees.get(*id, container).unwrap_or_default().to_vec();
+    let answer = StagesAnswer {
+        stage: changed.stage,
+        stages,
+    };
+    tab.answer(call, &answer);
+    if changed.is_changed {
+        let event = Event::new(ServerEvent::StagesUpdated(StagesUpdated {
+            file: *id,
+            container: container.clone(),
+            stages: answer.stages,
+        }));
+        hub.tell_all_but(&event, &[tab.id]);
+    }
+    Ok(true)
+}
+
+/// Locks the hub, which knows the tree of the container by then, if there is one: also that
+/// of the open session. `None`: the file was read again, or the session is another one.
+///
+/// # Errors
+///
+/// `not_open`.
+fn hub_with_tree<'a>(
+    files: &'a Files,
+    file: &Arc<File>,
+    container: &ContainerPath,
+) -> Result<Option<MutexGuard<'a, Hub>>, Failure> {
+    let id = file.id();
+    {
+        let hub = files.hub();
+        if !Arc::ptr_eq(&hub.file(id)?, file) {
+            return Ok(None);
+        }
+        if hub.trees.is_known(id, container) {
+            return Ok(Some(hub));
         }
     }
-    let session = files.current();
-    // Until the hub has them: a file that is read again in between would have its lists at
-    // other paths.
-    let _turn = session.as_ref().map(|session| session.trees_turn());
-    // The state can be large: not under the hub.
-    let known = match &session {
-        Some(session) => session.trees_of(&shown_path(files.get(file)?.path())),
-        None => Vec::new(),
+    let Some(session) = files.current() else {
+        let hub = files.hub();
+        let is_same = Arc::ptr_eq(&hub.file(id)?, file);
+        return Ok(is_same.then_some(hub));
     };
+    // Until the hub has them: a file that is read again in between would have its lists at
+    // other paths, and a save could bring others.
+    let _turn = session.trees_turn();
+    // The state can be large: not under the hub, and once for all lists of the file.
+    let known = session.trees_of(&shown_path(file.path()));
     let mut hub = files.hub();
-    hub.file(file)?;
-    // All of the file: the state is not copied for each of its lists.
-    for (list, tree) in known {
-        hub.trees.begin(file, &list, tree);
+    // It can have been closed meanwhile: then nothing may stay behind.
+    let is_same = Arc::ptr_eq(&hub.file(id)?, file);
+    let is_open = files.current().is_some_and(|it| Arc::ptr_eq(&it, &session));
+    if !is_same || !is_open {
+        return Ok(None);
     }
-    hub.trees.begin(file, container, Vec::new());
-    then(&mut hub)
+    for (list, tree) in known {
+        hub.trees.begin(id, &list, tree);
+    }
+    hub.trees.is_state_read(id);
+    Ok(Some(hub))
 }
 
 /// `stages.text`.
 pub(super) async fn text(context: &Context, request: StagesText) -> Result<(), Failure> {
+    tell_copy(&context.app.work, &context.tab, &context.call, request).await
+}
+
+async fn tell_copy(
+    work: &Work,
+    tab: &Tab,
+    call: &Call,
+    request: StagesText,
+) -> Result<(), Failure> {
+    let _turn = tab.turn(Kind::Record).await;
     // Writing the text needs the stack of those threads, too.
-    let text = context.app.work.read(|| copy_of(request.within)).await??;
-    context.answer(&StagesTextAnswer { text });
+    let text = work.read(|| copy_of(request.within)).await??;
+    tab.answer(call, &StagesTextAnswer { text });
     Ok(())
 }
 
@@ -142,23 +221,27 @@ fn copy_of(within: Vec<StageFilter>) -> Result<String, Failure> {
         link: Some(link as u64),
         ..error.into()
     })?;
-    // The text can be many times as long as the chain, and compiling it needs hundreds of
-    // bytes of memory for each of its own.
-    if text.len() > FILTER_MAX_BYTES || cond::compile(&text).is_err() {
+    if !is_one_filter(&text, |text| cond::compile(text).is_ok()) {
         let message = "This chain is too long for one filter";
         return Err(Failure::new(ErrorCode::Filter, message));
     }
     Ok(text)
 }
 
+/// The copy can be many times as long as the chain, and compiling it needs hundreds of bytes
+/// of memory for each of its own: so its length comes first.
+fn is_one_filter(text: &str, compiles: impl FnOnce(&str) -> bool) -> bool {
+    text.len() <= FILTER_MAX_BYTES && compiles(text)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::Path;
-    use std::sync::Arc;
     use std::time::Duration;
 
     use bigjson_core::cancel::Cancel;
+    use futures_util::FutureExt;
     use serde_json::{Value, json};
     use tempfile::TempDir;
     use tokio::runtime::Runtime;
@@ -166,7 +249,6 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
-    use crate::files::File;
     use crate::folders::Folders;
     use crate::protocol::{
         FileKind, PathStep, SessionPlace, SessionSave, SessionStage, SessionView, Stage, StageId,
@@ -365,7 +447,8 @@ mod tests {
                 file: file.id(),
                 container,
             };
-            tell_tree(&place.files, &tab, &call, &request).expect("it is open");
+            let told = tell_tree(&place.files, &tab, &call, &request);
+            place.runtime.block_on(told).expect("it is open");
             place.message(&tab)["stages"].take()
         };
         assert_eq!(get(1, itself()), json!([]));
@@ -373,7 +456,11 @@ mod tests {
         // for ever.
         std::thread::scope(|scope| {
             let _turn = place.current.trees_turn();
-            let asked = scope.spawn(|| [get(2, itself()), get(3, orders(text))]);
+            let users = ContainerPath(vec![PathStep::Key("14".to_owned())]);
+            let asked = scope.spawn(|| {
+                assert_eq!(get(5, users), json!([]));
+                [get(2, itself()), get(3, orders(text))]
+            });
             wait_until("the answers", || {
                 asked.is_finished() || place.current.waits() > 0
             });
@@ -381,6 +468,27 @@ mod tests {
             let expected = json!([{ "id": 7, "text": "a == 7" }]);
             assert_eq!(asked.join().expect("no panic"), [json!([]), expected]);
         });
+        // Then a page saves a tree that is not known here: decision 18 keeps it.
+        let users = ContainerPath(vec![PathStep::Key("14".to_owned())]);
+        let view = SessionView {
+            active: None,
+            places: vec![place_in(&file, users.clone(), &[stage(9)])],
+        };
+        let asked = Asked {
+            files: &place.files,
+            work: place.files.work(),
+            tab: &tab,
+            cancel: &Cancel::new(),
+            number: place.files.number_of_view(),
+        };
+        let request = SessionSave {
+            session: None,
+            view,
+        };
+        let saved = place.runtime.block_on(keep_view(asked, request));
+        saved.expect("it is saved");
+        let expected = json!([{ "id": 9, "text": "a == 9" }]);
+        assert_eq!(get(4, users), expected);
     }
 
     /// A save looks at the hub first and changes the state then. In between, the hub must not
@@ -398,7 +506,8 @@ mod tests {
                     file: file.id(),
                     container: itself(),
                 };
-                tell_tree(&place.files, &tab, &call, &request).expect("it is open");
+                let told = tell_tree(&place.files, &tab, &call, &request);
+                place.runtime.block_on(told).expect("it is open");
             });
             wait_until("a tab that waits", || {
                 asked.is_finished() || place.current.waits() > 0
@@ -410,6 +519,149 @@ mod tests {
         });
         let expected = json!([{ "id": 3, "text": "a == 3" }]);
         assert_eq!(place.message(&tab)["stages"], expected);
+    }
+
+    /// It is closed while a tab waits for the state.
+    #[test]
+    fn a_file_that_is_closed_leaves_no_tree() {
+        let place = Place::new();
+        let file = place.open("a.json", "[1]");
+        let saved = place_in(&file, itself(), &[stage(3)]);
+        let state = |state: &mut State| state.view.places = vec![saved];
+        place.current.locked().change(state);
+        let tab = place.tab();
+        std::thread::scope(|scope| {
+            let turn = place.current.trees_turn();
+            let asked = scope.spawn(|| {
+                let call = tab.begin(1, false).expect("there is room");
+                let request = StagesGet {
+                    file: file.id(),
+                    container: itself(),
+                };
+                place
+                    .runtime
+                    .block_on(tell_tree(&place.files, &tab, &call, &request))
+            });
+            wait_until("a tab that waits", || {
+                asked.is_finished() || place.current.waits() > 0
+            });
+            place
+                .files
+                .hub()
+                .remove_file(file.id())
+                .expect("it is open");
+            drop(turn);
+            let failure = asked.join().expect("no panic").expect_err("it is closed");
+            assert_eq!(failure.code, ErrorCode::NotOpen);
+        });
+        assert_eq!(place.files.hub().trees.get(file.id(), &itself()), None);
+        assert_eq!(tab.load().unsent_bytes, 0);
+    }
+
+    /// The add of a page that is behind: its list has moved while the filter was compiled.
+    #[test]
+    fn a_reload_during_a_change() {
+        let place = Place::new();
+        let old = r#"{"orders":[1,2]}"#;
+        let new = r#"{"more":true,"orders":[1,2]}"#;
+        let file = place.open("a.json", old);
+        let tab = place.tab();
+        let (files, work) = (&place.files, place.files.work());
+        let request = |id: u64, container: ContainerPath| {
+            let call = tab.begin(id, false).expect("there is room");
+            let request = StagesChange {
+                file: file.id(),
+                container,
+                change: StageChange::Add {
+                    parent: None,
+                    text: "a == 1".to_owned(),
+                    rest: false,
+                },
+            };
+            (call, request)
+        };
+        // The way to the list was looked at in the file of before, and the hub has another.
+        let (call, asked) = request(1, orders(old));
+        fs::write(file.path(), new).expect("a file");
+        {
+            let _entered = place.runtime.enter();
+            files.reload(file.id(), None).expect("it is read again");
+        }
+        let done = change_in(files, &tab, &call, &file, &asked);
+        assert_eq!(done.map_err(|failure| failure.code), Ok(false));
+        let changed = change_tree(files, work, &tab, &call, asked);
+        let failure = place.runtime.block_on(changed).expect_err("it has moved");
+        assert_eq!(failure.code, ErrorCode::ContainerGone);
+        assert_eq!(files.hub().trees.lists_of(file.id()), 0);
+        // As for a view: the document has to be read so far.
+        let now = files.get(file.id()).expect("it is open");
+        wait_until("the list", || {
+            now.track(&orders(new), &Cancel::new()).is_ok()
+        });
+        let (call, asked) = request(2, orders(new));
+        let changed = change_tree(files, work, &tab, &call, asked);
+        place.runtime.block_on(changed).expect("it is there");
+        assert_eq!(files.hub().trees.lists_of(file.id()), 1);
+    }
+
+    /// Answers of a tab that reads nothing wait as those of windows do.
+    #[test]
+    fn a_tab_that_reads_nothing_gets_no_more_trees() {
+        let place = Place::new();
+        let file = place.open("a.json", "[1]");
+        let (files, work) = (&place.files, place.files.work());
+        let large = Stage {
+            text: "a".repeat(1 << 20),
+            ..stage(1)
+        };
+        files.hub().trees.put(file.id(), &itself(), vec![large]);
+        let get = |tab: &Tab, id| {
+            let call = tab.begin(id, false).expect("there is room");
+            let request = StagesGet {
+                file: file.id(),
+                container: itself(),
+            };
+            let told = tell_tree(files, tab, &call, &request);
+            place
+                .runtime
+                .block_on(async { told.now_or_never() })
+                .is_some()
+        };
+        let tab = place.tab();
+        let answered = (1..=30).filter(|&id| get(&tab, id)).count();
+        assert_eq!(answered, 8);
+
+        let call = tab.begin(31, false).expect("there is room");
+        let request = StagesChange {
+            file: file.id(),
+            container: itself(),
+            change: StageChange::Rename {
+                stage: StageId(1),
+                name: None,
+            },
+        };
+        let changed = change_tree(files, work, &tab, &call, request);
+        let changed = place.runtime.block_on(async { changed.now_or_never() });
+        assert_eq!(changed, None);
+        let request = StagesText { within: Vec::new() };
+        let told = tell_copy(work, &tab, &call, request);
+        place.runtime.block_on(async {
+            let mut told = std::pin::pin!(told);
+            assert_eq!(told.as_mut().now_or_never(), None);
+            assert_eq!(work.busy(), 0, "a copy is being made");
+        });
+        // A tab that reads gets them.
+        assert!(get(&place.tab(), 1));
+    }
+
+    /// Compiling a long text needs much memory, also when it is refused after that.
+    #[test]
+    fn a_copy_that_is_too_long_is_not_compiled() {
+        let longest = "a".repeat(FILTER_MAX_BYTES);
+        assert!(is_one_filter(&longest, |text| text == longest));
+        assert!(!is_one_filter(&longest, |_| false));
+        let longer = format!("{longest}a");
+        assert!(!is_one_filter(&longer, |_| panic!("it is compiled")));
     }
 
     /// The tab has sent the lists of before, and the state gets those of now.
@@ -459,7 +711,8 @@ mod tests {
                     file: file.id(),
                     container: itself(),
                 };
-                tell_tree(files, &tab, &call, &request).expect("it is open");
+                let told = tell_tree(files, &tab, &call, &request);
+                place.runtime.block_on(told).expect("it is open");
             }
 
             let gate = Gate::new();

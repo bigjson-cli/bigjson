@@ -914,3 +914,54 @@ fn a_state_of_somebody_else_is_checked() {
     let error = refused(&mut tab, "stages.change", step(file, &top(), more));
     assert_eq!(error["code"], "stage_refused");
 }
+
+/// Places of a file that are in a session are lists that it has, whatever a page asks for.
+#[test]
+fn a_list_that_is_not_there_has_no_stages() {
+    let text = r#"{"orders":[1,2],"users":[3]}"#;
+    let (_server, mut tab, files) = with_session(&[("x.json", text)]);
+    let (file, path) = (&files[0], path_of(&files[0]));
+    let places = [top(), member(text, "orders"), member(text, "users")];
+    let places = places.map(|list| place_in(path, &list, 0.25));
+    save(&mut tab, path, &places);
+    let none: Vec<_> = (0..25)
+        .map(|number| json!([(1_000 + number).to_string()]))
+        .collect();
+    let open = |list: &Value| json!({ "file": file["id"], "container": list, "spec": null });
+    for list in none.iter().chain([&json!(["1", "deeper"]), &json!(["x"])]) {
+        assert_eq!(get(&mut tab, file, list), json!([]));
+        let as_a_view = tab.refused("view.open", open(list));
+        for change in [
+            json!({ "kind": "add", "text": "a == 1" }),
+            json!({ "kind": "delete", "stage": 1 }),
+        ] {
+            let code = tab.refused("stages.change", step(file, list, change));
+            assert_eq!((&*code, &*as_a_view), ("container_gone", "container_gone"));
+        }
+    }
+    let users = member(text, "users");
+    add(&mut tab, file, &users, None, "a == 1");
+    save(&mut tab, path, &places);
+    let kept = places_of(&mut tab, path);
+    let lists: Vec<_> = kept.iter().map(|place| &place["container"]).collect();
+    assert_eq!(lists, [&top(), &member(text, "orders"), &users]);
+    assert_eq!(kept[2]["stages"][0]["text"], "a == 1");
+}
+
+/// A tree gets a place in the session also when no page has ever sent one for its list.
+#[test]
+fn a_tree_that_no_page_names_is_saved() {
+    let text = r#"{"orders":[1,2],"users":[3]}"#;
+    let (server, mut tab, files) = with_session(&[("x.json", text)]);
+    let (file, path) = (&files[0], path_of(&files[0]));
+    let orders = member(text, "orders");
+    let tree = make_tree(&mut tab, file, &orders);
+    save(&mut tab, path, &[place_in(path, &top(), 0.25)]);
+    let kept = places_of(&mut tab, path);
+    let lists: Vec<_> = kept.iter().map(|place| &place["container"]).collect();
+    assert_eq!(lists, [&top(), &orders]);
+    drop(tab);
+    let server = server.stop().start_with(&SESSION, hooks());
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(get(&mut tab, &hello["files"][0], &orders), tree);
+}

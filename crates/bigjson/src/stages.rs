@@ -1,6 +1,7 @@
 //! The trees of stages (design spec, section 8b): what may be in one, and the trees of
 //! all open files. They live in the hub, because all tabs share them.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -13,6 +14,14 @@ use crate::protocol::{
     ContainerPath, ErrorCode, FileId, SessionPlace, SessionStage, SessionView, Stage, StageChange,
     StageId,
 };
+
+/// Most lists of a file that have stages at the same time. A session keeps at most 20 of
+/// them, and each can have 1 MiB of filters.
+const TREES_MAX: usize = 100;
+
+/// Most lists of a file of which it is known which ids were given there, also when they have
+/// no stages any more.
+const LISTS_MAX: usize = 10_000;
 
 /// The tree of a container.
 #[derive(Clone, Default)]
@@ -37,6 +46,9 @@ struct FileTrees {
     trees: HashMap<ContainerPath, StageTree>,
     /// What is not in `trees` has none, whatever a session says: its lists are others now.
     is_all_known: bool,
+    /// The trees that the state of the session has are here, so it need not be read for the
+    /// other lists. It is set back when a save brings one that is not known here.
+    is_state_read: Cell<bool>,
 }
 
 /// What became of a change.
@@ -267,7 +279,19 @@ impl Trees {
         }
     }
 
-    /// Does one step. A failed one changes nothing.
+    /// Whether the state of the session has nothing more to say of this list.
+    pub fn is_known(&self, file: FileId, container: &ContainerPath) -> bool {
+        let is_read = |file: &FileTrees| file.is_state_read.get();
+        self.get(file, container).is_some() || self.files.get(&file).is_some_and(is_read)
+    }
+
+    /// `begin` was called for every tree that the state has for this file.
+    pub fn is_state_read(&mut self, file: FileId) {
+        self.files.entry(file).or_default().is_state_read.set(true);
+    }
+
+    /// Does one step. A failed one changes nothing. Nobody looks here whether the file has
+    /// such a list.
     ///
     /// # Errors
     ///
@@ -279,8 +303,29 @@ impl Trees {
         container: &ContainerPath,
         change: StageChange,
     ) -> Result<Changed, Failure> {
+        let known = self.files.get(&file).map(|file| &file.trees);
+        let old = known.and_then(|trees| trees.get(container));
+        // It shares its stages with the old one until it changes them.
+        let mut tree = old.cloned().unwrap_or_default();
+        if tree.stages.is_empty() && matches!(change, StageChange::Add { .. }) {
+            let trees = || known.into_iter().flat_map(HashMap::values);
+            if trees().filter(|tree| !tree.stages.is_empty()).count() >= TREES_MAX {
+                return Err(refused(format!(
+                    "A file has at most {TREES_MAX} lists with stages. Delete the stages of \
+                     some first."
+                )));
+            }
+            if old.is_none() && trees().count() >= LISTS_MAX {
+                return Err(refused(
+                    "This file cannot have stages in more lists. Close it and open it again.",
+                ));
+            }
+        }
+        let changed = tree.change(change)?;
+        // Only what has worked leaves something behind.
         let trees = &mut self.files.entry(file).or_default().trees;
-        trees.entry(container.clone()).or_default().change(change)
+        trees.insert(container.clone(), tree);
+        Ok(changed)
     }
 
     /// Puts a tree there as if it had been made there, also for the tests of other modules.
@@ -288,6 +333,12 @@ impl Trees {
     pub fn put(&mut self, file: FileId, container: &ContainerPath, stages: Vec<Stage>) {
         let file = self.files.entry(file).or_default();
         file.trees.insert(container.clone(), StageTree::of(stages));
+    }
+
+    /// Of how many lists something is known here.
+    #[cfg(test)]
+    pub fn lists_of(&self, file: FileId) -> usize {
+        self.files.get(&file).map_or(0, |file| file.trees.len())
     }
 
     /// The file is closed.
@@ -301,6 +352,7 @@ impl Trees {
         let trees = FileTrees {
             trees: HashMap::new(),
             is_all_known: true,
+            ..FileTrees::default()
         };
         self.files.insert(file, trees);
     }
@@ -325,7 +377,11 @@ impl Trees {
 
     /// Every tree of this file is known here now: what is not has none.
     pub fn is_all_known(&mut self, file: FileId) {
-        self.files.entry(file).or_default().is_all_known = true;
+        let file = self.files.entry(file).or_default();
+        file.is_all_known = true;
+        // One in which no id was given says nothing more than that. Without this, each
+        // reload would leave the paths of before.
+        file.trees.retain(|_, tree| tree.last > 0);
     }
 
     /// Puts the trees that are here into the places that a tab names, and gives them all.
@@ -346,6 +402,14 @@ impl Trees {
             }
         }
         for place in &mut view.places {
+            // The state gets a tree that is not known here: it has to be asked again.
+            if !place.stages.is_empty()
+                && let Some(id) = open.get(&place.file)
+                && self.get(*id, &place.container).is_none()
+                && let Some(file) = self.files.get(id)
+            {
+                file.is_state_read.set(false);
+            }
             known.put_into(place);
         }
         known
