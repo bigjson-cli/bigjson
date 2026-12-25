@@ -167,7 +167,7 @@ Every package has the same first and last steps:
 
 ## Decided in the plan
 
-Spec 8b leaves these open. Each stands unless the owner says otherwise.
+Spec 8b leaves these open. The owner has confirmed those that he was asked about: see "Decided by the owner on 2026-12-25" at the end.
 
 **The chain and the rest**
 
@@ -2429,7 +2429,7 @@ Rows of 26px, indented 14px for each level up to 6 levels: arrow, label, count a
 | Moving a stage below another one | Not asked for |
 | Undo for a deleted stage | Not asked for; there is a question before a branch goes, and the filters are in the history |
 | Counting all stages of a tree by itself | Spec 8b says no |
-| A profile and suggestions of a stage alone | See question 1 |
+| A profile and suggestions of a stage alone | The owner decided against it: question 1 |
 | Stages of a schema check | Phase 4 can take `within` into its `spec` |
 | Pending changes | Phase 3: a record that a change touches is tested against the chain as against one filter |
 
@@ -2440,20 +2440,20 @@ Nothing here stops the work; the coordinator settles them with a pull request on
 1. Section 8b, "Protocol", says "The rows are in section 12". They are not there yet. The coordinator adds them, and `stage_refused` in section 17; the exact rows went with the report of this plan.
 2. Section 8b says "the condition must not" hold for a rest. This plan reads that as "is not true", which is what "broken ones included" asks for; it is not the `not` of the language.
 
-## Questions for the owner
+## Decided by the owner on 2026-12-25
 
-This plan goes on with the proposed answers.
+He takes every default that this plan proposed.
 
-| # | Question | Proposed answer | If you say no |
-|---|---|---|---|
-| 1 | In a stage, the field list and the suggested conditions stay those of the whole list. Right? | Yes: a sample of a stage would have to search for its records first | A profile that samples matches: about one package more |
-| 2 | "The rest" also holds records above 64 MiB, which no filter can read. Right? | Yes: otherwise a stage and its rest are not the whole parent, and such a record would never be seen | One line in s1, two in a and w |
-| 3 | A stage and its rest share one filter: editing one changes the other, and with it everything below both. Right? | Yes, or they would no longer make up the parent | b and w get simpler |
-| 4 | May the keys `N` (Next stage), `T` (the tree) and `⌘Enter` / `Ctrl Enter` in the filter bar be taken? | Yes | Rows in s2 and f |
-| 5 | When a file grows, the counts of stages that are not on the screen go back to `…`. Or should the old number stay, marked as old? | `…`: a wrong number is worse than none | One rule in w |
-| 6 | Deleting a stage without others below it asks nothing. Right? | Yes: its filter is in the history | One line in f |
-| 7 | Without a session the trees are gone when bigjson ends. Should the page say so once, when the first stage is made? | No | One text in f |
-| 8 | "Copy as one filter" writes a rest longer than `not (…)`: `(not (level == "error") or $valid == false or $bytes > 67108864)`, or broken and too large records would be lost. Right? | Yes: the copy has the same records | The copy is `not (…)`, and the page says that it leaves those records out |
-| 9 | "Show in context" on a stage with an empty bar shows the record in the stage above. Right? | Yes, one step up each time | It is not offered there, or it goes to all records: f |
-| 10 | At most 100 regular expressions in a whole chain, as in one filter? | Yes: each takes memory in every thread | 100 for each stage, with the limit for memory alone: s1, and "Copy as one filter" is refused more often |
-| 11 | When a session is too large, or a file has more than 20 lists with stages, whole trees are left out of the session. A tree is the user's work, so should the page say it? | Yes, once for each file: "The session has no room for the stages of N lists in `<file>`. They stay until bigjson ends." | Only a line in the log |
+| # | Question | Answer |
+|---|---|---|
+| 1 | In a stage, the field list and the suggested conditions stay those of the whole list. Right? | Yes: a sample of a stage would have to search for its records first |
+| 2 | "The rest" also holds records above 64 MiB, which no filter can read. Right? | Yes: otherwise a stage and its rest are not the whole parent, and such a record would never be seen |
+| 3 | A stage and its rest share one filter: editing one changes the other, and with it everything below both. Right? | Yes, or they would no longer make up the parent |
+| 4 | May the keys `N` (Next stage), `T` (the tree) and `⌘Enter` / `Ctrl Enter` in the filter bar be taken? | Yes |
+| 5 | When a file grows, the counts of stages that are not on the screen go back to `…`. Or should the old number stay, marked as old? | `…`: a wrong number is worse than none |
+| 6 | Deleting a stage without others below it asks nothing. Right? | Yes: its filter is in the history |
+| 7 | Without a session the trees are gone when bigjson ends. Should the page say so once, when the first stage is made? | No |
+| 8 | "Copy as one filter" writes a rest longer than `not (…)`: `(not (level == "error") or $valid == false or $bytes > 67108864)`, or broken and too large records would be lost. Right? | Yes: the copy has the same records |
+| 9 | "Show in context" on a stage with an empty bar shows the record in the stage above. Right? | Yes, one step up each time |
+| 10 | At most 100 regular expressions in a whole chain, as in one filter? | Yes: each takes memory in every thread |
+| 11 | When a session is too large, or a file has more than 20 lists with stages, whole trees are left out of the session. A tree is the user's work, so should the page say it? | Yes, once for each file: "The session has no room for the stages of N lists in `<file>`. They stay until bigjson ends." |
