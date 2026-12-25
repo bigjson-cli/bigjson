@@ -613,7 +613,7 @@ A limit that a record breaks ends the work on that record only. The next one is 
 
 ### 14.1 What a step of work is
 
-One for each part of the query that is worked out, each time it is: a literal, a name, an access, an operator, a call, a list, an object. One for each item or member that a method, a function, `...`, `==` or `in` goes over; `some`, `every`, `find` and `includes` end at the item that decides, and those behind it cost nothing. One for each KiB begun of a text or of JSON that is read through: decoding, comparing, searching, changing the case. One for each 32 bytes begun of a text that is made. A search with a regular expression counts by the units of `Watch` in `src/cond/watch.rs`; the demo counts one for each KiB. The program and the demo server need not agree on the exact number, so no case comes closer to the limit than a factor of 3.
+One for each part of the query that is worked out, each time it is: a literal, a name, an access, an operator, a call, a list, an object. One for each item or member that a method, a function, `...`, `==` or `in` goes over; `some`, `every`, `find` and `includes` end at the item that decides, and those behind it cost nothing. One for each KiB begun of a text or of JSON that is read through: decoding, comparing, searching, changing the case. One for each 32 bytes begun of a text that is made. A search with a regular expression counts by the units of `Watch` in `src/cond/watch.rs`; the demo counts one for each KiB. The program and the demo server need not agree on the exact number, so no case comes closer to the limit than a factor of 3. `JSON.parse`, `Number` of a text and the formats of `is` cost more steps in the demo, so a record that does very much of these can fail there and not in the program.
 
 ### 14.2 Memory
 
@@ -690,6 +690,23 @@ Where this table is silent, a query gives what JavaScript gives, when `$` is the
 | 26 | Regular expressions | Conditions reference, 14.5 | its own syntax |
 
 Besides, the language has parts that JavaScript does not know: `$line`, `$key`, `$bytes` and `is`; and JavaScript has much that this language refuses when the query is read (section 11). An export also writes tables, has a setting for values that are not there, and leaves out broken records.
+
+### 16.1 Patterns in the demo
+
+The program runs patterns with the Rust crate `regex`. The demo server runs in a browser: it reads a pattern by the rules of the crate, refuses what the crate refuses, and writes it anew for the engine of the browser. Every case of section 17 passes there too. What stays different:
+
+| About | In the program | In the demo |
+|---|---|---|
+| `(?-u)`, `(?R)` | allowed | `This regular expression is not valid` |
+| Case ignored in one part of a pattern and not in another one where it matters: `a(?i)b`. At the start, `(?i)ab`, it is the same in both | allowed | the same message |
+| Properties that the browser does not have, such as `\p{Age=6.0}` and `\p{Hyphen}` | allowed | the same message |
+| Blanks inside of an escape with the flag `x`: `\x{4 1}` | allowed | the same message |
+| `This regular expression is too large` | above the limit of the crate for the compiled pattern | guessed, so a large pattern can be too large in one of the two only |
+| Letters that are new or have changed in Unicode | the version of the crate | the version of the browser |
+| A search that takes long | can be stopped | cannot be stopped, and holds up the page |
+| A search that needs more stack than the browser has | does not occur | the record counts as `failed` |
+
+The demo needs a browser that knows the flag `v` of regular expressions: Chrome 112, Firefox 116, Safari 17 or a later one. No case uses a form of this table, and none may: a case holds for both.
 
 ## 17. Test cases
 
