@@ -942,7 +942,9 @@ fn a_list_that_is_closed_at_once_is_saved_too() {
     let server = place.start_with(&["b.json"], hooks);
     // Dropped before the server, which waits for its threads.
     let _open = OpenAtEnd(gate.clone());
-    let (mut tab, hello) = server.greeted_tab();
+    // The list is found only when the index of the document has come to it.
+    let hello = indexed(&server);
+    let mut tab = server.tab();
     let view = orders(&mut tab, &hello["files"][0]);
     orders_indexed(&mut tab, &view);
     tab.ask("session.create", from_open("mine"));
@@ -974,6 +976,7 @@ fn an_index_that_runs_is_saved_too() {
     assert_eq!(tab.indexed(&hello["files"][0])["records"], 400_000);
     let window = tab.window(&view, json!({ "number": 400_000 }), 1, 1);
     assert_eq!(window["records"][0]["text"], "{\"n\":400000}");
+    tab.indexed(&hello["files"][1]);
     let inner = orders(&mut tab, &hello["files"][1]);
     orders_indexed(&mut tab, &inner);
     drop(tab);
