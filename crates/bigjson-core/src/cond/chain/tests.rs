@@ -234,11 +234,195 @@ fn the_fields_of_all_links_are_read() {
     assert_eq!(condition.reads().meta, [MetaField::Line]);
 }
 
-/// Until the text of a chain can be written, that is said and nothing wrong is given.
+fn text_of(links: &[Link<'_>]) -> String {
+    joined_text(links).unwrap_or_else(|error| panic!("{links:?}: {error}"))
+}
+
 #[test]
-fn the_text_of_a_chain_is_refused_for_now() {
-    let error = joined_text(&[link("a"), rest("b")]).err();
-    let message = error.map(|error| error.to_string());
-    let expected = "This version of bigjson cannot do this yet.";
-    assert_eq!(message.as_deref(), Some(expected));
+fn a_chain_as_text() {
+    for (text, expected) in [
+        (
+            r#"level == "error""#,
+            r#"(not (level == "error") or $valid == false or $bytes > 67108864)"#,
+        ),
+        (r#""timeout""#, r#"(not ("timeout") or $bytes > 67108864)"#),
+        ("$line > 5", "(not ($line > 5))"),
+        (
+            r#"level == "error" or "panic""#,
+            r#"(not (level == "error" or "panic") or $valid == false and not ($bytes < 0 or "panic") or $bytes > 67108864)"#,
+        ),
+        (
+            r#"not (a or "x") and b"#,
+            r#"(not (not (a or "x") and b) or $valid == false and not (not ($bytes >= 0 or "x") and $bytes < 0) or $bytes > 67108864)"#,
+        ),
+        // Some tests are known of a record that is too large, and others are not.
+        (
+            r#"$line > 5 or "x""#,
+            r#"(not ($line > 5 or "x") or $bytes > 67108864 and not ($line > 5 or $bytes < 0))"#,
+        ),
+        // Both words, each with a text of its own.
+        (
+            "$key == \"k\" and not $valid or a",
+            "(not ($key == \"k\" and not $valid or a) \
+             or $valid == false and not ($key == \"k\" and not $valid or $bytes < 0) \
+             or $bytes > 67108864 and not ($key == \"k\" and not $bytes >= 0 or $bytes < 0))",
+        ),
+    ] {
+        let expected = format!("(service == \"pay\") and {expected}");
+        let links = [link("service == \"pay\""), rest(text)];
+        assert_eq!(text_of(&links), expected, "{text}");
+    }
+    assert_eq!(text_of(&[link("a"), link(" b or c ")]), "(a) and (b or c)");
+    assert_eq!(text_of(&[rest("$line > 5")]), "(not ($line > 5))");
+}
+
+#[test]
+fn one_link_is_its_own_text() {
+    for text in [" a == 1 ", "a == 1", "\u{feff}\u{a0}a == 1\r\n\u{3000}"] {
+        assert_eq!(text_of(&[link(text)]), "a == 1", "{text:?}");
+        assert_eq!(text_of(&[link(text), link(text)]), "(a == 1) and (a == 1)");
+    }
+}
+
+#[test]
+fn parts_are_found() {
+    for (text, expected) in [
+        (
+            r#"."and" == 1 and a.or or b"#,
+            &[r#"."and" == 1"#, "a.or", "b"][..],
+        ),
+        (
+            r#"a == "x and y" || ' or ' && b"#,
+            &[r#"a == "x and y""#, "' or '", "b"],
+        ),
+        (
+            r"a matches /( and |\))/ and /[(/]/i or b",
+            &[r"a matches /( and |\))/", "/[(/]/i", "b"],
+        ),
+        ("a not in [1, 2] and b", &["a not in [1, 2]", "b"]),
+        ("a is not string or not b", &["a is not string", "b"]),
+        ("not not a", &["a"]),
+        ("!(! a)", &["a"]),
+        ("((a))", &["a"]),
+        ("( a or (b and ( c )) )", &["a", "b", "c"]),
+        ("any(a, b and c)", &["any(a, b and c)"]),
+        ("not (any(a, (b) or c) and d)", &["any(a, (b) or c)", "d"]),
+        ("(a) == 5 or (a)", &["(a) == 5", "a"]),
+        ("(a == 1) != (b == 1)", &["(a == 1) != (b == 1)"]),
+        ("(a + b) * (c) > 1", &["(a + b) * (c) > 1"]),
+        ("a[0] and b[*].c == 1or d", &["a[0]", "b[*].c == 1", "d"]),
+        ("/x/ and 6 / 2 > 1 and /y/", &["/x/", "6 / 2 > 1", "/y/"]),
+    ] {
+        assert_eq!(text::parts(text), expected, "{text}");
+    }
+}
+
+/// What stands around a test can touch it.
+#[test]
+fn what_a_test_is_replaced_with_fits() {
+    let texts = [
+        "a == 1or\"timeout\"",
+        "\"timeout\"or a",
+        "\"timeout\"or/pan+ic/ and a",
+        "!a&&\"panic\"",
+        "!(a)||not(b)and\"panic\"",
+        "not(a==1)and not(\"x\"or b)",
+        "a||\"panic\"&&b",
+        "$line>5or a==1and$valid",
+        "$line>5or(a==1)and$line<9or(\"x\")",
+        "not$valid or$line>5",
+        "$line > 11or.a",
+        "\u{a0}a\u{a0}or\u{3000}\"panic\"",
+    ];
+    let records = records();
+    for text in texts {
+        let links = [rest(text)];
+        let (chain, copy) = (chain(&links), text_of(&links));
+        let copy_of_it = compile(&copy).unwrap_or_else(|error| panic!("{copy}: {error}"));
+        for subject in &records {
+            let expected = chain.test(subject).is_true();
+            let found = copy_of_it.test(subject).is_true();
+            assert_eq!(found, expected, "{copy} on {subject:?}");
+        }
+    }
+}
+
+#[test]
+fn the_text_has_the_records_of_the_chain() {
+    let links: Vec<_> = TEXTS
+        .into_iter()
+        .flat_map(|it| [link(it), rest(it)])
+        .collect();
+    let records = records();
+    for a in &links {
+        for b in &links {
+            let of = [*a, *b];
+            let (chain, copy) = (chain(&of), text_of(&of));
+            let of_text = compile(&copy).unwrap_or_else(|error| panic!("{copy}: {error}"));
+            for subject in &records {
+                let expected = chain.test(subject).is_true();
+                let found = of_text.test(subject).is_true();
+                assert_eq!(found, expected, "{copy} on {subject:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chain_that_does_not_compile_has_no_text() {
+    let patterns = vec!["/a/"; 60].join(" or ");
+    for links in [
+        &[][..],
+        &[link(" ")],
+        &[link("a == 1"), rest("é \u{1f600} ==")],
+        &[link("a"), link("a matches /(?=b)/"), link("b ==")],
+        &[link(&patterns), rest(&patterns)],
+    ] {
+        assert_eq!(joined_text(links), Err(refused(links)), "{links:?}");
+    }
+}
+
+#[test]
+fn the_text_can_be_too_much_for_one_filter() {
+    let deep = |levels: usize| format!("{}a{}", "(".repeat(levels), ")".repeat(levels));
+    let nots = format!("{}(\"x\" or a)", "not ".repeat(198));
+    // What can be answered of a record that is broken, or too large, is there twice.
+    let patterns = |test: &str| vec![test; 60].join(" or ");
+    let on_key = format!("{} or \"x\"", patterns("$key matches /a/"));
+    let on_text = format!("{} or a", patterns("/a/"));
+    for (text, is_deep) in [
+        (deep(199), true),
+        (nots, true),
+        (on_key, false),
+        (on_text, false),
+    ] {
+        chain(&[rest(&text)]);
+        let copy = text_of(&[rest(&text)]);
+        let error = compile(&copy).err().expect("it is too much");
+        let of_patterns = matches!(error, ConditionError::Pattern { .. });
+        assert_eq!(of_patterns, !is_deep, "{error}");
+    }
+    // `(not (…))` adds three levels, and 200 are allowed.
+    compile(&text_of(&[rest(&deep(197))])).expect("it compiles");
+}
+
+/// With a search for the end of each parenthesis, or through all tests for each test,
+/// this needs minutes.
+#[test]
+fn a_long_chain_is_written_quickly() {
+    let start = std::time::Instant::now();
+    for text in [
+        vec!["a"; 150_000].join(" or "),
+        vec!["(\"x\") and (a)"; 50_000].join(" or "),
+        format!(
+            "{0}{1}{2}",
+            "(".repeat(190),
+            vec!["a"; 100_000].join(" or "),
+            ")".repeat(190)
+        ),
+    ] {
+        let copy = text_of(&[rest(&text), rest(&text)]);
+        assert!(copy.len() > 2 * text.len());
+    }
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
 }

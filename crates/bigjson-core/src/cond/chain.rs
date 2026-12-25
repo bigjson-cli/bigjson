@@ -103,4 +103,8 @@ fn parsed(text: &str, patterns: &mut usize) -> Result<Tree, ConditionError> {
 }
 
 #[cfg(test)]
+mod property_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod words;
