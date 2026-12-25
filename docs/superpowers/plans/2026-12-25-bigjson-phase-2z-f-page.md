@@ -27,7 +27,7 @@ opened, so that the shown one is always there to be seen.
 
 ## Tasks
 
-- [ ] Task 1: the chain and Next stage (`test/stagebar.test.ts`), `feat: show the chain of stages`
-- [ ] Task 2: the tree (`test/stagespanel.test.ts`), `feat: show the stages as a tree`
-- [ ] Task 3: the records (`test/states.test.ts`, `test/rowactions.test.ts`), `feat: say when a stage is empty`
-- [ ] All checks of `web/`, contract and e2e, a screenshot, push once, report
+- [x] Task 1: the chain and Next stage (`test/stagebar.test.ts`), `feat: show the chain of stages`
+- [x] Task 2: the tree (`test/stagespanel.test.ts`), `feat: show the stages as a tree`
+- [x] Task 3: the records (`test/states.test.ts`, `test/rowactions.test.ts`), `feat: say when a stage is empty`
+- [x] All checks of `web/`, contract and e2e, a screenshot, push once, report
