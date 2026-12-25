@@ -1,14 +1,17 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the texts are queries
 // Queries in the requests of the demo server: the editor, exports, previews and the history.
 import { afterEach, describe, expect, it } from 'vitest';
+import { SAMPLE_FILES, type SampleFile, type SampleRecord } from '../src/demo/data.ts';
 import { analyzeQuery, type Profile, queryFromFields } from '../src/demo/queries/analysis.ts';
 import { QueryError } from '../src/demo/queries/lexer.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
+import { type ExportSettings, write } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
-import { DemoServer } from '../src/demo/server.ts';
-import type { Completion, Field, ValueType, ViewKind } from '../src/protocol/index.ts';
+import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
+import type { Completion, ContainerPath, Field, ValueType, ViewKind } from '../src/protocol/index.ts';
 import { connect, type TestTab } from './connect.ts';
 import { cases } from './queries/cases.ts';
+import { fileOf } from './view.ts';
 
 /** The longest text of a query. */
 const MOST = 256 * 1024;
@@ -483,5 +486,315 @@ describe('the editor', () => {
     ]);
     await older;
     expect([filter.tokens.length, newer.tokens.length]).toEqual([3, 3]);
+  });
+});
+
+const [EVENTS, ORDERS, USERS] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
+
+/** A server with one file of these lines. */
+const serverOf = (lines: string[], options: DemoOptions = {}) =>
+  new DemoServer({ samples: [fileOf(lines)], ...options });
+const numbered = (count: number, line: (n: number) => string = (n) => `{"n":${n}}`): string[] =>
+  Array.from({ length: count }, (_, n) => line(n));
+
+/** Opens a view on the first file, with a filter or without. */
+async function viewOf(tab: TestTab, text?: string, container: ContainerPath = []): Promise<number> {
+  const spec = text === undefined ? null : { mode: 'filter' as const, text };
+  return (await tab.ask('view.open', { file: 1, container, spec })).view.id;
+}
+
+const NO_COLUMNS = 'A table needs a query that ends in {…} with fixed names.';
+const NO_FIELDS =
+  'The fields of these records are not known. Write a query that ends in {…} with fixed names.';
+
+describe('exports and previews', () => {
+  it('a preview can be stopped', async () => {
+    const tab = open(serverOf(numbered(500), { filtering: { records: 100, step: new Stepper() } }));
+    const view = await viewOf(tab, 'n == 499');
+    const preview = { view, format: 'jsonl', query: '$.map(r => r.n)' } as const;
+    // It waits for a step that never comes.
+    const stopped = expect(tab.ask('export.preview', preview)).rejects.toMatchObject({ code: 'cancelled' });
+    await tab.ask('cancel', { target: tab.lastId() });
+    await stopped;
+    const { looked } = await tab.ask('export.preview', { ...preview, view: await viewOf(tab) });
+    expect(looked).toBe(20);
+    await tab.ask('cancel', { target: tab.lastId() - 1 });
+    expect(tab.events.filter(({ ev }) => ev === 'error')).toHaveLength(1);
+  });
+
+  it('a preview is the beginning of the export', async () => {
+    const queries: [SampleFile, string][] = [
+      [EVENTS, '$.map(r => ({ts: r.ts, user: {id: r.user.id}, "a, b": r.tags, no: r.none}))'],
+      [ORDERS, '$.flatMap(r => r.lines.map(l => ({id: r.id, sku: l.sku, "=n": l.name})))'],
+      [USERS, '$.filter(r => r.logins > 100).map(r => ({line: $line, r: r.name}))'],
+    ];
+    for (const [sample, query] of queries) {
+      const server = new DemoServer({ samples: [sample] });
+      const tab = open(server);
+      let container = server.rootOf(sample.dir + sample.name);
+      const path: ContainerPath = [];
+      if (sample === ORDERS) {
+        const list = container?.record(2);
+        path.push(list?.id ?? '');
+        container = list?.inside() ?? null;
+      }
+      if (!container) throw new Error('no container');
+      const { record } = container;
+      const first = Array.from({ length: 1_000 }, (_, at) => ({ text: record(at).text, number: at + 1 }));
+      const view = await viewOf(tab, undefined, path);
+      for (const format of ['jsonl', 'json', 'csv', 'tsv'] as const) {
+        for (const more of [{ query }, { query, missing: { value: '"-"' }, guard: false }, {}]) {
+          if (!('query' in more) && (format === 'csv' || format === 'tsv')) continue;
+          const settings: ExportSettings = { format, ...more };
+          const preview = await tab.ask('export.preview', { view, ...settings });
+          const { text, outputs, looked, end } = preview;
+          expect({ outputs, end }).toEqual({ outputs: 20, end: 'limit' });
+          expect(looked).toBeLessThanOrEqual(1_000);
+          expect(write(first, settings).text.startsWith(text)).toBe(true);
+          // No more than its outputs, and they are whole.
+          const some = write(first.slice(0, looked), settings);
+          expect(some.records).toBeGreaterThanOrEqual(20);
+          expect(some.skipped).toBe(preview.skipped);
+          if (some.records === 20) expect(some.text).toBe(format === 'json' ? `${text}\n]\n` : text);
+        }
+      }
+    }
+  });
+
+  it('a preview ends at its limits', async () => {
+    const preview = async (lines: string[], settings: ExportSettings, filter?: string) => {
+      const tab = open(serverOf(lines));
+      return tab.ask('export.preview', { view: await viewOf(tab, filter), ...settings });
+    };
+    const none = '$.filter(r => false)';
+    const nothing = { text: '', outputs: 0, skipped: 0, failed: 0 };
+    expect(await preview(numbered(1_000), { format: 'jsonl', query: none })).toMatchObject({
+      ...{ ...nothing, looked: 1_000, end: 'all' },
+    });
+    expect(await preview(numbered(1_001), { format: 'jsonl', query: none })).toMatchObject({
+      ...{ ...nothing, looked: 1_000, end: 'limit' },
+    });
+    // The filter leaves out records that nobody looks at.
+    expect(await preview(numbered(3_000), { format: 'json', query: none }, 'n >= 2000')).toMatchObject({
+      ...{ text: '[]\n', looked: 1_000, end: 'all' },
+    });
+    // Whether nothing comes is known at the end only.
+    expect(await preview(numbered(1_001), { format: 'json', query: none })).toMatchObject({ text: '[\n' });
+    const table = { format: 'csv', query: `$.map(r => ({n: r.n})).filter(r => false)` } as const;
+    expect(await preview(numbered(1), table)).toMatchObject({ text: 'n\r\n', outputs: 0, end: 'all' });
+
+    const list = '$.flatMap(r => [r.n, r.n, r.n])';
+    const three = await preview(numbered(9), { format: 'jsonl', query: list });
+    expect(three).toMatchObject({ outputs: 20, looked: 7, end: 'limit' });
+    expect(three.text).toMatch(/\n5\n6\n6\n$/);
+    expect(await preview(numbered(2), { format: 'json', query: '$.map(r => r.n)' })).toMatchObject({
+      ...{ text: '[\n0,\n1', outputs: 2, looked: 2, end: 'all' },
+    });
+
+    // 64 KiB in UTF-8, with whole characters and the sign that something is missing.
+    const long = numbered(5, (n) => `"${n}${'é'.repeat(16_000)}"`);
+    const cut = await preview(long, { format: 'jsonl', query: '$.map(r => r)' });
+    expect(cut).toMatchObject({ outputs: 3, looked: 3, end: 'limit' });
+    const bytes = Buffer.byteLength(cut.text);
+    expect(bytes).toBeGreaterThan(64 * 1024 - 2);
+    expect(bytes).toBeLessThanOrEqual(64 * 1024);
+    expect(cut.text).toMatch(/é…$/);
+    // Exactly as much is not cut.
+    const whole = await preview([`"${'a'.repeat(64 * 1024 - 3)}"`], {
+      format: 'jsonl',
+      query: '$.map(r => r)',
+    });
+    expect([whole.text.length, whole.text.at(-1), whole.outputs]).toEqual([64 * 1024, '\n', 1]);
+  });
+
+  it('a preview does not wait for ever', async () => {
+    const step = new Stepper();
+    let endNow = () => {};
+    const previewEnds = () =>
+      new Promise<void>((resolve) => {
+        endNow = resolve;
+      });
+    const filtering = { records: 100, step };
+    const tab = open(serverOf(numbered(500), { filtering, previewEnds }));
+    const view = await viewOf(tab, 'n == 3 or n == 450');
+    const settings = { view, format: 'json', query: '$.map(r => r.n)' } as const;
+    const held = tab.ask('export.preview', settings);
+    await tab.ask('prefs.get', {}); // it has begun, and waits for a step
+    endNow();
+    expect(await held).toMatchObject({ text: '[\n3', outputs: 1, looked: 1, end: 'time' });
+
+    const going = tab.ask('export.preview', settings);
+    const go = setInterval(() => step.next());
+    try {
+      expect(await going).toMatchObject({ text: '[\n3,\n450', outputs: 2, looked: 2, end: 'all' });
+    } finally {
+      clearInterval(go);
+    }
+
+    // The same when not even the first records are known.
+    const slow = open(serverOf(numbered(50_000), { indexing: { steps: 2, step }, previewEnds }));
+    const early = slow.ask('export.preview', { view: await viewOf(slow), format: 'csv' });
+    await slow.ask('prefs.get', {});
+    endNow();
+    expect(await early).toMatchObject({ text: '', outputs: 0, looked: 0, end: 'time' });
+    const later = slow.ask('export.preview', { view: await viewOf(slow), format: 'csv' });
+    await slow.ask('prefs.get', {});
+    step.next();
+    expect((await later).text).toMatch(/^n\r\n0\r\n1\r\n/);
+  });
+
+  it('a newer preview ends the older one', async () => {
+    const filtering = { records: 100, step: new Stepper() };
+    const server = serverOf(numbered(500), { filtering, previewEnds: () => new Promise(() => {}) });
+    const [tab, other] = [open(server), open(server)];
+    const rare = { view: await viewOf(tab, 'n == 499'), format: 'jsonl' } as const;
+    const theirs = other.ask('export.preview', { ...rare, view: await viewOf(other, 'n == 499') });
+    const theirId = other.lastId();
+    const older = expect(tab.ask('export.preview', rare)).rejects.toMatchObject({ code: 'cancelled' });
+    const newer = await tab.ask('export.preview', { view: await viewOf(tab), format: 'jsonl' });
+    await older;
+    expect(newer.outputs).toBe(20);
+    // That of the other tab still runs, so it can be stopped.
+    const stopped = expect(theirs).rejects.toMatchObject({ code: 'cancelled' });
+    await other.ask('cancel', { target: theirId });
+    await stopped;
+  });
+
+  it('an export counts its outputs', async () => {
+    const make = (n: number): SampleRecord =>
+      n === 3 || n === 7
+        ? { text: `{"n":${n}`, valid: false, reason: 'the value is not complete' }
+        : { text: `{"n":${n},"l":[1,2,3]}`, valid: true };
+    const file = fileOf(numbered(10));
+    if (Array.isArray(file.content)) throw new Error('no list');
+    const samples = [{ ...file, content: { ...file.content, make, recordBytes: 60 } }];
+    const tab = open(new DemoServer({ samples }));
+    const all = await viewOf(tab);
+    const some = await viewOf(tab, '$valid == false or n < 6');
+    const query = '$.flatMap(r => r.l)';
+    const run = (view: number, more: ExportSettings) => tab.ask('export', { view, ...more });
+    expect(await run(all, { format: 'jsonl', query })).toEqual({
+      ...{ re: tab.lastId(), records: 24, skipped: 2, failed: 0, download: 'demo' },
+    });
+    expect(await run(some, { format: 'jsonl', query })).toMatchObject({ records: 15, skipped: 2 });
+    const filtered = `$.filter(r => r.n > 1).map(r => ({n: r.n}))`;
+    expect(await run(some, { format: 'csv', query: filtered })).toMatchObject({ records: 3, skipped: 2 });
+    // Without a query broken lines stay in JSONL, and nowhere else.
+    for (const none of [undefined, '$', ' ', '// all']) {
+      const more = none === undefined ? {} : { query: none };
+      expect(await run(all, { format: 'jsonl', ...more })).toMatchObject({ records: 10, skipped: 0 });
+      expect(await run(all, { format: 'json', ...more })).toMatchObject({ records: 8, skipped: 2 });
+      expect(await run(all, { format: 'tsv', ...more })).toMatchObject({ records: 8, skipped: 2 });
+    }
+    // An output that is not there is none, or the value that is chosen.
+    expect(await run(all, { format: 'jsonl', query: '$.map(r => r.x)' })).toMatchObject({ records: 0 });
+    const missing = { value: 'null' };
+    expect(await run(all, { format: 'jsonl', query: '$.map(r => r.x)', missing })).toMatchObject({
+      records: 8,
+    });
+  });
+
+  it('records that fail are counted', async () => {
+    const endless = '$.map(r => r.n == 1 || r.n == 2 ? r.l.map(a => r.l.map(b => r.l.map(c => 1))) : 1)';
+    const lines = numbered(4, (n) => `{"n":${n},"l":[${Array(300).fill(0)}]}`);
+    const tab = open(serverOf(lines));
+    const view = await viewOf(tab);
+    const settings = { view, format: 'jsonl', query: endless } as const;
+    expect(await tab.ask('export', settings)).toMatchObject({ records: 2, failed: 2, firstFailed: 2 });
+    expect(await tab.ask('export.preview', settings)).toMatchObject({ text: '1\n1\n', failed: 2, looked: 4 });
+
+    // Of the long list only the beginning is here: nobody can say more of it.
+    const orders = open(new DemoServer({ samples: [ORDERS] }));
+    const root = await viewOf(orders);
+    const keys = { view: root, format: 'jsonl', query: '$.map(r => $key)' } as const;
+    expect(await orders.ask('export', keys)).toMatchObject({ records: 2, failed: 1, firstFailed: 3 });
+    expect(await orders.ask('export.preview', keys)).toMatchObject({
+      ...{ text: '"generated_at"\n"meta"\n', failed: 1, end: 'all' },
+    });
+    // As it is, it is written.
+    expect(await orders.ask('export', { view: root, format: 'json' })).toMatchObject({
+      records: 3,
+      failed: 0,
+    });
+    // The filter cannot test it either.
+    const currency = { ...keys, view: await viewOf(orders, 'currency == "USD"') };
+    expect(await orders.ask('export', currency)).toMatchObject({ records: 1, failed: 1, firstFailed: 3 });
+    expect(await orders.ask('export', { view: currency.view, format: 'json' })).toMatchObject({
+      ...{ records: 1, failed: 0 },
+    });
+  });
+
+  it('a query that does not parse is refused', async () => {
+    const tab = open(serverOf(numbered(3)));
+    const view = await viewOf(tab);
+    const refusals = [
+      [{ format: 'jsonl', query: '$.map(r =>\n x)' }, 'query', 'Unknown name "x".', { start: 12, end: 13 }],
+      [{ format: 'tsv', query: '$.map(r => r)' }, 'query', NO_COLUMNS, { start: 2, end: 5 }],
+      [{ format: 'json', query: ' '.repeat(MOST + 1) }, 'query', 'This query is too long', undefined],
+      [
+        { format: 'json', query: '$.map(r => r)', missing: { value: 'nul' } },
+        ...(['bad_request', 'The value must be JSON: text needs double quotes', undefined] as const),
+      ],
+      [
+        { format: 'csv', missing: { value: '' } },
+        ...(['bad_request', 'The value must be JSON: text needs double quotes', undefined] as const),
+      ],
+      [
+        { format: 'jsonl', query: '$.x', missing: { value: 'nul' } },
+        'query',
+        expect.any(String),
+        expect.anything(),
+      ],
+    ] as const;
+    for (const [settings, code, message, span] of refusals) {
+      for (const op of ['export', 'export.preview'] as const) {
+        const error = await tab.ask(op, { view, ...settings }).catch((refused) => refused);
+        expect(error).toEqual({ ev: 'error', re: tab.lastId(), code, message, ...(span && { span }) });
+      }
+    }
+    // It goes before the target, of which the user would be asked.
+    const onItself = { view, format: 'jsonl', query: '$.map', path: '/test.jsonl' } as const;
+    await expect(tab.ask('export', onItself)).rejects.toMatchObject({ code: 'query' });
+    const closed = tab.ask('export.preview', { view: 99, format: 'jsonl' });
+    await expect(closed).rejects.toMatchObject({ code: 'not_open' });
+  });
+
+  it('a table without a query uses the fields', async () => {
+    if (Array.isArray(EVENTS.content)) throw new Error('no list');
+    const events = { ...EVENTS, content: { ...EVENTS.content, count: 2_000 } };
+    const tab = open(new DemoServer({ samples: [events, ORDERS] }));
+    const view = await viewOf(tab, '$line <= 30');
+    const { text, outputs, end } = await tab.ask('export.preview', { view, format: 'csv' });
+    const [head, first] = text.split('\r\n');
+    expect(head?.split(',').toSorted()).toEqual([
+      ...['bytes', 'error', 'items', 'latency_ms', 'level', 'method', 'msg', 'path', 'service', 'status'],
+      ...['tags', 'trace_id', 'ts', 'user'],
+    ]);
+    expect(first).toMatch(/^2026-12-/);
+    expect([outputs, end]).toEqual([20, 'limit']);
+    expect(await tab.ask('export', { view, format: 'tsv', query: '$' })).toMatchObject({ records: 30 });
+
+    const { view: root } = await tab.ask('view.open', { file: 2, container: [], spec: null });
+    for (const op of ['export', 'export.preview'] as const) {
+      await expect(tab.ask(op, { view: root.id, format: 'csv' })).rejects.toMatchObject({
+        ...{ code: 'query', message: NO_FIELDS },
+      });
+    }
+  });
+
+  it('a table without a query waits for all records', async () => {
+    const step = new Stepper();
+    // Only the last records have the second field.
+    const lines = numbered(100, (n) => (n < 90 ? `{"n":${n}}` : `{"n":${n},"late":true}`));
+    const tab = open(serverOf(lines, { indexing: { steps: 2, step } }));
+    const view = await viewOf(tab);
+    const settings = { view, format: 'csv', query: '$' } as const;
+    const exported = tab.ask('export', settings);
+    await tab.ask('prefs.get', {});
+    step.next();
+    expect((await tab.ask('export.preview', settings)).text).toMatch(/^n\r\n/);
+    step.next();
+    expect(await exported).toMatchObject({ records: 100 });
+    expect((await tab.ask('export.preview', settings)).text).toMatch(/^n,late\r\n/);
   });
 });

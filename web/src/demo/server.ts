@@ -89,7 +89,12 @@ export interface DemoOptions {
   indexableFrom?: number;
   /** An export runs, so that leaving a session answers `busy`. */
   exporting?: boolean;
+  /** Asked at the start of a preview: resolves when it must answer with what it has. After 2 seconds, if absent. */
+  previewEnds?: () => Promise<void>;
 }
+
+/** So long a preview looks for records, in milliseconds. */
+const PREVIEW_MS = 2_000;
 
 export class DemoServer {
   /** A random name for this run. */
@@ -99,6 +104,7 @@ export class DemoServer {
   readonly delay: (message: RequestMessage) => number;
   /** How fast filters are tested. */
   readonly pace: Pace;
+  readonly previewEnds: () => Promise<void>;
   readonly indexing: IndexingOptions | undefined;
   readonly indexableFrom: number;
   readonly startedAt = Date.now();
@@ -124,6 +130,8 @@ export class DemoServer {
     this.indexing = options.indexing;
     this.indexableFrom = options.indexableFrom ?? FIELD_INDEX_BYTES;
     this.pace = new Pace(options.filtering);
+    this.previewEnds =
+      options.previewEnds ?? (() => new Promise((resolve) => setTimeout(resolve, PREVIEW_MS)));
     const { sessions = DEMO_SESSIONS, exporting = false } = options;
     this.sessions = new DemoSessions(this, sessions, exporting);
     const opened = sessions.find(({ state }) => state === 'open');

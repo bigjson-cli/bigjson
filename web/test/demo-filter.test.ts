@@ -428,18 +428,6 @@ it('the history has room for 4 MiB of text', async () => {
   expect(await history()).toEqual(['d', 'h', 'g', 'b']);
 });
 
-it('an export with a query or as a table is refused for now', async () => {
-  const tab = connect(new DemoServer({ samples: [numbered(3)] }));
-  const { id: view } = await openView(tab, 'n < 20');
-  const refused = { code: 'internal', message: 'This version of bigjson cannot do this yet.' };
-  for (const field of [
-    ...[{ format: 'csv' }, { format: 'tsv' }, { query: '$.map(' }, { query: '$' }],
-    ...[{ missing: 'omit' }, { missing: { value: 'null' } }, { guard: true }, { excel: true }],
-  ] as const) {
-    await expect(tab.ask('export', { view, format: 'jsonl', ...field })).rejects.toMatchObject(refused);
-  }
-});
-
 it('a history of queries is refused for now', async () => {
   const server = new DemoServer({ samples: [] });
   const tab = connect(server);
