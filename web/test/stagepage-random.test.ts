@@ -83,9 +83,9 @@ class Run {
   #seed = 0;
 
   constructor() {
+    this.#watchTargets();
     this.backend.reply = (message: RequestMessage) => {
       this.#ops.set(message.id, message.op);
-      if (message.op === 'stages.change') this.checkTarget(message.change);
       if (message.op === 'stages.change' && message.change.kind === 'delete') {
         const below = belowOf(this.place.stages, message.change.stage).length;
         if (below > 0 && !this.isAnswered)
@@ -116,20 +116,27 @@ class Run {
     await started;
   }
 
-  /** An action is about the stage of the row on which it was asked for, and no other one. */
-  checkTarget(change: StageChange): void {
-    const wanted = (this.#row ?? this.about)?.stage;
-    const wrong = (what: string) => this.faults.push(`${what}, asked on the row of stage ${wanted}`);
-    if (change.kind === 'delete' || change.kind === 'rename') {
-      if (change.stage !== wanted) wrong(`${change.kind} of stage ${change.stage}`);
-    } else if (change.kind === 'edit') {
-      if (change.stage !== this.place.editing)
-        this.faults.push(`edit of ${change.stage}, not of the edited one`);
-    } else if (change.rest) {
-      const stage = this.place.stages.find(({ id }) => id === wanted);
-      if (stage?.text !== change.text || stage.parent !== change.parent)
-        wrong(`the rest of ${change.text} below ${change.parent}`);
-    }
+  /**
+   * An action is about the stage of the row on which it was asked for, and no other one. It
+   * is looked at where the tree hands it on: not each of them sends a request.
+   */
+  #watchTargets(): void {
+    const { stages } = this.session;
+    const hand = <A extends unknown[]>(name: string, action: (...args: A) => Promise<unknown>) => {
+      return (...args: A): Promise<never> => {
+        // `show` is also that of the chain, which has no row.
+        const wanted = name === 'show' ? this.#row?.stage : (this.#row ?? this.about)?.stage;
+        if (wanted !== undefined && args[0] !== wanted)
+          this.faults.push(`${name} of stage ${args[0]}, asked on the row of stage ${wanted}`);
+        return action.apply(stages, args) as Promise<never>;
+      };
+    };
+    stages.show = hand('show', stages.show);
+    stages.showRest = hand('showRest', stages.showRest);
+    stages.edit = hand('edit', stages.edit);
+    stages.rename = hand('rename', stages.rename);
+    stages.remove = hand('remove', stages.remove);
+    stages.copyAsFilter = hand('copyAsFilter', stages.copyAsFilter);
   }
 
   seed(seed: number): void {
@@ -284,6 +291,7 @@ class Run {
 
   /** Notes the row that is about to be acted on. */
   noteRow(element: Element | null | undefined): void {
+    if (element === null) this.#row = null;
     const row = element?.closest<HTMLElement>('#stage-tree li');
     if (!row) return;
     const stage = row.dataset.stage === 'null' ? null : (Number(row.dataset.stage) as StageId);
@@ -312,6 +320,11 @@ class Run {
       tell(`dialog ${button.textContent}`);
       this.press(button);
       if (this.random(4) === 0) this.press(button);
+    } else if (this.menu('More') && what < 9) {
+      // A menu is open for a short while only, so it is used more often than not.
+      const item = this.one([...(this.menu('More') as HTMLElement).querySelectorAll<HTMLElement>('.item')]);
+      tell(`menu ${item.textContent}`);
+      this.press(item);
     } else if (what < 3) {
       if (dialog) return;
       const input = $('query') as HTMLInputElement;
@@ -334,6 +347,7 @@ class Run {
       if (dialog || parts.length === 0) return;
       // The button `…` is there less often than the others, so it is preferred.
       const more = parts.find((one) => one.classList.contains('chain-more'));
+      this.noteRow(null);
       const part = more && this.random(2) ? more : this.one(parts);
       tell(`click ${part.textContent}`);
       this.press(part);
@@ -430,6 +444,8 @@ class Run {
       return;
     }
     const { file: shown, path } = this.place;
+    // This tab may have closed it, and the page may not have heard of it yet.
+    if (!this.server.files.some(({ id }) => id === shown.info.id)) return;
     const tree = this.server.stages.get(this.server.file(shown.info.id), path);
     const id = tree.length > 0 ? this.one(tree).id : null;
     const parent = id !== null && this.random(3) > 0 ? { parent: id } : {};
