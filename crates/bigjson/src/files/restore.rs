@@ -26,7 +26,7 @@ use bigjson_core::saved::IndexFolder;
 use bigjson_core::source::{DiskState, Identity, ReadAt, SourceFile, compare, first_record_offset};
 use bigjson_core::span::Span;
 
-use super::indexes::{Home, is_given_up};
+use super::indexes::{Home, is_container, is_given_up};
 use super::{File, Files, Given, Hub, ReadAgain, Reading, convert, lock};
 use crate::browse::shown_path;
 use crate::failure::Failure;
@@ -939,7 +939,7 @@ impl File {
             return Home::Never("The old indexes of this file cannot be deleted");
         };
         if let Some(stand_in) = stand_in
-            && has_other_content(&stand_in.identity, &self.identity())
+            && !is_same_content(&stand_in.identity, &self.identity())
         {
             return Home::Never("The copy in the session is another one. Reload the file first.");
         }
@@ -1086,6 +1086,13 @@ fn has_other_content(copy: &Identity, open: &Identity) -> bool {
     copy.size == open.size && (copy.head, copy.tail) != (open.head, open.tail)
 }
 
+/// Whether an index of the values in the open file is one of its copy, too. Another size is
+/// enough to say no: that the copy only has more at its end cannot be told from here, and
+/// the index would be believed.
+fn is_same_content(copy: &Identity, open: &Identity) -> bool {
+    copy.size == open.size && !has_other_content(copy, open)
+}
+
 /// Compares a file that was just opened with what its folder of indexes was made from.
 /// Gives the source to go on with, the state from which it has grown, and the folder,
 /// which is a new and empty one when nothing in it fits. `true` at the end: its state is
@@ -1101,6 +1108,7 @@ pub(super) fn match_with_folder(
     is_detected: bool,
 ) -> Result<Matched, Failure> {
     let folder = current.folder_of(&seat.key);
+    current.delete_unnamed_indexes(&seat.key, &folder);
     let known = folder.identity().filter(|_| !is_anew);
     let since = match &known {
         // The file that is open here, and not one that was compared before.
@@ -1171,10 +1179,6 @@ pub(super) fn can_be_rebuilt(
         return Ok(());
     }
     let entries = fs::read_dir(folder.path()).into_iter().flatten().flatten();
-    let is_container = |name: &str| {
-        let is_hex = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-        name.len() == 16 && name.bytes().all(is_hex)
-    };
     let inner = entries.filter(|entry| entry.file_name().to_str().is_some_and(is_container));
     let inner = inner.map(|entry| entry.path());
     let inner = inner.filter(|path| is_real_folder(path));

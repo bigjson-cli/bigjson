@@ -32,11 +32,12 @@ use bigjson_core::limits::{
 use bigjson_core::pass::{Filtered, News};
 use bigjson_core::path::{self, FieldPath};
 use bigjson_core::saved::{IndexFolder, Seal};
+use bigjson_core::source::{DiskState, compare};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
 
 use super::track::key;
-use super::{File, Files, Track, WeakFiles, convert, lock, not_open};
+use super::{File, Files, Track, WeakFiles, convert, lock, not_open, to_core};
 use crate::failure::Failure;
 use crate::folders::is_real_folder;
 use crate::protocol::{
@@ -128,6 +129,12 @@ fn field_bytes_of_all(sessions: &Path) -> u64 {
     sessions.map(|entry| field_bytes_in(&entry.path())).sum()
 }
 
+/// Whether the indexes on the fields of a container lie in a folder of this name.
+pub(super) fn is_container(name: &str) -> bool {
+    let is_hex = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    name.len() == 16 && name.bytes().all(is_hex)
+}
+
 impl FieldFolders {
     pub fn new(hooks: &Hooks) -> Arc<Self> {
         Arc::new(Self {
@@ -196,6 +203,47 @@ impl FieldFolders {
             room.freed(before.saturating_sub(folder.sizes().1));
         }
         cleared
+    }
+
+    /// Deletes the indexes on fields in the folder of a file for which the session names
+    /// none: a crash can leave them, just after the first ones were asked for. Those of the
+    /// records stay. Blocks.
+    pub fn delete_unnamed(&self, folder: &IndexFolder) {
+        // Held, so that nobody opens one meanwhile.
+        let kept = lock(&self.kept);
+        let is_open =
+            |live: &Live| live.indexes.strong_count() > 0 && live.folder.path() == folder.path();
+        let before = folder.sizes().1;
+        if before == 0 || kept.open.iter().any(is_open) {
+            return;
+        }
+        let entries = std::fs::read_dir(folder.path())
+            .into_iter()
+            .flatten()
+            .flatten();
+        let containers =
+            entries.filter(|entry| entry.file_name().to_str().is_some_and(is_container));
+        for path in containers
+            .map(|entry| entry.path())
+            .filter(|path| is_real_folder(path))
+        {
+            // Only what is ours, and never what a link leads to.
+            let files = std::fs::read_dir(&path).into_iter().flatten().flatten();
+            let is_own = |path: &PathBuf| {
+                let end = path.extension().and_then(|end| end.to_str());
+                matches!(end, Some("data" | "list" | "tmp"))
+            };
+            for file in files.map(|entry| entry.path()).filter(is_own) {
+                if let Err(error) = std::fs::remove_file(&file) {
+                    tracing::warn!("An index that nobody needs stays: {error}");
+                }
+            }
+            // Something else can lie there.
+            let _ = std::fs::remove_dir(&path);
+        }
+        if let Some(room) = &kept.room {
+            room.freed(before.saturating_sub(folder.sizes().1));
+        }
     }
 
     /// Runs something that deletes indexes which nobody has open here, and gives back
@@ -351,6 +399,27 @@ struct Opened {
     folder: IndexFolder,
     /// That of the state to which they belong. What they say is of no use to a later one.
     epoch: u64,
+    /// So many of their chunks are known to be of the file as it was opened. A build reads
+    /// whatever is there, and the file can change before anybody notices.
+    proven: Arc<AtomicU64>,
+}
+
+impl Opened {
+    /// The chunks that all fields hold together.
+    fn chunks(&self) -> u64 {
+        self.indexes.list().iter().map(|index| index.chunks).sum()
+    }
+
+    /// Deletes all of them.
+    fn remove_all(&self) {
+        for index in self.indexes.list() {
+            if let Err(error) = self.indexes.remove(&index.field) {
+                tracing::warn!("An index that nobody needs stays: {error}");
+            }
+        }
+        // One that cannot be deleted is not tried again at each look.
+        self.proven.store(self.chunks(), Ordering::Release);
+    }
 }
 
 /// The pass that builds.
@@ -589,11 +658,14 @@ pub(super) struct FileIndexes {
     all: Mutex<HashMap<String, Arc<Indexed>>>,
     /// Those that were open when the file was closed or changed its session. Their lists
     /// are not written yet.
-    ended: Mutex<Vec<Arc<FieldIndexes>>>,
+    ended: Mutex<Vec<Opened>>,
     /// What they take on the disk.
     bytes: AtomicU64,
     /// The state of the file could not be written into its folder.
     is_homeless: AtomicBool,
+    /// The file on the disk is another one than the open one. Each [`State::is_paused`]
+    /// follows it, also that of a container which comes later.
+    is_changed: AtomicBool,
 }
 
 impl File {
@@ -636,10 +708,18 @@ impl File {
             return Some(Arc::clone(known));
         }
         let new = Indexed::new(path.clone())?;
-        // It would never hear of the end.
-        lock(&new.state).is_over = self.is_closed();
+        {
+            // It would never hear of the end, or of the change.
+            let mut state = lock(&new.state);
+            state.is_over = self.is_closed();
+            state.is_paused = self.is_changed_on_disk();
+        }
         all.insert(key(path), Arc::clone(&new));
         Some(new)
+    }
+
+    fn is_changed_on_disk(&self) -> bool {
+        self.indexes.is_changed.load(Ordering::Acquire)
     }
 
     fn all_indexed(&self) -> Vec<Arc<Indexed>> {
@@ -676,10 +756,12 @@ impl File {
             };
             let opened = indexed.reset(&mut gone, |state| {
                 state.fields = fields.into_iter().map(Field::new).collect();
-                (state.is_paused, state.is_small) = (false, false);
+                // Asked with the state locked: a change that comes now is told after this.
+                state.is_paused = self.is_changed_on_disk();
+                state.is_small = false;
                 (state.is_suspect, state.has_repaired) = (false, false);
             });
-            lock(&self.indexes.ended).extend(opened.map(|opened| opened.indexes));
+            lock(&self.indexes.ended).extend(opened);
         }
         gone
     }
@@ -690,27 +772,65 @@ impl File {
         let mut gone = TakenBack::default();
         for indexed in self.all_indexed() {
             let opened = indexed.reset(&mut gone, |state| state.is_over = true);
-            lock(&self.indexes.ended).extend(opened.map(|opened| opened.indexes));
+            lock(&self.indexes.ended).extend(opened);
         }
         drop(gone);
     }
 
     /// Writes the lists of the indexes that have ended, and lets go of them. Blocks.
     pub(super) fn save_ended_indexes(&self) {
-        for indexes in self.take_ended_indexes() {
-            if let Err(error) = indexes.save() {
+        for opened in self.take_ended_indexes() {
+            if !self.proves(&opened) {
+                opened.remove_all();
+            } else if let Err(error) = opened.indexes.save() {
                 tracing::warn!("The list of an index is not written: {error}");
             }
         }
     }
 
-    pub(super) fn take_ended_indexes(&self) -> Vec<Arc<FieldIndexes>> {
+    /// Lets go of them without that.
+    pub(super) fn drop_ended_indexes(&self) {
+        self.take_ended_indexes();
+    }
+
+    fn take_ended_indexes(&self) -> Vec<Opened> {
         std::mem::take(&mut *lock(&self.indexes.ended))
+    }
+
+    /// Whether these indexes are of the file as it was opened, as far as anybody can tell.
+    /// To be asked when no build runs on them, or when one has read all: what is read after
+    /// this is not covered. Blocks.
+    fn proves(&self, opened: &Opened) -> bool {
+        let chunks = opened.chunks();
+        if chunks <= opened.proven.load(Ordering::Acquire) {
+            return true;
+        }
+        let is_same = self.is_as_it_was_read();
+        if is_same == Some(true) {
+            opened.proven.store(chunks, Ordering::Release);
+        }
+        is_same != Some(false)
+    }
+
+    /// Whether the bytes that a build has read are still those of the open file. More at its
+    /// end changes nothing. `None` when the disk does not say. Blocks.
+    fn is_as_it_was_read(&self) -> Option<bool> {
+        let source = Arc::clone(&lock(&self.disk).source);
+        // The open handle is what is read, also when something else lies at the path now.
+        if source.is_intact().ok()? {
+            return Some(true);
+        }
+        let files = self.files.upgrade();
+        let _still = files.as_ref().map(|files| files.own_copy.hold(&self.path));
+        let state = compare(&self.path, source.identity(), to_core(self.kind)).ok()?;
+        Some(matches!(state, DiskState::Same | DiskState::Grown(_)))
     }
 
     /// The file on the disk is another one than the indexes are about. They answer nothing
     /// until it is read again, or is the same again.
     pub(super) fn pause_indexes(&self) {
+        // First: what is made from now on begins with it.
+        self.indexes.is_changed.store(true, Ordering::Release);
         self.all_indexed()
             .iter()
             .for_each(|indexed| indexed.pause());
@@ -718,6 +838,7 @@ impl File {
 
     /// The file is the one that is open, or has grown.
     pub(super) fn go_on_with_indexes(&self) {
+        self.indexes.is_changed.store(false, Ordering::Release);
         for indexed in self.all_indexed() {
             let opened = {
                 let mut state = lock(&indexed.state);
@@ -828,6 +949,7 @@ impl Files {
     /// What `index.list` answers. Blocks.
     pub(crate) fn indexes_of(&self, file: &Arc<File>, track: &Arc<Track>) -> ContainerIndexes {
         let path = track.job().path();
+        self.open_indexes(file, path);
         let known = lock(&file.indexes.all).get(&key(path)).cloned();
         if let Some(indexed) = &known {
             self.settle(file, indexed, track);
@@ -944,14 +1066,20 @@ impl Files {
     /// its first chunk on. Blocks.
     pub(crate) fn open_indexes(&self, file: &Arc<File>, path: &ContainerPath) {
         let known = lock(&file.indexes.all).get(&key(path)).cloned();
+        // Some that the session does not name can be left: they go when they are opened.
+        let has_any = file.index_bytes().is_some();
+        let known = known.or_else(|| has_any.then(|| file.indexed(path)).flatten());
         let Some(indexed) = known else { return };
         let is_needed = {
             let state = lock(&indexed.state);
-            !state.fields.is_empty() && state.opened.is_none()
+            (has_any || !state.fields.is_empty()) && state.opened.is_none()
         };
         if is_needed {
-            let _turn = lock(&indexed.turn);
-            let _ = self.opened(file, &indexed);
+            {
+                let _turn = lock(&indexed.turn);
+                let _ = self.opened(file, &indexed);
+            }
+            self.tell_index_bytes(file);
         }
     }
 
@@ -1039,7 +1167,9 @@ impl Files {
             indexes: self.fields().open(&folder, &indexed.core),
             folder,
             epoch,
+            proven: Arc::default(),
         };
+        opened.proven.store(opened.chunks(), Ordering::Release);
         {
             let mut state = lock(&indexed.state);
             if state.epoch != epoch || state.is_over {
@@ -1078,10 +1208,10 @@ impl Files {
         let Ok(opened) = self.opened(file, indexed) else {
             return;
         };
-        self.settle_with(&opened, indexed, track);
+        self.settle_with(file, &opened, indexed, track);
     }
 
-    fn settle_with(&self, opened: &Opened, indexed: &Indexed, track: &Track) {
+    fn settle_with(&self, file: &File, opened: &Opened, indexed: &Indexed, track: &Track) {
         let list = opened.indexes.list();
         let chunks = track.chunks();
         let known = chunks.complete.then_some(chunks.known);
@@ -1097,8 +1227,9 @@ impl Files {
         state.take_in(&list, known);
         for field in state.fields.iter_mut().filter(|it| new.contains(&it.path)) {
             field.is_known = true;
-            // The last chunk of a file of lines is never kept.
-            let is_whole = known.is_some_and(|known| field.chunks + 1 >= known);
+            // The last chunk of a file of lines is never kept. That of a document is.
+            let kept = known.map(|known| known.saturating_sub(u64::from(file.lines.is_some())));
+            let is_whole = kept.is_some_and(|kept| field.chunks >= kept);
             if field.state == IndexState::Building && field.built.is_some() && is_whole {
                 (field.state, field.share) = (IndexState::Ready, 1.0);
             }
@@ -1107,6 +1238,48 @@ impl Files {
 
     /// Looks what is to be done for a container, and does it. Blocks.
     fn look_at_indexes(&self, file: &Arc<File>, indexed: &Arc<Indexed>) -> Next {
+        let next = self.do_what_is_next(file, indexed);
+        // Whatever has ended the build: nobody else asks for the file then.
+        if next != Next::End && lock(&indexed.state).run.is_none() {
+            self.are_proven(file, indexed);
+        }
+        next
+    }
+
+    /// Whether the indexes are of the open file. If not, the file has changed while they were
+    /// built, and nobody has noticed it. They are deleted, because they would be believed as
+    /// soon as the file is the same again. Blocks.
+    fn are_proven(&self, file: &Arc<File>, indexed: &Indexed) -> bool {
+        let Some(opened) = lock(&indexed.state).opened.clone() else {
+            return true;
+        };
+        if file.proves(&opened) {
+            return true;
+        }
+        indexed.pause();
+        {
+            let _turn = lock(&indexed.turn);
+            opened.remove_all();
+            let mut state = lock(&indexed.state);
+            // Another session can have begun with the file meanwhile.
+            let is_this = |now: &Opened| Arc::ptr_eq(&now.indexes, &opened.indexes);
+            let is_current = state.opened.as_ref().is_some_and(is_this);
+            for field in state.fields.iter_mut().filter(|_| is_current) {
+                if matches!(field.state, IndexState::Building | IndexState::Ready) {
+                    *field = Field::new(field.path.clone());
+                } else {
+                    (field.bytes, field.chunks, field.built) = (0, 0, None);
+                    field.share = 0.0;
+                }
+            }
+        }
+        self.tell_index_bytes(file);
+        // The page hears of the change, or the build goes on when it was undone.
+        self.check(file);
+        false
+    }
+
+    fn do_what_is_next(&self, file: &Arc<File>, indexed: &Arc<Indexed>) -> Next {
         let is_root = indexed.is_root();
         let (epoch, is_idle, gone) = {
             let mut state = lock(&indexed.state);
@@ -1137,13 +1310,12 @@ impl Files {
             Ok(None) => return Next::Wait,
             Err(failure) => return Self::give_up(indexed, epoch, &failure.message),
         };
-        {
-            let is_small = self.is_small(&track);
-            let mut state = lock(&indexed.state);
-            state.is_small = is_small;
-            if is_small {
-                return Next::Wait;
-            }
+        if self.is_small(&track) {
+            return self.is_too_small(file, indexed, epoch);
+        }
+        lock(&indexed.state).is_small = false;
+        if let Some(reason) = Self::never_begins(file, indexed) {
+            return Self::give_up(indexed, epoch, reason);
         }
         self.settle(file, indexed, &track);
         self.look_for_lost_chunks(indexed);
@@ -1154,6 +1326,50 @@ impl Files {
             }
         }
         self.look_at_build(file, indexed)
+    }
+
+    /// The container has turned out to be so small that it needs no index: the end of a list
+    /// in a document is found late. The session still names the fields, because the list can
+    /// be large in the next version of the file. But no page is shown them now, so nothing
+    /// is built, and what lies on the disk goes.
+    fn is_too_small(&self, file: &File, indexed: &Indexed, epoch: u64) -> Next {
+        let gone = indexed.at(epoch, |state| {
+            state.is_stale = false;
+            let was_small = std::mem::replace(&mut state.is_small, true);
+            (was_small, state.run.take(), state.permit.take())
+        });
+        let Some((was_small, run, permit)) = gone else {
+            return Next::Again;
+        };
+        // Others can build now.
+        drop((run, permit));
+        if was_small {
+            return Next::Wait;
+        }
+        let _turn = lock(&indexed.turn);
+        let Ok(opened) = self.opened(file, indexed) else {
+            return Next::Wait;
+        };
+        opened.remove_all();
+        indexed.at(opened.epoch, |state| {
+            for field in &mut state.fields {
+                *field = Field::new(field.path.clone());
+            }
+        });
+        self.tell_index_bytes(file);
+        Next::Wait
+    }
+
+    /// Why a build that waits for its file will never begin. It is said at once.
+    fn never_begins(file: &File, indexed: &Indexed) -> Option<&'static str> {
+        let is_waiting = {
+            let state = lock(&indexed.state);
+            state.is_paused && state.is_building()
+        };
+        match is_waiting.then(|| file.home()) {
+            Some(Home::Never(reason)) => Some(reason),
+            _ => None,
+        }
     }
 
     /// The container, when somebody needs it now: a build does.
@@ -1226,6 +1442,8 @@ impl Files {
         };
         // It gives its chunks back.
         drop(old);
+        // One can have been deleted or damaged. What takes its place is new.
+        opened.proven.fetch_min(opened.chunks(), Ordering::AcqRel);
         let test = match opened.indexes.build(&wanted) {
             Ok(test) => test,
             Err(error) => return Self::give_up(indexed, epoch, &failure_of_build(error)),
@@ -1324,6 +1542,10 @@ impl Files {
         opened: &Opened,
         track: &Arc<Track>,
     ) -> Next {
+        // Before any page hears that they are ready.
+        if !self.are_proven(file, indexed) {
+            return Next::Wait;
+        }
         let now = Instant::now();
         let has_ended = {
             let state = lock(&indexed.state);
@@ -1939,6 +2161,36 @@ mod tests {
         created.expect("they can be indexed");
     }
 
+    /// Whoever waits for a turn can get it just when the build is stopped.
+    #[test]
+    fn a_turn_that_comes_after_a_stop_is_given_back() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let (_folder, files, file) = in_session(any_size(), &"{\"a\":1}\n".repeat(400_000));
+        create(&files, &file, &["a"]);
+        wait_for(&file, &[("a", IndexState::Ready)]);
+        let indexed = file.indexed(&ContainerPath(Vec::new())).expect("a file");
+        let turns = Arc::clone(&files.fields().turns);
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while turns.available_permits() < BUILDS_MAX {
+            assert!(
+                std::time::Instant::now() < until,
+                "the build keeps its turn"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        for state in [IndexState::Ready, IndexState::Stopped] {
+            let turn = Arc::clone(&turns).try_acquire_owned().expect("a turn");
+            {
+                let mut now = lock(&indexed.state);
+                now.fields[0].state = state;
+                now.permit = Some(turn);
+            }
+            files.look_at_indexes(&file, &indexed);
+            assert_eq!(turns.available_permits(), BUILDS_MAX, "{state:?}");
+        }
+    }
+
     /// The pass ends for all fields, and says only why.
     #[test]
     fn an_index_that_is_too_large_is_given_up() {
@@ -2072,7 +2324,7 @@ mod tests {
             container: ContainerPath(Vec::new()),
             fields: vec!["a".to_owned()],
         }]));
-        files.settle_with(&opened, &indexed, &file.root);
+        files.settle_with(&file, &opened, &indexed, &file.root);
         indexed.serve(&opened);
         assert_eq!(
             files.is_refused(&file, &indexed, opened.epoch, &[], "Old"),

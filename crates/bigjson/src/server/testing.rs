@@ -361,6 +361,12 @@ impl PassGate {
         self.passage().read
     }
 
+    /// How many chunks have come to the gate, whatever has become of them.
+    #[must_use]
+    pub fn arrived(&self) -> u64 {
+        self.passage().last
+    }
+
     /// How many threads wait at this moment.
     #[must_use]
     pub fn waiting(&self) -> usize {

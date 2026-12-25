@@ -231,6 +231,17 @@ impl Current {
         }
     }
 
+    /// Deletes the indexes on fields of a file when the session names none of them. Blocks.
+    pub fn delete_unnamed_indexes(&self, key: &FileKey, folder: &IndexFolder) {
+        let state = self.locked.state();
+        let known = state.files.iter().find(|file| file.key == *key);
+        if let (Some(file), Some(fields)) = (known, self.fields.get())
+            && file.indexed.is_empty()
+        {
+            fields.delete_unnamed(folder);
+        }
+    }
+
     /// Who has indexes on fields open, and gives back their room.
     pub fn knows_fields(&self, fields: &Arc<FieldFolders>) {
         let _ = self.fields.set(Arc::clone(fields));
@@ -238,9 +249,9 @@ impl Current {
 
     /// The folder with the indexes of all files.
     pub fn indexes(&self) -> PathBuf {
-        let any = self.locked.indexes_of(&FileKey(String::new()));
-        let folder = any.path().parent();
-        folder.map(Path::to_path_buf).unwrap_or_default()
+        // That of a file has the key as its name.
+        let all = self.locked.indexes_of(&FileKey(String::new()));
+        all.path().components().collect()
     }
 
     /// The path of a file of the state. A copy lies nowhere when there is no folder for

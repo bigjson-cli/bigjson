@@ -2,13 +2,14 @@
 
 mod support;
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
-use bigjson::server::testing::{Gate, Hooks, field_room, indexed_chunks};
-use bigjson_core::limits::PROGRESS_EVENTS_PER_SECOND;
+use bigjson::server::testing::{Gate, Hooks, PassGate, field_room, indexed_chunks};
+use bigjson_core::limits::{CHUNK_BYTES, PROGRESS_EVENTS_PER_SECOND};
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, again, any_size, errors_in, field_files, fields, folder_of, gated, index,
@@ -180,6 +181,131 @@ fn an_index_that_the_session_does_not_name_goes() {
     assert_eq!(field_room(server.running()), Some(on_the_disk(&server)));
 }
 
+/// The same when it names no field at all: nobody would ever open them.
+#[test]
+fn indexes_go_when_the_session_names_none() {
+    let (server, mut tab, file) = with_logs(&logs(3), any_size(Hooks::default()));
+    let session = only(&server.place).join("session.jsonl");
+    wait_until("the state", || {
+        state(&server.place)["files"][0]["key"].is_string()
+    });
+    let before = fs::read(&session).expect("the state");
+    index(&mut tab, &file, &["level", "ts"]);
+    let records = listed(&mut tab, &file, &root())["records"]["builtAt"].clone();
+    drop(tab);
+    let place = server.stop();
+    assert!(!field_files(&only(&place)).is_empty());
+    fs::write(&session, before).expect("it is written");
+    let (server, mut tab, file) = again(place, any_size(Hooks::default()));
+    assert_eq!(file.get("indexes"), None);
+    let list = listed(&mut tab, &file, &root());
+    assert_eq!(list["fields"], json!([]));
+    // That of the records is not one of them.
+    assert_eq!(list["records"]["builtAt"], records);
+    assert_eq!(on_the_disk(&server), 0);
+    index(&mut tab, &file, &["level"]);
+    assert_eq!(field_room(server.running()), Some(on_the_disk(&server)));
+}
+
+/// When it names some of another list, these go as soon as somebody looks at theirs.
+#[test]
+fn indexes_go_when_the_session_names_those_of_another_list() {
+    let place = Place::new();
+    let text = "{\"one\":[{\"id\":1},{\"id\":2}],\"two\":[{\"id\":1},{\"id\":2}]}";
+    place.write("a.json", text);
+    let args = ["--session", "a", "a.json"];
+    let server = place.start_with(&args, any_size(Hooks::default()));
+    let file = indexed(&server)["files"][0].clone();
+    let mut tab = server.tab();
+    let session = only(&server.place).join("session.jsonl");
+    let at = |name: &str| json!([text.find(name).map(|at| (at - 1).to_string())]);
+    let lists = [at("one"), at("two")];
+    tab.ask("index.create", fields(&file, &lists[0], &["id"]));
+    ready(&mut tab, &file, &lists[0]);
+    let of_one = field_files(&only(&server.place)).len();
+    wait_until("the state", || {
+        state(&server.place)["files"][0]["indexed"].is_array()
+    });
+    let before = fs::read(&session).expect("the state");
+    tab.ask("index.create", fields(&file, &lists[1], &["id"]));
+    ready(&mut tab, &file, &lists[1]);
+    drop(tab);
+    let place = server.stop();
+    assert_eq!(field_files(&only(&place)).len(), 2 * of_one);
+    fs::write(&session, before).expect("it is written");
+    let server = place.start_with(&args[..2], any_size(Hooks::default()));
+    let file = indexed(&server)["files"][0].clone();
+    let mut tab = server.tab();
+    ready(&mut tab, &file, &lists[0]);
+    assert_eq!(listed(&mut tab, &file, &lists[1])["fields"], json!([]));
+    assert_eq!(field_files(&only(&server.place)).len(), of_one);
+    assert_eq!(field_room(server.running()), Some(on_the_disk(&server)));
+}
+
+/// Damages the end of the last piece of each field.
+fn damage(folder: &Path) {
+    for (path, bytes) in field_files(folder) {
+        let name = path.file_name().expect("a name").to_string_lossy();
+        if name.ends_with(".data") && !name.starts_with("records") {
+            let mut file = OpenOptions::new().write(true).open(&path).expect("it");
+            file.seek(SeekFrom::Start(bytes - 8)).expect("its end");
+            file.write_all(b"damaged!").expect("it is written");
+        }
+    }
+}
+
+/// In a document, a chunk that is missing is missing: unlike that of a file of lines, the
+/// last one is kept.
+#[test]
+fn a_list_without_one_of_its_chunks_is_not_ready() {
+    let place = Place::new();
+    let records: Vec<String> = (0..10_000)
+        .map(|n| format!("{{\"id\":{},\"pad\":\"{}\"}}", n % 10, "-".repeat(1000)))
+        .collect();
+    place.write("a.json", format!("{{\"list\":[{}]}}", records.join(",")));
+    let args = ["--session", "a", "a.json"];
+    let server = place.start_with(&args, any_size(Hooks::default()));
+    let file = indexed(&server)["files"][0].clone();
+    let mut tab = server.tab();
+    let list = json!(["1"]);
+    tab.ask("index.create", fields(&file, &list, &["id"]));
+    ready(&mut tab, &file, &list);
+    let is_saved = |list: &Value| list["records"]["bytes"].as_u64() > Some(0);
+    indexes_that(&mut tab, &file, &list, "the saved records", is_saved);
+    drop(tab);
+    let place = server.stop();
+    damage(&only(&place));
+    // A filter finds the damage, and only the damaged chunk is read. The end comes before it
+    // is built again.
+    let (hooks, gate) = gated();
+    let server = place.start_with(&args[..2], hooks);
+    let opened = OpenPassesAtEnd(gate.clone());
+    let file = indexed(&server)["files"][0].clone();
+    let mut tab = server.tab();
+    ready(&mut tab, &file, &list);
+    let view = tab.filter_in(&file, list.clone(), "id == 3");
+    wait_until("the damaged chunk", || gate.waiting() == 1);
+    gate.let_through(1);
+    assert_eq!(tab.counted(&view)["matched"], 1000);
+    indexes_that(&mut tab, &file, &list, "the damage", |indexes| {
+        states(indexes) == pairs(&[("id", "building")])
+    });
+    wait_until("the repair", || gate.waiting() == 1);
+    drop(tab);
+    let place = server.stop();
+    drop(opened);
+    let (hooks, gate) = gated();
+    let server = place.start_with(&args[..2], hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let file = indexed(&server)["files"][0].clone();
+    let mut tab = server.tab();
+    let indexes = listed(&mut tab, &file, &list);
+    assert_eq!(states(&indexes), pairs(&[("id", "building")]));
+    gate.open();
+    ready(&mut tab, &file, &list);
+    assert_eq!(gate.read(), 1);
+}
+
 #[test]
 fn what_is_refused() {
     let place = Place::new();
@@ -269,6 +395,18 @@ fn an_index_needs_room() {
         (on_the_disk(&server), field_room(server.running())),
         (0, Some(0))
     );
+
+    // Enough for the files of the first field only: they go with the refused request.
+    let hooks = any_size(Hooks {
+        field_indexes_max: Some(200),
+        ..Hooks::default()
+    });
+    drop(tab);
+    let (server, mut tab, file) = again(server.stop(), hooks);
+    let both = fields(&file, &root(), &["level", "ts"]);
+    assert_eq!(tab.refused("index.create", both), "index_refused");
+    assert_eq!(field_files(&only(&server.place)), []);
+    assert_eq!(field_room(server.running()), Some(0));
 
     // Enough to begin, and not enough to end.
     let hooks = any_size(Hooks {
@@ -741,6 +879,316 @@ fn an_index_waits_for_its_file() {
     );
 }
 
+/// Sets the content of a file and the time of its change to those of before.
+fn put_back(server: &Server, name: &str, text: &str, time: SystemTime) {
+    overwrite(server, name, text);
+    let file = OpenOptions::new().write(true).open(server.path(name));
+    let file = file.expect("the file");
+    file.set_modified(time).expect("the time is set");
+}
+
+/// How many of these records have a level of `levels`, by a filter that was not used before.
+fn count_levels(tab: &mut Tab, file: &Value, levels: &str) -> Value {
+    let view = tab.filter(file, &format!("level in [{levels}]"));
+    tab.counted(&view)["matched"].clone()
+}
+
+/// Asks for an index on `level` for both files. That of the second one is ready at the end:
+/// one that was built for the first one meanwhile would be, too.
+fn index_both(tab: &mut Tab, first: &Value, second: &Value) {
+    for file in [first, second] {
+        tab.ask("index.create", fields(file, &root(), &["level"]));
+    }
+    ready(tab, second, &root());
+}
+
+/// The session names a field of a file that is too small now. When it has grown enough, it
+/// gets its index, and nobody has to ask for it.
+#[test]
+fn a_file_that_grows_large_enough_gets_its_index() {
+    let (server, mut tab, file) = with_logs(&logs(2), any_size(Hooks::default()));
+    index(&mut tab, &file, &["level"]);
+    drop(tab);
+    let hooks = Hooks {
+        field_index_min: Some(3 * CHUNK_BYTES),
+        ..any_size(Hooks::default())
+    };
+    let (server, mut tab, file) = again(server.stop(), hooks);
+    assert_eq!(listed(&mut tab, &file, &root())["refused"], "small");
+    wait_until("the deleting", || on_the_disk(&server) == 0);
+    tab.view(&file);
+    append(&server, &logs_from(2 * LOGS_PER_CHUNK + 1, 2));
+    updated(&mut tab, "the index", |event| {
+        event["refused"].is_null() && states(event) == pairs(&[("level", "ready")])
+    });
+    let (count, share) = errors(&mut tab, &file);
+    assert_eq!((count, share), (errors_in(4 * LOGS_PER_CHUNK), 0.75));
+}
+
+/// Two files of the same size in the session `a`.
+fn two_files() -> (Server, Tab, [Value; 2]) {
+    let place = Place::new();
+    for name in ["a.jsonl", "b.jsonl"] {
+        place.write(name, logs(4));
+    }
+    let args = ["--session", "a", "a.jsonl", "b.jsonl"];
+    let server = place.start_with(&args, any_size(Hooks::default()));
+    let files = indexed(&server)["files"].clone();
+    let tab = server.tab();
+    (server, tab, [files[0].clone(), files[1].clone()])
+}
+
+/// The index would be kept for the file as it was, and answer for it later.
+#[test]
+fn no_index_is_built_of_a_changed_file() {
+    let (server, mut tab, [file, other]) = two_files();
+    let path = server.path("a.jsonl");
+    let time = fs::metadata(&path).and_then(|facts| facts.modified());
+    let time = time.expect("the time of the file");
+    let text = logs(4);
+    overwrite(&server, "a.jsonl", &text.replace("error", "eager"));
+    assert_eq!(tab.event("file.changed")["what"], "changed");
+    index_both(&mut tab, &file, &other);
+    let list = listed(&mut tab, &file, &root());
+    assert_eq!(states(&list), pairs(&[("level", "building")]));
+    assert_eq!(list["fields"][0]["share"], 0.0);
+    put_back(&server, "a.jsonl", &text, time);
+    // The file is looked at when the page gets the focus, too.
+    ready(&mut tab, &file, &root());
+    let right = json!(errors_in(4 * LOGS_PER_CHUNK));
+    assert_eq!(count_levels(&mut tab, &file, "\"error\", \"x\""), right);
+    drop(tab);
+    let (_server, mut tab, file) = again(server.stop(), any_size(Hooks::default()));
+    ready(&mut tab, &file, &root());
+    assert_eq!(count_levels(&mut tab, &file, "\"error\", \"y\""), right);
+}
+
+/// The same with a session that is made of the open files.
+#[test]
+fn a_new_session_builds_no_index_of_a_changed_file() {
+    let (server, mut tab, [file, other]) = two_files();
+    let path = server.path("a.jsonl");
+    let time = fs::metadata(&path).and_then(|facts| facts.modified());
+    let time = time.expect("the time of the file");
+    index_both(&mut tab, &file, &other);
+    ready(&mut tab, &file, &root());
+    let text = logs(4);
+    overwrite(&server, "a.jsonl", &text.replace("error", "eager"));
+    assert_eq!(tab.event("file.changed")["what"], "changed");
+    tab.ask("session.create", json!({ "name": "b", "files": "current" }));
+    ready(&mut tab, &other, &root());
+    let list = listed(&mut tab, &file, &root());
+    assert_eq!(states(&list), pairs(&[("level", "building")]));
+    put_back(&server, "a.jsonl", &text, time);
+    ready(&mut tab, &file, &root());
+    let right = json!(errors_in(4 * LOGS_PER_CHUNK));
+    assert_eq!(count_levels(&mut tab, &file, "\"error\", \"x\""), right);
+    drop(tab);
+    let args = ["--session", "b"];
+    let server = server.stop().start_with(&args, any_size(Hooks::default()));
+    let file = indexed(&server)["files"][0].clone();
+    let mut tab = server.tab();
+    ready(&mut tab, &file, &root());
+    assert_eq!(count_levels(&mut tab, &file, "\"error\", \"y\""), right);
+}
+
+/// Only the first change is told, so nothing would take back an index of it.
+#[test]
+fn a_second_change_meets_no_index() {
+    let (server, mut tab, [file, other]) = two_files();
+    let text = logs(4);
+    overwrite(&server, "a.jsonl", &text.replace("error", "eager"));
+    assert_eq!(tab.event("file.changed")["what"], "changed");
+    index_both(&mut tab, &file, &other);
+    overwrite(&server, "a.jsonl", &text.replace("error", "eaten"));
+    let all = json!(errors_in(4 * LOGS_PER_CHUNK));
+    assert_eq!(count_levels(&mut tab, &file, "\"eaten\", \"x\""), all);
+    assert_eq!(count_levels(&mut tab, &file, "\"eager\", \"x\""), json!(0));
+}
+
+/// Changes the file while a build waits before its first chunk, and nobody notices it. After
+/// `end`, the file is the same again. What was built of the other one must not count.
+fn change_during_a_build(end: impl FnOnce(&Server, &mut Tab, &Value, &PassGate)) {
+    let (hooks, gate) = gated();
+    let hooks = Hooks {
+        no_watcher: true,
+        ..hooks
+    };
+    let (server, mut tab, file) = with_logs(&logs(4), hooks);
+    let opened = OpenPassesAtEnd(gate.clone());
+    let path = server.path("a.jsonl");
+    let time = fs::metadata(&path).and_then(|facts| facts.modified());
+    let time = time.expect("the time of the file");
+    tab.ask("index.create", fields(&file, &root(), &["level"]));
+    wait_until("the build", || gate.waiting() > 0);
+    let text = logs(4);
+    overwrite(&server, "a.jsonl", &text.replace("error", "eager"));
+    end(&server, &mut tab, &file, &gate);
+    drop(tab);
+    let place = server.stop();
+    drop(opened);
+    assert_eq!(field_files(&only(&place)), [], "of the other file");
+    let file = OpenOptions::new().write(true).open(&path);
+    let mut file = file.expect("the file");
+    file.write_all(text.as_bytes()).expect("it is written");
+    file.set_modified(time).expect("the time is set");
+    let (_server, mut tab, file) = again(place, any_size(Hooks::default()));
+    ready(&mut tab, &file, &root());
+    let right = json!(errors_in(4 * LOGS_PER_CHUNK));
+    assert_eq!(count_levels(&mut tab, &file, "\"error\", \"x\""), right);
+}
+
+fn two_chunks(server: &Server, file: &Value, gate: &PassGate) {
+    let id = file["id"].as_u64().expect("a number");
+    gate.let_through(2);
+    wait_until("two chunks", || {
+        indexed_chunks(server.running(), id, "level") == Some(2)
+    });
+}
+
+#[test]
+fn a_build_that_ends_after_a_change_is_not_ready() {
+    change_during_a_build(|server, tab, file, gate| {
+        tab.view(file);
+        gate.open();
+        let event = tab.next_that("an end", |message| {
+            let is_ready = |fields: &Value| fields[0]["state"] == "ready";
+            message["ev"] == "file.changed"
+                || (message["ev"] == "index.updated" && is_ready(&message["fields"]))
+        });
+        assert_eq!(event["ev"], "file.changed", "{event}");
+        let list = listed(tab, file, &root());
+        assert_eq!(states(&list), pairs(&[("level", "building")]));
+        assert_eq!(on_the_disk(server), 0);
+        assert_eq!(field_room(server.running()), Some(0));
+    });
+}
+
+#[test]
+fn a_build_that_is_stopped_after_a_change_leaves_nothing() {
+    change_during_a_build(|server, tab, file, gate| {
+        two_chunks(server, file, gate);
+        tab.ask("index.stop", of(file, &root()));
+        wait_until("the deleting", || on_the_disk(server) == 0);
+        let list = listed(tab, file, &root());
+        assert_eq!(states(&list), pairs(&[("level", "stopped")]));
+    });
+}
+
+#[test]
+fn a_build_that_the_end_stops_after_a_change_leaves_nothing() {
+    change_during_a_build(|server, _, file, gate| two_chunks(server, file, gate));
+}
+
+/// The cached copy is replaced after it was opened, so the session gets the new content and
+/// the page still shows the old one. An index of what is open is none of the copy.
+fn replace_a_copy(new: &str) {
+    let server = Place::new().start_with(&[], any_size(Hooks::default()));
+    let sent = server.upload("a.jsonl", logs(4).as_bytes());
+    let sent: Value = serde_json::from_str(&sent.text()).expect("an answer");
+    let path = Path::new(sent["path"].as_str().expect("a path")).to_owned();
+    let mut tab = server.tab();
+    let file = tab.open(sent["path"].as_str().expect("a path"));
+    tab.indexed(&file);
+    let beside = server.place.path("new.jsonl");
+    fs::write(&beside, new).expect("it is written");
+    fs::rename(&beside, &path).expect("it takes its place");
+    assert_eq!(tab.event("file.changed")["what"], "changed");
+    tab.ask("session.create", json!({ "name": "a", "files": "current" }));
+    tab.ask("index.create", fields(&file, &root(), &["level"]));
+    let ended = indexes_that(&mut tab, &file, &root(), "the end", |list| {
+        states(list) != pairs(&[("level", "building")])
+    });
+    assert_eq!(states(&ended), pairs(&[("level", "failed")]));
+    let message = ended["fields"][0]["message"].as_str().expect("a sentence");
+    assert!(
+        message.starts_with("The copy in the session is another one"),
+        "{message}"
+    );
+    drop(tab);
+    let args = ["--session", "a"];
+    let server = server.stop().start_with(&args, any_size(Hooks::default()));
+    let file = indexed(&server)["files"][0].clone();
+    let mut tab = server.tab();
+    let right = new.matches("\"level\":\"error\"").count() as u64;
+    ready(&mut tab, &file, &root());
+    assert_eq!(errors(&mut tab, &file).0, right);
+}
+
+#[test]
+fn a_replaced_copy_gets_no_index_of_the_old_one() {
+    replace_a_copy(&logs(4).replace("error", "eager"));
+}
+
+#[test]
+fn a_longer_copy_gets_no_index_of_the_old_one() {
+    let new = [
+        logs(4).replace("error", "eager"),
+        logs_from(4 * LOGS_PER_CHUNK + 1, 1),
+    ];
+    replace_a_copy(&new.concat());
+}
+
+/// How many containers have files with values of fields.
+fn field_folders(session: &Path) -> usize {
+    let files = field_files(session).into_iter();
+    let folders: HashSet<_> = files
+        .map(|(path, _)| path.parent().map(Path::to_owned))
+        .collect();
+    folders.len()
+}
+
+/// As long as the end of a list is not known, nobody knows that it is too small.
+#[test]
+fn a_list_that_is_too_small_gives_its_turn_back() {
+    let list = |name: &str, bytes: usize| {
+        let records = vec!["{\"id\":12,\"pad\":\"--------------------------------\"}"; bytes / 52];
+        format!("\"{name}\":[{}]", records.join(","))
+    };
+    let small = ["s1", "s2", "s3"].map(|name| list(name, 2_500_000));
+    // The index of the document needs a while for the rest.
+    let rest = list("rest", 60_000_000);
+    let text = format!("{{{},{},{rest}}}", small.join(","), list("big", 9_000_000));
+    let place = Place::new();
+    place.write("a.json", &text);
+    let hooks = Hooks {
+        field_index_min: Some(6_000_000),
+        ..any_size(Hooks::default())
+    };
+    let server = place.start_with(&["--session", "a", "a.json"], hooks);
+    let (mut tab, hello) = server.greeted_tab();
+    let file = hello["files"][0].clone();
+    let at = |name: &str| {
+        let at = text.find(&format!("\"{name}\"")).expect("it is there");
+        json!([at.to_string()])
+    };
+    let lists = ["s1", "s2", "s3", "big"].map(at);
+    for container in &lists {
+        // It is there when the index of the document has come to it.
+        loop {
+            let id = tab.send("index.create", fields(&file, container, &["id"]));
+            let answer = tab.answer(id);
+            if answer["ev"] != "error" {
+                break;
+            }
+            assert_eq!(answer["code"], "container_gone", "{answer}");
+        }
+    }
+    tab.indexed(&file);
+    ready(&mut tab, &file, &lists[3]);
+    for container in &lists[..3] {
+        let list = indexes_that(&mut tab, &file, container, "its size", |list| {
+            list["refused"] == "small"
+        });
+        assert_eq!(list["fields"], json!([]));
+    }
+    // Nobody is shown them, so they take no room.
+    wait_until("the deleting", || {
+        field_room(server.running()) == Some(on_the_disk(&server))
+            && field_folders(&only(&server.place)) == 1
+    });
+}
+
 /// The third record of `orders` has a list of its own.
 fn with_a_list(first: &str) -> String {
     let order = |n: u32| match n {
@@ -998,7 +1446,11 @@ fn rebuilding_during_a_build() {
     gate.let_through(2);
     wait_until("two chunks", || gate.read() == 2);
     wait_until("the build", || gate.waiting() == pass_threads());
+    let arrived = gate.arrived();
     tab.ask("index.rebuild", json!({ "file": file["id"] }));
+    // The answer comes before the old build has ended: the page can use the new file from
+    // then on. All threads were in the old one, so the first new chunk means that it is over.
+    wait_until("the end of the old build", || gate.arrived() > arrived);
     let read = gate.read();
     gate.open();
     let list = ready(&mut tab, &file, &root());

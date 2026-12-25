@@ -653,7 +653,7 @@ impl Files {
     fn let_go_for_good(&self, gone: hub::Gone) {
         let file = Arc::clone(&gone.file);
         self.let_go_of_file(gone);
-        drop(file.take_ended_indexes());
+        file.drop_ended_indexes();
     }
 
     /// Reads the file again under the same id and ends all its views. Blocks.
