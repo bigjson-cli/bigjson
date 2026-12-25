@@ -130,6 +130,8 @@ export function labelOf(stages: readonly Stage[], stage: Stage, isInTree = false
 const STAGE_GONE = 'This stage is no longer there';
 const EDITED_ELSEWHERE = 'The filter of this stage was changed in another tab';
 const FILE_CHANGED = 'The stages of this list are gone: the file has changed.';
+/** While a filter of the user is on its way, it is looked for its end so many milliseconds apart. */
+const LOOK_AGAIN = 20;
 /** So much of a label stands in a message. */
 const LABEL_MAX = 60;
 
@@ -163,6 +165,10 @@ export class Stages {
   readonly #outdated = new WeakSet<Windows>();
   /** The newest view that was asked for here and has not come yet, for each place. */
   readonly #openings = new WeakMap<TabPlace, symbol>();
+  /** Who waits to replace the old records of a place. */
+  readonly #replacing = new WeakMap<TabPlace, symbol>();
+  /** Stages that this tab has asked to delete, as long as it has not heard what became of that. */
+  readonly #removing = new WeakMap<TabPlace, Set<StageId>>();
   /** How often each file has changed on the disk, … */
   readonly #changes = new Map<FileId, number>();
   /** … and how often it had when the counts of a place were noted. */
@@ -185,7 +191,9 @@ export class Stages {
     place.stageCounts.clear();
     try {
       const { stages } = await this.#host.client.request('stages.get', listOf(place));
-      if (this.#isOpen(place)) await this.#take(place, stages, 'question');
+      const followed = this.#isOpen(place) ? this.#take(place, stages, 'question') : null;
+      this.#removing.delete(place); // what became of them is known now
+      await followed;
     } catch {
       // It is asked for again when the place is shown. What is wrong with the list, the view tells.
       place.areStagesKnown = false;
@@ -229,7 +237,7 @@ export class Stages {
     this.#markOld(place);
     const isDone = isThere && isSameChain(before, stages, shown);
     // What is on its way was asked for elsewhere, and nobody here hears how it ends.
-    if (isDone && !this.#openings.has(place)) this.#offerAgain(place);
+    if (isDone && !this.#openings.has(place)) void this.#replaceOld(place, true);
     this.#host.changed(place);
     if (isDone) return;
     await this.#follow(place, isThere ? shown : nearest(before, stages, shown), typed);
@@ -267,20 +275,37 @@ export class Stages {
   async #open(place: TabPlace, stage: Shown): Promise<boolean> {
     const request = Symbol('open');
     this.#openings.set(place, request);
+    const { draft, refused } = place;
     const isOpen = await this.#host.open(place, stage);
     if (this.#openings.get(place) !== request) return isOpen; // a newer one has it in hand
     this.#openings.delete(place);
     if (!isOpen) {
-      // Also when a filter of the user came in between: that can be refused or called back.
-      this.#offerAgain(place);
-      this.#host.changed(place);
+      // A filter of the user took its place. That one can be refused or called back.
+      const isReplaced = place.opening !== null || place.draft !== draft || place.refused !== refused;
+      void this.#replaceOld(place, isReplaced);
     }
     return isOpen;
   }
 
-  /** Records of another chain: "Try again" stands in their place, until the next view is there. */
-  #offerAgain(place: TabPlace): void {
-    if (place.windows && !this.#hasRecords(place)) place.isBroken = true;
+  /**
+   * Waits until nothing is on its way. Are the records still those of another chain, it opens
+   * the right ones; when just that has failed, "Try again" stands in their place.
+   */
+  async #replaceOld(place: TabPlace, isUntried: boolean): Promise<void> {
+    const request = Symbol('replace');
+    this.#replacing.set(place, request);
+    while (place.opening) await new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN));
+    if (this.#replacing.get(place) !== request) return;
+    this.#replacing.delete(place);
+    // Without a connection all views are gone, and are opened again when it is back.
+    const { client } = this.#host;
+    if (!place.windows || this.#hasRecords(place) || client.state !== 'open' || !this.#isOpen(place)) return;
+    if (isUntried) {
+      await this.#open(place, place.stage);
+    } else {
+      place.isBroken = true;
+      this.#host.changed(place);
+    }
   }
 
   /**
@@ -311,6 +336,9 @@ export class Stages {
   #tellGone(place: TabPlace, before: readonly Stage[], shown: Shown, from: Origin): void {
     const gone = before.find(({ id }) => id === shown);
     if (!gone || place !== this.#host.place) return;
+    // The answer to the change of this tab was lost with the connection.
+    const own = this.#removing.get(place);
+    if (from === 'question' && wayTo(before, shown).some(({ id }) => own?.has(id))) return;
     const isAll = from === 'question' && place.stages.length === 0;
     const label = short(labelOf(before, gone));
     this.#host.tell(isAll ? FILE_CHANGED : `The stage ${label} was deleted in another tab`);
@@ -323,12 +351,13 @@ export class Stages {
     const { place } = this.#host;
     if (!place || place.editing !== null || place.draft.trim() === '') return false;
     const way = this.#newWay();
+    const { draft: entered } = place;
     if (place.isDraft) {
       if (!(await this.#host.enterFilter(place.draft)) || !this.#isOn(way, place)) return false;
     } else if (place.opening && place.opening.stage !== place.stage) {
       return false; // this text is left behind
     }
-    const { stage: parent, draft } = place;
+    const { stage: parent } = place;
     const text = place.filter?.text ?? '';
     if (text === '') return false;
     this.#host.moved();
@@ -344,7 +373,8 @@ export class Stages {
     // Somewhere else, or with another filter: the stage is there, and the user stays.
     if (place.stage !== parent || place.filter?.text !== text) return true;
     if (place.opening || !this.#hasRecords(place)) {
-      await this.#open(place, stage);
+      const typed = place.draft === entered ? '' : place.draft;
+      if (await this.#open(place, stage)) this.#keepTyped(place, typed);
       return true;
     }
     // The records are the same ones. So the view, the top line, the folds and the count stay.
@@ -352,7 +382,7 @@ export class Stages {
     place.stage = stage;
     place.filter = { ...place.filter, text: '' };
     place.refused = null;
-    if (place.draft === draft) place.draft = '';
+    if (place.draft === entered) place.draft = '';
     this.counted(place);
     this.#host.changed(place);
     return true;
@@ -372,6 +402,7 @@ export class Stages {
     const stage = place?.stages.find((one) => one.id === id);
     if (!place || !stage) return;
     const way = this.#newWay();
+    const bar = barOf(place);
     let rest = counterpartOf(place.stages, stage)?.id;
     if (rest === undefined) {
       const { parent, text } = stage;
@@ -388,7 +419,8 @@ export class Stages {
       }
     }
     if (rest === undefined || !this.#isOn(way, place)) return;
-    await this.#goTo(place, rest);
+    const typed = typedAfter(place, bar);
+    if (await this.#goTo(place, rest)) this.#keepTyped(place, typed);
   }
 
   /** Shows a stage and puts its filter into the bar. The next `Enter` changes the stage. */
@@ -400,7 +432,8 @@ export class Stages {
     const stage = place.stages.find((one) => one.id === id);
     if (!stage || place.stage !== id) return;
     place.editing = id;
-    place.draft = stage.text;
+    // What was typed since stands there already.
+    if (place.draft === '') place.draft = stage.text;
     place.refused = null;
     this.#host.changed(place);
   }
@@ -456,10 +489,14 @@ export class Stages {
   async remove(id: StageId): Promise<void> {
     const place = this.#placeOf(id);
     if (!place) return;
+    const own = this.#removing.get(place) ?? new Set();
+    this.#removing.set(place, own.add(id));
     try {
       const { followed } = await this.#change(place, { kind: 'delete', stage: id });
+      own.delete(id);
       await followed;
     } catch (error) {
+      if (asError(error).code !== 'disconnected') own.delete(id);
       this.#tellError(error);
     }
   }
@@ -487,16 +524,15 @@ export class Stages {
 
   /** One step of this tab. The tree of the answer is there, and `followed` ends with its view. */
   async #change(place: TabPlace, change: StageChange): Promise<{ stage?: StageId; followed: Promise<void> }> {
-    const { draft } = place;
+    const bar = barOf(place);
     const { stages, stage } = await this.#host.client.request('stages.change', {
       ...listOf(place),
       change,
     });
     place.stageChanges += 1;
-    // Entered, but not applied yet: that counts as typed, too.
-    const isEntered = place.opening !== null && place.opening.text === draft.trim();
-    const typed = place.draft !== draft || isEntered ? place.draft : '';
-    const followed = this.#isOpen(place) ? this.#take(place, stages, 'here', typed) : Promise.resolve();
+    const followed = this.#isOpen(place)
+      ? this.#take(place, stages, 'here', typedAfter(place, bar))
+      : Promise.resolve();
     return { ...(stage !== undefined && { stage }), followed };
   }
 
@@ -513,6 +549,13 @@ export class Stages {
     if (!isEmpty && !(await this.#host.enterFilter(''))) return false;
     // `enterFilter` has opened a view when it had to, and with the chain of now.
     return this.#hasRecords(place) || this.#open(place, stage);
+  }
+
+  /** What was typed before the bar of the new stage was there is not left behind. */
+  #keepTyped(place: TabPlace, typed: string): void {
+    if (typed === '' || place.draft !== '') return;
+    place.draft = typed;
+    this.#host.changed(place);
   }
 
   #newWay(): symbol {
@@ -577,6 +620,16 @@ export class Stages {
 
 /** The container of a place, as the requests name it. */
 const listOf = ({ file, path }: TabPlace) => ({ file: file.info.id, container: path });
+
+/** What stands in the bar, what is applied there and what is on its way, before an action waits. */
+const barOf = ({ draft, filter, opening }: TabPlace) => ({ draft, applied: filter?.text ?? '', opening });
+
+/** What the user has typed, or entered, since. */
+function typedAfter(place: TabPlace, before: ReturnType<typeof barOf>): string {
+  const { draft, applied, opening } = barOf(place);
+  const isEntered = opening !== before.opening && opening?.text === draft.trim();
+  return draft !== before.draft || applied !== before.applied || isEntered ? draft : '';
+}
 
 /** What stands in the bar, unless it is the unchanged filter of the stage that is edited. */
 function typedIn({ draft, editing }: TabPlace, stages: readonly Stage[]): string {
