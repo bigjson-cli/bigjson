@@ -1274,7 +1274,7 @@ mod tests {
     use crate::browse::Access;
     use crate::folders::Folders;
     use crate::saved_sessions::SavedSessions;
-    use crate::server::testing::{Hooks, runtime};
+    use crate::server::testing::{Clock, Gate, Hooks, runtime};
     use crate::server::work::Work;
 
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -1302,6 +1302,23 @@ mod tests {
         let files = Files::new(folders, access, true, Work::new(), hooks);
         files.restore(&current);
         files
+    }
+
+    /// Opens a gate at the end, also after a failure: a thread would wait for ever.
+    struct OpenAtEnd(Gate);
+
+    impl Drop for OpenAtEnd {
+        fn drop(&mut self) {
+            self.0.open();
+        }
+    }
+
+    fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+        let until = std::time::Instant::now() + PATIENCE;
+        while !is_so() {
+            assert!(std::time::Instant::now() < until, "{what}: not in time");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn wait_indexed(file: &File) {
@@ -1438,7 +1455,7 @@ mod tests {
         let path = write_lines(&folder);
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
-        let gate = crate::server::testing::Gate::new();
+        let gate = Gate::new();
         gate.open();
         let hooks = Hooks {
             no_watcher: true,
@@ -1451,22 +1468,16 @@ mod tests {
         let old = file.identity();
         append(&path);
         files.check(&file);
-        let wait = |what: &str, is_so: &dyn Fn() -> bool| {
-            let until = std::time::Instant::now() + PATIENCE;
-            while !is_so() {
-                assert!(std::time::Instant::now() < until, "{what}: not in time");
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        };
-        wait("the growth", &|| file.identity() != old);
+        wait_until("the growth", || file.identity() != old);
         wait_indexed(&file);
         // Any write that was due is over.
         files.current().expect("a session").write();
         gate.close();
         let kept = file.index_folder().expect("a folder");
         std::thread::scope(|scope| {
+            let _open = OpenAtEnd(gate.clone());
             let end = scope.spawn(|| files.stop());
-            wait("the end", &|| gate.waiting() > 0);
+            wait_until("the end", || gate.waiting() > 0);
             let before = kept.identity();
             gate.open();
             end.join().expect("it ends");
@@ -1482,30 +1493,24 @@ mod tests {
         let path = write_lines(&folder);
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
-        let gate = crate::server::testing::Gate::new();
+        let gate = Gate::new();
         let hooks = Hooks {
             no_watcher: true,
             disk_gate: Some(gate.clone()),
             // Nothing is written by itself.
-            clock: Some(crate::server::testing::Clock::new()),
+            clock: Some(Clock::new()),
             ..Hooks::default()
         };
         let files = with_hooks(&folder, hooks);
         files.open(&path, None).expect("it opens");
         let session = files.saved().expect("a session").id().0.clone();
-        let wait = |what: &str, is_so: &dyn Fn() -> bool| {
-            let until = std::time::Instant::now() + PATIENCE;
-            while !is_so() {
-                assert!(std::time::Instant::now() < until, "{what}: not in time");
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        };
         std::thread::scope(|scope| {
+            let _open = OpenAtEnd(gate.clone());
             scope.spawn(|| files.switch_to(None, false, |_| ()));
-            wait("the writing", &|| gate.waiting() == 1);
+            wait_until("the writing", || gate.waiting() == 1);
             scope.spawn(|| {
-                wait("the end", &|| files.hub().is_stopped());
-                gate.open();
+                let _open = OpenAtEnd(gate.clone());
+                wait_until("the end", || files.hub().is_stopped());
             });
             files.stop();
             let state = folder.path().join("data/sessions").join(session);

@@ -456,11 +456,12 @@ fn leaving_opens_nothing() {
 #[test]
 fn a_close_just_before_a_switch() {
     let gate = Gate::new();
-    let _open = OpenAtEnd(gate.clone());
     let server = two_sessions(Hooks {
         list_gate: Some(gate.clone()),
         ..Hooks::default()
     });
+    // Dropped before the server, which waits for its threads.
+    let _open = OpenAtEnd(gate.clone());
     let (mut tab, hello) = server.greeted_tab();
     let b = id_of(&mut tab, "b");
     let close = json!({ "file": hello["files"][0]["id"] });
@@ -488,12 +489,13 @@ fn a_close_just_before_a_switch() {
 #[test]
 fn a_list_during_a_switch_is_not_told() {
     let lists = Gate::new();
-    let _open_lists = OpenAtEnd(lists.clone());
     let (hooks, gate, _open) = opening();
     let server = two_sessions(Hooks {
         list_gate: Some(lists.clone()),
         ..hooks
     });
+    // Dropped before the server, which waits for its threads.
+    let _open_lists = OpenAtEnd(lists.clone());
     let (mut tab, hello) = server.greeted_tab();
     let b = id_of(&mut tab, "b");
     tab.ask("file.close", json!({ "file": hello["files"][0]["id"] }));
@@ -675,7 +677,6 @@ fn a_session_that_is_still_held_can_be_opened_again() {
 #[test]
 fn an_end_during_the_last_writing_loses_nothing() {
     let gate = Gate::new();
-    let _open = OpenAtEnd(gate.clone());
     gate.open();
     let server = two_sessions(Hooks {
         disk_gate: Some(gate.clone()),
@@ -683,6 +684,8 @@ fn an_end_during_the_last_writing_loses_nothing() {
         clock: Some(Clock::new()),
         ..Hooks::default()
     });
+    // Dropped before the server, which waits for its threads.
+    let _open = OpenAtEnd(gate.clone());
     let mut tab = server.tab();
     let b = id_of(&mut tab, "b");
     let folder = folder_of(&server.place, "a");
@@ -857,12 +860,13 @@ fn a_list_that_is_closed_at_once_is_saved_too() {
     let place = Place::new();
     place.write("b.json", with_orders());
     let gate = Gate::new();
-    let _open = OpenAtEnd(gate.clone());
     let hooks = Hooks {
         disk_gate: Some(gate.clone()),
         ..Hooks::default()
     };
     let server = place.start_with(&["b.json"], hooks);
+    // Dropped before the server, which waits for its threads.
+    let _open = OpenAtEnd(gate.clone());
     let (mut tab, hello) = server.greeted_tab();
     let view = orders(&mut tab, &hello["files"][0]);
     orders_indexed(&mut tab, &view);
