@@ -296,7 +296,7 @@ function distance(a: string, b: string): number {
 }
 
 /** ` Did you mean "len"?` when a known word is close, otherwise nothing. */
-function hint(word: string, known: readonly string[]): string {
+export function hint(word: string, known: readonly string[]): string {
   const [best] = known
     .map((name) => ({ name, edits: distance(word, name) }))
     .toSorted((a, b) => a.edits - b.edits);
