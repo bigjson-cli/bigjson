@@ -1,9 +1,12 @@
 //! The bytes of an output in each format: JSONL, JSON, CSV and TSV (design spec, section
-//! 11a, "Formats"; Queries reference, "Tables" and "Limits").
-//!
-//! Only the types are there so far: nothing here writes an output yet.
+//! 11a, "Formats"; Queries reference, "Tables" and "JSONL and JSON").
+
+mod json;
+
+use json::Writer;
 
 use crate::query::{TableColumn, Value};
+use crate::scan;
 
 /// The formats of an export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,19 +42,25 @@ pub enum Missing {
 impl Missing {
     /// `None` when the text is not one JSON value.
     #[must_use]
-    pub fn write(_json: &str) -> Option<Self> {
-        None
+    pub fn write(json: &str) -> Option<Self> {
+        let value = scan::validate(json.as_bytes()).ok()?;
+        let mut out = Vec::new();
+        let mut writer = Writer::new(&mut out, usize::MAX);
+        writer.compact(&json.as_bytes()[value.span.range()]).ok()?;
+        Some(Self::Write(json::into_text(out)))
     }
 }
 
 /// How outputs are written.
 #[derive(Clone, Debug)]
-#[expect(dead_code, reason = "nothing is written yet")]
 pub struct Form {
     format: Format,
     missing: Missing,
+    #[expect(dead_code, reason = "no table is written yet")]
     columns: Vec<TableColumn>,
+    #[expect(dead_code, reason = "no table is written yet")]
     has_guard: bool,
+    #[expect(dead_code, reason = "no table is written yet")]
     is_for_excel: bool,
 }
 
@@ -89,11 +98,15 @@ impl Form {
     /// What stands around the outputs.
     #[must_use]
     pub fn frame(&self) -> Frame {
+        let (head, lead, tail, empty): (&[u8], &[u8], &[u8], &[u8]) = match self.format {
+            Format::Json => (b"[\n", b",\n", b"\n]\n", b"[]\n"),
+            Format::Jsonl | Format::Csv | Format::Tsv => (b"", b"", b"", b""),
+        };
         Frame {
-            head: Vec::new(),
-            lead: b"",
-            tail: b"",
-            empty: Vec::new(),
+            head: head.to_vec(),
+            lead,
+            tail,
+            empty: empty.to_vec(),
         }
     }
 
@@ -102,8 +115,24 @@ impl Form {
     ///
     /// The limit holds while it writes, and the text is never measured afterwards: made
     /// values share their parts, so a small one can have a text without end.
-    pub fn write(&self, _output: &Value<'_>, _out: &mut Vec<u8>, _most: usize) -> Written {
-        Written::TooLarge
+    pub fn write(&self, output: &Value<'_>, out: &mut Vec<u8>, most: usize) -> Written {
+        if matches!((output, &self.missing), (Value::Missing, Missing::Omit)) {
+            return Written::LeftOut;
+        }
+        let before = out.len();
+        let (lead, end): (&[u8], &[u8]) = match self.format {
+            Format::Jsonl => (b"", b"\n"),
+            Format::Json => (b",\n", b""),
+            Format::Csv | Format::Tsv => return Written::TooLarge,
+        };
+        out.extend_from_slice(lead);
+        let mut writer = Writer::new(out, most);
+        if writer.json(output, &self.missing).is_err() {
+            out.truncate(before);
+            return Written::TooLarge;
+        }
+        out.extend_from_slice(end);
+        Written::Yes
     }
 }
 
@@ -134,8 +163,13 @@ pub struct Frame {
 /// The JSON text of a value, as `JSON.stringify` of the language gives it. `Ok(None)` for
 /// one that is not there, `Err(TooLarge)` as soon as it takes more than `most` bytes.
 #[allow(dead_code, reason = "a query that runs needs it")]
-pub(crate) fn json_text(_value: &Value<'_>, _most: usize) -> Result<Option<String>, TooLarge> {
-    Err(TooLarge)
+pub(crate) fn json_text(value: &Value<'_>, most: usize) -> Result<Option<String>, TooLarge> {
+    if matches!(value, Value::Missing) {
+        return Ok(None);
+    }
+    let mut out = Vec::new();
+    Writer::new(&mut out, most).json(value, &Missing::Omit)?;
+    Ok(Some(json::into_text(out)))
 }
 
 /// A text would be longer than it may.
