@@ -714,10 +714,128 @@ describe('a stage that was deleted is left, whatever becomes of the view above',
     expect(await wrong).toBe(false);
     await settle();
     expect(place).toMatchObject({ stage: 1, draft: 'n >', refused: { start: 3 }, filter: { text: '' } });
+    // The 450 records of the stage that is gone are not those of this one.
+    expect(place).toMatchObject({ isBroken: true, count: { matched: 0, cancelled: true } });
     expect(await session.setFilter('n > 5')).toBe(true);
     await counted();
     expect(chain()).toEqual([link(ODD), 'n > 5']);
     expect(place).toMatchObject({ stage: 1, count: { matched: 497 } });
+  });
+
+  /** Lets the answers in one by one, in the order that the test wants. */
+  function inOrder({ backend }: Awaited<ReturnType<typeof show>>) {
+    const late: ServerMessage[] = [];
+    backend.reply = () => undefined;
+    backend.keepsBack = (message) => {
+      const isView = 'view' in message && typeof message.view === 'object';
+      return (
+        (isView || ('re' in message && 'ev' in message && message.ev === 'error')) && late.push(message) > 0
+      );
+    };
+    return {
+      waiting: (count: number) => until(() => late.length === count, `${count} answers`),
+      give: async (at = 0) => {
+        backend.push(late.splice(at, 1)[0] as ServerMessage);
+        await settle();
+      },
+      free: () => {
+        backend.keepsBack = () => false;
+      },
+    };
+  }
+
+  it.each([
+    ['another tab', (shown: Awaited<ReturnType<typeof show>>) => shown.change(remove(2))],
+    ['this tab', ({ stages }: Awaited<ReturnType<typeof show>>) => void stages.remove(2)],
+  ])('Enter, Esc and Enter, after %s has deleted it', async (_, run) => {
+    const shown = await onSecond();
+    const { session, place, chain } = shown;
+    const answers = inOrder(shown);
+    run(shown);
+    await answers.waiting(1);
+    expect(place.stage).toBe(1); // at once
+    const first = session.setFilter('n > 9');
+    session.callBackFilter();
+    const second = session.setFilter('n > 5');
+    await answers.waiting(3);
+    for (let answer = 0; answer < 3; answer++) await answers.give();
+    answers.free();
+    expect([await first, await second]).toEqual([false, true]);
+    expect(chain()).toEqual([link(ODD), 'n > 5']);
+    expect(place).toMatchObject({ stage: 1, count: { matched: 497 }, isBroken: false });
+    await filters(shown);
+  });
+
+  it('the answers overtake each other', async () => {
+    const shown = await onSecond();
+    const { session, stages, place, change } = shown;
+    const answers = inOrder(shown);
+    await change(remove(2));
+    const wrong = session.setFilter('n >');
+    await answers.waiting(2);
+    await answers.give(1);
+    expect(await wrong).toBe(false);
+    const right = session.setFilter('n > 5');
+    await answers.waiting(2);
+    await answers.give(1);
+    await answers.give();
+    answers.free();
+    expect(await right).toBe(true);
+    expect(place).toMatchObject({ stage: 1, filter: { text: 'n > 5' }, count: { matched: 497 } });
+    expect(stages.countOf(place, 1)).toBeNull();
+    await filters(shown);
+  });
+
+  it.each([
+    ['a stage is deleted', 2, remove(2), 'n >', [link(ODD)], 500],
+    ['the only stage is deleted', 1, remove(1), 'n >', [], null],
+    ['a filter is another one', 2, edit(2, 'n > 900'), 'n >', [link(ODD), link('n > 900')], 50],
+    ['a filter is another one, and Esc', 2, edit(2, 'n > 900'), 'n > 5', [link(ODD), link('n > 900')], 50],
+  ])('old records do not pass for right: %s', async (_, stage, step, typed, within, matched) => {
+    const shown = await onSecond();
+    const { session, stages, place, change, chain, backend } = shown;
+    backend.reply = () => undefined;
+    await stages.show(stage);
+    await settle();
+    const { windows } = place;
+    const answers = inOrder(shown);
+    await change(step);
+    expect(place.count?.cancelled).toBe(true); // at once
+    const entered = session.setFilter(typed);
+    await answers.waiting(2);
+    await answers.give();
+    if (typed !== 'n >') session.callBackFilter();
+    await answers.give();
+    answers.free();
+    expect(await entered).toBe(false);
+    expect(place).toMatchObject({ opening: null, isBroken: true, count: { matched: 0, cancelled: true } });
+    expect(place.windows).toBe(windows);
+    session.tryAgain();
+    await until(() => place.windows !== windows, 'the right records');
+    await settle();
+    expect(chain() ?? []).toEqual(within);
+    expect(place).toMatchObject({
+      isBroken: false,
+      stage: stage === 2 && within.length === 2 ? 2 : place.stage,
+    });
+    expect(place.count?.matched ?? null).toBe(matched);
+    expect(place.count?.cancelled).toBeUndefined();
+  });
+
+  it('what is typed while this tab deletes it stays', async () => {
+    for (const enter of [false, true]) {
+      const { session, stages, place, backend, notices } = await onSecond();
+      session.draftFilter(enter ? 'n > 9' : 'n > 1');
+      backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
+      const deleted = stages.remove(2);
+      if (enter) backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      const entered = enter ? session.setFilter('n > 9') : session.draftFilter('n > 9');
+      backend.release();
+      await Promise.all([deleted, entered]);
+      await settle();
+      expect(place).toMatchObject({ stage: 1, draft: 'n > 9', isDraft: true, filter: { text: '' } });
+      expect(notices.length).toBe(enter ? 1 : 0); // "Press Enter to apply it"
+    }
   });
 
   it('that one is deleted, too', async () => {
@@ -1049,7 +1167,7 @@ it('an answer and an event cross', async () => {
 });
 
 it('a slow tree does not move the user', async () => {
-  const { session, stages, place, backend, change, top } = await show([add(ODD), add('n > 100', 1)]);
+  const { session, stages, place, backend, change } = await show([add(ODD), add('n > 100', 1)]);
   await stages.show(2);
   backend.reply = ({ op }) => (op === 'stages.get' ? 'hold' : undefined);
   await session.reload(place.file);
@@ -1064,7 +1182,8 @@ it('a slow tree does not move the user', async () => {
   expect(session.place).toMatchObject({ stage: null, stages: [] });
   expect(place).toMatchObject({ stage: null, stages: [] });
   session.activate(place.file);
-  await top('1');
+  await until(() => place.windows !== null, 'the lines');
+  await settle();
 
   // A stage that is made while the user goes away does not take the user back.
   await session.setFilter(ODD);
