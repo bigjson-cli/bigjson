@@ -10,9 +10,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bigjson::browse::shown_path;
+use bigjson::server::testing::{Hooks, field_room};
 use serde_json::{Value, json};
+use support::indexes::{
+    any_size, fields, gated, index, listed, logs, on_the_disk, pass_threads, ready, with_logs,
+};
 use support::program::Program;
-use support::server::{Place, numbered_lines};
+use support::server::{OpenPassesAtEnd, Place, numbered_lines, wait_until};
 use support::session::{forge, hello_that, id_of, indexed, only, open, state_in, state_of};
 use support::tab::Tab;
 
@@ -217,4 +221,89 @@ fn unused_is_old_or_orphaned() {
     assert_eq!(there_is(&old), [true, false]);
     assert_eq!(clear(&mut tab, "unused"), 0);
     assert_eq!(there_is(&old), [true, false]);
+}
+
+// ------------------------------------------------------------- indexes on fields
+
+#[test]
+fn a_file_that_is_closed_takes_its_indexes_along() {
+    let (hooks, gate) = gated();
+    let (server, mut tab, file) = with_logs(&logs(4), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    gate.open();
+    index(&mut tab, &file, &["level"]);
+    let folder = support::indexes::folder_of(&only(&server.place), 0);
+    let room = || field_room(server.running());
+    assert_eq!(room(), Some(on_the_disk(&server)));
+    // One is still being built, and a filter reads the other one.
+    gate.close();
+    tab.ask("index.create", fields(&file, &json!([]), &["ts"]));
+    wait_until("the build", || gate.waiting() == pass_threads());
+    tab.filter(&file, "level == \"error\"");
+    tab.ask("file.close", json!({ "file": file["id"] }));
+    wait_until("the end of the folder", || !folder.exists());
+    wait_until("the room", || room() == Some(0));
+    gate.open();
+    // Nobody brings it back.
+    wait_until("the end of the passes", || gate.waiting() == 0);
+    let file = tab.open("a.jsonl");
+    assert_eq!(file.get("indexes"), None);
+    assert!(!folder.exists());
+    assert_eq!(listed(&mut tab, &file, &json!([]))["fields"], json!([]));
+}
+
+#[test]
+fn room_comes_back() {
+    let (server, mut tab, file) = with_logs(&logs(3), any_size(Hooks::default()));
+    index(&mut tab, &file, &["level"]);
+    let place = server.stop();
+    drop(tab);
+    let args = ["--session", "b", "a.jsonl"];
+    let server = place.start_with(&args, any_size(Hooks::default()));
+    let file = indexed(&server)["files"][0].clone();
+    let mut tab = server.tab();
+    // Nobody has asked for an index yet.
+    assert_eq!(field_room(server.running()), None);
+    index(&mut tab, &file, &["level", "ts"]);
+    // That of the other session counts, too.
+    let same = |tab: &mut Tab, what: &str| {
+        let room = field_room(server.running());
+        assert_eq!(room, Some(on_the_disk(&server)), "{what}");
+        assert_eq!(storage(tab)["fieldIndexes"].as_u64(), room, "{what}");
+        room.expect("a number")
+    };
+    let all = same(&mut tab, "both sessions");
+    let a = id_of(&mut tab, "a");
+    // A duplicate has no indexes.
+    let copy = tab.ask("session.duplicate", json!({ "session": a, "name": "c" }));
+    assert_eq!(same(&mut tab, "a duplicate"), all);
+
+    // The first one was used long ago.
+    let session = server
+        .place
+        .folders()
+        .sessions
+        .join(a.as_str().expect("an id"));
+    let text = fs::read_to_string(session.join("session.jsonl")).expect("the state");
+    let used_at = state_in(&session)["usedAt"].to_string();
+    let old = text.replacen(&used_at, "1", 1);
+    fs::write(session.join("session.jsonl"), old).expect("it is written");
+    let freed = clear(&mut tab, "unused");
+    assert!(freed > 0);
+    let left = same(&mut tab, "unused indexes");
+    assert!(left < all);
+
+    // The duplicate builds its own when it is opened. Then it is deleted.
+    let own = tab.ask("hello", json!({}))["session"]["id"].clone();
+    tab.ask("session.open", json!({ "session": copy["id"] }));
+    let file = tab.ask("hello", json!({}))["files"][0].take();
+    ready(&mut tab, &file, &json!([]));
+    assert!(same(&mut tab, "the duplicate") > left);
+    tab.ask("session.open", json!({ "session": own }));
+    tab.ask("session.delete", json!({ "session": copy["id"] }));
+    assert_eq!(same(&mut tab, "a deleted session"), left);
+    let file = tab.ask("hello", json!({}))["files"][0].take();
+    ready(&mut tab, &file, &json!([]));
+    tab.ask("index.delete", fields(&file, &json!([]), &["ts"]));
+    assert!(same(&mut tab, "a deleted index") < left);
 }
