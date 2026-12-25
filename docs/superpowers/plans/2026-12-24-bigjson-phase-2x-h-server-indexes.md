@@ -121,6 +121,7 @@ Further decisions:
 - **The end of a build in line.** `index.updated` has a topic of its own for tabs that read slowly: a newer event takes the place of an older one, but one that says that nothing is being built any more gives way only to another such one.
 - **The answer to `index.rebuild` comes before the old build has ended.** The answer goes out in the step in which the new file takes the place of the old one, so that no event about the new one comes before it. The old build then ends within the chunk it is at. `rebuilding_during_a_build` failed now and then because it opened its gate in between; it waits for the first chunk of the new build now.
 - **An index of a list is `ready` after a new start only with all its chunks.** Only the last chunk of a file of lines is never kept.
+- **A file that goes on growing:** its new chunks are indexed at once, but count only up to the size that was saved last, at most once a minute (design spec, "Lost growth"). Until then a filter reads them, although the index is `ready`.
 - **`indexes` of a file** is what lies on the disk, with the part that serves all fields, as in `storage.get`.
 
 ## Measured
