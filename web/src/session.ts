@@ -12,6 +12,8 @@ import type {
   ContainerPath,
   ErrorReport,
   ExportAnswer,
+  ExportFormat,
+  ExportPreviewAnswer,
   FileChanged,
   FileId,
   FileKind,
@@ -19,10 +21,13 @@ import type {
   IndexProgress,
   Limits,
   MendHow,
+  MissingValue,
   OpenFile,
   OpenSession,
+  Prefs,
   PrefsSet,
   ProfileReady,
+  QueryAnalyzeAnswer,
   RecordId,
   SessionFiles,
   SessionId,
@@ -57,6 +62,7 @@ export type Topic =
   /** The filter that is applied, the text in the input, a refusal, a fault of the pass. */
   | 'filter'
   | 'count'
+  /** The filters or the queries that were used. */
   | 'history'
   /** The tree of the container on the screen, the stage that is shown, what is edited, a count. */
   | 'stages'
@@ -71,6 +77,15 @@ interface Opening {
   held?: LineRef;
   /** Goes to this stage. */
   stage?: Shown;
+}
+
+/** What an export and its preview have in common. */
+export interface ExportSettings {
+  format: ExportFormat;
+  query?: string;
+  missing?: MissingValue;
+  guard?: boolean;
+  excel?: boolean;
 }
 
 export type GoTarget = { number: number } | { fraction: number } | 'first' | 'last';
@@ -131,6 +146,15 @@ const missingOf = (saved: OpenSession | null): string =>
 /** What tells that something else may be on the screen. */
 const SCREEN_TOPICS: readonly Topic[] = ['frame', 'files', 'place', 'filter', 'stages'];
 
+/** Without the white space and the comments at its start. */
+const withoutSpace = (query: string) => query.replace(/^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)+/, '');
+
+/**
+ * Whether this text makes something of the records. White space, comments and `$` alone
+ * leave them as they are (Queries reference, "Steps, and what is not there").
+ */
+export const isQuery = (text: string): boolean => withoutSpace(withoutSpace(text).replace(/^\$/, '')) !== '';
+
 const nothing = () => {};
 const asError = (error: unknown): RequestError =>
   error instanceof RequestError ? error : new RequestError('internal', String(error));
@@ -161,12 +185,16 @@ export class Session {
   #going: { number: number } | null = null;
   #notice: string | null = null;
   #isStripFolded = false;
-  /** As the server told it last. */
+  /** As the server told them last. */
   #history: readonly HistoryEntry[] = [];
-  /** The user was told that it has no room, and it did not change since. */
-  #isHistoryFull = false;
+  #queries: readonly HistoryEntry[] = [];
+  /** The user was told that these have no room, and they did not change since. */
+  readonly #fullHistories = new Set<'filter' | 'query'>();
   /** The newest text that was sent for its colours, errors and completions. */
   #analyzed: symbol | null = null;
+  #analyzedQuery: symbol | null = null;
+  /** The newest preview of an export. */
+  #preview: AbortController | null = null;
   #viewsOpening = 0;
   /** The newest filter that the user asked for in each place, also when there is no answer yet. */
   readonly #wishes = new WeakMap<TabPlace, symbol>();
@@ -370,7 +398,7 @@ export class Session {
         this.look.wrap = prefs.wrap;
         this.look.colours = prefs.colours;
         this.#isStripFolded = prefs.stripFolded;
-        this.#history = prefs.history;
+        this.#takeHistories(prefs);
         this.#depth = prefs.depth ?? Number.POSITIVE_INFINITY;
         for (const file of this.#files) for (const { folds } of file.places) folds.depth = this.#depth;
         if (prefs.theme) this.#theme = prefs.theme;
@@ -625,7 +653,8 @@ export class Session {
       this.emit('session');
       if (isOther) {
         this.#history = [];
-        this.#isHistoryFull = false;
+        this.#queries = [];
+        this.#fullHistories.clear();
         this.emit('history');
         // What was not sent belongs to the session of before.
         this.#isUsed = false;
@@ -763,6 +792,11 @@ export class Session {
     // Not when it is only being drawn for the first time.
     if (this.#isUsed && place && place === this.#noted?.place && this.#noted.isDrawn) this.#moved();
     this.#noted = place && { place, isDrawn: place.anchor !== null };
+    this.#saveSoon();
+  }
+
+  /** The session does not know all that is shown. Only a tab that is used saves. */
+  #saveSoon(): void {
     if (!this.#saved || !this.#isUsed) return;
     this.#unsentSince ??= performance.now();
     this.#planSave();
@@ -1207,18 +1241,19 @@ export class Session {
       if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted);
       return false;
     }
-    if (wanted) this.#remember(wanted);
+    if (wanted) this.#remember('filter', wanted);
     return true;
   }
 
-  /** Puts an applied filter into the history. */
-  #remember(text: string): void {
-    this.#changeHistory({ key: 'historyUse', value: text }).catch((error) => {
-      // The filter counts for this tab, also when it cannot be stored. Only that the
-      // user has to make room is told, and once: not again with every filter.
+  /** Puts an applied filter, or a query that was exported, into its history. */
+  #remember(what: 'filter' | 'query', text: string): void {
+    const key = what === 'filter' ? 'historyUse' : 'queryUse';
+    this.#changeHistory(what, { key, value: text }).catch((error) => {
+      // It counts for this tab, also when it cannot be stored. Only that the user has to
+      // make room is told, and once: not again with every filter or export.
       const { code, message } = asError(error);
-      if (code !== 'filter' || this.#isHistoryFull) return;
-      this.#isHistoryFull = true;
+      if (code !== what || this.#fullHistories.has(what)) return;
+      this.#fullHistories.add(what);
       this.tell(message);
     });
   }
@@ -1260,7 +1295,7 @@ export class Session {
     place.refused = null;
     const wanted = text.trim();
     if (!(await this.stages.applyEdit(place, wanted))) return false;
-    this.#remember(wanted);
+    this.#remember('filter', wanted);
     return true;
   }
 
@@ -1318,41 +1353,129 @@ export class Session {
     return this.#analyzed === newest ? answer : null;
   }
 
-  /** Asks the server each time. Without an answer it is the list that was there last. */
+  /** Of a query, for the container on screen. `null` when a newer call was made or it failed. */
+  async analyzeQuery(text: string, cursor: number, format: ExportFormat): Promise<QueryAnalyzeAnswer | null> {
+    const { place } = this;
+    if (!place) return null;
+    const newest = Symbol('query.analyze');
+    this.#analyzedQuery = newest;
+    const fields = { file: place.file.info.id, container: place.path, text, cursor, format };
+    const answer = await this.client.request('query.analyze', fields).catch(() => null);
+    return this.#analyzedQuery === newest ? answer : null;
+  }
+
+  /** The filters that were used. */
   async history(): Promise<readonly HistoryEntry[]> {
-    const prefs = await this.client.request('prefs.get', {}).catch(() => null);
-    if (prefs) this.#history = prefs.history;
+    await this.#askHistories();
     return this.#history;
   }
 
-  async star(text: string, isStarred: boolean): Promise<void> {
-    const change = { key: 'historyStar', value: { text, starred: isStarred } } as const;
-    await this.#changeHistory(change).catch((error) => this.#tellError(asError(error)));
+  /** The queries that were exported. */
+  async queries(): Promise<readonly HistoryEntry[]> {
+    await this.#askHistories();
+    return this.#queries;
+  }
+
+  /** Asks the server each time. Without an answer they are the lists that were there last. */
+  async #askHistories(): Promise<void> {
+    const prefs = await this.client.request('prefs.get', {}).catch(() => null);
+    if (prefs) this.#takeHistories(prefs);
+  }
+
+  #takeHistories({ history, queries }: Prefs): void {
+    this.#history = history;
+    this.#queries = queries;
+  }
+
+  star(text: string, isStarred: boolean): Promise<void> {
+    return this.#askHistoryFor('filter', { key: 'historyStar', value: { text, starred: isStarred } });
+  }
+
+  starQuery(text: string, isStarred: boolean): Promise<void> {
+    return this.#askHistoryFor('query', { key: 'queryStar', value: { text, starred: isStarred } });
   }
 
   /** Those with a star stay. */
-  async clearHistory(): Promise<void> {
-    const change = { key: 'historyClear', value: {} } as const;
-    await this.#changeHistory(change).catch((error) => this.#tellError(asError(error)));
+  clearHistory(): Promise<void> {
+    return this.#askHistoryFor('filter', { key: 'historyClear', value: {} });
   }
 
-  async #changeHistory(change: PrefsSet): Promise<void> {
+  /** Those with a star stay. */
+  clearQueries(): Promise<void> {
+    return this.#askHistoryFor('query', { key: 'queryClear', value: {} });
+  }
+
+  /** What the user asks for: a refusal is told. */
+  async #askHistoryFor(what: 'filter' | 'query', change: PrefsSet): Promise<void> {
+    await this.#changeHistory(what, change).catch((error) => this.#tellError(asError(error)));
+  }
+
+  async #changeHistory(what: 'filter' | 'query', change: PrefsSet): Promise<void> {
     await this.client.request('prefs.set', change);
-    this.#isHistoryFull = false;
+    this.#fullHistories.delete(what);
     this.emit('history');
+  }
+
+  /** What was typed for an export. It stays with the container on screen, and in this tab. */
+  draftQuery(text: string): void {
+    const place = this.#place;
+    if (!place || text === place.queryDraft) return;
+    this.#moved();
+    place.queryDraft = text;
   }
 
   /**
    * Rejects with a `RequestError`; an aborted `signal` stops the writing. The export may
-   * be done by then, so also after an abort this settles with what the server says.
+   * be done by then, so also after an abort this settles with what the server says. A
+   * query that was used goes into the history, and stays with the container.
    */
   async exportMatches(
-    to: { format: FileKind; path?: string; overwrite?: boolean },
+    to: ExportSettings & { path?: string; overwrite?: boolean },
     signal: AbortSignal,
   ): Promise<ExportAnswer> {
-    const view = this.place?.windows?.view.id;
+    const place = this.#place;
+    const fields = { ...this.#exported(to), ...(to.excel && { excel: true }) };
+    const answer = await this.client.request('export', fields, signal, { waitsForEnd: true });
+    const used = to.query !== undefined && isQuery(to.query) ? to.query : null;
+    if (used !== null) this.#remember('query', used);
+    // The place may be gone by now, with its file or its session.
+    if (place && place.query !== used && this.#files.some(({ places }) => places.includes(place))) {
+      place.query = used;
+      place.file.isMoved = true;
+      this.#isUsed = true;
+      this.#saveSoon();
+    }
+    return answer;
+  }
+
+  /**
+   * The beginning of what an export with these settings would write. `null` when a newer
+   * call was made, which stops this one. Rejects with a `RequestError`.
+   */
+  async previewExport(settings: ExportSettings): Promise<ExportPreviewAnswer | null> {
+    this.#preview?.abort();
+    const newest = new AbortController();
+    this.#preview = newest;
+    try {
+      const fields = this.#exported(settings);
+      const answer = await this.client.request('export.preview', fields, newest.signal);
+      return this.#preview === newest ? answer : null;
+    } catch (error) {
+      if (this.#preview !== newest) return null;
+      throw error;
+    } finally {
+      if (this.#preview === newest) this.#preview = null; // there is nothing left to stop
+    }
+  }
+
+  /**
+   * The view on screen, and the settings that are not what the server does anyway. The mark
+   * for Excel is no part of a preview, so `exportMatches` adds it.
+   */
+  #exported<T extends ExportSettings>({ guard, excel: _, ...settings }: T) {
+    const view = this.#place?.windows?.view.id;
     if (view === undefined) throw new RequestError('not_open', 'These records are not open.');
-    return this.client.request('export', { view, ...to }, signal, { waitsForEnd: true });
+    return { view, ...settings, ...(guard === false && { guard }) };
   }
 
   /** The server has closed a view, because the file was reloaded. */
