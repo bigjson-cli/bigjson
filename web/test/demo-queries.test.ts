@@ -2,7 +2,7 @@
 // The query language of the demo server, on the cases of the Queries reference and on the
 // outputs of a JavaScript engine.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { QueryError, tokensOf } from '../src/demo/queries/lexer.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
 import { readPattern } from '../src/demo/queries/pattern.ts';
@@ -265,6 +265,60 @@ describe('patterns', () => {
     expect(
       examples.map(([source, flags, text]) => [source, flags, text, finds(source, flags, text)]),
     ).toEqual(examples);
+  });
+
+  it('a pattern that the browser cannot hold is refused when it is read', () => {
+    const large = 'This regular expression is too large';
+    const nested = (levels: number) => `${'[a~~'.repeat(levels)}b${']'.repeat(levels)}`;
+    for (const one of [
+      'a'.repeat(120_000),
+      nested(17),
+      `[${'[a]'.repeat(2_000)}]`,
+      nested(7).repeat(500),
+    ]) {
+      expect(readPattern(one, '')).toBe(large);
+    }
+    const query = `$.map(r => /${'é'.repeat(40_000)}/.test(r))`;
+    // One browser can hold it and another one not. Neither ends the export.
+    const message = errorOf(query)?.message;
+    if (message === undefined) expect(made(query, '"é"')).toBe('false\n');
+    else expect(message).toBe(large);
+    expect(finds(nested(3), '', 'b')).toBe(true);
+    expect(finds(`^[${'[a][^b]'.repeat(100)}]$`, '', 'b')).toBe(false);
+  });
+
+  it('a search that the browser cannot compile fails for its record alone', () => {
+    const { outputsOf } = openExport({ format: 'jsonl', query: '$.map(r => /zz/.test(r))' });
+    const search = vi.spyOn(RegExp.prototype, 'test').mockImplementation(function (
+      this: RegExp,
+      text: string,
+    ) {
+      if (this.source === 'zz') throw new SyntaxError('Regular expression too large');
+      return this.exec(text) !== null;
+    });
+    try {
+      expect(outputsOf({ text: '"zz"', number: 1 })).toBe('failed');
+    } finally {
+      search.mockRestore();
+    }
+    expect(outputsOf({ text: '"zz"', number: 1 })).toEqual(['true']);
+  });
+
+  it('properties have their names in many ways', () => {
+    for (const one of [
+      'Greek',
+      'isGreek',
+      'is_greek',
+      'IS Greek',
+      'sc=greek',
+      'is_sc=isGreek',
+      'Script:Grek',
+    ]) {
+      expect([one, finds(`^\\p{${one}}$`, '', 'α')]).toEqual([one, true]);
+    }
+    for (const one of ['=Lu', ':Greek', '!=Lu', '', 'is', 'isc', 'is_c', 'sc=', 'isis']) {
+      expect([one, readPattern(`\\p{${one}}`, '')]).toEqual([one, 'This regular expression is not valid']);
+    }
   });
 
   it('what cannot be the same is refused', () => {

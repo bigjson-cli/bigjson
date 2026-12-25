@@ -188,9 +188,18 @@ function buildNode(node: Node): Run {
         const text = plain(value(context), context.budget);
         if (typeof text !== 'string') return false;
         context.budget.read(text);
-        return pattern.test(text);
+        return search(pattern, text);
       };
     }
+  }
+}
+
+/** V8 can compile a pattern anew while it searches, and find it too large then. */
+function search(pattern: RegExp, text: string): boolean {
+  try {
+    return pattern.test(text);
+  } catch (error) {
+    throw error instanceof SyntaxError ? new Stop() : error;
   }
 }
 

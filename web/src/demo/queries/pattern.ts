@@ -24,6 +24,10 @@ class PatternError extends Error {}
  *   an escape with the flag `x`, as in `\x{4 1}`.
  * - The size of a pattern is guessed. One near the limit of the program, 10 MiB, can be too
  *   large for one of the two only.
+ * - So is a pattern that the browser cannot hold, such as one with 100,000 letters, and one whose
+ *   text for the browser would be very long: `~~` in `[…~~…]` in each other is written twice each
+ *   time, so that eight of them are too many. More than 500 classes in one class are too
+ *   many too: `[[a][b]…]`.
  * - The browser can have another version of Unicode, and so other letters among the newest.
  * - A search cannot be stopped in the browser. One that takes very long, such as
  *   `/^(a+)+$/` on many `a` and a `b`, holds up the page; the program needs no more time for it
@@ -36,13 +40,20 @@ export function readPattern(source: string, flags: string): RegExp | string {
   if (other) return `The flag "${other}" is not supported. Use i, m, s or x`;
   if (new Set(flags).size < flags.length) return NOT_VALID;
   try {
-    const { text, ignoresCase } = new PatternReader(source, flags).read();
+    const { text, ignoresCase, size } = new PatternReader(source, flags).read();
     // Not with `m` and `s`: what they change is written out.
-    return new RegExp(text, ignoresCase ? 'iv' : 'v');
+    const pattern = new RegExp(text, ignoresCase ? 'iv' : 'v');
+    // V8 compiles it only now, once for Latin letters and once for all: it can be too large still.
+    // That takes time, so it is done here only for a pattern that can be; see `search` in `run.ts`.
+    if (size > TRIED_SIZE || text.length > TRIED_TEXT) {
+      pattern.test('');
+      pattern.test('\u0100');
+    }
+    return pattern;
   } catch (error) {
     if (error instanceof PatternError) return error.message;
-    // The browser has limits of its own, for the size and the depth.
-    if (error instanceof SyntaxError || error instanceof RangeError) return NOT_VALID;
+    // What the reader below has written is well formed, so this is a limit of the browser.
+    if (error instanceof SyntaxError || error instanceof RangeError) return TOO_LARGE;
     throw error;
   }
 }
@@ -68,6 +79,16 @@ interface Settings {
 const DEPTH = 250;
 /** The program refuses a pattern that takes more. */
 const SIZE = 10 * 1024 * 1024;
+
+/** Up to these a pattern is not tried when it is read. */
+const TRIED_SIZE = 500_000;
+const TRIED_TEXT = 5_000;
+/** Longest text of one class with `&&`, `--` or `~~`, and of all of them together. */
+const COMBINED = 20_000;
+/** Longest text for the browser. */
+const WRITTEN = 1_000_000;
+/** Most classes in one class. V8 takes 50 KB and more for each. */
+const CLASSES = 1_000;
 
 const WORD = '\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{Join_Control}';
 const PERL: Record<string, string> = { d: '\\p{Nd}', s: '\\p{White_Space}', w: WORD };
@@ -131,14 +152,19 @@ const DEFERRED: Record<string, string> = { u: NOT_VALID, R: NOT_VALID };
 /** Properties that the browser has and the program has not. */
 const UNKNOWN = /^(?:Changes_When_NFKC_Casefolded|CWKCF|Cs|Surrogate)$/i;
 
+/** `isGreek` is `Greek`. But `isc` is a property of its own, which nobody has. */
+const withoutIs = (name: string): string =>
+  /^is[ _-]*c?[ _-]*$/i.test(name) ? 'isc' : name.replace(/^is[ _-]*/i, '');
+
 /** A property as the browser names it: the program does not care for case, blanks, `-` and `_`. */
 function propertyOf(typed: string): string | null {
-  const [, kind = '', value = ''] = /^(?:([^!:=]*)(?::|=))?(.*)$/s.exec(typed) ?? [];
-  const name = value.trim().replace(/[ -]+/g, '_');
+  const [, kind, value = ''] = /^(?:([^:=]*)[:=])?(.*)$/s.exec(typed) ?? [];
+  const wanted = kind === undefined ? null : withoutIs(kind).toLowerCase().replace(/[ _-]/g, '');
+  if (wanted === '') return null; // `\p{=Lu}`
+  const name = withoutIs(value).trim().replace(/[ -]+/g, '_');
   const title = name.toLowerCase().replace(/(?<![a-z])[a-z]/g, (letter) => letter.toUpperCase());
   const names = [title, name, name.toUpperCase()].filter((one) => !UNKNOWN.test(one));
   const kinds: Record<string, string[]> = {
-    '': ['', 'Script='],
     gc: ['gc='],
     generalcategory: ['gc='],
     sc: ['sc='],
@@ -146,8 +172,8 @@ function propertyOf(typed: string): string | null {
     scx: ['scx='],
     scriptextensions: ['scx='],
   };
-  const wanted = kind.toLowerCase().replace(/[ _-]/g, '');
-  const prefixes = Object.hasOwn(kinds, wanted) ? (kinds[wanted] ?? []) : [];
+  const prefixes =
+    wanted === null ? ['', 'Script='] : Object.hasOwn(kinds, wanted) ? (kinds[wanted] ?? []) : [];
   for (const prefix of prefixes) {
     for (const one of names) {
       if (/^\w+$/.test(one) && isProperty(prefix + one)) return prefix + one;
@@ -179,6 +205,8 @@ class PatternReader {
   readonly #cases = new Set<boolean>();
   /** Whether it asks for a place without a word on one side. */
   #hasNoWord = false;
+  /** How much text the classes with `&&`, `--` and `~~` have taken. */
+  #combined = 0;
   #at = 0;
   #settings: Settings;
   /** What only this server refuses. The program looks for other errors first. */
@@ -190,16 +218,16 @@ class PatternReader {
     this.#settings = { i: has('i'), m: has('m'), s: has('s'), x: has('x') };
   }
 
-  read(): { text: string; ignoresCase: boolean } {
+  read(): { text: string; ignoresCase: boolean; size: number } {
     const { text, depth, size } = this.#alternatives(0);
     if (this.#at < this.#chars.length) this.#fail(); // a `)` too many
     if (depth > DEPTH) this.#fail();
     if (this.#deferred !== null) this.#fail(this.#deferred);
-    if (size > SIZE) this.#fail(TOO_LARGE);
+    if (size > SIZE || text.length > WRITTEN) this.#fail(TOO_LARGE);
     if (this.#cases.size > 1) this.#fail();
     // V8 also looks for these between the two halves of a pair, unless it is led there.
     const isLed = this.#hasNoWord;
-    return { text: isLed ? `^[^]*?(?:${text})` : text, ignoresCase: this.#cases.has(true) };
+    return { text: isLed ? `^[^]*?(?:${text})` : text, ignoresCase: this.#cases.has(true), size };
   }
 
   #fail(message = NOT_VALID): never {
@@ -537,7 +565,7 @@ class PatternReader {
         size: Math.max(SIZES.range, ...items.map(({ size }) => size)),
       };
       items = [];
-      return left ? combine(left, sign, right) : right;
+      return left ? this.#combine(left, sign, right) : right;
     };
     for (;;) {
       this.#skip();
@@ -548,8 +576,6 @@ class PatternReader {
       if (found) {
         left = joined();
         sign = found;
-        // `~~` is written twice each time.
-        if (left.text.length > 100_000) this.#fail(TOO_LARGE);
       } else if (char === '[') {
         const ascii = this.#ascii();
         if (ascii) add(ascii);
@@ -561,6 +587,7 @@ class PatternReader {
     }
     this.#at += 1;
     const { text, depth, size } = joined();
+    if (text.split('[').length > CLASSES) this.#fail(TOO_LARGE);
     return {
       text: isNegated ? `[^${text}]` : text,
       depth: depth + 1,
@@ -610,11 +637,15 @@ class PatternReader {
     this.#at += 1;
     return { type: 'char', char };
   }
-}
 
-/** Two classes with `&&`, `--` or `~~` between them. */
-function combine(left: Part, sign: string, right: Part): Part {
-  const [a, b] = [left.text, right.text];
-  const text = sign === '~~' ? `[[${a}--${b}][${b}--${a}]]` : `[${a}${sign}${b}]`;
-  return { text, depth: Math.max(left.depth, right.depth) + 1, size: left.size + right.size };
+  /** Two classes with `&&`, `--` or `~~` between them. */
+  #combine(left: Part, sign: string, right: Part): Part {
+    const [a, b] = [left.text, right.text];
+    // Before it is made: with `~~` each side stands in it twice.
+    const length = (a.length + b.length) * (sign === '~~' ? 2 : 1);
+    this.#combined += length;
+    if (length > COMBINED || this.#combined > WRITTEN) this.#fail(TOO_LARGE);
+    const text = sign === '~~' ? `[[${a}--${b}][${b}--${a}]]` : `[${a}${sign}${b}]`;
+    return { text, depth: Math.max(left.depth, right.depth) + 1, size: left.size + right.size };
+  }
 }
