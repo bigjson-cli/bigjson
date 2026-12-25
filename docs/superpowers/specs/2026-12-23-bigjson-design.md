@@ -503,13 +503,13 @@ All records                      2,000,000
 
 - A stage has a parent, a filter of [Conditions](#8-conditions-and-the-filter-pass), and a name if the user gives one. Without a name it is shown by its filter.
 - Its records are those of its parent that match its filter. The top of each tree is the container itself, with all its records.
-- **The rest. Decision (owner):** Beside a stage, the user can open its counterpart: the records of the parent that the filter did not match, broken ones included. So a pile of records can be sorted away kind by kind until nothing is left.
+- **The rest. Decision (owner):** Beside a stage, the user can open its counterpart: the records of the parent that the filter did not match, broken ones included, and those above 64 MiB, which no filter can read. So a pile of records can be sorted away kind by kind until nothing is left.
 - The stages of one container form a tree. Each container of each file has its own tree.
 - **Limits:** a chain is at most 20 stages deep, and a tree has at most 500 stages.
 
 ### How it is answered
 
-**Decision:** a stage keeps no list of its records. Its view is a view with a filter, whose condition is the conditions of the chain joined: each must hold, and for a "rest" stage the condition must not. So windows, the count, the marks on the scrollbar, export, growth of the file and field indexes work as for one filter, and a stage is right again by itself after the file has changed. A pass tests a record against the chain from the top and stops at the first stage that drops it.
+**Decision:** a stage keeps no list of its records. Its view is a view with a filter, whose condition is the conditions of the chain joined: each must be true, and for a "rest" stage the condition must be **not true**: false or unknown. That is not the `not` of the language, for which unknown stays unknown. So windows, the count, the marks on the scrollbar, export, growth of the file and field indexes work as for one filter, and a stage is right again by itself after the file has changed. A pass tests a record against the chain from the top and stops at the first stage that drops it.
 
 - The text that is marked in the rows is that of the stage's own filter.
 - A filter that does not parse cannot become a stage.
@@ -535,7 +535,7 @@ All records                      2,000,000
 
 ### Protocol
 
-`spec` of `view.open` gets `within?`: the chain above, as a list of `{text, rest?}` from the top. `session.save` carries the trees: for each place `stages` (`id`, `parent?`, `name?`, `text`, `rest?`, `anchor?`, `fraction`) and `stage?`, the one on the screen. The rows are in [section 12](#12-server-and-protocol).
+`spec` of `view.open` gets `within?`: the chain above, as a list of `{text, rest?}` from the top. The tree of a container is read with `stages.get` and changed in steps with `stages.change`; `stages.updated` tells the other tabs, and `stages.text` gives a chain as one condition. `session.save` carries the trees: for each place `stages` (`id`, `parent?`, `name?`, `text`, `rest?`, `anchor?`, `fraction`) and `stage?`, the one on the screen. The rows are in [section 12](#12-server-and-protocol).
 
 ## 9. Schema check
 
@@ -859,7 +859,7 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `file.open` | `path`, `as?` | `file` (`id`, `path`, `name`, `kind`, `size`, `pending`, `records`, `input?`) | 1 |
 | `file.close` | `file` | empty | 1 |
 | `file.reload` | `file`, `as?` | `file` | 1 |
-| `view.open` | `file`, `container`, `spec` | `view` (`id`, `kind`: `list` or `object`, `records`, `start`, `end`, `highlights?`, `unindexed?`) | 1; specs from 2 and 4; `unindexed` from 2x |
+| `view.open` | `file`, `container`, `spec` | `view` (`id`, `kind`: `list` or `object`, `records`, `start`, `end`, `highlights?`, `unindexed?`) | 1; specs from 2 and 4; `unindexed` from 2x; `within` in `spec` from 2z |
 | `view.window` | `view`, `from`, `dir`, `count`, `inclusive`, `whole?` | `records`, `end`, `checked`, `rev`, `syntaxError?` | 1 |
 | `view.hint` | `view`, `anchor`, `keep?`, `focus?` | empty | 1 |
 | `view.close` | `view` | empty | 1 |
@@ -876,13 +876,16 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `session.rename` | `session`, `name` | empty | 2x |
 | `session.duplicate` | `session`, `name` | `id` | 2x |
 | `session.delete` | `session` | empty | 2x |
-| `session.save` | `view` (`active`, `places`: `file`, `container`, `filter?`, `anchor?`, `fraction`) | empty | 2x |
+| `session.save` | `view` (`active`, `places`: `file`, `container`, `filter?`, `anchor?`, `fraction`, from 2z `stages?` (`id`, `parent?`, `name?`, `text`, `rest?`, `anchor?`, `fraction`) and `stage?`) | empty | 2x |
 | `session.mend` | `files`, `how`: `open`, `move` or `remove`, `path?` | empty | 2x |
 | `index.list` | `file`, `container` | `file`, `container`, `records`, `fields`, `refused?` | 2x |
 | `index.create` | `file`, `container`, `fields` | empty | 2x |
 | `index.rebuild` | `file` | empty | 2x |
 | `index.stop` | `file`, `container` | empty | 2x |
 | `index.delete` | `file`, `container`, `fields` | empty | 2x |
+| `stages.get` | `file`, `container` | `stages` (`id`, `parent?`, `name?`, `text`, `rest?`) | 2z |
+| `stages.change` | `file`, `container`, `change` | `stage?` (after `add`), `stages` | 2z |
+| `stages.text` | `within` | `text` | 2z |
 | `storage.get` | | `folder`, `cache`, `copies`, `sessions`, `fieldIndexes`, `fieldIndexesMax`, `unused` | 2x |
 | `storage.clear` | `what`: `cache`, `copies` or `unused` | `freed` | 2x |
 | `change.add` | `file`, `change` | `seq`, `id?` (of a new record) | 3 |
@@ -906,6 +909,10 @@ Details:
 - **`profile.get`** answers with the profile that is there. If none is there yet, it waits for the first one. The page sends it when it shows a container, and again on `profile.ready` for the container on screen.
 - **`analyze`.** A newer one ends the older ones of the same tab with the error `cancelled`.
 - **`spec`** is `null`, or `{mode: "filter", text}`, or `{mode: "schema", schema, show: "violations" | "matches", kind?}`. `schema` is text. Opening a view is what "applying the filter" means: the server notes the change state, for rule 2 of section 10. A filter text that is empty or only white space counts as `null`. Until phase 4, `mode: "schema"` is refused with `internal` and "This version of bigjson cannot do this yet."
+- **`within`**, from phase 2z: a filter spec is `{mode: "filter", text, within?}`. `within` is the chain of stages down to the one on the screen, from the top, as a list of `{text, rest?}`; only their records are tested against `text`. `text` may be empty then: the view shows the stage. When `text` is empty and there is no `within`, the spec counts as `null`.
+- **`change`** of `stages.change` is `{kind: "add", parent?, text, rest?}`, `{kind: "edit", stage, text}`, `{kind: "rename", stage, name?}` or `{kind: "delete", stage}`. An `add` of a stage that the parent has already changes nothing and names that one. `edit` changes a stage and its rest. `delete` takes all below it.
+- **Stages** work without a session and with `--read-only`. In a list of stages a parent stands before its children. An id is never given twice in a tree while the file is open.
+- **`stages.text`** gives a chain as one condition with the same records.
 - **`view.open`** with a filter compiles it first. If that fails, the answer is the error `filter` or `regex`, no view is made, and the other views of the tab stay.
 - **`highlights`** of a view are the texts to mark in its records (Conditions reference, section 9), in the order of the condition: `{kind: "text", text, ignoreCase}` or `{kind: "pattern", pattern, flags}`. It is left out when there are none.
 - **`from`** is `{id}`, `{fraction}` or `{number}`. `{number}` serves "Go to"; if the index has not reached that record, the answer is pending ("Rules for windows" below). `dir` is 1 or -1. `inclusive` says whether the record named by `from` may be in the answer.
@@ -1012,8 +1019,9 @@ An entry in `change.list` has `seq`, `kind`, and what the Changes drawer shows: 
 | `file.changed` | `file`, `what`: `grown`, `changed` or `gone`; `added?`, `canSaveAs` | A pass that stops because the file changed sends no `error` of its own. |
 | `save.progress` | `file`, `written`, `total`, `done`, `anchors?` | to all tabs. The last one has `done: true` and the tab's own `anchors`. |
 | `session.updated` | `session` or `null` | to all tabs, when a session was opened, made, left or renamed, or its `missing` has changed; after the `files.updated` that belongs to it. Closing files that are open does not change it, so nothing is sent then. The asking tab gets it after its answer. Phase 2x. |
+| `stages.updated` | `file`, `container`, `stages` | to all tabs except the one that asked, when the tree of a container has changed. Phase 2z. |
 | `index.updated` | as the answer to `index.list` | to the tabs that have a view on the container. At most 10 a second for each container; the last one, when nothing is being built any more, is always sent. The progress of a record index stays in `index.progress`. Phase 2x. |
-| `error` | `re?`, `code`, `message`, `view?`, `file?`, `span?` | `message` is a sentence for the user. `span` (`start`, `end`) is the part of the filter text to underline, only with the codes `filter` and `regex`. An `error` that answers a request carries `re` and neither `view` nor `file`. One that answers no request carries `view` or `file` when it is about one, and neither otherwise: a file from the command line that cannot be opened, preferences that cannot be read. These two are sent to the first tab only, right after its answer to `hello`. Of the files that cannot be opened, the first tab hears of at most 3 and of the number of the others; the terminal names all. A fault of standard input that shows later goes to all tabs (section 14). A message whose `id` cannot be read is answered with `bad_request` without `re`. |
+| `error` | `re?`, `code`, `message`, `view?`, `file?`, `span?`, from 2z `link?` | `message` is a sentence for the user. `span` (`start`, `end`) is the part of the filter text to underline, only with the codes `filter` and `regex`. `link` is the place in `within`, from 0, of the filter that is wrong; `span` counts in its text then. An `error` that answers a request carries `re` and neither `view` nor `file`. One that answers no request carries `view` or `file` when it is about one, and neither otherwise: a file from the command line that cannot be opened, preferences that cannot be read. These two are sent to the first tab only, right after its answer to `hello`. Of the files that cannot be opened, the first tab hears of at most 3 and of the number of the others; the terminal names all. A fault of standard input that shows later goes to all tabs (section 14). A message whose `id` cannot be read is answered with `bad_request` without `re`. |
 
 ### Preferences
 
@@ -1436,6 +1444,7 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | A name that is not allowed (`bad_name`), or is taken (`exists`) | "A name has 1 to 64 characters, without `/` and `\`", or "There is a session `<name>` already" | Refuses |
 | An export runs while the user leaves a session, or the open session is to be deleted (`busy`) | "An export is running. Stop it and switch?" | Waits for `force` |
 | The state of the open session cannot be written when the user opens, makes or leaves a session (`busy`) | Title "The session cannot be saved", text "The session `<name>` cannot be saved: … Switch and lose what changed?", buttons "Cancel" and "Switch anyway" | Waits for `force` |
+| A stage that cannot be added or changed (`stage_refused`) | The reason: "A chain has at most 20 stages", "A list has at most 500 stages. Delete some first.", "The filters of these stages are too long together. Delete some stages first.", "There is a stage with this filter already", or "This stage is no longer there" | Refuses; the tree stays as it was |
 | Something that needs a session, without one (`no_session`) | "Indexes are kept in a session", with "Save as session…" | Refuses |
 | A field that cannot be indexed (`index_refused`) | The reason: the limit, or that the file is small | Refuses |
 | No space while an index is built (`no_space` in `index.updated`) | "There is not enough space for the index" at the index, with "Go on" | Stops building; what is built stays |
