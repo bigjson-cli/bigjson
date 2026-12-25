@@ -604,11 +604,13 @@ pub(super) fn outcome(filtered: &Filtered) -> (Outcome, f64) {
     let mut in_order = filtered.in_order();
     let mut records = Vec::new();
     let cancel = Cancel::new();
-    in_time("the search", &cancel, || {
-        while let Some(more) = in_order.next(&cancel).expect("it reads") {
+    let read = in_time("the search", &cancel, || {
+        while let Some(more) = in_order.next(&cancel)? {
             records.extend(more);
         }
+        Ok::<_, Error>(())
     });
+    read.expect("it reads");
     let outcome = Outcome {
         matched: count.matched,
         checked: count.checked,
