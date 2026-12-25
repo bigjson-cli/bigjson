@@ -472,3 +472,157 @@ describe('the sidebar', () => {
     expect(press('Tab')).toBe(true);
   });
 });
+
+describe('a key that is held, and two presses', () => {
+  const CHAIN: StageChange[] = Array.from({ length: 12 }, (_, n) => ({
+    ...{ kind: 'add' as const, text: `n > ${n}` },
+    ...(n > 0 && { parent: n }),
+  }));
+
+  const held = async (name: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', {
+      ...{ key: name, bubbles: true, cancelable: true, repeat: true },
+      ...init,
+    });
+    (document.activeElement ?? document.body).dispatchEvent(event);
+    await settle();
+    return event.defaultPrevented;
+  };
+
+  it('held Delete takes one stage, not the chain', async () => {
+    const { key, rows, place, dialog } = await show(CHAIN);
+    rows()[0]?.focus();
+    await key('End');
+    await key('Delete');
+    for (let n = 0; n < 20; n++) expect(await held('Delete')).toBe(true);
+    expect(place.stages.length).toBe(11);
+    expect(dialog()).toBeNull();
+  });
+
+  it('no other key that changes something repeats', async () => {
+    const { key, row, rows, place, dialog, items, backend } = await show();
+    await key('t');
+    row('errors').focus();
+    const before = backend.count('view.open');
+    for (const name of ['Enter', ' ', 'F2', 'e', 'E', 'ContextMenu']) expect(await held(name)).toBe(true);
+    expect(await held('F10', { shiftKey: true })).toBe(true);
+    expect([place.stage, place.editing, dialog(), items()]).toEqual([null, null, null, []]);
+    expect(backend.count('view.open')).toBe(before);
+    // The arrows do.
+    await held('ArrowDown');
+    expect(document.activeElement).toBe(rows()[2]);
+  });
+
+  it('a second Delete before the answer sends nothing', async () => {
+    const { row, key, backend, session, place } = await show();
+    const notices: (string | null)[] = [];
+    session.on('notice', () => notices.push(session.notice));
+    backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
+    row('the rest').focus();
+    await key('Delete');
+    await key('Delete');
+    expect(backend.count('stages.change')).toBe(1);
+    backend.release();
+    await settle();
+    expect(place.stages.map(({ id }) => id)).toEqual([1, 2, 3, 5]);
+    expect(notices).toEqual([]);
+  });
+
+  it('nothing is done to a stage below one that is being deleted', async () => {
+    const { row, key, backend, dialog, place } = await show();
+    backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
+    row('service == "pay"').focus();
+    await key('Delete');
+    button('Delete', dialog() as Element).click();
+    await settle();
+    row('the rest').focus();
+    for (const name of ['Delete', 'F2', 'e', 'Enter']) await key(name);
+    expect(backend.count('stages.change')).toBe(1);
+    expect([dialog(), place.editing, place.stage]).toEqual([null, null, null]);
+  });
+
+  it('the rest is asked for once', async () => {
+    const { row, item, backend } = await show();
+    backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
+    for (let n = 0; n < 2; n++) {
+      row('service == "auth"').querySelector('button')?.click();
+      item('The rest').click();
+      await settle();
+    }
+    expect(backend.count('stages.change')).toBe(1);
+  });
+});
+
+describe('what else is guarded', () => {
+  it('a count that comes alone fills the row', async () => {
+    const { row, session, backend } = await show();
+    backend.keepsBack = (message) => 'ev' in message && message.ev === 'view.count';
+    await session.stages.show(1);
+    await settle();
+    expect(row('errors').querySelector('.count')?.textContent).toBe('…');
+    backend.letIn();
+    await settle();
+    expect(row('errors').querySelector('.count')?.textContent).toBe('50');
+  });
+
+  it('Rename pressed twice renames once', async () => {
+    const { row, key, dialog, backend } = await show();
+    row('errors').focus();
+    await key('F2');
+    (dialog()?.querySelector('input') as HTMLInputElement).value = 'x';
+    const press = button('Rename', dialog() as Element);
+    press.click();
+    press.click();
+    await settle();
+    expect(backend.count('stages.change')).toBe(1);
+  });
+
+  it('the focus on More goes to More of the next row', async () => {
+    const { row, change } = await show();
+    row('n > 10').querySelector('button')?.focus();
+    await change({ kind: 'delete', stage: 3 });
+    expect(document.activeElement).toBe(row('the rest of n > 10').querySelector('button'));
+  });
+
+  it('a window that narrows does not leave the focus in the closed sidebar', async () => {
+    const { row } = await show();
+    row('errors').focus();
+    setWidth(600);
+    await settle();
+    expect($('main').classList.contains('no-side')).toBe(true);
+    expect(document.activeElement).toBe($('viewport'));
+  });
+
+  it('a name stands without the marks that turn text around', async () => {
+    const { change, rows, row, key, dialog } = await show();
+    await change({ kind: 'rename', stage: 1, name: '\u202egnp.x' });
+    expect(rows()[1]?.textContent).not.toContain('\u202e');
+    expect(rows()[1]?.getAttribute('aria-label')).not.toContain('\u202e');
+    row('\ufffdgnp.x').focus();
+    await key('Delete');
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('Delete \ufffdgnp.x?');
+    expect(dialog()?.getAttribute('aria-label')).toBe('Delete \ufffdgnp.x?');
+  });
+});
+
+describe('a window that narrows under a dialog or a menu', () => {
+  it('does not get the focus back into the closed sidebar', async () => {
+    const { row, key, dialog } = await show();
+    row('errors').focus();
+    await key('F2');
+    setWidth(600);
+    await settle();
+    button('Cancel', dialog() as Element).click();
+    expect(document.activeElement).toBe($('viewport'));
+  });
+
+  it('nor from a menu', async () => {
+    const { row, key } = await show();
+    row('errors').focus();
+    await key('ContextMenu');
+    setWidth(600);
+    await settle();
+    await key('Escape');
+    expect(document.activeElement).toBe($('viewport'));
+  });
+});

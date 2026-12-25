@@ -6,10 +6,32 @@ import { openMenu, type Popover } from './layers.ts';
 import type { StageId } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { labelOf, type Shown, wayTo } from './stages.ts';
+import { NARROW } from './topbar.ts';
 
 /** So much of a label and of a filter goes into an element: a filter can have 1 MiB. */
 const LABEL_SHOWN = 200;
 const TITLE_SHOWN = 1_000;
+
+/**
+ * A name or a filter as it stands on the page: cut, and without what is no sign there or
+ * turns the direction of the text around it.
+ */
+export const shownText = (text: string, length: number): string =>
+  cut(text, length).replace(/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu, '\ufffd');
+
+/** A key that is held presses nothing here again: what it presses changes something. */
+export function noRepeats(element: Element): void {
+  element.addEventListener('keydown', (event) => {
+    const { key, repeat } = event as KeyboardEvent;
+    if (repeat && (key === 'Enter' || key === ' ')) event.preventDefault();
+  });
+}
+
+/** For the focus of something that goes. Without a file it is the button that opens one. */
+export function focusView(session: Session): void {
+  if (session.active) session.view.focus();
+  else $('empty-open').focus();
+}
 
 /** A part of the chain. */
 interface Part {
@@ -19,6 +41,11 @@ interface Part {
   title: string;
   count: string;
 }
+
+/** The parts that go into the menu when there is no room. */
+const middleOf = (parts: readonly Part[]) => parts.slice(1, -2);
+/** What of parts stays the same while they are counted. */
+const namesOf = (parts: readonly Part[]) => JSON.stringify(parts.map(({ count: _, ...one }) => one));
 
 const textOf = (count: number | null) => (count === null ? '…' : formatCount(count));
 
@@ -31,8 +58,8 @@ function partsOf(session: Session): Part[] {
     const title = one.rest ? `The rest of ${one.text}` : one.text;
     return {
       stage: one.id,
-      label: cut(labelOf(stages, one), LABEL_SHOWN),
-      title: cut(title, TITLE_SHOWN),
+      label: shownText(labelOf(stages, one), LABEL_SHOWN),
+      title: shownText(title, TITLE_SHOWN),
       count: '',
     };
   });
@@ -54,8 +81,16 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
 
   /** What is drawn, without the counts, which are written into it. */
   let drawn = '';
-  /** The menu of the middle parts, and how its rows were made. */
+  /** The menu of the middle parts, and of which parts it was made. */
   let menu: { popover: Popover; made: string } | null = null;
+  /** The button `…`. It stays the same element, so that its menu can stay open. */
+  const more: HTMLButtonElement = h(
+    'button.chain-part.chain-more',
+    { type: 'button', 'data-stage': 'more', 'aria-haspopup': 'menu', onclick: () => openMiddle() },
+    '…',
+  );
+  noRepeats(nav);
+  noRepeats(next);
 
   const currentStage = (): Shown => session.place?.stage ?? null;
 
@@ -76,31 +111,24 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
 
   const separator = () => h('span.chain-sep', { 'aria-hidden': 'true' }, '›');
 
-  function moreButton(hidden: readonly Part[]): HTMLButtonElement {
-    const open = () => {
-      const popover = openMenu(
-        more,
-        hidden.map((part) => ({
-          label: part.label,
-          hint: part.count,
-          run: () => void session.stages.show(part.stage),
-        })),
-        { label: 'Stages between' },
-      );
-      menu = { popover, made: JSON.stringify(hidden) };
-    };
-    const more: HTMLButtonElement = h(
-      'button.chain-part.chain-more',
+  function openMiddle(): void {
+    const hidden = middleOf(partsOf(session));
+    const popover = openMenu(
+      more,
+      hidden.map((part) => ({
+        label: part.label,
+        hint: part.count,
+        run: () => void session.stages.show(part.stage),
+      })),
       {
-        type: 'button',
-        'data-stage': 'more',
-        'aria-haspopup': 'menu',
-        'aria-label': `${formatCount(hidden.length)} more stages`,
-        onclick: open,
+        label: 'Stages between',
+        onClose: () => {
+          menu = null;
+        },
       },
-      '…',
     );
-    return more;
+    noRepeats(popover.el);
+    menu = { popover, made: namesOf(hidden) };
   }
 
   function fill(parts: readonly Part[], isShort: boolean): void {
@@ -110,7 +138,8 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     let tail = rest;
     if (isShort) {
       tail = rest.slice(-2);
-      items.push(separator(), moreButton(rest.slice(0, -2)));
+      more.setAttribute('aria-label', `${formatCount(middleOf(parts).length)} more stages`);
+      items.push(separator(), more);
     }
     for (const part of tail) items.push(separator(), button(part));
     list.replaceChildren(...items);
@@ -123,6 +152,11 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
       const count = element.querySelector('.count');
       if (part && count && count.textContent !== part.count) count.textContent = part.count;
     }
+    const hints = menu?.popover.el.querySelectorAll('.hint') ?? [];
+    for (const [index, hint] of [...hints].entries()) {
+      const count = middleOf(parts)[index]?.count;
+      if (count !== undefined && hint.textContent !== count) hint.textContent = count;
+    }
   }
 
   function draw(isResized = false): void {
@@ -130,9 +164,9 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     const made = JSON.stringify([currentStage(), parts.map(({ count: _, ...one }) => one)]);
     nav.hidden = parts.length === 0;
     // A menu of parts that are others now, or of another place, does not stay.
-    if (menu && JSON.stringify(parts.slice(1, -2)) !== menu.made) closeMenu();
+    if (menu && namesOf(middleOf(parts)) !== menu.made) closeMenu();
+    writeCounts(parts); // of what stands now, also in an open menu
     if (made === drawn && !isResized) {
-      writeCounts(parts);
       // The count of a part can make it wider.
       if (list.querySelector('.chain-more') === null && isTooWide()) redraw(parts);
       return;
@@ -146,21 +180,22 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
   /** It gives the focus back to its button. */
   function closeMenu(): void {
     menu?.popover.close();
-    menu = null;
   }
 
   function redraw(parts: readonly Part[]): void {
-    closeMenu(); // its button is drawn anew
     const focused = document.activeElement;
-    const had = focused instanceof HTMLElement && list.contains(focused) ? focused.dataset.stage : null;
+    const isInMenu = menu?.popover.el.contains(focused) ?? false;
+    let had = focused instanceof HTMLElement && list.contains(focused) ? focused.dataset.stage : null;
+    if (isInMenu) had = 'more';
     list.classList.add('full');
     fill(parts, false);
     // With a top and two more, nothing is between them.
     if (parts.length > 3 && isTooWide()) fill(parts, true);
     list.classList.remove('full');
-    if (had === null || had === undefined) return;
+    if (!list.contains(more)) closeMenu(); // there is room for all of them now
+    if (had === null || had === undefined || (isInMenu && menu)) return;
     if (nav.hidden) {
-      $('viewport').focus();
+      focusView(session);
       return;
     }
     const buttons = [...list.querySelectorAll<HTMLElement>('button')];
@@ -173,7 +208,9 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     const hadFocus = document.activeElement === next;
     next.disabled = !place || place.editing !== null || place.draft.trim() === '';
     // A button that is off cannot keep the focus. The next filter is typed in the bar.
-    if (hadFocus && next.disabled) input.focus();
+    if (!hadFocus || !next.disabled) return;
+    if (session.active) input.focus();
+    else focusView(session);
   }
 
   function showEditing(): void {
@@ -182,12 +219,32 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     const stage = place?.stages.find(({ id }) => id === edited);
     const text =
       place && stage
-        ? `Editing ${cut(labelOf(place.stages, stage), LABEL_SHOWN)} · Enter changes it, Esc leaves it`
+        ? `Editing ${shownText(labelOf(place.stages, stage), LABEL_SHOWN)} · Enter changes it, Esc leaves it`
         : '';
     if (note.textContent !== text) note.textContent = text;
   }
 
   next.onclick = () => void session.stages.next();
+
+  // `N` is handled elsewhere, after this. A field takes each repeat.
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      const isField = (event.target as Element).matches?.('input, textarea, select, [contenteditable]');
+      if (event.repeat && event.key.toLowerCase() === 'n' && !isField) event.preventDefault();
+    },
+    { capture: true, signal },
+  );
+
+  // A narrower window closes the sidebar, and the focus must not stay in it.
+  matchMedia(NARROW).addEventListener(
+    'change',
+    () => {
+      const isInTree = $('stages-panel').contains(document.activeElement);
+      if (isInTree && $('main').classList.contains('no-side')) focusView(session);
+    },
+    { signal },
+  );
 
   // Before the bar, which would apply the filter and nothing else.
   $('query-box').addEventListener(
@@ -199,6 +256,7 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
       if (input.getAttribute('aria-expanded') === 'true') return;
       event.preventDefault();
       event.stopPropagation();
+      if (event.repeat) return;
       // As after `Enter`: no list of completions is to come for this text.
       input.dispatchEvent(new FocusEvent('blur'));
       void session.stages.next();

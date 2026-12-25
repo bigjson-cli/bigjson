@@ -5,7 +5,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { TabPlace } from '../src/files.ts';
 import { until } from './backend.ts';
-import { settle } from './connect.ts';
+import { connect, settle } from './connect.ts';
 import { closePages, openPage } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
@@ -129,7 +129,7 @@ describe('the chain', () => {
     expect(labels()).toEqual(['All records', 'n >= 0', 'n >= 1', 'n >= 2']);
   });
 
-  it('the menu closes when its button is drawn anew', async () => {
+  it('the menu stays open while other parts are drawn anew', async () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
       return this.id === 'stage-chain' ? 300 : 0;
     });
@@ -142,11 +142,13 @@ describe('the chain', () => {
     parts()[1]?.focus();
     parts()[1]?.click();
     expect(items()).toBe(2);
+    const item = document.activeElement;
     // The last part gets another label: all are drawn anew.
     await session.stages.rename(4, 'last one');
     await settle();
-    expect(items()).toBe(0);
-    expect(document.activeElement).toBe(parts()[1]);
+    expect(parts().at(-1)?.textContent).toContain('last one');
+    expect(items()).toBe(2);
+    expect(document.activeElement).toBe(item);
   });
 
   it('the focus is not lost', async () => {
@@ -310,5 +312,168 @@ describe('an edit', () => {
     await settle();
     expect([place.editing, input.value]).toEqual([null, '']);
     expect(document.activeElement).toBe($('viewport'));
+  });
+});
+
+/** Nothing is laid out here: every part is 100px wide, and the chain 300px. */
+function narrowChain() {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.id === 'stage-chain' ? 300 : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.querySelectorAll('button').length * 100;
+  });
+}
+
+const menuItems = () => [...document.querySelectorAll<HTMLButtonElement>('.popover [role="menuitem"]')];
+const hints = () => menuItems().map((item) => item.querySelector('.hint')?.textContent);
+
+describe('the menu of the middle parts', () => {
+  const long = async () => {
+    narrowChain();
+    const page = await show();
+    for (let n = 0; n < 4; n++) await page.make(`n >= ${n * 10}`);
+    for (let id = 1; id <= 4; id++) await page.session.stages.show(id);
+    await settle();
+    const more = () => page.parts()[1] as HTMLButtonElement;
+    return { ...page, more };
+  };
+
+  it('has the counts of now, and stays open while they come', async () => {
+    const { more, session, backend, place } = await long();
+    more().focus();
+    more().click();
+    expect(hints()).toEqual(['100', '90']);
+    const first = menuItems()[0] as HTMLButtonElement;
+
+    // The file has grown: what was counted is forgotten, also in the menu.
+    backend.push({ ev: 'file.changed', file: place.file.info.id, what: 'grown' });
+    await settle();
+    expect(hints()).toEqual(['…', '…']);
+    expect(menuItems()[0]).toBe(first);
+    session.emit('count');
+    session.emit('index');
+    expect(menuItems()[0]).toBe(first);
+    expect(document.activeElement).toBe(first);
+  });
+
+  it('is made from what is known when it is opened', async () => {
+    const { more, backend, place } = await long();
+    backend.push({ ev: 'file.changed', file: place.file.info.id, what: 'grown' });
+    await settle();
+    more().click();
+    expect(hints()).toEqual(['…', '…']);
+  });
+
+  it('closes when a stage in it has another name', async () => {
+    const { more, session } = await long();
+    more().focus();
+    more().click();
+    await session.stages.rename(1, 'first');
+    await settle();
+    expect(menuItems()).toEqual([]);
+    expect(document.activeElement).toBe(more());
+  });
+});
+
+describe('a key that is held', () => {
+  const held = (target: Element, key: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', {
+      key,
+      bubbles: true,
+      cancelable: true,
+      repeat: true,
+      ...init,
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it('makes no stage and shows none', async () => {
+    const { make, parts, next, type, input, sent } = await show();
+    await make('odd == true');
+    const before = sent('stages.change');
+    type('n > 3');
+    expect(held(input, 'Enter', { ctrlKey: true })).toBe(true);
+    // The browser would click the button with each repeat.
+    expect(held(parts()[0] as Element, 'Enter')).toBe(true);
+    expect(held(next, 'Enter')).toBe(true);
+    expect(held(document.body, 'n')).toBe(true);
+    await settle();
+    expect(sent('stages.change')).toBe(before);
+  });
+
+  it('is still typed into a field', async () => {
+    const { input } = await show();
+    expect(held(input, 'n')).toBe(false);
+    expect(held(input, 'N', { shiftKey: true })).toBe(false);
+  });
+
+  it('does not choose from the menu that it has opened', async () => {
+    narrowChain();
+    const { make, parts } = await show();
+    for (let n = 0; n < 4; n++) await make(`n >= ${n}`);
+    parts()[1]?.click();
+    expect(held(menuItems()[0] as Element, 'Enter')).toBe(true);
+  });
+});
+
+describe('Ctrl Enter is only that of the filter', () => {
+  it('not while a letter is being put together', async () => {
+    const { key, type, sent } = await show();
+    type('odd == true');
+    key('Enter', { ctrlKey: true, isComposing: true });
+    await settle();
+    expect(sent('stages.change')).toBe(0);
+  });
+
+  it('not on a button of the bar', async () => {
+    const { type, sent } = await show();
+    type('odd == true');
+    $('filter-help').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+    await settle();
+    expect(sent('stages.change')).toBe(0);
+  });
+});
+
+describe('a name that turns the direction of text', () => {
+  const NAME = '\u202egnp.x';
+
+  it('stands without its marks in the chain and in the line about an edit', async () => {
+    const { make, session, parts, editing } = await show();
+    await make('odd == true');
+    await session.stages.rename(1, NAME);
+    await session.stages.edit(1);
+    await settle();
+    expect(parts()[1]?.textContent).not.toContain('\u202e');
+    expect(editing()).toBe('Editing \ufffdgnp.x · Enter changes it, Esc leaves it');
+  });
+});
+
+describe('when the last file is closed by another tab', () => {
+  const gone = async (focus: (page: Awaited<ReturnType<typeof show>>) => HTMLElement) => {
+    const page = await show();
+    await page.make('odd == true');
+    page.type('n > 3');
+    focus(page).focus();
+    const other = connect(page.backend.server);
+    await other.ask('file.close', { file: page.place.file.info.id });
+    await settle();
+    other.transport.close();
+    return document.activeElement;
+  };
+
+  it('the focus goes from the chain to what opens a file', async () => {
+    expect(await gone(({ parts }) => parts()[0] as HTMLElement)).toBe($('empty-open'));
+  });
+
+  it('and from Next stage', async () => {
+    expect(await gone(({ next }) => next)).toBe($('empty-open'));
+  });
+
+  it('and from the tree', async () => {
+    expect(await gone(() => $('stage-tree').querySelector('li') as HTMLElement)).toBe($('empty-open'));
   });
 });

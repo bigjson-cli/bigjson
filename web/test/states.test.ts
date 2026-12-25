@@ -356,3 +356,15 @@ describe('a stage', () => {
     await until(() => said() === 'No records are left at this stage', 'the message');
   });
 });
+
+it('the way back names a stage without the marks that turn text around', async () => {
+  const { session, message } = await show(numbered(100));
+  await session.setFilter('even == true');
+  await session.stages.next();
+  await settle();
+  await session.stages.rename(1, '\u202egnp.x');
+  await session.setFilter('n == 1');
+  await session.stages.next();
+  await until(() => message()?.querySelector('button') != null, 'the message');
+  expect(message()?.querySelector('button')?.textContent).toBe('Back to \ufffdgnp.x');
+});

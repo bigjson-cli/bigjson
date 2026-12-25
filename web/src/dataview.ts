@@ -1,7 +1,6 @@
 // The records on screen: joins the window cache, the folds and the scroller, and
 // handles the keys and clicks of the rows.
 
-import { cut } from './completion.ts';
 import { h } from './dom.ts';
 import type { LineRef, Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
@@ -12,6 +11,7 @@ import { numberText, renderLine } from './render.ts';
 import { Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
+import { shownText } from './stagebar.ts';
 import { labelOf } from './stages.ts';
 import type { Opened, Windows } from './windows.ts';
 
@@ -395,7 +395,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   function tellEmptyStage({ stages, stage }: Place): void {
     const above = stages.find(({ id }) => id === stage)?.parent ?? null;
     const parent = stages.find(({ id }) => id === above);
-    const name = parent ? cut(labelOf(stages, parent), LABEL_SHOWN) : 'All records';
+    const name = parent ? shownText(labelOf(stages, parent), LABEL_SHOWN) : 'All records';
     tellInstead('No records are left at this stage', `Back to ${name}`, () => session.stages.show(above));
   }
 

@@ -1,11 +1,11 @@
 // The stages of the container on the screen, as a tree in the sidebar.
-import { cut } from './completion.ts';
 import { $, h, icon } from './dom.ts';
 import type { Place } from './files.ts';
 import { formatCount, plural } from './format.ts';
 import { type Dialog, type MenuItem, openDialog, openMenu, type Popover } from './layers.ts';
 import type { StageId } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import { focusView, noRepeats, shownText } from './stagebar.ts';
 import { belowOf, chainOf, labelOf, rowsOf, type Shown, wayTo } from './stages.ts';
 import { NARROW } from './topbar.ts';
 
@@ -15,6 +15,9 @@ const TITLE_SHOWN = 1_000;
 /** Each level is indented so far, up to so many levels. */
 const INDENT = 14;
 const INDENT_LEVELS = 6;
+
+/** The keys that change something: held, they do it once. `F10` with Shift is one more. */
+const ONCE = new Set(['Enter', ' ', 'F2', 'e', 'E', 'Delete', 'ContextMenu']);
 
 /** A row of the tree as it is to be. */
 interface Row {
@@ -65,6 +68,9 @@ export function mountStagesPanel(session: Session): { focus(): void } {
   /** The row that is in the tab order. */
   let at: Shown = null;
   let about: About | null = null;
+  /** The stages that this tab is deleting, and those whose rest it is asking for. */
+  const deleting = new WeakMap<Place, Set<StageId>>();
+  const resting = new WeakMap<Place, Set<StageId>>();
 
   const closedOf = (place: Place) => {
     let known = closed.get(place);
@@ -103,8 +109,8 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       if (isOpen === false) hidden = depth;
       const row: Row = {
         ...{ stage: stage.id, level: depth, isOpen, position: 1, size: 1 },
-        label: cut(labelOf(stages, stage, true), LABEL_SHOWN),
-        title: cut(stage.rest ? `The rest of ${stage.text}` : stage.text, TITLE_SHOWN),
+        label: shownText(labelOf(stages, stage, true), LABEL_SHOWN),
+        title: shownText(stage.rest ? `The rest of ${stage.text}` : stage.text, TITLE_SHOWN),
       };
       const parent = stage.parent ?? null;
       let group = siblings.get(parent);
@@ -213,7 +219,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       tree.replaceChildren();
       panel.hidden = true;
       // The rows are gone, and the focus must not go with them.
-      if (hadFocus !== undefined) session.view.focus();
+      if (hadFocus !== undefined) focusView(session);
       return;
     }
     const isMoved = place !== drawnPlace || place.stage !== drawnStage;
@@ -288,17 +294,39 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     $('toggle-side').click();
   }
 
+  /** It, or one above it, is on its way to be deleted: nothing more is done to it. */
+  function isGoing(id: Shown): boolean {
+    const { place } = session;
+    if (!place) return false;
+    return wayTo(place.stages, id).some((one) => deleting.get(place)?.has(one.id));
+  }
+
+  /** One step for each stage at a time. */
+  function send(sent: typeof deleting, id: StageId, step: () => Promise<void>): void {
+    const { place } = session;
+    if (!place) return;
+    const ids = sent.get(place) ?? new Set();
+    if (ids.has(id) || isGoing(id)) return;
+    sent.set(place, ids.add(id));
+    void step().finally(() => ids.delete(id));
+  }
+
+  const sendRemove = (id: StageId) => send(deleting, id, () => session.stages.remove(id));
+
   function show(stage: Shown): void {
+    if (isGoing(stage)) return;
     leaveSidebar();
     void session.stages.show(stage);
   }
 
   function showRest(id: StageId): void {
+    if (isGoing(id)) return;
     leaveSidebar();
-    void session.stages.showRest(id);
+    send(resting, id, () => session.stages.showRest(id));
   }
 
   async function edit(id: StageId): Promise<void> {
+    if (isGoing(id)) return;
     leaveSidebar();
     const from = document.activeElement;
     const { place } = session;
@@ -308,6 +336,13 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     const isWaiting =
       activeElement === from || activeElement === document.body || tree.contains(activeElement);
     if (isWaiting && session.place === place && place?.editing === id) $('query').focus();
+  }
+
+  /** A dialog or a menu that goes gives the focus back, maybe into a sidebar that is closed now. */
+  function leaveShut(): void {
+    const { activeElement } = document;
+    const isIn = activeElement === document.body || tree.contains(activeElement);
+    if (isShut() && isIn) focusView(session);
   }
 
   function guard(id: StageId, dialog: Dialog, onLook: () => void = () => {}): void {
@@ -320,12 +355,13 @@ export function mountStagesPanel(session: Session): { focus(): void } {
   function rename(id: StageId): void {
     const { place } = session;
     const stage = place?.stages.find((one) => one.id === id);
-    if (!stage) return;
+    if (!stage || isGoing(id)) return;
     const field = h('input.text-input', { value: stage.name ?? '', autocomplete: 'off', spellcheck: false });
     const complaint = h('p.form-note.bad', { role: 'alert', hidden: true });
     let isSending = false;
     const dialog = openDialog({
       title: 'Rename the stage',
+      onClose: leaveShut,
       body: h(
         'div.form',
         {},
@@ -353,15 +389,16 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       ],
     });
     guard(id, dialog);
+    noRepeats(dialog.el);
     field.select();
   }
 
   function remove(id: StageId): void {
     const { place } = session;
     const stage = place?.stages.find((one) => one.id === id);
-    if (!place || !stage) return;
+    if (!place || !stage || isGoing(id)) return;
     if (belowOf(place.stages, id).length === 0) {
-      void session.stages.remove(id);
+      sendRemove(id);
       return;
     }
     const said = h('p');
@@ -373,14 +410,13 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     };
     tell();
     const dialog = openDialog({
-      title: `Delete ${cut(labelOf(place.stages, stage), LABEL_SHOWN)}?`,
+      onClose: leaveShut,
+      title: `Delete ${shownText(labelOf(place.stages, stage), LABEL_SHOWN)}?`,
       body: h('div.form', {}, said),
-      actions: [
-        { label: 'Cancel' },
-        { label: 'Delete', primary: true, run: () => void session.stages.remove(id) },
-      ],
+      actions: [{ label: 'Cancel' }, { label: 'Delete', primary: true, run: () => sendRemove(id) }],
     });
     guard(id, dialog, tell);
+    noRepeats(dialog.el);
   }
 
   function openStageMenu(anchor: Element, stage: Shown): void {
@@ -399,7 +435,8 @@ export function mountStagesPanel(session: Session): { focus(): void } {
         { label: 'Delete…', run: () => remove(stage) },
       );
     }
-    const popover: Popover = openMenu(anchor, items, { align: 'right', label: 'More' });
+    const popover: Popover = openMenu(anchor, items, { align: 'right', label: 'More', onClose: leaveShut });
+    noRepeats(popover.el);
     if (stage !== null) popover.el.querySelector('.item:last-child')?.classList.add('danger');
     const chain = JSON.stringify(chainOf(place.stages, stage));
     about = { place, stage, chain, look: () => {}, close: () => popover.close() };
@@ -436,6 +473,10 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       if (!isNarrow() || isShut()) return;
       event.preventDefault();
       leaveSidebar();
+      return;
+    }
+    if (event.repeat && (ONCE.has(event.key) || (event.shiftKey && event.key === 'F10'))) {
+      event.preventDefault(); // on the button `More` it would press it again
       return;
     }
     const row = event.target as HTMLElement;
