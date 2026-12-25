@@ -4,6 +4,7 @@
 mod support;
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -906,7 +907,7 @@ fn an_export_that_waits_counts_nothing() {
         flush_gate: Some(flush.clone()),
         ..hooks()
     };
-    let chunks = 40;
+    let chunks = 16;
     let (server, mut tab, file) = opened("a.jsonl", chunks_of_lines(chunks), hooks);
     let _opened = (OpenPassesAtEnd(gate.clone()), OpenAtEnd(flush.clone()));
     let one = server.write("in/one.jsonl", "1\n");
@@ -925,13 +926,14 @@ fn an_export_that_waits_counts_nothing() {
     let third = tab.send("export", query);
     wait_until("its pass", || load(server.running()).passes == 2);
     tab.ask("view.close", json!({ "view": view["id"] }));
+    // Another pass is counted beside it. If that of the export counted too, the threads
+    // would work for both.
+    let other = tab.filter(&file, "n > 0");
     gate.open();
-    // What was at work goes on. A pass that counted would read on now.
-    wait_until("the threads", || gate.waiting() == 0);
-    for _ in 0..50 {
-        tab.settle();
-    }
-    assert!(gate.read() <= pass_threads(), "{} chunks", gate.read());
+    tab.counted(&other);
+    // What was at work before goes on.
+    let most = chunks + pass_threads();
+    assert!(gate.read() <= most, "{} chunks", gate.read());
     flush.open();
     for id in others {
         assert_eq!(tab.answer(id)["records"], 1);
@@ -1240,4 +1242,49 @@ fn a_query_with_numbers_does_not_wait_for_the_whole_index() {
     assert_eq!(tab.answer(id)["records"], records);
     let text = fs::read_to_string(server.path("out/a.jsonl")).expect("a file");
     assert_eq!(text, "0\n".repeat(records));
+}
+
+/// Whatever happens to the file, nothing of it is mixed up.
+#[test]
+fn a_file_that_changes_while_a_query_is_exported() {
+    let query = "$.map(r => r.n)";
+    let lines = 4 * LINES_PER_CHUNK;
+    let numbers: String = (1..=lines).map(|n| format!("{n}\n")).collect();
+    for filter in [None, Some("n > 0")] {
+        // It grows: the records that were there are written.
+        let (gate, server, mut tab, file, _opened) = held(4);
+        let source = server.path("in/a.jsonl");
+        let of_all = match filter {
+            Some(filter) => tab.filter(&file, filter),
+            None => tab.view(&file),
+        };
+        let id = tab.send("export", with(to(&of_all, "jsonl", "out/a.jsonl"), query));
+        wait_until("the threads", || gate.waiting() > 0);
+        let grown = fs::OpenOptions::new().append(true).open(&source);
+        let mut grown = grown.expect("the file");
+        grown.write_all(b"{\"n\":1000}\n").expect("it grows");
+        gate.open();
+        assert_eq!(tab.answer(id)["records"], lines);
+        let text = fs::read_to_string(server.path("out/a.jsonl")).expect("a file");
+        assert_eq!(text, numbers);
+
+        // It gets shorter: there is no export.
+        let (gate, server, mut tab, file, _opened) = held(4);
+        let source = server.path("in/a.jsonl");
+        let of_all = match filter {
+            Some(filter) => tab.filter(&file, filter),
+            None => tab.view(&file),
+        };
+        let id = tab.send("export", with(to(&of_all, "jsonl", "out/a.jsonl"), query));
+        wait_until("the threads", || gate.waiting() > 0);
+        fs::write(&source, "{\"n\":7}\n").expect("it is shorter");
+        gate.open();
+        let error = tab.answer(id);
+        assert_eq!(error["code"], "changed", "{error}");
+        // The page hears it, too.
+        tab.next_that("file.changed", |message| {
+            message["ev"] == "file.changed" && message["what"] == "changed"
+        });
+        assert!(is_empty(&server.path("out")));
+    }
 }
