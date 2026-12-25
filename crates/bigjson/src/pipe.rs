@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::doc::detect_kind;
+use bigjson_core::error::Error;
 use bigjson_core::kind::FileKind as CoreKind;
 use bigjson_core::limits::{ENCODING_PROBE_BYTES, PIPE_FIRST_LINE_MAX_BYTES, PIPE_PART_BYTES};
 use bigjson_core::scan::{JsonFault, validate};
@@ -184,6 +185,55 @@ pub(crate) fn follow(
         .spawn(move || copying.run(input, file, kind))
         .map_err(|error| not_begun(&error))?;
     Ok(opening)
+}
+
+/// Copies `input` to its end, for somebody who needs all of it before he begins. Blocks.
+/// Gives the canonical path of the copy, and its kind. The copy goes with `place`, also
+/// after an error.
+///
+/// # Errors
+///
+/// `read_failed`, `write_failed`, `no_space`; `cancelled` when `place` has ended.
+pub(crate) fn copy_all(
+    mut input: impl Read,
+    kind: Option<FileKind>,
+    browser: &Browser,
+    place: &Place,
+) -> Result<(PathBuf, FileKind), Failure> {
+    let not_stored = |error: io::Error| match code_of_write(&error) {
+        ErrorCode::NoSpace => Failure::new(
+            ErrorCode::NoSpace,
+            "There is not enough space to store standard input",
+        ),
+        code => Failure::new(code, format!("Standard input cannot be stored: {error}")),
+    };
+    let (path, mut file) = place.make(browser, None).map_err(not_stored)?;
+    let mut beginning = Beginning::new(kind);
+    let mut is_lines = false;
+    let mut part = vec![0; PIPE_PART_BYTES as usize];
+    loop {
+        let count = match input.read(&mut part) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                let message = format!("Standard input cannot be read: {error}");
+                return Err(Failure::new(ErrorCode::ReadFailed, message));
+            }
+        };
+        if place.has_ended() {
+            return Err(Error::Cancelled.into());
+        }
+        file.write_all(&part[..count]).map_err(not_stored)?;
+        is_lines = is_lines || beginning.is_lines_after(&part[..count]);
+    }
+    drop(file);
+    let kind = if is_lines {
+        FileKind::Jsonl
+    } else {
+        beginning.at_end(&path)
+    };
+    Ok((path, kind))
 }
 
 struct Copying {

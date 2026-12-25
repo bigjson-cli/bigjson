@@ -35,6 +35,7 @@ pub(crate) mod work;
 
 #[cfg(test)]
 pub(crate) use program::tests::use_the_stack;
+pub(crate) use program::{END_TIME_MAX, Interrupts, complain, hide_panics, printable, runtime};
 
 use access::{Hosts, Token};
 use connection::{Closer, Connections};
@@ -319,8 +320,8 @@ impl StartError {
     }
 }
 
-/// The whole program: `main` calls it with `Options::parse()`. A
-/// [`StartError`] gives its [`exit_code`](StartError::exit_code).
+/// The whole program without `export`: `main` calls it with the options of
+/// [`Command::Serve`](crate::cli::Command::Serve). A [`StartError`] gives its [`exit_code`](StartError::exit_code).
 #[must_use]
 pub fn run(options: Options) -> ExitCode {
     program::run(options)

@@ -1,0 +1,1081 @@
+//! `bigjson export` (design spec, section 11a, "On the command line"), with the program
+//! itself, as a shell starts it.
+
+mod support;
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant, SystemTime};
+
+use bigjson::server::testing::Hooks;
+use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
+use serde_json::json;
+use support::PATIENCE;
+use support::program::Program;
+use support::server::{Place, is_empty, numbered_lines, saved_file, wait_until};
+
+/// Works for more than a second on each line of [`slow_lines`], and gives nothing.
+const SLOW: &str = "$.map(r => r.map(x => r.map(y => r.map(z => 1).length).length).length)";
+
+/// The query never comes to the end of these.
+fn slow_lines() -> String {
+    let items: Vec<String> = (0..300).map(|n| n.to_string()).collect();
+    format!("[{}]\n", items.join(",")).repeat(10_000)
+}
+
+/// The program at work. It is ended when it is dropped.
+struct Export {
+    child: Child,
+    out: Option<Receiver<Vec<u8>>>,
+    errors: Option<Receiver<Vec<u8>>>,
+}
+
+/// How it ended.
+#[derive(Debug)]
+struct Ended {
+    code: Option<i32>,
+    out: Vec<u8>,
+    errors: String,
+}
+
+impl Ended {
+    fn out(&self) -> &str {
+        str::from_utf8(&self.out).expect("the output is UTF-8")
+    }
+
+    /// The code and what it said, when it wrote nothing.
+    fn refused(&self) -> (Option<i32>, &str) {
+        assert_eq!(self.out(), "", "{self:?}");
+        (self.code, self.errors.trim_end())
+    }
+
+    /// The output of an export that went well.
+    fn done(&self, said: &str) -> &str {
+        assert_eq!((self.code, self.errors.trim_end()), (Some(0), said));
+        self.out()
+    }
+}
+
+/// `bigjson export` in the folder of a place, with the folders of that place.
+fn command(place: &Place, args: &[&str]) -> Command {
+    let mut command = Program::command();
+    command.arg("export").args(args);
+    at(place, command)
+}
+
+fn at(place: &Place, mut command: Command) -> Command {
+    command
+        .env("BIGJSON_DATA_DIR", place.data())
+        .current_dir(place.folders().start)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn start(command: &mut Command) -> Export {
+    let mut child = command.spawn().expect("the program starts");
+    Export {
+        out: child.stdout.take().map(all_of),
+        errors: child.stderr.take().map(all_of),
+        child,
+    }
+}
+
+fn export(place: &Place, args: &[&str]) -> Ended {
+    start(&mut command(place, args)).end()
+}
+
+/// With all of its standard input.
+fn fed(place: &Place, args: &[&str], input: &[u8]) -> Ended {
+    let mut export = start(command(place, args).stdin(Stdio::piped()));
+    let mut pipe = export.child.stdin.take().expect("it is piped");
+    // One that ends early reads no more.
+    let _ = pipe.write_all(input);
+    drop(pipe);
+    export.end()
+}
+
+impl Export {
+    fn end(mut self) -> Ended {
+        let until = Instant::now() + PATIENCE;
+        let code = loop {
+            if let Some(status) = self.child.try_wait().expect("it can be asked") {
+                break status.code();
+            }
+            assert!(Instant::now() < until, "the export does not end");
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        let rest = |stream: Option<Receiver<Vec<u8>>>| {
+            stream.map_or_else(Vec::new, |stream| {
+                let bytes = stream.recv_timeout(PATIENCE);
+                bytes.expect("the stream does not end")
+            })
+        };
+        Ended {
+            code,
+            out: rest(self.out.take()),
+            errors: String::from_utf8(rest(self.errors.take())).expect("it is UTF-8"),
+        }
+    }
+
+    #[cfg(unix)]
+    fn signal(&self, name: &str) {
+        let id = self.child.id().to_string();
+        let sent = Command::new("kill").args(["-s", name, &id]).status();
+        assert!(sent.expect("kill is there").success());
+    }
+}
+
+impl Drop for Export {
+    fn drop(&mut self) {
+        // It fails when the program has ended.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Reads on a thread, so that a wait has an end.
+fn all_of(mut stream: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stream.read_to_end(&mut bytes);
+        let _ = sender.send(bytes);
+    });
+    receiver
+}
+
+fn names(folder: &Path) -> Vec<String> {
+    let entries = fs::read_dir(folder).expect("a folder");
+    let name = |entry: fs::DirEntry| entry.file_name().to_string_lossy().into_owned();
+    let mut names: Vec<String> = entries.map(|it| name(it.expect("an entry"))).collect();
+    names.sort();
+    names
+}
+
+fn read(place: &Place, name: &str) -> String {
+    fs::read_to_string(place.path(name)).expect("a file")
+}
+
+// ---------------------------------------------------------------- from a file
+
+#[test]
+fn it_writes_to_standard_output() {
+    let place = Place::new();
+    place.write(
+        "a.jsonl",
+        "{\"n\": 1, \"s\": \"a,b\"}\n{\"n\":2,\"s\":\"=x\"}\n",
+    );
+    place.write(
+        "a.json",
+        "[{\"n\": 1, \"s\": \"a,b\"},\n {\"n\":2,\"s\":\"=x\"}]",
+    );
+    for file in ["a.jsonl", "a.json"] {
+        for (format, expected) in [
+            (
+                "jsonl",
+                "{\"n\": 1, \"s\": \"a,b\"}\n{\"n\":2,\"s\":\"=x\"}\n",
+            ),
+            (
+                "json",
+                "[\n{\"n\": 1, \"s\": \"a,b\"},\n{\"n\":2,\"s\":\"=x\"}\n]\n",
+            ),
+            ("csv", "n,s\r\n1,\"a,b\"\r\n2,'=x\r\n"),
+            ("tsv", "n\ts\n1\ta,b\n2\t'=x\n"),
+        ] {
+            let ended = export(&place, &[file, "--format", format]);
+            assert_eq!(ended.done("Wrote 2 records."), expected, "{file} {format}");
+        }
+    }
+    let ended = export(
+        &place,
+        &["a.json", "--filter", "n == 2", "--query", "$.map(r => r.s)"],
+    );
+    assert_eq!(ended.done("Wrote 1 record."), "\"=x\"\n");
+    // Blank ones are none. The two switches say nothing about this format.
+    let ended = export(
+        &place,
+        &[
+            "a.jsonl",
+            "--filter",
+            " ",
+            "--query",
+            "",
+            "--in",
+            "",
+            "--excel",
+            "--no-guard",
+        ],
+    );
+    assert_eq!(ended.done("Wrote 2 records."), read(&place, "a.jsonl"));
+}
+
+/// Acceptance point 4 of phase 2y.
+#[test]
+fn the_page_and_the_command_write_the_same() {
+    let line = |n: u32| match n % 50 {
+        7 => format!("{{\"n\":{n}\n"),
+        8 => "\n".to_owned(),
+        9 => "null\n".to_owned(),
+        10 => format!("{{\"n\":{n}.50,\"t\":\"\\u00e4 \\\"q\\\"\\n\",\"l\":[1,{{\"a\":null}}]}}\n"),
+        11 => format!("{{ \"n\" : {n} , \"odd name\" : \"@x\", \"o\": {{\"b\": 1e2}} }}\r\n"),
+        _ => format!("{{\"n\":{n},\"t\":\"-{n}\",\"o\":{{\"a\":{n}}}}}\n"),
+    };
+    let content: String = (1..=5_000).map(line).collect();
+    let place = Place::new();
+    let path = place.write("a.jsonl", content);
+    let server = place.start_with(&[], Hooks::default());
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+
+    let table =
+        "$.map(r => ({n: r.n, t: r.t, o: {a: r.o.a, b: r.o.b}, l: r.l, w: r[\"odd name\"]}))";
+    let missing = |json: &str| json!({ "missing": { "value": json } });
+    let pairs = [
+        ("", "", json!({})),
+        ("n > 100", "", json!({ "guard": false })),
+        ("not $valid", "", json!({ "excel": true })),
+        ("", "$ // all", missing("null")),
+        ("", table, json!({})),
+        ("n % 3 == 0", table, missing("\"-\"")),
+        (
+            "t contains \"9\"",
+            table,
+            json!({ "excel": true, "guard": false }),
+        ),
+        (
+            "$line > 4000",
+            "$.map(r => ({line: $line, bytes: $bytes, t: r.t}))",
+            missing("null"),
+        ),
+        (
+            "",
+            "$.filter(r => r.n > 10).flatMap(r => [{x: r.n}, {x: r.t}])",
+            missing("-1.0"),
+        ),
+        ("n > 3", "$.map(r => r.o)", json!({})),
+        (
+            "",
+            "$.map(r => ({...r, more: r.l}))",
+            missing("{\"a\": [1]}"),
+        ),
+        ("n < 0", table, json!({ "excel": true })),
+    ];
+    assert_eq!(pairs.len(), 12);
+    let mut exported = 0;
+    for (at, (filter, query, settings)) in pairs.iter().enumerate() {
+        let view = tab.filter(&file, filter);
+        for format in ["jsonl", "json", "csv", "tsv"] {
+            let what = format!("{filter} | {query} | {settings} | {format}");
+            let by_page = format!("page-{at}.{format}");
+            let mut fields = json!({
+                "view": view["id"], "format": format, "path": by_page, "query": query,
+            });
+            let all = fields.as_object_mut().expect("an object");
+            all.extend(settings.as_object().expect("an object").clone());
+            let id = tab.send("export", fields);
+            let answer = tab.answer(id);
+
+            let mut args = vec!["a.jsonl", "--filter", filter, "--query", query];
+            args.extend(["--format", format]);
+            if settings["guard"] == json!(false) {
+                args.push("--no-guard");
+            }
+            if settings["excel"] == json!(true) {
+                args.push("--excel");
+            }
+            if let Some(value) = settings["missing"]["value"].as_str() {
+                args.extend(["--missing", value]);
+            }
+            let ended = export(&server.place, &args);
+            if answer["ev"] == "error" {
+                assert_eq!(answer["code"], "query", "{what}: {answer}");
+                let (code, said) = ended.refused();
+                let message = answer["message"].as_str().expect("a message");
+                assert_eq!(code, Some(2), "{what}");
+                assert!(said.contains(message), "{what}: {said}");
+                continue;
+            }
+            exported += 1;
+            let page = fs::read(server.path(&by_page)).expect("a file");
+            assert_eq!(ended.code, Some(0), "{what}: {}", ended.errors);
+            assert!(ended.out == page, "{what}");
+            let records = answer["records"].as_u64().expect("a number");
+            let plain = ended.errors.replace(',', "");
+            let said = format!("Wrote {records} record");
+            assert!(plain.contains(&said), "{what}: {plain}");
+
+            // The same into a file.
+            let by_command = format!("command-{at}.{format}");
+            args.extend(["--out", &by_command]);
+            let ended = export(&server.place, &args);
+            assert_eq!(ended.done(ended.errors.trim_end()), "", "{what}");
+            let written = fs::read(server.path(&by_command)).expect("a file");
+            assert!(written == page, "{what}");
+        }
+    }
+    // Two queries tell no columns, twice each.
+    assert_eq!(exported, 12 * 4 - 4);
+}
+
+#[test]
+fn the_format_follows_the_name() {
+    let place = Place::new();
+    place.write("a.jsonl", "{\"a\":1}\n");
+    let (jsonl, json, csv, tsv) = ("{\"a\":1}\n", "[\n{\"a\":1}\n]\n", "a\r\n1\r\n", "a\n1\n");
+    for (at, (ending, format, expected)) in [
+        ("jsonl", None, jsonl),
+        ("ndjson", None, jsonl),
+        ("json", None, json),
+        ("csv", None, csv),
+        ("CSV", None, csv),
+        ("tsv", None, tsv),
+        ("Json", None, json),
+        ("txt", None, jsonl),
+        ("csv", Some("json"), json),
+        ("txt", Some("tsv"), tsv),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("{at}.{ending}");
+        let mut args = vec!["a.jsonl", "-o", &name];
+        args.extend(format.iter().flat_map(|format| ["--format", format]));
+        let ended = export(&place, &args);
+        assert_eq!(ended.done("Wrote 1 record."), "");
+        assert_eq!(read(&place, &name), expected, "{name} {format:?}");
+    }
+    export(&place, &["a.jsonl", "-o", "csv"]).done("Wrote 1 record.");
+    assert_eq!(read(&place, "csv"), jsonl);
+}
+
+#[test]
+fn a_list_inside_a_document() {
+    let place = Place::new();
+    place.write(
+        "a.json",
+        "{\"name\": \"x\", \"orders\": [{\"id\": 1}], \"data\": {\"orders\": [2, 3]}, \
+         \"a.b\": {\"k\": 4}}",
+    );
+    place.write("a.jsonl", "{\"orders\":[1]}\n");
+    for (path, expected, said) in [
+        ("orders", "{\"id\": 1}\n", "Wrote 1 record."),
+        ("data.orders", "2\n3\n", "Wrote 2 records."),
+        (".\"a.b\"", "4\n", "Wrote 1 record."),
+    ] {
+        let ended = export(&place, &["a.json", "--in", path]);
+        assert_eq!(ended.done(said), expected, "{path}");
+    }
+    let ended = export(
+        &place,
+        &[
+            "a.json",
+            "--in",
+            "data.orders",
+            "--query",
+            "$.map(r => [$line, r])",
+            "--filter",
+            ". > 2",
+        ],
+    );
+    assert_eq!(ended.done("Wrote 1 record."), "[2,3]\n");
+    let way = "--in: name the list by the way to it, such as orders, data.orders or \
+               .\"odd name\"";
+    for (file, path, message) in [
+        ("a.json", "orders[0]", way),
+        ("a.json", "orders[]", way),
+        ("a.json", "a b", way),
+        (
+            "a.json",
+            "nothing",
+            "--in: nothing leads to no list and no object in a.json",
+        ),
+        (
+            "a.json",
+            "name",
+            "--in: name leads to no list and no object in a.json",
+        ),
+        (
+            "a.jsonl",
+            "orders",
+            "--in: a.jsonl has a record on each line. Only a JSON document has lists inside.",
+        ),
+    ] {
+        let ended = export(&place, &[file, "--in", path]);
+        assert_eq!(ended.refused(), (Some(2), message), "{path}");
+    }
+}
+
+/// The root has more records than fit into the first look of its index.
+#[test]
+fn a_list_at_the_end_of_a_large_document() {
+    let place = Place::new();
+    let members: String = (0..300_000).map(|n| format!("\"k{n}\":[{n}],")).collect();
+    place.write("a.json", format!("{{{members}\"last\":[1,2]}}"));
+    let ended = export(&place, &["a.json", "--in", "last"]);
+    assert_eq!(ended.done("Wrote 2 records."), "1\n2\n");
+}
+
+#[test]
+fn what_is_wrong_is_told_with_its_place() {
+    let place = Place::new();
+    place.write("a.jsonl", "{\"a\":1}\n");
+    place.write("numbers.jsonl", "1\n2\n");
+    place.write(
+        "q.txt",
+        "\u{feff}$.filter(r => r.a)\n .map(r => r.a)\n .map(r => x)\n",
+    );
+    place.write("bytes.txt", b"$.map(r => \"\xff\")");
+    let most = usize::try_from(QUERY_MAX_BYTES).expect("it fits");
+    place.write("long.txt", "\u{e4}".repeat(most));
+    let unknown = "The fields of these records are not known. \
+                   Write a query that ends in {…} with fixed names.";
+    let unknown = format!("--query: {unknown}");
+    for (args, message) in [
+        (
+            &["a.jsonl", "--filter", "a == 1 and"][..],
+            "--filter: Expected a value after \"and\" (line 1, column 11)",
+        ),
+        (
+            &["a.jsonl", "--filter", "a matches /(?=b)/"],
+            "--filter: Look-around such as (?=…) is not supported (line 1, column 11)",
+        ),
+        (
+            &["a.jsonl", "--query", "$.map(r => ({a: x}))"],
+            "--query: Unknown name \"x\". (line 1, column 17)",
+        ),
+        (
+            &["a.jsonl", "--query-file", "q.txt"],
+            "--query-file: Unknown name \"x\". (line 3, column 12)",
+        ),
+        (
+            &["a.jsonl", "--query-file", "bytes.txt"],
+            "--query-file: bytes.txt is not UTF-8 text",
+        ),
+        (
+            &["a.jsonl", "--query-file", "long.txt"],
+            "--query-file: This query is too long",
+        ),
+        (
+            &["a.jsonl", "--missing", "nul"],
+            "--missing: The value must be JSON: text needs double quotes (line 1, column 4)",
+        ),
+        (
+            &["a.jsonl", "--missing", ""],
+            "--missing: The value must be JSON: text needs double quotes (line 1, column 1)",
+        ),
+        (
+            &["a.jsonl", "--missing", "\"\u{e4}\" x"],
+            "--missing: The value must be JSON: text needs double quotes (line 1, column 5)",
+        ),
+        (
+            &["a.jsonl", "--missing", "OMIT"],
+            "--missing: The value must be JSON: text needs double quotes (line 1, column 1)",
+        ),
+        (
+            &["a.jsonl", "--format", "csv", "--query", "$.map(r => r.a)"],
+            "--query: A table needs a query that ends in {…} with fixed names. \
+             (line 1, column 3)",
+        ),
+        (&["numbers.jsonl", "--format", "csv"], &unknown),
+    ] {
+        let ended = export(&place, &[args, &["--out", "out.csv"]].concat());
+        assert_eq!(ended.refused(), (Some(2), message));
+        assert!(!place.path("out.csv").exists());
+    }
+    let ended = export(&place, &["a.jsonl", "--query-file", "none.txt"]);
+    let (code, said) = ended.refused();
+    assert_eq!(code, Some(2));
+    assert!(
+        said.starts_with("--query-file: none.txt cannot be read: "),
+        "{said}"
+    );
+    // It is told before the file is looked at.
+    let ended = export(&place, &["none.jsonl", "--query", "$.x"]);
+    assert_eq!(ended.refused().0, Some(2));
+    // A long message is cut.
+    let long = format!("$.map(r => {})", "x".repeat(100_000));
+    let ended = export(&place, &["a.jsonl", "--query", &long]);
+    assert!(ended.refused().1.chars().count() < 1_100);
+    assert!(
+        ended.errors.ends_with("(line 1, column 12)\n"),
+        "{}",
+        ended.errors
+    );
+}
+
+#[test]
+fn an_existing_file_is_kept() {
+    let place = Place::new();
+    let content = numbered_lines(3);
+    place.write("in/a.jsonl", &content);
+    place.write("b.jsonl", "old");
+    let to = |out: &str| export(&place, &["in/a.jsonl", "--filter", "n > 1", "-o", out]);
+    let ended = to("b.jsonl");
+    let exists = "b.jsonl exists. Add --overwrite to replace it.";
+    assert_eq!(ended.refused(), (Some(1), exists));
+    assert_eq!(read(&place, "b.jsonl"), "old");
+    // Before standard input is read to its end.
+    let mut waits = command(&place, &["-", "-o", "b.jsonl"]);
+    let mut waits = start(waits.stdin(Stdio::piped()));
+    let open = waits.child.stdin.take();
+    assert_eq!(waits.end().refused(), (Some(1), exists));
+    drop(open);
+
+    let over = |out: &str| {
+        let args = ["in/a.jsonl", "--filter", "n > 1", "--overwrite", "-o", out];
+        export(&place, &args)
+    };
+    assert_eq!(over("b.jsonl").done("Wrote 2 records."), "");
+    assert_eq!(read(&place, "b.jsonl"), "{\"n\":2}\n{\"n\":3}\n");
+
+    let mut same = vec!["in/a.jsonl", "in/../in/a.jsonl"];
+    if fs::hard_link(place.path("in/a.jsonl"), place.path("hard.jsonl")).is_ok() {
+        same.push("hard.jsonl");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("in/a.jsonl", place.path("link.jsonl")).expect("a link");
+        same.push("link.jsonl");
+    }
+    for name in same {
+        let last = name.rsplit('/').next().expect("a name");
+        let message = format!("{last} is the file that is read. Choose another name.");
+        for ended in [to(name), over(name)] {
+            assert_eq!(ended.refused(), (Some(1), message.as_str()), "{name}");
+        }
+        assert_eq!(read(&place, name), content);
+    }
+    assert_eq!(names(&place.path("in")), ["a.jsonl"]);
+
+    // The same by the streams.
+    let appended = |place: &Place| {
+        let file = fs::OpenOptions::new()
+            .append(true)
+            .open(place.path("in/a.jsonl"));
+        file.expect("a file")
+    };
+    let mut onto_itself = command(&place, &["in/a.jsonl"]);
+    let ended = start(onto_itself.stdout(appended(&place))).end();
+    let message = "Standard output goes to a.jsonl, which is the file that is read. \
+                   Choose another one.";
+    assert_eq!(ended.refused(), (Some(1), message));
+    let input = fs::File::open(place.path("in/a.jsonl")).expect("a file");
+    let mut onto_input = command(&place, &["-", "--overwrite", "-o", "in/a.jsonl"]);
+    let ended = start(onto_input.stdin(input)).end();
+    let message = "a.jsonl is the file that is read. Choose another name.";
+    assert_eq!(ended.refused(), (Some(1), message));
+    assert_eq!(read(&place, "in/a.jsonl"), content);
+}
+
+#[test]
+fn a_target_that_cannot_be_written() {
+    let place = Place::new();
+    place.write("a.jsonl", "1\n");
+    place.write("folder/b.jsonl", "1\n");
+    let deep = format!("{}b.jsonl", "x/".repeat(2_500));
+    for (out, code, message) in [
+        ("folder", 1, "folder is a folder"),
+        ("none/b.jsonl", 1, "none is not a folder"),
+        ("a.jsonl/b.jsonl", 1, "a.jsonl is not a folder"),
+        (&deep, 1, "The path is too long"),
+        (
+            "-",
+            2,
+            "--out: the export goes to standard output without --out.",
+        ),
+        #[cfg(unix)]
+        (
+            "/dev/null",
+            1,
+            "null is not a regular file, so it cannot be replaced",
+        ),
+    ] {
+        for extra in [&[][..], &["--overwrite"]] {
+            let ended = export(&place, &[&["a.jsonl", "-o", out], extra].concat());
+            let (its_code, said) = ended.refused();
+            assert_eq!(its_code, Some(code), "{out}: {said}");
+            assert!(said.starts_with(message), "{out}: {said}");
+        }
+    }
+    export(&place, &["a.jsonl", "-o", "./-"]).done("Wrote 1 record.");
+    assert_eq!(names(&place.path("")), ["-", "a.jsonl", "folder"]);
+}
+
+#[test]
+fn a_file_that_cannot_be_read() {
+    let place = Place::new();
+    place.write("folder/a.jsonl", "1\n");
+    place.write("a.txt", b"\xff\xfe1\0");
+    let long = "x".repeat(5_000);
+    for (file, message) in [
+        ("none.jsonl", "No file at none.jsonl"),
+        ("folder", "folder is a folder"),
+        ("a.txt", "This file is UTF-16. bigjson reads UTF-8 only."),
+        (&long, "The path is too long"),
+    ] {
+        let ended = export(&place, &[file, "-o", "b.jsonl"]);
+        let (code, said) = ended.refused();
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains(message), "{said}");
+        assert_eq!(said.lines().count(), 1);
+    }
+    assert!(!place.path("b.jsonl").exists());
+}
+
+#[test]
+fn broken_and_failed_records_are_told() {
+    let place = Place::new();
+    // The text of its output would have two brackets for each of 2^40 lists.
+    let endless = "$.map(r => r.l.reduce((a, x) => [a, a], 0))";
+    let large = format!("{{\"l\":[{}1]}}\n", "1,".repeat(39));
+    let good = "{\"l\":[1]}\n";
+    place.write("a.jsonl", format!("{good}{{\n\n{large}]\n{good}"));
+    let ended = export(&place, &["a.jsonl", "--query", endless]);
+    let said = "Wrote 2 records. Left out 3 broken ones and 1 that the query could not finish: \
+                it is record 4.";
+    assert_eq!(ended.done(said), "[0,0]\n[0,0]\n");
+    place.write("b.jsonl", format!("{good}{large}{large}"));
+    let ended = export(&place, &["b.jsonl", "--query", endless]);
+    let said = "Wrote 1 record. Left out 2 that the query could not finish: \
+                the first is record 2.";
+    assert_eq!(ended.done(said), "[0,0]\n");
+    // Without a query section 11 holds.
+    let ended = export(&place, &["a.jsonl"]);
+    assert_eq!(ended.done("Wrote 6 records."), read(&place, "a.jsonl"));
+}
+
+#[test]
+fn a_document_that_breaks_off() {
+    let place = Place::new();
+    place.write("a.json", "[{\"a\":1},{\"a\":2},{\"a\"");
+    let said = "Wrote 2 records.\nThe document is broken at offset 21: the value is not \
+                complete. What follows there is missing.";
+    for query in ["", "$.map(r => ({a: r.a}))"] {
+        for filter in ["", "a > 0"] {
+            let ended = export(&place, &["a.json", "--query", query, "--filter", filter]);
+            assert_eq!(ended.done(said), "{\"a\":1}\n{\"a\":2}\n");
+        }
+    }
+}
+
+#[test]
+fn a_table_from_a_sample_says_so() {
+    let place = Place::new();
+    let most = SAMPLE_MAX_RECORDS;
+    place.write("all.jsonl", numbered_lines(9));
+    place.write("many.jsonl", numbered_lines(most * 3));
+    let to = |file: &str| export(&place, &[file, "--format", "csv"]);
+    assert_eq!(to("all.jsonl").done("Wrote 9 records.").lines().count(), 10);
+    let said = "The columns are the fields of a sample. Name them with --query to be sure.\n\
+                Wrote 60,000 records.";
+    let lines = to("many.jsonl").done(said).lines().count();
+    assert_eq!(lines as u64, most * 3 + 1);
+}
+
+#[test]
+fn names_do_not_reach_the_terminal_as_they_are() {
+    let place = Place::new();
+    let name = "a\u{1b}[2J\u{202e}.jsonl";
+    place.write("a.jsonl", "1\n");
+    let options = |args: &[&str]| export(&place, args);
+    let mut said = vec![
+        (options(&[name]), 1),
+        (
+            options(&["a.jsonl", "--query", "$.map(r => \u{1b}[2J\r\n)"]),
+            2,
+        ),
+        (
+            options(&["a.jsonl", "--query", "$.map(r => r.\u{1b}[2J)"]),
+            2,
+        ),
+        (options(&["a.jsonl", "--filter", "\u{1b}]0;x\u{7} == 1"]), 2),
+        (options(&["a.jsonl", "--query-file", name]), 2),
+        (options(&["a.jsonl", "--in", name]), 2),
+        (options(&["a.jsonl", "-o", &format!("{name}/b")]), 1),
+        // By clap.
+        (options(&["a.jsonl", name]), 2),
+        (options(&["a.jsonl", "--format", name]), 2),
+        (options(&["a.jsonl", "--\u{1b}[2J\n"]), 2),
+    ];
+    // The options of the server come the same way.
+    let mut server = Program::command();
+    server.args(["--port", name]);
+    said.push((start(&mut at(&place, server)).end(), 2));
+    // A name that not every system allows.
+    if fs::write(place.path(name), "1\n").is_ok() {
+        said.push((options(&["a.jsonl", "-o", name]), 1));
+        said.push((options(&[name, "-o", name]), 1));
+        said.push((options(&[name, "--in", "x"]), 2));
+    }
+    for (ended, code) in said {
+        assert_eq!(ended.refused().0, Some(code), "{ended:?}");
+        let acts = |character: char| {
+            (character.is_control() && character != '\n') || character == '\u{202e}'
+        };
+        assert!(!ended.errors.is_empty());
+        assert!(!ended.errors.contains(acts), "{:?}", ended.errors);
+        let is_own = |line: &str| !line.is_empty();
+        assert!(ended.errors.lines().any(is_own));
+    }
+}
+
+#[test]
+fn it_starts_no_server() {
+    let place = Place::new();
+    let mut export = command(&place, &["-", "-o", "b.jsonl"]);
+    let mut export = start(export.stdin(Stdio::piped()));
+    let mut pipe = export.child.stdin.take().expect("it is piped");
+    pipe.write_all(b"1\n").expect("it reads");
+    let copies = place.folders().copies;
+    wait_until("the copy", || !is_empty(&copies));
+    #[cfg(target_os = "linux")]
+    assert_eq!(ports_of(export.child.id()), Vec::<String>::new());
+    drop(pipe);
+    export.end().done("Wrote 1 record.");
+    // No key, no preferences with recent files, no sessions.
+    assert_eq!(names(&place.data()), ["cache"]);
+    assert!(is_empty(&copies));
+}
+
+/// The sockets of the network that a process has.
+#[cfg(target_os = "linux")]
+fn ports_of(process: u32) -> Vec<String> {
+    let folder = PathBuf::from(format!("/proc/{process}/fd"));
+    let links = names(&folder)
+        .into_iter()
+        .filter_map(|name| fs::read_link(folder.join(name)).ok());
+    let sockets: Vec<String> = links
+        .filter_map(|link| {
+            let text = link.to_string_lossy().into_owned();
+            let number = text.strip_prefix("socket:[")?.strip_suffix(']')?;
+            Some(number.to_owned())
+        })
+        .collect();
+    let lists = ["tcp", "tcp6", "udp", "udp6"];
+    let lists = lists.map(|list| fs::read_to_string(format!("/proc/{process}/net/{list}")));
+    let all = lists.into_iter().flatten().collect::<String>();
+    let is_own = |line: &&str| {
+        let socket = line.split_whitespace().nth(9);
+        socket.is_some_and(|socket| sockets.iter().any(|own| own == socket))
+    };
+    all.lines().filter(is_own).map(str::to_owned).collect()
+}
+
+/// The indexes in the cache.
+fn cached(place: &Place) -> Vec<PathBuf> {
+    let entries = fs::read_dir(place.folders().index).into_iter().flatten();
+    entries.flatten().map(|entry| entry.path()).collect()
+}
+
+#[test]
+fn the_index_is_kept_and_used() {
+    let place = Place::new();
+    place.write("a.jsonl", saved_file(1 << 20));
+    let sum = |extra: &[&str]| {
+        let args = [
+            "a.jsonl",
+            "--query",
+            "$.filter(r => $line == 1).map(r => $line)",
+        ];
+        let ended = export(&place, &[&args, extra].concat());
+        assert_eq!(ended.done("Wrote 1 record."), "1\n");
+    };
+    sum(&["--no-cache"]);
+    assert_eq!(cached(&place), Vec::<PathBuf>::new());
+    sum(&[]);
+    let index = cached(&place);
+    assert_eq!(index.len(), 1, "{index:?}");
+    // One that is used gets a new time.
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let file = fs::OpenOptions::new().write(true).open(&index[0]);
+    file.expect("a file").set_modified(old).expect("a time");
+    let time = || {
+        let facts = fs::metadata(&index[0]).expect("the index");
+        facts.modified().expect("a time")
+    };
+    sum(&["--no-cache"]);
+    assert_eq!(time(), old);
+    sum(&[]);
+    assert!(time() > old);
+    assert_eq!(cached(&place), index);
+}
+
+// ----------------------------------------------------------- standard input
+
+#[test]
+fn standard_input_is_exported() {
+    let place = Place::new();
+    let copies = place.folders().copies;
+    for (input, args, expected, said) in [
+        ("1\n[2]\n", &[][..], "1\n[2]\n", "Wrote 2 records."),
+        ("[1,\n2]", &[], "1\n2\n", "Wrote 2 records."),
+        ("[1,2]\n[3]", &[], "[1,2]\n[3]\n", "Wrote 2 records."),
+        ("[1,2]", &["--as", "jsonl"], "[1,2]\n", "Wrote 1 record."),
+        (
+            "{\"a\":[1,2]}",
+            &["--in", "a", "--filter", ". > 1"],
+            "2\n",
+            "Wrote 1 record.",
+        ),
+        ("", &[], "", "Wrote 0 records."),
+        ("", &["--format", "json"], "[]\n", "Wrote 0 records."),
+        (
+            "",
+            &["--query", "$.map(r => ({a: r.a}))", "--format", "csv"],
+            "a\r\n",
+            "Wrote 0 records.",
+        ),
+    ] {
+        let ended = fed(&place, &[&["-"], args].concat(), input.as_bytes());
+        assert_eq!(ended.done(said), expected, "{input} {args:?}");
+        assert!(is_empty(&copies));
+    }
+    let lines = numbered_lines(200_000);
+    let ended = fed(&place, &["-"], lines.as_bytes());
+    assert!(ended.done("Wrote 200,000 records.") == lines);
+
+    // A pipe that is slow: nothing is written before it ends.
+    let mut slow = start(command(&place, &["-", "-o", "b.jsonl"]).stdin(Stdio::piped()));
+    let mut pipe = slow.child.stdin.take().expect("it is piped");
+    for part in ["{\"a\"", ":1}\n{\"a\":", "2}"] {
+        pipe.write_all(part.as_bytes()).expect("it reads");
+        let written = |bytes: u64| {
+            let entries = fs::read_dir(&copies).into_iter().flatten().flatten();
+            let sizes = entries.map(|entry| entry.metadata().map_or(0, |facts| facts.len()));
+            sizes.max().unwrap_or(0) >= bytes
+        };
+        wait_until("the part", || written(part.len() as u64));
+        assert!(!place.path("b.jsonl").exists());
+    }
+    drop(pipe);
+    slow.end().done("Wrote 2 records.");
+    assert_eq!(read(&place, "b.jsonl"), "{\"a\":1}\n{\"a\":2}\n");
+    assert!(is_empty(&copies));
+}
+
+/// What a program has written until it was killed is its output, as for everything that
+/// reads a pipe.
+#[cfg(unix)]
+#[test]
+fn a_writer_that_is_killed_ends_the_input() {
+    let place = Place::new();
+    let mut writer = Command::new("sh");
+    writer.args(["-c", "printf '1\\n2\\n'; exec sleep 600"]);
+    let writer = writer.stdin(Stdio::null()).stdout(Stdio::piped()).spawn();
+    let mut writer = Export {
+        child: writer.expect("a shell"),
+        out: None,
+        errors: None,
+    };
+    let pipe = writer.child.stdout.take().expect("it is piped");
+    let export = start(command(&place, &["-"]).stdin(pipe));
+    let copies = place.folders().copies;
+    let has_two = |entry: fs::DirEntry| fs::read(entry.path()).is_ok_and(|it| it == b"1\n2\n");
+    wait_until("the lines", || {
+        let entries = fs::read_dir(&copies).into_iter().flatten().flatten();
+        entries.into_iter().any(has_two)
+    });
+    writer.child.kill().expect("it runs");
+    assert_eq!(export.end().done("Wrote 2 records."), "1\n2\n");
+    assert!(is_empty(&copies));
+}
+
+#[cfg(unix)]
+#[test]
+fn standard_input_that_cannot_be_read() {
+    let place = Place::new();
+    let folder = fs::File::open(place.path("")).expect("a folder");
+    let ended = start(command(&place, &["-"]).stdin(folder)).end();
+    let (code, said) = ended.refused();
+    assert_eq!(code, Some(1));
+    assert!(
+        said.starts_with("Standard input cannot be read: "),
+        "{said}"
+    );
+    assert!(is_empty(&place.folders().copies));
+}
+
+/// `script` runs a command line with a terminal as all three of its streams.
+#[cfg(target_os = "linux")]
+fn on_a_terminal(place: &Place, line: &str) -> Option<Export> {
+    if Command::new("script").arg("--version").output().is_err() {
+        eprintln!("left out: there is no `script` here");
+        return None;
+    }
+    let mut script = Command::new("script");
+    script.args(["-qec", line, "/dev/null"]);
+    script.env("BIGJSON", env!("CARGO_BIN_EXE_bigjson"));
+    Some(start(&mut at(place, script)))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_is_no_input() {
+    let place = Place::new();
+    let Some(export) = on_a_terminal(&place, "exec \"$BIGJSON\" export -") else {
+        return;
+    };
+    let ended = export.end();
+    let said = "Nothing is piped into bigjson. For example: \
+                kubectl logs my-pod | bigjson export - --query '…'";
+    assert_eq!((ended.code, ended.out().trim_end()), (Some(2), said));
+    assert!(is_empty(&place.data()));
+}
+
+// -------------------------------------------------------------------- the end
+
+#[cfg(unix)]
+#[test]
+fn head_ends_it_quietly() {
+    let place = Place::new();
+    // Much more than a pipe holds.
+    let content = numbered_lines(1_000_000);
+    place.write("a.jsonl", &content);
+    for query in ["", "$.map(r => ({n: r.n}))"] {
+        for file in ["a.jsonl", "-"] {
+            let mut export = command(&place, &[file, "--query", query]);
+            if file == "-" {
+                export.stdin(fs::File::open(place.path("a.jsonl")).expect("a file"));
+            }
+            let mut child = export.spawn().expect("it starts");
+            let mut out = child.stdout.take().expect("it is piped");
+            let errors = child.stderr.take().map(all_of);
+            let export = Export {
+                child,
+                out: None,
+                errors,
+            };
+            let mut line = [0; 8];
+            out.read_exact(&mut line).expect("a line");
+            assert_eq!(&line, b"{\"n\":1}\n");
+            drop(out);
+            assert_eq!(export.end().done(""), "");
+            assert!(is_empty(&place.folders().copies));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk() {
+    let place = Place::new();
+    place.write("a.jsonl", numbered_lines(3));
+    place.write("large.jsonl", numbered_lines(200_000));
+    for file in ["a.jsonl", "large.jsonl"] {
+        for query in ["", "$.map(r => r.n)"] {
+            let full = fs::OpenOptions::new().write(true).open("/dev/full");
+            let mut export = command(&place, &[file, "--query", query]);
+            let ended = start(export.stdout(full.expect("a full disk"))).end();
+            let said = "There is not enough space for standard output";
+            assert_eq!(ended.refused(), (Some(1), said));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_leaves_nothing() {
+    for (signal, out) in [
+        ("INT", Some("b.jsonl")),
+        ("INT", None),
+        ("TERM", Some("b.jsonl")),
+        ("HUP", Some("b.jsonl")),
+        ("QUIT", None),
+    ] {
+        let place = Place::new();
+        let to: Vec<&str> = out.iter().flat_map(|out| ["-o", out]).collect();
+        let mut export = command(&place, &[&["-"], &to[..]].concat());
+        let mut export = start(export.stdin(Stdio::piped()));
+        let mut pipe = export.child.stdin.take().expect("it is piped");
+        pipe.write_all(b"1\n").expect("it reads");
+        let copies = place.folders().copies;
+        wait_until("the copy", || !is_empty(&copies));
+        export.signal(signal);
+        let said = match out {
+            Some(_) => "Stopped. Nothing was written.",
+            None => "Stopped.",
+        };
+        assert_eq!(export.end().refused(), (Some(1), said), "{signal}");
+        drop(pipe);
+        assert!(is_empty(&copies) && is_empty(&place.path("")), "{signal}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_while_it_writes() {
+    let place = Place::new();
+    place.write("a.jsonl", slow_lines());
+    place.write("old.jsonl", "old");
+    let before = names(&place.path(""));
+    for out in ["new.jsonl", "old.jsonl"] {
+        let args = ["a.jsonl", "--query", SLOW, "--overwrite", "-o", out];
+        let export = start(&mut command(&place, &args));
+        wait_until("the unfinished file", || {
+            names(&place.path(""))
+                .iter()
+                .any(|name| name.ends_with(".tmp"))
+        });
+        export.signal("INT");
+        let said = "Stopped. Nothing was written.";
+        assert_eq!(export.end().refused(), (Some(1), said));
+        assert_eq!(names(&place.path("")), before);
+        assert_eq!(read(&place, "old.jsonl"), "old");
+    }
+}
+
+/// The last sentence cannot be written either when both streams go into one pipe.
+#[cfg(unix)]
+#[test]
+fn a_signal_ends_it_when_nobody_reads() {
+    let place = Place::new();
+    place.write("a.jsonl", numbered_lines(1_000_000));
+    for query in ["", "$.map(r => ({n: r.n}))"] {
+        for is_shared in [false, true] {
+            let (mut reader, writer) = std::io::pipe().expect("a pipe");
+            let mut export = command(&place, &["a.jsonl", "--query", query]);
+            if is_shared {
+                export.stderr(writer.try_clone().expect("a pipe"));
+            }
+            let running = start(export.stdout(writer));
+            // It has the other ends of the pipe, too.
+            drop(export);
+            // Then it writes, and soon the pipe is full.
+            reader.read_exact(&mut [0]).expect("it writes");
+            running.signal("INT");
+            let ended = running.end();
+            assert_eq!(ended.code, Some(1));
+            let said = if is_shared { "" } else { "Stopped.\n" };
+            assert_eq!(ended.errors, said);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn progress_on_a_terminal() {
+    let place = Place::new();
+    place.write("a.jsonl", numbered_lines(300_000));
+    let line = "exec \"$BIGJSON\" export a.jsonl -o b.jsonl";
+    let Some(export) = on_a_terminal(&place, line) else {
+        return;
+    };
+    let ended = export.end();
+    let said = ended.out();
+    assert_eq!(ended.code, Some(0));
+    assert!(said.starts_with("\rExporting "), "{said:?}");
+    let wiped = format!("\r{}\rWrote 300,000 records.\r\n", " ".repeat(14));
+    assert!(said.ends_with(&wiped), "{said:?}");
+    // The records would stand between the numbers.
+    let line = "exec \"$BIGJSON\" export a.jsonl --filter 'n < 3'";
+    let ended = on_a_terminal(&place, line).expect("it was there").end();
+    assert_eq!(
+        ended.out(),
+        "{\"n\":1}\r\n{\"n\":2}\r\nWrote 2 records.\r\n"
+    );
+}

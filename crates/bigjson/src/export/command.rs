@@ -1,0 +1,862 @@
+//! `bigjson export`: an export without the page, for scripts and pipes (design spec,
+//! section 11a, "On the command line").
+//!
+//! Standard output holds only the export. What there is to say goes to the error output, at
+//! the end, in lines without control characters.
+//!
+//! A signal ends the program soon, whatever it is doing. Work that does not hear of it, such
+//! as a write into a pipe that nobody reads, is left behind on its thread, and the files
+//! that it would have deleted are deleted here.
+
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::pin::pin;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use bigjson_core::cancel::Cancel;
+use bigjson_core::cond::field_path;
+use bigjson_core::container::Container;
+use bigjson_core::doc::Containers;
+use bigjson_core::error::Error;
+use bigjson_core::limits::QUERY_MAX_BYTES;
+use bigjson_core::path::{self, FieldPath, FieldStep};
+use bigjson_core::profile::Profile;
+use bigjson_core::query::line_and_column;
+use bigjson_core::save::{Counted, To, delete_unfinished};
+use bigjson_core::scan::validate;
+use same_file::Handle;
+use tokio::task::spawn_blocking;
+use tokio::time::{sleep, timeout};
+
+use super::{Plan, Settings, Taken, beside_index};
+use crate::browse::{Access, Browser, shown_path};
+use crate::cli::{Command, ExportOptions};
+use crate::failure::Failure;
+use crate::files::conditions::List;
+use crate::files::{File as OpenFile, Files, Track, Waiter, lock};
+use crate::folders::Folders;
+use crate::pipe::{DeletedAtEnd, Place, copy_all};
+use crate::prefs::check_query_length;
+use crate::protocol::{ContainerPath, ErrorCode, ExportFormat, FileId, FileKind, MissingValue};
+use crate::protocol::{PathStep, RecordId};
+use crate::saved_sessions::Origin;
+use crate::server::testing::Hooks;
+use crate::server::work::{Work, internal};
+use crate::server::{END_TIME_MAX, Interrupts, complain, hide_panics, printable, runtime};
+use crate::session::chain::Chain;
+use crate::session::filter::{CompiledFilter, Filter};
+
+/// How long the end after a signal waits for an export to take back what it has written.
+/// It usually needs a few milliseconds. All waits together stay below a second.
+const STOP_TIME_MAX: Duration = Duration::from_millis(400);
+
+/// How long the last line may take after a signal. Nobody may read it.
+const SAY_TIME_MAX: Duration = Duration::from_millis(200);
+
+/// How long the end waits until the index of the file is in the cache.
+const CACHE_TIME_MAX: Duration = Duration::from_millis(700);
+
+/// The signal wakes nobody, so whoever waits looks this often.
+const CANCEL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// The least time between two looks at the progress.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+
+/// The most characters of a message about a text. It can repeat much of the text.
+const MESSAGE_MAX: usize = 1_000;
+
+/// The byte-order mark.
+const MARK: &[u8] = "\u{feff}".as_bytes();
+
+/// `bigjson export`. Gives the code for the end of the program.
+#[must_use]
+pub fn run_export(options: ExportOptions) -> ExitCode {
+    hide_panics();
+    let runtime = match runtime() {
+        Ok(runtime) => runtime,
+        Err(error) => return cannot_start(&error),
+    };
+    let code = runtime.block_on(run(options));
+    runtime.shutdown_timeout(END_TIME_MAX);
+    code
+}
+
+/// Says what is wrong with the words of the command line, or gives the help. Never with
+/// control characters from the words.
+#[must_use]
+pub fn refuse_words(error: &clap::Error, words: &[OsString]) -> ExitCode {
+    let clean = |word: &OsString| printable(&word.to_string_lossy());
+    let is_clean = |word: &OsString| word.to_str().is_some_and(|text| text == clean(word));
+    if words.iter().all(is_clean) {
+        error.exit();
+    }
+    // The words are looked at once more without them: the message can repeat any of them,
+    // and it has colours of its own for a terminal.
+    if let Err(error) = Command::try_from_words(words.iter().map(|word| clean(word).into())) {
+        error.exit();
+    }
+    let text = error.render().to_string();
+    text.lines().for_each(complain);
+    ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
+}
+
+fn cannot_start(error: &io::Error) -> ExitCode {
+    complain(format!("bigjson cannot start: {error}"));
+    ExitCode::FAILURE
+}
+
+/// Why there is no export.
+struct Refused {
+    code: u8,
+    /// Empty when there is nothing to say.
+    message: String,
+}
+
+impl Refused {
+    /// A wrong option.
+    fn option(message: impl Into<String>) -> Self {
+        Self {
+            code: 2,
+            message: message.into(),
+        }
+    }
+
+    /// Something about a file.
+    fn file(message: impl Into<String>) -> Self {
+        Self {
+            code: 1,
+            message: message.into(),
+        }
+    }
+
+    /// `text` of this option was refused. Says where it is wrong, when that is known.
+    fn text(option: &str, text: &str, failure: Failure) -> Self {
+        let is_about_text = matches!(
+            failure.code,
+            ErrorCode::Query | ErrorCode::Filter | ErrorCode::Regex | ErrorCode::BadRequest
+        );
+        if !is_about_text {
+            return failure.into();
+        }
+        let mut message = failure.message;
+        if let Some((end, _)) = message.char_indices().nth(MESSAGE_MAX) {
+            message.truncate(end);
+            message.push('…');
+        }
+        let place = failure.span.map(|span| {
+            let at = usize::try_from(span.start).unwrap_or(usize::MAX);
+            let (line, column) = line_and_column(text, at);
+            format!(" (line {line}, column {column})")
+        });
+        let place = place.unwrap_or_default();
+        Self::option(format!("{option}: {message}{place}"))
+    }
+}
+
+impl From<Failure> for Refused {
+    fn from(failure: Failure) -> Self {
+        match failure.code {
+            // Somebody was faster: the target was not there at the beginning.
+            ErrorCode::Exists => Self::file(exists(&failure.message)),
+            _ => Self::file(failure.message),
+        }
+    }
+}
+
+impl From<Error> for Refused {
+    fn from(error: Error) -> Self {
+        Failure::from(error).into()
+    }
+}
+
+/// `sentence` says that a file exists.
+fn exists(sentence: &str) -> String {
+    format!("{sentence}. Add --overwrite to replace it.")
+}
+
+/// An export that has come to its end.
+enum Done {
+    /// Whoever read standard output wants no more.
+    Unread,
+    Written {
+        counted: Counted,
+        /// The columns of the table are those of a sample.
+        is_sampled: bool,
+        /// Where the document is broken, and why.
+        broken: Option<(u64, String)>,
+    },
+}
+
+/// What the export and its end after a signal share.
+#[derive(Clone, Default)]
+struct Shared {
+    cancel: Cancel,
+    /// The writing has begun, so it may have something to take back.
+    is_writing: Arc<AtomicBool>,
+    /// All bytes are in the new file, and it is about to get its name.
+    is_finishing: Arc<AtomicBool>,
+    progress: Progress,
+}
+
+async fn run(options: ExportOptions) -> ExitCode {
+    // First, so that no signal ends the program without the cleaning.
+    let mut interrupts = match Interrupts::listen() {
+        Ok(interrupts) => interrupts,
+        Err(error) => return cannot_start(&error),
+    };
+    let copy = DeletedAtEnd::default();
+    let shared = Shared {
+        progress: Progress::new(&options),
+        ..Shared::default()
+    };
+    let is_file = options.out.is_some();
+    let (ended, is_stopped) = {
+        let mut export = pin!(export(options, &shared, &copy.0));
+        tokio::select! {
+            biased;
+            ended = &mut export => (Some(ended), false),
+            () = interrupts.next() => {
+                shared.cancel.cancel();
+                let ended = if shared.is_writing.load(Ordering::Acquire) {
+                    timeout(STOP_TIME_MAX, export).await.ok()
+                } else {
+                    None
+                };
+                // One that got its name just now is done.
+                (ended.filter(Result::is_ok), true)
+            }
+        }
+    };
+    delete_unfinished();
+    drop(copy);
+
+    let (lines, code) = match ended {
+        Some(Ok(done)) => (sentences(done), 0),
+        Some(Err(refused)) => (vec![refused.message], refused.code),
+        // It could have got its name while nobody waited any more.
+        None if is_file && !shared.is_finishing.load(Ordering::Acquire) => {
+            (vec!["Stopped. Nothing was written.".to_owned()], 1)
+        }
+        None => (vec!["Stopped.".to_owned()], 1),
+    };
+    let progress = shared.progress.clone();
+    let said = spawn_blocking(move || {
+        progress.wipe();
+        lines.into_iter().for_each(complain);
+    });
+    if is_stopped {
+        let _ = timeout(SAY_TIME_MAX, said).await;
+    } else {
+        tokio::select! {
+            _ = said => {}
+            () = interrupts.next() => {}
+        }
+    }
+    ExitCode::from(code)
+}
+
+/// What to say at the end of an export.
+fn sentences(done: Done) -> Vec<String> {
+    let Done::Written {
+        counted,
+        is_sampled,
+        broken,
+    } = done
+    else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    if is_sampled {
+        lines.push(
+            "The columns are the fields of a sample. Name them with --query to be sure.".to_owned(),
+        );
+    }
+    lines.push(sentence(&counted));
+    if let Some((offset, reason)) = broken {
+        lines.push(format!(
+            "The document is broken at offset {}: {reason}. What follows there is missing.",
+            grouped(offset)
+        ));
+    }
+    lines
+}
+
+fn sentence(counted: &Counted) -> String {
+    let Counted {
+        outputs,
+        skipped,
+        failed,
+        first_failed,
+    } = *counted;
+    let records = if outputs == 1 { "record" } else { "records" };
+    let mut text = format!("Wrote {} {records}.", grouped(outputs));
+    let mut left_out = Vec::new();
+    if skipped > 0 {
+        let ones = if skipped == 1 { "one" } else { "ones" };
+        left_out.push(format!("{} broken {ones}", grouped(skipped)));
+    }
+    if failed > 0 {
+        let first = first_failed.map(|number| {
+            let the = if failed == 1 { "it" } else { "the first" };
+            format!(": {the} is record {}", grouped(number))
+        });
+        let first = first.unwrap_or_default();
+        let failed = grouped(failed);
+        left_out.push(format!("{failed} that the query could not finish{first}"));
+    }
+    if !left_out.is_empty() {
+        text.push_str(&format!(" Left out {}.", left_out.join(" and ")));
+    }
+    text
+}
+
+/// `1,204`.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text = String::with_capacity(digits.len() * 4 / 3);
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+/// How far the export is, on the error output when that is a terminal.
+#[derive(Clone, Default)]
+struct Progress(Arc<Mutex<Line>>);
+
+#[derive(Default)]
+struct Line {
+    is_on: bool,
+    /// When it was written last, and with which number.
+    last: Option<(Instant, u32)>,
+}
+
+impl Progress {
+    /// Not when the records go to a terminal, too: the two would mix there.
+    fn new(options: &ExportOptions) -> Self {
+        let is_apart = options.out.is_some() || !io::stdout().is_terminal();
+        Self(Arc::new(Mutex::new(Line {
+            is_on: is_apart && io::stderr().is_terminal(),
+            last: None,
+        })))
+    }
+
+    /// `part` is from 0 to 1.
+    fn tell(&self, part: f64) {
+        let mut line = lock(&self.0);
+        let percent = (part * 100.0) as u32;
+        let is_due = line
+            .last
+            .is_none_or(|(time, last)| last != percent && time.elapsed() >= PROGRESS_INTERVAL);
+        if line.is_on && is_due {
+            line.last = Some((Instant::now(), percent));
+            let mut errors = io::stderr();
+            let _ = write!(errors, "\rExporting {percent}%").and_then(|()| errors.flush());
+        }
+    }
+
+    /// Takes the line away. None is written after it.
+    fn wipe(&self) {
+        let mut line = lock(&self.0);
+        line.is_on = false;
+        if line.last.is_some() {
+            // Blanks, because not every console of Windows knows a sequence for this.
+            let _ = write!(io::stderr(), "\r{:14}\r", "");
+        }
+    }
+}
+
+/// Runs a job that asks for files. One that hangs is left behind by a signal.
+async fn blocking<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Failure> {
+    spawn_blocking(job).await.map_err(|_| internal())
+}
+
+/// All of it. Dropped by a signal, unless the writing has begun.
+async fn export(options: ExportOptions, shared: &Shared, copy: &Place) -> Result<Done, Refused> {
+    // What is wrong with the words is told before any file is looked at.
+    let names = options.container.as_deref().map(names_of).transpose()?;
+    let names = names.unwrap_or_default();
+    if options.out.as_deref().is_some_and(is_dash) {
+        return Err(Refused::option(
+            "--out: the export goes to standard output without --out. A file of this name is \
+             given as ./-",
+        ));
+    }
+    let (query_option, query) = query_of(&options).await?;
+    let settings = settings_of(&options, query)?;
+    let query = settings.query.clone().unwrap_or_default();
+    check_query_length(&query).map_err(|failure| Refused::text(query_option, &query, failure))?;
+    let work = Work::new();
+    let read_plan = async |profile: Option<Arc<Profile>>| {
+        let settings = settings.clone();
+        let read = move || settings.plan(profile.as_deref());
+        let plan = work.read(read).await;
+        plan.and_then(|plan| plan)
+            .map_err(|failure| Refused::text(query_option, &query, failure))
+    };
+    let mut plan = None;
+    if !settings.needs_fields() {
+        plan = Some(read_plan(None).await?);
+    }
+
+    let folders = Folders::find()?;
+    let access = Access::new(&[], &folders)?;
+    let hooks = Hooks {
+        // A page would be told of changes. Here a file that gets shorter is noticed when it
+        // is read.
+        no_watcher: true,
+        ..Hooks::default()
+    };
+    let files = Files::new(
+        folders.clone(),
+        access.clone(),
+        !options.no_cache,
+        work.clone(),
+        hooks,
+    );
+    let filter = options.filter.clone().unwrap_or_default();
+    let refused = |failure| Refused::text("--filter", &filter, failure);
+    let condition = match Chain::of(filter.clone(), Vec::new()).map_err(refused)? {
+        Some(chain) => {
+            // It only tells whose room is given back first, and here is nobody else.
+            let list = List {
+                tab: 0,
+                file: FileId(0),
+                container: ContainerPath(Vec::new()),
+            };
+            let condition = CompiledFilter::new(&files, &work, chain, &list).await;
+            Some(condition.map_err(refused)?)
+        }
+        None => None,
+    };
+
+    let file = open(&options, &files, folders, &access, copy, &shared.cancel).await?;
+    let track = track_at(&files, &file, names, options.container.as_deref(), shared).await?;
+    let target = target_of(&options, &files, &access, &file).await?;
+
+    let taken = match condition {
+        Some(condition) => {
+            let filter = Filter::open(&files, &track, condition, file.rev())?;
+            // The filter ends here: it would have each chunk tested for its count, too.
+            Taken::matching(&files, Arc::clone(&track), &filter)?
+        }
+        None => Taken::every(Arc::clone(&track)),
+    };
+    let mut is_sampled = false;
+    let plan = match plan {
+        Some(plan) => plan,
+        None => {
+            let profile = files.final_profile(&track).await?;
+            is_sampled = !profile.whole;
+            read_plan(Some(profile)).await?
+        }
+    };
+    if taken.waits_for_index(&plan) {
+        Waiter::new(&track).wait_until_done(&files).await?;
+    }
+
+    shared.is_writing.store(true, Ordering::Release);
+    let job = Job {
+        taken,
+        plan,
+        target,
+        overwrite: options.overwrite,
+        shared: shared.clone(),
+    };
+    let written = async { work.run(&work.exports, move || job.run()).await? };
+    let written = beside_index(&files, &track, &shared.cancel, written).await?;
+    let Some(counted) = written else {
+        return Ok(Done::Unread);
+    };
+    if track.progress().done {
+        // It is known a moment before it is in the cache.
+        files.passes().stop();
+        tokio::select! {
+            () = work.idle(CACHE_TIME_MAX) => {}
+            // The export is done, whatever is asked now.
+            () = stopped(&shared.cancel) => {}
+        }
+    }
+    let broken = track.syntax_error();
+    Ok(Done::Written {
+        counted,
+        is_sampled,
+        broken: broken.map(|broken| (broken.error.offset, broken.error.fault.to_string())),
+    })
+}
+
+async fn stopped(cancel: &Cancel) {
+    while !cancel.is_cancelled() {
+        sleep(CANCEL_INTERVAL).await;
+    }
+}
+
+fn is_dash(path: &Path) -> bool {
+    // Not `path == "-"`, which also holds for `-/`.
+    path.as_os_str() == "-"
+}
+
+/// `--in`: the names on the way to a list. None of them lead to the document itself.
+fn names_of(text: &str) -> Result<Vec<String>, Refused> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let refused = || {
+        Refused::option(
+            "--in: name the list by the way to it, such as orders, data.orders or \
+             .\"odd name\"",
+        )
+    };
+    let FieldPath(steps) = field_path(text).map_err(|_| refused())?;
+    let names = steps.into_iter().map(|step| match step {
+        FieldStep::Key(name) => Ok(name),
+        FieldStep::Position(_) | FieldStep::Each => Err(refused()),
+    });
+    names.collect()
+}
+
+/// The query, and the option that has given it.
+async fn query_of(options: &ExportOptions) -> Result<(&'static str, Option<String>), Refused> {
+    const FROM_FILE: &str = "--query-file";
+    let Some(path) = options.query_file.clone() else {
+        return Ok(("--query", options.query.clone()));
+    };
+    let name = shown_path(&path);
+    let read = blocking(move || {
+        // One byte more than a query may have tells that it is too long.
+        let most = QUERY_MAX_BYTES + MARK.len() as u64 + 1;
+        let mut bytes = Vec::new();
+        File::open(path)?.take(most).read_to_end(&mut bytes)?;
+        Ok::<_, io::Error>(bytes)
+    });
+    let read = read.await?;
+    let bytes = read
+        .map_err(|error| Refused::option(format!("{FROM_FILE}: {name} cannot be read: {error}")))?;
+    let text = bytes.strip_prefix(MARK).unwrap_or(&bytes);
+    if text.len() as u64 > QUERY_MAX_BYTES {
+        // Its last character may be cut.
+        return Err(Refused::option(format!(
+            "{FROM_FILE}: This query is too long"
+        )));
+    }
+    match String::from_utf8(text.to_owned()) {
+        Ok(text) => Ok((FROM_FILE, Some(text))),
+        Err(_) => Err(Refused::option(format!(
+            "{FROM_FILE}: {name} is not UTF-8 text"
+        ))),
+    }
+}
+
+fn settings_of(options: &ExportOptions, query: Option<String>) -> Result<Settings, Refused> {
+    let missing = match options.missing.as_str() {
+        "omit" => MissingValue::Omit,
+        json => MissingValue::Value(json.to_owned()),
+    };
+    let settings = Settings {
+        format: format_of(options),
+        query,
+        missing,
+        guard: !options.no_guard,
+        excel: options.excel,
+    };
+    if let Err(failure) = settings.missing() {
+        let text = &options.missing;
+        let mut refused = Refused::text("--missing", text, failure);
+        if let Err(error) = validate(text.as_bytes()) {
+            let end = usize::try_from(error.offset).unwrap_or(usize::MAX);
+            let before = &text[..text.floor_char_boundary(end)];
+            let (line, column) = line_and_column(text, before.encode_utf16().count());
+            refused.message += &format!(" (line {line}, column {column})");
+        }
+        return Err(refused);
+    }
+    Ok(settings)
+}
+
+/// That of `--format`, or of the ending of `--out`.
+fn format_of(options: &ExportOptions) -> ExportFormat {
+    let of_name = || {
+        let ending = options.out.as_deref()?.extension()?.to_str()?;
+        match ending.to_ascii_lowercase().as_str() {
+            "json" => Some(ExportFormat::Json),
+            "csv" => Some(ExportFormat::Csv),
+            "tsv" => Some(ExportFormat::Tsv),
+            _ => None,
+        }
+    };
+    options
+        .format
+        .or_else(of_name)
+        .unwrap_or(ExportFormat::Jsonl)
+}
+
+/// Opens the file, or a copy of standard input.
+async fn open(
+    options: &ExportOptions,
+    files: &Files,
+    folders: Folders,
+    access: &Access,
+    copy: &Place,
+    cancel: &Cancel,
+) -> Result<Arc<OpenFile>, Refused> {
+    let (mut path, mut kind) = (options.file.clone(), options.kind);
+    let mut origin = Origin::Named;
+    if is_dash(&path) {
+        if io::stdin().is_terminal() {
+            return Err(Refused::option(
+                "Nothing is piped into bigjson. For example: \
+                 kubectl logs my-pod | bigjson export - --query '…'",
+            ));
+        }
+        if let Some(out) = options.out.clone() {
+            // Before all of the input is read, which can take hours.
+            let (access, overwrite) = (access.clone(), options.overwrite);
+            blocking(move || free_target(&access, &out, overwrite)).await??;
+        }
+        let browser = Browser::new(folders.clone(), access.clone());
+        let place = copy.clone();
+        let copied = blocking(move || {
+            // A bigjson that crashed can have left one, and the next one deletes it.
+            folders.remove_old_copies(SystemTime::now());
+            copy_all(io::stdin().lock(), kind, &browser, &place)
+        });
+        let (copied, its_kind) = copied.await??;
+        files.set_own_copy(&copied, copy.clone());
+        (path, kind, origin) = (copied, Some(its_kind), Origin::Pipe);
+    }
+    let (files, cancel) = (files.clone(), cancel.clone());
+    let added = blocking(move || files.add(&path, kind, origin, &cancel)).await?;
+    Ok(added?.0)
+}
+
+/// The list that these names lead to, or the file itself.
+async fn track_at(
+    files: &Files,
+    file: &Arc<OpenFile>,
+    names: Vec<String>,
+    given: Option<&str>,
+    shared: &Shared,
+) -> Result<Arc<Track>, Refused> {
+    let root = file.track(&ContainerPath(Vec::new()), &shared.cancel)?;
+    if names.is_empty() {
+        return Ok(root);
+    }
+    if file.info().kind == FileKind::Jsonl {
+        return Err(Refused::option(format!(
+            "--in: {} has a record on each line. Only a JSON document has lists inside.",
+            file.name()
+        )));
+    }
+    let (of_file, cancel) = (Arc::clone(&root), shared.cancel.clone());
+    let found = blocking(move || {
+        Containers::new()
+            .find(&*of_file, &names, &cancel)
+            .map(shown)
+    })
+    .await?;
+    let gone = || {
+        let given = given.unwrap_or_default();
+        let name = file.name();
+        Refused::option(format!(
+            "--in: {given} leads to no list and no object in {name}"
+        ))
+    };
+    let path = match found {
+        Ok(path) => path,
+        Err(Error::ContainerGone) => return Err(gone()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut waiter = Waiter::new(&root);
+    loop {
+        waiter.mark();
+        let is_all_known = root.progress().done;
+        let (of_file, path, cancel) = (Arc::clone(file), path.clone(), shared.cancel.clone());
+        match blocking(move || of_file.track(&path, &cancel)).await? {
+            // The index has not come so far.
+            Err(failure) if failure.code == ErrorCode::ContainerGone && !is_all_known => {
+                waiter.wait(files).await?;
+            }
+            Err(failure) if failure.code == ErrorCode::ContainerGone => return Err(gone()),
+            track => return Ok(track?),
+        }
+    }
+}
+
+/// As the protocol writes it.
+fn shown(path: path::ContainerPath) -> ContainerPath {
+    let path::ContainerPath::Inside { record, steps } = path else {
+        return ContainerPath(Vec::new());
+    };
+    let first = PathStep::Key(RecordId(record.to_string()).0);
+    let steps = steps.into_iter().map(|step| match step {
+        path::PathStep::Key(key) => PathStep::Key(key),
+        path::PathStep::Position(position) => PathStep::Position(position),
+    });
+    ContainerPath([first].into_iter().chain(steps).collect())
+}
+
+/// Where the export goes. `None`: to standard output.
+async fn target_of(
+    options: &ExportOptions,
+    files: &Files,
+    access: &Access,
+    file: &Arc<OpenFile>,
+) -> Result<Option<PathBuf>, Refused> {
+    let (files, access, input) = (files.clone(), access.clone(), Arc::clone(file));
+    let (out, overwrite) = (options.out.clone(), options.overwrite);
+    let is_piped = is_dash(&options.file);
+    let looked = blocking(move || {
+        let Some(out) = out else {
+            if !is_piped && is_same(input.path(), Handle::stdout()) {
+                return Err(Refused::file(format!(
+                    "Standard output goes to {}, which is the file that is read. \
+                     Choose another one.",
+                    input.name()
+                )));
+            }
+            return Ok(None);
+        };
+        // Asked first: with `--overwrite` it would be replaced.
+        let target = access.resolve_new(&out)?;
+        if files.is_open_at(&target) || (is_piped && is_same(&target, Handle::stdin())) {
+            return Err(Refused::file(format!(
+                "{} is the file that is read. Choose another name.",
+                name_of(&out)
+            )));
+        }
+        free_target(&access, &out, overwrite).map(Some)
+    });
+    looked.await?
+}
+
+/// The full path of a file that may be written. Blocks.
+fn free_target(access: &Access, out: &Path, overwrite: bool) -> Result<PathBuf, Refused> {
+    let target = access.resolve_new(out)?;
+    let Ok(facts) = fs::symlink_metadata(&target) else {
+        // Nothing is there, or the writing tells more.
+        return Ok(target);
+    };
+    let name = name_of(out);
+    if facts.is_dir() {
+        return Err(Refused::file(format!("{name} is a folder")));
+    }
+    if !facts.is_file() && !facts.is_symlink() {
+        return Err(Refused::file(format!(
+            "{name} is not a regular file, so it cannot be replaced"
+        )));
+    }
+    if !overwrite {
+        return Err(Refused::file(exists(&format!("{name} exists"))));
+    }
+    Ok(target)
+}
+
+/// The last part of a path, as the user has given it.
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
+}
+
+/// Whether a stream of this program is the regular file at the path.
+fn is_same(path: &Path, stream: io::Result<Handle>) -> bool {
+    // To open a pipe would wait for the one who writes to it.
+    fs::metadata(path).is_ok_and(|facts| facts.is_file())
+        && Handle::from_path(path).is_ok_and(|file| stream.is_ok_and(|stream| stream == file))
+}
+
+/// The writing.
+struct Job {
+    taken: Taken,
+    plan: Plan,
+    /// `None`: standard output.
+    target: Option<PathBuf>,
+    overwrite: bool,
+    shared: Shared,
+}
+
+impl Job {
+    /// `None` when nobody reads standard output any more. Blocks.
+    fn run(mut self) -> Result<Option<Counted>, Failure> {
+        let progress = &mut |part| self.shared.progress.tell(part);
+        let mut stdout;
+        let to = match &self.target {
+            Some(path) => To::File {
+                path,
+                overwrite: self.overwrite,
+            },
+            None => {
+                stdout = io::stdout().lock();
+                To::Stream(&mut stdout)
+            }
+        };
+        let is_finishing = &self.shared.is_finishing;
+        let before_finish = &mut || {
+            is_finishing.store(true, Ordering::Release);
+            Ok(())
+        };
+        let cancel = &self.shared.cancel;
+        let written = self
+            .taken
+            .write(&self.plan, to, progress, before_finish, cancel);
+        match written {
+            Ok(counted) => Ok(Some(counted)),
+            Err(Error::Write { reason, .. })
+                if self.target.is_none() && reason.kind() == io::ErrorKind::BrokenPipe =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(self.taken.failure_of(error)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_closing_sentence() {
+        let counted = |outputs, skipped, failed, first_failed| {
+            sentence(&Counted {
+                outputs,
+                skipped,
+                failed,
+                first_failed,
+            })
+        };
+        for (text, expected) in [
+            (counted(0, 0, 0, None), "Wrote 0 records."),
+            (counted(1, 0, 0, None), "Wrote 1 record."),
+            (
+                counted(1_204, 3, 0, None),
+                "Wrote 1,204 records. Left out 3 broken ones.",
+            ),
+            (
+                counted(1_234_567, 1, 0, None),
+                "Wrote 1,234,567 records. Left out 1 broken one.",
+            ),
+            (
+                counted(1_204, 3, 2, Some(17)),
+                "Wrote 1,204 records. Left out 3 broken ones and 2 that the query could not \
+                 finish: the first is record 17.",
+            ),
+            (
+                counted(100, 0, 1, Some(1_000)),
+                "Wrote 100 records. Left out 1 that the query could not finish: it is record \
+                 1,000.",
+            ),
+        ] {
+            assert_eq!(text, expected);
+        }
+    }
+}
