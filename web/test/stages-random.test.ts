@@ -217,9 +217,16 @@ class Run {
     return new Map(all.map((view) => [view.id, view]));
   }
 
+  /** The view on the screen has the chain of the place, and the filter of its bar. */
+  isRight(): boolean {
+    const { windows, filter, stages, stage } = this.place;
+    const spec = { mode: 'filter' as const, text: filter?.text ?? '', within: chainOf(stages, stage) };
+    return windows !== null && this.#chains.get(windows.view.id) === chainKey(spec);
+  }
+
   /** The page looks a few milliseconds later whether old records are to be replaced. */
   async settled(): Promise<void> {
-    const isOld = () => this.place.count?.cancelled === true && !this.place.isBroken;
+    const isOld = () => this.place.windows !== null && !this.isRight() && !this.place.isBroken;
     for (let rounds = 0; isOld() || this.place.opening; rounds++) {
       if (rounds > 400) throw new Error('old records stay without a word');
       await turn();
@@ -254,7 +261,7 @@ class Run {
     }
     const within = chainOf(place.stages, place.stage);
     const text = filter?.text ?? '';
-    const isRight = this.#chains.get(windows.view.id) === chainKey({ mode: 'filter', text, within });
+    const isRight = this.isRight();
     // After a failure the filter can be the old one again: then "Try again" stands over the right records.
     const isFault = place.isBroken && !(isRight && this.#hasFailed);
     expect(isRight || place.isBroken, 'old records say what they are').toBe(true);
