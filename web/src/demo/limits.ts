@@ -74,6 +74,15 @@ export const QUERY_DEPTH = 200;
 /** Most regular expressions in a query: QUERY_PATTERNS_MAX. */
 export const QUERY_PATTERNS = 16;
 
+/** Longest regular expression of a query, between its slashes: QUERY_PATTERN_MAX_BYTES. */
+export const QUERY_PATTERN_BYTES = 8 * KIB;
+
+/** Most columns of a table: QUERY_COLUMNS_MAX. */
+export const QUERY_COLUMNS = 10_000;
+
+/** Most that the names of all columns of a table take together: QUERY_COLUMN_NAMES_MAX_BYTES. */
+export const QUERY_COLUMN_NAMES_BYTES = 4 * MIB;
+
 /** Most steps of work on one record: QUERY_MAX_STEPS. */
 export const QUERY_STEPS = 10_000_000;
 
@@ -88,6 +97,12 @@ export const QUERY_FIELDS = 1_000;
 
 /** Queries that the history keeps, starred ones not counted: QUERY_HISTORY_MAX. */
 export const QUERY_HISTORY_MAX = 200;
+
+/**
+ * Most that the texts of that history take together (design spec, section 12). Less than for
+ * filters, so that both fit into a message when every character needs an escape.
+ */
+export const QUERY_HISTORY_BYTES = 2 * MIB;
 
 /** Records of a view that a preview looks at: PREVIEW_RECORDS_MAX. */
 export const PREVIEW_RECORDS = 1_000;
