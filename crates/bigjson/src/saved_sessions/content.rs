@@ -6,9 +6,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
+use std::io;
 use std::path::{Path, PathBuf};
 
-use bigjson_core::limits::{FIELD_INDEXES_MAX, MIB, SESSION_FILES_MAX, SESSION_PLACES_MAX};
+use bigjson_core::limits::{
+    FIELD_INDEXES_MAX, MESSAGE_MAX_BYTES, MIB, SESSION_FILES_MAX, SESSION_PLACES_MAX,
+};
 use bigjson_core::saved::Seal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -38,6 +41,12 @@ const SEAL_LINE_BYTES: usize = r#"{"seal":""}"#.len() + 64 + 2;
 /// entries of `named` each, 200 filters and 200 queries have about 204,000 when the
 /// containers lie 2 steps deep, and about 444,000 with 10 steps.
 pub(super) const VALUES_MAX: usize = 500_000;
+
+/// The most that the view of a session takes in a message. `hello`, the answers that open a
+/// session and `session.updated` have all of it, with the trees of stages. What is left of a
+/// message is for the open files, those that are missing, and their paths. The page holds its
+/// `session.save` to the same number: `SESSION_VIEW_MAX_BYTES` in `web/src/savestate.ts`.
+pub(super) const VIEW_MAX_BYTES: usize = (MESSAGE_MAX_BYTES - 8 * MIB) as usize;
 
 /// The longest reason for a state that cannot be used.
 const REASON_MAX_CHARS: usize = 300;
@@ -523,14 +532,7 @@ impl Content {
             // The filters first: a query is longer to write again.
             drop_oldest(&mut state.history, &mut over, |entry| !entry.starred);
             drop_oldest(&mut state.queries, &mut over, |entry| !entry.starred);
-            // A tree is work of the user, and a place alone is not. The list that a file with
-            // a tree shows goes with it, or the file would show another one.
-            let shown = shown_beside_trees(&state.view.places);
-            drop_oldest(&mut state.view.places, &mut over, |place| {
-                place.stages.is_empty()
-                    && !shown.contains(&(place.file.clone(), place.container.clone()))
-            });
-            drop_oldest(&mut state.view.places, &mut over, |_| true);
+            drop_oldest_places(&mut state.view.places, &mut over);
             drop_names(state, context);
             if entries(state) + state.named.len() < before {
                 continue;
@@ -556,14 +558,7 @@ impl Content {
 
     /// The lists with a tree of stages that `fitted` does not have any more.
     fn lost_in(&self, fitted: &Self) -> LostTrees {
-        let mut trees = trees_in(&self.state);
-        for (file, left) in trees_in(&fitted.state) {
-            if let Some(count) = trees.get_mut(&file) {
-                *count -= left.min(*count);
-            }
-        }
-        trees.retain(|_, count| *count > 0);
-        trees
+        lost_since(trees_in(&self.state), &fitted.state)
     }
 
     /// Gives the files other keys: they are in another session now.
@@ -820,6 +815,17 @@ fn trees_in(state: &State) -> LostTrees {
     trees
 }
 
+/// How many of these trees a state does not have any more.
+fn lost_since(mut before: LostTrees, state: &State) -> LostTrees {
+    for (file, left) in trees_in(state) {
+        if let Some(count) = before.get_mut(&file) {
+            *count -= left.min(*count);
+        }
+    }
+    before.retain(|_, count| *count > 0);
+    before
+}
+
 /// The first place of each file that has a tree of stages in another one.
 fn shown_beside_trees(places: &[SessionPlace]) -> HashSet<(String, ContainerPath)> {
     let mut first: HashMap<&str, &ContainerPath> = HashMap::new();
@@ -894,6 +900,9 @@ fn fit_origin(file: &mut SavedFile) {
 ///
 /// The first place of a file is the one that it shows, and always stays. Of the others,
 /// those with a tree come first: a tree is work of the user, and a place alone is not.
+/// Then the view is held to what a message takes, by the same order as a state that is too
+/// large.
+///
 /// Gives the lists whose trees had no room.
 fn cut(state: &mut State) -> LostTrees {
     const BESIDE_THE_FIRST: usize = SESSION_PLACES_MAX - 1;
@@ -931,6 +940,17 @@ fn cut(state: &mut State) -> LostTrees {
             make_right(&mut stage.fraction, &mut stage.anchor);
         }
     }
+    let mut over = Over {
+        bytes: length_of(&state.view).saturating_sub(VIEW_MAX_BYTES),
+        values: 0,
+    };
+    if !over.is_none() {
+        let trees = trees_in(state);
+        drop_oldest_places(&mut state.view.places, &mut over);
+        for (file, count) in lost_since(trees, state) {
+            *lost.entry(file).or_default() += count;
+        }
+    }
     for file in &mut state.files {
         // Several entries can be for one container.
         let mut counts: HashMap<String, usize> = HashMap::new();
@@ -945,6 +965,24 @@ fn cut(state: &mut State) -> LostTrees {
     let keys: HashSet<_> = state.files.iter().map(|file| &file.key).collect();
     state.named.retain(|named| keys.contains(&named.file));
     lost
+}
+
+/// What something takes as JSON.
+fn length_of(value: &impl Serialize) -> usize {
+    struct Length(usize);
+    impl io::Write for Length {
+        fn write(&mut self, part: &[u8]) -> io::Result<usize> {
+            self.0 += part.len();
+            Ok(part.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut length = Length(0);
+    // Nothing here fails: see `text_of` in `session/tab.rs`.
+    let _ = serde_json::to_writer(&mut length, value);
+    length.0
 }
 
 /// JSON has no number that is not finite.
@@ -979,6 +1017,17 @@ fn drop_names(state: &mut State, context: Context) {
     state
         .named
         .retain(|named| used.contains(&(&named.file, &named.container)));
+}
+
+/// Drops the oldest places without a tree of stages, then the other ones, until there is not
+/// too much any more. A tree is work of the user, and a place alone is not. The list that a
+/// file with a tree shows goes with it, or the file would show another one.
+fn drop_oldest_places(places: &mut Vec<SessionPlace>, over: &mut Over) {
+    let shown = shown_beside_trees(places);
+    drop_oldest(places, over, |place| {
+        place.stages.is_empty() && !shown.contains(&(place.file.clone(), place.container.clone()))
+    });
+    drop_oldest(places, over, |_| true);
 }
 
 /// Drops entries from the end, until there is not too much any more.

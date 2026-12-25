@@ -1224,3 +1224,39 @@ fn a_list_that_the_index_has_not_reached() {
     ]);
     assert_eq!(get(&mut tab, file, &orders), tree);
 }
+
+/// More trees than a message takes. All of them stay in the server; the session, and with it
+/// `hello`, has those for which there is room.
+#[test]
+fn a_page_gets_a_session_full_of_trees() {
+    let lists: Vec<_> = (0..8).map(|number| format!("\"l{number}\":[1]")).collect();
+    let text = format!("{{{}}}", lists.join(","));
+    let (_server, mut tab, files) = with_session(&[("a.json", &text)]);
+    let (file, path) = (&files[0], path_of(&files[0]));
+    let list = |number: usize| member(&text, &format!("l{number}"));
+    // Each of these blanks takes six bytes in JSON.
+    let filter = format!("a =={}1", "\u{b}".repeat((1 << 20) - 100));
+    for number in 0..8 {
+        add(&mut tab, file, &list(number), None, &filter);
+    }
+    save(&mut tab, path, &[place_in(path, &top(), 0.5)]);
+    let told = tab.event("error");
+    let sentence = format!(
+        "The session has no room for the stages of 3 lists in {path}. They stay until bigjson ends."
+    );
+    assert_eq!(
+        (&told["code"], &told["message"]),
+        (&json!("too_large"), &json!(sentence))
+    );
+
+    let trees = |hello: &Value| {
+        let places = hello["session"]["view"]["places"].as_array();
+        let places = places.expect("a list").iter();
+        places.filter(|place| place.get("stages").is_some()).count()
+    };
+    assert_eq!(trees(&tab.ask("hello", json!({}))), 5);
+    for number in 0..8 {
+        let tree = get(&mut tab, file, &list(number));
+        assert_eq!(tree.as_array().map(Vec::len), Some(1), "{number}");
+    }
+}

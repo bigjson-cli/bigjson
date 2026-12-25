@@ -1740,3 +1740,68 @@ fn an_older_bigjson_keeps_the_tree() {
                 "fraction": 0.25, "stages2": stages}])
     );
 }
+
+/// A filter with 1 MiB, most of it this character.
+fn long_filter(letter: char) -> String {
+    let text = letter.to_string().repeat((1 << 20) - 8);
+    format!("a == \"{text}\"")
+}
+
+/// `hello`, the answers that open a session and `session.updated` have all of the view.
+#[test]
+fn the_view_of_a_session_fits_a_message() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let (one, other) = ("/data/a.json", "/data/b.json");
+    let made = make(&sessions, "a", with_files([named(1, one), named(2, other)]));
+    let locked = open(&sessions, &made);
+    // A place without a tree in each file: the first one is that which the file shows.
+    let places = |text: &str| {
+        let of = |file: &str| {
+            let plain = |number| SessionPlace {
+                filter: Some(text.to_owned()),
+                ..list_in(file, number, Vec::new())
+            };
+            let trees = (2..20).map(|number| list_in(file, number, vec![stage(1, text)]));
+            [plain(0), plain(1)]
+                .into_iter()
+                .chain(trees)
+                .collect::<Vec<_>>()
+        };
+        [of(one), of(other)].concat()
+    };
+    let bytes = |state: &State| serde_json::to_string(&state.view).expect("JSON").len();
+    // Each of the characters takes one byte in JSON, or six.
+    for (letter, trees) in [('a', 18 + 11), ('\u{1}', 4)] {
+        let text = long_filter(letter);
+        locked.change(|state| state.view.places = places(&text));
+        let state = locked.state();
+        let left = bytes(&state);
+        let most = content::VIEW_MAX_BYTES;
+        assert!(left <= most && left > most - 7 * (1 << 20), "{left}");
+        // The place that the file shows beside its trees stays, and the other one goes.
+        let first = (2..20).take(trees);
+        assert_eq!(
+            lists_of(&state, one),
+            [0].into_iter().chain(first).collect::<Vec<_>>()
+        );
+        let rest = (2..20).take(trees.saturating_sub(18));
+        let first = (trees > 18).then_some(0);
+        assert_eq!(
+            lists_of(&state, other),
+            first.into_iter().chain(rest).collect::<Vec<_>>()
+        );
+    }
+    let told: Vec<_> = locked.refused().into_iter().map(|it| it.message).collect();
+    let sentence = |lists: &str, file: &str| {
+        format!(
+            "The session has no room for the stages of {lists} in {file}. They stay until \
+             bigjson ends."
+        )
+    };
+    assert_eq!(
+        told,
+        [sentence("7 lists", other), sentence("14 lists", one)]
+    );
+    assert_eq!(locked.write(), Ok(()));
+}
