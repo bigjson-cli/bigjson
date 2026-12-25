@@ -21,7 +21,6 @@ use support::program::{Program, read_link, tab_at};
 use support::server::{OpenAtEnd, Place, Server, is_empty, numbered_lines, wait_until};
 use support::session::{
     all_in, forge, hello_that, indexed, missing, names_in, only, open, state, state_in, state_of,
-    wait_gone,
 };
 use support::tab::Tab;
 
@@ -697,8 +696,10 @@ fn two_pipes_in_one_session() {
     let folder = only(&place);
     assert_eq!(copies(&folder).len(), 4);
     tab.ask("file.close", json!({ "file": files[0]["id"] }));
-    wait_gone(Path::new(files[0]["path"].as_str().expect("a path")));
-    assert_eq!(copies(&folder), ["copy", "copy.name"]);
+    // The copy goes first, and then the file with its name.
+    wait_until("the end of the first copy and of its name", || {
+        copies(&folder) == ["copy", "copy.name"]
+    });
     assert!(Path::new(files[1]["path"].as_str().expect("a path")).exists());
     assert_eq!(names_in(&state_in(&folder)), ["copy"]);
     // The one that is read goes in the same way.
