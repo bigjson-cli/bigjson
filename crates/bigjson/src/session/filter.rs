@@ -112,7 +112,8 @@ impl ByCondition {
     /// Asks the condition. The thread keeps it until the end of the walk through a chunk.
     /// Without a walk, when an index has answered, nobody would tell it to let go.
     fn ask<T>(&self, question: impl FnOnce(&Condition) -> T) -> Option<T> {
-        let _end = (!is_walking()).then_some(ChunkEnd);
+        // Made only when it is needed: it lets go when it is dropped, whoever drops it.
+        let _end = (!is_walking()).then(|| ChunkEnd);
         self.condition.with(question)
     }
 }
@@ -1202,6 +1203,35 @@ mod tests {
         drop(placed);
         let verdict = test.test(&record, &Cancel::new());
         assert!(matches!(verdict, Err(Error::Cancelled)));
+    }
+
+    /// In a walk, the thread takes the condition once for all records. To take it for each
+    /// of them makes a filter several times slower.
+    #[test]
+    fn a_thread_keeps_a_condition_through_a_walk() {
+        in_runtime(async {
+            let place = Place::new();
+            let path = ContainerPath(Vec::new());
+            let track = place.file.track(&path, &Cancel::new()).expect("the file");
+            let (placed, test) = test_of("a == \"needle\"");
+            let mut placed = Some(placed);
+            let (cancel, alone) = (Cancel::new(), Mutex::new(()));
+            let how = Walk {
+                cancel: &cancel,
+                alone: &alone,
+            };
+            let mut kept = Vec::new();
+            let chunk = track.chunk(0).expect("a chunk");
+            let walked = track.walk(&chunk, how, &mut |_| {
+                kept.push(test.cannot_match(b"{}"));
+                // Nobody else has it from now on.
+                drop(placed.take());
+                Ok(())
+            });
+            assert_eq!(walked.expect("it is read"), 4);
+            assert_eq!(kept, [true; 4]);
+            assert!(!test.cannot_match(b"{}"), "it stays after the walk");
+        });
     }
 
     #[test]
