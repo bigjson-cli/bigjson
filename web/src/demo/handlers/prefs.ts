@@ -9,12 +9,15 @@ import {
   QUERY_HISTORY_BYTES,
   QUERY_HISTORY_MAX,
 } from '../limits.ts';
+import { isAll } from '../queries/parser.ts';
 import { isBlank, utf8Length } from '../text.ts';
 
 /** What is different between the two histories. */
 interface Rules {
   /** Its texts, and the code of a refusal. */
   of: 'filter' | 'query';
+  /** Whether a text asks for no more than all records: it is not kept, and no mistake. */
+  isNothing: (text: string) => boolean;
   /** Longest text. */
   textBytes: number;
   /** Most entries without a star. */
@@ -24,8 +27,20 @@ interface Rules {
 }
 
 const RULES: Record<'history' | 'queries', Rules> = {
-  history: { of: 'filter', textBytes: FILTER_BYTES, most: FILTER_HISTORY_MAX, bytes: FILTER_HISTORY_BYTES },
-  queries: { of: 'query', textBytes: QUERY_BYTES, most: QUERY_HISTORY_MAX, bytes: QUERY_HISTORY_BYTES },
+  history: {
+    of: 'filter',
+    isNothing: isBlank,
+    textBytes: FILTER_BYTES,
+    most: FILTER_HISTORY_MAX,
+    bytes: FILTER_HISTORY_BYTES,
+  },
+  queries: {
+    of: 'query',
+    isNothing: isAll,
+    textBytes: QUERY_BYTES,
+    most: QUERY_HISTORY_MAX,
+    bytes: QUERY_HISTORY_BYTES,
+  },
 };
 
 const bytesWithStar = (history: HistoryEntry[]) =>
@@ -44,8 +59,9 @@ function withoutOldest(history: HistoryEntry[], { most, bytes: mostBytes }: Rule
   });
 }
 
-function used(history: HistoryEntry[], text: string, { of, textBytes, bytes }: Rules): HistoryEntry[] {
-  if (isBlank(text)) return history; // no filter and no query at all
+function used(history: HistoryEntry[], text: string, rules: Rules): HistoryEntry[] {
+  const { of, textBytes, bytes, isNothing } = rules;
+  if (isNothing(text)) return history;
   if (utf8Length(text) > textBytes) throw new Refusal(of, `This ${of} is too long`);
   const known = history.find((entry) => entry.text === text);
   if (!known?.starred && bytesWithStar(history) + utf8Length(text) > bytes) {

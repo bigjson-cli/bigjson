@@ -35,9 +35,13 @@ export function analyzeQuery(
   return {
     tokens: tokensOf(text),
     ...resultOf(text, isTable),
-    completions: complete(text.slice(0, cursor), kind, profile),
+    completions: complete(startOf(text, cursor), kind, profile),
   };
 }
+
+/** The text before a cursor. Inside of a character it is that before the character. */
+const startOf = (text: string, cursor: number): string =>
+  text.slice(0, (text.codePointAt(cursor - 1) ?? 0) > 0xffff ? cursor - 1 : cursor);
 
 function resultOf(text: string, isTable: boolean): Omit<QueryAnalyzeAnswer, 'tokens' | 'completions'> {
   if (isAll(text)) return { error: null, whole: false };
@@ -51,14 +55,32 @@ function resultOf(text: string, isTable: boolean): Omit<QueryAnalyzeAnswer, 'tok
   try {
     return { error: null, columns: columnsOf(steps).map(({ name }) => name), whole };
   } catch (error) {
-    return { error: isTable ? placed(error) : null, whole };
+    return isTable ? { error: placed(error), whole: false } : { error: null, whole };
   }
 }
 
 /** An error about no place stands at the start. */
 function placed(error: unknown): FilterError {
   if (!(error instanceof QueryError)) throw error;
-  return { start: 0, end: 0, ...error.span, message: error.message };
+  return { start: 0, end: 0, ...error.span, message: forThePage(error.message) };
+}
+
+/** Longest message, in characters. */
+const MESSAGE_CHARS = 300;
+
+/**
+ * A message names what stands in the text, and that can be 256 KiB of anything. It loses its
+ * middle when it is long, and shows a sign for each control character.
+ */
+function forThePage(message: string): string {
+  const chars = Array.from(message);
+  const part = Math.floor((MESSAGE_CHARS - 1) / 2);
+  const kept = chars.length > MESSAGE_CHARS ? [...chars.slice(0, part), '…', ...chars.slice(-part)] : chars;
+  return kept.join('').replace(/\p{Cc}/gu, (char) => {
+    const code = char.charCodeAt(0);
+    if (code < 0x20) return String.fromCharCode(0x2400 + code);
+    return code === 0x7f ? '\u2421' : '\ufffd';
+  });
 }
 
 // ----------------------------------------------------------- whole records
@@ -146,7 +168,7 @@ interface Known {
   item: Known | null;
   /** Of a value that stands in the record. */
   field: Field | null;
-  /** The query makes it: `{…}`. */
+  /** The query makes it: an object, or a list. */
   isMade: boolean;
 }
 
@@ -247,10 +269,17 @@ interface Name {
 
 /** What a `(` would call. */
 interface Callee {
-  type: 'step' | 'method' | 'function';
+  /** `test` is that of a pattern. */
+  type: 'step' | 'method' | 'function' | 'test';
   name: string;
   /** What is known of the value before the dot. */
   receiver: Known | null;
+}
+
+interface Value {
+  known: Known | null;
+  /** It is `{…}` as it stands, with any parentheses around it. */
+  isObject?: boolean;
 }
 
 /** An open bracket, or the text itself. */
@@ -279,7 +308,7 @@ interface Frame {
   isEmpty: boolean;
 
   /** The value that ends directly before the next piece. `null`: one can stand here. */
-  value: { known: Known | null } | null;
+  value: Value | null;
   /** That value is a side of a calculation or a comparison. */
   isSide: boolean;
   /** That value is all of the part since the last `,`, `:` or `=>`. */
@@ -304,6 +333,8 @@ const OPERATORS: ReadonlySet<string> = new Set([
 class Reader {
   /** The open brackets, the innermost one last. */
   readonly #frames: Frame[] = [];
+  /** Those of `{` and `${` among them, and others that were left behind. */
+  readonly #braces: Frame[] = [];
   /** The names that hold, the innermost ones last. */
   readonly names: Name[] = [];
   /** What is known of the value that goes into the next step. */
@@ -311,10 +342,11 @@ class Reader {
   before: Lexeme | undefined;
   /** What stands directly before, when that is the name of something that can be called. */
   #callee: Callee | null = null;
-  /** The first word of the name of a function, such as `Object`, when it or its dot stands before. */
+  /**
+   * What stands before, or before the dot that does, when that is no value: the first word of the
+   * name of a function such as `Object`, `$`, or a pattern, for which `/` stands.
+   */
   group: string | null = null;
-  /** Whether a pattern stands before, or a pattern and a dot. */
-  isBehindPattern = false;
   /** It cannot become a query any more. */
   isLost = false;
 
@@ -331,10 +363,7 @@ class Reader {
     const { frame, group } = this;
     const callee = this.#callee;
     this.#callee = null;
-    if (piece.text !== '.') {
-      this.group = null;
-      this.isBehindPattern = piece.kind === 'pattern';
-    }
+    if (piece.text !== '.' && piece.text !== '?.') this.group = piece.kind === 'pattern' ? '/' : null;
     if (frame.type === 'query') this.#readStep(piece, callee);
     else if (piece.kind === 'word') this.#word(piece.text, group);
     else if (piece.kind === 'symbol') this.#symbol(piece.text, callee);
@@ -344,13 +373,15 @@ class Reader {
   }
 
   #open(type: Frame['type'], close: string, more: Partial<Frame> = {}): void {
-    this.#frames.push({
+    const frame: Frame = {
       ...{ type, close, outside: this.names.length },
       ...{ callee: null, argument: 0, names: [], hasArrow: false, receiver: null },
       ...{ members: new Map(), member: null, isNaming: type === 'object', onlyText: null, isEmpty: true },
       ...{ value: null, isSide: false, isAlone: true, compared: null },
       ...more,
-    });
+    };
+    this.#frames.push(frame);
+    if (close === '}') this.#braces.push(frame);
     // The names of a function can stand in brackets that are no level.
     if (this.#frames.length > QUERY_DEPTH + 2) this.isLost = true;
   }
@@ -370,16 +401,16 @@ class Reader {
     const { frame } = this;
     if (this.isBehindDot) {
       const receiver = frame.value?.known ?? null;
-      this.#callee = group
-        ? { type: 'function', name: `${group}.${text}`, receiver: null }
-        : { type: 'method', name: text, receiver };
+      if (group === '/') this.#callee = { type: 'test', name: text, receiver };
+      else if (group) this.#callee = { type: 'function', name: `${group}.${text}`, receiver };
+      else this.#callee = { type: 'method', name: text, receiver };
       frame.value = { known: receiver?.members.get(text) ?? null };
     } else if (['in', 'typeof', 'instanceof'].includes(text) && !frame.isNaming) {
       this.#operator(text);
     } else {
       if (frame.type === 'names' || takesNames(frame)) frame.names.push(text);
       if (frame.isNaming) frame.member = text;
-      if (FUNCTION_WORDS.has(text)) this.group = text;
+      if (text === '$' || FUNCTION_WORDS.has(text)) this.group = text;
       this.#callee = { type: 'function', name: text, receiver: null };
       frame.value = { known: this.names.findLast((name) => name.text === text)?.known ?? null };
     }
@@ -397,11 +428,11 @@ class Reader {
     return this.before?.kind === 'symbol' && ['.', '?.'].includes(this.before.text);
   }
 
-  #literal({ kind, value }: Lexeme): void {
+  #literal({ kind, value, opens, closes }: Lexeme): void {
     const { frame } = this;
     if (kind === 'text' && frame.isNaming) frame.member = value;
-    if (kind === 'text' && frame.isEmpty) frame.onlyText = value;
-    else frame.onlyText = null;
+    const isText = kind === 'text' || (kind === 'run' && opens && closes);
+    frame.onlyText = isText && frame.isEmpty ? value : null;
     frame.value = { known: null };
   }
 
@@ -428,9 +459,11 @@ class Reader {
         return;
       case ')':
       case ']':
-      case '}':
         // One that closes nothing is passed over.
         if (frame.close === text) this.#close();
+        return;
+      case '}':
+        this.#closeBrace();
         return;
       case ',':
         this.#comma();
@@ -444,6 +477,10 @@ class Reader {
         frame.isNaming = false;
         return;
       case '...':
+        if (frame.type !== 'object' && frame.type !== 'list') {
+          this.#misfit();
+          return;
+        }
         frame.isNaming = false;
         frame.member = null;
         this.#begin(frame.type === 'object');
@@ -451,6 +488,20 @@ class Reader {
       default:
         this.#operator(text);
     }
+  }
+
+  /** Something that does not fit here, so nothing is offered behind it. */
+  #misfit(): void {
+    Object.assign(this.frame, { value: { known: null }, isAlone: false });
+  }
+
+  /** As the lexer has it: a `}` ends the last `{` or `${`, whatever is open in it. */
+  #closeBrace(): void {
+    const brace = this.#braces.pop();
+    const at = brace ? this.#frames.lastIndexOf(brace) : -1;
+    if (at < 0) return;
+    this.#frames.length = at + 1;
+    this.#close();
   }
 
   /** A part of the text begins, of which the value that comes is all, or not. */
@@ -461,7 +512,7 @@ class Reader {
   #operator(text: string): void {
     const { frame } = this;
     if (!OPERATORS.has(text) || (text === '!' && frame.value)) {
-      frame.value = { known: null }; // it does not fit here, so nothing is offered behind it
+      this.#misfit();
       return;
     }
     if (LOGIC.has(text)) {
@@ -474,14 +525,18 @@ class Reader {
     frame.compared = compared;
   }
 
-  /** What is known of the part that ends here. */
-  #part({ isAlone, value }: Frame): Known | null {
-    return isAlone ? (value?.known ?? null) : null;
+  /** The value that is all of the part that ends here. */
+  #part({ isAlone, value }: Frame): Value {
+    return (isAlone && value) || { known: null };
   }
 
   #comma(): void {
     const { frame } = this;
     if (frame.type === 'names') return;
+    if (frame.type !== 'call' && frame.type !== 'list' && frame.type !== 'object') {
+      this.#misfit();
+      return;
+    }
     this.#putMember(frame);
     frame.argument += 1;
     frame.isNaming = frame.type === 'object';
@@ -491,7 +546,7 @@ class Reader {
 
   #putMember(frame: Frame): void {
     if (frame.type !== 'object' || !frame.value) return;
-    const part = this.#part(frame);
+    const { known: part } = this.#part(frame);
     if (frame.member !== null) frame.members.set(frame.member, part);
     else for (const [name, inner] of part?.members ?? []) frame.members.set(name, inner);
     frame.member = null;
@@ -526,7 +581,7 @@ class Reader {
         around.value = { known: null };
         break;
       case 'group':
-        around.value = { known: part };
+        around.value = part;
         break;
       case 'position':
         around.value = {
@@ -540,10 +595,15 @@ class Reader {
         this.#putMember(frame);
         around.value = {
           known: known({ types: new Set(['object']), members: frame.members, isMade: true }),
+          isObject: true,
         };
         break;
       case 'call':
-        this.#called(frame.callee as Callee, frame.argument === 0 && part?.isMade ? part : null, around);
+        this.#called(
+          frame.callee as Callee,
+          frame.argument === 0 && part.isObject ? part.known : null,
+          around,
+        );
     }
   }
 
@@ -555,13 +615,21 @@ class Reader {
     }
     let result: Known | null = null;
     if (type === 'method') {
-      if (['filter', 'slice', 'concat'].includes(name)) result = receiver;
-      else if (name === 'find' || name === 'at') result = receiver?.item ?? null;
-      else if (name === 'map' && made) result = known({ types: new Set(['array']), item: made });
+      if (name === 'slice' && receiver && hasType(receiver, 'string')) result = receiver;
+      else if (['filter', 'slice', 'concat'].includes(name)) {
+        if (receiver && hasType(receiver, 'array')) result = listOf(receiver.item);
+      } else if (name === 'find' || name === 'at') result = receiver?.item ?? null;
+      else if (name === 'map' && made) result = listOf(made);
     }
     around.value = { known: result };
   }
 }
+
+const listOf = (item: Known | null): Known => known({ types: new Set(['array']), item, isMade: true });
+
+/** Whether a value can be a list or a text. */
+const hasType = ({ types, item }: Known, type: 'array' | 'string'): boolean =>
+  types === null || types.has(type) || (type === 'array' && item !== null);
 
 const takesFunction = ({ type, callee }: Frame): boolean =>
   type === 'call' &&
@@ -605,10 +673,11 @@ function complete(text: string, kind: ViewKind, profile: Profile | null): Comple
     if (reader.isLost) return [];
   }
   const part = quoted ? quoted.text.slice(1) : (typed?.text ?? '');
-  const from = typed?.start ?? text.length;
-  const dot = reader.isBehindDot ? (reader.before?.start ?? from) : from;
-  const place = { reader, kind, profile, typed: part };
-  const offers = quoted ? offersInText(place) : offersFor(place);
+  const from = text.length - part.length;
+  // A `?.` stays: `r?.["user-agent"]`.
+  const dot = reader.before?.text === '.' ? reader.before.start : from;
+  const place: Place = { reader, kind, profile, typed: part, quote: quoted?.text[0] ?? '' };
+  const offers = fitting(quoted ? offersInText(place) : offersFor(place), place);
   return offers
     .slice(0, OFFERS)
     .map(({ word: _, takesDot, ...offer }) => ({ ...offer, from: takesDot ? dot : from, to: text.length }));
@@ -630,51 +699,58 @@ interface Place {
   reader: Reader;
   kind: ViewKind;
   profile: Profile | null;
-  /** What touches the cursor and is replaced, without a quote before it. */
+  /** What touches the cursor and is replaced. */
   typed: string;
+  /** The quote before it, when it stands inside of a text. */
+  quote: string;
 }
 
 function offersFor(place: Place): Offer[] {
-  const { reader, typed } = place;
+  const { reader } = place;
   const { frame, before } = reader;
-  if (before === undefined) return fitting(offersForNothing(place), typed);
-  if (frame.type === 'query') return reader.isBehindDot ? fitting(offersForStep(), typed) : [];
+  if (before === undefined) return offersForNothing(place);
+  if (frame.type === 'query') return reader.isBehindDot ? offersForStep() : [];
   if (frame.type === 'names') return [];
   if (takesFunction(frame) && frame.argument === 0 && !frame.hasArrow) {
-    return frame.isEmpty ? fitting(offersForFunction(reader), typed) : [];
+    return frame.isEmpty ? offersForFunction(reader) : [];
   }
-  if (reader.isBehindDot) return fitting(offersBehindDot(place), typed);
+  if (reader.isBehindDot) return offersBehindDot(place);
   if (frame.value || frame.isNaming || !hasRoom(frame)) return [];
-  if (isKindNext(reader)) return fitting(offersForKind(), typed);
-  return [...valuesOf(place), ...fitting(offersForValue(place), typed)];
+  return isKindNext(reader) ? offersForKind(place) : [...valuesOf(place), ...offersForValue(place)];
 }
 
 /** Behind a quote. */
 function offersInText(place: Place): Offer[] {
-  const { reader, typed } = place;
+  const { reader } = place;
   const { frame } = reader;
   if (frame.type === 'position' && frame.isEmpty) {
-    const members = [...(frame.receiver?.members ?? [])].map(([name, of]) => ({
+    return [...(frame.receiver?.members ?? [])].map(([name, of]) => ({
       ...memberOffer(name, of, place),
-      insert: `${JSON.stringify(name)}]`,
+      insert: `${textOf(name, place)}]`,
     }));
-    return fitting(members, typed);
   }
-  if (frame.value || frame.isNaming || reader.isBehindDot) return [];
-  return isKindNext(reader) ? fitting(offersForKind(), typed) : valuesOf(place);
+  if (frame.value || frame.isNaming || reader.isBehindDot || !hasRoom(frame)) return [];
+  return isKindNext(reader) ? offersForKind(place) : valuesOf(place);
+}
+
+/** A text with its quotes, or as it goes on behind the quote that is typed. */
+function textOf(text: string, { quote }: Place): string {
+  const whole = JSON.stringify(text);
+  if (quote !== "'") return whole.slice(quote.length);
+  return `${whole.slice(1, -1).replaceAll('\\"', '"').replaceAll("'", "\\'")}'`;
 }
 
 /**
  * Those that go on with what is typed, without regard to case: first those that begin with it,
  * then those in which a later part does.
  */
-function fitting(offers: readonly Offer[], typed: string): Offer[] {
+function fitting(offers: readonly Offer[], { typed, quote }: Place): Offer[] {
   const wanted = typed.toLowerCase();
   const first: Offer[] = [];
   const later: Offer[] = [];
   for (const offer of offers) {
     const word = offer.word ?? offer.label;
-    if (offer.insert === typed) continue;
+    if ((quote ? word : offer.insert) === typed) continue;
     if (word.toLowerCase().startsWith(wanted)) first.push(offer);
     else if (partsOf(word).some((part) => part.toLowerCase().startsWith(wanted))) later.push(offer);
   }
@@ -683,14 +759,13 @@ function fitting(offers: readonly Offer[], typed: string): Offer[] {
 
 /** What stands behind a `_`, a `-` or a small letter with a capital one behind it. */
 const partsOf = (word: string): string[] =>
-  Array.from(word.matchAll(/[_-]|\p{Ll}(?=\p{Lu})/gu), ({ index, 0: { length } }) =>
+  Array.from(word.matchAll(/[_-]|\p{Lowercase}(?=\p{Uppercase})/gu), ({ index, 0: { length } }) =>
     word.slice(index + length),
   );
 
 function offersForNothing({ profile, typed }: Place): Offer[] {
-  // Only the query from the fields is a whole one: the button of the dialog looks for it.
   const begins = ['$.map(r => ', '$.filter(r => '].map(
-    (text): Offer => ({ label: text, insert: text, kind: 'method', detail: '' }),
+    (text): Offer => ({ label: text, insert: text, kind: 'query', detail: '' }),
   );
   if (typed !== '' || !profile) return begins;
   try {
@@ -707,34 +782,39 @@ const offersForStep = (): Offer[] =>
     ...{ label: `${name}(`, insert: `${name}(`, kind: 'method', detail: '' },
   }));
 
-/** A function with one name, which is not taken yet. */
+/** A function with one name, or for `reduce` with two, which are not taken yet. */
 function offersForFunction({ frame, names }: Reader): Offer[] {
-  const name = ['x', 'y', 'z'].find((free) => names.every(({ text }) => text !== free));
-  // That of `reduce` needs two names.
-  if (name === undefined || frame.callee?.name === 'reduce') return [];
-  return [{ label: `${name} => `, insert: `${name} => `, kind: 'query', detail: '' }];
+  const count = frame.callee?.name === 'reduce' ? 2 : 1;
+  const free = ['x', 'y', 'z'].filter((name) => names.every(({ text }) => text !== name));
+  if (free.length < count) return [];
+  const text = count === 1 ? `${free[0]} => ` : `(${free.slice(0, count).join(', ')}) => `;
+  return [{ label: text, insert: text, kind: 'query', detail: '' }];
 }
 
 const isKindNext = ({ frame: { callee, argument }, before }: Reader): boolean =>
   callee?.type === 'function' && callee.name === 'is' && argument === 1 && before?.text === ',';
 
-const offersForKind = (): Offer[] =>
+const offersForKind = (place: Place): Offer[] =>
   KINDS.map((kind) => ({
-    ...{ label: `"${kind}"`, insert: `"${kind}"`, kind: 'type', detail: '', word: kind },
+    ...{ label: `"${kind}"`, insert: textOf(kind, place), kind: 'type', detail: '', word: kind },
   }));
 
 /** Whether a call takes one more argument. */
 function hasRoom({ type, callee, argument }: Frame): boolean {
   if (type !== 'call' || !callee) return true;
   const { type: called, name } = callee;
-  if (called === 'step') return argument < 1;
+  if (called === 'step' || called === 'test') return argument < 1;
   const all: Record<string, { most: number }> = called === 'method' ? METHODS : FUNCTIONS;
   const most = Object.hasOwn(all, name) ? all[name]?.most : undefined;
   return most === undefined || argument < most;
 }
 
 function offersBehindDot(place: Place): Offer[] {
-  const { frame, group } = place.reader;
+  const { frame, group, before } = place.reader;
+  if (group !== null && before?.text !== '.') return [];
+  if (group === '/') {
+    return [{ label: 'test(s)', insert: 'test(', kind: 'method', detail: '', word: 'test' }];
+  }
   if (group !== null) {
     return Object.entries(FUNCTIONS)
       .filter(([name]) => name.startsWith(`${group}.`))
@@ -744,15 +824,13 @@ function offersBehindDot(place: Place): Offer[] {
         return { label, insert: `${word}(`, kind: 'function', detail: '', word };
       });
   }
-  // A pattern has a method of its own, and nothing else has a dot without a value.
-  if (!frame.value || place.reader.isBehindPattern) return [];
+  if (!frame.value) return [];
   const { known: of } = frame.value;
   const members = [...(of?.members ?? [])].map(([name, inner]) => memberOffer(name, inner, place));
-  const { types = null } = of ?? {};
   const isFit = (name: string) =>
-    types === null ||
-    (types.has('array') && LIST_METHODS.includes(name)) ||
-    (types.has('string') && TEXT_METHODS.includes(name));
+    of === null ||
+    (hasType(of, 'array') && LIST_METHODS.includes(name)) ||
+    (hasType(of, 'string') && TEXT_METHODS.includes(name));
   const methods = Object.entries(METHODS)
     .filter(([name]) => isFit(name))
     .map(([name, signature]): Offer => {
@@ -764,7 +842,9 @@ function offersBehindDot(place: Place): Offer[] {
 
 function memberOffer(name: string, of: Known | null, { profile }: Place): Offer {
   const field = of?.field;
-  const detail = field && profile ? `${badgeOf(field)} · ${shareOf(field.presence, profile)}` : '';
+  let detail = '';
+  if (field && profile) detail = `${badgeOf(field)} · ${shareOf(field.presence, profile)}`;
+  else if (of?.isMade) detail = of.types?.has('array') ? BADGES.array : BADGES.object;
   const offer = { label: name, kind: 'field' as const, detail };
   return isWord(name)
     ? { ...offer, insert: name }
@@ -797,10 +877,14 @@ function offersForValue({ reader, kind }: Place): Offer[] {
   return [...names.values(), ...ofRecord, ...functions];
 }
 
-/** Behind `==`: the values of the profile, by the Conditions reference, 13.3. */
-function valuesOf({ reader: { frame, before }, profile, typed }: Place): Offer[] {
-  const field = frame.compared?.field;
-  if (!field || !profile || !EQUALITIES.has(before?.text ?? '')) return [];
+/**
+ * Behind `==`: the values of the profile, by the Conditions reference, 13.3. Behind a quote only
+ * texts.
+ */
+function valuesOf(place: Place): Offer[] {
+  const { reader, profile, typed, quote } = place;
+  const field = reader.frame.compared?.field;
+  if (!field || !profile || !EQUALITIES.has(reader.before?.text ?? '')) return [];
   const values = field.top.map(({ value, share }) => ({ value, detail: shareOf(share, profile) }));
   if (field.numbers && values.length === 0 && typed === '') {
     const { min, median, p95, max } = field.numbers;
@@ -811,12 +895,15 @@ function valuesOf({ reader: { frame, before }, profile, typed }: Place): Offer[]
       { value: max, detail: 'maximum' },
     );
   }
-  return values
-    .filter(({ value }) => {
-      const text = value.startsWith('"') ? (JSON.parse(value) as string) : value;
-      return text !== typed && text.toLowerCase().includes(typed.toLowerCase());
-    })
-    .map(({ value, detail }) => ({ label: value, insert: value, kind: 'value', detail }));
+  return values.flatMap(({ value: label, detail }): Offer[] => {
+    const value: unknown = JSON.parse(label);
+    if (typeof value === 'string') {
+      return [{ label, insert: textOf(value, place), kind: 'value', detail, word: value }];
+    }
+    // A number of a file can be too large for one of a query.
+    const isTooLarge = typeof value === 'number' && !Number.isFinite(value);
+    return quote || isTooLarge ? [] : [{ label, insert: label, kind: 'value', detail }];
+  });
 }
 
 /** A share of a sample that holds every record is exact. */

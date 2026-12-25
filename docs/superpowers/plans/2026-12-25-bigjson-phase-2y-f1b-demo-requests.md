@@ -13,10 +13,7 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 **Further ones**
 
 - **What is known of a value** is exactly the list of the Queries reference, 15.2. `r.items[0]` and what is behind `.map(r => r.user)` are not in it: all methods and no member.
-- **On an empty text only the query from the fields has the kind `query`.** The dialog takes "its completion `query`", and tells the user when there is none; so `$.map(r => ` and `$.filter(r => ` have the kind `method`.
-- **Inside of a text** the opening quote is replaced with it, so an offer is the whole text with its quotes; behind `x["` also with the `]`.
-- **`reduce(` gets no offer `x => `**: a function with one name is an error there.
-- **`Object.`, `JSON.` and the like** offer the functions of that word, and no methods.
+- **Where the reference is silent, the offers and the messages are those of package a2** (its task list has the reasons): the quote that is typed stays, and the offer brings the one that ends the text; `reduce(` gets `(x, y) => `; `Object.` and the like offer their functions and a pattern `test(s)`; values are filtered as all offers are; a message has at most 300 characters and signs for control characters. So all three offers on an empty text have the kind `query`, and that from the fields is known by its label.
 - **A preview ends** at 20 outputs, 64 KiB, or 1,000 records with another one behind them: `limit`; after 2 seconds: `time`; else `all`. The clock is given by the caller (`DemoOptions.previewEnds`), so that a test turns it.
 - **A record of which only the start is known** fails with a query and in a table, and counts in `failed`. So does one that the filter cannot test. Without a query both are as before.
 - **A query that cannot be read is refused first**, then `missing`, then the target; a table without a query needs the profile, for which an export waits until all records are known.
@@ -90,6 +87,18 @@ Files: `src/demo/limits.ts`, `src/demo/handlers/prefs.ts`, `src/demo/{server,ses
 The test `a history of queries is refused for now` goes.
 
 Commit: `feat: keep a history of queries in the demo server`
+
+## Task 5: as in the program
+
+After the packages a2 and d2. Files: `src/demo/queries/analysis.ts`, `src/demo/handlers/prefs.ts`, `test/demo-query-requests.test.ts`.
+
+| Test (added) | Input | Result |
+|---|---|---|
+| `the offers of the program`: the places, what is known, what is put in, what an offer says, the filter | the tables of `tests/queries_analysis.rs` in the core, on the same profile | the same |
+| `a message fits the page` | a name of 200,000 letters, control characters | 299 characters; signs |
+| `queries have a history` | `$`, a comment only | not kept, no error |
+
+Commit: `fix: analyse queries in the demo server as the program does`
 
 ## At the end
 
