@@ -862,11 +862,16 @@ fn the_whole_length_of_a_text_is_counted() {
     let kib = 1024;
     let long = "x".repeat(12 * MIB_);
     let text = format!("{{\"a\": \"{long}\", \"b\": \"{long}\"}}");
-    // Picking reads both once, and comparing does it again.
+    // Picking reads both once, looking at the text of each one does it again, and so does
+    // comparing: `cond` counts the first 4 MiB of one of them, and this package what is beyond
+    // in both.
     let picked = 24 * kib;
     for body in ["r.a == r.b", "r.a <= r.b", "[r.a] == [r.b]"] {
         let query = format!("$.map(r => {body})");
-        assert!(takes_at_least(picked + 24 * kib, &query, &text), "{body}");
+        assert!(
+            takes_at_least(picked + 24 * kib + 20 * kib, &query, &text),
+            "{body}"
+        );
     }
     // No match can begin in these, and a search finds that out at once. The text is read once
     // for its value and once for the search.
@@ -878,7 +883,8 @@ fn the_whole_length_of_a_text_is_counted() {
         );
     }
     let query = "$.map(r => is(r.a, \"email\"))";
-    assert!(takes_at_least(picked + 12 * kib, query, &text));
+    // The same for one text.
+    assert!(takes_at_least(picked + 12 * kib + 12 * kib, query, &text));
     // A text with an escape is made anew: read once more, and 32 bytes for a step.
     let text = format!("{{\"a\": \"\\n{}\"}}", "x".repeat(MIB_));
     assert!(takes_at_least(35 * kib, "$.map(r => r.a.length)", &text));
@@ -998,6 +1004,13 @@ fn work_asks_the_signal_often() {
     let steps = (0..).take_while(|_| work.spend(1) == Ok(())).count();
     assert!(steps < 1_024, "{steps}");
     assert_eq!(work.spend(2_000), Err(Stop::Cancelled));
+    // Writing can take long and has no signal of its own, so it is asked before, always.
+    let work = Work::new(&cancel, &LIMITS);
+    assert_eq!(work.json(&Value::Null), Err(Stop::Cancelled));
+    let form = Form::new(Format::Jsonl, Missing::Omit, Vec::new());
+    let maker = Outputs::new(Arc::new(read("$.map(r => 1)")), form);
+    let made = maker.make(&record(b"1"), &mut Vec::new(), &cancel);
+    assert!(matches!(made, Err(Error::Cancelled)), "{made:?}");
 }
 
 #[test]
@@ -1271,6 +1284,13 @@ const OPERATIONS: &[(&str, Least, u64, u64)] = &[
     ("v.w[v.name]", Kib(1), 22, 0),
     ("v.name in v.w", Kib(1), 23, 0),
     ("JSON.stringify(v.mw)", MadeText(0), 517, 16395),
+    // 64 bytes that the text of the query has, and one more.
+    (
+        "`xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx${1}`",
+        Nothing,
+        2,
+        65,
+    ),
     // Other values, and other ends of the same loops.
     ("({...v.mo, ...v.mo})", Members, 4199, 196800),
     (
@@ -1551,6 +1571,27 @@ fn every_step_costs_what_it_hands_on() {
     });
     let wrong = wrong.into_inner().expect("no panic");
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn what_the_picker_has_followed_is_counted() {
+    let text = r#"{"a": {"b": [1, "c"]}}"#;
+    let one = cost("$.map(r => 1)", text);
+    for (body, steps) in [
+        // One for the record and one for each link.
+        ("r.a", 2),
+        ("r.a.b", 3),
+        ("r.a.b[0]", 4),
+        // Nothing is found there, so the last link is followed anew: it, its position, the first
+        // item and the KiB that is read.
+        ("r.a.b[7]", 8),
+    ] {
+        assert_eq!(
+            cost(&format!("$.map(r => {body})"), text) - one,
+            steps,
+            "{body}"
+        );
+    }
 }
 
 #[test]
