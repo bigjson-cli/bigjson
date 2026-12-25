@@ -512,7 +512,6 @@ export class Stages {
     const isEmpty = !place.filter?.text && place.draft === '';
     if (!isEmpty && !(await this.#host.enterFilter(''))) return false;
     // `enterFilter` has opened a view when it had to, and with the chain of now.
-    if (place.stage !== stage) return false; // it was deleted meanwhile
     return this.#hasRecords(place) || this.#open(place, stage);
   }
 

@@ -822,6 +822,40 @@ describe('a stage that was deleted is left, whatever becomes of the view above',
     expect(place.count?.cancelled).toBeUndefined();
   });
 
+  it('what is typed on the way to another stage stays', async () => {
+    const { session, stages, place, backend, change } = await onSecond();
+    const went = stages.show(null);
+    session.draftFilter('n > 5');
+    await change(remove(2));
+    backend.release();
+    await went;
+    await settle();
+    expect(place).toMatchObject({ stage: null, filter: null, draft: 'n > 5' });
+  });
+
+  it('an old view is stopped, and says nothing more', async () => {
+    const shown = await onSecond();
+    const { stages, place, backend, change } = shown;
+    const answers = inOrder(shown);
+    const stopCount = vi.fn();
+    place.stopCount = stopCount;
+    const { count } = place;
+    await change(edit(1, 'n > 10'));
+    expect(stopCount).toHaveBeenCalledTimes(1);
+    // One that was on its way.
+    backend.push({ ...count, ev: 'view.count' });
+    expect(place.count).toMatchObject({ matched: 0, done: false, cancelled: true });
+    expect(stages.countOf(place, 2)).toBeNull();
+    // Another change: the first view is not wanted any more, and the next one is on its way.
+    await change(edit(1, 'n > 899'));
+    await answers.waiting(2);
+    await answers.give();
+    expect(place).toMatchObject({ isBroken: false, opening: { stage: 2 } });
+    await answers.give();
+    answers.free();
+    expect(place).toMatchObject({ isBroken: false, opening: null, count: { matched: 100, done: true } });
+  });
+
   it('what is typed while this tab deletes it stays', async () => {
     for (const enter of [false, true]) {
       const { session, stages, place, backend, notices } = await onSecond();
