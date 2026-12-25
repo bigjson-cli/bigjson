@@ -1492,7 +1492,8 @@ fn a_disk_that_hangs_does_not_stop_the_end() {
     gate.open();
     let hooks = Hooks {
         disk_gate: Some(gate.clone()),
-        session_end_max: Some(MOMENT),
+        // The thread that writes need not even have begun.
+        session_end_max: Some(Duration::ZERO),
         ..Hooks::default()
     };
     let (mut server, _clock) = with_clock(place, &["a.json"], hooks);

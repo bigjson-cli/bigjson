@@ -164,6 +164,7 @@ In Chromium, with two tabs on the release program: a session was made from open 
 | A session that is held here for more than 5 seconds was "open in another bigjson". | `read_failed`, with a sentence of its own. | `a_session_is_kept_until_its_indexes_have_ended` |
 | After 2 seconds, the lock of a session was given back although a thread could still save an index there. | The switch goes on after 2 seconds, and the lock is kept until the thread has ended. | the same |
 | A late writing of the session before could take indexes back into its folder. | It cannot write while the files are handed over. | `nothing_is_written_while_the_files_are_handed_over` (`src/files/restore.rs`) |
+| Found while mending, and older than this package: with a disk that hangs, the end of bigjson could wait for ever, when the thread that writes had not begun before the time was over. | Only that thread closes the files. | `a_disk_that_hangs_does_not_stop_the_end` (`tests/sessions.rs`): 17 of 400 runs hung on a busy machine, and none of 1,200 since |
 | No test failed reliably without the order in which files are opened. | One does. | `no_other_file_takes_the_handle_of_the_view` (`tests/sessions.rs`) |
 
 Each of these rules was broken by hand, and a test saw it. That the parts of one session are read in one step has no test that fails each time without it: a stress run (three tabs reload a dropped copy while a fourth makes 60 sessions) saw it once in 48 runs.

@@ -105,6 +105,8 @@ pub struct Running {
     server: JoinHandle<()>,
     /// What comes up later about standard input.
     notices: mpsc::UnboundedReceiver<String>,
+    /// Another thread closes the files. It can hang, and nobody else may do the same then.
+    is_stopping: bool,
     /// Dropped after everything has stopped.
     _pipe: DeletedAtEnd,
 }
@@ -206,6 +208,7 @@ pub async fn start_with(
         stop,
         server,
         notices,
+        is_stopping: false,
         _pipe: pipe,
     })
 }
@@ -242,6 +245,7 @@ impl Running {
     /// what to say in the terminal: that the session could not be written.
     pub async fn stop(mut self) -> Vec<Failure> {
         self.stop.send_replace(true);
+        self.is_stopping = true;
         let told = stop_files(&self.app.files, &self.app.hooks).await;
         self.app.downloads.stop();
         if tokio::time::timeout(STOP_TIME_MAX, &mut self.server)
@@ -259,7 +263,9 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         self.stop.send_replace(true);
-        self.app.files.stop();
+        if !self.is_stopping {
+            self.app.files.stop();
+        }
         self.app.downloads.stop();
     }
 }
