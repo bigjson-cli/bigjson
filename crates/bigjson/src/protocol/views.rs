@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::common::{ContainerPath, FileId, RecordId, ValuePath, ViewId, is_false, nullable};
+use super::stages::StageFilter;
 
 /// `view.open`: shows a container with a spec. Opening a view is what "applying
 /// the filter" means. Phase 1; filters from phase 2, schema checks from phase 4.
@@ -27,6 +28,11 @@ pub struct ViewOpen {
 pub enum ViewSpec {
     Filter {
         text: String,
+        /// The chain of stages above `text`, from the top: only their records are
+        /// tested. `text` may be empty then. Absent: all records are.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<StageFilter>>", optional)]
+        within: Vec<StageFilter>,
     },
     Schema {
         schema: String,

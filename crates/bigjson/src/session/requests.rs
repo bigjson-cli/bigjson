@@ -424,8 +424,9 @@ impl Context {
         let condition = match request.spec {
             None => None,
             Some(ViewSpec::Schema { .. }) => return Err(not_yet()),
-            Some(ViewSpec::Filter { text }) if filter::is_blank(&text) => None,
-            Some(ViewSpec::Filter { text }) => {
+            Some(ViewSpec::Filter { within, .. }) if !within.is_empty() => return Err(not_yet()),
+            Some(ViewSpec::Filter { text, .. }) if filter::is_blank(&text) => None,
+            Some(ViewSpec::Filter { text, .. }) => {
                 let list = List {
                     tab: self.tab.id,
                     file: request.file,

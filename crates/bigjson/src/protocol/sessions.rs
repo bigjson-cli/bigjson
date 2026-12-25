@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 use super::common::{ContainerPath, RecordId, is_false, nullable};
 use super::events::ErrorCode;
+use super::stages::{Stage, StageId};
 
 /// The name of a session's folder. It stays when the session is renamed. Taken from
 /// the page only when it has the form of a folder name that bigjson makes; anything
@@ -212,6 +213,36 @@ pub struct SessionPlace {
     pub anchor: Option<SessionAnchor>,
     /// The same place as a share of the bytes, for when the record is gone.
     pub fraction: f64,
+    /// Its tree. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<SessionStage>>", optional)]
+    pub stages: Vec<SessionStage>,
+    /// The stage on the screen: `filter`, `anchor` and `fraction` are about it. Absent:
+    /// all records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stage: Option<StageId>,
+}
+
+/// A stage with the place at which it was left. The other fields are those of `Stage`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SessionStage {
+    pub id: StageId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent: Option<StageId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub rest: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub anchor: Option<SessionAnchor>,
+    /// 0 for a stage that was never shown.
+    pub fraction: f64,
 }
 
 /// The top line: a record, a line in it from 0, and the pixels above the edge.
@@ -252,4 +283,24 @@ pub enum Held {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SessionUpdated {
     pub session: Option<OpenSession>,
+}
+
+impl From<SessionStage> for Stage {
+    fn from(stage: SessionStage) -> Self {
+        let SessionStage {
+            id,
+            parent,
+            name,
+            text,
+            rest,
+            ..
+        } = stage;
+        Self {
+            id,
+            parent,
+            name,
+            text,
+            rest,
+        }
+    }
 }

@@ -629,6 +629,7 @@ fn tell_failure(
             view: Some(view.id),
             file: None,
             span: None,
+            link: None,
         })));
     }
 }

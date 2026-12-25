@@ -728,6 +728,8 @@ fn view_of(
             query: place.take("query")?,
             anchor: place.take("anchor")?,
             fraction: place.need("fraction")?,
+            stages: Vec::new(),
+            stage: None,
             container,
         });
         let container = places.last().map(|place| text_of(&place.container));

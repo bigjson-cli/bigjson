@@ -609,6 +609,7 @@ fn failure_text(re: Option<u64>, failure: &Failure) -> Utf8Bytes {
         view: None,
         file: None,
         span: failure.span,
+        link: failure.link,
     }))
 }
 
