@@ -17,7 +17,6 @@ use bigjson_core::limits::{
     FIRST_PORT, LAST_PORT, PIPE_START_WAIT, RESERVED_HANDLES, SOURCE_FILES_MAX,
     SOURCE_FILES_UNASKED_MAX, START_FAILURES_TOLD,
 };
-use directories::UserDirs;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -52,7 +51,8 @@ use crate::pipe::{self, DeletedAtEnd, Notices};
 use crate::prefs::Store;
 use crate::protocol::{ErrorCode, FileKind, HistoryEntry, SessionInfo, SessionState};
 use crate::saved_sessions::{Locked, SavedSessions, State, same_name};
-use crate::session::saved::{Current, project_around};
+use crate::session::saved::{Current, no_locks};
+use crate::session::switch::Sessions;
 use crate::sources::{self, Step, TooMany};
 
 /// How long each step of [`Running::stop`] waits for what does not end by
@@ -79,6 +79,7 @@ pub(crate) struct App {
     pub browser: Browser,
     pub store: Store,
     pub files: Files,
+    pub sessions: Sessions,
     pub downloads: Downloads,
     pub work: Work,
     pub hooks: Hooks,
@@ -104,6 +105,8 @@ pub struct Running {
     server: JoinHandle<()>,
     /// What comes up later about standard input.
     notices: mpsc::UnboundedReceiver<String>,
+    /// Another thread closes the files. It can hang, and nobody else may do the same then.
+    is_stopping: bool,
     /// Dropped after everything has stopped.
     _pipe: DeletedAtEnd,
 }
@@ -178,6 +181,7 @@ pub async fn start_with(
         browser: prepared.browser,
         store: prepared.store,
         files: prepared.files,
+        sessions: prepared.sessions,
         downloads: prepared.downloads,
         work,
         hooks,
@@ -204,6 +208,7 @@ pub async fn start_with(
         stop,
         server,
         notices,
+        is_stopping: false,
         _pipe: pipe,
     })
 }
@@ -240,6 +245,7 @@ impl Running {
     /// what to say in the terminal: that the session could not be written.
     pub async fn stop(mut self) -> Vec<Failure> {
         self.stop.send_replace(true);
+        self.is_stopping = true;
         let told = stop_files(&self.app.files, &self.app.hooks).await;
         self.app.downloads.stop();
         if tokio::time::timeout(STOP_TIME_MAX, &mut self.server)
@@ -257,7 +263,9 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         self.stop.send_replace(true);
-        self.app.files.stop();
+        if !self.is_stopping {
+            self.app.files.stop();
+        }
         self.app.downloads.stop();
     }
 }
@@ -324,6 +332,7 @@ struct Prepared {
     browser: Browser,
     store: Store,
     files: Files,
+    sessions: Sessions,
     downloads: Downloads,
     failures: Vec<Failure>,
 }
@@ -373,19 +382,13 @@ fn prepare(
     let session = options.session.as_deref();
     let session = session.map(|name| open_session(&sessions, name, &store));
     let session = session.transpose().map_err(StartError::Other)?;
-    let data = folders.data.clone();
+    let is_given = options.session_dir.is_some();
+    let sessions = Sessions::new(sessions, is_given, pipe.notices.clone(), &hooks);
     let files = Files::new(folders, access, !options.no_cache, work, hooks.clone());
     let mut said = Vec::new();
     let current = session.map(|(locked, notes)| {
         said = notes;
-        let given = options.session_dir.as_ref();
-        let given = given.map(|_| sessions.folder().to_owned());
-        let home = UserDirs::new().map(|user| user.home_dir().to_owned());
-        let project = given
-            .as_deref()
-            .and_then(|given: &Path| project_around(given, home.as_deref(), &data));
-        let notices = pipe.notices.clone();
-        let current = Arc::new(Current::new(locked, given, project, &hooks, notices));
+        let current = sessions.current(locked, &hooks);
         restore(&current, &steps, &files, &mut said);
         current
     });
@@ -425,6 +428,7 @@ fn prepare(
         browser,
         store,
         files,
+        sessions,
         downloads,
         failures,
     })
@@ -475,10 +479,7 @@ fn open_session(
         }
     };
     if !locked.has_lock() {
-        notes.push(note(format!(
-            "The folder of the session {name} knows no locks. Do not open it in another \
-             bigjson at the same time: both would lose changes."
-        )));
+        notes.push(note(no_locks(name)));
     }
     Ok((locked, notes))
 }

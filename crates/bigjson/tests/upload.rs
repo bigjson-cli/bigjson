@@ -1,5 +1,7 @@
 //! Copies of dropped files.
 
+mod support;
+
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -246,4 +248,76 @@ fn nothing_is_copied_behind_a_link() {
     }
     fs::write(&copies, "a file").expect("a file");
     assert_refused(&before);
+}
+
+/// While a session is open, a dropped file belongs to it.
+#[test]
+fn a_dropped_file_lands_in_the_session() {
+    use serde_json::json;
+    use support::session::{indexed, open, state_in};
+
+    let place = support::server::Place::new();
+    fs::create_dir(place.path("in")).expect("a folder");
+    let root = place.path("in");
+    let root = root.to_str().expect("a path");
+    let server = place.start(&["--session", "a", "--root", root]);
+    let folder = support::session::only(&server.place);
+    let drop_file = |name: &str| {
+        let answer = server.upload(name, b"{\"a\":1}\n{\"a\":2}\n");
+        let answer: serde_json::Value =
+            serde_json::from_str(&answer.text()).expect("an answer in JSON");
+        let path = answer["path"].as_str().map(PathBuf::from);
+        path.expect("a path")
+    };
+    let copy = drop_file("events.jsonl");
+    assert_eq!(copy.parent(), Some(&*folder.join("copies")));
+    assert_eq!(copy.extension(), Some(OsStr::new("jsonl")));
+    let mut tab = server.tab();
+    let file = tab.open(copy.to_str().expect("a path"));
+    assert_eq!(file["name"], "events.jsonl");
+    // One that nobody opens goes when the session is opened again.
+    let unused = drop_file("unused.jsonl");
+
+    tab.ask("session.open", json!({ "session": null }));
+    let state = state_in(&folder);
+    assert_eq!(state["files"][0]["origin"]["from"], "dropped");
+    let cached = drop_file("b.json");
+    assert_eq!(cached.parent(), Some(&*server.place.folders().copies));
+    // The copies of a session that is not open are none of those that are allowed.
+    let path = json!({ "path": copy });
+    assert_eq!(tab.refused("file.open", path), "outside_root");
+    drop(tab);
+
+    let place = server.stop();
+    fs::remove_dir_all(place.data().join("cache")).expect("the cache");
+    let server = place.start(&["--session", "a", "--root", root]);
+    let hello = indexed(&server);
+    assert_eq!(open(&hello), ["events.jsonl"]);
+    assert_eq!(hello["files"][0]["records"], 2);
+    assert!(!unused.exists());
+}
+
+/// It would lie in a session that is not open any more.
+#[test]
+fn a_copy_ends_with_its_session() {
+    use serde_json::json;
+    use std::io::Write;
+
+    let server = support::server::Place::new().start(&["--session", "a"]);
+    let folder = support::session::only(&server.place).join("copies");
+    let mut upload = support::http::connect(server.address());
+    let head = format!(
+        "POST /upload HTTP/1.1\r\nHost: {0}\r\nOrigin: http://{0}\r\n{1}\r\n\
+         X-File-Name: a.json\r\nContent-Length: 3\r\n\r\n[1",
+        server.host(),
+        server.own_cookie()
+    );
+    upload.write_all(head.as_bytes()).expect("it is sent");
+    support::server::wait_until("the copy", || !support::server::is_empty(&folder));
+    let mut tab = server.tab();
+    tab.ask("session.open", json!({ "session": null }));
+    upload.write_all(b"]").expect("it is sent");
+    let answer = support::http::read_answer(&mut upload);
+    assert_eq!(answer.status, 500, "{}", answer.text());
+    support::server::wait_until("its end", || support::server::is_empty(&folder));
 }

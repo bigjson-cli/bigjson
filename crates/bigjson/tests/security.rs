@@ -600,3 +600,67 @@ fn only_the_copies_of_the_open_session_are_allowed() {
     let server = server.stop().start(&["--root", &root]);
     assert_eq!(open(&mut server.tab(), &copies[0]), "outside_root");
 }
+
+/// The name of a session's folder comes from the page. It is no path.
+#[test]
+fn an_id_is_a_folder_name() {
+    let place = Place::new();
+    // A session at each place to which such a name would lead.
+    let sessions = place.folders().sessions;
+    let there = place.path("there-12345678");
+    let at = [
+        sessions.join("a").join("b-12345678"),
+        sessions.parent().expect("a folder").join("up-12345678"),
+        there.clone(),
+    ];
+    for folder in &at {
+        let (around, name) = (folder.parent(), folder.file_name());
+        let name = name.and_then(|name| name.to_str()).expect("a name");
+        forge(around.expect("a folder"), name, &state_of("x", &[]));
+    }
+    let server = place.start(&["--session", "own"]);
+    let mut tab = server.tab();
+    let everything = || {
+        let mut all = Vec::new();
+        let mut waiting = vec![server.place.data(), there.clone()];
+        while let Some(folder) = waiting.pop() {
+            for entry in std::fs::read_dir(folder).expect("a folder").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    waiting.push(path.clone());
+                }
+                let content = std::fs::read(&path).unwrap_or_default();
+                all.push((path, content));
+            }
+        }
+        all.sort();
+        all
+    };
+    // The first writes of the start are over.
+    tab.ask("session.list", json!({}));
+    let before = everything();
+    let absolute = there.to_str().expect("a path").to_owned();
+    for id in [
+        "../..",
+        &absolute,
+        "a/b-12345678",
+        "a\\b-12345678",
+        "../up-12345678",
+        "C:x",
+        "",
+        ".",
+        "nobody-12345678",
+    ] {
+        for (op, fields) in [
+            ("open", json!({ "session": id })),
+            ("open", json!({ "session": id, "force": true })),
+            ("rename", json!({ "session": id, "name": "b" })),
+            ("duplicate", json!({ "session": id, "name": "b" })),
+            ("delete", json!({ "session": id })),
+        ] {
+            let code = tab.refused(&format!("session.{op}"), fields);
+            assert_eq!(code, "not_found", "{op} of {id:?}");
+        }
+    }
+    assert!(before == everything(), "something on the disk has changed");
+}

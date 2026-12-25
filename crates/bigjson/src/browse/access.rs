@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::paths::{not_a_folder, path_failure, shown_path};
 use crate::failure::Failure;
@@ -29,12 +29,27 @@ pub struct Access {
     /// is not bigjson's. One that is made later leads elsewhere, and a canonical
     /// path then no longer starts with this.
     copies: Option<PathBuf>,
-    /// The same for the open session. It comes and goes, so clones share it. A path
+    /// The same for sessions. They come and go, so clones share this. A path
     /// that is checked is canonical each time: when a link has taken the place of the
     /// folder, it leads elsewhere, too.
-    of_session: Arc<RwLock<Vec<PathBuf>>>,
+    of_sessions: Arc<RwLock<OfSessions>>,
     /// Where relative paths start.
     start: PathBuf,
+}
+
+/// Folders of copies of sessions.
+#[derive(Debug, Default)]
+struct OfSessions {
+    /// That of the open one. New copies go there.
+    open: Option<PathBuf>,
+    /// Those of earlier ones, as long as a file in them is open.
+    earlier: Vec<PathBuf>,
+}
+
+impl OfSessions {
+    fn all(&self) -> impl Iterator<Item = &PathBuf> {
+        self.open.iter().chain(&self.earlier)
+    }
 }
 
 impl Access {
@@ -62,7 +77,7 @@ impl Access {
         Ok(Self {
             roots,
             copies: folders.own_copies().map(Path::to_path_buf),
-            of_session: Arc::default(),
+            of_sessions: Arc::default(),
             start: folders.start.clone(),
         })
     }
@@ -73,29 +88,45 @@ impl Access {
         &self.roots
     }
 
-    /// From now on the folder of copies of a session is allowed, too. `folder` is
-    /// canonical, and not a link.
-    pub(crate) fn allow_copies(&self, folder: PathBuf) {
-        let folders = self.of_session.write();
-        let mut folders = folders.unwrap_or_else(PoisonError::into_inner);
-        if !folders.contains(&folder) {
-            folders.push(folder);
-        }
+    /// Another session is open, or none. Its folder of copies is allowed, too. `copies`
+    /// is canonical, and not a link. The one before stays allowed until
+    /// [`keep_copies`](Self::keep_copies).
+    pub(crate) fn open_copies(&self, copies: Option<PathBuf>) {
+        let folders = &mut *self.write_of_sessions();
+        let before = std::mem::replace(&mut folders.open, copies);
+        folders.earlier.extend(before);
+        folders
+            .earlier
+            .retain(|earlier| Some(earlier) != folders.open.as_ref());
     }
 
-    /// The session is not open any more.
-    pub(crate) fn forget_copies(&self, folder: &Path) {
-        let folders = self.of_session.write();
-        folders
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|other| other != folder);
+    /// Of the folders of earlier sessions, only those that `is_used` stay allowed.
+    pub(crate) fn keep_copies(&self, is_used: impl Fn(&Path) -> bool) {
+        let mut folders = self.write_of_sessions();
+        folders.earlier.retain(|folder| is_used(folder));
+    }
+
+    /// Where a copy that is made now belongs, when a session is open.
+    pub(crate) fn copies_of_session(&self) -> Option<PathBuf> {
+        self.of_sessions().open.clone()
     }
 
     /// Whether a file lies in a folder of copies of a session.
     pub(crate) fn is_copy_of_session(&self, real: &Path) -> bool {
-        let folders = self.of_session.read();
-        let folders = folders.unwrap_or_else(PoisonError::into_inner);
-        folders.iter().any(|folder| real.parent() == Some(folder))
+        let folders = self.of_sessions();
+        folders
+            .all()
+            .any(|folder| real.parent() == Some(folder.as_path()))
+    }
+
+    fn of_sessions(&self) -> RwLockReadGuard<'_, OfSessions> {
+        let folders = self.of_sessions.read();
+        folders.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write_of_sessions(&self) -> RwLockWriteGuard<'_, OfSessions> {
+        let folders = self.of_sessions.write();
+        folders.unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The canonical path of an existing file or folder: links are resolved
@@ -244,9 +275,9 @@ impl Access {
     }
 
     fn is_in_session(&self, real: &Path) -> bool {
-        let folders = self.of_session.read();
-        let folders = folders.unwrap_or_else(PoisonError::into_inner);
-        folders.iter().any(|folder| real.starts_with(folder))
+        self.of_sessions()
+            .all()
+            .any(|folder| real.starts_with(folder))
     }
 
     /// Whether something in this canonical folder may be used, at any depth.

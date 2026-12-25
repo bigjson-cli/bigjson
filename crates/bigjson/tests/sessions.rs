@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Handles, Hooks, lists_told, session_writes};
@@ -18,8 +20,8 @@ use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, replace_unnoticed, wait_until};
 use support::session::{
-    forge, indexed, missing, names_in, only, open, place_in, save, state, state_in, state_of,
-    wait_gone,
+    forge, hello_that, indexed, missing, names_in, only, open, place_in, save, state, state_in,
+    state_of, wait_gone,
 };
 use support::tab::{Tab, window};
 
@@ -152,6 +154,46 @@ fn a_file_that_changed_is_indexed_anew() {
     assert_eq!(view_of(&hello)["places"], json!([wanted]));
 }
 
+/// Their places can differ, and the page says so.
+#[test]
+fn the_files_that_changed_are_named() {
+    let place = Place::new();
+    let names = ["same.jsonl", "grown.jsonl", "other.jsonl", "away.json"];
+    let paths = names.map(|name| place.write(name, "{\"n\":1}\n"));
+    let server = place.start(&[&SESSION[..], &names].concat());
+    // A new session knows nothing of a time before.
+    let hello = indexed(&server);
+    assert_eq!(hello["session"].get("changed"), None);
+    let place = server.stop();
+    append(&paths[1], "{\"n\":2}\n");
+    fs::write(&paths[2], "{\"n\":3,\"more\":1}\n").expect("it is written");
+    fs::rename(&paths[3], place.path("aside")).expect("another name");
+    let server = place.start(&SESSION);
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(hello["session"]["changed"], json!([paths[2]]));
+
+    // One that comes back later.
+    fs::write(&paths[3], "[1,2,3]").expect("it is written");
+    tab.ask("session.mend", mend(&[&paths[3]], "open"));
+    let session = tab.event("session.updated")["session"].take();
+    assert_eq!(session["changed"], json!([paths[2], paths[3]]));
+
+    // The user has read this one again, and closes that one.
+    let id = |name: &str| {
+        let files = hello["files"].as_array().expect("a list");
+        let file = files.iter().find(|file| file["name"] == name);
+        file.expect("it is open")["id"].clone()
+    };
+    fs::write(&paths[2], "{\"n\":4,\"yet\":[1,2]}\n").expect("it is written");
+    tab.ask("file.reload", json!({ "file": id("other.jsonl") }));
+    let hello = hello_that(&mut tab, "the reloaded file", |hello| {
+        hello["session"]["changed"] == json!([paths[3]])
+    });
+    tab.ask("file.close", json!({ "file": hello["files"][3]["id"] }));
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["session"].get("changed"), None);
+}
+
 /// Two files of one path and size, where only the time of the change tells them apart.
 #[test]
 fn an_index_is_used_for_its_own_state_only() {
@@ -174,6 +216,45 @@ fn an_index_is_used_for_its_own_state_only() {
     fs::write(&path, &other).expect("it is written");
     let server = place.start(&SESSION);
     assert_eq!(indexed(&server)["files"][0]["records"], 199_999);
+}
+
+/// The thread that has taken the file of the view is held before it asks for a handle.
+#[test]
+fn no_other_file_takes_the_handle_of_the_view() {
+    let place = Place::new();
+    let names: Vec<String> = (0..5).map(|number| format!("{number}.json")).collect();
+    for name in &names {
+        place.write(name, "[1]");
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let server = place.start(&[&SESSION[..], &names].concat());
+    let path = shown_path(&server.path("4.json"));
+    let mut tab = server.tab();
+    save(&mut tab, &path, &[place_in(&path, &json!([]), 0.0)]);
+    drop(tab);
+    let others = Arc::new(AtomicUsize::new(0));
+    let before = Arc::clone(&others);
+    // Only when the rule is broken, the others come before this.
+    let until = Duration::from_millis(500);
+    let hooks = Hooks {
+        handles: Some(Handles::new(1)),
+        before_opening: Some(Arc::new(move |is_seen| {
+            if is_seen {
+                let begun = Instant::now();
+                while before.load(Ordering::SeqCst) < 4 && begun.elapsed() < until {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(before.load(Ordering::SeqCst), 0, "others came first");
+            } else {
+                before.fetch_add(1, Ordering::SeqCst);
+            }
+        })),
+        ..Hooks::default()
+    };
+    let server = server.stop().start_with(&SESSION, hooks);
+    let hello = server.greeted_tab().1;
+    assert_eq!(open(&hello), ["4.json"]);
+    assert_eq!(others.load(Ordering::SeqCst), 4);
 }
 
 #[test]
@@ -519,6 +600,28 @@ fn a_list_that_is_not_found_in_time_is_told() {
     let said = server.notice();
     assert!(
         said.starts_with("The list orders in a.json was not found"),
+        "{said}"
+    );
+}
+
+/// After the loss of the indexes nobody knows whether the file is the same.
+#[test]
+fn a_search_that_is_unsure_is_told() {
+    let (place, path) = with_a_changed_document();
+    fs::write(&path, with_orders(false)).expect("it is written");
+    fs::remove_dir_all(only(&place).join("indexes")).expect("the indexes");
+    let (hooks, _gate, _open) = searching();
+    let hooks = Hooks {
+        find_time_max: Some(MOMENT),
+        ..hooks
+    };
+    let mut server = place.start_with(&SESSION, hooks);
+    let hello = server.greeted_tab().1;
+    let container = &view_of(&hello)["places"][0]["container"];
+    assert_eq!(*container, orders_in(&with_orders(false)));
+    let said = server.notice();
+    assert!(
+        said.starts_with("Whether the lists in a.json are still where they were"),
         "{said}"
     );
 }
@@ -1389,7 +1492,8 @@ fn a_disk_that_hangs_does_not_stop_the_end() {
     gate.open();
     let hooks = Hooks {
         disk_gate: Some(gate.clone()),
-        session_end_max: Some(MOMENT),
+        // The thread that writes need not even have begun.
+        session_end_max: Some(Duration::ZERO),
         ..Hooks::default()
     };
     let (mut server, _clock) = with_clock(place, &["a.json"], hooks);
@@ -1473,6 +1577,29 @@ fn a_place_of_a_strange_file_is_left_out() {
     // The newest one is there, and the oldest is not.
     assert_eq!(kept[0]["container"], places[0]["container"]);
     assert_eq!(kept[19]["container"], places[20]["container"]);
+}
+
+/// A tab that has not heard yet of a switch shows files of the session before.
+#[test]
+fn a_view_of_another_session_is_ignored() {
+    let place = Place::new();
+    let path = place.write("a.json", "[1]");
+    let server = place.start(&["--session", "a", "a.json"]);
+    let (mut tab, hello) = server.greeted_tab();
+    let id = hello["session"]["id"].clone();
+    let mut share_after = |session: Option<Value>, fraction: f64| {
+        let places = [place_in(&path, &json!([]), fraction)];
+        let mut fields = json!({ "view": { "active": path, "places": places } });
+        if let Some(session) = session {
+            fields["session"] = session;
+        }
+        tab.ask("session.save", fields);
+        view_of(&tab.ask("hello", json!({})))["places"][0]["fraction"].clone()
+    };
+    assert_eq!(share_after(Some(id), 0.25), 0.25);
+    assert_eq!(share_after(Some("b-12345678".into()), 0.5), 0.25);
+    // One that means the open one, whatever that is.
+    assert_eq!(share_after(None, 0.75), 0.75);
 }
 
 #[test]

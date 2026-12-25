@@ -179,6 +179,12 @@ impl SavedSessions {
         self.place.folder()
     }
 
+    /// The folder around it, when that is a project: files below it are opened whoever
+    /// wrote the session.
+    pub fn project(&self) -> Option<&Path> {
+        self.place.project()
+    }
+
     /// The one used last first. Also those that are damaged or open elsewhere.
     ///
     /// # Errors
@@ -286,7 +292,6 @@ impl SavedSessions {
     /// As [`open`](Self::open), and `bad_name`, `exists`, `write_failed`; `too_large`
     /// when the state is full, and a file would have to go for the name. Nothing has
     /// changed then.
-    #[cfg_attr(not(test), expect(dead_code, reason = "package e2 calls it"))]
     pub fn rename(&self, id: &SessionId, name: &str) -> Result<(), Failure> {
         let folder = self.session_folder(id)?;
         let name = checked_name(name)?;
@@ -314,7 +319,6 @@ impl SavedSessions {
     /// # Errors
     ///
     /// As [`rename`](Self::rename).
-    #[cfg_attr(not(test), expect(dead_code, reason = "package e2 calls it"))]
     pub fn duplicate(&self, id: &SessionId, name: &str) -> Result<SessionId, Failure> {
         let folder = self.session_folder(id)?;
         let name = checked_name(name)?;
@@ -950,7 +954,6 @@ fn last_part(path: &Path) -> String {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "package e2 reads the sizes"))]
 pub(crate) struct Entry {
     pub info: SessionInfo,
     pub record_indexes: u64,
