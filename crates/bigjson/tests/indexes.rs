@@ -580,15 +580,25 @@ fn a_later_field_joins_the_build() {
     wait_until("three chunks", || {
         indexed_chunks(server.running(), id, "level") == Some(3)
     });
+    wait_until("the first build at the gate", || {
+        gate.waiting() == pass_threads()
+    });
+    let arrived = gate.arrived();
     tab.ask("index.create", fields(&file, &root(), &["ts"]));
     let list = listed(&mut tab, &file, &root());
     let both = [("level", "building"), ("ts", "building")];
     assert_eq!(states(&list), pairs(&both));
+    // The list names both before the new build has taken the place of the first one, which
+    // would go on through an open gate. A thread comes again only when its chunk was stopped.
+    wait_until("the build of both at the gate", || {
+        gate.arrived() == arrived + pass_threads() as u64
+    });
+    assert_eq!(gate.read(), 3, "the first build went on");
     gate.open();
     ready(&mut tab, &file, &root());
-    // What the first build was at can still have gone through the gate.
-    let joined = 3 + (CHUNKS - 1) + pass_threads();
-    assert!(gate.read() <= joined, "{} of {joined}", gate.read());
+    // The last chunk is never kept, so no build reads it.
+    let joined = 3 + (CHUNKS - 1);
+    assert_eq!(gate.read(), joined);
 }
 
 #[test]

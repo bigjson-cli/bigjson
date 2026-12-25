@@ -1,5 +1,5 @@
 // The named sessions of the demo server. They are kept in memory. A session holds
-// paths, the view that a tab has saved, a history of filters and indexes on fields.
+// paths, the view that a tab has saved, histories of filters and queries, and indexes on fields.
 import type {
   HistoryEntry,
   MendHow,
@@ -74,6 +74,7 @@ interface Stored {
   files: StoredFile[];
   view: SessionView;
   history: HistoryEntry[];
+  queries: HistoryEntry[];
   usedAt: number;
   copies: number;
   leftover: number;
@@ -127,7 +128,7 @@ export class DemoSessions {
       ...sizes
     } of sessions) {
       this.#all.push({
-        ...{ id: this.#newId(name), name, view, history: [], usedAt: now - age },
+        ...{ id: this.#newId(name), name, view, history: [], queries: [], usedAt: now - age },
         state: state === 'open' ? 'free' : state,
         files: files.map((path) => ({
           ...storedFile(path),
@@ -148,8 +149,8 @@ export class DemoSessions {
     return this.#current !== null;
   }
 
-  /** What holds the history of the open session. */
-  get current(): { history: HistoryEntry[] } | null {
+  /** What holds the histories of the open session. */
+  get current(): { history: HistoryEntry[]; queries: HistoryEntry[] } | null {
     return this.#current;
   }
 
@@ -242,10 +243,11 @@ export class DemoSessions {
     const name = this.#freeName(given);
     const before = this.#current;
     if (files === 'none') this.#stopExport(force);
-    const { history } = before ?? this.#server.prefs;
+    const { history, queries } = before ?? this.#server.prefs;
     const made: Stored = {
       ...{ id: this.#newId(name), name, state: 'free', files: [], view: NO_VIEW, copies: 0, leftover: 0 },
       history: history.filter(({ starred }) => starred),
+      queries: queries.filter(({ starred }) => starred),
       usedAt: this.#now(),
       isCleared: false,
     };
@@ -353,11 +355,12 @@ export class DemoSessions {
   duplicate(id: SessionId, given: string): SessionId {
     const session = this.#usable(id);
     const name = this.#freeName(given);
-    const { view, history, copies } = session;
+    const { view, history, queries, copies } = session;
     const made: Stored = {
       ...{ id: this.#newId(name), name, state: 'free', view, copies, leftover: 0 },
       files: copyOf(session.files),
       history: [...history],
+      queries: [...queries],
       usedAt: this.#now(),
       isCleared: true, // they are built when it is opened
     };

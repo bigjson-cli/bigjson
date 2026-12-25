@@ -147,6 +147,50 @@ it('the history is that of the session', async () => {
   expect(await history(tab)).toEqual(['mine == 1']);
 });
 
+it('the queries are those of the session', async () => {
+  const { tab } = start();
+  const queries = async () => (await tab.ask('prefs.get', {})).queries.map(({ text }) => text);
+  const useQuery = (value: string) => tab.ask('prefs.set', { key: 'queryUse', value });
+  const starQuery = (text: string) =>
+    tab.ask('prefs.set', { key: 'queryStar', value: { text, starred: true } });
+  await useQuery('$.map(r => r.starred)');
+  await starQuery('$.map(r => r.starred)');
+  await useQuery('$.map(r => r.mine)');
+  await use(tab, 'mine == 1');
+
+  // One from open files, and an empty one, begin with those that have a star.
+  for (const [name, kind] of [
+    ['one', 'current'],
+    ['two', 'none'],
+  ] as const) {
+    await tab.ask('session.create', { name, files: kind });
+    expect(await queries()).toEqual(['$.map(r => r.starred)']);
+    await useQuery(`$.map(r => r.${name})`);
+    expect(await history(tab)).toEqual([]);
+  }
+  expect(await queries()).toEqual(['$.map(r => r.two)', '$.map(r => r.starred)']);
+  await open(tab, 'one');
+  expect(await queries()).toEqual(['$.map(r => r.one)', '$.map(r => r.starred)']);
+
+  await tab.ask('session.duplicate', { session: await idOf(tab, 'one'), name: 'copy' });
+  await tab.ask('prefs.set', { key: 'queryClear', value: {} });
+  expect(await queries()).toEqual(['$.map(r => r.starred)']);
+  await open(tab, 'copy');
+  expect(await queries()).toEqual(['$.map(r => r.one)', '$.map(r => r.starred)']);
+  // Those of the user are as they were.
+  await tab.ask('session.open', { session: null });
+  expect(await queries()).toEqual(['$.map(r => r.mine)', '$.map(r => r.starred)']);
+});
+
+it('a place keeps its query', async () => {
+  const { tab } = start();
+  await open(tab, 'api errors');
+  const place = { file: EVENTS, container: [], query: '$.map(r => r.level)', fraction: 0.5 };
+  await tab.ask('session.save', { view: { active: EVENTS, places: [place] } });
+  await open(tab, 'march import');
+  expect((await open(tab, 'api errors'))?.view.places).toEqual([place]);
+});
+
 it('an export makes it busy', async () => {
   const { tab } = start({ exporting: true });
   const before = await paths(tab);

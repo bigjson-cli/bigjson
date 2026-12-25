@@ -48,8 +48,8 @@ use crate::failure::Failure;
 use crate::files::{Added, Files, no_handles};
 use crate::folders::{Folders, random_name};
 use crate::pipe::{self, DeletedAtEnd, Notices};
-use crate::prefs::Store;
-use crate::protocol::{ErrorCode, FileKind, HistoryEntry, SessionInfo, SessionState};
+use crate::prefs::{Store, starred};
+use crate::protocol::{ErrorCode, FileKind, SessionInfo, SessionState};
 use crate::saved_sessions::{Locked, SavedSessions, State, same_name};
 use crate::session::saved::{Current, no_locks};
 use crate::session::switch::Sessions;
@@ -465,11 +465,11 @@ fn open_session(
             }
             break locked;
         }
-        // It starts with the filters that the user has marked.
-        let mut history: Vec<HistoryEntry> = store.prefs().history;
-        history.retain(|entry| entry.starred);
+        // It starts with the filters and the queries that the user has marked.
+        let prefs = store.prefs();
         let state = State {
-            history,
+            history: starred(prefs.history),
+            queries: starred(prefs.queries),
             ..State::default()
         };
         match sessions.create(name, state) {

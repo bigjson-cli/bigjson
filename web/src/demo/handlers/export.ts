@@ -1,22 +1,176 @@
-import type { ExportAnswer } from '../../protocol/index.ts';
-import { type Handlers, Refusal } from '../handler.ts';
+// `export` and `export.preview`. Nothing is written in truth: an export only counts.
+import type { ExportAnswer, ExportPreviewAnswer, PreviewEnd } from '../../protocol/index.ts';
+import type { DemoRecord } from '../containers.ts';
+import { type Call, type Handlers, Refusal } from '../handler.ts';
+import { PREVIEW_OUTPUTS, PREVIEW_RECORDS, PREVIEW_TEXT_BYTES } from '../limits.ts';
 import { matches } from '../passes.ts';
-import type { DemoServer } from '../server.ts';
+import { queryFromFields } from '../queries/analysis.ts';
+import { QueryError } from '../queries/lexer.ts';
+import { isAll } from '../queries/parser.ts';
+import { type ExportSettings, type Outcome, openExport } from '../queries/run.ts';
+import type { DemoServer, DemoView } from '../server.ts';
+import { cutToBytes, utf8Length } from '../text.ts';
+import { profileOf } from './query.ts';
 
-/** The paths that were written. Nothing is written in truth. */
+/** The paths that were written. */
 const written = new WeakMap<DemoServer, Set<string>>();
 
-export default {
-  export: async (
-    { view: id, format, path, overwrite = false, query, missing, guard, excel = false },
-    { server, tab, signal },
-  ): Promise<ExportAnswer> => {
-    // As the program: ignored, any of them would give wrong numbers without a word.
-    const isTable = format === 'csv' || format === 'tsv';
-    if (isTable || query !== undefined || missing !== undefined || guard !== undefined || excel) {
-      throw new Refusal('internal', 'This version of bigjson cannot do this yet.');
+/** So long the records are worked on in one go, in milliseconds. A query can take long for each. */
+const WORK_MS = 50;
+
+// ------------------------------------------------------- what is made of a record
+
+/** What becomes of the records. */
+interface Plan {
+  outcomeOf(record: DemoRecord, number: number): Outcome;
+  /** The text of an export with these outputs. */
+  textOf(outputs: readonly string[]): string;
+  /** The records are written as they are: there is no query, and no table. */
+  isPlain: boolean;
+}
+
+const isTable = ({ format }: ExportSettings): boolean => format === 'csv' || format === 'tsv';
+const hasNoQuery = ({ query = '' }: ExportSettings): boolean => isAll(query);
+/** A table without a query has the fields as its columns. */
+const needsFields = (settings: ExportSettings): boolean => isTable(settings) && hasNoQuery(settings);
+
+/** Reads the settings. Throws a `Refusal`. */
+function planOf(settings: ExportSettings): Plan {
+  const isPlain = hasNoQuery(settings) && !isTable(settings);
+  const { outputsOf, textOf } = refusing(() => openExport(settings));
+  const outcomeOf = (record: DemoRecord, number: number): Outcome => {
+    const { text, key, valid } = record;
+    // It is known which ones are broken, and of a long list only the start is here.
+    if (isPlain && settings.format === 'json') return valid === false ? 'broken' : [text];
+    const outcome = outputsOf({ text, number, ...(key !== undefined && { key }) });
+    // What is not broken and cannot be read is known in part only.
+    return outcome === 'broken' && valid !== false ? 'failed' : outcome;
+  };
+  return { outcomeOf, textOf, isPlain };
+}
+
+/** The plan of a table without a query, from the records that are known. */
+function planFromFields({ container }: DemoView, records: number, settings: ExportSettings): Plan {
+  return planOf({ ...settings, query: refusing(() => queryFromFields(profileOf(container, records))) });
+}
+
+function refusing<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (error instanceof QueryError) throw new Refusal(error.code, error.message, error.span);
+    throw error;
+  }
+}
+
+// ------------------------------------------------------------------- the records
+
+/**
+ * Shows the records of a view, in their order, until `see` says no. `isMatch` is `null` for a
+ * record that the filter cannot test. It tests all of them itself, so it needs no count.
+ *
+ * @param ends  resolves when there is no more time. With it the first records come at once
+ */
+async function walk(
+  { file, path, container, filter }: DemoView,
+  { server, signal }: Call,
+  see: (record: DemoRecord, number: number, isMatch: true | null) => boolean,
+  ends?: Promise<void>,
+): Promise<'all' | 'stopped' | 'time'> {
+  const index = server.index(file, path, container);
+  let isOver = false;
+  const over = ends?.then(() => {
+    isOver = true;
+  });
+  /** Waits, and says whether to go on. */
+  const goesOnAfter = async (turn: Promise<void>): Promise<boolean> => {
+    await (over ? Promise.race([turn, over]) : turn);
+    // It is answered with this already. No file is left.
+    if (signal.aborted) throw new Refusal('cancelled', 'The request was stopped.');
+    return !isOver;
+  };
+
+  let toTest = ends ? server.pace.recordsAtOnce : 0;
+  let begun = performance.now();
+  for (let at = 0; !index.done || at < container.count; ) {
+    const isKnown = at < index.records;
+    if (!isKnown || toTest === 0) {
+      if (!(await goesOnAfter(isKnown ? server.pace.next() : index.next(signal)))) return 'time';
+      toTest = server.pace.records;
+      begun = performance.now();
+    } else if (performance.now() - begun > WORK_MS) {
+      if (!(await goesOnAfter(new Promise((resolve) => setTimeout(resolve))))) return 'time';
+      begun = performance.now();
     }
-    const { container, file, path: place, filter } = tab.view(id);
+    for (const last = Math.min(at + toTest, index.records); at < last; ) {
+      const record = container.record(at);
+      const isMatch = filter ? matches(filter, record, at) : true;
+      at += 1;
+      toTest -= 1;
+      if (isMatch !== false && !see(record, at, isMatch)) return 'stopped';
+      if (performance.now() - begun > WORK_MS) break;
+    }
+  }
+  return 'all';
+}
+
+// --------------------------------------------------------------------- a preview
+
+/** What stands between two outputs, or ends each, in bytes. */
+const BETWEEN = { jsonl: 1, json: 2, csv: 2, tsv: 1 };
+const CUT = '…';
+
+/** The text of a preview. */
+class Shown {
+  readonly #format: ExportSettings['format'];
+  readonly #textOf: Plan['textOf'];
+  readonly #outputs: string[] = [];
+  /** Where each of them begins, in bytes. */
+  readonly #starts: number[] = [];
+  #bytes: number;
+
+  constructor(format: ExportSettings['format'], { textOf }: Plan) {
+    this.#format = format;
+    this.#textOf = textOf;
+    this.#bytes = utf8Length(this.#beginning());
+  }
+
+  get isFull(): boolean {
+    return this.#outputs.length >= PREVIEW_OUTPUTS || this.#bytes >= PREVIEW_TEXT_BYTES;
+  }
+
+  add(outputs: readonly string[]): void {
+    for (const output of outputs.slice(0, PREVIEW_OUTPUTS - this.#outputs.length)) {
+      const isFirst = this.#outputs.length === 0;
+      this.#starts.push(this.#bytes);
+      this.#outputs.push(output);
+      this.#bytes += utf8Length(output) + (isFirst && this.#format === 'json' ? 0 : BETWEEN[this.#format]);
+    }
+  }
+
+  /** The start of an export with these outputs, up to the end of the last one. */
+  #beginning(): string {
+    return this.#format === 'json' ? `[\n${this.#outputs.join(',\n')}` : this.#textOf(this.#outputs);
+  }
+
+  /** @param isAll  no more outputs come */
+  answer(isAll: boolean): Pick<ExportPreviewAnswer, 'text' | 'outputs'> {
+    const isWhole = isAll && this.#outputs.length === 0;
+    const text = isWhole ? this.#textOf([]) : this.#beginning();
+    if (utf8Length(text) <= PREVIEW_TEXT_BYTES) return { text, outputs: this.#outputs.length };
+    const start = cutToBytes(text, PREVIEW_TEXT_BYTES - utf8Length(CUT));
+    const end = utf8Length(start);
+    return { text: start + CUT, outputs: this.#starts.filter((at) => at < end).length };
+  }
+}
+
+// ------------------------------------------------------------------ the requests
+
+export default {
+  export: async ({ view: id, path, overwrite = false, ...settings }, call): Promise<ExportAnswer> => {
+    const { server, tab, signal } = call;
+    const view = tab.view(id);
+    let plan = needsFields(settings) ? null : planOf(settings);
     const paths = written.get(server) ?? new Set();
     written.set(server, paths);
     if (path !== undefined) {
@@ -26,24 +180,74 @@ export default {
       }
       if (paths.has(path) && !overwrite) throw new Refusal('exists', `\`${name}\` exists. Replace it?`);
     }
-
-    // It tests all records itself, so it needs no count.
-    const index = server.index(file, place, container);
-    let records = 0;
-    let skipped = 0;
-    for (let at = 0; !index.done || at < container.count; ) {
-      await (at < index.records ? server.pace.next() : index.next(signal));
-      // It is answered with this already. No file is left.
-      if (signal.aborted) throw new Refusal('cancelled', 'The request was stopped.');
-      for (const end = Math.min(at + server.pace.records, index.records); at < end; at++) {
-        const record = container.record(at);
-        if (filter && !matches(filter, record, at)) continue;
-        if (format === 'json' && record.valid === false) skipped += 1;
-        else records += 1;
-      }
+    if (!plan) {
+      // The columns are those of the best sample.
+      const index = server.index(view.file, view.path, view.container);
+      while (!index.done) await index.next(signal);
+      plan = planFromFields(view, index.records, settings);
     }
-    if (path === undefined) return { records, skipped, failed: 0, download: 'demo' };
+
+    const { outcomeOf, isPlain } = plan;
+    let [records, skipped, failed] = [0, 0, 0];
+    let firstFailed: number | undefined;
+    await walk(view, call, (record, number, isMatch) => {
+      if (isMatch === null && isPlain) return true;
+      const outcome = isMatch ? outcomeOf(record, number) : 'failed';
+      if (outcome === 'broken') skipped += 1;
+      else if (outcome !== 'failed') records += outcome.length;
+      else {
+        failed += 1;
+        firstFailed ??= number;
+      }
+      return true;
+    });
+    const counts = { records, skipped, failed, ...(firstFailed !== undefined && { firstFailed }) };
+    if (path === undefined) return { ...counts, download: 'demo' };
     paths.add(path);
-    return { records, skipped, failed: 0, path };
+    return { ...counts, path };
+  },
+
+  // A newer one ends the older ones of its tab: `DemoTab.receive`.
+  'export.preview': async ({ view: id, ...settings }, call): Promise<ExportPreviewAnswer> => {
+    const { server, tab, signal } = call;
+    const view = tab.view(id);
+    const ends = server.previewEnds();
+    let [looked, skipped, failed] = [0, 0, 0];
+    let plan: Plan;
+    if (needsFields(settings)) {
+      // The fields that are known now. An export waits for all records.
+      const index = server.index(view.file, view.path, view.container);
+      let isOver = false;
+      const over = ends.then(() => {
+        isOver = true;
+      });
+      while (!index.done && index.records === 0 && !isOver) await Promise.race([index.next(signal), over]);
+      if (isOver) return { text: '', outputs: 0, looked, skipped, failed, end: 'time' };
+      plan = planFromFields(view, index.records, settings);
+    } else {
+      plan = planOf(settings);
+    }
+
+    const { outcomeOf } = plan;
+    const shown = new Shown(settings.format, plan);
+    const end = await walk(
+      view,
+      call,
+      (record, number, isMatch) => {
+        if (isMatch === null) return true;
+        // One more than are looked at: so it is known whether these are all.
+        if (looked === PREVIEW_RECORDS || shown.isFull) return false;
+        looked += 1;
+        const outcome = outcomeOf(record, number);
+        if (outcome === 'broken') skipped += 1;
+        else if (outcome === 'failed') failed += 1;
+        else shown.add(outcome);
+        return !shown.isFull;
+      },
+      ends,
+    );
+    const isLimited = end === 'stopped' || (end === 'time' && looked === PREVIEW_RECORDS);
+    const why: PreviewEnd = isLimited ? 'limit' : end === 'all' ? 'all' : 'time';
+    return { ...shown.answer(why === 'all'), looked, skipped, failed, end: why };
   },
 } satisfies Handlers;
