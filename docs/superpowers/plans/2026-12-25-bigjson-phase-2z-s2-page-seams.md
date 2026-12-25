@@ -73,3 +73,11 @@ Files: `src/{layout,help,panels,bulk}.ts`, new `src/{stagebar,stagespanel}.ts`, 
 | `a refusal names its link`, `a file that is closed has no trees`, `a save goes through the trees` (`stage-hooks`, added) | a `Refusal` with `link`; `file.close`; `session.save` with trees in the state | the `error` has it; `forget`; `fill`, `putInto`, `addMissing` in this order, and an old place with a tree stays |
 
 Commit: `feat: make room for the stages in the page`
+
+## After the review
+
+- A filter that is entered while another stage is being opened is for that stage: `opening` knows its stage. "Add with `and`" then starts from the text of that view, and not from the filter of the stage that is left.
+- Going to another stage takes the wish for a filter back, so nothing is told about it.
+- `Stages.counted(place)` is called with each new count, also one that came before its view was known, and before the topic `count`. The body is w's.
+- A `stage` of a session that is not in its tree is none.
+- Tests: `a filter that is entered while a stage is being opened is for that stage`, `a stage that is chosen while a filter is on its way takes its place`, `each count is told` (`stage-hooks`); `a stage that is not in the tree is not on the screen` (`savestate`). `the export says in which stage it is` says nothing about all records any more: that is for 2y f3.

@@ -134,6 +134,9 @@ export class Stages {
   /** Copies the chain down to this stage as one condition. Call it inside the click. */
   async copyAsFilter(_id: StageId): Promise<void> {}
 
+  /** The place has a new count, with its stage and filter. Called before anybody is told. */
+  counted(_place: TabPlace): void {}
+
   /** The records of a stage. `null`: not counted since it, or the file, has changed. */
   countOf(_place: Place, _stage: Shown): number | null {
     return null;

@@ -175,10 +175,10 @@ export class TabPlace implements Place {
   /** Stops the count of the view. */
   stopCount: () => void = () => {};
   /**
-   * The view that is being opened, and the text of its filter. An answer to an older
-   * request is dropped.
+   * The view that is being opened, the text of its filter, and its stage. An answer to an
+   * older request is dropped.
    */
-  opening: { readonly text: string } | null = null;
+  opening: { readonly text: string; readonly stage: Shown } | null = null;
   /** The newest request for the profile. */
   profileRequest: symbol | null = null;
   /** The newest request for the indexes. */
@@ -370,7 +370,8 @@ export class TabFile implements FileTab {
       const place = this.placeAt(container, depth);
       this.place = place;
       place.stages = stages.map(({ anchor: _, fraction: __, ...one }) => one);
-      place.stage = stage ?? null;
+      // Anybody can have written the state: a stage that is not there is none.
+      place.stage = stages.find(({ id }) => id === stage)?.id ?? null;
       for (const one of stages) {
         place.left.set(one.id, { anchor: one.anchor ?? null, fraction: one.fraction });
       }

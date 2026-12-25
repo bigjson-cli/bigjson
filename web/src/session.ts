@@ -272,8 +272,13 @@ export class Session {
         return session.#place;
       },
       placeOf: (file, container) => this.#fileOf(file)?.knownPlace(container) ?? null,
-      // The same stage again keeps what is applied in the bar.
-      open: (place, stage) => this.#open(place, stage === place.stage ? undefined : '', { stage }),
+      open: (place, stage) => {
+        // The same stage again keeps what is applied in the bar.
+        if (stage === place.stage) return this.#open(place, undefined, { stage });
+        // A filter on its way was for the stage that is left: nobody misses it.
+        this.#wishes.delete(place);
+        return this.#open(place, '', { stage });
+      },
       enterFilter: (text) => this.enterFilter(text),
       changed: (place) => {
         if (place !== this.#place) return;
@@ -961,7 +966,7 @@ export class Session {
     const { client } = this;
     const { limits } = client.hello ?? {};
     if (client.state !== 'open' || !limits) return false; // done when the connection is back
-    const request = { text };
+    const request = { text, stage };
     place.opening = request;
     place.failed = null;
     const { draft } = place;
@@ -995,14 +1000,15 @@ export class Session {
     if (stage !== place.stage) {
       const typed = place.draft;
       place.goTo(stage);
-      // Only what stood in the bar at the call belongs to the stage that was left.
-      if (typed !== draft) place.draft = typed;
+      // What was typed since the call stays.
+      place.draft = typed !== draft ? typed : text;
     }
     place.filter = isFiltered
       ? { text, highlights: view.highlights ?? [], unindexed: view.unindexed ?? [] }
       : null;
     place.count = early.count ?? null;
     place.isBroken = early.isBroken ?? false;
+    if (place.count) this.stages.counted(place);
     if (view.records !== null) place.progress((view.end ?? 0) - view.start, view.records, true);
     // "Show in context" removes the draft too, but not what was typed since the call.
     if (held && place.draft === draft) {
@@ -1136,6 +1142,7 @@ export class Session {
       return;
     }
     place.count = count;
+    this.stages.counted(place);
     if (place === this.#place) this.emit('count');
   }
 
@@ -1191,10 +1198,12 @@ export class Session {
     const wanted = text.trim();
     const wish = Symbol('filter');
     this.#wishes.set(place, wish);
+    // When another stage is on its way, the text is for that one.
+    const { stage } = place.opening ?? place;
     const isWhole = place.windows !== null && !place.isBroken && !place.count?.cancelled;
-    if (isWhole && wanted === (place.filter?.text ?? '')) {
+    if (isWhole && stage === place.stage && wanted === (place.filter?.text ?? '')) {
       place.opening = null; // a view that is on its way is not wanted any more
-    } else if (!(await this.#open(place, wanted))) {
+    } else if (!(await this.#open(place, wanted, { stage }))) {
       if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted);
       return false;
     }
@@ -1257,11 +1266,15 @@ export class Session {
 
   /**
    * `setFilter`, or with `add` the applied filter `and` this text (see `combine`). While a
-   * stage is edited: what stands in the bar `and` this text, and nothing is applied.
+   * stage is edited: what stands in the bar `and` this text, and nothing is applied. When
+   * another stage is on its way, the applied filter is that of its view.
    */
   useCondition(text: string, add: boolean): Promise<boolean> {
     const { place } = this;
-    const before = place?.editing != null ? place.draft : (place?.filter?.text ?? '');
+    const opening = this.#place?.opening;
+    let before = place?.filter?.text ?? '';
+    if (place && place.editing !== null) before = place.draft;
+    else if (opening && opening.stage !== place?.stage) before = opening.text;
     return this.setFilter(add ? combine(before, text) : text);
   }
 

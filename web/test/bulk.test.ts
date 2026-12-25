@@ -464,7 +464,7 @@ describe('the end of a stopped export', () => {
 });
 
 it('the export says in which stage it is', async () => {
-  const { session, backend, dialogs, dialog, click } = await exporting();
+  const { session, backend, dialog, click } = await exporting();
   noteChains(backend);
   const stages = [
     { id: 1, name: 'some', text: 'n > 3' },
@@ -489,10 +489,4 @@ it('the export says in which stage it is', async () => {
   await putOnStage(session, stages, 2);
   expect(await says('')).toEqual([TITLE, [true, `In ${way}`]]);
   expect(await says('n >= 5')).toEqual([TITLE, [true, `In ${way}`], [false, 'Where n >= 5']]);
-
-  // All records cannot be exported yet: the dialog for them comes with 2y f3.
-  await putOnStage(session, stages, null);
-  expect(session.place?.filter).toBeNull();
-  $('bulk-edit').click();
-  expect(dialogs()).toEqual([]);
 });

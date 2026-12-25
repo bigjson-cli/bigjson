@@ -168,3 +168,15 @@ it('a tree is not dropped for a place', () => {
   expect(shownFirst((n) => n > 0)).toEqual(numbers(0, 20));
   expect(shownFirst(() => false)).toEqual(numbers(0, 20));
 });
+
+it('a stage that is not in the tree is not on the screen', () => {
+  const place = { file: '/one.json', container: [], fraction: 0.5 };
+  const stages = [{ id: 1, text: 'a == 1', fraction: 0 }];
+  for (const more of [{ stage: 9 }, { stage: 9, stages }, { stage: 9, filter: 'a == 1' }]) {
+    const tab = file(1, 'one.json');
+    tab.restore([{ ...place, ...more }], 2);
+    expect(tab.place.stage).toBeNull();
+    expect(tab.place.filter?.text).toBe('filter' in more ? 'a == 1' : undefined);
+    expect(viewOf([tab], tab).places[0]).not.toHaveProperty('stage');
+  }
+});

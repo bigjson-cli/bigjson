@@ -18,6 +18,7 @@ const made = vi.hoisted(() => ({
   hosts: [] as unknown[],
   load: vi.fn(),
   take: vi.fn(),
+  counted: vi.fn(),
 }));
 vi.mock('../src/stages.ts', async (original) => {
   const real = await original<typeof import('../src/stages.ts')>();
@@ -33,6 +34,10 @@ vi.mock('../src/stages.ts', async (original) => {
     override take(place: TabPlace, stages: readonly Stage[]): void {
       made.take(place, stages);
     }
+    override counted(place: TabPlace): void {
+      const { stage, filter, count } = place;
+      made.counted([stage, filter?.text, count?.matched, count?.done]);
+    }
   }
   return { ...real, Stages: Watched };
 });
@@ -44,6 +49,7 @@ afterEach(() => {
   made.hosts.length = 0;
   made.load.mockReset();
   made.take.mockReset();
+  made.counted.mockReset();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -147,6 +153,86 @@ it('what is typed while a stage is being opened stays', async () => {
   backend.release();
   expect(await other).toBe(true);
   expect(place).toMatchObject({ stage: 1, draft: 'n < 5', isDraft: true, filter: { text: '' } });
+});
+
+it('a filter that is entered while a stage is being opened is for that stage', async () => {
+  const { session, place, host, backend, chains } = await show();
+  await session.setFilter('n > 500');
+  const { reply } = backend;
+  const within = [{ text: 'odd == true' }];
+  /** Goes to a stage, and does something before the answer has come. */
+  const meanwhile = async (run: () => Promise<boolean>) => {
+    backend.reply = (message) => {
+      reply(message);
+      return message.op === 'view.open' ? 'hold' : undefined;
+    };
+    const opened = host.open(place, 1);
+    const done = run();
+    backend.release();
+    backend.reply = reply;
+    expect(await opened).toBe(false);
+    expect(await done).toBe(true);
+    await settle();
+  };
+
+  await meanwhile(() => session.enterFilter(' n < 50 '));
+  expect(chains.at(-1)).toEqual({ mode: 'filter', text: 'n < 50', within });
+  expect(place).toMatchObject({ stage: 1, draft: 'n < 50', isDraft: false, filter: { text: 'n < 50' } });
+
+  // `Enter` in an empty bar.
+  await host.open(place, null);
+  await meanwhile(() => session.enterFilter(''));
+  expect(chains.at(-1)).toEqual({ mode: 'filter', text: '', within });
+  expect(place).toMatchObject({ stage: 1, draft: '', filter: { text: '' } });
+
+  // The filter of the stage that is left is not a part of what is added.
+  await host.open(place, null);
+  await session.setFilter('n > 500');
+  await meanwhile(() => session.useCondition('n < 50', true));
+  expect(place).toMatchObject({ stage: 1, draft: 'n < 50', filter: { text: 'n < 50' } });
+  expect(session.notice).toBeNull();
+});
+
+it('a stage that is chosen while a filter is on its way takes its place', async () => {
+  const { session, place, host, backend } = await show();
+  const { reply } = backend;
+  /** Opens a stage while a filter is being applied. */
+  const instead = async (stage: number) => {
+    backend.reply = (message) => {
+      reply(message);
+      return message.op === 'view.open' ? 'hold' : undefined;
+    };
+    const applied = session.setFilter('n < 50');
+    const opened = host.open(place, stage);
+    backend.release();
+    backend.reply = reply;
+    expect(await applied).toBe(false);
+    expect(await opened).toBe(true);
+    await settle();
+  };
+  await instead(1);
+  expect(place).toMatchObject({ stage: 1, draft: '', filter: { text: '' } });
+  expect(session.notice).toBeNull();
+  // The same stage again: the text still stands in the bar, and was not applied.
+  await instead(1);
+  expect(place).toMatchObject({ stage: 1, draft: 'n < 50', isDraft: true, filter: { text: '' } });
+  expect(session.notice).toMatch(/^The filter was not applied, because the records were opened again/);
+});
+
+it('each count is told', async () => {
+  const { session, place, host, backend } = await show();
+  // The demo server counts at once, so the count is there before the answer is read.
+  await host.open(place, 1);
+  expect(made.counted.mock.calls).toEqual([[[1, '', 500, true]]]);
+  const seen: number[] = [];
+  session.on('count', () => seen.push(made.counted.mock.calls.length));
+  backend.push({ ...place.count, ev: 'view.count', matched: 501 });
+  expect(made.counted.mock.lastCall).toEqual([[1, '', 501, true]]);
+  await session.setFilter('n < 50');
+  await settle();
+  expect(made.counted.mock.lastCall).toEqual([[1, 'n < 50', 25, true]]);
+  // Before the panels hear of it.
+  expect(seen[0]).toBe(2);
 });
 
 it('show in context goes to the stage above', async () => {
