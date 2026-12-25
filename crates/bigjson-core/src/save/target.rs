@@ -4,6 +4,7 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::not_written;
 use crate::error::Error;
@@ -14,6 +15,22 @@ const NAME_PART_MAX_BYTES: usize = 100;
 
 /// How often another random name is tried.
 const NAMES_MAX: usize = 100;
+
+/// The temporary files of this process that are still there.
+static UNFINISHED: Mutex<Vec<(PathBuf, Arc<Own>)>> = Mutex::new(Vec::new());
+
+/// Deletes every file that an export of this process has not finished. For a program that
+/// ends at once: an export that brings its last bytes to the disk, or works on a large
+/// record, does not hear its signal before that is done.
+///
+/// An export that goes on after this fails. One that has given the new file its name is
+/// done, and the file stays.
+pub fn delete_unfinished() {
+    let unfinished = UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner);
+    for (path, own) in &*unfinished {
+        own.delete(path);
+    }
+}
 
 /// Where a new file is to go.
 pub(super) struct Target<'a> {
@@ -79,7 +96,7 @@ impl<'a> Target<'a> {
             match options.open(&path) {
                 Ok(file) => {
                     let own = Own::of(&file, &path)?;
-                    return Ok((file, Temporary { path, own }));
+                    return Ok((file, Temporary::new(path, own)));
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
@@ -158,14 +175,23 @@ impl<'a> Target<'a> {
 /// is there to delete.
 pub(super) struct Temporary {
     path: PathBuf,
-    own: Own,
+    own: Arc<Own>,
+}
+
+impl Temporary {
+    fn new(path: PathBuf, own: Own) -> Self {
+        let own = Arc::new(own);
+        let mut unfinished = UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner);
+        unfinished.push((path.clone(), Arc::clone(&own)));
+        Self { path, own }
+    }
 }
 
 impl Drop for Temporary {
     fn drop(&mut self) {
-        if self.own.is_at(&self.path, None) {
-            let _ = fs::remove_file(&self.path);
-        }
+        self.own.delete(&self.path);
+        let mut unfinished = UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner);
+        unfinished.retain(|(_, own)| !Arc::ptr_eq(own, &self.own));
     }
 }
 
@@ -207,6 +233,13 @@ impl Own {
         fs::symlink_metadata(path).is_ok_and(|facts| {
             facts.is_file() && size.is_none_or(|size| size == facts.len()) && self.is_same(&facts)
         })
+    }
+
+    /// Deletes the file, if it still has this name.
+    fn delete(&self, path: &Path) {
+        if self.is_at(path, None) {
+            let _ = fs::remove_file(path);
+        }
     }
 
     /// Whether the path leads to this file after it was given this name.
@@ -349,6 +382,49 @@ mod tests {
         let result = target.finish(temporary, 3);
         assert!(matches!(result, Err(Error::Write { .. })), "{result:?}");
         assert_eq!(fs::read_dir(folder.path()).expect("the folder").count(), 0);
+    }
+
+    /// The other tests of this process can have unfinished files, too, and none of them
+    /// may lose one. So this asks for the rule about one file, and once, in a process of
+    /// its own, for all of them.
+    #[test]
+    fn what_is_unfinished_can_be_deleted() {
+        const OWN_PROCESS: &str = "BIGJSON_TEST_DELETE_UNFINISHED";
+        if std::env::var_os(OWN_PROCESS).is_none() {
+            let name = "save::target::tests::what_is_unfinished_can_be_deleted";
+            let program = std::env::current_exe().expect("this program");
+            let run = std::process::Command::new(program)
+                .args(["--exact", name])
+                .env(OWN_PROCESS, "1")
+                .output()
+                .expect("it starts");
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let paths = ["left", "done", "taken"].map(|name| folder.path().join(name));
+        let targets = paths
+            .each_ref()
+            .map(|path| Target::look_at(path, false).expect("nothing is there"));
+        let [left, done, taken] = targets.each_ref().map(|target| {
+            let (mut file, temporary) = target.begin().expect("a temporary file");
+            file.write_all(b"new").expect("it is written");
+            temporary
+        });
+        targets[1].finish(done, 3).expect("it gets its name");
+        let theirs = taken.path.clone();
+        fs::remove_file(&theirs).expect("it is there");
+        fs::write(&theirs, "theirs").expect("another file");
+
+        delete_unfinished();
+        assert!(!left.path.exists());
+        targets[0].finish(left, 3).expect_err("it is gone");
+        assert!(!paths[0].exists());
+        assert_eq!(fs::read_to_string(&paths[1]).expect("a file"), "new");
+        assert_eq!(fs::read_to_string(&theirs).expect("a file"), "theirs");
+        drop(taken);
+        assert!(UNFINISHED.lock().expect("no panic").is_empty());
     }
 
     /// Between the first look and the new name, somebody puts another file in
