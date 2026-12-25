@@ -203,6 +203,51 @@ it('what the user does while a stage is made stays', async () => {
   expect(tree()).toHaveLength(2);
 });
 
+it('next stage while views are opened', async () => {
+  const { session, stages, place, backend, tree } = await show([add('n > 1')]);
+  const hold = (op: string) => {
+    backend.reply = (message) => (message.op === op ? 'hold' : undefined);
+  };
+  // The user goes to another stage before the new one is there.
+  await session.setFilter(ODD);
+  hold('stages.change');
+  const late = stages.next();
+  await until(() => backend.count('stages.change') === 1, 'the request');
+  const went = stages.show(1);
+  backend.release();
+  expect(await late).toBe(true);
+  await went;
+  await settle();
+  expect(place).toMatchObject({ stage: 1, opening: null, stages: [{ id: 1 }, { id: 2 }] });
+
+  // The records are read again after a fault: the view that comes is that of the new stage.
+  await stages.show(null);
+  await session.setFilter('n > 899');
+  await settle();
+  place.isBroken = true;
+  backend.sent.length = 0;
+  hold('view.open');
+  session.tryAgain();
+  const made = stages.next();
+  await until(() => tree().length === 3, 'the stage');
+  await until(() => backend.count('view.open') === 2, 'both views');
+  backend.release();
+  expect(await made).toBe(true);
+  await settle();
+  expect(place).toMatchObject({ stage: 3, isBroken: false, draft: '', filter: { text: '' } });
+  expect(place.count?.matched).toBe(100);
+
+  // The user goes to another list before the filter is applied: no stage is made.
+  session.draftFilter('n > 950');
+  hold('view.open');
+  const left = stages.next();
+  session.activate(session.files[1] as FileTab);
+  backend.release();
+  expect(await left).toBe(false);
+  await settle();
+  expect(tree()).toHaveLength(3);
+});
+
 it('going back shows the place', async () => {
   const { session, stages, place, goTo, top, history } = await show();
   await goTo(101);
@@ -460,15 +505,22 @@ it('an edit can be too much for a stage below', async () => {
 // ------------------------------------------------------ deleting and naming
 
 it('deleting what is on the screen goes up', async () => {
-  const { stages, place, goTo, top, notices, tree, chain, asked, backend } = await show([
+  const { session, stages, place, goTo, top, notices, tree, chain, asked, backend } = await show([
     ...[add(ODD), add('n > 100', 1), add('n > 200', 2), add('n > 300', 3)],
   ]);
   await stages.show(1);
   await goTo(402);
   await stages.show(4);
+  session.draftFilter('typed');
   await stages.remove(2);
   await top('402');
-  expect(place).toMatchObject({ stage: 1, filter: { text: '' }, stages: [{ id: 1 }], stageChanges: 1 });
+  expect(place).toMatchObject({
+    stage: 1,
+    draft: '',
+    filter: { text: '' },
+    stages: [{ id: 1 }],
+    stageChanges: 1,
+  });
   expect(chain()).toEqual([link(ODD)]);
   expect(notices).toEqual([]);
   // Another one than that on the screen.
@@ -604,6 +656,7 @@ it('the tree changes while a stage is being opened', async () => {
   expect(place).toMatchObject({ stage: 2, count: { matched: 50 } });
 
   // The one that is on its way goes, and the one on the screen does not.
+  const { windows } = place;
   hold();
   const second = stages.show(3);
   await change(remove(3));
@@ -611,6 +664,7 @@ it('the tree changes while a stage is being opened', async () => {
   await second;
   await settle();
   expect(place).toMatchObject({ stage: 2, opening: null, stages: [{ id: 1 }, { id: 2 }] });
+  expect(place.windows).toBe(windows);
   expect(notices).toEqual(['The stage n > 200 was deleted in another tab']);
 });
 
@@ -712,7 +766,7 @@ it('a slow tree does not move the user', async () => {
   await made;
   await settle();
   expect(session.place).toBe(other);
-  expect(place.stages).toHaveLength(1);
+  expect(place).toMatchObject({ stage: null, stages: [{ id: 3 }], filter: { text: ODD } });
 });
 
 it('the newest way of the user wins', async () => {
@@ -798,6 +852,16 @@ describe('counts are forgotten', () => {
     // One of another file says nothing about these.
     backend.push({ ev: 'file.changed', file: id + 1, what: 'changed', canSaveAs: true });
     expect(count()).toEqual([1_001, 501, null]);
+  });
+
+  it('when it changes', async () => {
+    const { backend, place, count } = await counted();
+    const event = { ev: 'file.changed', file: place.file.info.id, canSaveAs: true };
+    // What was read is still right.
+    backend.push({ ...event, what: 'gone' });
+    expect(count()).toEqual([1_000, 500, 450]);
+    backend.push({ ...event, what: 'changed' });
+    expect(count()).toEqual([1_000, 500, null]);
   });
 
   it('when it is read again', async () => {
