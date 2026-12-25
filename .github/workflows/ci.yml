@@ -8,8 +8,8 @@
 name: CI
 
 # A change to documents only starts no run. Patterns are checked in order, so
-# the last one brings one document back: a test of bigjson-core compares its copy
-# of the conditions cases with that file. A manual run has no filter.
+# the last ones bring two documents back: tests of bigjson-core compare their copies
+# of the cases of conditions and of queries with these files. A manual run has no filter.
 on:
   pull_request:
     paths:
@@ -17,6 +17,7 @@ on:
       - '!docs/**'
       - '!**/*.md'
       - 'docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json'
+      - 'docs/superpowers/specs/2026-12-25-bigjson-queries-cases.json'
   push:
     branches: [main]
     paths:
@@ -24,6 +25,7 @@ on:
       - '!docs/**'
       - '!**/*.md'
       - 'docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json'
+      - 'docs/superpowers/specs/2026-12-25-bigjson-queries-cases.json'
   workflow_dispatch:
 
 # A newer run for the same branch or pull request cancels the older one.
