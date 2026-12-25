@@ -290,7 +290,7 @@ interface Frame {
 
 const EQUALITIES: ReadonlySet<string> = new Set(['==', '===', '!=', '!==']);
 const LOGIC: ReadonlySet<string> = new Set(['&&', '||', '??', '?']);
-/** Behind these a value comes, and behind these words. */
+/** Behind each of these a value comes. */
 const OPERATORS: ReadonlySet<string> = new Set([
   ...EQUALITIES,
   ...LOGIC,
@@ -313,6 +313,8 @@ class Reader {
   #callee: Callee | null = null;
   /** The first word of the name of a function, such as `Object`, when it or its dot stands before. */
   group: string | null = null;
+  /** Whether a pattern stands before, or a pattern and a dot. */
+  isBehindPattern = false;
   /** It cannot become a query any more. */
   isLost = false;
 
@@ -329,8 +331,10 @@ class Reader {
     const { frame, group } = this;
     const callee = this.#callee;
     this.#callee = null;
-    if (piece.text !== '.') this.group = null;
-    if (piece.text !== '.') this.isBehindPattern = piece.kind === 'pattern';
+    if (piece.text !== '.') {
+      this.group = null;
+      this.isBehindPattern = piece.kind === 'pattern';
+    }
     if (frame.type === 'query') this.#readStep(piece, callee);
     else if (piece.kind === 'word') this.#word(piece.text, group);
     else if (piece.kind === 'symbol') this.#symbol(piece.text, callee);
@@ -380,9 +384,6 @@ class Reader {
       frame.value = { known: this.names.findLast((name) => name.text === text)?.known ?? null };
     }
   }
-
-  /** Whether a pattern stands before, or a pattern and a dot. */
-  isBehindPattern = false;
 
   /** The names that hold here, those of the innermost function first. */
   innermostFirst(): Name[] {
@@ -438,8 +439,8 @@ class Reader {
         this.#arrow();
         return;
       case ':':
-        if (frame.isNaming) this.#begin(true);
-        else this.#begin(false);
+        // Behind a name in an object, or in `a ? b : c`.
+        this.#begin(frame.isNaming);
         frame.isNaming = false;
         return;
       case '...':

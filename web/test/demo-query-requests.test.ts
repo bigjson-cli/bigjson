@@ -599,6 +599,9 @@ describe('exports and previews', () => {
     expect(bytes).toBeGreaterThan(64 * 1024 - 2);
     expect(bytes).toBeLessThanOrEqual(64 * 1024);
     expect(cut.text).toMatch(/é…$/);
+    // Of many outputs of one record only those count that can be seen.
+    const many = { format: 'jsonl', query: '$.flatMap(r => [r, r, r, r, r, r])' } as const;
+    expect(await preview([long[0] ?? ''], many)).toMatchObject({ outputs: 3, looked: 1, end: 'limit' });
     // Exactly as much is not cut.
     const whole = await preview([`"${'a'.repeat(64 * 1024 - 3)}"`], {
       format: 'jsonl',
@@ -784,18 +787,19 @@ describe('exports and previews', () => {
 
   it('a table without a query waits for all records', async () => {
     const step = new Stepper();
-    // Only the last records have the second field.
-    const lines = numbered(100, (n) => (n < 90 ? `{"n":${n}}` : `{"n":${n},"late":true}`));
+    // Only the last records have a field.
+    const lines = numbered(100, (n) => (n < 90 ? `${n}` : `{"late":${n}}`));
     const tab = open(serverOf(lines, { indexing: { steps: 2, step } }));
     const view = await viewOf(tab);
     const settings = { view, format: 'csv', query: '$' } as const;
     const exported = tab.ask('export', settings);
     await tab.ask('prefs.get', {});
     step.next();
-    expect((await tab.ask('export.preview', settings)).text).toMatch(/^n\r\n/);
+    // A preview takes what is known now.
+    await expect(tab.ask('export.preview', settings)).rejects.toMatchObject({ message: NO_FIELDS });
     step.next();
     expect(await exported).toMatchObject({ records: 100 });
-    expect((await tab.ask('export.preview', settings)).text).toMatch(/^n,late\r\n/);
+    expect((await tab.ask('export.preview', settings)).text).toMatch(/^late\r\n/);
   });
 });
 
