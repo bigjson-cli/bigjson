@@ -1,4 +1,5 @@
 use super::*;
+use crate::cond::columns::chunks::TestChunk;
 use crate::cond::{Content, Highlight, MetaField, Subject, compile};
 use crate::limits::TESTED_RECORD_MAX_BYTES;
 use crate::truth::Truth;
@@ -128,6 +129,27 @@ fn a_chain_is_its_links_one_by_one() {
             check(&[a, b]);
             check(&[a, b, (a * 7 + b * 3) % links.len()]);
         }
+    }
+}
+
+/// On columns, too. The property is in a test of its own.
+#[test]
+fn a_chain_is_answered_from_columns() {
+    let texts = [r#"{"a":1,"b":2}"#, r#"{"a":1,"b":1}"#, r#"{"a":"#, "{}"];
+    let chunk = TestChunk::of(&texts, "a b");
+    for (links, matches) in [
+        (&[link("a == 1"), rest("b == 1")][..], 0b0001),
+        (&[rest("a == 2"), rest("b == 1")], 0b1101),
+        (&[rest("a == 1"), link("$valid")], 0b1000),
+    ] {
+        let condition = chain(links);
+        let decided = chunk.decide(&condition).expect("an index serves it");
+        let decided = decided.expect("nothing stops it");
+        assert_eq!(chunk.first_mistake(&condition, &decided), None, "{links:?}");
+        assert_eq!(
+            (&*decided.matches, &*decided.open),
+            (&[matches][..], &[0][..])
+        );
     }
 }
 

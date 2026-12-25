@@ -20,6 +20,16 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - **A file that is open beside a session and not in it** (no room, data of a pipe that came before) is compared as without a session: the session keeps no state of it either.
 - **Files that the plan does not list for this package** and that need a few lines: `src/saved_sessions.rs` and `src/saved_sessions/locked.rs`, for the sentence about trees without room. No other package of 2y or 2z owns them.
 
+- **A reload that cannot compare the file with its old state** goes on, and the file counts as changed.
+- **Trees that get a place of their own** come in the order of their paths, so that the same ones have room each time.
+- **What the next packages need for their tests:** `Work::read` for a job on the threads that compile; `keep_view`, `Asked` and, in tests, `Current::hold_at` with `Gates` for `src/session/stages.rs`; `columns::chunks` and `columns::property_tests::{Case, cases}` for the tests in `cond/chain/`. `Trees::put` and `KnownTrees::of` are used by tests outside `src/stages/` and stay.
+
+## Known, and left as it is
+
+- Fields that this version does not know are kept for a place, and lost inside a stage.
+- A bar with only blanks, and more than 1 MiB of them, is refused as too long. Before, it was no filter.
+- A list that is reached by a position keeps its tree when the session has no identity of the file, such as after Rebuild, although the file can have changed. Places do the same.
+
 ## Where the plan's text and `main` differ
 
 - `fitted`: between the history and the places, `main` drops the oldest queries. The new step goes behind that.
