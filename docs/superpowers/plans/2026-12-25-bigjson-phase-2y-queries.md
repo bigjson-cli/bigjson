@@ -51,7 +51,7 @@ This plan holds no production code. It fixes the language, and what crosses the 
 
 ## Map
 
-The spec names the packages s, a, b, c, d, e, f and j. Six of them are too large for one session or would hold up others, so they are split: s into s1, s2 and s3, a into a1 and a2, d into d1, d2 and d3, e into e1 and e2, f into f1a, f1b, f2 and f3.
+The spec names the packages s, a, b, c, d, e, f and j. Five of them are too large for one session or would hold up others, so they are split: s into s1, s2 and s3, a into a1 and a2, d into d1, d2 and d3, e into e1 and e2, f into f1a, f1b, f2 and f3.
 
 | Package | Files it owns | Needs on `main` | Model | Branch |
 |---|---|---|---|---|
@@ -67,7 +67,7 @@ The spec names the packages s, a, b, c, d, e, f and j. Six of them are too large
 | **f2** Query field | `web/`: new `src/queryfield.ts`, `src/completion.ts`, `src/session.ts`, new `src/styles/export.css` and its line in `index.html` and `demo.html`, and their tests | s2, 2z seams | Opus: answers come in any order while somebody types | `claude/p2y-f2-query-field` |
 | **a2** Analysis for the editor | core: `src/query/analysis.rs`, new `src/query/analysis/`, new `tests/queries_analysis.rs` | a1 | Opus | `claude/p2y-a2-analysis` |
 | **b** Running a query | core: `src/query.rs`, `src/query/{run,value,outputs}.rs`, new `src/query/run/`, new `tests/{queries,queries_property}.rs`, `benches/query.rs` | a1, c, d1 | Opus: exact numbers, limits and speed meet here | `claude/p2y-b-running` |
-| **f3** Export dialog | `web/`: `src/bulk.ts`, `src/paths.ts`, `src/help.ts`, `src/styles/export.css`, `src/layout.ts` (the button only), `test/{bulk,paths}.test.ts` | f1b, f2 | Sonnet: page work against a finished demo server | `claude/p2y-f3-dialog` |
+| **f3** Export dialog | `web/`: `src/bulk.ts`, `src/paths.ts`, `src/help.ts`, `src/styles/export.css`, `test/{bulk,paths}.test.ts` | f1b, f2 | Sonnet: page work against a finished demo server | `claude/p2y-f3-dialog` |
 | **d3** Queries in the server | `crates/bigjson/`: `src/export.rs`, `src/session/{export,filter,requests,analyze}.rs`, `src/session/query.rs`, `src/files/profiles.rs`, `src/server/{work,testing}.rs`, `tests/{export,requests}.rs`, new `tests/queries.rs` | a2, b, c, d1, d2, 2z seams | Opus: views, passes, exports and cancelling meet here | `claude/p2y-d3-server` |
 | **e1** Words of the command | `crates/bigjson/`: `src/cli.rs`, `src/main.rs`, `tests/cli.rs` | s2 | Opus | `claude/p2y-e1-words` |
 | **e2** `bigjson export` | `crates/bigjson/`: `src/main.rs`, `src/lib.rs`, `src/server.rs` and `src/server/program.rs` (what they hand out), new `src/export/command.rs`, `src/export.rs` (one `mod` line), `src/pipe.rs`, new `tests/export_command.rs` | d3, e1 | Opus: signals, pipes and exit codes on three systems | `claude/p2y-e2-command` |
@@ -153,7 +153,7 @@ phase 2x on main
 | `web/src/session.ts` | f2 | The calls of `SessionAdditions`, beside those that are there | `#open`, `setFilter`, and what a place shows |
 | `web/src/demo/server.ts`, `web/src/demo/sessions.ts`, `web/src/demo/handlers/prefs.ts` | f1b | `queries` in the settings and in a session | `within` in `handlers/view.ts`, the trees of a session; `demo/stages.ts` and `demo/handlers/stages.ts` belong to 2z alone |
 | `web/src/completion.ts` | f2 | It takes a `textarea` too; nothing changes for the filter bar | Nothing known |
-| `web/src/layout.ts`, `web/index.html`, `web/demo.html`, `web/src/help.ts` | f2, f3 | One label, one style sheet, one line for a key | The chain, the panel, new keys |
+| `web/index.html`, `web/demo.html`, `web/test/layout.test.ts`, `web/src/help.ts` | f2, f3 | One style sheet, one line for a key. `web/src/layout.ts` is not touched | The chain, the panel, new keys |
 | `web/src/bulk.ts` | f3 | The whole dialog | A line `In <chain>` before `Where <filter>`: see the table in f3 |
 | `web/contract/`, `web/e2e/`, `README.md`, UI reference | j; s1 for section 19 | New files; `keys.spec.ts` for `Ctrl Enter`; the README | 2z has spec files of its own, also for its keys. The README, and the numbers of sections in the UI reference, are merged one after the other |
 
@@ -501,7 +501,15 @@ The hint is that of the Conditions reference, 12.3. The known words, in this ord
 
 - **JSONL:** each output compact, and `\n`. **JSON:** `[`, `\n`, the outputs with `,\n` between them, `\n]\n`; without an output `[]\n`. That is the form of today's export.
 - A made text is written with the escapes `\" \\ \b \f \n \r \t` and `\u00XX` in lower case for the other control characters, as `JSON.stringify` does. Everything else stands as UTF-8.
-- **"Write this value"** puts the value in the place of each value that is not there, at any depth of a made list or object. It is written compact, with its own digits.
+- **What is not there** inside an output, at any depth of a made list or object:
+
+| Setting | A member of an object | An item of a list | A cell |
+|---|---|---|---|
+| Leave it out | is not written | `null`, so that the places stay | empty |
+| Write `null` | `null` | `null` | empty |
+| Write this value | the value | the value | the value |
+
+The value is written compact, with its own digits. A whole output that is not there: L9, and "Cells" in L11.
 
 | Constant (`limits.rs`) | Value | Beyond it |
 |---|---|---|
@@ -584,7 +592,7 @@ A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `
 `crates/bigjson-core/tests/queries/generated.json` is made by `web/test/queries/generate.ts`: `{"records": […], "cases": [{"query", "expect"}, …]}`, one record and one case on each line. All queries run over all records.
 
 - A fixed seed. 40 records with fields of known types: whole numbers, fractions, texts with escapes and characters outside ASCII but none outside the first plane, truth values, `null`, lists of numbers, of texts and of objects, nested objects, and three fields that are only sometimes there.
-- 400 queries: 40 written by hand, of the kind that a user writes, and 360 made at random from the grammar with one to three steps and up to four levels, typed, so that every operator, method and function of L5 to L8 stands in at least five of them.
+- 400 queries: 40 written by hand, of the kind that a user writes, and 360 made at random from the grammar with one to three steps and up to four levels, typed, so that every operator, method and function of L5 to L8 stands in at least five of them, except `is`, `$line`, `$key` and `$bytes`, which an engine does not know.
 - The generator avoids each row of L13: `==` and `includes` get numbers, texts, truth values and `null` of the same kind and never a list or an object, `in` gets objects and names that no object has by itself, arguments have the kind that L7 and L8 name, positions are whole; numbers stay below 2^53 and every calculation has a result, a field that can be missing is read with `?.` or `??`, functions that decide give `true` or `false`, names in objects never look like numbers. A query for which Node throws is made again.
 - `web/test/query-generated.test.ts` makes the file anew and compares it, so it cannot be changed by hand.
 
@@ -1537,7 +1545,7 @@ export declare function analyzeQuery(
 
 - **The button `Export…`** is there for every list, also without a filter. **D22.** With a filter that matches nothing it is disabled, as today. The title is `Export matching records` with a filter and `Export records` without; the line `Where …` is then `All records`. In a stage (spec section 8b) the line `In <chain>` stands there too: see f3.
 - **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.map(r => ({id: r.id}))`. It starts with the draft of this container, else with the query of its last export. Colours, errors and the completion list are those of the filter bar. An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
-- **`Start from the fields`** is enabled as soon as the profile of the container on the screen (`Place.profile`) knows a field of the record itself. A click asks for the query: `analyzeQuery('', 0, format)`, the only time that the empty text is asked for. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: the answer is `null` then, and nothing is put in. When the answer has no such completion, the field says `These records have too many fields for this. Write a query with those that you want.`
+- **`Start from the fields`** is enabled as soon as the profile of the container on the screen (`Place.profile`) knows a field of the record itself. A click asks for the query: `analyzeQuery('', 0, format)`. The empty text is asked for only here and when `Ctrl Space` is pressed in an empty field, which shows its offers. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: the answer is `null` then, and nothing is put in. When the answer has no such completion, the field says `These records have too many fields for this. Write a query with those that you want.`
 - **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here.`
 - **Format:** `JSONL, one record per line` · `JSON array` · `CSV, a table with commas` · `TSV, a table with tabs`. It changes the ending of `Write to`.
 - **The name** of the new file and of a download is that of the file without its last ending, then `.filtered` when the view has a filter and `.export` when it has none, then the ending of the format: `events.filtered.csv`, `events.export.jsonl`. So an export never has the name of the file that it was made from.
@@ -1668,7 +1676,7 @@ Special records count `skipped`: at least 5 cases with a broken line.
 
 *Task 3: the core types.* `Value`, `Raw`, `TableColumn::name`, `Format::is_table`, `Ran`, `Made`, `Preview` and the tree are whole; everything else is a stub that gives an error or an empty value and never panics. `tests/interfaces.rs`: `Query`, `Outputs`, `Form`, `AsIs` can be shared between threads.
 
-*Task 4: requests are refused.* In `crates/bigjson/tests/requests.rs`, `requests_of_later_phases_are_refused` gets `query.analyze`, `export.preview`, an `export` with `query`, with `csv`, with `missing`, `prefs.set` with `queryUse`: `internal`, "This version of bigjson cannot do this yet."
+*Task 4: requests are refused.* In `crates/bigjson/tests/requests.rs`, `requests_of_later_phases_are_refused` gets `query.analyze`, `export.preview`, an `export` with `query`, with `csv`, with `missing`, all `internal`, "This version of bigjson cannot do this yet." The same for `prefs.set` with `queryUse` stands in `tests/prefs.rs`, as `a_history_of_queries_is_refused_for_now`: d2 owns that file, and takes the test away.
 
 *Task 5: the stored state.* `State` gets `queries: Vec<HistoryEntry>`, `Line` and `PlaceEntry` get their fields, left out when empty. `format` stays: a program that does not know the fields keeps them (`Others`). In the page, `Place` gets `queryDraft` and `query`, and `savestate.ts` carries `query` both ways. `isMoved` there looks at the anchor, the filter and the fraction: a place that has nothing but a `query` counts as moved too, or it is never sent. `State::queries` goes through `Making` in `src/files/switch.rs`, so that a session made from the open files can start with queries.
 
@@ -1804,7 +1812,7 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 
 - [ ] Commits: `feat: cut a query into tokens`, `feat: read a query`, `feat: tell what is wrong with a query`, `feat: tell the columns of a table from a query`
 
-**Decisions left to the package:** what `Lexeme` holds; whether `hint` is shared with that of `cond` (it may be made `pub(crate)` there only if nothing else changes).
+**Decisions left to the package:** what `Lexeme` holds; what else `query/hint.rs` holds. The hint is written there anew: that of `cond` is private and stays so, because nobody but s2 changes `cond`.
 
 **Pitfalls**
 
@@ -1838,7 +1846,7 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 |---|---|---|
 | `a_value_is_written_compact` | each kind of `Value`; raw JSON with white space, escapes, `1.0`, a doubled name, a blank inside a text | the bytes; what is raw stays, without white space outside of texts |
 | `a_made_text_has_the_escapes_of_javascript` | U+0000 to U+001F, `"`, `\`, `/`, U+007F, U+2028, `😀` | as `JSON.stringify` in Node |
-| `what_is_not_there` | the three settings; at the top, in an object, in a list, two levels deep, in a list of a cell | the table of L9 and L12; `LeftOut` and nothing appended only at the top under `Omit` |
+| `what_is_not_there` | the three settings; at the top, in an object, in a list, two levels deep, in a list of a cell | the table of L12, and L9 for a whole output; `LeftOut` and nothing appended only at the top under `Omit` |
 | `a_missing_value_must_be_json` | `null`, ` {"a": 1.0} `, `1.0`, `nul`, empty, `1 2` | compact with its digits; `None` for the last three |
 | `every_row_of_the_cells` | the table of "Cells" in L11, for CSV and TSV | the bytes |
 | `the_guard` | `=1`, `+1`, `-1`, `@a`, `a=1`, ` =1`, empty as texts; `-1` as a number; a name `=x`; a cell that is not there under "Write this value" with `"-"`; each with and without the guard | a `'` for the first four and the name, and never without the guard; `-` stays `-` with it |
@@ -2003,11 +2011,11 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 | `an_older_program_keeps_the_queries` | a settings file with `queries` and one key that nobody knows | both are there after a change of the theme |
 | `the_settings_fit_a_message` | both histories full of control characters | `prefs.get` below 40 MiB |
 
-*Task 2: the session.* The state holds the queries already, and `make_from_open` takes them (s2): this package only fills `Histories::queries` in `src/session/switch.rs`.
+*Task 2: the session.* The state holds the queries already, and `make_from_open` takes them (s2): this package fills `Histories::queries` in `create_from_open`, and `State::queries` in the two other places that start a session: `create_empty` in `src/session/switch.rs`, and `--session` in `src/server.rs`.
 
 | Test | Input | Result |
 |---|---|---|
-| `a_new_session_starts_with_starred_queries` (`tests/sessions.rs`) | `--session` and `session.create` | the starred ones only |
+| `a_new_session_starts_with_starred_queries` (`tests/sessions.rs`) | `--session`; `session.create` with the open files and without | the starred ones only |
 | `the_history_of_queries_is_that_of_the_session` | a star in one session, another session, none | as for filters |
 | `a_duplicate_has_the_queries` | `session.duplicate` | both |
 
@@ -2134,6 +2142,7 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 | Test | Input | Result |
 |---|---|---|
 | `the text is coloured by the answer` | tokens of three lines, a template, a comment | spans `t-…`; the copy has the same lines as the text |
+| `an empty field asks only when it is told to` | the field opens empty; its text is deleted; `Ctrl Space` in it | no request, twice; one, and the list with its offers |
 | `an older answer is dropped` | two answers in the wrong order | the newer one; `answer` is `null` in between |
 | `an error has its line and column` | an error on line 2; at the end of the text; without a place | `(line 2, column 9)`; after 800 ms, or when the field is left; no place |
 | `a refusal of the server stays until the text changes` | `refuse` with and without a span, then a key | shown; gone |
@@ -2303,7 +2312,7 @@ What is known of `x`: the name of the first step is the record of the profile; `
 
 **Read first:** UI reference, 1, 3, 5, 7 ("Bulk edit") and 19; `web/src/bulk.ts` with its tests; `web/src/layers.ts` and `web/src/filterbar.ts` (read only); the demo with `npm run dev`.
 
-**Files** (all in `web/`): those of the map. In `src/layout.ts` only the label of `#bulk-edit`; in `src/help.ts` one line for `Ctrl Enter`. Must not touch: `src/queryfield.ts`, `src/completion.ts`, `src/session.ts`, `src/demo/`.
+**Files** (all in `web/`): those of the map. In `src/help.ts` one line for `Ctrl Enter`. Must not touch: `src/queryfield.ts`, `src/completion.ts`, `src/session.ts`, `src/demo/`.
 
 **Interfaces**
 
@@ -2323,7 +2332,7 @@ The line `In <chain>` is `p.where-line.stage-line`, and its text comes from `way
 
 **First step:** the task list, `2026-12-25-bigjson-phase-2y-f3-dialog.md`.
 
-**Tasks.** `test/bulk.test.ts`. The tests of phase 2 stay; only their titles and the calls that open the dialog may change.
+**Tasks.** `test/bulk.test.ts`. The tests of phase 2 stay, but for their titles, the calls that open the dialog, and two expectations: `the button waits for a match` has the button enabled without a filter, and `the format changes the extension` finds four formats and the new names.
 
 | Test | Input | Result |
 |---|---|---|
@@ -2386,9 +2395,9 @@ impl Files {
 
 **Tasks**
 
-*Task 1: one way to export.* `Records`, `EveryRecord` and the choice move from `session/export.rs` to `export.rs`. Without a query, or with `$`, JSONL and JSON go the old way (`export_to`); all else through `export_made`, with `files::passes::threads()` threads. `Filter` keeps the name, the test and the revision of its pass beside its hold. `Taken::matching(files, track, filter)` opens the pass again with them, `files.passes().open(track, name, test, rev, news)`, and calls `stop_counting` on its new hold at once: an export needs no count, and a pass that nobody else counts must not go on for it. `Watched` becomes the function `before_finish`: it waits at `flush_gate`, and refuses when the target was opened here meanwhile. For `export_to` a wrapper around the matches calls it after the last record, as today.
+*Task 1: one way to export.* `Records`, `EveryRecord` and the choice move from `session/export.rs` to `export.rs`. Without a query, or with `$`, JSONL and JSON go the old way (`export_to`); all else through `export_made`, with `files::threads()` threads. `Filter` keeps the name, the test and the revision of its pass beside its hold. `Taken::matching(files, track, filter)` opens the pass again with them, `files.passes().open(track, name, test, rev, news)`, and calls `stop_counting` on its new hold at once: an export needs no count, and a pass that nobody else counts must not go on for it. `Watched` becomes the function `before_finish`: it waits at `flush_gate`, and refuses when the target was opened here meanwhile. For `export_to` a wrapper around the matches calls it after the last record, as today.
 
-| Test (`tests/export.rs`; those that are there stay) | Input | Result |
+| Test (`tests/export.rs`; those that are there stay, but `an_export_as_a_download` expects `my.data.export.jsonl` for the view without a filter) | Input | Result |
 |---|---|---|
 | `a_query_writes_its_outputs` | a file and a filter, all four formats, to a path and as a download | the bytes; the numbers |
 | `every_setting_reaches_the_file` | `missing` three times, `guard` three times, `excel` | the bytes |
