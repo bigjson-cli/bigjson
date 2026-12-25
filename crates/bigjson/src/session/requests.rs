@@ -23,7 +23,7 @@ use super::chain::Chain;
 use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Holder, Kind, Tab};
-use super::{analyze, export, indexes, records, saved, stages, storage, switch, windows};
+use super::{analyze, export, indexes, query, records, saved, stages, storage, switch, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
@@ -111,6 +111,7 @@ impl Reader {
                 | ClientRequest::RecordGet(_)
                 | ClientRequest::ProfileGet(_)
                 | ClientRequest::Export(_)
+                | ClientRequest::ExportPreview(_)
         );
         let Some(call) = self.tab.begin(id, is_stoppable) else {
             return;
@@ -218,6 +219,8 @@ impl Context {
             ClientRequest::ProfileGet(request) => self.profile(request, charge).await,
             ClientRequest::Analyze(request) => analyze::answer(self, request).await,
             ClientRequest::Export(request) => export::answer(self, request).await,
+            ClientRequest::QueryAnalyze(request) => query::analyze(self, request).await,
+            ClientRequest::ExportPreview(request) => query::preview(self, request).await,
             ClientRequest::SessionList(request) => switch::list(self, request).await,
             ClientRequest::SessionOpen(request) => switch::open(self, request).await,
             ClientRequest::SessionCreate(request) => switch::create(self, request).await,

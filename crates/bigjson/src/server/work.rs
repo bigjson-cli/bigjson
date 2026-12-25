@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use bigjson_core::cond::{self, Condition, STACK_BYTES};
-use tokio::sync::{Semaphore, oneshot, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
 use crate::failure::Failure;
 use crate::files::lock;
@@ -29,6 +29,13 @@ const OPENS: usize = 16;
 /// The exports that run at once, downloads included. Each one reads and writes as
 /// fast as the disk allows, so more would only take turns.
 const EXPORTS: usize = 2;
+
+/// The exports that have their query compiled: those that run, and as many that wait for
+/// their place. A query can take 160 MiB, and a tab can ask for hundreds of exports.
+const PLANS: usize = 2 * EXPORTS;
+
+/// The previews that run at once. Each one ends about two seconds after it was asked for.
+const PREVIEWS: usize = 4;
 
 /// How many jobs of each kind run at the same time, for all tabs together. They
 /// are apart so that a drive that hangs holds up only its own kind. All
@@ -62,12 +69,17 @@ pub(crate) struct Work {
     pub inner_indexes: Arc<Semaphore>,
     /// Exports. The others wait, and can be stopped.
     pub exports: Arc<Semaphore>,
+    /// Compiled queries of exports. Taken before the query is compiled, and given back when
+    /// the export has ended.
+    pub plans: Arc<Semaphore>,
+    /// The first outputs of exports. They take no place of an export.
+    pub previews: Arc<Semaphore>,
     /// Reading the text of conditions: one place for each of the [`READERS`]. To
     /// be used through [`Typed::run`] and [`Work::compile`] only.
     pub conditions: Arc<Semaphore>,
     readers: Readers,
-    /// The texts that are being typed, by the id of their tab.
-    typing: Arc<Mutex<HashMap<u64, Typing>>>,
+    /// The texts that are being typed.
+    typing: Arc<Mutex<HashMap<Field, Typing>>>,
     /// How many jobs run.
     busy: Arc<watch::Sender<usize>>,
 }
@@ -92,6 +104,8 @@ impl Work {
             answers: limit(16),
             inner_indexes: limit(32),
             exports: limit(EXPORTS),
+            plans: limit(PLANS),
+            previews: limit(PREVIEWS),
             conditions: limit(READERS),
             readers: Readers::start(),
             typing: Arc::default(),
@@ -121,6 +135,16 @@ impl Work {
         OPENS - self.opens.available_permits()
     }
 
+    /// How many previews have a place.
+    pub fn previewing(&self) -> usize {
+        PREVIEWS - self.previews.available_permits()
+    }
+
+    /// How many exports have their query compiled, or are about to.
+    pub fn planned(&self) -> usize {
+        PLANS - self.plans.available_permits()
+    }
+
     /// Waits until no export runs, but not longer than `most`. The caller has
     /// stopped all of them.
     pub async fn exports_ended(&self, most: Duration) {
@@ -135,13 +159,27 @@ impl Work {
         limit: &Arc<Semaphore>,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Failure> {
+        let place = Self::place(limit).await;
+        self.run_at(place, job).await
+    }
+
+    /// Waits until one of `limit` is free, for a job that is not to begin at once.
+    pub async fn place(limit: &Arc<Semaphore>) -> Option<OwnedSemaphorePermit> {
         // Nobody closes a limit.
-        let permit = Arc::clone(limit).acquire_owned().await;
+        Arc::clone(limit).acquire_owned().await.ok()
+    }
+
+    /// [`run`](Self::run) for somebody who has a place already.
+    pub async fn run_at<T: Send + 'static>(
+        &self,
+        place: Option<OwnedSemaphorePermit>,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, Failure> {
         let counted = self.count();
         let job = tokio::task::spawn_blocking(move || {
             // Both are kept until the thread is free, also when nobody waits for
             // the result any more.
-            let _kept = (permit, counted);
+            let _kept = (place, counted);
             job()
         });
         job.await.map_err(|_| internal())
@@ -259,7 +297,21 @@ impl Readers {
     }
 }
 
-/// What is known of a tab in which a filter is being typed. It is there as long
+/// What a text is typed for. A newer text of one kind says nothing about the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Kind {
+    /// `analyze`.
+    Filter,
+    /// `query.analyze`.
+    Query,
+    /// `export.preview`.
+    Preview,
+}
+
+/// The id of a tab, and what is typed there.
+type Field = (u64, Kind);
+
+/// What is known of a tab in which a text is being typed. It is there as long
 /// as somebody has a [`Hold`] on it.
 #[derive(Debug)]
 struct Typing {
@@ -277,23 +329,23 @@ struct Typing {
 type Order = (u64, u64);
 
 struct Hold {
-    typing: Arc<Mutex<HashMap<u64, Typing>>>,
-    tab: u64,
+    typing: Arc<Mutex<HashMap<Field, Typing>>>,
+    field: Field,
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
         let mut all = lock(&self.typing);
-        if let Some(typing) = all.get_mut(&self.tab) {
+        if let Some(typing) = all.get_mut(&self.field) {
             typing.holds -= 1;
             if typing.holds == 0 {
-                all.remove(&self.tab);
+                all.remove(&self.field);
             }
         }
     }
 }
 
-/// The text of one request of a tab. A newer one of the same tab makes it
+/// The text of one request of a tab. A newer one of the same tab and [`Kind`] makes it
 /// useless.
 pub(crate) struct Typed {
     work: Work,
@@ -305,9 +357,10 @@ pub(crate) struct Typed {
 
 impl Work {
     /// Notes a text of a tab. `request` is the id that the page gave.
-    pub fn typed(&self, tab: u64, request: u64) -> Typed {
+    pub fn typed(&self, tab: u64, kind: Kind, request: u64) -> Typed {
+        let field = (tab, kind);
         let mut all = lock(&self.typing);
-        let typing = all.entry(tab).or_insert_with(|| Typing {
+        let typing = all.entry(field).or_insert_with(|| Typing {
             holds: 0,
             count: 0,
             newest: Arc::new(watch::Sender::new((0, 0))),
@@ -328,15 +381,15 @@ impl Work {
             order,
             newest: Arc::clone(&typing.newest),
             turn: Arc::clone(&typing.turn),
-            hold: self.hold(tab),
+            hold: self.hold(field),
         }
     }
 
     /// The caller has counted it.
-    fn hold(&self, tab: u64) -> Hold {
+    fn hold(&self, field: Field) -> Hold {
         Hold {
             typing: Arc::clone(&self.typing),
-            tab,
+            field,
         }
     }
 }
@@ -349,32 +402,46 @@ impl Typed {
         let _ = newest.wait_for(|newest| *newest > self.order).await;
     }
 
+    /// Waits until no older text of this kind is at work in the tab. The next one waits
+    /// for what is given here: it is to be moved into the job, and dropped when its
+    /// thread is free.
+    pub async fn turn(&self) -> TypedTurn {
+        // Nobody closes it.
+        let turn = Arc::clone(&self.turn).acquire_owned().await;
+        let mut all = lock(&self.work.typing);
+        if let Some(typing) = all.get_mut(&self.hold.field) {
+            typing.holds += 1;
+        }
+        drop(all);
+        TypedTurn {
+            _turn: turn.ok(),
+            _hold: self.work.hold(self.hold.field),
+        }
+    }
+
     /// Runs the job that reads the text, on a thread with room for it. It waits
     /// for an older text of the tab that is still at work: so a tab never takes
-    /// more than one place. To be dropped when the text is
+    /// more than one place for each [`Kind`]. To be dropped when the text is
     /// [`replaced`](Self::replaced).
     pub async fn run<T: Send + 'static>(
         &self,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Failure> {
-        // Nobody closes it.
-        let turn = Arc::clone(&self.turn).acquire_owned().await;
-        let hold = {
-            let mut all = lock(&self.work.typing);
-            if let Some(typing) = all.get_mut(&self.hold.tab) {
-                typing.holds += 1;
-            }
-            drop(all);
-            self.work.hold(self.hold.tab)
-        };
+        let turn = self.turn().await;
         let job = move || {
             // The next text of the tab finds the turn taken as long as this
             // thread works, also when nobody waits for the result any more.
-            let _kept = (turn, hold);
+            let _kept = turn;
             job()
         };
         self.work.read(job).await
     }
+}
+
+/// The turn of a text in its tab. See [`Typed::turn`].
+pub(crate) struct TypedTurn {
+    _turn: Option<OwnedSemaphorePermit>,
+    _hold: Hold,
 }
 
 /// A job that runs.
@@ -449,7 +516,10 @@ mod tests {
         runtime.block_on(async {
             let work = Work::new();
             let (begun, mut names) = mpsc::unbounded_channel();
-            let (first, second) = (work.typed(1, 1), work.typed(1, 2));
+            let (first, second) = (
+                work.typed(1, Kind::Filter, 1),
+                work.typed(1, Kind::Filter, 2),
+            );
             assert!(first.replaced().now_or_never().is_some());
             assert!(second.replaced().now_or_never().is_none());
 
@@ -458,7 +528,7 @@ mod tests {
                 _ = &mut job => panic!("the gate is closed"),
                 name = soon("the second text", names.recv()) => assert_eq!(name, Some(2)),
             }
-            let third = work.typed(1, 3);
+            let third = work.typed(1, Kind::Filter, 3);
             soon("the news", second.replaced()).await;
             // Its thread works on, so there is no turn for the third one yet.
             drop(job);
@@ -476,13 +546,16 @@ mod tests {
     #[test]
     fn an_older_text_that_comes_late_is_replaced() {
         let work = Work::new();
-        let (newer, older) = (work.typed(1, 5), work.typed(1, 4));
-        let other = work.typed(2, 1);
+        let (newer, older) = (
+            work.typed(1, Kind::Filter, 5),
+            work.typed(1, Kind::Filter, 4),
+        );
+        let other = work.typed(2, Kind::Filter, 1);
         assert!(older.replaced().now_or_never().is_some());
         assert!(newer.replaced().now_or_never().is_none());
         assert!(other.replaced().now_or_never().is_none());
         // No page sends an id twice. One that does gets one answer.
-        let again = work.typed(1, 5);
+        let again = work.typed(1, Kind::Filter, 5);
         assert!(newer.replaced().now_or_never().is_some());
         assert!(again.replaced().now_or_never().is_none());
     }
@@ -493,15 +566,19 @@ mod tests {
         let gate = OpenAtEnd(Gate::new());
         runtime.block_on(async {
             let work = Work::new();
-            let text = work.typed(1, 1);
+            let text = work.typed(1, Kind::Filter, 1);
             assert_eq!(soon("the text", text.run(|| 7)).await, Ok(7));
-            drop((text, work.typed(1, 2), work.typed(1, 1)));
+            drop((
+                text,
+                work.typed(1, Kind::Filter, 2),
+                work.typed(1, Kind::Filter, 1),
+            ));
             // The thread gives its hold back just after its result.
             soon("the end", work.idle(PATIENCE)).await;
             assert_eq!(known(&work), 0);
 
             let (begun, mut names) = mpsc::unbounded_channel();
-            let text = work.typed(1, 1);
+            let text = work.typed(1, Kind::Filter, 1);
             let mut job = Box::pin(text.run(held(&gate.0, &begun, 1)));
             tokio::select! {
                 _ = &mut job => panic!("the gate is closed"),
@@ -511,7 +588,7 @@ mod tests {
             drop(text);
             assert_eq!(known(&work), 1);
             // What comes now still finds the turn taken.
-            assert_eq!(work.typed(1, 2).turn.available_permits(), 0);
+            assert_eq!(work.typed(1, Kind::Filter, 2).turn.available_permits(), 0);
             gate.0.open();
             soon("the end", work.idle(PATIENCE)).await;
             assert_eq!(known(&work), 0);
@@ -529,7 +606,8 @@ mod tests {
             let (begun, mut names) = mpsc::unbounded_channel();
             let jobs: Vec<_> = (0..most + 3)
                 .map(|tab| {
-                    let (text, job) = (work.typed(tab, 1), held(&gate.0, &begun, tab));
+                    let (text, job) =
+                        (work.typed(tab, Kind::Filter, 1), held(&gate.0, &begun, tab));
                     tokio::spawn(async move { text.run(job).await })
                 })
                 .collect();
@@ -557,7 +635,7 @@ mod tests {
             for round in 0..40 {
                 let texts: Vec<_> = (0..4)
                     .map(|tab| {
-                        let text = work.typed(tab, round);
+                        let text = work.typed(tab, Kind::Filter, round);
                         tokio::spawn(async move {
                             let thread = || {
                                 let thread = std::thread::current();
@@ -574,7 +652,7 @@ mod tests {
                 }
             }
             assert!(threads.len() <= READERS, "{threads:?}");
-            let text = work.typed(1, 100);
+            let text = work.typed(1, Kind::Filter, 100);
             let used = soon("the stack", text.run(|| use_the_stack(None))).await;
             assert!(used.expect("it runs") >= STACK_BYTES / 4 * 3);
         });
@@ -611,7 +689,7 @@ mod tests {
             })
             .await;
             for request in 0..3 {
-                drop(work.typed(1, request));
+                drop(work.typed(1, Kind::Filter, request));
             }
             soon("a job", work.run(&work.windows, || ()))
                 .await
@@ -633,7 +711,8 @@ mod tests {
             let (begun, mut names) = mpsc::unbounded_channel();
             let jobs: Vec<_> = (0..READERS as u64)
                 .map(|tab| {
-                    let (text, job) = (work.typed(tab, 1), held(&gate.0, &begun, tab));
+                    let (text, job) =
+                        (work.typed(tab, Kind::Filter, 1), held(&gate.0, &begun, tab));
                     tokio::spawn(async move { text.run(job).await })
                 })
                 .collect();
@@ -661,12 +740,12 @@ mod tests {
         runtime.block_on(async {
             let work = Work::new();
             for request in 0..5 {
-                let text = work.typed(1, request);
+                let text = work.typed(1, Kind::Filter, request);
                 let result = text.run(|| panic!("this is a part of the test"));
                 let result: Result<(), Failure> = soon("the end", result).await;
                 assert_eq!(result, Err(internal()));
             }
-            let text = work.typed(1, 9);
+            let text = work.typed(1, Kind::Filter, 9);
             assert_eq!(soon("the text", text.run(|| 7)).await, Ok(7));
         });
     }
