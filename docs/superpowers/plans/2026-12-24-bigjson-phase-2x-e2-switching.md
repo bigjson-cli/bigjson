@@ -152,6 +152,25 @@ Three tests came from this: `a_list_during_a_switch_is_not_told`, `the_end_waits
 
 In Chromium, with two tabs on the release program: a session was made from open files, a new empty one made, the first one opened again (filter and place were as before), renamed, duplicated, one deleted in the dialog, the storage dialog opened, the session left, and the copy opened from the empty screen. The other tab followed each time, with its message. No error in the console.
 
+## After the review
+
+| What was wrong | Now | Test |
+|---|---|---|
+| A file that was read again while a session was made from the open files was read for the one before. The request ended with `cancelled`, and its indexes went into a session that was let go. The parts of one session were also read one after the other. | What belongs together is read in one step. When the session is gone after a failure, the file is read again for the new one. The opening of a file had the same fault. | `a_file_that_is_being_read_again_goes_on_in_the_new_session`, `a_file_that_is_being_opened_goes_on_in_the_new_session` |
+| When the open session could not be written, a switch lost what had changed. | Without `force`, the state is written while everything is still open. When that fails, the answer is `busy` with the reason and the question, and nothing has changed. The same for leaving, for an empty session and for one from the open files. With `force` it is told as before. | `what_cannot_be_saved_is_not_left_without_a_question`, `what_cannot_be_saved_is_left_by_force`; in the page `a session that cannot be saved is left only after a question` |
+| A copy in the cache that was opened in a session stayed in the cache, and went when that was cleared. | It is copied into the session. A new session gets a copy of what the one before names there. | `a_copy_in_the_cache_is_copied_into_the_open_session`, `a_new_session_gets_a_copy_of_what_lies_in_the_cache` |
+| When the clean-up after a failed `session.create` failed, too, its reason was told. | It is logged, and the first reason is told. | `the_first_reason_is_told` |
+| Whether the copy of standard input stays was decided after it was open. | In the step that puts it into the session. | `a_copy_stays_in_the_session_that_was_open_then` (`src/pipe.rs`) |
+| A session that is held here for more than 5 seconds was "open in another bigjson". | `read_failed`, with a sentence of its own. | `a_session_is_kept_until_its_indexes_have_ended` |
+| After 2 seconds, the lock of a session was given back although a thread could still save an index there. | The switch goes on after 2 seconds, and the lock is kept until the thread has ended. | the same |
+| A late writing of the session before could take indexes back into its folder. | It cannot write while the files are handed over. | `nothing_is_written_while_the_files_are_handed_over` (`src/files/restore.rs`) |
+| No test failed reliably without the order in which files are opened. | One does. | `no_other_file_takes_the_handle_of_the_view` (`tests/sessions.rs`) |
+
+Each of these rules was broken by hand, and a test saw it. That the parts of one session are read in one step has no test that fails each time without it: a stress run (three tabs reload a dropped copy while a fourth makes 60 sessions) saw it once in 48 runs.
+
+The page knows the question about a session that cannot be saved by the words "cannot be saved" in the server's sentence. The protocol has no other way to tell it from an export.
+
 ## Found, and not mended
 
-- A copy of a file that was dropped without a session lies in the cache and stands among the recent files. When it is opened from there while a session is open, the session has a path into the cache, and the copy goes after 7 days. It would have to be copied into the session then.
+- **A crash during a long copying** in `session.create` with `current` leaves an empty session with the new name. The spec builds a session under `.new-…` until its state is on the disk. `SavedSessions::create` does that, but with the state it is given, and the copies are made after it: they need the folder of the session, its lock and its place among the allowed folders. What is missing is a session in `src/saved_sessions/` that is locked and filled as `.new-…` and gets its name at the end. Its paths change then (`Locked::copies`, `Locked::indexes_of`, the copies in `StandIn`), and Windows does not rename a folder with an open lock file in it. The empty session can be deleted in the list, and nothing of the session before is lost.
+- **A copy from the cache that is opened twice** from the list of recent files is copied twice into the session.
