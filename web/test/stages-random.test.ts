@@ -273,6 +273,8 @@ class Run {
     if (!this.#entered || this.#notices > 0) return;
     const { place, text } = this.#entered;
     expect([place.draft.trim(), place.filter?.text], 'what was entered').toContain(text);
+    // The bar shows what is applied, or what the user has typed since.
+    if (place.filter?.text === text) expect(place.draft.trim(), 'the bar of what was applied').toBe(text);
   }
 
   /** What must hold when nothing is on its way. */
@@ -356,6 +358,42 @@ class Run {
     }
   }
 
+  /**
+   * A change of the tree on the way asks for a second view, and that one comes first. The user
+   * goes on in the stage, while the action still waits for the older view.
+   */
+  async goOnAfterNewer(): Promise<void> {
+    await this.giveAll();
+    await this.settled();
+    const { session, place } = this;
+    const other = this.one(place.stages.filter(({ id }) => id !== place.stage));
+    if (!other || place.isBroken) return;
+    const isEdit = this.random(3) > 0;
+    this.steps.push(`${isEdit ? 'edit' : 'show'} ${other.id}, the newer view first`);
+    this.run(isEdit ? session.stages.edit(other.id) : session.stages.show(other.id));
+    await this.quiet();
+    const top = other.parent ?? other.id;
+    await this.change({ kind: 'edit', stage: top, text: this.newText() });
+    await this.quiet();
+    await this.give(this.trees);
+    if (this.views.length < 2) return;
+    await this.give(this.views, this.views.length - 1);
+    if (this.random(2) === 0) {
+      this.write(this.newText());
+      if (this.random(3) === 0) this.write('');
+    } else if (place.stage === other.id && place.editing === null) {
+      const text = this.newText();
+      this.steps.push(`enter ${text}`);
+      this.#bar = null;
+      this.run(session.enterFilter(text));
+      this.#entered = { place, text };
+      this.#notices = 0;
+    }
+    await this.giveAll();
+    await this.settled();
+    this.checkBar();
+  }
+
   /** "Next stage" empties the bar, and there is nothing to make a second stage of. */
   async makeOne(): Promise<void> {
     await this.giveAll();
@@ -402,7 +440,10 @@ class Run {
   async typeDuring(name: string, run: () => Promise<unknown>): Promise<void> {
     await this.giveAll();
     await this.settled();
+    if (this.random(2) === 0) this.write(this.newText());
+    const { draft: old } = this.place;
     this.steps.push(name);
+    this.#bar = null; // the action is free to empty the bar of before
     this.run(run().catch(() => {}));
     await turn(); // nobody types in the same turn as the click
     if (this.random(2) === 0) {
@@ -411,6 +452,7 @@ class Run {
     }
     if (this.random(3) === 0) this.write(this.newText());
     this.write(this.random(4) === 0 ? '' : this.newText());
+    if (this.random(3) === 0) this.write(old); // another text, and the old one back
     // Another tab, while the view is on its way.
     const id = this.one(this.tree())?.id;
     if (id !== undefined && this.random(2) === 0) {
@@ -460,6 +502,8 @@ class Run {
       ['make one', () => this.makeOne()],
       ['make one', () => this.makeOne()],
       ['too much', () => this.makeTooMuch()],
+      ['go on', () => this.goOnAfterNewer()],
+      ['go on', () => this.goOnAfterNewer()],
       ['the next view fails', () => (this.failing = 1 + this.random(2))],
       ['during next', () => this.typeDuring('next', () => stages.next())],
       [`during edit ${known}`, () => known !== null && this.typeDuring('edit', () => stages.edit(known))],
