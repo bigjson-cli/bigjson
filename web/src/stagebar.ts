@@ -14,16 +14,23 @@ const TITLE_SHOWN = 1_000;
 
 /**
  * A name or a filter as it stands on the page: cut, and without what is no sign there or
- * turns the direction of the text around it.
+ * turns the direction of the text around it. The marks `U+061C`, `U+200E` and `U+200F`
+ * stay, as names in Arabic or Hebrew hold them: they act only inside the part that they are
+ * in, so where a name stands in a sentence it is isolated from the rest of it.
  */
 export const shownText = (text: string, length: number): string =>
-  cut(text, length).replace(/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu, '\ufffd');
+  cut(text, length)
+    .replace(/[\t\n\r]/g, ' ')
+    .replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]/gu, '\ufffd');
 
-/** A key that is held presses nothing here again: what it presses changes something. */
-export function noRepeats(element: Element): void {
+/**
+ * A key that is held presses nothing here again: what it presses changes something. A held
+ * Space presses a button only when it is let go; where a field is inside, it is left to type.
+ */
+export function noRepeats(element: Element, keys: readonly string[] = ['Enter', ' ']): void {
   element.addEventListener('keydown', (event) => {
     const { key, repeat } = event as KeyboardEvent;
-    if (repeat && (key === 'Enter' || key === ' ')) event.preventDefault();
+    if (repeat && keys.includes(key)) event.preventDefault();
   });
 }
 
@@ -217,11 +224,17 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     const { place } = session;
     const edited: StageId | null = place?.editing ?? null;
     const stage = place?.stages.find(({ id }) => id === edited);
-    const text =
+    const parts =
       place && stage
-        ? `Editing ${shownText(labelOf(place.stages, stage), LABEL_SHOWN)} · Enter changes it, Esc leaves it`
-        : '';
-    if (note.textContent !== text) note.textContent = text;
+        ? [
+            'Editing ',
+            h('bdi', {}, shownText(labelOf(place.stages, stage), LABEL_SHOWN)),
+            ' · Enter changes it, Esc leaves it',
+          ]
+        : [];
+    // Written only when it is another text: it would be read out again.
+    const text = parts.map((part) => (typeof part === 'string' ? part : part.textContent)).join('');
+    if (note.textContent !== text) note.replaceChildren(...parts);
   }
 
   next.onclick = () => void session.stages.next();
