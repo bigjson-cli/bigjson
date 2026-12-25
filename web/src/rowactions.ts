@@ -299,7 +299,9 @@ export function mountRowActions(session: Session): void {
         session.view.focus();
         void session.showInContext(line);
       };
-      views.push({ label: 'Show in context', hint: 'clears the filter', run: show });
+      // With an empty bar it is the stage that hides the neighbours.
+      const hint = session.place.filter.text === '' ? 'shows the stage above' : 'clears the filter';
+      views.push({ label: 'Show in context', hint, run: show });
     }
     if (views.length > 0) items.push('-', ...views);
     openMenu(more, items, { align: 'right', label: 'More' });

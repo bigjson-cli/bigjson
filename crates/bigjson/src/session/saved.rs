@@ -21,6 +21,7 @@ use tokio::time::Instant;
 
 use super::message::bad_request;
 use super::requests::Context;
+use super::stages;
 use super::tab::{Kind, Tab};
 use crate::browse::{remove_copy, shown_path};
 use crate::failure::Failure;
@@ -987,16 +988,16 @@ pub(super) async fn keep_view(asked: Asked<'_>, request: SessionSave) -> Result<
         return Ok(());
     }
     let mut view = request.view;
-    let (open, lists): (HashMap<String, Arc<File>>, Vec<_>) = {
+    let open: HashMap<String, Arc<File>> = {
         let hub = files.hub();
         let open = hub.files().iter();
-        let open: HashMap<_, _> = open
-            .map(|file| (shown_path(file.path()), Arc::clone(file)))
-            .collect();
-        // Only for the names: the trees are looked at again below.
-        let trees = hub.trees.fill(&mut view, &ids_of(&open));
-        (open, trees.lists().cloned().collect())
+        open.map(|file| (shown_path(file.path()), Arc::clone(file)))
+            .collect()
     };
+    stages::before_save(files, asked.work, asked.cancel, &open, &view).await;
+    // Only for the names: the trees are looked at again below.
+    let trees = files.hub().trees.fill(&mut view, &ids_of(&open));
+    let lists: Vec<_> = trees.lists().cloned().collect();
     #[cfg(test)]
     current.has_seen_the_hub();
     // Those that are known need not be looked for.

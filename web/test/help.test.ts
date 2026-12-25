@@ -51,6 +51,7 @@ it('the shortcuts dialog lists what works', async () => {
       ['→ ←', 'Unfold, fold'],
       ['Alt click', 'Unfold a record fully'],
       ['Ctrl O', 'Open files'],
+      ['Ctrl Enter', 'Export, in the export dialog'],
       ['Shift S', 'All sessions'],
       ['I', 'Indexes of the container on screen'],
       ['?', 'This list'],
@@ -59,7 +60,7 @@ it('the shortcuts dialog lists what works', async () => {
       ['→ ←', 'Into the card of a field and back'],
     ]),
   );
-  expect(keys).toHaveLength(26);
+  expect(keys).toHaveLength(27);
   const all = help()?.textContent ?? '';
   for (const later of ['Save', 'Undo', 'Redo', 'Edit']) {
     expect(all).not.toContain(later);

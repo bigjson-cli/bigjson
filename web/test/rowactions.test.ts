@@ -489,3 +489,28 @@ it('a picked list behind the cut can be zoomed', async () => {
   expect(empty.rows()).toEqual([]);
   expect(empty.session.view.nothing).toBe('empty');
 });
+
+it('show in context shows the stage above when the bar is empty', async () => {
+  const { session, rows, pick, items } = await withRecords(numbered(100));
+  const open = async () => {
+    await pick(1);
+    button('More', $('viewport')).click();
+    return items().find((item) => item.textContent.startsWith('Show in context'));
+  };
+  const hint = async () => (await open())?.querySelector('.hint')?.textContent;
+  await session.setFilter('odd == true');
+  await session.stages.next();
+  await settle();
+  expect(await hint()).toBe('shows the stage above');
+  // With a filter in the bar it is that which goes.
+  await session.setFilter('n > 10');
+  await settle();
+  expect(await hint()).toBe('clears the filter');
+  await session.setFilter('');
+  await settle();
+  const entry = await open();
+  entry?.click();
+  await until(() => session.place?.stage === null, 'the top');
+  await settle();
+  expect(rows().length).toBeGreaterThan(1);
+});
