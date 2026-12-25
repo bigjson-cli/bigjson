@@ -458,6 +458,7 @@ function openExport(session: Session, place: Place): void {
     if (query.text !== drafted && session.place === place) {
       drafted = query.text;
       session.draftQuery(drafted);
+      tell(null);
     }
     showControls();
     showAmount();

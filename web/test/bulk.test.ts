@@ -298,7 +298,7 @@ it('an export can be stopped', async () => {
 });
 
 it('an error stays in the dialog', async () => {
-  const { backend, click, error, dialogs, path, type, says } = await exporting();
+  const { backend, click, error, dialogs, path, type, says, query } = await exporting();
   for (const code of ['no_space', 'write_failed', 'outside_root'] satisfies ErrorCode[]) {
     backend.reply = ({ op }) => (op === 'export' ? failure(code, `${code} <b>here</b>`) : undefined);
     await click('Export');
@@ -308,6 +308,10 @@ it('an error stays in the dialog', async () => {
     expect(says()).not.toContain('Exporting…');
   }
   type('/other.jsonl');
+  expect(error()).toBeNull();
+  await click('Export');
+  expect(error()).not.toBeNull();
+  query('$.map(r => r)'); // what is to be written is another thing now
   expect(error()).toBeNull();
   type('  ');
   expect(button('Export', dialogs()[0]).disabled).toBe(true);
