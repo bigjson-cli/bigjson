@@ -32,6 +32,7 @@ fn defaults() -> Prefs {
         depth: Some(2),
         strip_folded: false,
         history: Vec::new(),
+        queries: Vec::new(),
     }
 }
 
@@ -124,6 +125,7 @@ fn a_value_is_there_in_the_next_run() {
         depth: None,
         strip_folded: true,
         history: filters(0..1, |_| false),
+        queries: Vec::new(),
     };
     assert_eq!(store.prefs(), expected);
     assert_eq!(open(&config).prefs(), expected);
@@ -674,4 +676,48 @@ fn the_history_goes_into_the_session() {
     assert_eq!(history(&mut server.tab()), ["a*", "d*"]);
     let server = server.stop().start(&[]);
     assert_eq!(history(&mut server.tab()), ["b", "a*"]);
+}
+
+/// Until there is one. As a preference like the others it would lie in the settings of the
+/// user for ever.
+#[test]
+fn a_history_of_queries_is_refused_for_now() {
+    let not_yet = "This version of bigjson cannot do this yet.";
+    let folder = folder();
+    let store = open(folder.path());
+    let entry = HistoryEntry {
+        text: "$".to_owned(),
+        starred: true,
+    };
+    for change in [
+        PrefsSet::QueryUse("$.map(r => r)".to_owned()),
+        PrefsSet::QueryUse(" ".to_owned()),
+        PrefsSet::QueryStar(entry),
+        PrefsSet::QueryClear(Empty {}),
+    ] {
+        let failure = store.set(change).expect_err("it is refused");
+        assert_eq!(failure.code, ErrorCode::Internal);
+        assert_eq!(failure.message, not_yet);
+    }
+    assert_eq!(store.prefs(), defaults());
+    assert!(!file(folder.path()).exists());
+
+    for args in [&[][..], &["--session", "s"]] {
+        let server = Place::new().start(args);
+        let mut tab = server.tab();
+        let own = |place: &Place| fs::read(file(&place.folders().config)).ok();
+        for (key, value) in [
+            ("queryUse", json!("$.map(r => r)")),
+            ("queryStar", json!({ "text": "$", "starred": true })),
+            ("queryClear", json!({})),
+        ] {
+            let request = tab.send("prefs.set", json!({ "key": key, "value": value }));
+            let error = tab.answer(request);
+            assert_eq!(error["code"], "internal", "{key}: {error}");
+            assert_eq!(error["message"], not_yet);
+        }
+        assert_eq!(tab.ask("prefs.get", json!({}))["queries"], json!([]));
+        drop(tab);
+        assert_eq!(own(&server.stop()), None, "{args:?}");
+    }
 }

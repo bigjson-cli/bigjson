@@ -105,6 +105,7 @@ export class DemoServer {
   readonly prefs: Prefs = {
     ...{ theme: null, wrap: false, colours: true, depth: 2, stripFolded: false },
     history: [],
+    queries: [],
   };
   readonly sessions: DemoSessions;
   readonly fields = new FieldIndexes(this);

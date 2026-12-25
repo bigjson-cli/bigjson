@@ -39,7 +39,7 @@ const EMPTIED_MAX: usize = 3;
 const BYTES_PER_STATE_MIN: usize = 10;
 
 /// A regular expression that is ready to search.
-pub(super) struct Search {
+pub(crate) struct Search {
     regex: Regex,
     source: String,
     flags: String,
@@ -92,7 +92,7 @@ impl Search {
 
     /// Whether the expression matches anywhere in the text. When the signal is
     /// set, it can say no soon.
-    pub(super) fn is_match(&self, text: &str, watch: &Watch<'_>) -> bool {
+    pub(crate) fn is_match(&self, text: &str, watch: &Watch<'_>) -> bool {
         // The automaton is made of an expression that compiles, so there are
         // facts unless the signal is set.
         let Some(facts) = self.facts(watch) else {

@@ -7,6 +7,7 @@
 pub mod assets;
 pub mod browse;
 pub mod cli;
+mod export;
 pub mod failure;
 pub mod files;
 pub mod folders;

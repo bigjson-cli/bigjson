@@ -180,7 +180,7 @@ pub struct AnalyzeAnswer {
     pub completions: Vec<Completion>,
 }
 
-/// A piece of filter text, for colouring.
+/// A piece of the text of a filter or a query, for colouring.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Token {
     pub start: u64,
@@ -197,6 +197,7 @@ pub struct Token {
 /// - `keyword`: a word such as `and`, `in` or `contains`; also `&&`, `||`, `!`.
 /// - `op`: a comparison or a sign of arithmetic; `punct`: brackets, commas, and
 ///   the `*` of `[*]`.
+/// - `name`: the name of a value in a query, such as `r`; `comment`: a comment there.
 /// - `error`: text that is no token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -215,10 +216,12 @@ pub enum TokenKind {
     Null,
     Op,
     Punct,
+    Name,
+    Comment,
     Error,
 }
 
-/// Why filter text is not a condition.
+/// Why filter text is not a condition, or a text is no query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct FilterError {
     pub start: u64,
@@ -243,7 +246,7 @@ pub struct Completion {
 }
 
 /// What a completion is. `record` is a `$` name, `type` a type or format after
-/// `is`.
+/// `is`. Only for a query: `method`, and `query` for a whole one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum CompletionKind {
@@ -253,6 +256,8 @@ pub enum CompletionKind {
     Operator,
     Value,
     Type,
+    Method,
+    Query,
 }
 
 /// `schema.infer`: a schema made from the field profile. Phase 4.

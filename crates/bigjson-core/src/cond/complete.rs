@@ -596,9 +596,7 @@ impl<'a> Cursor<'a> {
     }
 
     fn share(&self, share: f64) -> String {
-        let exact = self.profile.is_some_and(|profile| profile.whole);
-        let sign = if exact || share == 1.0 { "" } else { "≈" };
-        format!("{sign}{}", percent(share))
+        share_text(share, self.profile.is_some_and(|profile| profile.whole))
     }
 
     fn operators(&self, subject: &Subject) -> Vec<Completion> {
@@ -772,7 +770,7 @@ impl<'a> Cursor<'a> {
 
 /// The three-letter type of a field, or `mix` when it has several types besides
 /// null.
-fn type_name(field: &Field) -> &'static str {
+pub(crate) fn type_name(field: &Field) -> &'static str {
     let mut real = field
         .types
         .iter()
@@ -792,7 +790,7 @@ fn type_name(field: &Field) -> &'static str {
 
 /// `0.0312` is `3.1%`. A rare share is never rounded to 0, and a share that is
 /// not whole never to 100.
-fn percent(share: f64) -> String {
+pub(crate) fn percent(share: f64) -> String {
     let percent = share * 100.0;
     if percent > 0.0 && percent < 0.1 {
         return "<0.1%".to_owned();
@@ -811,8 +809,14 @@ fn percent(share: f64) -> String {
     format!("{}%", digits.strip_suffix(".0").unwrap_or(&digits))
 }
 
+/// A share in a detail. One of a sample gets a sign, but for 100%.
+pub(crate) fn share_text(share: f64, is_exact: bool) -> String {
+    let sign = if is_exact || share == 1.0 { "" } else { "≈" };
+    format!("{sign}{}", percent(share))
+}
+
 /// A text as a string literal of a condition, which is also JSON.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);
     quoted.push('"');
     for character in text.chars() {

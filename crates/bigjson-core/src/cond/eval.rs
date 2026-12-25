@@ -632,7 +632,8 @@ fn test_text<'a, O: Outside>(
     }
 }
 
-fn is_kind<O: Outside>(value: &Val<'_>, kind: Kind, watch: &Watch<'_>) -> bool {
+/// Whether a value is of a kind, as `is` tests it.
+pub(super) fn is_kind<O: Outside>(value: &Val<'_>, kind: Kind, watch: &Watch<'_>) -> bool {
     let text = |test: &dyn Fn(&str) -> bool| match value.kind() {
         Some(ValueKind::String) => {
             matches!(value.clone().read::<O>(watch), Val::Text(text)

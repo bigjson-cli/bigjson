@@ -10,10 +10,16 @@ use crate::container::{Container, Record};
 use crate::error::Error;
 use crate::kind::FileKind;
 
+mod ordered;
 mod records;
 mod target;
 
 use target::Target;
+
+pub use self::ordered::{
+    AsIs, Choice, Counted, First, Made, Maker, Ordered, Preview, To, export_made, export_to,
+    first_outputs,
+};
 
 /// Where an export gets its records from.
 pub trait Matching {

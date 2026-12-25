@@ -17,7 +17,7 @@ use super::tab::Holder;
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::{Track, View, Waiter, to_core};
-use crate::protocol::{ErrorCode, Export, ExportAnswer, ExportTarget, FileKind};
+use crate::protocol::{ErrorCode, Export, ExportAnswer, ExportFormat, ExportTarget, FileKind};
 use crate::server::App;
 
 /// Most records that are asked for at once in a view without a filter.
@@ -29,7 +29,18 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
         format,
         path,
         overwrite,
+        query,
+        missing,
+        guard,
+        excel,
     } = request;
+    // Ignored, any of them would give the wrong file without a word.
+    let is_plain = query.is_none() && missing.is_none() && guard.is_none() && !excel;
+    let format = match format {
+        ExportFormat::Jsonl if is_plain => FileKind::Jsonl,
+        ExportFormat::Json if is_plain => FileKind::Json,
+        _ => return Err(Failure::not_yet()),
+    };
     let app = &context.app;
     if app.read_only && path.is_some() {
         return Err(refused_in_read_only());
@@ -189,6 +200,8 @@ impl Job {
         Ok(ExportAnswer {
             records,
             skipped,
+            failed: 0,
+            first_failed: None,
             target,
         })
     }

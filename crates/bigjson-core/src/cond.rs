@@ -30,6 +30,7 @@ mod tree;
 mod value;
 mod watch;
 
+use std::cmp::Ordering;
 use std::sync::LazyLock;
 
 use crate::cancel::Cancel;
@@ -41,7 +42,18 @@ use crate::truth::Truth;
 use outside::{Core, Outside};
 
 pub use columns::{ChunkColumns, Decided, Plan, field_path};
+#[allow(unused_imports, reason = "queries need them")]
+pub(crate) use complete::{percent, quoted, share_text, type_name};
 pub(crate) use figures::figures;
+#[allow(unused_imports, reason = "queries need it")]
+pub(crate) use lexer::Arithmetic;
+pub use number::Number;
+#[allow(unused_imports, reason = "queries need it")]
+pub(crate) use pattern::Pattern;
+#[allow(unused_imports, reason = "queries need it")]
+pub(crate) use tree::Kind;
+pub(crate) use value::Val;
+pub(crate) use watch::Watch;
 
 /// The stack of a thread that compiles, analyses or tests conditions.
 ///
@@ -310,6 +322,34 @@ impl Condition {
     }
 }
 
+// What queries get of conditions: the functions of `value` and `eval` with the real
+// modules filled in.
+
+/// The same value, read from its JSON unless it is an array or an object.
+#[allow(dead_code, reason = "queries need it")]
+pub(crate) fn read<'a>(val: Val<'a>, watch: &Watch<'_>) -> Val<'a> {
+    val.read::<Core>(watch)
+}
+
+/// Whether two values are equal by `==`. Both have gone through [`read`].
+#[allow(dead_code, reason = "queries need it")]
+pub(crate) fn equal(a: &Val<'_>, b: &Val<'_>, watch: &Watch<'_>) -> bool {
+    value::equal::<Core>(a, b, watch)
+}
+
+/// Which of two values is larger. `None` when they have no order. Both have gone
+/// through [`read`].
+#[allow(dead_code, reason = "queries need it")]
+pub(crate) fn order(a: &Val<'_>, b: &Val<'_>, watch: &Watch<'_>) -> Option<Ordering> {
+    value::order::<Core>(a, b, watch)
+}
+
+/// Whether a value is of a kind, as `is` tests it.
+#[allow(dead_code, reason = "queries need it")]
+pub(crate) fn is_of_kind(val: &Val<'_>, kind: Kind, watch: &Watch<'_>) -> bool {
+    eval::is_kind::<Core>(val, kind, watch)
+}
+
 /// What the editor needs to know about a text that is being typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Analysis {
@@ -365,6 +405,10 @@ pub enum TokenKind {
     Operator,
     /// `(`, `)`, `[`, `]`, `,`, and the `*` of `[*]`.
     Punctuation,
+    /// The name of a value in a query, such as `r`. Not in a condition.
+    Name,
+    /// A comment in a query. Not in a condition.
+    Comment,
     /// A piece that cannot be read. Its span is that of the error.
     Error,
 }
@@ -400,6 +444,10 @@ pub enum CompletionKind {
     Value,
     /// `type`: a word after `is`.
     Type,
+    /// `method`: of a value in a query. Not in a condition.
+    Method,
+    /// `query`: a whole one. Not in a condition.
+    Query,
 }
 
 /// Analyses a text for the editor. It never fails.
@@ -473,4 +521,88 @@ fn colours(text: &str, tokens: &[lexer::Lexeme]) -> Vec<Token> {
             kind: token.kind.colour(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kind::ValueKind;
+
+    /// `a == b`, `a < b` and `a is kind`, as a condition and through what queries get.
+    #[test]
+    fn what_queries_get_works_as_in_conditions() {
+        let watch = Watch::new(&NEVER);
+        let json = |text: &'static str| {
+            let kind = match text.as_bytes()[0] {
+                b'"' => ValueKind::String,
+                b'[' => ValueKind::Array,
+                b'{' => ValueKind::Object,
+                b't' | b'f' => ValueKind::Boolean,
+                b'n' => ValueKind::Null,
+                _ => ValueKind::Number,
+            };
+            Val::Json(kind, text.as_bytes())
+        };
+        let texts = [
+            "1",
+            "1.0",
+            "2",
+            "1e400",
+            "1e500",
+            "9007199254740993",
+            "\"a\"",
+            "\"\\u0061\"",
+            "\"b\"",
+            "\"\"",
+            "\"12\"",
+            "\"2026-12-25\"",
+            "true",
+            "false",
+            "null",
+            "[]",
+            "[1,1]",
+            "[1.0,2]",
+            "{}",
+            r#"{"a":1,"b":2}"#,
+            r#"{"b":2,"a":1.0}"#,
+        ];
+        let holds = |condition: &str, record: &str| {
+            let subject = Subject {
+                content: Content::Text(record.as_bytes()),
+                number: None,
+                key: None,
+            };
+            let condition = compile(condition).expect("it compiles");
+            condition.test(&subject) == Truth::True
+        };
+        for a in texts {
+            for b in texts {
+                let record = format!(r#"{{"a":{a},"b":{b}}}"#);
+                let (left, right) = (read(json(a), &watch), read(json(b), &watch));
+                let is_equal = equal(&left, &right, &watch);
+                assert_eq!(is_equal, holds("a == b", &record), "{record}");
+                let is_less = order(&left, &right, &watch) == Some(Ordering::Less);
+                assert_eq!(is_less, holds("a < b", &record), "{record}");
+            }
+            for kind in Kind::ALL {
+                let record = format!(r#"{{"a":{a}}}"#);
+                let test = format!("a is {}", kind.name());
+                let is_kind = is_of_kind(&json(a), kind, &watch);
+                assert_eq!(is_kind, holds(&test, &record), "{a}: {test}");
+            }
+        }
+        assert!(!equal(&Val::Missing, &Val::Missing, &watch));
+        assert!(!is_of_kind(&Val::Missing, Kind::Empty, &watch));
+    }
+
+    #[test]
+    fn a_share_says_whether_it_is_exact() {
+        assert_eq!(share_text(0.5, true), "50%");
+        assert_eq!(share_text(0.5, false), "≈50%");
+        assert_eq!(share_text(1.0, false), "100%");
+        assert_eq!(
+            (percent(0.0312), quoted("a\"\n")),
+            ("3.1%".to_owned(), r#""a\"\n""#.to_owned())
+        );
+    }
 }

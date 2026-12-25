@@ -12,6 +12,7 @@ mod export;
 pub(crate) mod filter;
 mod indexes;
 mod message;
+mod query;
 mod records;
 mod requests;
 pub(crate) mod saved;

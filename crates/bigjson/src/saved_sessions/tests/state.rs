@@ -65,6 +65,7 @@ fn full(folder: &Path) -> State {
                         PathStep::Position(3),
                     ]),
                     filter: Some("a == \"\n𝄞\"".to_owned()),
+                    query: Some("$.map(r =>\n\t\"𝄞\")".to_owned()),
                     anchor: Some(SessionAnchor {
                         id: RecordId("12+1".to_owned()),
                         line: 7,
@@ -76,6 +77,7 @@ fn full(folder: &Path) -> State {
             ],
         },
         history: vec![filter("level == \"error\"", true), filter("𝄞\n", false)],
+        queries: vec![filter("$.map(r =>\n  r.id)", false), filter("$", true)],
         named: vec![NamedContainer {
             file: key(1),
             container: inside(&["0", "orders"]),
@@ -179,6 +181,89 @@ fn a_state_is_written_as_in_the_plan() {
         assert_eq!(bits(&sessions.folder().join(&made.0)), 0o700);
         assert_eq!(bits(sessions.folder()), 0o700);
     }
+}
+
+#[test]
+fn a_session_keeps_its_queries() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let queries = vec![
+        filter("$.map(r => ({id: r.id}))", false),
+        filter("$.filter(r => r.ok)\n .map(r => r.id)", true),
+        filter("$.flatMap(r => r.items)", false),
+    ];
+    let file = Path::new("/data/a.json");
+    let places = vec![
+        SessionPlace {
+            query: Some(queries[0].text.clone()),
+            ..place_in(file)
+        },
+        SessionPlace {
+            container: inside(&["0", "orders"]),
+            ..place_in(file)
+        },
+    ];
+    let state = State {
+        name: "a".to_owned(),
+        queries: queries.clone(),
+        view: SessionView {
+            active: None,
+            places,
+        },
+        ..with_files([named(1, file)])
+    };
+    let made = make(&sessions, "a", state.clone());
+    assert_eq!(open(&sessions, &made).state(), state);
+    let text = stored(&sessions, &made);
+    assert_eq!(
+        text["queries"],
+        serde_json::to_value(&queries).expect("JSON")
+    );
+    assert_eq!(text["view"]["places"][0]["query"], queries[0].text);
+    assert!(text["view"]["places"][1].get("query").is_none());
+
+    // They go with a copy of the session, and a change is written.
+    let copy = sessions.duplicate(&made, "b").expect("a session");
+    let locked = open(&sessions, &copy);
+    assert_eq!(locked.state().queries, queries);
+    locked.change(|state| state.queries.truncate(1));
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    assert_eq!(open(&sessions, &copy).state().queries, queries[..1]);
+}
+
+/// A file of the version before, byte for byte.
+#[test]
+fn a_state_of_phase_2x_is_read() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = id("a-12345678");
+    let line = r#"{"format":1,"name":"a","usedAt":1798114000000,"files":[{"key":"9c1e5b0a77d2f413","path":"/data/a.jsonl","origin":{"from":"named"}}],"view":{"active":"/data/a.jsonl","places":[{"file":"/data/a.jsonl","container":[],"filter":"a == 1","anchor":{"id":"0","line":1,"px":2.5},"fraction":0.25}]},"history":[{"text":"a == 1","starred":true}]}"#;
+    let sealed = |line: &str| {
+        let seal = place.folders().seal().expect("the secret");
+        let seal = seal.within("session", &made.0).within("state", "");
+        let digits: String = seal
+            .of(line.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!("{line}\n{{\"seal\":\"{digits}\"}}\n")
+    };
+    write(&state_file(&sessions, &made), sealed(line));
+
+    let locked = open(&sessions, &made);
+    assert!(locked.is_own());
+    let state = locked.state();
+    assert_eq!(state.history, [filter("a == 1", true)]);
+    assert_eq!(state.queries, []);
+    assert_eq!(state.view.places[0].query, None);
+    // That it was opened is written.
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    let written = fs::read_to_string(state_file(&sessions, &made)).expect("the state");
+    let used_at = stored(&sessions, &made)["usedAt"].to_string();
+    assert_ne!(used_at, "1798114000000");
+    assert_eq!(written, sealed(&line.replace("1798114000000", &used_at)));
 }
 
 #[test]
@@ -724,6 +809,84 @@ fn a_full_state_drops_the_oldest() {
     assert_eq!(locked.refused(), []);
     drop(locked);
     assert_eq!(fs::read(state_file(&sessions, &made)).ok(), Some(before));
+}
+
+/// Filters and queries without a star go in one step, then places, and files never as
+/// long as something else is left.
+#[test]
+fn queries_go_before_files_when_the_state_is_full() {
+    let mut place = Place::new();
+    place.settings.state_max = 10_000;
+    let sessions = place.of_user();
+    let files = [named(1, "/data/a.jsonl"), named(2, "/data/b.jsonl")];
+    let made = make(&sessions, "a", with_files(files.clone()));
+    let locked = open(&sessions, &made);
+    // Newest first. Every third one has a star.
+    let texts = |mark: &'static str, count: usize| {
+        (0..count).map(move |number| {
+            let text = format!("{mark}{number:03}{}", "x".repeat(400));
+            filter(text, number % 3 == 0)
+        })
+    };
+    let starred = |mark, count| texts(mark, count).filter(|entry| entry.starred);
+    let places = |count: u64| {
+        (0..count).map(|number| SessionPlace {
+            container: ContainerPath(vec![PathStep::Position(number)]),
+            query: Some("$".repeat(100)),
+            ..place_in(Path::new("/data/a.jsonl"))
+        })
+    };
+
+    // The filters go first: a query is longer to write again.
+    locked.change(|state| {
+        state.history = texts("f", 6).collect();
+        state.queries = texts("q", 30).collect();
+        state.view.places = places(5).collect();
+    });
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(locked.refused(), []);
+    let state = locked.state();
+    assert_eq!(state.history, starred("f", 6).collect::<Vec<_>>());
+    let (with_star, others): (Vec<_>, Vec<_>) = state
+        .queries
+        .iter()
+        .cloned()
+        .partition(|entry| entry.starred);
+    assert_eq!(with_star, starred("q", 30).collect::<Vec<_>>());
+    let without_star = texts("q", 30).filter(|entry| !entry.starred);
+    assert!((1..20).contains(&others.len()), "{}", others.len());
+    assert_eq!(others, without_star.take(others.len()).collect::<Vec<_>>());
+    assert_eq!(state.view.places, places(5).collect::<Vec<_>>());
+    assert_eq!(state.files, files);
+
+    // Without one that may go, the oldest places follow.
+    locked.change(|state| {
+        state.history = starred("f", 9).collect();
+        state.queries = starred("q", 57).collect();
+        state.view.places = places(5).collect();
+    });
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(locked.refused(), []);
+    let state = locked.state();
+    assert_eq!((state.history.len(), state.queries.len()), (3, 19));
+    let left = state.view.places.len();
+    assert!((1..5).contains(&left), "{left}");
+    assert_eq!(state.view.places, places(5).take(left).collect::<Vec<_>>());
+    assert_eq!(state.files, files);
+    drop(locked);
+    let locked = open(&sessions, &made);
+    assert_eq!(locked.state(), state);
+
+    // Queries with a star alone: nothing is written, and nothing is lost in memory.
+    locked.change(|state| state.queries = vec![filter("s".repeat(20_000), true)]);
+    let full = locked.state();
+    let failure = locked.write().expect_err("it has no room");
+    assert_eq!(failure.code, ErrorCode::WriteFailed);
+    assert_eq!(
+        failure.message,
+        "The session cannot be saved: its filters and queries with a star take too much room"
+    );
+    assert_eq!(locked.state(), full);
 }
 
 /// A name that leaves no room for a file is refused, and changes nothing.
@@ -1277,6 +1440,8 @@ fn unknown_fields_stay() {
         },
         "named": [{"file": key(1).0, "container": ["0", "a"], "names": ["a"], "later": later}],
         "history": [{"text": "a", "starred": false, "later": later}],
+        // With the text of the filter, and still another entry.
+        "queries": [{"text": "a", "starred": true, "later": {"b": 2}}],
     });
     write_state(&sessions.folder().join(&made.0), &state);
     let locked = open(&sessions, &made);

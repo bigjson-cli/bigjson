@@ -99,6 +99,10 @@ export interface Place {
   readonly filter: AppliedFilter | null;
   /** What stands in the input. It stays with the container, as the anchor does. */
   readonly draft: string;
+  /** What stands in the query field of the export. It stays with the container. */
+  readonly queryDraft: string;
+  /** The query of the last export of this container; `null`: none. */
+  readonly query: string | null;
   /** The trimmed draft is not the applied filter. */
   readonly isDraft: boolean;
   /** The text of the filter of the view that is being opened; `null` while none is. */
@@ -141,6 +145,8 @@ export class TabPlace implements Place {
   found = 0;
   filter: AppliedFilter | null = null;
   draft = '';
+  queryDraft = '';
+  query: string | null = null;
   refused: Refused | null = null;
   count: ViewCount | null = null;
   isBroken = false;
@@ -333,11 +339,12 @@ export class TabFile implements FileTab {
     this.restored = restored;
     this.#startAgain(depth);
     // The newest one comes last, and the file shows it.
-    for (const { container, filter, anchor, fraction } of places.toReversed()) {
+    for (const { container, filter, query, anchor, fraction } of places.toReversed()) {
       const place = this.placeAt(container, depth);
       this.place = place;
       place.filter = filter ? { text: filter, highlights: [], unindexed: [] } : null;
       place.draft = filter ?? '';
+      place.query = query ?? null;
       place.anchor = anchor ? { ...anchor } : null;
       place.fraction = fraction;
     }

@@ -101,7 +101,7 @@ fn every_event_survives_a_round_trip() {
 #[test]
 fn the_error_codes_are_those_of_the_spec() {
     let codes = r#"["not_found", "no_permission", "is_folder", "encoding", "bad_id",
-        "container_gone", "filter", "regex", "schema", "schema_ref", "counting", "too_large",
+        "container_gone", "filter", "regex", "query", "schema", "schema_ref", "counting", "too_large",
         "changed", "no_space", "cannot_replace", "locked", "write_failed", "exists", "upload",
         "internal", "outside_root", "read_only", "saving", "bad_request", "not_open", "read_failed",
         "cancelled", "session_busy", "session_damaged", "no_session", "busy", "bad_name",

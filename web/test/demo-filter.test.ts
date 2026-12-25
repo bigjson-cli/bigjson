@@ -6,6 +6,7 @@ import { compile } from '../src/demo/evaluate.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import { isBlank } from '../src/demo/text.ts';
 import type {
+  PrefsSet,
   ServerEvent,
   View,
   ViewCount,
@@ -427,6 +428,42 @@ it('the history has room for 4 MiB of text', async () => {
   expect(await history()).toEqual(['d', 'h', 'g', 'b']);
 });
 
+it('an export with a query or as a table is refused for now', async () => {
+  const tab = connect(new DemoServer({ samples: [numbered(3)] }));
+  const { id: view } = await openView(tab, 'n < 20');
+  const refused = { code: 'internal', message: 'This version of bigjson cannot do this yet.' };
+  for (const field of [
+    ...[{ format: 'csv' }, { format: 'tsv' }, { query: '$.map(' }, { query: '$' }],
+    ...[{ missing: 'omit' }, { missing: { value: 'null' } }, { guard: true }, { excel: true }],
+  ] as const) {
+    await expect(tab.ask('export', { view, format: 'jsonl', ...field })).rejects.toMatchObject(refused);
+  }
+});
+
+it('a history of queries is refused for now', async () => {
+  const server = new DemoServer({ samples: [] });
+  const tab = connect(server);
+  const refused = { code: 'internal', message: 'This version of bigjson cannot do this yet.' };
+  const all = async () => {
+    for (const change of [
+      { key: 'queryUse', value: '$.map(r => r)' },
+      { key: 'queryStar', value: { text: '$', starred: true } },
+      { key: 'queryClear', value: {} },
+    ] as const) {
+      await expect(tab.ask('prefs.set', change)).rejects.toMatchObject(refused);
+    }
+    // Neither history can be set as a whole.
+    for (const key of ['history', 'queries']) {
+      const change = { key, value: [{ text: '$', starred: false }] } as unknown as PrefsSet;
+      await expect(tab.ask('prefs.set', change)).rejects.toMatchObject({ code: 'bad_request' });
+    }
+    expect(await tab.ask('prefs.get', {})).toMatchObject({ history: [], queries: [] });
+  };
+  await all();
+  await tab.ask('session.create', { name: 'a', files: 'current' });
+  await all();
+});
+
 it('an export tells what it wrote', async () => {
   const file = numbered(500);
   if (Array.isArray(file.content)) throw new Error('no list');
@@ -440,10 +477,10 @@ it('an export tells what it wrote', async () => {
     const { id } = view;
     const path = '/tmp/matches.jsonl';
     expect(await tab.ask('export', { view: id, format: 'jsonl' })).toMatchObject({
-      ...{ records: 20, skipped: 0, download: 'demo' },
+      ...{ records: 20, skipped: 0, failed: 0, download: 'demo' },
     });
     expect(await tab.ask('export', { view: id, format: 'json', path })).toMatchObject({
-      ...{ records: 19, skipped: 1, path },
+      ...{ records: 19, skipped: 1, failed: 0, path },
     });
     await expect(tab.ask('export', { view: id, format: 'json', path })).rejects.toMatchObject({
       code: 'exists',

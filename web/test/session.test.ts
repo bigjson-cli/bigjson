@@ -448,6 +448,7 @@ describe('settings are stored', () => {
       depth: null,
       stripFolded: false,
       history: [],
+      queries: [],
     };
     const { session } = await start({}, (backend) => {
       backend.reply = ({ op }) => (op === 'prefs.get' ? prefs : undefined);

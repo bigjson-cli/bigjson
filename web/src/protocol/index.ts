@@ -56,7 +56,7 @@ re: number, } & T;
  * From the name of a request to the type of its answer. Only for
  * TypeScript: no value of this type is ever made.
  */
-export type Answers = { hello: HelloAnswer, "prefs.get": Prefs, "prefs.set": Empty, "fs.list": FsListAnswer, "fs.complete": FsCompleteAnswer, "fs.recent": FsRecentAnswer, "fs.locate": FsLocateAnswer, "file.open": FileAnswer, "file.close": Empty, "file.reload": FileAnswer, "view.open": ViewOpenAnswer, "view.window": ViewWindowAnswer, "view.hint": Empty, "view.close": Empty, "record.get": RecordGetAnswer, "profile.get": ProfileGetAnswer, analyze: AnalyzeAnswer, export: ExportAnswer, cancel: Empty, "session.list": SessionListAnswer, "session.open": SessionOpenAnswer, "session.create": SessionOpenAnswer, "session.rename": Empty, "session.duplicate": SessionDuplicateAnswer, "session.delete": Empty, "session.save": Empty, "session.mend": Empty, "index.list": ContainerIndexes, "index.create": Empty, "index.rebuild": Empty, "index.stop": Empty, "index.delete": Empty, "storage.get": StorageGetAnswer, "storage.clear": StorageClearAnswer, "change.add": ChangeAddAnswer, "change.undo": Empty, "change.redo": Empty, "change.discard": Empty, "change.revert": Empty, "change.list": ChangeListAnswer, "changes.export": ChangesExportAnswer, "bulk.preview": BulkPreviewAnswer, save: SaveAnswer, "save.as": FileAnswer, "schema.infer": SchemaInferAnswer, };
+export type Answers = { hello: HelloAnswer, "prefs.get": Prefs, "prefs.set": Empty, "fs.list": FsListAnswer, "fs.complete": FsCompleteAnswer, "fs.recent": FsRecentAnswer, "fs.locate": FsLocateAnswer, "file.open": FileAnswer, "file.close": Empty, "file.reload": FileAnswer, "view.open": ViewOpenAnswer, "view.window": ViewWindowAnswer, "view.hint": Empty, "view.close": Empty, "record.get": RecordGetAnswer, "profile.get": ProfileGetAnswer, analyze: AnalyzeAnswer, export: ExportAnswer, "query.analyze": QueryAnalyzeAnswer, "export.preview": ExportPreviewAnswer, cancel: Empty, "session.list": SessionListAnswer, "session.open": SessionOpenAnswer, "session.create": SessionOpenAnswer, "session.rename": Empty, "session.duplicate": SessionDuplicateAnswer, "session.delete": Empty, "session.save": Empty, "session.mend": Empty, "index.list": ContainerIndexes, "index.create": Empty, "index.rebuild": Empty, "index.stop": Empty, "index.delete": Empty, "storage.get": StorageGetAnswer, "storage.clear": StorageClearAnswer, "change.add": ChangeAddAnswer, "change.undo": Empty, "change.redo": Empty, "change.discard": Empty, "change.revert": Empty, "change.list": ChangeListAnswer, "changes.export": ChangesExportAnswer, "bulk.preview": BulkPreviewAnswer, save: SaveAnswer, "save.as": FileAnswer, "schema.infer": SchemaInferAnswer, };
 
 /**
  * What a bulk change does to each record. `path` is path text as in
@@ -115,8 +115,8 @@ export type BulkWhere = { "mode": "filter", text: string, } | { "mode": "schema"
  */
 export type Cancel = { 
 /**
- * The `id` of a `view.window`, `view.open`, `record.get`, `save`, `save.as`
- * or `export`.
+ * The `id` of a `view.window`, `view.open`, `record.get`, `save`, `save.as`,
+ * `export` or `export.preview`.
  */
 target: number, };
 
@@ -247,7 +247,7 @@ redoable: boolean, };
 /**
  * A request: its name in `op`, and its fields beside it.
  */
-export type ClientRequest = { "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "cancel" } & Cancel | { "op": "session.list" } & SessionList | { "op": "session.open" } & SessionOpen | { "op": "session.create" } & SessionCreate | { "op": "session.rename" } & SessionRename | { "op": "session.duplicate" } & SessionDuplicate | { "op": "session.delete" } & SessionDelete | { "op": "session.save" } & SessionSave | { "op": "session.mend" } & SessionMend | { "op": "index.list" } & IndexList | { "op": "index.create" } & IndexCreate | { "op": "index.rebuild" } & IndexRebuild | { "op": "index.stop" } & IndexStop | { "op": "index.delete" } & IndexDelete | { "op": "storage.get" } & StorageGet | { "op": "storage.clear" } & StorageClear | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer;
+export type ClientRequest = { "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "query.analyze" } & QueryAnalyze | { "op": "export.preview" } & ExportPreview | { "op": "cancel" } & Cancel | { "op": "session.list" } & SessionList | { "op": "session.open" } & SessionOpen | { "op": "session.create" } & SessionCreate | { "op": "session.rename" } & SessionRename | { "op": "session.duplicate" } & SessionDuplicate | { "op": "session.delete" } & SessionDelete | { "op": "session.save" } & SessionSave | { "op": "session.mend" } & SessionMend | { "op": "index.list" } & IndexList | { "op": "index.create" } & IndexCreate | { "op": "index.rebuild" } & IndexRebuild | { "op": "index.stop" } & IndexStop | { "op": "index.delete" } & IndexDelete | { "op": "storage.get" } & StorageGet | { "op": "storage.clear" } & StorageClear | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer;
 
 /**
  * An offer of the completion list.
@@ -264,9 +264,9 @@ insert: string, from: number, to: number, };
 
 /**
  * What a completion is. `record` is a `$` name, `type` a type or format after
- * `is`.
+ * `is`. Only for a query: `method`, and `query` for a whole one.
  */
-export type CompletionKind = "field" | "function" | "record" | "operator" | "value" | "type";
+export type CompletionKind = "field" | "function" | "record" | "operator" | "value" | "type" | "method" | "query";
 
 /**
  * The indexes of a container: the answer to `index.list`, and the event
@@ -328,6 +328,7 @@ export type Empty = Record<symbol, never>;
  * - `container_gone`: the container was replaced or deleted.
  * - `filter`: the filter does not parse.
  * - `regex`: the filter has a regular expression that is not supported.
+ * - `query`: the query does not parse, or it does not tell the columns of a table.
  * - `schema`: the schema does not parse.
  * - `schema_ref`: the schema refers to something outside itself.
  * - `counting`: a bulk change came before the count was complete.
@@ -358,7 +359,7 @@ export type Empty = Record<symbol, never>;
  * - `bad_name`: a session cannot have this name.
  * - `index_refused`: an index cannot be made or kept.
  */
-export type ErrorCode = "not_found" | "no_permission" | "is_folder" | "encoding" | "bad_id" | "container_gone" | "filter" | "regex" | "schema" | "schema_ref" | "counting" | "too_large" | "changed" | "no_space" | "cannot_replace" | "locked" | "write_failed" | "exists" | "upload" | "internal" | "outside_root" | "read_only" | "saving" | "bad_request" | "not_open" | "read_failed" | "cancelled" | "session_busy" | "session_damaged" | "no_session" | "busy" | "bad_name" | "index_refused";
+export type ErrorCode = "not_found" | "no_permission" | "is_folder" | "encoding" | "bad_id" | "container_gone" | "filter" | "regex" | "query" | "schema" | "schema_ref" | "counting" | "too_large" | "changed" | "no_space" | "cannot_replace" | "locked" | "write_failed" | "exists" | "upload" | "internal" | "outside_root" | "read_only" | "saving" | "bad_request" | "not_open" | "read_failed" | "cancelled" | "session_busy" | "session_damaged" | "no_session" | "busy" | "bad_name" | "index_refused";
 
 /**
  * `error`: a request failed, or something went wrong by itself. Phase 1.
@@ -373,19 +374,16 @@ re?: number, code: ErrorCode,
  */
 message: string, view?: ViewId, file?: FileId, 
 /**
- * What to underline in the filter text. Only with the codes `filter` and
- * `regex`.
+ * What to underline in the text of a filter or a query. Only with the codes
+ * `filter`, `regex` and `query`.
  */
 span?: TextRange, };
 
 /**
- * `export`: writes the records that match the view's spec. Phase 2.
+ * `export`: writes the records that match the view's spec, or what a query makes of
+ * them. Phase 2; queries and tables from phase 2y.
  */
-export type Export = { view: ViewId, 
-/**
- * JSONL has one record on each line, JSON is one array.
- */
-format: FileKind, 
+export type Export = { view: ViewId, format: ExportFormat, 
 /**
  * Absent: the answer has a download.
  */
@@ -393,7 +391,24 @@ path?: string,
 /**
  * Replace the target if it exists. Absent means no: error `exists`.
  */
-overwrite?: boolean, };
+overwrite?: boolean, 
+/**
+ * Absent, blank or `$`: the records as they are, or for a table a query that is
+ * made from the field profile.
+ */
+query?: string, 
+/**
+ * Absent means `"omit"`.
+ */
+missing?: MissingValue, 
+/**
+ * Put a `'` before a text cell that a spreadsheet would run. Absent means yes.
+ */
+guard?: boolean, 
+/**
+ * Begin a table with the mark that Excel needs to read UTF-8. Absent means no.
+ */
+excel?: boolean, };
 
 /**
  * The answer to `export`: the numbers with either `path` or `download`.
@@ -404,13 +419,72 @@ overwrite?: boolean, };
  */
 export type ExportAnswer = { 
 /**
- * The number of records written.
+ * The number of records written; with a query, of its outputs.
  */
 records: number, 
 /**
- * The number of broken records left out of a JSON array.
+ * The number of broken records left out: of a JSON array, of a table, and with a
+ * query.
  */
-skipped: number, } & ({ "path": string } | { "download": string });
+skipped: number, 
+/**
+ * The number of records that the query could not finish: too large, or too much
+ * work.
+ */
+failed: number, 
+/**
+ * The number of the first of these.
+ */
+firstFailed?: number, } & ({ "path": string } | { "download": string });
+
+/**
+ * The formats of an export. `jsonl` has one output on each line, `json` is one
+ * array. `csv` and `tsv` are tables: a line of names, and a line for each output.
+ */
+export type ExportFormat = "jsonl" | "json" | "csv" | "tsv";
+
+/**
+ * `export.preview`: the beginning of what an `export` with the same fields would
+ * write. Phase 2y.
+ */
+export type ExportPreview = { view: ViewId, format: ExportFormat, 
+/**
+ * As in `export`.
+ */
+query?: string, 
+/**
+ * As in `export`.
+ */
+missing?: MissingValue, 
+/**
+ * As in `export`.
+ */
+guard?: boolean, };
+
+/**
+ * The answer to `export.preview`.
+ */
+export type ExportPreviewAnswer = { 
+/**
+ * Ends with `…` when an output was cut.
+ */
+text: string, 
+/**
+ * The number of outputs in `text`.
+ */
+outputs: number, 
+/**
+ * The number of records that were looked at.
+ */
+looked: number, 
+/**
+ * The number of broken records among them that were left out.
+ */
+skipped: number, 
+/**
+ * The number of records among them that the query could not finish.
+ */
+failed: number, end: PreviewEnd, };
 
 /**
  * A field that occurs in the sample.
@@ -546,7 +620,7 @@ export type FilesUpdated = {
 files: Array<OpenFile>, };
 
 /**
- * Why filter text is not a condition.
+ * Why filter text is not a condition, or a text is no query.
  */
 export type FilterError = { start: number, 
 /**
@@ -717,7 +791,7 @@ session?: OpenSession, };
 export type Highlight = { "kind": "text", text: string, ignoreCase: boolean, } | { "kind": "pattern", pattern: string, flags: string, };
 
 /**
- * A filter in the history.
+ * A filter or a query in its history.
  */
 export type HistoryEntry = { text: string, starred: boolean, };
 
@@ -916,6 +990,12 @@ export type MissingFile = { path: string, name: string,
  */
 why: MissingWhy, message: string, };
 
+/**
+ * What stands for a value that is not there: `"omit"`, or `{"value": …}` with JSON
+ * text, such as `{"value": "null"}`.
+ */
+export type MissingValue = "omit" | { "value": string };
+
 export type MissingWhy = ErrorCode | Held;
 
 /**
@@ -1018,7 +1098,8 @@ export type OutlinePart = string | Stub;
 export type PathStep = number | string;
 
 /**
- * The answer to `prefs.get`: all preferences, and the filter history.
+ * The answer to `prefs.get`: all preferences, and the histories of filters and
+ * queries.
  * Recent files are not here: `fs.recent` answers with them.
  */
 export type Prefs = { 
@@ -1037,7 +1118,11 @@ stripFolded: boolean,
 /**
  * The filters used, newest first.
  */
-history: Array<HistoryEntry>, };
+history: Array<HistoryEntry>, 
+/**
+ * The queries used, newest first.
+ */
+queries: Array<HistoryEntry>, };
 
 /**
  * `prefs.get`: reads all preferences. Phase 1.
@@ -1046,9 +1131,9 @@ export type PrefsGet = Record<symbol, never>;
 
 /**
  * `prefs.set`: stores one preference. `key` is the name of a field of the
- * answer to `prefs.get`, and `value` its new value. The history changes in
+ * answer to `prefs.get`, and `value` its new value. The histories change in
  * steps instead, so that two tabs do not overwrite each other's filters.
- * Phase 1; the history from phase 2.
+ * Phase 1; the history from phase 2, that of queries from phase 2y.
  *
  * - `historyUse`: a filter was used. It comes first, and keeps its star if it
  *   was there already. The oldest ones without a star are dropped when there are
@@ -1056,8 +1141,15 @@ export type PrefsGet = Record<symbol, never>;
  * - `historyStar`: sets or takes away the star of a filter, which stays in its
  *   place. For a text that is not in the list it does nothing.
  * - `historyClear`: drops every filter without a star.
+ * - `queryUse`, `queryStar`, `queryClear`: the same for the queries.
  */
-export type PrefsSet = { "key": "theme", "value": Theme } | { "key": "wrap", "value": boolean } | { "key": "colours", "value": boolean } | { "key": "depth", "value": number | null } | { "key": "stripFolded", "value": boolean } | { "key": "historyUse", "value": string } | { "key": "historyStar", "value": HistoryEntry } | { "key": "historyClear", "value": Empty };
+export type PrefsSet = { "key": "theme", "value": Theme } | { "key": "wrap", "value": boolean } | { "key": "colours", "value": boolean } | { "key": "depth", "value": number | null } | { "key": "stripFolded", "value": boolean } | { "key": "historyUse", "value": string } | { "key": "historyStar", "value": HistoryEntry } | { "key": "historyClear", "value": Empty } | { "key": "queryUse", "value": string } | { "key": "queryStar", "value": HistoryEntry } | { "key": "queryClear", "value": Empty };
+
+/**
+ * Why a preview ends: `all` records of the view were looked at, a `limit` was
+ * reached, or the `time` was up while the next match was still looked for.
+ */
+export type PreviewEnd = "all" | "limit" | "time";
 
 /**
  * `profile.get`: the fields of a container, taken from a sample. The answer
@@ -1100,6 +1192,42 @@ partly?: boolean, };
  * `profile.ready`: `profile.get` has a first or a better answer. Phase 1.
  */
 export type ProfileReady = { file: FileId, container: ContainerPath, };
+
+/**
+ * `query.analyze`: reads the text of a query for the editor. Positions as in
+ * `analyze`. Phase 2y.
+ */
+export type QueryAnalyze = { file: FileId, container: ContainerPath, text: string, cursor: number, 
+/**
+ * For a table, a query whose columns the text does not tell is an error.
+ */
+format?: ExportFormat, };
+
+/**
+ * The answer to `query.analyze`.
+ */
+export type QueryAnalyzeAnswer = { 
+/**
+ * In order, without the white space between them.
+ */
+tokens: Array<Token>, 
+/**
+ * `null` when the text can be read, and when it holds no query. An error that is
+ * about no place goes from 0 to 0.
+ */
+error: FilterError | null, 
+/**
+ * What may be inserted at the cursor, best first.
+ */
+completions: Array<Completion>, 
+/**
+ * The names of the columns, when the text tells them.
+ */
+columns?: Array<string>, 
+/**
+ * Each record is built in memory as a whole, which is slower.
+ */
+whole: boolean, };
 
 /**
  * A file in the answer to `fs.recent`.
@@ -1181,7 +1309,7 @@ export type RequestMessage = {
 /**
  * Chosen by the page, different for each request of a connection.
  */
-id: number, } & ({ "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "cancel" } & Cancel | { "op": "session.list" } & SessionList | { "op": "session.open" } & SessionOpen | { "op": "session.create" } & SessionCreate | { "op": "session.rename" } & SessionRename | { "op": "session.duplicate" } & SessionDuplicate | { "op": "session.delete" } & SessionDelete | { "op": "session.save" } & SessionSave | { "op": "session.mend" } & SessionMend | { "op": "index.list" } & IndexList | { "op": "index.create" } & IndexCreate | { "op": "index.rebuild" } & IndexRebuild | { "op": "index.stop" } & IndexStop | { "op": "index.delete" } & IndexDelete | { "op": "storage.get" } & StorageGet | { "op": "storage.clear" } & StorageClear | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer);
+id: number, } & ({ "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "query.analyze" } & QueryAnalyze | { "op": "export.preview" } & ExportPreview | { "op": "cancel" } & Cancel | { "op": "session.list" } & SessionList | { "op": "session.open" } & SessionOpen | { "op": "session.create" } & SessionCreate | { "op": "session.rename" } & SessionRename | { "op": "session.duplicate" } & SessionDuplicate | { "op": "session.delete" } & SessionDelete | { "op": "session.save" } & SessionSave | { "op": "session.mend" } & SessionMend | { "op": "index.list" } & IndexList | { "op": "index.create" } & IndexCreate | { "op": "index.rebuild" } & IndexRebuild | { "op": "index.stop" } & IndexStop | { "op": "index.delete" } & IndexDelete | { "op": "storage.get" } & StorageGet | { "op": "storage.clear" } & StorageClear | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer);
 
 /**
  * `save`: writes the pending changes into the file. Phase 3.
@@ -1374,6 +1502,10 @@ export type SessionPlace = { file: string, container: ContainerPath,
  */
 filter?: string, 
 /**
+ * The query of the last export of this container.
+ */
+query?: string, 
+/**
  * The record at the top, when there is one.
  */
 anchor?: SessionAnchor, 
@@ -1522,7 +1654,7 @@ field: string | null, };
 export type SuggestionGroup = "values" | "missing" | "types" | "formats" | "numbers" | "empties" | "broken" | "large";
 
 /**
- * A part of filter text, in UTF-16 units from 0, as JavaScript counts.
+ * A part of the text of a filter or a query, in UTF-16 units from 0, as JavaScript counts.
  */
 export type TextRange = { start: number, 
 /**
@@ -1534,7 +1666,7 @@ end: number, };
 export type Theme = "dark" | "light";
 
 /**
- * A piece of filter text, for colouring.
+ * A piece of the text of a filter or a query, for colouring.
  */
 export type Token = { start: number, 
 /**
@@ -1550,9 +1682,10 @@ end: number, type: TokenKind, };
  * - `keyword`: a word such as `and`, `in` or `contains`; also `&&`, `||`, `!`.
  * - `op`: a comparison or a sign of arithmetic; `punct`: brackets, commas, and
  *   the `*` of `[*]`.
+ * - `name`: the name of a value in a query, such as `r`; `comment`: a comment there.
  * - `error`: text that is no token.
  */
-export type TokenKind = "field" | "dot" | "meta" | "func" | "keyword" | "kind" | "string" | "number" | "date" | "regex" | "bool" | "null" | "op" | "punct" | "error";
+export type TokenKind = "field" | "dot" | "meta" | "func" | "keyword" | "kind" | "string" | "number" | "date" | "regex" | "bool" | "null" | "op" | "punct" | "name" | "comment" | "error";
 
 /**
  * A type with its share of the field's values.

@@ -159,6 +159,7 @@ fn place_in(file: &Path) -> SessionPlace {
         file: shown_path(file),
         container: ContainerPath(Vec::new()),
         filter: None,
+        query: None,
         anchor: None,
         fraction: 0.5,
     }

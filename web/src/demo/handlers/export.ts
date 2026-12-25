@@ -8,9 +8,14 @@ const written = new WeakMap<DemoServer, Set<string>>();
 
 export default {
   export: async (
-    { view: id, format, path, overwrite = false },
+    { view: id, format, path, overwrite = false, query, missing, guard, excel = false },
     { server, tab, signal },
   ): Promise<ExportAnswer> => {
+    // As the program: ignored, any of them would give wrong numbers without a word.
+    const isTable = format === 'csv' || format === 'tsv';
+    if (isTable || query !== undefined || missing !== undefined || guard !== undefined || excel) {
+      throw new Refusal('internal', 'This version of bigjson cannot do this yet.');
+    }
     const { container, file, path: place, filter } = tab.view(id);
     const paths = written.get(server) ?? new Set();
     written.set(server, paths);
@@ -37,8 +42,8 @@ export default {
         else records += 1;
       }
     }
-    if (path === undefined) return { records, skipped, download: 'demo' };
+    if (path === undefined) return { records, skipped, failed: 0, download: 'demo' };
     paths.add(path);
-    return { records, skipped, path };
+    return { records, skipped, failed: 0, path };
   },
 } satisfies Handlers;

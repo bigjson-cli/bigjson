@@ -5,12 +5,14 @@ import { SESSION_PLACES_MAX } from './limits.ts';
 import type { SessionPlace, SessionView } from './protocol/index.ts';
 
 /** Whether a place is another one than that of a container nobody has looked at. */
-const isMoved = ({ anchor, filter, fraction }: Place) => anchor !== null || filter !== null || fraction !== 0;
+const isMoved = ({ anchor, filter, query, fraction }: Place) =>
+  anchor !== null || filter !== null || query !== null || fraction !== 0;
 
-function saved({ path, filter, anchor, fraction }: Place, file: string): SessionPlace {
+function saved({ path, filter, query, anchor, fraction }: Place, file: string): SessionPlace {
   return {
     ...{ file, container: path },
     ...(filter && { filter: filter.text }),
+    ...(query !== null && { query }),
     ...(anchor && { anchor: { id: anchor.id, line: anchor.line, px: anchor.px } }),
     fraction,
   };

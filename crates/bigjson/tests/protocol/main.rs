@@ -13,6 +13,7 @@ mod events;
 mod fields;
 mod files;
 mod indexes;
+mod queries;
 mod sessions;
 mod views;
 
@@ -51,6 +52,7 @@ fn examples() -> Vec<&'static str> {
         changes::REQUESTS,
         sessions::REQUESTS,
         indexes::REQUESTS,
+        queries::REQUESTS,
     ]
     .concat()
 }

@@ -63,7 +63,8 @@ pub struct Limits {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PrefsGet {}
 
-/// The answer to `prefs.get`: all preferences, and the filter history.
+/// The answer to `prefs.get`: all preferences, and the histories of filters and
+/// queries.
 /// Recent files are not here: `fs.recent` answers with them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -78,12 +79,14 @@ pub struct Prefs {
     pub strip_folded: bool,
     /// The filters used, newest first.
     pub history: Vec<HistoryEntry>,
+    /// The queries used, newest first.
+    pub queries: Vec<HistoryEntry>,
 }
 
 /// `prefs.set`: stores one preference. `key` is the name of a field of the
-/// answer to `prefs.get`, and `value` its new value. The history changes in
+/// answer to `prefs.get`, and `value` its new value. The histories change in
 /// steps instead, so that two tabs do not overwrite each other's filters.
-/// Phase 1; the history from phase 2.
+/// Phase 1; the history from phase 2, that of queries from phase 2y.
 ///
 /// - `historyUse`: a filter was used. It comes first, and keeps its star if it
 ///   was there already. The oldest ones without a star are dropped when there are
@@ -91,6 +94,7 @@ pub struct Prefs {
 /// - `historyStar`: sets or takes away the star of a filter, which stays in its
 ///   place. For a text that is not in the list it does nothing.
 /// - `historyClear`: drops every filter without a star.
+/// - `queryUse`, `queryStar`, `queryClear`: the same for the queries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "key", content = "value", rename_all = "camelCase")]
 pub enum PrefsSet {
@@ -102,6 +106,9 @@ pub enum PrefsSet {
     HistoryUse(String),
     HistoryStar(HistoryEntry),
     HistoryClear(Empty),
+    QueryUse(String),
+    QueryStar(HistoryEntry),
+    QueryClear(Empty),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -111,7 +118,7 @@ pub enum Theme {
     Light,
 }
 
-/// A filter in the history.
+/// A filter or a query in its history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct HistoryEntry {
     pub text: String,
@@ -309,7 +316,7 @@ pub struct FileReload {
 /// `record.get` it stops the reading of a very large record. Phase 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Cancel {
-    /// The `id` of a `view.window`, `view.open`, `record.get`, `save`, `save.as`
-    /// or `export`.
+    /// The `id` of a `view.window`, `view.open`, `record.get`, `save`, `save.as`,
+    /// `export` or `export.preview`.
     pub target: u64,
 }

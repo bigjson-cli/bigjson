@@ -219,14 +219,14 @@ pub struct ErrorReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub file: Option<FileId>,
-    /// What to underline in the filter text. Only with the codes `filter` and
-    /// `regex`.
+    /// What to underline in the text of a filter or a query. Only with the codes
+    /// `filter`, `regex` and `query`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub span: Option<TextRange>,
 }
 
-/// A part of filter text, in UTF-16 units from 0, as JavaScript counts.
+/// A part of the text of a filter or a query, in UTF-16 units from 0, as JavaScript counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TextRange {
     pub start: u64,
@@ -245,6 +245,7 @@ pub struct TextRange {
 /// - `container_gone`: the container was replaced or deleted.
 /// - `filter`: the filter does not parse.
 /// - `regex`: the filter has a regular expression that is not supported.
+/// - `query`: the query does not parse, or it does not tell the columns of a table.
 /// - `schema`: the schema does not parse.
 /// - `schema_ref`: the schema refers to something outside itself.
 /// - `counting`: a bulk change came before the count was complete.
@@ -285,6 +286,7 @@ pub enum ErrorCode {
     ContainerGone,
     Filter,
     Regex,
+    Query,
     Schema,
     SchemaRef,
     Counting,

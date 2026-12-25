@@ -117,3 +117,25 @@ fn a_state_holds_two_filter_histories() {
         assert!(2 * history <= SESSION_STATE_MAX_BYTES);
     }
 }
+
+#[test]
+fn the_longest_query_fits_in_one_message() {
+    const { assert!(QUERY_MAX_BYTES < MESSAGE_MAX_BYTES / WORST_GROWTH) }
+}
+
+#[test]
+fn a_whole_record_is_no_output_that_is_too_large() {
+    // `r => r` never fails for its size.
+    const { assert!(QUERY_OUTPUT_MAX_BYTES >= TESTED_RECORD_MAX_BYTES) }
+}
+
+#[test]
+fn the_largest_record_can_be_read_through() {
+    // One step for each KiB.
+    const { assert!(QUERY_MAX_STEPS >= TESTED_RECORD_MAX_BYTES / KIB) }
+}
+
+#[test]
+fn a_preview_fits_in_one_message() {
+    const { assert!(PREVIEW_TEXT_MAX_BYTES < MESSAGE_MAX_BYTES / WORST_GROWTH) }
+}

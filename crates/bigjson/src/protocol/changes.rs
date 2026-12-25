@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::common::{ContainerPath, FileId, RecordId, ValuePath, ViewId, is_false, nullable};
-use super::files::{FileKind, OpenFile};
+use super::files::OpenFile;
+use super::queries::{ExportFormat, MissingValue};
 use super::views::SchemaShow;
 
 /// `change.add`: adds a pending change. Phase 3.
@@ -319,12 +320,12 @@ pub struct SaveAs {
     pub overwrite: bool,
 }
 
-/// `export`: writes the records that match the view's spec. Phase 2.
+/// `export`: writes the records that match the view's spec, or what a query makes of
+/// them. Phase 2; queries and tables from phase 2y.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Export {
     pub view: ViewId,
-    /// JSONL has one record on each line, JSON is one array.
-    pub format: FileKind,
+    pub format: ExportFormat,
     /// Absent: the answer has a download.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -333,6 +334,23 @@ pub struct Export {
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
     pub overwrite: bool,
+    /// Absent, blank or `$`: the records as they are, or for a table a query that is
+    /// made from the field profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub query: Option<String>,
+    /// Absent means `"omit"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing: Option<MissingValue>,
+    /// Put a `'` before a text cell that a spreadsheet would run. Absent means yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub guard: Option<bool>,
+    /// Begin a table with the mark that Excel needs to read UTF-8. Absent means no.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub excel: bool,
 }
 
 /// The answer to `export`: the numbers with either `path` or `download`.
@@ -342,10 +360,22 @@ pub struct Export {
 ///   time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ExportAnswer {
-    /// The number of records written.
+    /// The number of records written; with a query, of its outputs.
     pub records: u64,
-    /// The number of broken records left out of a JSON array.
+    /// The number of broken records left out: of a JSON array, of a table, and with a
+    /// query.
     pub skipped: u64,
+    /// The number of records that the query could not finish: too large, or too much
+    /// work.
+    pub failed: u64,
+    /// The number of the first of these.
+    #[serde(
+        default,
+        rename = "firstFailed",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub first_failed: Option<u64>,
     #[serde(flatten)]
     pub target: ExportTarget,
 }

@@ -2,7 +2,7 @@
 //!
 //! No other Rust file of the workspace repeats one of these numbers. "Spec"
 //! means `docs/superpowers/specs/2026-12-23-bigjson-design.md`, "Conditions
-//! reference" and "UI reference" the two documents beside it.
+//! reference", "Queries reference" and "UI reference" the documents beside it.
 //!
 //! Sizes are in bytes and typed `u64`, like file offsets. Counts are `usize`
 //! where they are the length of a list in memory, otherwise `u64`. "At most"
@@ -378,6 +378,45 @@ pub const FIELD_INDEX_MIN_CHUNKS: u64 = 64;
 
 /// Fields that a view names in `unindexed` (spec section 12).
 pub const UNINDEXED_FIELDS_MAX: usize = 4;
+
+// --------------------------------------------------------- queries, section 11a
+
+/// Longest text of a query (Queries reference, "Limits").
+pub const QUERY_MAX_BYTES: u64 = 256 * KIB;
+
+/// Deepest nesting of a query (Queries reference, "Limits").
+pub const QUERY_MAX_DEPTH: usize = 200;
+
+/// Most regular expressions in a query. Each can need 10 MiB (Queries reference,
+/// "Limits").
+pub const QUERY_PATTERNS_MAX: usize = 16;
+
+/// Most steps of work on one record (spec section 11a; Queries reference, "Limits").
+pub const QUERY_MAX_STEPS: u64 = 10_000_000;
+
+/// Most bytes that the outputs of one record take, as they are written (spec section
+/// 11a).
+pub const QUERY_OUTPUT_MAX_BYTES: u64 = 64 * MIB;
+
+/// Deepest nesting of a value that a query makes (Queries reference, "Limits").
+pub const QUERY_VALUE_MAX_DEPTH: usize = 1_000;
+
+/// Most fields in a query that is made from the field profile (spec section 11a,
+/// "Formats").
+pub const QUERY_FIELDS_MAX: usize = 1_000;
+
+/// Records of a view that a preview looks at (spec section 11a, "Protocol").
+pub const PREVIEW_RECORDS_MAX: u64 = 1_000;
+
+/// Outputs that a preview shows (spec section 20).
+pub const PREVIEW_OUTPUTS_MAX: u64 = 20;
+
+/// Longest text of a preview (spec section 20).
+pub const PREVIEW_TEXT_MAX_BYTES: u64 = 64 * KIB;
+
+/// Queries that the history keeps, starred ones not counted (spec section 12,
+/// "Preferences").
+pub const QUERY_HISTORY_MAX: usize = FILTER_HISTORY_MAX;
 
 // --------------------------------------------------------------- UI, section 15
 

@@ -22,6 +22,7 @@ use super::indexes::{
     ContainerIndexes, IndexCreate, IndexDelete, IndexList, IndexRebuild, IndexStop, StorageClear,
     StorageClearAnswer, StorageGet, StorageGetAnswer,
 };
+use super::queries::{ExportPreview, ExportPreviewAnswer, QueryAnalyze, QueryAnalyzeAnswer};
 use super::sessions::{
     SessionCreate, SessionDelete, SessionDuplicate, SessionDuplicateAnswer, SessionList,
     SessionListAnswer, SessionMend, SessionOpen, SessionOpenAnswer, SessionRename, SessionSave,
@@ -107,6 +108,8 @@ requests! {
     ProfileGet "profile.get" => ProfileGetAnswer;
     Analyze "analyze" => AnalyzeAnswer;
     Export "export" => ExportAnswer;
+    QueryAnalyze "query.analyze" => QueryAnalyzeAnswer;
+    ExportPreview "export.preview" => ExportPreviewAnswer;
     Cancel "cancel" => Empty;
     SessionList "session.list" => SessionListAnswer;
     SessionOpen "session.open" => SessionOpenAnswer;

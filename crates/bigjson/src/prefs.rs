@@ -103,6 +103,7 @@ impl Store {
             depth: value(content, "depth").unwrap_or(Some(2)),
             strip_folded: value(content, "stripFolded").unwrap_or(false),
             history: list(content, HISTORY),
+            queries: Vec::new(),
         }
     }
 
@@ -314,7 +315,7 @@ enum Step {
 impl Step {
     /// # Errors
     ///
-    /// `filter`: the used one is too long.
+    /// `filter`: the used one is too long. `internal`: it is about queries.
     fn of(change: PrefsSet) -> Result<Change, Failure> {
         Ok(Change::Step(match change {
             // No filter at all: nothing to keep, and no fault of the user.
@@ -325,6 +326,10 @@ impl Step {
             }
             PrefsSet::HistoryStar(entry) => Self::Star(entry),
             PrefsSet::HistoryClear(_) => Self::Clear,
+            // As values they would be written into the settings of the user.
+            PrefsSet::QueryUse(_) | PrefsSet::QueryStar(_) | PrefsSet::QueryClear(_) => {
+                return Err(Failure::not_yet());
+            }
             value => return Ok(Change::Value(value)),
         }))
     }

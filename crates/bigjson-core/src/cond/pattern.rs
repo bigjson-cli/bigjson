@@ -9,12 +9,12 @@ use super::search::Search;
 
 /// `/pattern/flags`, compiled.
 #[derive(Clone)]
-pub(super) struct Pattern {
+pub(crate) struct Pattern {
     /// What stands between the slashes, as typed.
     pub(super) source: String,
     /// The flags, as typed.
     pub(super) flags: String,
-    pub(super) search: Arc<Search>,
+    pub(crate) search: Arc<Search>,
 }
 
 impl fmt::Debug for Pattern {
@@ -40,7 +40,7 @@ const NOT_VALID: &str = "This regular expression is not valid";
 
 impl Pattern {
     /// Compiles a literal. The error is the message for the user.
-    pub(super) fn new(source: &str, flags: &str) -> Result<Self, String> {
+    pub(crate) fn new(source: &str, flags: &str) -> Result<Self, String> {
         if let Some(flag) = flags.chars().find(|flag| !"imsx".contains(*flag)) {
             return Err(format!(
                 "The flag \"{flag}\" is not supported. Use i, m, s or x"

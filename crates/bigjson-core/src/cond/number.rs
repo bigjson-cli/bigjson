@@ -5,9 +5,10 @@ use std::cmp::Ordering;
 
 use super::lexer::Arithmetic;
 
-/// A number, as a condition compares it.
+/// A number, as a condition or a query compares and calculates it: an exact integer of
+/// 64 bits, or a double.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Number {
+pub struct Number {
     size: Size,
     /// Whether it has no fractional part. For a written number this is judged
     /// on its digits, before any rounding.
@@ -31,7 +32,8 @@ const DIGITS_MAX: i64 = 20;
 impl Number {
     /// Reads a number as JSON or a condition writes it: digits, with an optional
     /// sign, fraction and exponent. Leading zeros are allowed.
-    pub(super) fn written(text: &str) -> Self {
+    #[must_use]
+    pub fn written(text: &str) -> Self {
         let (negative, digits) = match text.strip_prefix('-') {
             Some(digits) => (true, digits),
             None => (false, text),
@@ -79,11 +81,12 @@ impl Number {
     }
 
     /// A count, such as the length of a text.
-    pub(super) fn count(count: u64) -> Self {
+    pub(crate) fn count(count: u64) -> Self {
         Self::exact(i128::from(count))
     }
 
-    fn exact(value: i128) -> Self {
+    /// `value` is in the range of 64-bit integers.
+    pub(crate) fn exact(value: i128) -> Self {
         Self {
             size: Size::Exact(value),
             whole: true,
@@ -91,13 +94,13 @@ impl Number {
     }
 
     /// Whether it has no fractional part.
-    pub(super) fn is_whole(self) -> bool {
+    pub(crate) fn is_whole(self) -> bool {
         self.whole
     }
 
     /// The nearest double.
     #[expect(clippy::cast_precision_loss, reason = "rounding is what is asked for")]
-    pub(super) fn as_double(self) -> f64 {
+    pub(crate) fn as_double(self) -> f64 {
         match self.size {
             Size::Exact(value) => value as f64,
             Size::Double(value) => value,
@@ -107,7 +110,7 @@ impl Number {
     /// The position in an array that it means: `None` for a number with a
     /// fractional part. One that is too large for any array is cut to the
     /// largest position.
-    pub(super) fn position(self) -> Option<i64> {
+    pub(crate) fn position(self) -> Option<i64> {
         let limit = if self.as_double() < 0.0 {
             i64::MIN
         } else {
@@ -120,13 +123,13 @@ impl Number {
     }
 
     /// Whether two numbers have the same value.
-    pub(super) fn equals(self, other: Self) -> bool {
+    pub(crate) fn equals(self, other: Self) -> bool {
         self.order(other) == Some(Ordering::Equal)
     }
 
     /// The same for any two numbers that are equal, and for all integers that
     /// round to the same double.
-    pub(super) fn rounded_key(self) -> i128 {
+    pub(crate) fn rounded_key(self) -> i128 {
         // Adding zero turns -0 into 0.
         i128::from((self.as_double() + 0.0).to_bits())
     }
@@ -135,7 +138,7 @@ impl Number {
     /// large integers apart that round to the same double. `None` for a double
     /// that can equal several of these.
     #[expect(clippy::cast_precision_loss, reason = "the limits are doubles")]
-    pub(super) fn exact_key(self) -> Option<i128> {
+    pub(crate) fn exact_key(self) -> Option<i128> {
         // From here on, not every integer is a double.
         let is_large = self.as_double().abs() >= (1_u64 << 53) as f64;
         match self.size {
@@ -151,7 +154,7 @@ impl Number {
 
     /// Which of two numbers is larger: exactly for two 64-bit integers, as
     /// doubles for any other pair.
-    pub(super) fn order(self, other: Self) -> Option<Ordering> {
+    pub(crate) fn order(self, other: Self) -> Option<Ordering> {
         match (self.size, other.size) {
             (Size::Exact(a), Size::Exact(b)) => Some(a.cmp(&b)),
             _ => self.as_double().partial_cmp(&other.as_double()),
@@ -168,7 +171,7 @@ impl Number {
         clippy::cast_precision_loss,
         reason = "the double is whole and in the range"
     )]
-    fn calculated(value: f64) -> Option<Self> {
+    pub(crate) fn calculated(value: f64) -> Option<Self> {
         let whole = value.fract() == 0.0;
         if whole && value >= SMALLEST as f64 && value < LARGEST as f64 {
             return Some(Self::exact(value as i128));
@@ -182,7 +185,7 @@ impl Number {
     /// Calculates exactly when both numbers and the result are 64-bit integers,
     /// with doubles otherwise. `None` is "no number" (Conditions reference,
     /// section 14.1).
-    pub(super) fn calculate(self, operator: Arithmetic, other: Self) -> Option<Self> {
+    pub(crate) fn calculate(self, operator: Arithmetic, other: Self) -> Option<Self> {
         if matches!(operator, Arithmetic::Divide | Arithmetic::Remainder)
             && other.as_double() == 0.0
         {
@@ -210,13 +213,14 @@ impl Number {
         })
     }
 
-    pub(super) fn negative(self) -> Option<Self> {
+    pub(crate) fn negative(self) -> Option<Self> {
         Self::exact(0).calculate(Arithmetic::Subtract, self)
     }
 
     /// The number as `JSON.stringify` writes it, but with every digit of a
     /// 64-bit integer.
-    pub(super) fn to_json(self) -> String {
+    #[must_use]
+    pub fn to_json(self) -> String {
         let value = match self.size {
             Size::Exact(value) => return value.to_string(),
             Size::Double(value) => value,

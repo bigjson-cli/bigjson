@@ -13,7 +13,7 @@ use super::tab::Kind;
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::indexes::field_bytes_in;
-use crate::files::{Files, lock};
+use crate::files::{Files, Histories, lock};
 use crate::pipe::Notices;
 use crate::protocol::{
     Empty, ErrorCode, HistoryEntry, OpenSession, SessionCreate, SessionDelete, SessionDuplicate,
@@ -347,11 +347,15 @@ fn create_from_open(
     answer: &dyn Fn(Option<OpenSession>),
 ) -> Result<(), Failure> {
     let (files, sessions) = (&app.files, &app.sessions);
-    let history = starred(app);
+    let histories = Histories {
+        filters: starred(app),
+        // There is no history of queries yet.
+        queries: Vec::new(),
+    };
     // It has its name from the start, so nobody else can take it.
     let next = sessions.current(sessions.saved.create(name, State::default())?, &app.hooks);
     let id = next.locked().id().clone();
-    let made = files.make_from_open(&next, history, force, cancel, answer);
+    let made = files.make_from_open(&next, histories, force, cancel, answer);
     if made.is_err() {
         drop(next);
         sessions.unmake(&id);

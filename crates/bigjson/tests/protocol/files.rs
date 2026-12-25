@@ -33,6 +33,10 @@ pub const REQUESTS: &[&str] = &[
     r#"{"id": 22, "op": "prefs.set", "key": "historyStar",
         "value": {"text": "level == \"error\"", "starred": true}}"#,
     r#"{"id": 23, "op": "prefs.set", "key": "historyClear", "value": {}}"#,
+    r#"{"id": 24, "op": "prefs.set", "key": "queryUse", "value": "$.map(r => r.id)"}"#,
+    r#"{"id": 25, "op": "prefs.set", "key": "queryStar",
+        "value": {"text": "$.map(r => r.id)", "starred": false}}"#,
+    r#"{"id": 26, "op": "prefs.set", "key": "queryClear", "value": {}}"#,
 ];
 
 #[test]
@@ -62,29 +66,32 @@ fn hello() {
 fn prefs() {
     answer::<PrefsGet>(
         r#"{"re": 2, "theme": null, "wrap": false, "colours": true, "depth": 2,
-            "stripFolded": false, "history": []}"#,
+            "stripFolded": false, "history": [], "queries": []}"#,
     );
     answer::<PrefsGet>(
         r#"{"re": 2, "theme": "light", "wrap": true, "colours": false, "depth": null,
-            "stripFolded": true, "history": [{"text": "a == 1", "starred": false}]}"#,
+            "stripFolded": true, "history": [{"text": "a == 1", "starred": false}],
+            "queries": [{"text": "$.map(r => r.id)", "starred": true}]}"#,
     );
     answer::<PrefsSet>(r#"{"re": 3}"#);
 }
 
 /// The names of preferences are written twice in the Rust types: as the fields
-/// of `Prefs` and as the keys of `prefs.set`. They must agree. Only the history
-/// is no preference: it changes in steps.
+/// of `Prefs` and as the keys of `prefs.set`. They must agree. Only the two
+/// histories are no preferences: they change in steps.
 #[test]
 fn every_preference_can_be_set() {
     let prefs = json!({
         "theme": "dark", "wrap": true, "colours": true, "depth": 1,
-        "stripFolded": true, "history": [],
+        "stripFolded": true, "history": [], "queries": [],
     });
     let read = answer::<PrefsGet>(&with(&prefs, "re", 1).to_string());
     let written = serde_json::to_value(read).expect("preferences can be written");
     assert_eq!(written, prefs);
     let preferences = prefs.as_object().expect("an object").iter();
-    for (key, value) in preferences.filter(|(key, _)| *key != "history") {
+    for (key, value) in
+        preferences.filter(|(key, _)| !["history", "queries"].contains(&key.as_str()))
+    {
         request(&json!({"id": 1, "op": "prefs.set", "key": key, "value": value}).to_string());
     }
 }
@@ -120,8 +127,11 @@ fn the_history_changes_in_steps() {
 /// Two tabs would overwrite each other's filters with it.
 #[test]
 fn the_whole_history_is_not_taken() {
-    let error = refusal(r#"{"id": 1, "op": "prefs.set", "key": "history", "value": []}"#);
-    assert!(error.contains("`history`"), "{error}");
+    for key in ["history", "queries"] {
+        let text = json!({"id": 1, "op": "prefs.set", "key": key, "value": []});
+        let error = refusal(&text.to_string());
+        assert!(error.contains(&format!("`{key}`")), "{error}");
+    }
 }
 
 fn with(object: &Value, key: &str, value: u64) -> Value {

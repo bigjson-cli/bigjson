@@ -4,6 +4,7 @@ use std::fmt::Display;
 
 use bigjson_core::cond::ConditionError;
 use bigjson_core::error::{Error, ErrorCode};
+use bigjson_core::query::QueryError;
 
 use crate::browse::shown_path;
 use crate::protocol::{self, TextRange};
@@ -15,8 +16,8 @@ pub struct Failure {
     pub code: protocol::ErrorCode,
     /// A full sentence for the user (spec, section 17).
     pub message: String,
-    /// What to underline in the text of a filter. Only with the codes `filter`
-    /// and `regex`.
+    /// What to underline in the text of a filter or a query. Only with the codes
+    /// `filter`, `regex` and `query`.
     pub span: Option<TextRange>,
 }
 
@@ -27,6 +28,14 @@ impl Failure {
             message: message.into(),
             span: None,
         }
+    }
+
+    /// For what comes in a later phase.
+    pub(crate) fn not_yet() -> Self {
+        Self::new(
+            protocol::ErrorCode::Internal,
+            "This version of bigjson cannot do this yet.",
+        )
     }
 
     /// Why an export that becomes a download failed. Its file lies in a folder
@@ -86,6 +95,20 @@ impl From<ConditionError> for Failure {
     }
 }
 
+/// The same for a query. One that is about no place in its text has no span.
+impl From<QueryError> for Failure {
+    fn from(error: QueryError) -> Self {
+        let span = error.span.map(|span| TextRange {
+            start: span.start as u64,
+            end: span.end as u64,
+        });
+        Self {
+            span,
+            ..Self::new(from_core(error.code()), error.message)
+        }
+    }
+}
+
 fn from_core(code: ErrorCode) -> protocol::ErrorCode {
     match code {
         ErrorCode::NotFound => protocol::ErrorCode::NotFound,
@@ -96,6 +119,7 @@ fn from_core(code: ErrorCode) -> protocol::ErrorCode {
         ErrorCode::ContainerGone => protocol::ErrorCode::ContainerGone,
         ErrorCode::Filter => protocol::ErrorCode::Filter,
         ErrorCode::Regex => protocol::ErrorCode::Regex,
+        ErrorCode::Query => protocol::ErrorCode::Query,
         ErrorCode::TooLarge => protocol::ErrorCode::TooLarge,
         ErrorCode::Changed => protocol::ErrorCode::Changed,
         ErrorCode::Cancelled => protocol::ErrorCode::Cancelled,
@@ -111,6 +135,7 @@ fn from_core(code: ErrorCode) -> protocol::ErrorCode {
 #[cfg(test)]
 mod tests {
     use bigjson_core::cond::compile;
+    use bigjson_core::query::TextSpan;
 
     use super::*;
 
@@ -187,6 +212,26 @@ mod tests {
         ] {
             let failure = Failure::of_download(error);
             assert_eq!(failure, Failure::new(code, message));
+        }
+    }
+
+    #[test]
+    fn an_error_of_a_query_keeps_its_span() {
+        for (span, range) in [
+            (
+                Some(TextSpan { start: 18, end: 19 }),
+                Some(TextRange { start: 18, end: 19 }),
+            ),
+            (None, None),
+        ] {
+            let message = "Unknown name \"x\".".to_owned();
+            let failure = Failure::from(QueryError {
+                message: message.clone(),
+                span,
+            });
+            assert_eq!(failure.code, protocol::ErrorCode::Query);
+            assert_eq!(failure.message, message);
+            assert_eq!(failure.span, range);
         }
     }
 
