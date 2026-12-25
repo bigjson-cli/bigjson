@@ -37,7 +37,15 @@ pub enum Raw<'a> {
     Parsed(Rc<str>, Span),
 }
 
-impl Raw<'_> {
+impl<'a> Raw<'a> {
+    /// A value inside of this one. The span is in its bytes.
+    pub(super) fn part(&self, part: Span) -> Self {
+        match self {
+            Self::Record(bytes) => Self::Record(&bytes[part.range()]),
+            Self::Parsed(text, span) => Self::Parsed(Rc::clone(text), part.moved(span.start)),
+        }
+    }
+
     /// The value as it is written.
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
@@ -61,5 +69,9 @@ mod tests {
         assert_eq!(parsed(1, 11).bytes(), r#"["é", 12]"#.as_bytes());
         assert_eq!(parsed(2, 6).bytes(), r#""é""#.as_bytes());
         assert_eq!(parsed(8, 10).bytes(), b"12");
+        for whole in [parsed(1, 11), Raw::Record(r#"["é", 12]"#.as_bytes())] {
+            let part = whole.part(Span { start: 7, end: 9 });
+            assert_eq!(part.bytes(), b"12");
+        }
     }
 }

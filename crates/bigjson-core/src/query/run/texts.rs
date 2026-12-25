@@ -1,0 +1,167 @@
+//! The methods of texts (Queries reference, section 8). A character is a code point.
+
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use super::compare::position;
+use super::got::Got;
+use super::lists::range;
+use super::read::{self, Text};
+use super::work::{Res, Work};
+use crate::query::Value;
+use crate::query::lexer::is_space;
+use crate::query::tree::Method;
+
+pub(super) fn method<'a>(
+    text: Text<'_, 'a>,
+    method: Method,
+    values: &[Got<'_, 'a>],
+    work: &Work<'_>,
+) -> Res<Value<'a>> {
+    work.read(text.len())?;
+    let missing = Ok(Value::Missing);
+    // The arguments of all others but these are texts.
+    match method {
+        Method::Concat | Method::Join => return missing,
+        Method::At => return character(&text, &values[0], work),
+        Method::Slice => return slice(&text, values, work),
+        Method::PadStart => return pad_start(text, values, work),
+        _ => {}
+    }
+    let mut arguments = Vec::with_capacity(values.len());
+    for value in values {
+        let Some(argument) = read::text(value, work)? else {
+            return missing;
+        };
+        arguments.push(argument);
+    }
+    match (method, &arguments[..]) {
+        (Method::Includes, [part]) => Ok(Value::Boolean(text.contains(&**part))),
+        (Method::StartsWith, [start]) => Ok(Value::Boolean(text.starts_with(&**start))),
+        (Method::EndsWith, [end]) => Ok(Value::Boolean(text.ends_with(&**end))),
+        (Method::ToLowerCase, _) => change(&text, str::to_lowercase, work),
+        (Method::ToUpperCase, _) => change(&text, str::to_uppercase, work),
+        (Method::Trim, _) => {
+            let start = text.len() - text.trim_start_matches(is_space).len();
+            let trimmed = text[start..].trim_end_matches(is_space).len();
+            if trimmed == text.len() {
+                text.into_value(work)
+            } else {
+                text.part(start..start + trimmed, work)
+            }
+        }
+        (Method::Split, [between]) => split(&text, between, work),
+        (Method::ReplaceAll, [part, other]) => replace_all(&text, part, other, work),
+        _ => missing,
+    }
+}
+
+fn character<'a>(text: &Text<'_, 'a>, at: &Value<'_>, work: &Work<'_>) -> Res<Value<'a>> {
+    let Some(at) = position(at, work)? else {
+        return Ok(Value::Missing);
+    };
+    let distance = usize::try_from(at.unsigned_abs()).unwrap_or(usize::MAX);
+    let mut characters = text.char_indices();
+    let found = if at < 0 {
+        characters.nth_back(distance - 1)
+    } else {
+        characters.nth(distance)
+    };
+    match found {
+        Some((at, character)) => text.part(at..at + character.len_utf8(), work),
+        None => Ok(Value::Missing),
+    }
+}
+
+/// Where a character begins, or where the text ends.
+fn place(text: &str, character: usize) -> usize {
+    if text.is_ascii() {
+        return character.min(text.len());
+    }
+    let mut characters = text.char_indices();
+    characters.nth(character).map_or(text.len(), |(at, _)| at)
+}
+
+fn slice<'a>(text: &Text<'_, 'a>, values: &[Got<'_, 'a>], work: &Work<'_>) -> Res<Value<'a>> {
+    let Some(range) = range(text.chars().count(), values, work)? else {
+        return Ok(Value::Missing);
+    };
+    let start = place(text, range.start);
+    let end = start + place(&text[start..], range.len());
+    text.part(start..end, work)
+}
+
+fn pad_start<'a>(text: Text<'_, 'a>, values: &[Got<'_, 'a>], work: &Work<'_>) -> Res<Value<'a>> {
+    let wanted = position(&values[0], work)?;
+    let with = match values.get(1) {
+        Some(value) => read::text(value, work)?,
+        None => Some(Text::Long(" ")),
+    };
+    let (Some(wanted), Some(with)) = (wanted, with) else {
+        return Ok(Value::Missing);
+    };
+    let wanted = usize::try_from(wanted.max(0)).unwrap_or(usize::MAX);
+    let lacks = wanted.saturating_sub(text.chars().count());
+    if lacks == 0 || with.is_empty() {
+        return text.into_value(work);
+    }
+    work.read(with.len())?;
+    let characters = with.chars().count();
+    let (whole, rest) = (lacks / characters, lacks % characters);
+    let rest = &with[..place(&with, rest)];
+    // Counted before a byte is made: it can be more than there is.
+    let length = whole.saturating_mul(with.len());
+    let length = length.saturating_add(rest.len()).saturating_add(text.len());
+    work.text(length)?;
+    let mut made = String::with_capacity(length);
+    if whole > 0 {
+        made.push_str(&with);
+        while made.len() < length - rest.len() - text.len() {
+            let lacks = length - rest.len() - text.len() - made.len();
+            made.extend_from_within(..made.len().min(lacks));
+        }
+    }
+    made.push_str(rest);
+    made.push_str(&text);
+    Ok(Value::Text(Cow::Owned(made)))
+}
+
+fn change<'a>(text: &str, change: fn(&str) -> String, work: &Work<'_>) -> Res<Value<'a>> {
+    work.text(text.len())?;
+    let made = change(text);
+    // Some letters get longer.
+    work.text(made.len().saturating_sub(text.len()))?;
+    Ok(Value::Text(Cow::Owned(made)))
+}
+
+fn split<'a>(text: &Text<'_, 'a>, between: &str, work: &Work<'_>) -> Res<Value<'a>> {
+    let mut parts = Vec::new();
+    if between.is_empty() {
+        let count = text.chars().count();
+        work.spend_each(count)?;
+        work.items(count)?;
+        parts.reserve_exact(count);
+        for (at, character) in text.char_indices() {
+            parts.push(text.part(at..at + character.len_utf8(), work)?);
+        }
+    } else {
+        let mut start = 0;
+        let ends = text.match_indices(between).map(|(at, _)| at);
+        for end in ends.chain([text.len()]) {
+            work.spend(1)?;
+            work.items(1)?;
+            parts.push(text.part(start..end, work)?);
+            start = end + between.len();
+        }
+    }
+    Ok(Value::List(Rc::new(parts)))
+}
+
+fn replace_all<'a>(text: &str, part: &str, other: &str, work: &Work<'_>) -> Res<Value<'a>> {
+    // An empty part stands before each character and at the end, for `matches` too.
+    let count = text.matches(part).count();
+    work.spend_each(count)?;
+    let kept = text.len() - count * part.len();
+    work.text(kept.saturating_add(count.saturating_mul(other.len())))?;
+    Ok(Value::Text(Cow::Owned(text.replace(part, other))))
+}
