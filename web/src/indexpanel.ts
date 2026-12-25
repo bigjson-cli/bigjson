@@ -232,6 +232,8 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
   /** For what the sizes of the footer were asked. */
   let counted = '';
   let asked: symbol | null = null;
+  /** The last answer, and what the fields on the screen took then. */
+  let used: { all: number; max: number; here: number } | null = null;
   /** Fields that wait for a session. */
   let pending: { path: string; container: string; fields: string[] } | null = null;
   let stopWaiting = () => {};
@@ -506,7 +508,13 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
     showUsage();
   }
 
-  /** What all indexes take: asked again when an index changes its state, not while it grows. */
+  /** What the indexes on fields of this container take. */
+  const bytesHere = () => (session.indexes?.fields ?? []).reduce((sum, { bytes }) => sum + bytes, 0);
+
+  /**
+   * What all indexes take: asked again when an index changes its state. While one grows,
+   * what it has gained since is added.
+   */
   function showUsage(): void {
     if (session.client.state !== 'open') {
       counted = '';
@@ -514,18 +522,31 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
     }
     const states = session.indexes?.fields.map(({ path, state }) => [path, state]) ?? [];
     const now = JSON.stringify([key, states]);
-    if (now === counted) return;
+    if (now === counted) {
+      writeUsage();
+      return;
+    }
     counted = now;
     const request = Symbol('storage.get');
     asked = request;
+    // Until the answer is there, the fields may be those of another container.
+    used = null;
     session.storage().then(
       ({ fieldIndexes, fieldIndexesMax }) => {
-        if (asked === request) usage.textContent = `${size(fieldIndexes)} of ${size(fieldIndexesMax)} used`;
+        if (asked !== request) return;
+        used = { all: fieldIndexes, max: fieldIndexesMax, here: bytesHere() };
+        writeUsage();
       },
       () => {
         if (asked === request) usage.textContent = '';
       },
     );
+  }
+
+  function writeUsage(): void {
+    if (!used) return;
+    const grown = Math.max(0, bytesHere() - used.here);
+    usage.textContent = `${size(used.all + grown)} of ${size(used.max)} used`;
   }
 
   /** Says once that an index is ready, whether the drawer is open or not. */
