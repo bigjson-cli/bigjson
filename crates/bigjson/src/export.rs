@@ -3,7 +3,10 @@
 //!
 //! Only the types are there so far: every plan is refused.
 
-#![expect(dead_code, reason = "nobody exports in this way yet")]
+#![allow(
+    dead_code,
+    reason = "the page and the command line need different parts"
+)]
 
 use std::sync::Arc;
 

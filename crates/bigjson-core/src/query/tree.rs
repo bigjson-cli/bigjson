@@ -12,7 +12,10 @@
 //! `length` is a [`LinkKind::Member`] with the name `length`: what it means is decided when
 //! the value is there. `r[-1]` is an [`LinkKind::At`] with a [`Expr::Negative`].
 
-#![expect(dead_code, reason = "nothing makes or runs a tree yet")]
+#![allow(
+    dead_code,
+    reason = "reading, running and analysing need different parts"
+)]
 
 use crate::cond::{Arithmetic, Kind, MetaField, Number, Pattern};
 

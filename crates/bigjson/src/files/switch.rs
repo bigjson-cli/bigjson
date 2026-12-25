@@ -255,7 +255,8 @@ impl Files {
 
     /// Makes `next`, which is new and empty, from the open files, and from those that the
     /// open session misses. No file is closed. `histories` are the filters and the
-    /// queries that it starts with, and `answer` is called when it is open, before the pages are told. Blocks.
+    /// queries that it starts with, and `answer` is called when it is open, before the
+    /// pages are told. Blocks.
     ///
     /// # Errors
     ///

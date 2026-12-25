@@ -34,8 +34,8 @@ const SEAL_LINE_BYTES: usize = r#"{"seal":""}"#.len() + 64 + 2;
 
 /// The most values that a state holds: texts, numbers, lists and objects. Each takes
 /// room in memory, however short it is in the file. 500 files with 20 places and 20
-/// entries of `named` each, 200 filters and 200 queries, have about 193,000 when the containers lie
-/// 2 steps deep, and about 433,000 with 10 steps.
+/// entries of `named` each, 200 filters and 200 queries have about 204,000 when the
+/// containers lie 2 steps deep, and about 444,000 with 10 steps.
 pub(super) const VALUES_MAX: usize = 500_000;
 
 /// The longest reason for a state that cannot be used.

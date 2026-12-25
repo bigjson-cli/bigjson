@@ -133,7 +133,7 @@ pub struct Frame {
 
 /// The JSON text of a value, as `JSON.stringify` of the language gives it. `Ok(None)` for
 /// one that is not there, `Err(TooLarge)` as soon as it takes more than `most` bytes.
-#[expect(dead_code, reason = "nothing runs a query yet")]
+#[allow(dead_code, reason = "a query that runs needs it")]
 pub(crate) fn json_text(_value: &Value<'_>, _most: usize) -> Result<Option<String>, TooLarge> {
     Err(TooLarge)
 }
