@@ -1,0 +1,275 @@
+// @vitest-environment happy-dom
+// The chain above the filter bar, the button "Next stage" and `Ctrl Enter`.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SampleFile } from '../src/demo/data.ts';
+import { $ } from '../src/dom.ts';
+import type { TabPlace } from '../src/files.ts';
+import { until } from './backend.ts';
+import { settle } from './connect.ts';
+import { closePages, openPage } from './panels-page.ts';
+import { fileOf } from './view.ts';
+
+afterEach(closePages);
+
+const LINES: SampleFile = {
+  ...fileOf(Array.from({ length: 100 }, (_, n) => JSON.stringify({ n, odd: n % 2 === 1, d: n % 10 }))),
+  name: 'numbers.jsonl',
+};
+
+async function show() {
+  const page = await openPage({ samples: [LINES] });
+  const { session, backend } = page;
+  const place = session.place as TabPlace;
+  const input = $('query') as HTMLInputElement;
+  const type = (text: string) => {
+    input.value = text;
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  };
+  /** Makes a stage of this filter. */
+  const make = async (text: string) => {
+    await session.setFilter(text);
+    await session.stages.next();
+    await settle();
+  };
+  const chain = $('stage-chain');
+  const parts = () => [...chain.querySelectorAll<HTMLButtonElement>('button')];
+  const labels = () => parts().map((part) => part.querySelector('.label')?.textContent ?? part.textContent);
+  const next = $('next-stage') as HTMLButtonElement;
+  const editing = () => chain.querySelector('[role="status"]')?.textContent ?? '';
+  const key = (name: string, init: KeyboardEventInit = {}) =>
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }),
+    );
+  return {
+    ...{ session, backend, place, input, type, make, chain, parts, labels, next, editing, key },
+    sent: (op: 'stages.change' | 'view.open') => backend.count(op),
+  };
+}
+
+describe('the chain', () => {
+  it('there is no chain without a stage', async () => {
+    const { chain, make, session, labels } = await show();
+    expect(chain.hidden).toBe(true);
+    await make('odd == true');
+    expect(chain.hidden).toBe(false);
+    expect(labels()).toEqual(['All records', 'odd == true']);
+    await session.stages.remove(1);
+    await settle();
+    expect(chain.hidden).toBe(true);
+  });
+
+  it('a part of the chain shows its stage', async () => {
+    const { make, parts, place, session } = await show();
+    await make('odd == true');
+    await make('n > 50');
+    const current = () => parts().map((part) => part.getAttribute('aria-current'));
+    expect(current()).toEqual([null, null, 'true']);
+    expect(parts().every((part) => part.type === 'button')).toBe(true);
+
+    parts()[1]?.click();
+    await settle();
+    expect(place.stage).toBe(1);
+    expect(current()).toEqual([null, 'true']);
+    // A button is pressed with `Enter` by the browser: what that does is a click.
+    parts()[0]?.click();
+    await settle();
+    expect(place.stage).toBeNull();
+    expect(session.place?.filter).toBeNull();
+  });
+
+  it('a part has the whole filter as its tooltip, cut when it is very long', async () => {
+    const { make, parts, session } = await show();
+    const long = `d == 1 or n == ${'9'.repeat(5_000)}`;
+    await make(long);
+    await session.stages.showRest(1);
+    await settle();
+    const [, rest] = parts();
+    expect(rest?.title.startsWith('The rest of d == 1')).toBe(true);
+    expect((rest?.title.length ?? 0) < 1_100).toBe(true);
+    expect((rest?.textContent?.length ?? 0) < 300).toBe(true);
+  });
+
+  it('a count is filled when it is known', async () => {
+    const { backend, session, parts, place } = await show();
+    backend.keepsBack = (message) => 'ev' in message && message.ev === 'view.count';
+    await session.setFilter('odd == true');
+    await session.stages.next();
+    await settle();
+    const counts = () => parts().map((part) => part.querySelector('.count')?.textContent);
+    expect(counts()).toEqual(['100', '…']);
+    backend.letIn();
+    await until(() => session.stages.countOf(place, 1) !== null, 'the count');
+    expect(counts()).toEqual(['100', '50']);
+  });
+
+  it('a long chain keeps its ends', async () => {
+    // Nothing is laid out here: every part is 100px wide, and the chain 400px.
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.id === 'stage-chain' ? 400 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.querySelectorAll('button').length * 100;
+    });
+    const { make, labels, parts, place } = await show();
+    for (let n = 0; n < 20; n++) await make(`n >= ${n}`);
+    expect(place.stages.length).toBe(20);
+    expect(labels()).toEqual(['All records', '…', 'n >= 18', 'n >= 19']);
+
+    const more = parts()[1] as HTMLButtonElement;
+    expect(more.getAttribute('aria-label')).toBe('18 more stages');
+    expect(more.getAttribute('aria-haspopup')).toBe('menu');
+    more.click();
+    const items = [...document.querySelectorAll<HTMLButtonElement>('.popover [role="menuitem"]')];
+    expect(items.map((item) => item.querySelector('.text')?.textContent)).toEqual(
+      Array.from({ length: 18 }, (_, n) => `n >= ${n}`),
+    );
+    items[2]?.click();
+    await settle();
+    expect(place.stage).toBe(3);
+    expect(labels()).toEqual(['All records', 'n >= 0', 'n >= 1', 'n >= 2']);
+  });
+
+  it('the focus is not lost', async () => {
+    const { make, parts, chain, session } = await show();
+    await make('odd == true');
+    await make('n > 50');
+    const top = parts()[0] as HTMLButtonElement;
+    top.focus();
+    top.click();
+    await settle();
+    expect(document.activeElement).toBe(parts()[0]);
+    expect(chain.contains(document.activeElement)).toBe(true);
+
+    // A part that goes away gives the focus to the current one.
+    await session.stages.show(2);
+    await settle();
+    parts()[2]?.focus();
+    await session.stages.remove(2);
+    await settle();
+    expect(document.activeElement).toBe(parts()[1]);
+
+    await session.stages.remove(1);
+    await settle();
+    expect(document.activeElement).toBe($('viewport'));
+  });
+});
+
+describe('next stage', () => {
+  it('next stage is off with an empty bar', async () => {
+    const { next, type, session } = await show();
+    expect(next.disabled).toBe(true);
+    type('odd == true');
+    expect(next.disabled).toBe(false);
+    type('   ');
+    expect(next.disabled).toBe(true);
+    await session.setFilter('odd == true');
+    expect(next.disabled).toBe(false);
+    expect(next.title).toBe('Make this filter a stage (N)');
+  });
+
+  it('makes a stage of what stands in the bar, and keeps the focus', async () => {
+    const { next, type, place, input } = await show();
+    type('odd == true');
+    next.focus();
+    next.click();
+    await settle();
+    expect(place.stage).toBe(1);
+    expect(next.disabled).toBe(true);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('next stage is off while a stage is edited', async () => {
+    const { make, session, next, key, type, place, input, sent } = await show();
+    await make('odd == true');
+    await session.stages.edit(1);
+    await settle();
+    type('n > 3');
+    expect(next.disabled).toBe(true);
+    const before = [sent('stages.change'), sent('view.open')];
+    key('Enter', { ctrlKey: true });
+    key('Enter', { metaKey: true });
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true }));
+    await settle();
+    expect([sent('stages.change'), sent('view.open')]).toEqual(before);
+    expect([input.value, place.editing]).toEqual(['n > 3', 1]);
+  });
+
+  it('ctrl enter makes a stage', async () => {
+    const { key, type, place, sent } = await show();
+    type('odd == true');
+    key('Enter');
+    await settle();
+    expect(place.stages).toEqual([]);
+    type('n > 3');
+    key('Enter', { ctrlKey: true });
+    await settle();
+    expect(place.stages.map(({ text }) => text)).toEqual(['n > 3']);
+    type('d == 1');
+    key('Enter', { metaKey: true });
+    await settle();
+    expect(place.stages.map(({ text }) => text)).toEqual(['n > 3', 'd == 1']);
+    expect(sent('stages.change')).toBe(2);
+    // With Shift or Alt it is another key.
+    type('d == 2');
+    key('Enter', { ctrlKey: true, shiftKey: true });
+    key('Enter', { ctrlKey: true, altKey: true });
+    await settle();
+    expect(sent('stages.change')).toBe(2);
+  });
+
+  it('nothing but what Enter does while the completion list is open', async () => {
+    const { key, type, input, place, sent } = await show();
+    type('odd == tr');
+    input.setSelectionRange(9, 9);
+    input.focus();
+    key(' ', { ctrlKey: true });
+    await until(() => input.getAttribute('aria-expanded') === 'true', 'the list');
+    const before = input.value;
+    key('Enter', { ctrlKey: true });
+    await settle();
+    // `Enter` there takes the completion, and no stage is made.
+    expect(input.value).not.toBe(before);
+    expect([place.stages, sent('stages.change')]).toEqual([[], 0]);
+  });
+
+  it('a filter that does not parse makes no stage', async () => {
+    const { key, type, place, input, sent } = await show();
+    type('n >');
+    key('Enter', { ctrlKey: true });
+    await settle();
+    expect([sent('stages.change'), place.stages, input.value]).toEqual([0, [], 'n >']);
+    expect($('filter-error').hidden).toBe(false);
+  });
+});
+
+describe('an edit', () => {
+  it('an edit is announced', async () => {
+    const { make, session, editing, key, type } = await show();
+    await make('odd == true');
+    expect(editing()).toBe('');
+    await session.stages.edit(1);
+    await settle();
+    expect(editing()).toBe('Editing odd == true · Enter changes it, Esc leaves it');
+    key('Escape');
+    await settle();
+    expect(editing()).toBe('');
+
+    await session.stages.edit(1);
+    await settle();
+    type('n > 3');
+    key('Enter');
+    await until(() => editing() === '', 'the line to go');
+  });
+
+  it('Esc leaves an edit and gives the focus to the records', async () => {
+    const { make, session, key, input, place } = await show();
+    await make('odd == true');
+    await session.stages.edit(1);
+    await settle();
+    input.focus();
+    key('Escape');
+    await settle();
+    expect([place.editing, input.value]).toEqual([null, '']);
+    expect(document.activeElement).toBe($('viewport'));
+  });
+});
