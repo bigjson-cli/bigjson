@@ -112,8 +112,11 @@ impl ByCondition {
     /// Asks the condition. The thread keeps it until the end of the walk through a chunk.
     /// Without a walk, when an index has answered, nobody would tell it to let go.
     fn ask<T>(&self, question: impl FnOnce(&Condition) -> T) -> Option<T> {
-        // Made only when it is needed: it lets go when it is dropped, whoever drops it.
-        let _end = (!is_walking()).then(|| ChunkEnd);
+        // Most questions are about one record in a walk, so they cost nothing more.
+        if is_walking() {
+            return self.condition.with(question);
+        }
+        let _end = ChunkEnd;
         self.condition.with(question)
     }
 }
