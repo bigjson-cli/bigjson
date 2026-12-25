@@ -1,0 +1,61 @@
+# bigjson phase 2y, package a2: task list
+
+**Package:** "Package a2: Analysis for the editor" of `2026-12-25-bigjson-phase-2y-queries.md`. Branch `claude/p2y-a2-analysis`.
+
+**Goal:** for any text and cursor the core says how it is coloured, what is wrong, what fits next and which columns a table has, and it makes the first query from the fields.
+
+Work is test-first: the tests of a task, see them fail, the code, see them pass, one commit for each task. Tests marked "added" are not in the phase plan. All files are in `crates/bigjson-core/`. "Reference" is the Queries reference.
+
+Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+
+## Decisions left to the package
+
+- **How the text before the cursor is read:** `tokens_before` cuts it into tokens, and one walk over them finds for each token the bracket around it, the bracket that belongs to it and the function that it stands in. The place follows from the token before the typed part. What is known of a value is worked out backwards from the cursor, and only for what the offers need. No tree is made, so the parser is as it was.
+
+## Where the reference leaves something open
+
+- **`["a"]` is `.a`.** `r[0]` is none of the forms of 15.2, so nothing is known of it.
+- **`reduce`** gets `(x, y) => ` as its offer, with two free names: `x => ` alone is an error there. The three steps get `x => ` too.
+- **Behind `Math.`, `Object.`, `JSON.` and `Array.`** the functions of that name are offered, behind a pattern `test(s)`, and no method: every method would be an error.
+- **Inside a text** the typed part begins behind the quote, and the offer brings the quote that ends it, and the `]` of an access. Offers come there for `x["`, for `is(x, "` and behind `==`, where only the values that are texts fit.
+- **`===` and `!==`** are as `==` and `!=`.
+- **The typed part filters values** by the rule of 15, not by "contains" of the Conditions reference.
+- **No offer** where a value would be an argument too many, where the names of a function stand, and outside of a function.
+- **Messages for the page** have at most 300 characters: the middle of a longer one is left out. Control characters in them are written as escapes. All cases of the reference are shorter and have none.
+
+## Patterns
+
+An analysis runs at each key, and 16 valid patterns can take 1.8 s and 183 MiB to compile. So the analysis remembers of each pattern whether it can be read, and what is wrong with it, not the compiled form. It compiles new ones one at a time, and gives the reader a text in which every known pattern is replaced by a cheap one of the same length that is as good or as bad.
+
+## Task 1: the query from the fields
+
+Files: `src/query/analysis.rs`, `src/query/analysis/first.rs`, `tests/queries_analysis.rs`.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_query_from_the_fields` | profiles with 1, 3 and 4 fields, `user-agent`, `__proto__`, a name with quotes and a line break, `items[].price`, `user.id`; none; 1,001; 1,000 with names of 200 bytes | the texts of the reference, 12.4; each compiles and gives the columns; the three errors |
+
+Commit: `feat: make a query from the fields`
+
+## Task 2: the analysis
+
+Files: `src/query/analysis.rs`, `src/query/analysis/{reading,colours,structure,known,complete}.rs`, `tests/queries_analysis.rs`.
+
+| Test | Input | Result |
+|---|---|---|
+| `every_place_has_its_offers` | each row of the reference, 15.1, with a profile of `events` | labels and `insert` in order; the text with the offer put in is what is meant |
+| `the_typed_part_filters` (added) | beginnings, parts behind `_`, `-` and a capital letter, other case, the whole name, more than 100 | the order; the whole name is left out; 100 |
+| `offers_follow_the_steps` | `$.map(r => ({a: r.user})).map(x => x.a.` | the fields of `user` |
+| `items_of_a_list` | `$.flatMap(r => r.items.filter(i => i.qty > 1).map(i => i.` | the fields of `items[]` |
+| `what_is_known_of_a_value` (added) | each form of the reference, 15.2, and forms beside it | members and methods |
+| `a_name_that_is_no_word` | `r.us` with the field `user-agent` | `["user-agent"]` in place of `.us` |
+| `an_offer_can_be_taken` (proptest) | random queries cut at every place, each offer put in | the text has no new error before the place; outside of a template it can be ended to a query |
+| `a_long_text_fits_the_stack` | the longest text of `a+a+…`, of `r.a.a…`, and 256 KiB of `(`; long chains of steps and nested functions (added) | an answer, on a thread with `STACK_BYTES` |
+| `an_unfinished_text_has_colours` | each case of the cases file, cut at every place; the few long ones at some places | tokens in order, never a panic |
+| `every_token_has_its_colour` (added) | each row of the reference, 2.2 | the kinds |
+| `the_error_is_that_of_the_reader` | all cases, with and without a table | as `compile` and `columns`; `None` for a blank text |
+| `patterns_are_as_the_reader_has_them` (added) | good, bad and too large ones, 17 of them, in an open template, with characters outside ASCII, each twice | as `compile` |
+| `a_message_fits_the_page` (added) | a name of 256 KiB, a control character | at most 300 characters; an escape |
+| `whole_records` | `r => r`, `{...r}`, `Object.keys(r)`, `r[x]`, `r == 1`, `{...r.a}`, `"a" in r` | `false`, `true` four times, `false`, `true` |
+
+Commit: `feat: analyse a query for the editor`
