@@ -228,7 +228,9 @@ async function pressUntil(page: Page, key: string, label: string): Promise<void>
   throw new Error(`${key} does not lead to ${label}, but to ${await focused()}`);
 }
 
-test('manages sessions by keyboard', async ({ page, run }, testInfo) => {
+test('manages sessions by keyboard', async ({ page, run, browserName }, testInfo) => {
+  // Safari on macOS goes to buttons with this key only.
+  const next = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
   const path = write(testInfo.outputPath('files', 'logs.jsonl'), 'logs');
   await openPage(page, await run({ files: [path] }));
   const { keyboard } = page;
@@ -236,7 +238,7 @@ test('manages sessions by keyboard', async ({ page, run }, testInfo) => {
   const names = list.getByRole('option').locator('.name');
   /** `More` of the row that has the focus, and an entry of it. */
   const choose = async (label: string) => {
-    await pressUntil(page, 'Tab', 'More');
+    await pressUntil(page, next, 'More');
     await keyboard.press('Enter');
     await expect(page.getByRole('menu')).toBeVisible();
     await pressUntil(page, 'ArrowDown', label);
@@ -254,7 +256,7 @@ test('manages sessions by keyboard', async ({ page, run }, testInfo) => {
 
   await keyboard.press('Shift+S');
   await expect(list).toContainText('No sessions yet');
-  await pressUntil(page, 'Tab', 'New session…');
+  await pressUntil(page, next, 'New session…');
   await keyboard.press('Enter');
   await typeName('New session', 'one');
   await expect(sessionButton(page)).toContainText('one');
@@ -283,7 +285,7 @@ test('manages sessions by keyboard', async ({ page, run }, testInfo) => {
   await expect(list.getByRole('option', { name: /^uno/ })).toBeFocused();
   await choose('Delete…');
   await expect(dialog(page, 'Delete uno?')).toBeVisible();
-  await pressUntil(page, 'Tab', 'Delete');
+  await pressUntil(page, next, 'Delete');
   await keyboard.press('Enter');
   await expect(names).toHaveText(['due']);
   await expect(list.getByRole('option', { name: /^due/ })).toBeFocused();
