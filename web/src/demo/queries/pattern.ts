@@ -6,7 +6,7 @@
 import { utf8Length } from '../text.ts';
 
 const NOT_VALID = 'This regular expression is not valid';
-const TOO_LARGE = 'This regular expression is too large';
+export const TOO_LARGE = 'This regular expression is too large';
 const LOOK_AROUND = 'Look-around such as (?=…) is not supported';
 const BACK_REFERENCE = 'Back-references such as \\1 are not supported';
 

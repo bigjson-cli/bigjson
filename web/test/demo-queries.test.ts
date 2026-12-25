@@ -84,6 +84,73 @@ describe('reading', () => {
     expect(columnsOf(parse(list)).map(({ name }) => name)).toEqual(['a.b']);
   });
 
+  it('the names of the columns have at most 4 MiB', () => {
+    // 64 columns below a long name of two bytes for each letter, and one that fills up.
+    const long = 'é'.repeat(32_000);
+    const query = (last: number, more = '') => {
+      const names = Array.from({ length: 64 }, (_, at) => `${String.fromCodePoint(0x4e00 + at)}: 1`);
+      return `$.map(r => r).map(r => ({${long}: {${names.join()}}, ${'x'.repeat(last)}: 1${more}}))`;
+    };
+    const left = 4 * 1024 * 1024 - 64 * (64_000 + 1 + 3);
+    expect(columnsOf(parse(query(left)))).toHaveLength(65);
+    const error = { message: 'The names of these columns are too long', start: 14, end: 17 };
+    expect(errorOf(query(left + 1), 'csv')).toEqual(error);
+    expect(errorOf(query(left + 1))).toBeNull();
+    expect(errorOf(query(left, ', y: 1'), 'csv')).toEqual(error);
+    // At one column the length goes before a doubled name, and the number before both.
+    const doubled = `, "${long}.一": 1`;
+    expect(errorOf(query(left, doubled), 'csv')).toEqual(error);
+    expect(errorOf(query(1, doubled), 'csv')?.message).toMatch(/^Two columns have the name/);
+    const many = Array.from({ length: 9_999 }, (_, at) => `c${at}: 1`).join();
+    const wide = `$.map(r => ({${many}, a: {b: 1}, "a.b": 1}))`;
+    expect(errorOf(wide, 'csv')?.message).toBe('A table can have at most 10,000 columns');
+  });
+
+  it('a slash behind a character that starts no token begins a pattern', () => {
+    expect(errorOf('$.map(r => `${# /`/}`)')).toEqual({ message: 'Unexpected "#"', start: 14, end: 15 });
+    // Behind anything else that cannot be read it divides.
+    expect(errorOf('$.map(r => `${01 /`/}`)')?.message).toMatch(/^Missing closing/);
+  });
+
+  it('a name with a hyphen goes on through numbers', () => {
+    for (const [value, name] of [
+      ['r.a-b-1.5', 'a-b-1'],
+      ['r.a-b-1e+5', 'a-b-1e'],
+      ['r.a-b-2.5-c', 'a-b-2'],
+      ['r.a-b-c - 1', 'a-b-c'],
+      ['r.a-b--1', 'a-b'],
+    ]) {
+      const message = `Unknown name "b". Write r["${name}"] for a name with a hyphen`;
+      expect(errorOf(`$.map(r => ${value})`)?.message).toBe(message);
+    }
+  });
+
+  it('a hint counts characters', () => {
+    expect(errorOf('$.map(r => r.l.reduce((ab𝒳, b) => ab))')?.message).toBe(
+      'Unknown name "ab". Did you mean "ab𝒳"?',
+    );
+    // In lower case the name has three characters, but as it is written two.
+    expect(errorOf('$.map(İr => r)')?.message).toBe('Unknown name "r".');
+    // Long names are no more work than they are long.
+    const long = 'a'.repeat(100_000);
+    expect(errorOf(`$.map(${long}b => ${long})`)?.message).toBe(
+      `Unknown name "${long}". Did you mean "${long}b"?`,
+    );
+  });
+
+  it('a pattern has at most 8 KiB', () => {
+    const query = (body: string, flags = '') => `$.map(r => /${body}/${flags}.test(r))`;
+    const message = 'This regular expression is too large';
+    expect(errorOf(query('a'.repeat(8 * 1024)))).toBeNull();
+    expect(errorOf(query('a'.repeat(8 * 1024 + 1)))).toEqual({ message, start: 11, end: 8 * 1024 + 14 });
+    expect(errorOf(query('é'.repeat(4 * 1024)))).toBeNull();
+    expect(errorOf(query('é'.repeat(4 * 1024 + 1)))?.message).toBe(message);
+    // It goes before what is wrong in it, and behind the number of patterns.
+    expect(errorOf(query('('.repeat(8 * 1024 + 1), 'gg'))?.message).toBe(message);
+    const seventeen = `$.map(r => [${'/a/.test(r), '.repeat(16)}/${'a'.repeat(9_000)}/.test(r)])`;
+    expect(errorOf(seventeen)?.message).toBe('This query has more than 16 regular expressions');
+  });
+
   it('a long chain is flat', () => {
     for (const { query } of LONG_CHAINS) {
       const steps = parse(query);
@@ -720,6 +787,12 @@ describe('running', () => {
         message: 'The value must be JSON: text needs double quotes',
       }),
     );
+    // Also when there is no query, for which it says nothing.
+    for (const format of ['jsonl', 'json', 'csv'] as const) {
+      expect(() => openExport({ format, query: '$', missing })).toThrow(
+        expect.objectContaining({ code: 'bad_request' }),
+      );
+    }
     // The fields come from the profile, which is not known here.
     expect(refusal({ format: 'csv' })).toEqual([
       'query',

@@ -6,7 +6,6 @@
 // the levels that the reference counts, of which there are 200.
 import type { TextRange } from '../../protocol/index.ts';
 import { QUERY_BYTES, QUERY_DEPTH } from '../limits.ts';
-import { hint } from '../query.ts';
 import { utf8Length } from '../text.ts';
 import { FUNCTION_WORDS, type Lexeme, QueryError, read, STATEMENTS } from './lexer.ts';
 import { type NumberValue, numberOf, type Sign } from './number.ts';
@@ -171,14 +170,52 @@ const canBeName = (word: string): boolean =>
 const noStatements = (word: string): string =>
   `"${word}" is not part of this language: a query has no statements`;
 
-/** The hint of the Conditions reference, 12.3. The distance is taken in lower case. */
+/** Words with a `-` between two of them. Digits begin one here too. */
+const HYPHENED = /[\p{L}\p{N}_$]+(?:-[\p{L}\p{N}_$]+)*/uy;
+
+/** A hint is given up to this distance. */
+const HINT_DISTANCE = 2;
+
+/**
+ * The hint of the Conditions reference, 12.3. The distance is taken in lower case, and counts
+ * characters. The length of a name is that of the name as it is written.
+ */
 function hintFor(word: string, known: readonly string[]): string {
-  const lower = known.map((name) => name.toLowerCase());
-  const found = hint(word.toLowerCase(), lower);
-  const at = lower.findIndex((name) => found === hintText(name));
-  return at < 0 ? '' : hintText(known[at] as string);
+  const lower = Array.from(word.toLowerCase());
+  let nearest: string | undefined;
+  let least = HINT_DISTANCE + 1;
+  for (const name of known) {
+    const edits = distance(lower, Array.from(name.toLowerCase()));
+    if (edits < least) [nearest, least] = [name, edits];
+  }
+  const lengthOf = (name: string) => Array.from(name).length;
+  if (nearest === undefined || least >= lengthOf(nearest)) {
+    const start = word.toLowerCase();
+    nearest = known.find((name) => lengthOf(name) > 2 && start.startsWith(name.toLowerCase()));
+  }
+  return nearest === undefined ? '' : ` Did you mean "${nearest}"?`;
 }
-const hintText = (name: string): string => ` Did you mean "${name}"?`;
+
+/**
+ * How many characters to put in, take out or replace. Above `HINT_DISTANCE` it only says so: then
+ * no more than a few places of each row matter, and names of 100,000 letters are compared at once.
+ */
+function distance(from: readonly string[], to: readonly string[]): number {
+  const far = HINT_DISTANCE + 1;
+  if (Math.abs(from.length - to.length) > HINT_DISTANCE) return far;
+  let row = new Map(Array.from({ length: far }, (_, at) => [at, at]));
+  const at = (cells: Map<number, number>, place: number) => cells.get(place) ?? far;
+  for (let line = 1; line <= from.length; line++) {
+    const next = new Map<number, number>();
+    const last = Math.min(to.length, line + HINT_DISTANCE);
+    for (let place = Math.max(0, line - HINT_DISTANCE); place <= last; place++) {
+      const changed = place === 0 ? far : at(row, place - 1) + Number(from[line - 1] !== to[place - 1]);
+      next.set(place, Math.min(changed, at(row, place) + 1, at(next, place - 1) + 1));
+    }
+    row = next;
+  }
+  return at(row, to.length);
+}
 
 // ------------------------------------------------------------------ parser
 
@@ -731,15 +768,9 @@ class Parser {
     const { start, link, end } = this.#path;
     if (minus?.text !== '-' || minus.end !== token.start || minus.start !== end) return null;
     const member = this.#lexemes[at - 2] as Lexeme;
-    let last = token;
-    for (let i = at + 1; ; i += 2) {
-      const [sign, next] = [this.#lexemes[i], this.#lexemes[i + 1]];
-      if (sign?.text !== '-' || sign.start !== last.end || next?.start !== sign.end) break;
-      if (next.kind !== 'word' && next.kind !== 'number') break;
-      last = next;
-    }
-    const name = JSON.stringify(this.#text.slice(member.start, last.end));
-    return ` Write ${this.#text.slice(start, link)}[${name}] for a name with a hyphen`;
+    HYPHENED.lastIndex = member.start;
+    const [name] = HYPHENED.exec(this.#text) ?? [];
+    return ` Write ${this.#text.slice(start, link)}["${name}"] for a name with a hyphen`;
   }
 
   /** The name of a function that begins with a word: `Math.floor` is three pieces. */

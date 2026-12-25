@@ -666,7 +666,10 @@ export interface OpenExport {
  */
 export function openExport(settings: ExportSettings): OpenExport {
   const { format, query = '', missing = 'omit', guard = true, excel = false } = settings;
-  if (isAll(query)) return openWithoutQuery(format);
+  if (isAll(query)) {
+    if (missing !== 'omit') missingOf(missing.value);
+    return openWithoutQuery(format);
+  }
   const steps = parse(query);
   const columns = format === 'csv' || format === 'tsv' ? columnsOf(steps) : null;
   const run = buildSteps(steps);

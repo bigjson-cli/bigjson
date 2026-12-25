@@ -2,8 +2,9 @@
 // section 2). It is written from the reference, and not from the program: only then does a
 // case that both pass say something.
 import type { TextRange, Token, TokenKind } from '../../protocol/index.ts';
-import { QUERY_PATTERNS } from '../limits.ts';
-import { readPattern } from './pattern.ts';
+import { QUERY_PATTERN_BYTES, QUERY_PATTERNS } from '../limits.ts';
+import { utf8Length } from '../text.ts';
+import { readPattern, TOO_LARGE } from './pattern.ts';
 
 /** Why a text is no query, or gives no columns. The places count UTF-16 units. */
 export class QueryError extends Error {
@@ -214,6 +215,7 @@ class Lexer {
     } else if (!symbol) {
       const found = characterAt(text, at);
       this.#bad(`Unexpected "${found}"`, at + found.length);
+      this.#last = undefined; // it stands for no value
     } else {
       this.#add('symbol', at + symbol.length);
       if (symbol === '{') this.#braces.push(null);
@@ -251,7 +253,8 @@ class Lexer {
       this.#bad(`This query has more than ${QUERY_PATTERNS} regular expressions`, end);
       return;
     }
-    const pattern = readPattern(text.slice(this.#at + 1, bodyEnd - 1), flags);
+    const body = text.slice(this.#at + 1, bodyEnd - 1);
+    const pattern = utf8Length(body) > QUERY_PATTERN_BYTES ? TOO_LARGE : readPattern(body, flags);
     if (typeof pattern === 'string') this.#bad(pattern, end);
     else this.#add('pattern', end, { pattern });
   }
