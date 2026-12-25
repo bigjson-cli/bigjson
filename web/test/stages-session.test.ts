@@ -1483,10 +1483,11 @@ it('a filter that is called back while the right records come', async () => {
   session.on('filter', () => place.isBroken && broken.push(true));
   hold();
   await change(edit(2, 'n > 799'));
-  const wrong = session.setFilter('n >');
+  const first = session.setFilter('n < 870');
+  session.callBackFilter();
   backend.release();
   hold();
-  await wrong;
+  await first;
   // The page asks for the right records by itself.
   await until(() => place.opening?.text === '', 'the next view');
   const entered = session.setFilter('n < 850');
@@ -1495,6 +1496,30 @@ it('a filter that is called back while the right records come', async () => {
   expect(await entered).toBe(false);
   await until(() => place.count?.matched === 100, 'the right records');
   expect(broken).toEqual([]);
+});
+
+it('many changes on the way ask for the right records once', async () => {
+  const { stages, place, backend, change, session, notices } = await show([add(ODD), add('n > 100', 1)]);
+  await stages.show(2);
+  const late: ServerMessage[] = [];
+  backend.keepsBack = (message) =>
+    'view' in message && typeof message.view === 'object' && late.push(message) > 0;
+  const went = stages.show(1);
+  const entered = session.setFilter('n < 5');
+  await until(() => late.length === 2, 'both views');
+  backend.push(late[0] as ServerMessage);
+  await went;
+  await change(edit(2, 'n > 799'));
+  for (const name of ['a', 'b', 'c']) await change({ kind: 'rename', stage: 2, name });
+  const asked = backend.count('view.open');
+  backend.reply = ({ op }) => (op === 'view.open' ? failure('internal', 'Broken.') : undefined);
+  session.callBackFilter();
+  backend.push(late[1] as ServerMessage);
+  expect(await entered).toBe(false);
+  await until(() => place.isBroken, 'the fault');
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(backend.count('view.open')).toBe(asked + 1);
+  expect(notices).toEqual(['Broken.']);
 });
 
 it('text that was typed and deleted does not come back', async () => {
