@@ -1560,6 +1560,37 @@ describe('the text of before is typed again', () => {
   });
 });
 
+it('"Show in context" leaves a draft behind, also after other ways', async () => {
+  const shown = await show([add(ODD), add('n > 100', 1)]);
+  const { session, stages, place } = shown;
+  await stages.show(1);
+  await stages.show(2);
+  await settle();
+  session.draftFilter('n < 400');
+  await session.showInContext(shown.line(0));
+  expect(place).toMatchObject({ stage: 1, draft: '', filter: { text: '' } });
+});
+
+it('the filter of a stage is entered on the way to another one', async () => {
+  const { session, stages, place, backend } = await show([add(ODD), add('n > 100')]);
+  await stages.edit(1);
+  session.callBackFilter();
+  const late: ServerMessage[] = [];
+  backend.keepsBack = (message) =>
+    'view' in message && typeof message.view === 'object' && late.push(message) > 0;
+  const went = stages.show(2);
+  const entered = session.setFilter(ODD);
+  await until(() => late.length === 2, 'both views');
+  backend.keepsBack = () => false;
+  for (const message of late) {
+    backend.push(message);
+    await settle();
+  }
+  await went;
+  expect(await entered).toBe(true);
+  expect(place).toMatchObject({ stage: 2, draft: ODD, isDraft: false, filter: { text: ODD } });
+});
+
 it('what the page puts into the bar was not typed', async () => {
   // The answer to an edit empties the bar while another action waits.
   const { session, stages, place, backend } = await show([add(ODD), add('n > 100')]);
@@ -2122,6 +2153,14 @@ it('nothing is said over old records when the connection or the file has gone', 
     expect(broken).toEqual([]);
     if (isFile) expect(backend.count('view.open')).toBe(asked);
   }
+});
+
+it('a sign of two units is not cut in the middle', async () => {
+  const { stages, change, notices } = await show([add(ODD)]);
+  await change({ kind: 'rename', stage: 1, name: `${'a'.repeat(59)}😀😀` });
+  await stages.show(1);
+  await change(remove(1));
+  expect(notices).toEqual([gone(`${'a'.repeat(59)}…`)]);
 });
 
 it('a long label is cut in the message', async () => {

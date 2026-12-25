@@ -268,9 +268,7 @@ export class Stages {
     place.goTo(stage);
     place.left.delete(gone);
     place.filter = stage === null ? null : { text: '', highlights: [], unindexed: [] };
-    const bar = this.#barOf(place);
-    bar.stage = stage;
-    bar.draft = draft;
+    this.#barOf(place).draft = draft;
     if (draft !== '') place.refused = refused;
   }
 
@@ -281,7 +279,7 @@ export class Stages {
       place.opening = null;
     } else if (!windows && !opening && !failed) {
       return; // it is opened when somebody looks at it
-    } else if (!(await this.#open(place, stage, this.#barOf(place).since ?? UNKNOWN))) {
+    } else if (!(await this.#open(place, stage, this.#barOf(place).since ?? 0))) {
       return;
     }
     this.#host.changed(place);
@@ -289,9 +287,10 @@ export class Stages {
 
   /**
    * `StageHost.open`. When it ends without this view, records of another chain do not pass for
-   * right. `since`: the writes to the bar before the user asked for this.
+   * right. `since`: the writes to the bar before the user asked for this. When
+   * nobody knows, all of them count, and what was typed stays.
    */
-  #open(place: TabPlace, stage: Shown, since: number): Promise<boolean> {
+  #open(place: TabPlace, stage: Shown, since = 0): Promise<boolean> {
     const request = { stage, isOpen: Promise.resolve(false) };
     this.#openings.set(place, request);
     request.isOpen = this.#asked(place, request, since);
@@ -337,7 +336,7 @@ export class Stages {
     const { client } = this.#host;
     if (!place.windows || this.#hasRecords(place) || client.state !== 'open' || !this.#isOpen(place)) return;
     if (isUntried) {
-      await this.#open(place, place.stage, UNKNOWN);
+      await this.#open(place, place.stage);
     } else {
       place.isBroken = true;
       this.#host.changed(place);
@@ -479,8 +478,8 @@ export class Stages {
     const { writes } = bar; // the way there can have emptied the bar
     if (!(await going) || !this.#isOn(way, place)) return;
     const stage = place.stages.find((one) => one.id === id);
-    // With a filter, applied or on its way, the user has gone on.
-    if (!stage || place.stage !== id || place.filter?.text || place.opening?.text) return;
+    // With a filter in the bar the user has gone on.
+    if (!stage || place.stage !== id || place.filter?.text) return;
     place.editing = id;
     // What was typed since stands there already, also when that is nothing.
     if (bar.writes === writes) this.#fill(place, stage.text);
@@ -607,7 +606,7 @@ export class Stages {
     const isEmpty = !place.filter?.text && place.draft === '';
     if (!isEmpty && !(await this.#host.enterFilter(''))) return false;
     // `enterFilter` has opened a view when it had to, and with the chain of now.
-    return this.#hasRecords(place) || this.#open(place, stage, UNKNOWN);
+    return this.#hasRecords(place) || this.#open(place, stage);
   }
 
   /** From the first action on, each write to `place.draft` is counted. */
@@ -630,7 +629,7 @@ export class Stages {
   /** The filter of the stage that is edited stands in the bar, and the user has not touched it. */
   #isFilled(place: TabPlace): boolean {
     const { filled, writes } = this.#barOf(place);
-    return place.editing !== null && filled?.writes === writes;
+    return filled?.writes === writes;
   }
 
   #newWay(): symbol {
@@ -709,16 +708,13 @@ interface Bar {
   draft: string;
   /** How often the user has written there. Also the same text: it was typed again, or entered. */
   writes: number;
-  /** The writes before the user set out for the stage that is on its way. `null`: for none, as far as is known here. */
+  /** The writes before the user set out for the stage that is on its way. `null`: for none here. */
   since: number | null;
   /** The filter of a stage that the page has put there, and the writes before that. */
   filled: { text: string; writes: number } | null;
   /** Where the user is. */
   stage: Shown;
 }
-
-/** Nobody here knows what was typed since. So what stands in the bar stays there. */
-const UNKNOWN = -1;
 
 /**
  * Whether a text was typed before or after an action began, the text does not say: it can be
