@@ -98,16 +98,24 @@ function tellRefusal(session: Session, error: RequestError, name: string): void 
 }
 
 /**
- * The question before something is lost or cut off: the server has said `busy`. What
- * it is, the page sees from its files: standard input that still arrives, or a copy of
- * it that no session has. Else it is an export.
+ * Whether the server has said `busy` because the open session cannot be written, so that
+ * leaving it loses something. Only its sentence tells.
  */
-function askBusy(session: Session, go: () => void): void {
+const isUnsaved = ({ message }: RequestError): boolean => message.includes(' cannot be saved: ');
+
+/**
+ * The question before something is lost or cut off: the server has said `busy`. When the
+ * open session cannot be saved, the server's sentence says so. Else the page sees from its
+ * files what it is: standard input that still arrives, or a copy of it that no session
+ * has. Else it is an export.
+ */
+function askBusy(session: Session, error: RequestError, go: () => void): void {
   const piped = session.files.filter(({ info }) => info.input !== undefined);
   const isArriving = piped.some(({ info }) => info.input === 'arriving');
   const isLost = !session.saved && piped.length > 0;
-  const [title, texts, label] =
-    isArriving || isLost
+  const [title, texts, label] = isUnsaved(error)
+    ? ['The session cannot be saved', [error.message], 'Switch anyway']
+    : isArriving || isLost
       ? [
           'Standard input is open',
           [
@@ -127,11 +135,15 @@ function askBusy(session: Session, go: () => void): void {
 /** The sessions that a switch is out for, so that a second press sends nothing. */
 const going = new WeakMap<Session, Set<SessionId | null>>();
 
-/** Opens a session from anywhere, or leaves it with `null`: it asks, and tells what fails. */
+/**
+ * Opens a session from anywhere, or leaves it with `null`: it asks, and tells what fails.
+ * `isSaved` is false when the user knows that the one that is left cannot be saved.
+ */
 export async function switchTo(
   session: Session,
   to: { id: SessionId; name: string } | null,
   force = false,
+  isSaved = true,
 ): Promise<void> {
   const left = session.saved;
   if ((to?.id ?? null) === (left?.id ?? null)) return;
@@ -143,10 +155,11 @@ export async function switchTo(
   const error = await switchesOf(session).during(to?.name ?? null, () => session.openSession(id, force));
   out.delete(id);
   if (!error) {
-    if (!to && left) toast(`Left ${left.name}. Everything in it is saved.`);
+    if (!to && left) toast(`Left ${left.name}.${isSaved ? ' Everything in it is saved.' : ''}`);
     return;
   }
-  if (error.code === 'busy' && !force) askBusy(session, () => void switchTo(session, to, true));
+  if (error.code === 'busy' && !force)
+    askBusy(session, error, () => void switchTo(session, to, true, !isUnsaved(error)));
   else tellRefusal(session, error, to?.name ?? left?.name ?? '');
 }
 
@@ -260,6 +273,30 @@ const withoutExtension = (name: string): string => {
   return dot > 0 ? name.slice(0, dot) : name;
 };
 
+/**
+ * The question takes the place of the dialog that has asked for a new session. Who has
+ * closed that is asked nothing.
+ */
+function askInstead(
+  session: Session,
+  dialog: ReturnType<typeof openDialog>,
+  error: RequestError,
+  name: string,
+  files: 'current' | 'none',
+): void {
+  if (!dialog.el.isConnected) return;
+  dialog.close();
+  askBusy(session, error, () => {
+    const create = () => session.createSession(name, files, true);
+    // The page says what is being opened only when the files go.
+    const made =
+      files === 'none' ? switchesOf(session).during(name, create) : create().then(() => null, asError);
+    void made.then((failure) => {
+      if (failure) tellRefusal(session, failure, name);
+    });
+  });
+}
+
 function openSaveAs(session: Session): void {
   const field = nameField(withoutExtension(session.active?.info.name ?? ''));
   const copying = h('p.form-note', { role: 'status', hidden: true });
@@ -290,6 +327,10 @@ function openSaveAs(session: Session): void {
     },
     explain(error) {
       if (error.code !== 'busy' || force) return field.explain(error);
+      if (isUnsaved(error)) {
+        askInstead(session, form.dialog, error, field.input.value.trim(), 'current');
+        return null;
+      }
       force = true;
       question.textContent = PIPE_QUESTION;
       question.hidden = false;
@@ -348,23 +389,14 @@ function openNewSession(session: Session): void {
     },
     explain(error) {
       if (error.code !== 'busy' || (sent === 'current' && force)) return field.explain(error);
-      // Who has closed the dialog is asked nothing.
-      if (!form.dialog.el.isConnected) return null;
-      if (sent === 'current') {
+      if (sent === 'current' && !isUnsaved(error)) {
+        // Who has closed the dialog is asked nothing.
+        if (!form.dialog.el.isConnected) return null;
         force = true;
         showForce();
         return null;
       }
-      const name = field.input.value.trim();
-      // The question takes the place of this dialog.
-      form.dialog.close();
-      askBusy(session, () => {
-        void switchesOf(session)
-          .during(name, () => session.createSession(name, 'none', true))
-          .then((failure) => {
-            if (failure) tellRefusal(session, failure, name);
-          });
-      });
+      askInstead(session, form.dialog, error, field.input.value.trim(), sent);
       return null;
     },
   });
