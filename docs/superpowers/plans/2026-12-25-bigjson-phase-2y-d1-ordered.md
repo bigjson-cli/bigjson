@@ -20,14 +20,14 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 | `src/save/ordered/preview.rs` (new) | `first_outputs` | 4 |
 | `src/save/ordered/tests.rs` (new) | The property test over the real containers with chunks of a few bytes | 2 |
 | `src/save/sink.rs` (new), `src/save/records.rs`, `src/save.rs` | One buffered writer for files and streams; the way of a new file to its name, shared by both exports | 3 |
-| `tests/usage_ordered.rs` (new) | The tests from outside | 2, 3, 4 |
+| `tests/usage_ordered.rs`, `tests/ordered_support/mod.rs` (new) | The tests from outside, and their container, makers and frames | 2, 3, 4 |
 | `benches/export.rs` | The measurements | 5 |
 
 ## Decisions left to the package
 
 - **How the threads end when the writer has failed.** The threads get a signal of their own, not that of the caller. The writer sets it when it fails, when the caller's signal is set, when an output of the caller panics, and at the end; every wait of a thread looks at it. All threads run inside `std::thread::scope`, so none is left when `export_made` returns, also after a panic. The first error counts; when the caller has cancelled, the answer is `Cancelled`.
 - **Whether chunks are read through `walk` or in larger pieces.** Through `walk`, or `pick` for at most 64 records of a list, as a pass does for the records that an index leaves open. A chunk of 4 MiB is large enough that taking the next one costs nothing that can be measured, and `walk` indexes the file on its way.
-- **The 8 MiB:** kept, or changed by the measurement of task 5. The number is a private constant.
+- **The 8 MiB:** kept, by the measurement of task 5. It is a private constant of `src/save/ordered/desk.rs`.
 
 ## Further decisions
 
@@ -64,11 +64,12 @@ In `tests/usage_ordered.rs`, over a container of the test that cuts the records 
 | `memory_stays_bounded` | 200 chunks, each output 20 times its record, the first chunk held at a gate | at most 8 MiB and one record's outputs for each thread; counted by the maker |
 | `large_records_do_not_wait_for_each_other` (added) | many records above 16 MiB in chunks behind a held one | it ends; the memory is bounded; the order is right |
 | `it_can_be_stopped` | the signal set in a maker, in `progress`, while the writer waits | `Cancelled`; no file; all threads have ended |
+| `a_tested_chunk_is_not_walked` (added) | a pass that is done, with many, a few and no matches in a chunk, and a test that panics | the chunk with many is walked, records of those with a few are picked, the others are not read; nothing is tested |
 | `a_panic_is_a_fault` | a maker, a test and a `ReadAt` that panic; `progress` that panics (added) | `Fault`; no file; no thread is left; the panic goes on to the caller, and no thread is left |
 | `a_changed_file_ends_it` | the file gets shorter; the pass is told to forget it (added) | `Changed`; no file |
 | `progress_goes_up` | 10 chunks | from above 0 to 1, never down, on the thread that called |
 
-In `src/save/ordered/tests.rs`: `small_chunks_give_the_same_bytes` (added, proptest): lines, lists and objects in the real containers with chunks and reads of a few bytes, indexed before, beside, or by the export alone; every choice; a file that grows meanwhile.
+In `src/save/ordered/tests.rs`: `small_chunks_give_the_same_bytes` (added, proptest): lines, lists and objects in the real containers with chunks and reads of a few bytes, indexed before, beside, or by the export alone; every choice; a file that grows meanwhile. `a_line_that_goes_on_is_tested_again` (added): the last line matched without its line end, and has gone on when it is read. In `src/save/ordered/desk.rs`: `room_is_shared`, `one_thread_is_never_ahead` (added): who may go on, step by step, without a thread.
 
 Commit: `feat: make outputs on several threads and write them in order`
 
@@ -93,7 +94,7 @@ Commit: `feat: export to a stream`
 | `a_preview_ends_at_its_limits` | records, outputs (also in the middle of a record), bytes; a cut inside a character; `matches` that gives `None` early | the text, the numbers, `is_all` |
 | `a_preview_asks_for_no_more_than_it_needs` | matches that count their answers | no question after a limit |
 | `a_preview_leaves_out_what_an_export_leaves_out` (added) | broken, failed and too large records; members with their names | the numbers; the names reach the maker |
-| `records_as_they_are_equal_export` (proptest) | `AsIs` through `export_made` against `export`, both formats, records up to 64 MiB | equal |
+| `records_as_they_are_equal_export` (proptest) | `AsIs` through `export_made` against `export`, both formats, records of generated values; `large_records_as_they_are_equal_export` (added): records of 17 and of exactly 64 MiB | equal |
 
 Commit: `feat: make the beginning of an export`
 
@@ -102,3 +103,27 @@ Commit: `feat: make the beginning of an export`
 `benches/export.rs` on 400 MiB of lines like those of `events`: `export`; `export_made` with `AsIs`, `Every`; with `Matching` and a known pass; on 1, 3 and all threads. By hand: the same with 1, 2, 4, 8 and 16 MiB in place of the 8 MiB. Then `every_choice_gives_the_same_bytes` once with 20,000 cases.
 
 Commit: `test: measure exports with a maker`
+
+**Result.** 1,323,888 lines, 400 MiB, 4 virtual cores (Intel Xeon, 2.10 GHz), Linux; the file is in the memory of the system. Milliseconds, the median of 5 runs. "To a file" includes bringing it to the disk, which is most of that time. The memory is the highest of the whole program.
+
+| | Threads | To a file | To nowhere | Memory |
+|---|---|---|---|---|
+| `export`, every record | 1 | 593 | 268 | 9 MB |
+| `export`, matches of a pass that is done (1 in 10) | 1 | 229 | 193 | 10 MB |
+| `export_made`, `AsIs`, `Every` | 1 | 407 | 177 | 12 MB |
+| | 3 | 387 | 91 | 56 MB |
+| | 4 | 405 | 76 | 78 MB |
+| `export_made`, `AsIs`, `Matching` with that pass | 1 | 155 | 127 | 15 MB |
+| | 3 | 76 | 41 | 19 MB |
+| | 4 | 69 | 34 | 20 MB |
+| `export_made`, `AsIs`, `Matching` without a pass | 1 | 271 | 248 | 14 MB |
+| | 3 | 126 | 82 | 16 MB |
+| | 4 | 107 | 66 | 19 MB |
+
+What may wait for each thread, with every record, to nowhere:
+
+| | 1 MiB | 2 MiB | 4 MiB | 8 MiB | 16 MiB |
+|---|---|---|---|---|---|
+| 3 threads | 157 | 114 | 92 | 88, 95 | 80 |
+| 4 threads | 165 | 122 | 67, 77 | 79, 69 | 73 |
+| Memory with 4 threads | 15 MB | 23 MB | 47 MB | 80 MB | 138 MB |
