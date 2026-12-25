@@ -1463,6 +1463,31 @@ it('a start that puts nothing in keeps the refusal that is shown', async () => {
   expect([fieldSays(), preview().classList.contains('stale')]).toEqual(['No such step', true]);
 });
 
+it('a start that answers after a refusal still has the query checked', async () => {
+  const { backend, query, fieldSays, dialog, enabled, area } = await exporting();
+  useClock();
+  await pass(1_000);
+  holding(backend, 'query.analyze');
+  query('$.map(r => nothing)');
+  await pass(100);
+  // The answer of `Start from the fields` comes last, after that of the preview.
+  let start: number | undefined;
+  backend.keepsBack = (message) => 're' in message && message.re === start;
+  backend.reply = ({ id, op }) => {
+    if (op === 'query.analyze') start = id;
+    return undefined;
+  };
+  button('Start from the fields', dialog()).click();
+  press('ArrowLeft', area()); // the key wins: nothing is put in
+  await pass();
+  backend.release(); // the question of the field, which the start has overtaken
+  await pass(1_000);
+  expect(fieldSays()).toContain('Unknown name "nothing".');
+  backend.letIn();
+  await pass(1_000);
+  expect([enabled(), fieldSays()?.includes('Unknown name "nothing".')]).toEqual([[false, false], true]);
+});
+
 it('a late refusal of a table with the fields of before is not shown', async () => {
   const { backend, session, choose, fieldSays } = await exporting({ file: wide(), filter: '' });
   useClock();
@@ -1539,14 +1564,21 @@ const QUERIES = [
   ...[`$.map(r => r.n)${LONG}`, `$.nope(r => r)${LONG}`],
 ];
 
-it('random steps: the dialog shows what the server was asked and answered', {
-  timeout: 120_000,
-}, async () => {
+/**
+ * Random steps in the dialog, on a page of its own: the answers are held and let go in any
+ * order, previews are refused and accepted again, the connection is lost. At each quiet
+ * moment what the dialog shows is what the server was asked and answered. One seed alone:
+ * `SEED=<n> npx vitest run test/bulk.test.ts -t 'random steps'`.
+ */
+async function randomSteps(seed: number): Promise<void> {
+  const random = seeded(seed);
   let isHolding = false;
   const held: (() => void)[] = [];
   /** The answers that have arrived, by the id of their request. */
   const answers = new Map<number, Record<string, unknown>>();
-  const { backend, session } = await openPage({ samples: [lines(), wide()] }, (backend) => {
+  // The wide file has so many fields that the page is slow with it: every 30th seed.
+  const samples = [seed % 30 === 0 ? wide() : lines(), lines('other.jsonl')];
+  const { backend, session } = await openPage({ samples }, (backend) => {
     const { connect } = backend;
     backend.connect = () => {
       const transport = connect.call(backend);
@@ -1577,7 +1609,6 @@ it('random steps: the dialog shows what the server was asked and answered', {
       (b) => b.textContent === name || b.getAttribute('aria-label') === name,
     );
     if (found && !found.disabled) found.click();
-    return Boolean(found && !found.disabled);
   };
   const change = (element: HTMLElement, type = 'change') =>
     element.dispatchEvent(new Event(type, { bubbles: true }));
@@ -1618,18 +1649,25 @@ it('random steps: the dialog shows what the server was asked and answered', {
     } = { ...request } as Record<string, unknown>;
     return fields;
   };
+  /** The view that the dialog speaks of. */
+  const viewNow = () => session.place?.windows?.view.id;
 
-  async function letGo(random: (below: number) => number, count: number): Promise<void> {
+  /** Some previews are refused, and the same settings are accepted later. */
+  const accepting: typeof backend.reply = () => undefined;
+  const refusing: typeof backend.reply = ({ op }) =>
+    op === 'export.preview' && random(4) === 0 ? failure('query', 'Refused for now') : undefined;
+
+  async function letGo(count: number): Promise<void> {
     for (let at = 0; at < count && held.length > 0; at++) {
       held.splice(random(held.length), 1)[0]?.();
       await pass();
     }
   }
 
-  async function quiet(random: (below: number) => number): Promise<void> {
+  async function quiet(): Promise<void> {
     isHolding = false;
-    for (let turn = 0; turn < 3; turn++) {
-      await letGo(random, held.length);
+    for (let turn = 0; turn < 2; turn++) {
+      await letGo(held.length);
       await pass(2_500);
     }
     expect(held).toEqual([]);
@@ -1640,10 +1678,17 @@ it('random steps: the dialog shows what the server was asked and answered', {
       if (session.client.state === 'open' && session.place?.windows && session.place.profile) return;
       await pass(500);
     }
-    throw new Error('The page is not ready.');
+    throw new Error(`Seed ${seed}: the page is not ready.`);
   }
 
-  function check(seed: number): void {
+  async function open(): Promise<void> {
+    await ready();
+    for (let turn = 0; turn < 20 && ($('bulk-edit') as HTMLButtonElement).disabled; turn++) await pass(500);
+    $('bulk-edit').click();
+    await pass();
+  }
+
+  function check(): void {
     const where = `seed ${seed}`;
     const settings = onScreen();
     const format = one<HTMLSelectElement>('select.format').value;
@@ -1670,17 +1715,24 @@ it('random steps: the dialog shows what the server was asked and answered', {
     } else {
       const { excel: _, ...of } = settings;
       const asked = backend.requests('export.preview').at(-1);
-      expect([where, asked && fieldsOf(asked)]).toEqual([where, of]);
+      expect([where, asked?.view, fieldsOf(asked)]).toEqual([where, viewNow(), of]);
       const answer = answers.get(asked?.id ?? -1);
       expect([where, answer !== undefined]).toEqual([where, true]);
       if (answer?.ev === 'error') expect([where, stale]).toEqual([where, true]);
       else expect([where, stale, one('pre.preview').textContent]).toEqual([where, false, answer?.text]);
     }
 
-    // A message under the field is one of the server about this text and format, and is there if wrong.
-    const refusals = [...backend.requests('export'), ...backend.requests('export.preview')]
-      .filter((request) => request.format === format && (request.query ?? '') === (isQuery(text) ? text : ''))
-      .map((request) => answers.get(request.id))
+    // A message under the field is one of the server about this text and format, and is there
+    // if the query is wrong.
+    const answersAbout = (op: 'export' | 'export.preview') =>
+      backend
+        .requests(op)
+        .filter((request) => request.format === format)
+        .filter((request) => (request.query ?? '') === (isQuery(text) ? text : ''))
+        .map((request) => answers.get(request.id))
+        .filter((answer) => answer !== undefined && answer.code !== 'cancelled');
+    // A refusal of a preview is over when a later one of the same was accepted.
+    const refusals = [...answersAbout('export'), answersAbout('export.preview').at(-1)]
       .filter((answer) => answer?.code === 'query')
       .map((answer) => String(answer?.message).slice(0, 40));
     const reasons = [
@@ -1691,121 +1743,138 @@ it('random steps: the dialog shows what the server was asked and answered', {
     // While the list of completions is open, the end of a query is not yet called wrong, and
     // the message of before stays.
     if (one('textarea').getAttribute('aria-expanded') === 'true') return;
-    if (shown)
-      expect([where, shown, reasons.some((reason) => shown.startsWith(reason))]).toEqual([
-        where,
-        shown,
-        true,
-      ]);
-    else expect([where, text, Boolean(wrong)]).toEqual([where, text, false]);
+    // A refusal of the newest preview stands there.
+    if (settings && answersAbout('export.preview').at(-1)?.code === 'query') {
+      expect([where, text, shown !== '']).toEqual([where, text, true]);
+    }
+    if (!shown) expect([where, text, Boolean(wrong)]).toEqual([where, text, false]);
+    else {
+      const isKnown = reasons.some((reason) => shown.startsWith(reason));
+      expect([where, shown, isKnown]).toEqual([where, shown, true]);
+    }
   }
 
-  for (let seed = 1; seed <= 300; seed++) {
-    const random = seeded(seed);
-    backend.sent.splice(0);
-    answers.clear();
-    lost.clear();
-    await ready();
-    // The second file has so many fields that the page is slow with it: every tenth run.
-    const file = session.files[seed % 10 === 0 ? 1 : 0];
-    if (file && session.place?.file !== file) {
-      session.activate(file);
-      await ready();
-    }
-    const open = async () => {
-      await ready();
-      for (let turn = 0; turn < 20 && ($('bulk-edit') as HTMLButtonElement).disabled; turn++) await pass(500);
-      $('bulk-edit').click();
+  await open();
+  if (random(2) === 0) backend.reply = refusing;
+  const steps = 4 + random(10);
+  for (let step = 0; step < steps; step++) {
+    if (dialogs().length === 0) await open();
+    if (dialogs().length === 2) {
+      const before = backend.requests('export').at(-1);
+      const view = viewNow();
+      const isReplace = random(2) === 0;
+      press(isReplace ? 'Replace' : 'Cancel', dialogs()[1]);
       await pass();
-    };
-    await open();
-
-    const steps = 4 + random(10);
-    for (let step = 0; step < steps; step++) {
-      if (dialogs().length === 0) await open();
-      if (dialogs().length === 2) {
-        const before = backend.requests('export').at(-1);
-        const isReplace = random(2) === 0;
-        press(isReplace ? 'Replace' : 'Cancel', dialogs()[1]);
-        await pass();
-        const after = backend.requests('export').at(-1);
-        if (isReplace && after !== before) {
-          expect([seed, fieldsOf(after)]).toEqual([seed, fieldsOf(before)]);
-        }
-        continue;
+      const after = backend.requests('export').at(-1);
+      if (isReplace && after !== before) {
+        expect([seed, after?.view, fieldsOf(after)]).toEqual([seed, view, fieldsOf(before)]);
       }
-      const area = one<HTMLTextAreaElement>('textarea');
-      const action = random(14);
-      if (action <= 2 && !area.disabled) {
-        area.focus();
-        area.value = QUERIES[random(QUERIES.length)] as string;
-        area.setSelectionRange(area.value.length, area.value.length);
-        change(area, 'input');
-      } else if (action === 3) {
-        const select = one<HTMLSelectElement>('select.format');
-        if (!select.disabled) {
-          select.value = ['jsonl', 'json', 'csv', 'tsv'][random(4)] as string;
-          change(select);
-        }
-      } else if (action === 4) {
-        const select = one<HTMLSelectElement>('select.missing');
-        const input = one<HTMLInputElement>('input.missing-value');
-        if (!select.disabled) {
-          select.value = ['omit', 'null', 'value'][random(3)] as string;
-          change(select);
-          input.value = ['', 'abc', '"x"', '0'][random(4)] as string;
-          change(input, 'input');
-        }
-      } else if (action === 5) {
-        const box = one<HTMLInputElement>(random(2) === 0 ? 'input.as-they-are' : 'input.excel');
-        if (!box.disabled) box.click();
-      } else if (action === 6) {
-        press('Start from the fields');
-      } else if (action === 7) {
-        const path = one<HTMLInputElement>('input.write-to');
-        if (!path.disabled && random(2) === 0) {
-          path.value = `/data/${random(4)}.out`;
-          change(path, 'input');
-        }
-        const expected = onScreen();
-        const before = backend.requests('export').length;
-        press(random(3) === 0 ? 'Download' : 'Export');
-        const sent = backend.requests('export')[before];
-        if (sent) expect([seed, fieldsOf(sent)]).toEqual([seed, expected]);
-      } else if (action === 8) {
-        isHolding = !isHolding;
-      } else if (action === 9) {
-        await letGo(random, 1 + random(4));
-      } else if (action === 10) {
-        press('Recent queries');
-        await pass();
-        const rows = dialogs()[0]?.querySelectorAll<HTMLButtonElement>('.popover .item-row .item');
-        if (rows?.length && random(2) === 0) rows[random(rows.length)]?.click();
-      } else if (action === 11 && random(3) === 0) {
-        press('Cancel');
-      } else if (action === 12 && random(6) === 0) {
-        for (const { id } of backend.sent) if (!answers.has(id)) lost.add(id);
-        held.length = 0;
-        backend.lose();
-        await pass(1_000);
-      }
-      await pass([0, 0, 50, 300, 900, 2_100][random(6)] as number);
+      continue;
     }
-
-    await quiet(random);
-    if (dialogs().length === 2) press('Cancel', dialogs()[1]);
-    await quiet(random);
-    if (dialogs().length === 1) {
-      check(seed);
+    const area = one<HTMLTextAreaElement>('textarea');
+    const action = random(15);
+    if (action <= 2 && !area.disabled) {
+      area.focus();
+      area.value = QUERIES[random(QUERIES.length)] as string;
+      area.setSelectionRange(area.value.length, area.value.length);
+      change(area, 'input');
+    } else if (action === 3) {
+      const select = one<HTMLSelectElement>('select.format');
+      if (!select.disabled) {
+        select.value = ['jsonl', 'json', 'csv', 'tsv'][random(4)] as string;
+        change(select);
+      }
+    } else if (action === 4) {
+      const select = one<HTMLSelectElement>('select.missing');
+      const input = one<HTMLInputElement>('input.missing-value');
+      if (!select.disabled) {
+        select.value = ['omit', 'null', 'value'][random(3)] as string;
+        change(select);
+        input.value = ['', 'abc', '"x"', '0'][random(4)] as string;
+        change(input, 'input');
+      }
+    } else if (action === 5) {
+      const box = one<HTMLInputElement>(random(2) === 0 ? 'input.as-they-are' : 'input.excel');
+      if (!box.disabled) box.click();
+    } else if (action === 6) {
+      press('Start from the fields');
+      // A key that wins over its answer, or not.
+      const key = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
+      if (random(2) === 0) area.dispatchEvent(key);
+    } else if (action === 7) {
+      const path = one<HTMLInputElement>('input.write-to');
+      if (!path.disabled && random(2) === 0) {
+        path.value = `/data/${random(4)}.out`;
+        change(path, 'input');
+      }
+      const expected = onScreen();
+      const view = viewNow();
+      const before = backend.requests('export').length;
+      press(random(3) === 0 ? 'Download' : 'Export');
+      const sent = backend.requests('export')[before];
+      if (sent) expect([seed, sent.view, fieldsOf(sent)]).toEqual([seed, view, expected]);
+    } else if (action === 8) {
+      isHolding = !isHolding;
+    } else if (action === 9) {
+      await letGo(1 + random(4));
+    } else if (action === 10) {
+      press('Recent queries');
+      await pass();
+      const rows = dialogs()[0]?.querySelectorAll<HTMLButtonElement>('.popover .item-row .item');
+      if (rows?.length && random(2) === 0) rows[random(rows.length)]?.click();
+    } else if (action === 11 && random(3) === 0) {
       press('Cancel');
+    } else if (action === 12 && random(6) === 0) {
+      for (const { id } of backend.sent) if (!answers.has(id)) lost.add(id);
+      held.length = 0;
+      backend.lose();
+      await pass(1_000);
+    } else if (action === 13) {
+      // A held request of a test is not wanted here: only the reply changes.
+      backend.reply = backend.reply === refusing ? accepting : refusing;
+    } else if (action === 14) {
+      // The fields are learned anew, and a table without a query is previewed again.
+      Object.assign(session.place ?? {}, { profile: { ...session.place?.profile } });
+      session.emit('profile');
     }
-    await quiet(random);
-    expect([seed, dialogs().length]).toEqual([seed, 0]);
-    // Every question has its answer.
-    const unanswered = backend.sent.filter(({ id, op }) => HELD.has(op) && !answers.has(id) && !lost.has(id));
-    expect([seed, unanswered.map(({ op }) => op)]).toEqual([seed, []]);
+    await pass([0, 0, 50, 300, 900, 2_100][random(6)] as number);
   }
-});
+
+  await quiet();
+  if (dialogs().length === 2) press('Cancel', dialogs()[1]);
+  await quiet();
+  // What was refused is accepted now, and something besides the query asks for a preview again.
+  if (dialogs().length === 1 && random(2) === 0) {
+    backend.reply = accepting;
+    const box = one<HTMLInputElement>('input.as-they-are');
+    if (!one<HTMLElement>('.switches').hidden && !box.disabled) box.click();
+    Object.assign(session.place ?? {}, { profile: { ...session.place?.profile } });
+    session.emit('profile');
+    await quiet();
+  }
+  if (dialogs().length === 1) {
+    check();
+    press('Cancel');
+  }
+  await quiet();
+  expect([seed, dialogs().length]).toEqual([seed, 0]);
+  // Every question has its answer.
+  const unanswered = backend.sent.filter(({ id, op }) => HELD.has(op) && !answers.has(id) && !lost.has(id));
+  expect([seed, unanswered.map(({ op }) => op)]).toEqual([seed, []]);
+}
+
+it('random steps: the dialog shows what the server was asked and answered', async () => {
+  const only = Number(process.env.SEED);
+  const seeds = only ? [only] : Array.from({ length: 300 }, (_, at) => at + 1);
+  for (const seed of seeds) {
+    vi.useRealTimers(); // the page starts in turns of its own
+    try {
+      await randomSteps(seed);
+    } finally {
+      closePages();
+    }
+  }
+}, 120_000);
 
 it('the export says in which stage it is', async () => {
   const { session, backend, dialog, click } = await exporting();

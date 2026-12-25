@@ -284,7 +284,7 @@ function openExport(session: Session, place: Place): void {
    * The refusal that stands under the field: the format and the text that it is about, and
    * whether a preview brought it. The field drops it when one of the two changes.
    */
-  let refusal: { about: string; isOfPreview: boolean } | null = null;
+  let refusal: { about: string; message: string; span?: TextRange; isOfPreview: boolean } | null = null;
 
   /** The questions of the field about its query, counted. */
   let questions = 0;
@@ -354,19 +354,25 @@ function openExport(session: Session, place: Place): void {
   const isWrongQuery = () => Boolean(query.answer?.error);
   const aboutField = () => `${format.value} ${query.text}`;
 
+  /** With another text or format the field has dropped it. */
+  function forgetRefusal(): void {
+    if (refusal && refusal.about !== aboutField()) refusal = null;
+  }
+
   function refuse(message: string, span?: TextRange, isOfPreview = false): void {
     query.refuse(message, span);
-    refusal = { about: aboutField(), isOfPreview };
+    refusal = { about: aboutField(), message, ...(span && { span }), isOfPreview };
   }
 
   /**
    * Only another format, and back, makes the field drop a refusal, or ask about a text that
-   * it does not know.
+   * it does not know. A refusal that still holds is shown again.
    */
   function renewField(): void {
     const chosen = formatOf();
     query.setFormat(chosen === 'json' ? 'jsonl' : 'json');
     query.setFormat(chosen);
+    if (refusal) query.refuse(refusal.message, refusal.span);
   }
   const isBlocked = () => isWrongQuery() || settings() === null;
 
@@ -509,7 +515,7 @@ function openExport(session: Session, place: Place): void {
   }
 
   function queryChanged(): void {
-    if (refusal && refusal.about !== aboutField()) refusal = null;
+    forgetRefusal();
     if (query.text !== drafted && session.place === place) {
       drafted = query.text;
       session.draftQuery(drafted);
@@ -536,10 +542,10 @@ function openExport(session: Session, place: Place): void {
 
   /**
    * Has the field ask about its query when it does not know it: a question of `Start from the
-   * fields` takes the place of its own. Not while a refusal stands there: it would go.
+   * fields` takes the place of its own.
    */
   function askAgain(): void {
-    if (hasQuery() && !query.answer && !refusal) renewField();
+    if (hasQuery() && !query.answer) renewField();
   }
 
   async function startFromFields(): Promise<void> {
@@ -737,7 +743,7 @@ function openExport(session: Session, place: Place): void {
   }
 
   format.addEventListener('change', () => {
-    refusal = null;
+    forgetRefusal();
     path.value = path.value.replace(ENDING, `.${format.value}`);
     query.setFormat(formatOf());
     changed();
