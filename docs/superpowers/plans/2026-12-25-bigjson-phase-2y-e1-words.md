@@ -18,13 +18,15 @@
 |---|---|---|
 | `export_is_a_command_only_as_the_first_word` | `export a.jsonl`; `./export`; `--no-open export` | `Export`; `Serve` with one file, twice |
 | `the_options_of_an_export` | each option once, long and short; only a file; each format; `--format xml`, `--as csv` | its field; the defaults; the format; code 2, twice |
-| `a_missing_value_can_be_negative` | `--missing -1`, `-0.5e-3`, `null`, `"-"` in JSON quotes, without it; `--missing` before `--excel`, `-o`, `--` and at the end | the text; `omit`; code 2, and the message names `--missing` |
+| `a_missing_value_can_be_negative` | `--missing -1`, `-0.5e-3`, `null`, `"-"` in JSON quotes, without it; `--missing` before `--excel`, `-o`, `-Infinity`, `--` and at the end, `--missing=-x` | the text; `omit`; code 2, and the message names `--missing` |
 | `options_that_do_not_go_together` | `--query` with `--query-file`; `--overwrite` without `--out`; no file; two files; `--port 1` | each refused with code 2; the usage begins with `bigjson export` |
 | `standard_input_is_a_dash` | `export -`, alone and between options | the file `-` |
 | `all_options_of_the_server_are_as_before` | lines of the tests that are there, right and wrong, through `Command` | what `Options` reads itself, and the same errors |
 | `the_help_tells_of_the_command` | `--help`, `export --help`, `export --version`, and the short forms | the last line of the first names `bigjson export`; the second lists each option; code 0 |
-| `a_text_that_begins_with_a_dash_is_joined` (added) | `--filter=-n < 3`; `--filter "-n < 3"` | the text; code 2 |
-| `a_file_name_need_not_be_text` (added, Unix) | `export` with a name that is no UTF-8 | the name as it is |
+| `a_text_that_begins_with_a_dash_is_joined` (added) | `--filter=-n < 3`; `--filter "-n < 3"`, `--query '-$'`, `--in -x` | the text; code 2 with a tip that says how, three times |
+| `a_file_name_need_not_be_text` (added, Unix) | a name that is no UTF-8 as the file, for `--out`, `--query-file` and `--filter` | the name as it is, three times; code 2 |
+| `a_file_name_can_look_like_an_option` (added) | `export -- -a`, `-- --help`, `-- --filter` | the file |
+| `an_option_of_an_export_is_given_once` (added) | `-o`, `--excel`, `--filter` twice | code 2 |
 
 ## Task 2: the program
 

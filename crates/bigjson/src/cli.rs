@@ -6,7 +6,8 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 
 use clap::builder::PossibleValue;
-use clap::{ArgMatches, Args, Error, FromArgMatches, Parser, ValueEnum};
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::{ArgMatches, Args, CommandFactory, Error, FromArgMatches, Parser, ValueEnum};
 
 use crate::protocol::{ExportFormat, FileKind};
 use crate::saved_sessions::checked_name;
@@ -32,7 +33,9 @@ impl Command {
         if words.get(1).is_some_and(|word| word == "export") {
             // What is left begins with a name of the program, as clap wants it.
             words.remove(0);
-            ExportOptions::try_parse_from(words).map(Self::Export)
+            ExportOptions::try_parse_from(&words)
+                .map(Self::Export)
+                .map_err(|error| explained(error, &words))
         } else {
             Options::try_parse_from(words).map(Self::Serve)
         }
@@ -190,6 +193,49 @@ fn missing_value(text: &str) -> Result<String, String> {
         }
         _ => Ok(text.to_owned()),
     }
+}
+
+/// Clap tells of the first word that it has no place for. When that comes from an
+/// option before it whose value looks like an option, this says so.
+//
+// The words of the user are not repeated: they can hold quotes and control characters.
+fn explained(mut error: Error, words: &[OsString]) -> Error {
+    if error.kind() != ErrorKind::UnknownArgument {
+        return error;
+    }
+    let mut pairs = words.windows(2);
+    while let Some([option, value]) = pairs.next()
+        && option != "--"
+    {
+        let Some(option) = option.to_str() else {
+            continue;
+        };
+        match option {
+            "--missing"
+                if value
+                    .to_str()
+                    .is_some_and(|text| missing_value(text).is_err()) =>
+            {
+                return ExportOptions::command().error(
+                    ErrorKind::InvalidValue,
+                    "a value is required for '--missing <omit|JSON>' but none was supplied",
+                );
+            }
+            "--filter" | "--query" | "--in"
+                if value != "--" && value.as_encoded_bytes().starts_with(b"-") =>
+            {
+                let tip =
+                    format!("a text that begins with - is joined to its option: {option}='…'");
+                error.insert(
+                    ContextKind::Suggested,
+                    ContextValue::StyledStrs(vec![tip.into()]),
+                );
+                return error;
+            }
+            _ => {}
+        }
+    }
+    error
 }
 
 /// What to open (design spec, section 13, "Several files at once").

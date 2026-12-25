@@ -353,13 +353,14 @@ fn a_missing_value_can_be_negative() {
         &["--missing", "--", "a"],
         &["--missing", "-", "a"],
         &["a", "--missing"],
+        &["a", "--missing", "-o", "b"],
+        &["a", "--missing=-x"],
+        &["a", "--missing", "-Infinity"],
     ] {
         let error = export(words).expect_err("there is no value");
         assert_eq!(error.exit_code(), 2, "{words:?}");
         assert!(error.to_string().contains("--missing"), "{error}");
     }
-    let error = export(&["a", "--missing", "-o", "b"]).expect_err("there is no value");
-    assert_eq!(error.exit_code(), 2);
 }
 
 #[test]
@@ -479,8 +480,38 @@ fn the_help_tells_of_the_command() {
 fn a_text_that_begins_with_a_dash_is_joined() {
     let read = export(&["a", "--filter=-n < 3"]).expect("a filter");
     assert_eq!(read.filter.as_deref(), Some("-n < 3"));
-    let error = export(&["a", "--filter", "-n < 3"]).expect_err("it looks like an option");
-    assert_eq!(error.exit_code(), 2);
+    for (option, text) in [("--filter", "-n < 3"), ("--query", "-$"), ("--in", "-x")] {
+        let error = export(&["a", option, text]).expect_err("it looks like an option");
+        assert_eq!(error.exit_code(), 2);
+        let told = error.to_string();
+        let tip = format!("tip: a text that begins with - is joined to its option: {option}='…'");
+        assert!(told.contains(&tip), "{told}");
+        // The tip of clap, which does not help here.
+        assert!(!told.contains("-- -"), "{told}");
+    }
+    // Behind `--` nothing is an option.
+    let error = export(&["--nope", "--", "--filter", "-n"]).expect_err("an unknown option");
+    assert!(!error.to_string().contains("joined"), "{error}");
+}
+
+#[test]
+fn a_file_name_can_look_like_an_option() {
+    for name in ["-a", "--help", "--filter"] {
+        assert_eq!(export(&["--", name]).expect(name), plain_export(name));
+    }
+}
+
+#[test]
+fn an_option_of_an_export_is_given_once() {
+    for words in [
+        &["a", "-o", "b", "-o", "c"][..],
+        &["a", "--excel", "--excel"],
+        &["a", "--filter", "x", "--filter", "y"],
+    ] {
+        let error = export(words).expect_err("twice");
+        assert_eq!(error.exit_code(), 2, "{words:?}");
+        assert!(error.to_string().contains("multiple times"), "{error}");
+    }
 }
 
 #[cfg(unix)]
@@ -489,11 +520,27 @@ fn a_file_name_need_not_be_text() {
     use std::os::unix::ffi::OsStringExt;
 
     let name = OsString::from_vec(b"a\xff.jsonl".to_vec());
-    let words = ["bigjson".into(), "export".into(), name.clone()];
-    match Command::try_from_words(words).expect("a file") {
-        Command::Export(options) => assert_eq!(options.file, std::path::Path::new(&name)),
-        Command::Serve(options) => panic!("read as {options:?}"),
+    let read = |words: &[&str]| {
+        let words = ["bigjson", "export"].iter().chain(words);
+        let words = words.map(OsString::from).chain([name.clone()]);
+        Command::try_from_words(words)
+    };
+    let mut file = plain_export("");
+    file.file = name.clone().into();
+    let mut out = plain_export("a");
+    out.out = Some(name.clone().into());
+    let mut query = plain_export("a");
+    query.query_file = Some(name.clone().into());
+    for (words, options) in [
+        (&[][..], file),
+        (&["a", "--out"], out),
+        (&["a", "--query-file"], query),
+    ] {
+        assert_eq!(read(words).expect("a name"), Command::Export(options));
     }
+    // A filter is a text.
+    let error = read(&["a", "--filter"]).expect_err("no UTF-8");
+    assert_eq!(error.exit_code(), 2);
 }
 
 #[test]
