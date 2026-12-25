@@ -12,6 +12,7 @@ use bigjson_core::container::{
     Chunk, Chunks, Container, Extent, Found, Progress, Query, Record, SyntaxError, Walk, Walked,
 };
 use bigjson_core::error::Error;
+use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::ContainerKind;
 use bigjson_core::limits::{
     PASS_SPARE_CORES, PROGRESS_EVENTS_PER_SECOND, SAMPLE_AFTER_INDEX_UNDER_BYTES,
@@ -30,6 +31,7 @@ use crate::protocol::{
     ContainerPath, ErrorCode, ErrorReport, FileChange, FileChanged, FileId, IndexProgress,
     ProfileReady, ServerEvent,
 };
+use crate::server::testing::Clock;
 use crate::server::work::internal;
 use crate::session::tab::Event;
 
@@ -596,6 +598,7 @@ async fn index(files: Files, job: Arc<Job>) {
         if let Some(track) = job.track.upgrade() {
             files.records_are_kept(track);
         }
+        files.save_when_due(&job);
     }
     job.tell_waiting();
     let failure = lock(&job.index).failure.clone();
@@ -614,6 +617,67 @@ async fn index(files: Files, job: Arc<Job>) {
             // This tells it with `file.changed`.
             files.check(&file);
         }
+    }
+}
+
+impl Files {
+    /// The times at which the indexes of growing files are saved, by the clock of a test.
+    pub(super) fn timed(&self, lines: Lines) -> Lines {
+        let Some(clock) = self.shared.hooks.clock.clone() else {
+            return lines;
+        };
+        let start = std::time::Instant::now();
+        lines.timed_by(move || start + clock.now())
+    }
+
+    /// A file that goes on growing is saved only from time to time. When it stops, nobody
+    /// else comes back for the last part, and what was indexed there on fields would not
+    /// count (design spec, section 8a, "Lost growth"). The index of the file runs once
+    /// more when the time is over: it finds nothing to read, and saves.
+    fn save_when_due(&self, job: &Arc<Job>) {
+        let due = |job: &Job| {
+            let file = job.owner.upgrade().filter(|_| job.is_root())?;
+            let due = file.lines.as_ref()?.save_due()?;
+            Some((file, due))
+        };
+        let Some((file, _)) = due(job) else { return };
+        if file.is_save_due.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (files, job) = (self.downgrade(), Arc::downgrade(job));
+        let clock = self.shared.hooks.clock.clone();
+        self.shared.runtime.spawn(async move {
+            // It keeps neither the file nor the others while it waits.
+            loop {
+                let (now, wait) = {
+                    let Some(job) = job.upgrade().filter(|job| !job.cancel.is_cancelled()) else {
+                        return;
+                    };
+                    let Some(file) = job.owner.upgrade() else {
+                        return;
+                    };
+                    // First, so that whoever has something new to save from here on sees it.
+                    file.is_save_due.store(false, Ordering::Release);
+                    // Before the question: a clock that is turned after it counts, too.
+                    let now = clock.as_ref().map(Clock::now);
+                    let Some((_, wait)) = due(&job) else { return };
+                    if wait.is_zero() {
+                        if let Some(files) = files.upgrade() {
+                            job.run_index(&files, false);
+                        }
+                        return;
+                    }
+                    if file.is_save_due.swap(true, Ordering::AcqRel) {
+                        return;
+                    }
+                    (now, wait)
+                };
+                match (&clock, now) {
+                    (Some(clock), Some(now)) => clock.until(now + wait).await,
+                    _ => sleep(wait).await,
+                }
+            }
+        });
     }
 }
 

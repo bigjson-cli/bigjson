@@ -132,6 +132,15 @@ struct State {
     focus: u64,
 }
 
+impl State {
+    /// How long a session waits before it saves the index of a growing file again.
+    fn wait_to_save(&self, now: Instant) -> Duration {
+        self.last_save.map_or(Duration::ZERO, |last| {
+            SESSION_INDEX_SAVE_INTERVAL.saturating_sub(now.saturating_duration_since(last))
+        })
+    }
+}
+
 /// A job of the index. Dropped before [`commit`](Claim::commit), also by a
 /// panic, it gives its chunk back, so that no other thread waits for it.
 struct Claim<'a> {
@@ -291,6 +300,28 @@ impl Lines {
         }
     }
 
+    /// With another clock, which says when a growing file is saved again. A test turns it.
+    #[must_use]
+    pub fn timed_by(mut self, clock: impl Fn() -> Instant + Send + Sync + 'static) -> Self {
+        self.clock = Box::new(clock);
+        self
+    }
+
+    /// How long it takes until a complete index that is not saved in its session yet can
+    /// be: a growing file waits for that. The next [`index`](Container::index) from then
+    /// on saves it. Nobody else comes back for it, so the caller has to. `None`: there is
+    /// nothing to save.
+    #[must_use]
+    pub fn save_due(&self) -> Option<Duration> {
+        let now = (self.clock)();
+        let state = self.state();
+        let is_in_session = |kept: &Kept| matches!(kept, Kept::Session { .. });
+        let is_wanted = state.kept.as_ref().is_some_and(|kept| {
+            is_in_session(kept) && kept.takes(&*state.bytes, self.sizes) && state.index.is_done()
+        });
+        (is_wanted && !state.saved).then(|| state.wait_to_save(now))
+    }
+
     /// From now on the index is kept there. One that is complete is saved before this
     /// returns; one that is not, when it is. It blocks. The identity in `kept` is that
     /// of the bytes that the lines have now; with another one nothing is saved until
@@ -414,10 +445,8 @@ impl Lines {
             let Some(kept) = &state.kept else { return };
             let wanted = kept.takes(&*state.bytes, self.sizes);
             // A session waits a while before it saves a growing file again.
-            let was_just_saved = matches!(kept, Kept::Session { .. })
-                && state.last_save.is_some_and(|last| {
-                    now.saturating_duration_since(last) < SESSION_INDEX_SAVE_INTERVAL
-                });
+            let was_just_saved =
+                matches!(kept, Kept::Session { .. }) && !state.wait_to_save(now).is_zero();
             if state.saved || !wanted || was_just_saved || !state.index.is_done() {
                 return;
             }

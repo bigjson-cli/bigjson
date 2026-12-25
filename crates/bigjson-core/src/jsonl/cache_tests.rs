@@ -704,6 +704,41 @@ fn a_growing_file_is_saved_once_a_minute() {
     assert!(open_in(&own, part(2_300)).progress().done);
 }
 
+/// A file that stops growing has to be saved, too: somebody comes back for it.
+#[test]
+fn an_unsaved_growth_is_due() {
+    let (folder, whole) = (folder(), file().repeat(3));
+    let own = session(folder.path(), "a", 1);
+    let start = Instant::now();
+    let passed = Arc::new(Mutex::new(Duration::ZERO));
+    let set_clock = |to| *passed.lock().expect("no thread panicked") = to;
+    let part = |end: usize| &whole[..end];
+    let lines = open_in(&own, part(2_000)).timed_by({
+        let passed = Arc::clone(&passed);
+        move || start + *passed.lock().expect("no thread panicked")
+    });
+    let index = || lines.index(&Cancel::new()).expect("it reads");
+    assert_eq!(lines.save_due(), None, "nothing is complete");
+    index();
+    assert_eq!(lines.save_due(), None, "it is saved");
+    set_clock(SESSION_INDEX_SAVE_INTERVAL / 4);
+    lines.grow(Arc::new(part(2_100).to_vec()), identity(part(2_100)));
+    assert_eq!(lines.save_due(), None, "nothing is complete");
+    index();
+    let left = SESSION_INDEX_SAVE_INTERVAL - SESSION_INDEX_SAVE_INTERVAL / 4;
+    assert_eq!(lines.save_due(), Some(left));
+    set_clock(2 * SESSION_INDEX_SAVE_INTERVAL);
+    assert_eq!(lines.save_due(), Some(Duration::ZERO));
+    index();
+    assert_eq!(own.identity(), Some(identity(part(2_100))));
+    assert_eq!(lines.save_due(), None);
+
+    // Nothing is kept of it.
+    let lines = Lines::with_sizes(Arc::new(part(2_000).to_vec()), 0, None, SIZES);
+    lines.index(&Cancel::new()).expect("it reads");
+    assert_eq!(lines.save_due(), None);
+}
+
 #[test]
 fn nothing_else_in_a_session_is_removed() {
     let (folder, bytes) = (folder(), file());

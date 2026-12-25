@@ -8,8 +8,8 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
-use bigjson::server::testing::{Gate, Hooks, PassGate, field_room, indexed_chunks};
-use bigjson_core::limits::{CHUNK_BYTES, PROGRESS_EVENTS_PER_SECOND};
+use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, field_room, indexed_chunks};
+use bigjson_core::limits::{CHUNK_BYTES, PROGRESS_EVENTS_PER_SECOND, SESSION_INDEX_SAVE_INTERVAL};
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, again, any_size, errors_in, field_files, fields, folder_of, gated, index,
@@ -815,6 +815,44 @@ fn an_index_follows_a_growing_file() {
     ready(&mut tab, &file, &root());
     assert_eq!(gate.read(), 1, "the old part was read again");
     assert_eq!(errors(&mut tab, &file).0, errors_in(8 * LOGS_PER_CHUNK));
+}
+
+/// The state of a growing file is saved at most once a minute, and what was indexed since
+/// then counts only after that. So it is saved also when the file has stopped growing.
+#[test]
+fn a_log_that_stops_growing_uses_its_index() {
+    let clock = Clock::new();
+    let hooks = any_size(Hooks {
+        clock: Some(clock.clone()),
+        ..Hooks::default()
+    });
+    let (server, mut tab, file) = with_logs(&logs(4), hooks);
+    let id = file["id"].as_u64().expect("a number");
+    index(&mut tab, &file, &["level"]);
+    let whole = 8 * LOGS_PER_CHUNK;
+    let view = tab.filter(&file, IS_ERROR);
+    for chunks in [4, 6] {
+        append(&server, &logs_from(chunks * LOGS_PER_CHUNK + 1, 2));
+        tab.count_that(&view, "the new part", |count| {
+            count["done"] == true && count["checked"] == (chunks + 2) * LOGS_PER_CHUNK
+        });
+    }
+    // The new part is read, and not yet answered from the index.
+    let (matched, from_index) = errors(&mut tab, &file);
+    assert_eq!(matched, errors_in(whole));
+    assert!(from_index < 0.5, "{from_index}");
+
+    // Nothing happens any more but that the time goes on.
+    clock.advance(SESSION_INDEX_SAVE_INTERVAL);
+    wait_until("the new part of the index", || {
+        indexed_chunks(server.running(), id, "level") == Some(7)
+    });
+    // Another filter: what the one above has found is still known.
+    let view = tab.filter(&file, "level in [\"error\"]");
+    let count = tab.counted(&view);
+    assert_eq!(count["matched"], errors_in(whole));
+    let from_index = count["fromIndex"].as_f64().expect("a share");
+    assert!((0.87..0.88).contains(&from_index), "{from_index}");
 }
 
 #[test]
