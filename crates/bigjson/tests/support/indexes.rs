@@ -11,7 +11,6 @@ use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
 
 use super::PATIENCE;
-use super::program::Program;
 use super::server::{Place, Server};
 use super::session::{all_in, state_in};
 use super::tab::Tab;
@@ -203,10 +202,12 @@ pub fn again(place: Place, hooks: Hooks) -> (Server, Tab, Value) {
 /// Starts the program as a user who may not do everything: root may, and tests can run as
 /// root.
 #[cfg(unix)]
-pub fn as_nobody(place: Place, args: &[&str]) -> (Program, Tab, Value) {
+pub fn as_nobody(place: Place, args: &[&str]) -> (super::program::Program, Tab, Value) {
     use std::os::unix::fs::{MetadataExt, chown};
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
+
+    use super::program::Program;
 
     const NOBODY: u32 = 65_534;
     let mut command = Program::command();
