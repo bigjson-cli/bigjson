@@ -268,10 +268,9 @@ export class Stages {
   /** Shows the stage that a new tree leaves. */
   async #follow(place: TabPlace, stage: Shown): Promise<void> {
     const { windows, opening, failed } = place;
-    // What was entered for the view that this one replaces is not applied, and stays in the bar.
-    // So does what stands there when nobody here knows since when.
+    // Nobody here watched: then the view on its way is that of a filter, and what was entered
+    // stays in the bar.
     const bar = this.#bars.get(place) ?? newBar(true);
-    if (opening && opening.text !== '') bar.isTyped = true;
     if (stage === place.stage && this.#hasRecords(place)) {
       place.opening = null;
     } else if (!windows && !opening && !failed) {
@@ -297,7 +296,6 @@ export class Stages {
     const { stage } = request;
     const isElsewhere = stage !== place.stage;
     this.#watch(place, bar);
-    bar.isUsed = false;
     const isOpen = await this.#host.open(place, stage);
     const newest = this.#openings.get(place);
     if (newest !== request) {
@@ -313,7 +311,7 @@ export class Stages {
     }
     // Was it this view that failed, or did something of the user take its place? That can be
     // refused or called back. Nobody enters a filter without a text for the bar.
-    const isReplaced = isElsewhere || bar.isUsed || place.opening !== null;
+    const isReplaced = isElsewhere || bar.isUsed;
     void this.#replaceOld(place, isReplaced);
     return false;
   }
@@ -597,7 +595,7 @@ export class Stages {
       if (!isDone) return false;
     }
     // `enterFilter` has opened a view when it had to, and with the chain of now.
-    return this.#hasRecords(place) || this.#open(place, stage);
+    return this.#hasRecords(place) || this.#open(place, stage, bar);
   }
 
   /** From now on `bar` hears of everything that is typed, until `#unwatch`. */
@@ -696,7 +694,7 @@ interface Request {
 interface Bar {
   /** The user has typed there, or has emptied it. */
   isTyped: boolean;
-  /** So he did since the newest view was asked for. */
+  /** So he did while somebody watched. */
   isUsed: boolean;
   draft: string;
   /** A text that the page has put there on the way. The session takes it for typed. */

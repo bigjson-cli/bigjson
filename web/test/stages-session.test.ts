@@ -1640,6 +1640,43 @@ describe('the bar holds what stands there, and nothing else', () => {
     expect(place).toMatchObject({ stage: 1, draft: 'n > 5' });
   });
 
+  it('the user turns back, and the answer of the way there comes', async () => {
+    const shown = await show([add(ODD), add('n > 100')]);
+    const { session, stages, place, backend } = shown;
+    await stages.show(1);
+    await session.setFilter('n > 5');
+    const late: ServerMessage[] = [];
+    backend.keepsBack = (message) =>
+      'view' in message && typeof message.view === 'object' && late.push(message) > 0;
+    const went = stages.show(2);
+    const edited = stages.edit(1);
+    await until(() => late.length === 2, 'both views');
+    backend.push(late[0] as ServerMessage);
+    await went;
+    for (const text of ['n', '']) session.draftFilter(text);
+    backend.push(late[1] as ServerMessage);
+    await edited;
+    // The user has emptied the bar, so the filter of the stage does not come back.
+    expect(place).toMatchObject({ stage: 1, editing: 1, draft: '' });
+  });
+
+  it('a stage with old records is edited', async () => {
+    const shown = await show([add(ODD), add('n > 100')]);
+    const { session, stages, place, backend, change } = shown;
+    await stages.show(2);
+    backend.reply = ({ op }) => (op === 'view.open' ? failure('internal', 'Broken.') : undefined);
+    await change(edit(2, 'n > 200'));
+    expect(place.isBroken).toBe(true);
+    const asked = backend.count('view.open');
+    held(shown);
+    const edited = stages.edit(2);
+    await until(() => backend.count('view.open') > asked, 'the right records');
+    session.draftFilter('n < 400');
+    backend.release();
+    await edited;
+    expect(place).toMatchObject({ stage: 2, editing: 2, draft: 'n < 400', isBroken: false });
+  });
+
   it('a stage that is edited while the user leaves it', async () => {
     const shown = await show([add(ODD), add('n > 100')]);
     const { stages, place, backend, change } = shown;

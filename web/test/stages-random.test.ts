@@ -92,6 +92,8 @@ class Run {
   /** The filter that was entered last, until the user does something else with the bar. */
   #entered: { place: TabPlace; text: string } | null = null;
   #notices = 0;
+  /** So many requests may be sent until the end of this step. */
+  #budget = 100;
   /** A listener has seen a line end in the bar. */
   #ends = false;
   /** All that anybody may see in a bar. */
@@ -178,6 +180,7 @@ class Run {
       this.backend.sent.slice(this.#from).some(({ id }) => !this.#answered.has(id));
     for (let still = 0, turns = 0; still < 2; turns++) {
       if (turns > 50_000) throw new Error('something is never answered');
+      if (this.backend.sent.length > this.#budget) throw new Error('the page asks without end');
       await turn();
       still = isBusy() ? 0 : still + 1;
     }
@@ -230,6 +233,9 @@ class Run {
 
   /** What must hold at every moment. */
   checkStage(): void {
+    // "Next stage" can have made a stage of what was entered. Then it is the filter of that.
+    const { place: at, text: entered } = this.#entered ?? {};
+    if (at?.stages.some(({ id, text }) => id === at.stage && text === entered)) this.#entered = null;
     for (const { place } of this.session.files) {
       const isThere = place.stage === null || place.stages.some(({ id }) => id === place.stage);
       expect(isThere, 'the stage is in the tree of the page').toBe(true);
@@ -266,9 +272,7 @@ class Run {
     if (this.#bar) expect(this.#bar.place.draft, 'the bar').toBe(this.#bar.text);
     if (!this.#entered || this.#notices > 0) return;
     const { place, text } = this.#entered;
-    // "Next stage" can have made a stage of it.
-    const stage = place.stages.find(({ id }) => id === place.stage)?.text;
-    expect([place.draft.trim(), place.filter?.text, stage], 'what was entered').toContain(text);
+    expect([place.draft.trim(), place.filter?.text], 'what was entered').toContain(text);
   }
 
   /** What must hold when nothing is on its way. */
@@ -484,6 +488,7 @@ class Run {
     ];
     const [name, run] = this.one(steps);
     this.steps.push(name);
+    this.#budget = this.backend.sent.length + 100;
     if (!KEEPS_BAR.test(name)) {
       this.#bar = null;
       this.#entered = null;
