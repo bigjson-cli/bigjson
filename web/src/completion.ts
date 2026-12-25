@@ -186,7 +186,9 @@ export class CompletionList {
 
   #isCurrent(): boolean {
     const offer = this.#offer;
-    return offer !== null && offer.text === this.#input.value && offer.cursor === this.#input.selectionStart;
+    const { value, selectionStart, selectionEnd } = this.#input;
+    const isCaret = selectionStart === selectionEnd;
+    return offer !== null && isCaret && offer.text === value && offer.cursor === selectionStart;
   }
 
   /** Below the input, or below the line of the caret, at the start of what is replaced. */

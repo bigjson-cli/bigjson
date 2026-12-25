@@ -396,3 +396,18 @@ it('a list that is taken away', () => {
   expect(source.want).not.toHaveBeenCalled();
   expect(source.drop).not.toHaveBeenCalled();
 });
+
+it('a selection takes no completion', () => {
+  const { area, completion, caret, key } = fieldOf('id\nid');
+  caret(2);
+  completion.show('id\nid', 2, [{ ...OFFER, from: 0, to: 2 }]);
+  expect(completion.isOpen).toBe(true);
+  area.setSelectionRange(2, 5); // Shift with an arrow
+  expect(key('Enter')).toBe(false);
+  expect(key('Tab')).toBe(false);
+  (document.querySelector('#of-the-field .item') as HTMLElement).click();
+  expect(area.value).toBe('id\nid');
+  area.setSelectionRange(2, 2);
+  expect(key('Enter')).toBe(true);
+  expect(area.value).toBe('filter(\nid');
+});
