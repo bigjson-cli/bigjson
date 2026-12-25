@@ -1300,6 +1300,288 @@ it('a deletion that never reached the server is forgotten', async () => {
   expect(notices).toEqual(['The stage n > 100 was deleted in another tab']);
 });
 
+describe('a bar filter that is too much for an edited chain', () => {
+  const patterns = (count: number) => new Array(count).fill('/1/').join(' or ');
+  it.each([
+    ['the stage on the screen', 1, 1, [add(patterns(40))]],
+    ['a stage above it', 2, 1, [add(patterns(40)), add('n > 1', 1)]],
+  ])('%s is edited elsewhere', async (_, shownStage, edited, made) => {
+    const { session, stages, place, backend, change, counted } = await show(made);
+    await stages.show(shownStage);
+    expect(await session.setFilter(patterns(50))).toBe(true);
+    await counted();
+    await change(edit(edited, patterns(60)));
+    await until(() => place.isBroken, 'the fault');
+    const asked = backend.count('view.open');
+    // Longer than the page waits before it looks again.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await settle();
+    expect(backend.count('view.open')).toBe(asked);
+    const tooMany = { message: 'These stages have more than 100 regular expressions' };
+    expect(place).toMatchObject({ stage: shownStage, refused: tooMany, draft: patterns(50) });
+    // Without that filter it goes.
+    expect(await session.setFilter('')).toBe(true);
+    await counted();
+    expect(place).toMatchObject({ isBroken: false, filter: { text: '' }, count: { done: true } });
+  });
+});
+
+describe('typed text stays when the tree changes on the way', () => {
+  const TREE = [add(ODD), add('n > 100', 1), add('n > 200', 2)];
+  /** Runs an action, types when its view was asked for, changes the tree, and lets all in. */
+  async function onTheWay(
+    run: (shown: Awaited<ReturnType<typeof show>>) => Promise<unknown>,
+    step: StageChange | null,
+    typed: readonly string[] = ['n < 400'],
+    from: number | null = null,
+  ) {
+    const shown = await show(TREE);
+    const { session, stages, backend, change } = shown;
+    if (from !== null) await stages.show(from);
+    session.draftFilter('n > 1');
+    if (from !== null) await session.setFilter('n > 1');
+    await settle();
+    const before = backend.count('view.open');
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const running = run(shown);
+    await until(() => backend.count('view.open') > before, 'the view');
+    for (const text of typed) session.draftFilter(text);
+    if (step) await change(step);
+    backend.release();
+    await running;
+    await until(() => shown.place.opening === null, 'the end');
+    await settle();
+    return shown;
+  }
+  const draft = 'n < 400';
+
+  it('edit, show, and the rest, with an edit elsewhere', async () => {
+    const edited = await onTheWay(({ stages }) => stages.edit(2), edit(1, 'n > 0'));
+    // It is still the stage that the user wants to edit.
+    expect(edited.place).toMatchObject({ stage: 2, editing: 2, draft, filter: { text: '' } });
+    const gone = await onTheWay(({ stages }) => stages.show(2), edit(1, 'n > 0'));
+    expect(gone.place).toMatchObject({ stage: 2, editing: null, draft });
+    const others = await onTheWay(({ stages }) => stages.showRest(2), edit(1, 'n > 0'));
+    expect(others.place).toMatchObject({ stage: 4, draft });
+    expect(others.chain()).toEqual([link('n > 0'), rest('n > 100')]);
+  });
+
+  it('next stage, with an edit elsewhere', async () => {
+    const { place, tree } = await onTheWay(
+      async ({ session, stages }) => {
+        session.draftFilter('n > 7');
+        return stages.next();
+      },
+      edit(1, 'n > 0'),
+      [draft],
+      1,
+    );
+    expect(place).toMatchObject({ draft, stages: tree() });
+  });
+
+  it('edit, and the stage is deleted elsewhere', async () => {
+    const { place, notices } = await onTheWay(({ stages }) => stages.edit(3), remove(3));
+    expect(place).toMatchObject({ stage: 2, editing: null, draft, filter: { text: '' } });
+    expect(notices).toEqual(['The stage n > 200 was deleted in another tab']);
+  });
+
+  it('edit, and the stage is deleted here', async () => {
+    const { place } = await onTheWay(async ({ stages, session, backend }) => {
+      const running = [stages.edit(3), stages.remove(3)];
+      session.draftFilter(draft);
+      await until(() => backend.count('view.open') === 2, 'the view above');
+      backend.release();
+      return Promise.all(running);
+    }, null);
+    expect(place).toMatchObject({ stage: 2, editing: null, draft });
+  });
+
+  it('what stood there before goes, and what was deleted stays away', async () => {
+    const nothing = await onTheWay(({ stages }) => stages.show(2), edit(1, 'n > 0'), []);
+    expect(nothing.place).toMatchObject({ stage: 2, draft: '' });
+    const filled = await onTheWay(({ stages }) => stages.edit(2), edit(1, 'n > 0'), []);
+    expect(filled.place).toMatchObject({ editing: 2, draft: 'n > 100' });
+    const emptied = await onTheWay(({ stages }) => stages.edit(2), edit(1, 'n > 0'), [draft, '']);
+    expect(emptied.place).toMatchObject({ editing: 2, draft: '' });
+    const here = await onTheWay(({ stages }) => stages.edit(2), null, [draft, ''], 2);
+    expect(here.place).toMatchObject({ editing: 2, draft: '' });
+  });
+
+  it('a filter that is entered on the way, with the text of before', async () => {
+    const { place } = await onTheWay(
+      async ({ stages, session, change }) => {
+        const went = stages.show(2);
+        const entered = session.setFilter('n > 1');
+        await change(edit(1, 'n > 0'));
+        return Promise.all([went, entered]);
+      },
+      null,
+      [],
+    );
+    expect(place).toMatchObject({ stage: 2, draft: 'n > 1' });
+  });
+});
+
+it('text that was typed and deleted does not come back', async () => {
+  const { session, stages, place, backend } = await show([add(ODD)]);
+  await stages.show(1);
+  const hold = (op: string) => {
+    backend.reply = (message) => (message.op === op ? 'hold' : undefined);
+  };
+  hold('stages.change');
+  const others = stages.showRest(1);
+  await until(() => backend.count('stages.change') === 1, 'the request');
+  session.draftFilter('n < 400');
+  const before = backend.count('view.open');
+  backend.release();
+  hold('view.open');
+  await until(() => backend.count('view.open') > before, 'the view');
+  expect(place.draft).toBe('n < 400');
+  session.draftFilter('');
+  backend.release();
+  await others;
+  expect(place).toMatchObject({ stage: 2, draft: '' });
+});
+
+it('Esc on the way to another stage is no fault', async () => {
+  const { session, stages, place, backend, change, counted, notices } = await show([
+    add(ODD),
+    add('n > 100', 1),
+  ]);
+  await stages.show(2);
+  await session.setFilter('n < 900');
+  const broken: boolean[] = [];
+  session.on('filter', () => place.isBroken && broken.push(true));
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  await change(edit(2, 'n > 799'));
+  const went = stages.show(1);
+  session.callBackFilter();
+  backend.release();
+  await went;
+  await until(() => place.count?.matched === 50, 'the right records');
+  await counted();
+  expect(place).toMatchObject({ stage: 2, draft: 'n < 900', filter: { text: 'n < 900' }, isBroken: false });
+  expect([broken, notices]).toEqual([[], []]);
+
+  // The text that stands in the bar already, entered and called back.
+  session.draftFilter('n < 850');
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  await change(edit(2, 'n > 699'));
+  const entered = session.setFilter('n < 850');
+  session.callBackFilter();
+  backend.release();
+  expect(await entered).toBe(false);
+  await until(() => place.count?.matched === 100, 'the right records');
+  expect(broken).toEqual([]);
+});
+
+describe('changes of this tab whose answer was lost', () => {
+  /** The server does it, and the connection is lost before the answer. */
+  async function lost(
+    made: StageChange[],
+    run: (shown: Awaited<ReturnType<typeof show>>) => Promise<unknown>,
+  ) {
+    const shown = await show(made);
+    const { stages, backend, tree, notices, place } = shown;
+    await stages.show(1);
+    const before = JSON.stringify(tree());
+    backend.keepsBack = (message) => 'stages' in message;
+    const running = run(shown);
+    await until(() => JSON.stringify(tree()) !== before, 'the change');
+    await settle();
+    // The next tree is not asked for before the test says so.
+    backend.reply = ({ op }) => (op === 'stages.get' ? 'hold' : undefined);
+    const asked = backend.count('stages.get');
+    backend.lose();
+    await running;
+    backend.keepsBack = () => false;
+    await until(() => backend.count('stages.get') > asked, 'the question');
+    expect(notices.splice(0)).toEqual(['The connection to bigjson was lost.']);
+    const end = async () => {
+      backend.release();
+      await until(() => JSON.stringify(place.stages) === JSON.stringify(tree()), 'the tree');
+      await until(() => place.windows !== null && !place.opening, 'the view');
+      await settle();
+    };
+    return { ...shown, end };
+  }
+
+  it('an edit', async () => {
+    const { place, notices, end, stages, change, chain } = await lost(
+      [add(ODD)],
+      async ({ stages, session }) => {
+        await stages.edit(1);
+        return session.enterFilter('n > 899');
+      },
+    );
+    await end();
+    expect(chain()).toEqual([link('n > 899')]);
+    expect(place).toMatchObject({ stage: 1, editing: null, draft: '', count: { matched: 100 } });
+    expect(notices).toEqual([]);
+    // Another one is one of another tab again.
+    await stages.edit(1);
+    await change(edit(1, ODD));
+    await change(edit(1, 'n > 899'));
+    expect(notices).toHaveLength(2);
+  });
+
+  it('a deletion, and another tab is faster than the question', async () => {
+    const { place, notices, end, change } = await lost([add(ODD), add('n > 100')], ({ stages }) =>
+      stages.remove(1),
+    );
+    await change({ kind: 'rename', stage: 2, name: 'large' });
+    await end();
+    expect(place).toMatchObject({ stage: null, stages: [{ id: 2, name: 'large' }] });
+    expect(notices).toEqual([]);
+  });
+});
+
+it('a deletion that was answered is not remembered', async () => {
+  const { stages, place, backend, change, notices, tree } = await show([add(ODD), add('n > 100', 1)]);
+  // Refused, and done in vain: the stage is there, and another tab deletes it later.
+  await stages.show(2);
+  backend.reply = ({ op }) => (op === 'stages.change' ? failure('internal', 'Broken.') : undefined);
+  await stages.remove(2);
+  backend.reply = () => undefined;
+  await change(remove(2));
+  expect(notices).toEqual(['Broken.', 'The stage n > 100 was deleted in another tab']);
+  // The answer has another tree than the tab thinks: the id is there again.
+  await change(add('n > 300', 1));
+  await stages.show(3);
+  const before = tree();
+  backend.reply = ({ op }) => (op === 'stages.change' ? { stages: before } : undefined);
+  await stages.remove(3);
+  backend.reply = () => undefined;
+  await change(remove(3));
+  expect(place.stage).toBe(1);
+  expect(notices.slice(2)).toEqual(['The stage n > 300 was deleted in another tab']);
+});
+
+it('nothing is said over old records when the connection or the file has gone', async () => {
+  for (const isFile of [false, true]) {
+    const { session, stages, place, backend, change } = await show([add(ODD), add('n > 100', 1)]);
+    await stages.show(2);
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    await change(edit(2, 'n > 900'));
+    const { windows } = place;
+    const asked = backend.count('view.open');
+    const broken: boolean[] = [];
+    session.on('filter', () => place.isBroken && broken.push(true));
+    if (isFile) {
+      // The container has gone from its file, and its view is still there for a moment.
+      place.file.forget(place);
+      place.windows = windows;
+      place.opening = null;
+      backend.release();
+    } else {
+      backend.lose();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(broken).toEqual([]);
+    if (isFile) expect(backend.count('view.open')).toBe(asked);
+  }
+});
+
 it('a long label is cut in the message', async () => {
   const { stages, change, notices } = await show([add(`n > ${'0'.repeat(5_000)}`)]);
   await stages.show(1);
