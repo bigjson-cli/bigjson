@@ -60,14 +60,14 @@ The spec names the packages s, a, b, c, d, e, f and j. Five of them are too larg
 | **a1** Reading a query | core: `src/query.rs`, `src/query/{lexer,parser,tree,columns}.rs`, new `src/query/hint.rs`, new `tests/queries_errors.rs` | s1, s2 | Opus: every error message and the tree come from here | `claude/p2y-a1-parser` |
 | **c** Forms of an output | core: `src/table.rs`, new `src/table/`, new `tests/usage_table.rs` | s1, s2 | Opus: a wrong quote damages a table without a sign | `claude/p2y-c-forms` |
 | **d1** Outputs in the order of the file | core: `src/save.rs`, `src/save/`, `src/pass.rs`, `src/pass/`, `tests/usage_save.rs`, `tests/usage_pass.rs`, new `tests/usage_ordered.rs`, new `benches/export.rs`, core `Cargo.toml` (`[[bench]]` only) | s2 | Opus: threads share the work, and nothing may be lost, doubled or out of order | `claude/p2y-d1-ordered` |
-| **d2** History and sessions | `crates/bigjson/`: `src/prefs.rs`, `src/saved_sessions/content.rs`, `src/session/{saved,switch}.rs`, `src/server.rs`, `tests/{prefs,sessions}.rs`, `src/saved_sessions/tests/`; one function in `src/session/requests.rs` | s2 | Opus: a session that an older program wrote must stay whole | `claude/p2y-d2-history` |
+| **d2** History and sessions | `crates/bigjson/`: `src/prefs.rs`, `src/session/{saved,switch}.rs`, `src/server.rs`, `tests/{prefs,sessions}.rs`; one function in `src/session/requests.rs` | s2 | Opus: a session that an older program wrote must stay whole | `claude/p2y-d2-history` |
 | **f1** Demo server | `web/`: `src/demo/`, `test/demo-*.test.ts` | s1, s2 | Opus: it is the second implementation of the language | `claude/p2y-f1-demo` |
-| **f2** Query field | `web/`: new `src/queryfield.ts`, `src/completion.ts`, `src/session.ts`, `src/files.ts`, `src/savestate.ts`, `src/limits.ts`, new `src/styles/export.css` and its line in `index.html` and `demo.html`, and their tests | s2 | Opus: answers come in any order while somebody types | `claude/p2y-f2-query-field` |
+| **f2** Query field | `web/`: new `src/queryfield.ts`, `src/completion.ts`, `src/session.ts`, new `src/styles/export.css` and its line in `index.html` and `demo.html`, and their tests | s2 | Opus: answers come in any order while somebody types | `claude/p2y-f2-query-field` |
 | **a2** Analysis for the editor | core: `src/query/analysis.rs`, new `src/query/analysis/`, new `tests/queries_analysis.rs` | a1 | Opus | `claude/p2y-a2-analysis` |
-| **b** Running a query | core: `src/query.rs`, `src/query/{run,value,outputs}.rs`, new `src/query/run/`, `src/cond/{eval,value,watch}.rs`, new `tests/{queries,queries_property}.rs`, new `benches/query.rs`, core `Cargo.toml` (`[[bench]]` only) | a1, c, d1 | Opus: exact numbers, limits and speed meet here | `claude/p2y-b-running` |
+| **b** Running a query | core: `src/query.rs`, `src/query/{run,value,outputs}.rs`, new `src/query/run/`, new `tests/{queries,queries_property}.rs`, new `benches/query.rs`, core `Cargo.toml` (`[[bench]]` only) | a1, c, d1 | Opus: exact numbers, limits and speed meet here | `claude/p2y-b-running` |
 | **f3** Export dialog | `web/`: `src/bulk.ts`, `src/help.ts`, `src/styles/export.css`, `src/layout.ts` (the button only), `test/bulk.test.ts` | f1, f2 | Sonnet: page work against a finished demo server | `claude/p2y-f3-dialog` |
-| **d3** Queries in the server | `crates/bigjson/`: `src/export.rs`, `src/session/{export,filter,requests,analyze}.rs`, new `src/session/query.rs`, `src/files/profiles.rs`, `src/server/{work,testing}.rs`, `tests/{export,requests}.rs`, new `tests/queries.rs` | a2, b, c, d1, d2 | Opus: views, passes, exports and cancelling meet here | `claude/p2y-d3-server` |
-| **e** `bigjson export` | `crates/bigjson/`: `src/cli.rs`, `src/main.rs`, new `src/export/command.rs`, `src/export.rs` (one `mod` line), `src/pipe.rs`, `tests/cli.rs`, new `tests/export_command.rs` | d3 | Opus: signals, pipes and exit codes on three systems | `claude/p2y-e-command` |
+| **d3** Queries in the server | `crates/bigjson/`: `src/export.rs`, `src/session/{export,filter,requests,analyze}.rs`, `src/session/query.rs`, `src/files/profiles.rs`, `src/server/{work,testing}.rs`, `tests/{export,requests}.rs`, new `tests/queries.rs` | a2, b, c, d1, d2 | Opus: views, passes, exports and cancelling meet here | `claude/p2y-d3-server` |
+| **e** `bigjson export` | `crates/bigjson/`: `src/cli.rs`, `src/main.rs`, `src/lib.rs`, `src/server.rs` and `src/server/program.rs` (what they hand out), new `src/export/command.rs`, `src/export.rs` (one `mod` line), `src/pipe.rs`, `tests/cli.rs`, new `tests/export_command.rs` | d3 | Opus: signals, pipes and exit codes on three systems | `claude/p2y-e-command` |
 | **j** Joining | `web/contract/`, `web/e2e/`, `README.md` | all of the above | Opus: its faults lie between two programs | `claude/p2y-j-joining` |
 
 "Core" is `crates/bigjson-core/`. In `web/`, a package owns the test file of each module it owns.
@@ -117,18 +117,37 @@ phase 2x on main
 | core `src/query/{run,value,outputs}.rs` | s2 (stubs, types) | | b | | |
 | core `src/table.rs` | s2 (stub) | c | | | |
 | core `src/save.rs`, `src/save/ordered.rs`, `src/pass.rs` | s2 (stubs, listed lines) | d1 | | | |
-| core `src/cond/{eval,value,watch}.rs` | s2 (visibility) | | b | | |
 | core `Cargo.toml` (`[[bench]]` only) | | d1 | b | | |
-| `src/prefs.rs`, `src/saved_sessions/content.rs` | s2 (listed lines) | d2 | | | |
+| `src/prefs.rs` | s2 (listed lines) | d2 | | | |
 | `src/session/requests.rs` | s2 (listed lines) | d2 (`prefs`) | | d3 | |
 | `src/session/{export,analyze}.rs` | s2 (listed lines) | | | d3 | |
 | `src/export.rs` | s2 (stub) | | | d3 | e (one line) |
-| `src/cli.rs`, `src/main.rs`, `tests/cli.rs` | s2 | | | | e |
+| `src/cli.rs`, `src/main.rs`, `src/lib.rs`, `tests/cli.rs` | s2 | | | | e |
+| `src/server.rs` | | d2 | | | e |
 | `tests/requests.rs` | s2 | | | d3 | |
 | `web/src/styles/export.css` | | f2 | f3 | | |
 | `web/src/completion.ts` | s2 (listed lines) | f2 | | | |
 | `web/src/demo/{server.ts,handlers/export.ts}` | s2 (listed lines) | f1 | | | |
 | `web/test/bulk.test.ts` | s2 (listed lines) | | f3 | | |
+
+**Beside phase 2z.** Phase 2z (stages, spec section 8b) is built at the same time. Its package s starts from a `main` that has s2 of this phase; after that the packages of both run side by side. So s2 makes every edit that this phase needs in a file of types, numbers or stored state, and no later package touches `cond`, `limits.rs`, `error.rs`, `src/protocol/`, `src/saved_sessions/`, `files.ts`, `savestate.ts` or a `limits.ts`. These files are left, which later packages of 2y change and stages may change too:
+
+| File | 2y | What 2y changes there | What stages may change |
+|---|---|---|---|
+| core `src/pass.rs`, `src/pass/` | d1 | One question, `Filtered::tested`, and its test; no line of `Job::run` | The test of a chain, if it is not a `RecordTest` alone |
+| `src/session/filter.rs` | d3 | `ByCondition` and the condition of an open filter are handed out to `export.rs` | The condition of a chain in place of one filter |
+| `src/session/requests.rs` | d2, d3 | `prefs`; two lines in the table of requests, two in the list of those that can be stopped | `open_view` with `within` |
+| `src/session/saved.rs`, `src/session/switch.rs`, `src/server.rs` | d2 | The history of queries: `change_history`, and the starred ones for a new session | `show`, which takes over the places |
+| `src/session/{analyze,export}.rs`, `src/files/profiles.rs`, `src/server/{work,testing}.rs` | d3 | The three requests; `final_profile`; a slot for typed queries | Nothing known |
+| `web/src/session.ts` | f2 | The calls of `SessionAdditions`, beside those that are there | `#open`, `setFilter`, and what a place shows |
+| `web/src/demo/server.ts`, `web/src/demo/sessions.ts`, `web/src/demo/handlers/prefs.ts` | f1 | `queries` in the settings and in a session | `within` in `handlers/view.ts`, the trees of a session |
+| `web/src/completion.ts` | f2 | It takes a `textarea` too; nothing changes for the filter bar | Nothing known |
+| `web/src/layout.ts`, `web/index.html`, `web/demo.html`, `web/src/help.ts` | f2, f3 | One label, one style sheet, one line for a key | The chain, the panel, new keys |
+| `web/contract/`, `web/e2e/`, `README.md` | j | New files; new tests at the end of those that are there | The same |
+
+`filterbar.ts`, `sidebar.ts`, `statusbar.ts` and `suggestbar.ts` are not touched by 2y. When two packages of the two phases meet in one file, the one that is merged second takes `main` into its branch before its review; the coordinator says so in the brief.
+
+`$` is the records of the view on the screen. With stages that is the view of the stage, and it reaches `export` as a view with a filter like any other: there is nothing to build for it here. d3 and f3 only never ask for the *text* of the filter bar to know whether a view is filtered: they ask for the filter of the view.
 
 **Between two waves**
 
@@ -193,6 +212,28 @@ This part is the content of the Queries reference. Package s1 writes it out ther
 | template | `` `…${x}…` ``, the same escapes, line breaks allowed (`\r\n` counts as `\n`), templates inside `${…}` allowed |
 | regular expression | `/pattern/flags`, by the Conditions reference, 14.5 |
 | symbols | `. ?. ( ) [ ] { } , : ? ?? => ... + - * / % ! == != === !== < <= > >= && \|\|` |
+| symbols that fit nowhere | `; = += -= *= /= %= ** ++ -- & \| ^ ~ << >>`. They are tokens, and the reader of the grammar refuses them |
+
+A `.` with a digit behind it is a `.` when the token before it ends a value, and else the start of a wrong number: `r.items.0` is `r.items`, `.`, `0`, and `.5` alone is an error. `?.` is always one symbol.
+
+**Colours.** The kind of a token follows from the tokens around it alone, also in a text that cannot be read. The first row that fits counts:
+
+| Token | Kind in the protocol |
+|---|---|
+| what cannot be read | `error` |
+| a comment | `comment` |
+| `.` and `?.` | `dot` |
+| a word behind `.` or `?.` | `func` when the next token is `(`, else `field` |
+| a word whose innermost open bracket is `{`, that stands behind that `{` or a `,`, and before a `:` | `field` |
+| `$`, `$line` and every other word that begins with `$` | `meta` |
+| `true`, `false` · `null`, `undefined` | `bool` · `null` |
+| `in`, `typeof`, `instanceof` and the words of statements in L10 | `keyword` |
+| `is Number String JSON Object Array Math` | `func` |
+| any other word | `name` |
+| a number · a text · a pattern with its flags | `number` · `string` · `regex` |
+| each run of characters of a template, with its backquotes | `string` |
+| `${` and the `}` that ends it, `( ) [ ] { } , : ;` | `punct` |
+| every other symbol | `op` |
 
 ### L2. Grammar
 
@@ -239,7 +280,7 @@ Rules that the grammar does not show:
 - **Comparisons** of one level cannot be chained: `a < b < c` and `a == b == c` are errors. `a < b == c` is allowed.
 - **A regular expression** stands only before `.test(…)`.
 - **No names in `[ ]` in an object** (`{[x]: 1}`): `Object.fromEntries` makes such objects. No destructuring, no default values, no spread in a call. **D4.**
-- At most 200 levels of nesting, counted as in Conditions: each `( ) [ ] { }`, call, arrow, `!`, `-`, `${ }` and branch of `? :` that stands inside another one is a level. At most 16 regular expressions. **D5.**
+- At most 200 levels of nesting, counted so: one level for each `( )` around a value, `[ ]` of a list or an access, `{ }`, `${ }`, `!`, unary `-`, and `? :`; and one for a call of a function, a method or a step, with its brackets, its arguments and its arrow together. The step itself is the first level. The token that goes too deep is the opening bracket, the `!`, the `-` or the `?`. At most 16 regular expressions. **D5.**
 
 ### L3. Values
 
@@ -252,7 +293,7 @@ Rules that the grammar does not show:
 | list | |
 | object | Members in their order, each name once |
 
-- **A value of the record that is only handed on stays as it is written**: digits, escapes, the order of members, a name that occurs twice. White space outside of texts is left out. Being handed on means: through names, members, items, `?? && || ? :`, a list or an object around it, `find`, `at`, `slice` of a list, `filter`, `concat`, `Object.values`, `Object.entries`, `JSON.parse`, and a cell or a line of the output.
+- **A value of the record that is only handed on stays as it is written**: digits, escapes, the order of members, a name that occurs twice. White space outside of texts is left out. Being handed on means: through names, members, items, `?? && || ? :`, a list or an object around it, `...`, what a function of `map`, `flatMap` or `reduce` gives, `find`, `at`, `slice` of a list, `filter`, `concat`, `Object.values`, `Object.entries`, `Object.fromEntries`, `JSON.parse`, `Number` of a number, and a cell or a line of the output. **The JSON of such a value** in `JSON.stringify`, `String`, a template, `join` and a cell is the same bytes: `JSON.stringify(r)` keeps `1.0`, `"\u0041"` and a doubled name. Only what is made is written anew: a calculated number, a made text, a name in a made object.
 - **A name that occurs twice** in an object of the file: `r.a` gives the last one. `Object.keys`, `values`, `entries` and `...r` have each name once, at its first place, with its last value, as `JSON.parse` of JavaScript does.
 - **A made object** keeps the order in which its names came. A later member with the same name takes the place of the earlier one. A member whose value is not there is a member: `"a" in {a: undefined}` is true, `Object.keys` lists it, and only the output leaves it out.
 - `...x` in an object adds the members of an object, and nothing for any other value. In a list it adds the items of a list, and nothing for any other value. **D7.**
@@ -262,7 +303,7 @@ Rules that the grammar does not show:
 - As the Conditions reference, 14.3: a number without fractional part from −2^63 to 2^64 − 1 is an exact integer, any other one an IEEE double. The decision is made on the digits: `1.0` and `1e2` are integers.
 - `+ - * / %` and unary `-` take numbers, `+` also two texts, which it joins. With any other pair the result is not there: `1 + "a"`, `r.none + 1`, `null + 1`, `true + 1`.
 - **Overflow and rounding:** when both sides are exact integers and the exact result is one too, that is the result. In every other case both sides become doubles and so does the result; a calculated double without fractional part in the range is an exact integer again. So `9223372036854775807 + 1` is `9223372036854775808` exactly, and `18446744073709551615 + 1` is `18446744073709552000`. Nothing wraps around.
-- A division or a remainder by zero, and a result that is infinite or no number, is not there. There is no `NaN`, no `Infinity` and no `-0`.
+- A division or a remainder by zero, and a result that is infinite or no number, is not there. There is no `NaN`, no `Infinity` and no `-0`. A number of the file that is too large for a double, such as `1e400`, is handed on as written and compared as infinite; a calculation or a function of L8 whose result would be infinite gives not there: `Number("1e400")`, `Math.floor(r.a)`, `Math.max(r.a, 1)`, while `Math.min(r.a, 1)` is 1.
 - `%` has the sign of the left side.
 - **How a calculated number is written:** as `JSON.stringify` of JavaScript does, but an exact integer with all its digits. A number in the text of the query counts as calculated: `1.0` there is written `1`. `Number::{written, calculate, to_json}` of `cond` do all this already.
 
@@ -270,9 +311,9 @@ Rules that the grammar does not show:
 
 | Operator | Result |
 |---|---|
-| `==`, `===` | the same. True when both are of the same kind and have the same value: numbers by value (`1 == 1.0`), texts character by character, lists item by item, objects by names and values in any order. `undefined == undefined` and `null == null` are true, `null == undefined` is false. Never an error, never a conversion. **D8** |
+| `==`, `===` | the same. True when both are of the same kind and have the same value: numbers as the Conditions reference, 14.3 (`1 == 1.0`; two exact integers exactly, any other pair as doubles, so `1e400 == 1e500` is true), texts character by character, lists item by item, objects by names and values in any order. `undefined == undefined` and `null == null` are true, `null == undefined` is false. Never an error, never a conversion. **D8** |
 | `!=`, `!==` | the opposite |
-| `< <= > >=` | two numbers by value; two texts by code points, a prefix first. Any other pair: `false` |
+| `< <= > >=` | two numbers in the same way; two texts by code points, a prefix first. Any other pair: `false` |
 | `"k" in o` | whether the object `o` has the member. `false` when `o` is no object or the left side is no text |
 | `!a` | `true` when `a` is *empty*, otherwise `false` |
 | `a && b` | `a` when it is empty, otherwise `b` |
@@ -280,7 +321,7 @@ Rules that the grammar does not show:
 | `c ? a : b` | `b` when `c` is empty, otherwise `a` |
 | `a ?? b` | `b` when `a` is not there or `null`, otherwise `a` |
 
-**Empty** are: not there, `null`, `false`, `0`, `""`. These five operators do as JavaScript does, so that `r.name || "unknown"` and `!r.deleted` mean what everybody expects. **D9.**
+**Empty** are: not there, `null`, `false`, a number that equals `0`, `""`. These five operators do as JavaScript does, so that `r.name || "unknown"` and `!r.deleted` mean what everybody expects. **D9.**
 
 **Only `true` keeps.** `filter`, `some`, `every` and `find` ask their function a question, and only `true` is a yes; a number, a text or a value that is not there is a no, unlike JavaScript. For the step `filter` the owner decided so; the four methods follow. **D10.** `!!r.name` turns a value into `true` or `false`.
 
@@ -343,6 +384,15 @@ On an object, a number, `true`, `false`, `null` and a value that is not there, e
 | `/re/.test(s)` | whether the pattern is found in the text `s`; `false` for anything else |
 | `$line`, `$bytes`, `$key` | as in the Conditions reference, 8 and 14.4, of the record that is being worked on, in every step |
 
+**Signatures**, as the messages write them. `[ ]` marks what may be left out here, and is not in the message.
+
+| | |
+|---|---|
+| Methods | `map(f)` `filter(f)` `flatMap(f)` `some(f)` `every(f)` `find(f)` `reduce(f, start)`, `[start]` · `includes(x)` · `at(i)` · `slice(from, to)`, `[from] [to]` · `concat(x, …)`, none or more · `join(s)`, `[s]` · `startsWith(x)` `endsWith(x)` · `toLowerCase()` `toUpperCase()` `trim()` · `split(s)` · `replaceAll(a, b)` · `padStart(n, s)`, `[s]` |
+| Functions | `Number(x)` `String(x)` · `Object.keys(o)` `Object.values(o)` `Object.entries(o)` `Object.fromEntries(l)` · `JSON.parse(s)` `JSON.stringify(x)` · `Array.isArray(x)` · `Math.floor(n)` `Math.ceil(n)` `Math.round(n)` `Math.trunc(n)` `Math.abs(n)` · `Math.min(n, …)` `Math.max(n, …)`, one or more · `is(x, "kind")` · `/…/.test(s)` |
+
+A method that takes a function and has no argument at all gives `Expected a function such as r => r.id`; every other wrong number gives `"X" is written …`, with `X` as `slice`, `Math.min`, `test`.
+
 ### L9. Steps
 
 - `$` gives the records. `.filter(f)` hands on the value for which `f` is `true`, `.map(f)` the result of `f`, `.flatMap(f)` each item of a result that is a list, and any other result itself.
@@ -352,7 +402,7 @@ On an object, a number, `true`, `false`, `null` and a value that is not there, e
 
 ### L10. Errors
 
-One error at a time, with a span, in the order of the Conditions reference, 12: the first token that cannot be read; otherwise the first place that does not fit; and after that, for a table, the columns. "End" is the length of the text without the white space and the comments at its end. `X` is a token as typed.
+One error at a time, in the order of the Conditions reference, 12: the first token that cannot be read; otherwise the first place that does not fit; and after that, for a table, the columns. Tokens that cannot be read are those of the first six rows below, a character that starts no token (`#`, `@`, `\`, a control character), and the seventeenth pattern; every other message comes from the reader of the grammar. Of several literals that are never closed, the leftmost one is the error: in `` `a${r.b` `` without its `}` that is the outer template. "End" is the length of the text without the white space and the comments at its end. `X` is a token as typed.
 
 | Message | When | Span |
 |---|---|---|
@@ -365,20 +415,22 @@ One error at a time, with a span, in the order of the Conditions reference, 12: 
 | `Unexpected "X"` | a character that starts no token, and a token where none fits and no other message does | it |
 | `Expected a query such as $.map(r => r.id)` | the first token is not `$` | it |
 | `"X" is no step. The steps are filter, map and flatMap, and each works on one record by itself` | `$.sort(…)`, `$.reduce(…)`, `$.length` | the word |
-| `Expected .filter(…), .map(…) or .flatMap(…)` | something else behind `$` or a step | the token, or end |
+| `Expected .filter(…), .map(…) or .flatMap(…)` | something other than a `.` directly behind `$`; something other than a word behind the `.` of a step | the token, or end |
 | `Expected a function such as r => r.id` | the argument of a step or of a method that takes a function is none, or there is none | its first token, or the `)` |
 | `Write a function here, such as x => Number(x)` | the name of a function alone: `.map(Number)`, `.map(Math.floor)` | the name |
 | `A function takes plain names, such as r => r.id` | `() =>`, `({a}) =>`, `([a]) =>`, `(a = 1) =>` | the first token that does not fit |
+| `"in" cannot be a name` | a word that L2 keeps, and that is none of a statement, as a name of a function | the word |
+| `This function has the name "x" twice` | `(x, x) =>` | the second one |
 | `This function takes one name` · `… one or two names: the item and its position` · `… two or three names: the result so far, the item and its position` | too many or too few names | the names |
 | `Put ( ) around the object: r => ({ … })` | `{` behind `=>` | the `{` |
 | `A function can stand only in map, filter, flatMap, some, every, find and reduce` | an arrow elsewhere | the arrow's names |
 | `Expected a value after "X"` | | the token found there, or end |
-| `Expected a name after "."` | | the dot |
+| `Expected a name after "."` | behind `.` or `?.` of a value, not of a step | the `.` or `?.` |
 | `Missing "X"` | a bracket, `:` or `(` that must come | the token found there, or end |
-| `Unknown name "X".` + hint | also: with `-` touching it before and a member before that, the message ends in ` Write r["user-agent"] for a name with a hyphen`, with the actual path | the word |
+| `Unknown name "X".` + hint | also: with `-` touching it before and a member before that, ` Write r["user-agent"] for a name with a hyphen`, with the actual path, stands in place of the hint | the word |
 | `Unknown method "X".` + hint | `x.foo(…)` | the word |
 | `Unknown function "X".` + hint | `foo(…)`, `Math.pow(…)`, `Object.assign(…)`: `X` with what stands before the dot | the words |
-| `"slice" is written slice(from, to)` | a wrong number of arguments. The signatures are those of L7 and L8, with `f`, `start`, `x`, `i`, `s`, `a`, `b`, `n` as there | the word |
+| `"slice" is written slice(from, to)` | a wrong number of arguments, by the table "Signatures" | the word, with what stands before its dot in a function |
 | `"is" needs a type in quotes, such as "string"` · `Unknown type "X".` + hint | | the second argument |
 | `A regular expression can stand only in /…/.test(text)` | | the literal |
 | `Put ( ) around one of the comparisons` | `a < b < c` | the second operator |
@@ -391,10 +443,10 @@ One error at a time, with a span, in the order of the Conditions reference, 12: 
 | `"$" stands only at the start. Inside a function use its name, such as r` | | the `$` |
 | `This query is nested too deeply` | | the token that goes too deep |
 | `This query has more than 16 regular expressions` | | the one that is too many |
-| `Unexpected "X" after the end of the query` | `$.map(…);` | it |
+| `Unexpected "X" after the end of the query` | anything but a `.` behind the `)` of a step: `$.map(…);`, `$.map(…))`, `$.map(…) foo` | it |
 | `This query is too long` | above 256 KiB; the text is not read | none |
-| `A table needs a query that ends in {…} with fixed names.` | L11 | the name of the last step |
-| `Two columns have the name "X"` | L11 | the name of the last step |
+| `A table needs a query that ends in {…} with fixed names.` | L11 | the name of the step that decides by L11, or of the last step when there are only `filter` steps |
+| `Two columns have the name "X"` | L11 | the name of the step that decides |
 
 The hint is that of the Conditions reference, 12.3. The known words, in this order: for names the names that hold there, the inner ones first; for methods those of L7 in the order of its table; for functions `Number String Object.keys Object.values Object.entries Object.fromEntries JSON.parse JSON.stringify Array.isArray Math.floor Math.ceil Math.round Math.trunc Math.abs Math.min Math.max is`; for types the list in L8. Case counts for all of them, but the distance is taken in lower case.
 
@@ -432,6 +484,8 @@ The hint is that of the Conditions reference, 12.3. The known words, in this ord
 
 ### L12. JSONL, JSON and the limits
 
+- **Whole records.** The analysis says `whole` when the record itself stands in one of these places: behind `...`; on a side of a calculation or a comparison, `in` included; before `[x]` when `x` is no text and no number of the query; before a method; as an argument of a function, of a method or of `test`; in `${…}`. The record itself is the name of the function of a step, as long as all steps before it are `filter`. In every other place it is `false`: `r => r`, `{all: r}`, `r.a`, `r ?? 1`, `!r`. A record that is put into a list or an object first is not followed.
+
 - **JSONL:** each output compact, and `\n`. **JSON:** `[`, `\n`, the outputs with `,\n` between them, `\n]\n`; without an output `[]\n`. That is the form of today's export.
 - A made text is written with the escapes `\" \\ \b \f \n \r \t` and `\u00XX` in lower case for the other control characters, as `JSON.stringify` does. Everything else stands as UTF-8.
 - **"Write this value"** puts the value in the place of each value that is not there, at any depth of a made list or object. It is written compact, with its own digits.
@@ -466,7 +520,7 @@ An array of cases, one on each line, as for Conditions. A field that is not need
 | `format`, `missing`, `guard`, `excel` | as in the request `export`; `jsonl` and the defaults when absent |
 | `expect` | the bytes of the whole export, as text |
 | `skipped`, `failed` | the numbers; 0 when absent |
-| `error` | in place of `expect`: `{"message", "start", "end"}` |
+| `error` | in place of `expect`: `{"message", "start", "end"}`, without the two numbers when the error is about no place |
 | `columns` | the names of the columns, when the case is about them |
 | `note` | what the case shows |
 | `js` | `true`: Node gives the same |
@@ -478,6 +532,8 @@ An array of cases, one on each line, as for Conditions. A field that is not need
 {"query": "$.map(r => ({a: r.a, b: {c: r.c}}))", "records": ["{\"a\":\"=1+1\",\"c\":\"x,\\\"y\\\"\"}", "{\"a\":-5}"], "format": "csv", "expect": "a,b.c\r\n'=1+1,\"x,\"\"y\"\"\"\r\n-5,\r\n", "columns": ["a", "b.c"], "note": "guard, quotes, an empty cell", "js": false}
 {"query": "$.map(r => r.a", "records": [], "error": {"message": "Missing \")\"", "start": 14, "end": 14}, "note": "the end of the text", "js": false}
 ```
+
+A case whose `query` is no query (`$`, blank, a comment only) is an export without one: whoever runs the cases asks `is_all` first and takes that way.
 
 A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `$key`, `$bytes` and no `is`. Node runs it by `vm.runInNewContext('(' + query + '\n)', {$: records})` with the parsed records as an array, and writes each result with `JSON.stringify`, leaving out `undefined`. 52 examples of L3 to L9 were run through Node 22 in this way when the plan was written; the rules follow what they gave.
 
@@ -529,7 +585,7 @@ pub const QUERY_HISTORY_MAX: usize = FILTER_HISTORY_MAX;
 
 `ErrorCode::Query` (`query`), after `Regex`. `ErrorCode::ALL` has 18 entries then.
 
-### Core: what `cond` hands out (visibility only, by s2)
+### Core: what `cond` hands out (by s2)
 
 ```rust
 // cond.rs
@@ -537,9 +593,26 @@ pub use number::Number;
 pub(crate) use lexer::Arithmetic;
 pub(crate) use pattern::Pattern;
 pub(crate) use tree::Kind;
+pub(crate) use value::Val;
+pub(crate) use watch::Watch;
+
+/// These four are the functions of `eval` and `value` with the real modules (`Core`) filled in.
+/// `equal` and `order` want values that went through `read`.
+pub(crate) fn read<'a>(val: Val<'a>, watch: &Watch<'_>) -> Val<'a>;
+pub(crate) fn equal(a: &Val<'_>, b: &Val<'_>, watch: &Watch<'_>) -> bool;
+pub(crate) fn order(a: &Val<'_>, b: &Val<'_>, watch: &Watch<'_>) -> Option<Ordering>;
+/// Whether a value is of a kind, as `is` tests it.
+pub(crate) fn is_of_kind(val: &Val<'_>, kind: Kind, watch: &Watch<'_>) -> bool;
+// watch.rs
+impl<'c> Watch<'c> {
+    /// As `new`, and after so many units it says "stop" for good, as if the signal were set.
+    pub(crate) fn limited(cancel: &'c Cancel, units: u64) -> Self;
+    /// Whether the units are used up. Tells a limit from a signal.
+    pub(crate) fn is_spent(&self) -> bool;
+}
 ```
 
-`Number::{written, to_json}` become `pub`; its other functions, `Pattern::new`, `Search`, `Search::is_match` and `Watch` become `pub(crate)`. `TokenKind` gets `Name` and `Comment` before `Error`; `CompletionKind` gets `Method` and `Query` at its end. Nothing in `cond` gives these four.
+`Number::{written, to_json}` become `pub`; its other functions, `Pattern::new`, `Search`, `Search::is_match`, and `Val` with its `kind`, become `pub(crate)`. No result of a condition changes. b then needs no edit in `cond`. `TokenKind` gets `Name` and `Comment` before `Error`; `CompletionKind` gets `Method` and `Query` at its end. Nothing in `cond` gives these four.
 
 ### Core: queries (`query.rs`; types by s2, bodies as noted)
 
@@ -550,8 +623,8 @@ pub(crate) use tree::Kind;
 pub struct QueryError {
     /// The sentence for the user.
     pub message: String,
-    /// What to underline, in UTF-16 units.
-    pub span: TextSpan,
+    /// What to underline, in UTF-16 units. `None` when the error is about no place.
+    pub span: Option<TextSpan>,
 }
 impl QueryError {
     /// The code for the protocol: `query`.
@@ -587,9 +660,8 @@ impl Query {
     ///
     /// The text tells none, or two with one name.
     pub fn columns(&self) -> Result<Vec<TableColumn>, QueryError>;             // a1
-    /// Whether a record is built in memory as a whole: the record itself is spread,
-    /// compared, asked for its names, for `in` or for a name that is worked out. A record
-    /// that is only handed on is not built.
+    /// Whether a record is built in memory as a whole, by the rule of the Queries reference,
+    /// "Whole records".
     pub fn needs_whole_record(&self) -> bool;                                  // a1
     /// Whether it reads `$line`.
     pub fn needs_number(&self) -> bool;                                        // a1
@@ -687,7 +759,7 @@ pub fn analyze(
 ///
 /// # Errors
 ///
-/// No field is known, or there are too many. The span is empty, at 0.
+/// No field is known, or there are too many. Without a span.
 pub fn from_fields(profile: &Profile) -> Result<String, QueryError>;           // a2
 ```
 
@@ -825,9 +897,17 @@ impl Form {
     pub fn for_excel(self, excel: bool) -> Self;
     /// What stands around the outputs.
     pub fn frame(&self) -> Frame;
-    /// Appends one output with its lead and what ends it. `false`: the output is not
-    /// there and is left out, and nothing was appended.
-    pub fn write(&self, output: &Value<'_>, out: &mut Vec<u8>) -> bool;
+    /// Appends one output with its lead and what ends it, and no more than `most` bytes
+    /// besides these two. When the answer is not `Yes`, `out` is as before.
+    pub fn write(&self, output: &Value<'_>, out: &mut Vec<u8>, most: usize) -> Written;
+}
+/// What became of an output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Written {
+    Yes,
+    /// It is not there, and is left out.
+    LeftOut,
+    TooLarge,
 }
 
 /// What stands around the outputs in a file.
@@ -842,9 +922,13 @@ pub struct Frame {
     /// The whole file when there is no output.
     pub empty: Vec<u8>,
 }
-/// The JSON text of a value, as `JSON.stringify` of the language gives it.
-pub(crate) fn json_text(value: &Value<'_>) -> Option<String>;
+/// The JSON text of a value, as `JSON.stringify` of the language gives it. `Ok(None)` for
+/// one that is not there, `Err(TooLarge)` as soon as it takes more than `most` bytes.
+pub(crate) fn json_text(value: &Value<'_>, most: usize) -> Result<Option<String>, TooLarge>;
+pub(crate) struct TooLarge;
 ```
+
+**Why the writer has a limit.** Made values share their parts: `reduce((a, x) => [a, a], 0)` over 40 items is 40 steps and 40 levels, and its text has 2^40 brackets. So whoever writes a value stops at the limit while it writes, and never measures the text afterwards. The same holds for the demo.
 
 | Format | `head` | `lead` | an output ends with | `tail` | `empty` |
 |---|---|---|---|---|---|
@@ -959,6 +1043,8 @@ pub struct Preview {
     pub looked: u64,
     pub skipped: u64,
     pub failed: u64,
+    /// `matches` had no more records.
+    pub is_all: bool,
 }
 /// Makes the first outputs, on the thread that calls. It asks `matches` for no more
 /// records than it needs.
@@ -1052,7 +1138,12 @@ pub struct ExportPreviewAnswer {
     pub looked: u64,
     pub skipped: u64,
     pub failed: u64,
+    pub end: PreviewEnd,
 }
+/// Why a preview ends: `all` records of the view were looked at, a `limit` was reached, or
+/// the `time` was up while the next match was still looked for.
+#[serde(rename_all = "lowercase")]
+pub enum PreviewEnd { All, Limit, Time }
 
 /// `query.analyze`: reads the text of a query for the editor. Positions as in `analyze`.
 pub struct QueryAnalyze {
@@ -1088,7 +1179,7 @@ pub struct QueryAnalyzeAnswer {
 
 The place of a query in a session is `SessionPlace` and not the file, because a query fits a container: that of the list `orders` says nothing about its file. **D20.**
 
-`failure.rs` gets `impl From<QueryError> for Failure`, with the span.
+`failure.rs` gets `impl From<QueryError> for Failure`, with the span when there is one. `FilterError` in the answer to `query.analyze` always has a place: 0 to 0 for an error without one.
 
 On the wire:
 
@@ -1096,8 +1187,8 @@ On the wire:
 {"id": 9, "op": "export", "view": 3, "format": "csv", "query": "$.map(r => ({id: r.id}))", "missing": {"value": "null"}, "excel": true, "path": "/tmp/a.csv"}
 {"re": 9, "records": 1204, "skipped": 3, "failed": 1, "firstFailed": 17, "path": "/tmp/a.csv"}
 {"id": 10, "op": "export.preview", "view": 3, "format": "jsonl", "query": "$.map(r => r.id)", "missing": "omit"}
-{"re": 10, "text": "1\n2\n", "outputs": 2, "looked": 2, "skipped": 0, "failed": 0}
-{"ev": "error", "re": 9, "code": "query", "message": "Unknown name \"x\"", "span": {"start": 18, "end": 19}}
+{"re": 10, "text": "1\n2\n", "outputs": 2, "looked": 2, "skipped": 0, "failed": 0, "end": "all"}
+{"ev": "error", "re": 9, "code": "query", "message": "Unknown name \"x\".", "span": {"start": 18, "end": 19}}
 ```
 
 ### Command line (`cli.rs`, types by s2; `main.rs` by s2, then e)
@@ -1228,7 +1319,7 @@ interface SessionAdditions {
   draftQuery(text: string): void;
 }
 
-// files.ts: `Place` gets
+// files.ts, by s2: `Place` gets
 interface PlaceAdditions {
   /** What stands in the query field of the export. It stays with the container. */
   readonly queryDraft: string;
@@ -1269,7 +1360,7 @@ export type TextField = HTMLInputElement | HTMLTextAreaElement;
 // `completion`, and stands in this element, because a list outside of an open dialog lies under it.
 ```
 
-`web/src/limits.ts` gets `QUERY_MAX_BYTES`.
+`files.ts`, `savestate.ts` and `limits.ts` (`QUERY_MAX_BYTES`) are done by s2.
 
 ### TypeScript: the language in the demo server (`web/src/demo/queries/`, written by f1)
 
@@ -1314,7 +1405,7 @@ export declare function analyzeQuery(
 |  |   who: { id: r.user.id }                                     |  |
 |  | }))                                                          |  |
 |  +--------------------------------------------------------------+  |
-|  Unknown name "x" (line 2, column 9)                               |
+|  Unknown name "x". (line 2, column 9)                              |
 |                                                                    |
 |  Format [ CSV, a table with commas  v ]                            |
 |  Values that are not there [ Leave them out  v ] [           ]     |
@@ -1340,7 +1431,7 @@ export declare function analyzeQuery(
 - **Format:** `JSONL, one record per line` · `JSON array` · `CSV, a table with commas` · `TSV, a table with tabs`. It changes the ending of `Write to`.
 - **Values that are not there:** `Leave them out` · `Write null` · `Write this value`, which shows an input for JSON, with the message `The value must be JSON: text needs double quotes`. Shown only with a query or for a table.
 - **`Write texts as they are`**, with the note `Texts that begin with = + - @ can run as formulas in a spreadsheet`, and **`For Excel`** are shown only for tables.
-- **Preview.** 300 ms after the last change, and not while the query has an error: the last good one stays then, dimmed. Below it `The first N outputs of M records`, or `All N outputs of M records` when nothing more follows; `None of the first 1,000 records gives an output`; with left out ones ` · 3 broken left out · 1 not finished`. It is text in a `<pre>`, with `white-space: pre`, at most 10 lines high, and scrolls both ways.
+- **Preview.** 300 ms after the last change, and not while the query has an error: the last good one stays then, dimmed. Below it `The first N outputs of M records`, or `All N outputs of M records` when `end` is `all`; `None of the first 1,000 records gives an output`; when `end` is `time`, `N outputs so far, still looking for matching records`, and the preview is asked for again when the count of the view has moved, at most once in 2 seconds; with left out ones ` · 3 broken left out · 1 not finished`. It is text in a `<pre>`, with `white-space: pre`, at most 10 lines high, and scrolls both ways.
 - **Notes.** With `whole`: `This query needs whole records and is slower`. For a table without a query: `The columns are the fields of the records. Start from the fields to choose them.`, and when the sample is not whole ` A field that only few records have can be missing.`
 - **Amount.** As today; with a query `N records go into the query`. Broken ones: `N broken records are left out` for JSON, for tables and with a query.
 - **At the end:** `Exported 1,204 records to PATH, 3 broken records left out, 1 not finished: the first is record 17`.
@@ -1405,8 +1496,8 @@ export declare function runInEngine(query: string, records: readonly string[]): 
 | Functions | 45 | each row of L8, with a value of every kind; `Math.round` of `-2.5`, `2.5`, `0.49999999999999994`; every kind for `is` |
 | Missing values and JSON, JSONL | 20 | the three settings, at the top, in an object, in a list, nested; `[]` as a whole file; a control character |
 | CSV and TSV | 40 | each row of "Cells"; each sign of the guard, on and off, in a name, in a number; one column with an empty cell; quotes, commas, both line breaks, a tab, a backslash; the mark; no row; nested, doubled and spread columns; `flatMap` with `[{…}, {…}]`, with `.map(…)`, with a `filter` behind it |
-| Errors | 60 | each row of L10 at least once, each hint, an error on the second line, two errors of which the first counts, a table without columns, two columns with one name |
-| Limits | 5 | `reduce` that doubles a text 40 times and `padStart(1e9)`: `failed`; the same with `1` as a neighbour record; 1,001 levels made by `reduce`; two loops over 1,000 items: done |
+| Errors | 60 | each row of L10 at least once, each hint, an error on the second line, two errors of which the first counts, a table without columns, two columns with one name; `r.items.0`, `$.map(r => r.a) foo`, `$.sort(r => r.a = 1)`, a template without its `}` |
+| Limits | 7 | over 40 items: `reduce` that doubles a text, `reduce((a, x) => [a, a], 0)` as an output, and `JSON.stringify` of the same; `padStart(1e9)`: all `failed`, each with a plain neighbour record that is done; 3,000 levels made by `reduce`: `failed`; two loops over 500 items: done |
 
 Special records count `skipped`: at least 5 cases with a broken line.
 
@@ -1447,9 +1538,9 @@ Special records count `skipped`: at least 5 cases with a broken line.
 
 - Change and create: those of the map.
 - Only the lines that the compiler or the seams ask for, in files of others:
-  - core: `src/cond.rs`, `src/cond/{lexer,number,pattern,search,tree,watch}.rs` (visibility and the four new kinds), `src/pass.rs` (`TestedChunk`, `Filtered::tested`, which gives `None` until d1), `src/save.rs` (`mod ordered; pub use`)
-  - `crates/bigjson/`: `src/prefs.rs` (`queries` empty; the three keys are refused), `src/saved_sessions/content.rs` (`query: None`), `src/session/analyze.rs` (the new kinds), `src/session/export.rs` (`failed: 0`; what it cannot do yet is refused), and the literals of `Prefs`, `SessionPlace`, `Export` and `ExportAnswer` in tests
-  - `web/`: `src/completion.ts` (two badges, `method` and `query`), `src/demo/server.ts` (`queries: []`), `src/demo/handlers/export.ts` (`failed: 0`), and literals in tests
+  - core: `src/cond.rs`, `src/cond/{eval,lexer,number,pattern,search,tree,value,watch}.rs` (what "Seams" says), `src/pass.rs` (`TestedChunk`, `Filtered::tested`, which gives `None` until d1), `src/save.rs` (`mod ordered; pub use`)
+  - `crates/bigjson/`: `src/prefs.rs` (`queries` empty; the three keys are refused), `src/saved_sessions.rs` (`State::queries`), `src/saved_sessions/{content,tests}.rs` and `src/saved_sessions/tests/` (task 6), `src/session/analyze.rs` (the new kinds), `src/session/export.rs` (`failed: 0`; what it cannot do yet is refused), `src/session.rs` (`mod query;`, with a stub `src/session/query.rs`), `src/files.rs` (`pub(crate) use passes::threads;`), and the literals of `Prefs`, `SessionPlace`, `Export` and `ExportAnswer` in tests
+  - `web/`: `src/completion.ts` (two badges, `method` and `query`), `src/files.ts` (`PlaceAdditions`), `src/savestate.ts` (`query` there and back), `src/limits.ts` (`QUERY_MAX_BYTES`), `src/demo/limits.ts` (the numbers of queries), `src/demo/server.ts` (`queries: []`), `src/demo/handlers/export.ts` (`failed: 0`), and literals in tests
 - Must not touch: `docs/superpowers/specs/`; any body that belongs to another package, except those that "Seams" gives to s2.
 
 **Interfaces.** Consumes: what phase 2x left. Produces: all Rust parts of "Seams", and `web/src/protocol/`.
@@ -1493,9 +1584,20 @@ Special records count `skipped`: at least 5 cases with a broken line.
 | `standard_input_is_a_dash` | `export -` | the file `-` |
 | `all_options_of_the_server_are_as_before` | the tests that are there | unchanged |
 
-- [ ] Commits: `feat: add the messages of queries and exports as tables`, `feat: add the numbers of queries`, `feat: add the types of queries, forms and ordered exports`, `feat: read the options of bigjson export`
+*Task 6: the stored state.* `State` gets `queries: Vec<HistoryEntry>`, `Line` and `PlaceEntry` get their fields, left out when empty. `format` stays: a program that does not know the fields keeps them (`Others`). In the page, `Place` gets `queryDraft` and `query`, and `savestate.ts` carries `query` both ways.
 
-**Decisions left to the package:** in which files of `src/query/` the types stand, within the table of "Seams".
+| Test | Input | Result |
+|---|---|---|
+| `a_session_keeps_its_queries` (`src/saved_sessions/tests/state.rs`) | three queries, one with a star, places with and without a query | equal after writing and reading |
+| `a_state_of_phase_2x_is_read` | the exact bytes of a state without the new fields, with its seal | read; written back the same but for the time |
+| `queries_go_before_files_when_the_state_is_full` | a state above its limit | the oldest queries without a star go in the same step as the filters, places next, files never |
+| `a query goes with its place` (`test/savestate.test.ts`) | `viewOf` and `placesFor` with `query`, with a draft alone | `query` is there; a draft is not sent |
+
+*Task 7: `cond` for queries.* `a_limit_ends_a_test_like_a_signal` in `src/cond/watch.rs` (`limited` with 10 units; `is_spent`; a signal without a limit is not `is_spent`). All tests and the benchmark `cond` as before: no line slower by more than 3 in 100.
+
+- [ ] Commits: `feat: add the messages of queries and exports as tables`, `feat: add the numbers of queries`, `feat: add the types of queries, forms and ordered exports`, `feat: read the options of bigjson export`, `feat: keep queries in the state of a session`, `refactor: hand out what queries need of conditions`
+
+**Decisions left to the package:** in which files of `src/query/` the types stand, within the table of "Seams"; in which order filters and queries are dropped when a state is full, beyond the rule of task 6.
 
 **Pitfalls**
 
@@ -1550,11 +1652,11 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 | `names_are_found_from_the_inside` | `r => r.a.map(r => r.b.map((x, i) => [r, x, i]))` | `Name(1)`, `Name(2)`, `Name(3)` |
 | `a_name_in_brackets_is_a_member` | `r["a"]`, `r['a']`, ``r[`a`]``, `r[x]`, `r?.["a"]`, `r?.a` | `Member` for all but `r[x]` |
 | `what_is_written_back_is_read_again` (proptest) | random trees | the same tree |
-| `a_deep_query_fits_the_stack` | 200 and 201 levels of `(`, `[`, `{a:`, `!`, `` `${ ``, `[1].map(x => ` | read, on a thread with `STACK_BYTES`; `This query is nested too deeply`, at the token |
+| `a_deep_query_fits_the_stack` | 200 and 201 levels, that of the step included, of `(`, `[`, `{a:`, `!`, `` `${ ``, `r.map(x => ` | read, on a thread with `STACK_BYTES`; `This query is nested too deeply`, at the token |
 | `a_query_has_limits` | 256 KiB and one byte more; 16 and 17 patterns | read; the errors |
 | `nothing_ends_the_reader` (proptest) | random text and sound queries with one character changed | an error or a tree; never a panic; a place inside the text |
 
-*Task 3: errors.* `tests/queries_errors.rs`: `every_error_case_has_its_message_and_its_place`: all cases with `error`, `is_all` asked first, `columns` asked for tables. `every_other_case_is_read`: all others compile. `a_place_has_a_line_and_a_column`: `\n`, `\r\n`, a character outside the first plane before it, the end of the text.
+*Task 3: errors.* `tests/queries_errors.rs`: `every_error_case_has_its_message_and_its_place`: all cases with `error`, `is_all` asked first, `columns` asked for tables. `every_other_case_is_read`: all others compile, or `is_all` says that they are no query. `a_place_has_a_line_and_a_column`: `\n`, `\r\n`, a character outside the first plane before it, the end of the text.
 
 *Task 4: columns.* In `src/query/columns.rs`: `the_text_tells_the_columns`: the examples of the reference, 12, and each of its five rules once kept and once broken. In `tests/queries_errors.rs`, `the_columns_of_the_cases`: all cases with `columns`.
 
@@ -1593,7 +1695,7 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 |---|---|---|
 | `a_value_is_written_compact` | each kind of `Value`; raw JSON with white space, escapes, `1.0`, a doubled name, a blank inside a text | the bytes; what is raw stays, without white space outside of texts |
 | `a_made_text_has_the_escapes_of_javascript` | U+0000 to U+001F, `"`, `\`, `/`, U+007F, U+2028, `😀` | as `JSON.stringify` in Node |
-| `what_is_not_there` | the three settings; at the top, in an object, in a list, two levels deep, in a list of a cell | the table of L9 and L12; `false` and nothing appended only at the top under `Omit` |
+| `what_is_not_there` | the three settings; at the top, in an object, in a list, two levels deep, in a list of a cell | the table of L9 and L12; `LeftOut` and nothing appended only at the top under `Omit` |
 | `a_missing_value_must_be_json` | `null`, ` {"a": 1.0} `, `1.0`, `nul`, empty, `1 2` | compact with its digits; `None` for the last three |
 | `every_row_of_the_cells` | the table of "Cells" in L11, for CSV and TSV | the bytes |
 | `the_guard` | `=1`, `+1`, `-1`, `@a`, `a=1`, ` =1`, empty as texts; `-1` as a number; a name `=x`; the value for what is not there `"-"`; each with and without the guard | a `'` for the first four, the name and the `"-"`, and never without the guard |
@@ -1602,7 +1704,8 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 | `the_frames` | the four formats, with and without the mark | the table under "Forms" |
 | `a_table_comes_back` (proptest) | random texts with all special signs, numbers, truth values, up to 5 columns | an independent reader in the test, written from RFC 4180 and from the table for TSV, gives the texts of the cells back |
 | `a_deep_value_fits_the_stack` | 1,000 made lists around each other; raw JSON with 100,000 levels | written, on a thread with `STACK_BYTES` |
-| `json_text_leaves_the_setting_alone` | `{a: undefined, b: [undefined]}` with a `Form` that writes `0` | `{"b":[null]}` |
+| `json_text_leaves_the_setting_alone` (in `src/table/`) | `{a: undefined, b: [undefined]}` with a `Form` that writes `0` | `{"b":[null]}` |
+| `a_shared_value_does_not_explode` (there too) | 60 lists, each with the one before twice; every form and `json_text`, `most` 1 MiB | `TooLarge` in under a second; `out` as before, never above its limit |
 
 - [ ] Commits: `feat: write an output as JSON`, `feat: write an output as a row of a table`
 
@@ -1692,14 +1795,14 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 
 **Goal:** queries that were used are kept and starred as filters are, for the user and for each session, and a session keeps the last query of each container.
 
-**Read first:** spec, 12 "Preferences" and 14a; `src/prefs.rs`; `src/saved_sessions/content.rs`; `src/session/saved.rs` (`history`, `change_history`).
+**Read first:** spec, 12 "Preferences" and 14a; `src/prefs.rs`; `src/session/saved.rs` (`history`, `change_history`).
 
-**Files** (all in `crates/bigjson/`): those of the map. In `src/session/requests.rs` only `prefs`. Must not touch: `src/files/`, `src/session/{export,filter}.rs`.
+**Files** (all in `crates/bigjson/`): those of the map. In `src/session/requests.rs` only `prefs`. Must not touch: `src/files/`, `src/saved_sessions/`, `src/session/{export,filter}.rs`.
 
 **Interfaces**
 
-- Consumes: `PrefsSet::{QueryUse, QueryStar, QueryClear}`, `Prefs::queries`, `SessionPlace::query`, `QUERY_HISTORY_MAX`, `QUERY_MAX_BYTES`.
-- Produces: the three keys, `queries` in `prefs.get`, `query` in the places of a session; `pub(crate) fn check_query_length(text: &str) -> Result<(), Failure>` in `prefs.rs` for d3 and e.
+- Consumes: `PrefsSet::{QueryUse, QueryStar, QueryClear}`, `Prefs::queries`, `State::queries`, `QUERY_HISTORY_MAX`, `QUERY_MAX_BYTES`.
+- Produces: the three keys, `queries` in `prefs.get`; `pub(crate) fn check_query_length(text: &str) -> Result<(), Failure>` in `prefs.rs` for d3 and e.
 
 **First step:** the task list, `2026-12-25-bigjson-phase-2y-d2-history.md`.
 
@@ -1715,20 +1818,17 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 | `an_older_program_keeps_the_queries` | a settings file with `queries` and one key that nobody knows | both are there after a change of the theme |
 | `the_settings_fit_a_message` | both histories full of control characters | `prefs.get` below 40 MiB |
 
-*Task 2: the session.* `State` gets `queries`, `Line` and `PlaceEntry` get their fields, left out when empty. `format` stays: a program that does not know the fields keeps them (`Others`).
+*Task 2: the session.* The state holds the queries already (s2).
 
 | Test | Input | Result |
 |---|---|---|
-| `a_session_keeps_its_queries` (`src/saved_sessions/tests/state.rs`) | three queries, one with a star, places with and without a query | equal after writing and reading |
-| `a_state_of_phase_2x_is_read` | the exact bytes of a state without the new fields, with its seal | read; written back the same but for the time |
-| `queries_go_before_files_when_the_state_is_full` | a state above its limit | the oldest queries without a star go in the same step as the filters, places next, files never |
 | `a_new_session_starts_with_starred_queries` (`tests/sessions.rs`) | `--session` and `session.create` | the starred ones only |
 | `the_history_of_queries_is_that_of_the_session` | a star in one session, another session, none | as for filters |
 | `a_duplicate_has_the_queries` | `session.duplicate` | both |
 
 - [ ] Commits: `feat: keep a history of queries`, `feat: keep the queries of a session`
 
-**Decisions left to the package:** in which order filters and queries are dropped when a state is full, beyond the rule above.
+**Decisions left to the package:** how the two lists share the code of the steps.
 
 **Pitfalls**
 
@@ -1746,7 +1846,7 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 
 **Read first:** Queries reference, all of it; `web/src/demo/{query,evaluate,server,text}.ts`, `web/src/demo/handlers/{analyze,export,prefs}.ts`; `web/test/queries/engine.ts`.
 
-**Files** (all in `web/`): new `src/demo/queries/{lexer,parser,number,values,run,table,analysis}.ts`, new `src/demo/handlers/query.ts`, `src/demo/handlers/{export,prefs}.ts`, `src/demo/{limits,server,sessions}.ts`, `src/demo/query.ts` (`hint` is exported, nothing else), new `test/demo-queries.test.ts`, `test/demo-*.test.ts`. Must not touch: everything outside of `src/demo/` and `test/demo-*`.
+**Files** (all in `web/`): new `src/demo/queries/{lexer,parser,number,values,run,table,analysis}.ts`, new `src/demo/handlers/query.ts`, `src/demo/handlers/{export,prefs}.ts`, `src/demo/{server,sessions}.ts`, `src/demo/query.ts` (`hint` is exported, nothing else), new `test/demo-queries.test.ts`, `test/demo-*.test.ts`. Must not touch: everything outside of `src/demo/` and `test/demo-*`.
 
 **Interfaces**
 
@@ -1828,7 +1928,7 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 | `lines and columns` | `\n`, `\r\n`, `😀`, the end | as `line_and_column` in the core, with the same examples |
 | `it scrolls with its copy` | 30 lines, a long line | both at the same place in both directions |
 
-*Task 3: the session.* `test/session.test.ts`, `test/savestate.test.ts`, `test/saved-session.test.ts`:
+*Task 3: the session.* `test/session.test.ts`, `test/saved-session.test.ts`:
 
 | Test | Input | Result |
 |---|---|---|
@@ -1916,11 +2016,11 @@ What is known of `x`: the name of the first step is the record of the profile; `
 
 **Read first:** Queries reference, 4 to 10, 14 and 16; 11a, "What is read"; `src/cond/{eval,value,watch,number,search}.rs`, `src/scan/pick.rs`.
 
-**Files** (all in core): those of the map. In `src/cond/` only: more visibility, a function for "is of this kind" that works on any value, and a limit in `Watch`. Must not touch: `src/query/{lexer,parser,columns,analysis}.rs`, `src/table.rs`, `src/save/`, `src/pass/`.
+**Files** (all in core): those of the map. Must not touch: `src/cond/`, `src/query/{lexer,parser,columns,analysis}.rs`, `src/table.rs`, `src/save/`, `src/pass/`.
 
 **Interfaces**
 
-- Consumes: the tree (a1); `Form`, `json_text` (c); `Maker`, `Made`, `export_made` (d1); `scan::{Picker, decode_string}`; `cond::Number`.
+- Consumes: the tree (a1); `Form`, `json_text` (c); `Maker`, `Made`, `export_made` (d1); `scan::{Picker, decode_string}`; `cond::{Number, Val, Watch, read, equal, order, is_of_kind}`.
 - Produces: `Query::run`, `Outputs`.
 
 **How it works.** When a query is read, the places in it that begin with the record are gathered: `r.a.b`, `r["a"]`, `r[0]`, in all steps that still see the record itself. `Picker` finds them all in one walk over the text, which also says whether the record is valid. A value is a `Value::Json` with its bytes until something looks inside it; then its children are read with `scan`, one level at a time. Only a query with `needs_whole_record` walks the members of the record itself.
@@ -1929,7 +2029,7 @@ What is known of `x`: the name of the first step is the record of the profile; `
 
 **Tasks**
 
-*Task 1: all cases.* `tests/queries.rs`: `every_case_gives_its_result`: all cases without `error`, through `compile`, `Outputs` and `export_made` on the lines of the records, with 1 and with 3 threads: the bytes, `skipped`, `failed`. `the_generated_outputs_are_given`: `generated.json`. This is acceptance point 2 for the program.
+*Task 1: all cases.* `tests/queries.rs`: `every_case_gives_its_result`: all cases without `error`, through `compile`, `Outputs` and `export_made` on the lines of the records, with 1 and with 3 threads: the bytes, `skipped`, `failed`. Those for which `is_all` is true go through `export` instead; there is no such case for a table. `the_generated_outputs_are_given`: `generated.json`. This is acceptance point 2 for the program.
 
 *Task 2: the parts.* In `src/query/run/`:
 
@@ -1949,7 +2049,7 @@ What is known of `x`: the name of the first step is the record of the profile; `
 | `what_was_made_is_taken_back` | `flatMap` whose 1,000th item breaks a limit | nothing of the record in `out` |
 | `a_large_record_that_is_handed_on` | a record of 63 MiB with `r => r`; one above 64 MiB | written; `Failed` without being read |
 | `it_can_be_stopped` | a slow pattern on 20 MiB, two loops, a text of 30 MiB; the signal set after the start | `Cancelled` within a second in a debug build |
-| `memory_of_one_record` | `reduce` that doubles, `split("")` of 60 MiB, `[...a, x]` in `reduce` over 10,000 items | below 1.5 GiB, measured on Linux; the first two `Failed` |
+| `memory_of_one_record` | `reduce` that doubles a text, and one that doubles a list; `split("")` of 60 MiB; `[...a, x]` in `reduce` over 10,000 items and over 1,000 | below 1.5 GiB, measured on Linux; `Failed` but for the last one |
 | `deep_values_fit_the_stack` | a list of 100,000 levels in the record: compared, spread, written; 1,000 made levels | done, on a thread with `STACK_BYTES` |
 
 *Task 4: speed.* `benches/query.rs` on 400 MiB of `events`, through `export_made`: `$.map(r => ({time: r.ts, who: r.user.id, level: r.level}))`, `$.map(r => r)`, `$.map(r => ({...r, x: 1}))`, the example of 11a, a CSV of six fields; against `export` without a query; on 1, 3 and all threads.
@@ -1961,6 +2061,7 @@ What is known of `x`: the name of the first step is the record of the profile; `
 **Pitfalls**
 
 - `Math.round` of Rust goes away from zero at a half. And `(x + 0.5).floor()` is wrong for `0.49999999999999994`.
+- `JSON.stringify`, `String`, a template and `join` give `json_text` no more bytes than steps are left for, at 32 bytes each.
 - Counting must come before the work: the length of `padStart(1e9)` is known before a byte is made.
 - `Rc` chains of made values are dropped by recursion. The limit of 1,000 levels must hold while a value is made, not when it is written.
 - A value from `JSON.parse` keeps its whole text alive: `split` or `slice` of it must not copy it for each part.
@@ -1998,7 +2099,7 @@ What is known of `x`: the name of the first step is the record of the profile; `
 | `the ending follows the format` | each format, a path with another ending, a path that was changed by hand | `.csv` and so on; a name that does not end in one of the five endings stays |
 | `the preview follows the typing` | five keys within 300 ms; an answer that comes late | one request; the newest one is shown |
 | `a wrong query keeps the last preview` | an error in the answer | dimmed; no request; `Export` and `Download` are disabled |
-| `the preview says what it saw` | the examples of the reference | the lines below it |
+| `the preview says what it saw` | the examples of the reference, with each `end` | the lines below it; after `time` one more request when the count has moved, none when it has not |
 | `a refusal of a query goes to the field` | `export` answers `query` with a span | `refuse`; the dialog stays |
 | `starting from the fields` | an answer with the completion `query`; without it; a text that is there already | put in; disabled; replaced, and `Ctrl Z` brings it back |
 | `the queries that were used` | none, three, one with a star; click; `Clear history` | as the history of filters |
@@ -2033,7 +2134,7 @@ What is known of `x`: the name of the first step is the record of the profile; `
 **Interfaces**
 
 - Consumes: `query::{compile, is_all, from_fields, analyze, Outputs}`, `Form`, `export_made`, `export_to`, `first_outputs`; `check_query_length` (d2).
-- Produces: the three requests; "What the page and the command line share" for e; and for e also
+- Produces: the three requests; "What the page and the command line share" for e; `CompiledFilter`, `CompiledFilter::new` and `Filter::open` as `pub(crate)`; and for e also
 
 ```rust
 // files/profiles.rs
@@ -2074,7 +2175,7 @@ impl Files {
 | Test | Input | Result |
 |---|---|---|
 | `a_preview_is_the_beginning` | all formats, with and without a query, with a filter | the bytes of the export up to there |
-| `a_preview_of_a_rare_filter` | a match at the end of 30 chunks, the pass at a gate | an answer after 2 seconds of the test's clock with what is there, `looked` 0; after the gate, the match |
+| `a_preview_of_a_rare_filter` | a match at the end of 30 chunks, the pass at a gate | an answer after 2 seconds of the test's clock with what is there, `looked` 0, `end` `time`; after the gate, the match and `all` |
 | `a_newer_preview_ends_the_older_one` | three at once in one tab; one in another tab | `cancelled` twice; two answers |
 | `a_preview_takes_no_place_of_an_export` | two exports at a gate | the preview is answered |
 | `a_preview_can_be_stopped` | `cancel` | `cancelled` |
@@ -2108,7 +2209,7 @@ impl Files {
 **Interfaces**
 
 - Consumes: `Command`, `ExportOptions` (s2); `Settings`, `Plan`, `Taken`, `Files::final_profile` (d3); `CompiledFilter`, `Filter::open`; `Containers::find`; `cond::field_path`; `query::line_and_column`.
-- Produces: `pub fn run_export(options: ExportOptions) -> ExitCode` in `src/export/command.rs`, handed on by `server` or `lib.rs`.
+- Produces: `pub fn run_export(options: ExportOptions) -> ExitCode` in `src/export/command.rs`, handed on by `lib.rs`. From `src/server/program.rs` it uses `printable`, `complain`, `Interrupts` and the panic hook, which get `pub(crate)` and nothing else.
 
 **What it does, in this order.**
 
@@ -2124,7 +2225,7 @@ impl Files {
 |---|---|
 | 0 | Done, also with records that were left out; the reader of standard output has stopped |
 | 1 | The file, the copy or the target cannot be read or written; the file changed; Ctrl+C or another signal: `Stopped. Nothing was written.`, or without `--out` only `Stopped.` |
-| 2 | A wrong option, filter, query, `--missing`, `--in` or `--query-file`: `--query: Unknown name "x" (line 1, column 19)` |
+| 2 | A wrong option, filter, query, `--missing`, `--in` or `--query-file`: `--query: Unknown name "x". (line 1, column 19)` |
 
 **First step:** the task list, `2026-12-25-bigjson-phase-2y-e-command.md`.
 
@@ -2274,7 +2375,7 @@ Each sentence of 11a, in its order.
 | In the page | Field of several lines, colours, completion, line and column | f2; a2 |
 | | Preview that follows the typing | d1 4; d3 3; f3 |
 | | Recent queries, stars, those of a session | d2; f2 3; f3 |
-| | The query used last for a file is remembered | d2 2; f2 3 |
+| | The query used last for a file is remembered | s2 6; f2 3 |
 | | A section in the UI reference | s1 2 |
 | Command line | `bigjson export`, no server, no browser | s2 5; e |
 | | Each option; `-`; `export` as the first word | s2 5; e |
@@ -2307,7 +2408,7 @@ Each sentence of 11a, in its order.
 | D16 | Where the guard holds | Texts in CSV and TSV, the names in the first line, and the text of "Write this value"; never numbers | Names can come from the file |
 | D17 | One column and an empty cell in CSV | `""` | Readers pass over an empty line, and a row would be lost |
 | D18 | A table without a query | All fields of the record itself, an object as JSON in one cell, from the sample; refused above 1,000. Both programs say that a rare field can be missing | Fields of objects inside would make hundreds of columns |
-| D19 | The number of steps | 10,000,000 for each record, counted as in L12; nesting of made values at most 1,000 | Two loops over 1,000 items fit ten times over; the longest run takes a few seconds at most, but for a slow pattern, which can be stopped |
+| D19 | The number of steps | 10,000,000 for each record, counted as in L12; nesting of made values at most 1,000 | Two loops inside each other over 1,000 items need 2 to 5 million; the longest run takes a few seconds at most, but for a slow pattern, which can be stopped |
 | D20 | Where the last query is remembered | With the container, as its filter, and only when it was exported. A draft stays as long as the page | A query for `orders` does not fit its file |
 | D21 | Two more options of `bigjson export` | `--no-guard`, `--excel` | The page has these switches, and both must be able to write the same |
 | D22 | `Export…` without a filter | It is there for every list | A query is useful without a filter |
@@ -2325,7 +2426,7 @@ Each sentence of 11a, in its order.
 |---|---|
 | 4 | The modules `query` and `table` in the core, `export` in the program |
 | 11a, "On the command line" | `--no-guard`, `--excel`; which exit code Ctrl+C gives; that `-` is copied first |
-| 12, Requests | `guard?` in `export.preview`: a preview "as they will be written" needs it. `missing` with JSON text. `queries` in the answer to `prefs.get`. `query?` in the places of `session.save` |
+| 12, Requests | `end` in the answer to `export.preview`, without which the page cannot say whether more follows. `guard?` in `export.preview`: a preview "as they will be written" needs it. `missing` with JSON text. `queries` in the answer to `prefs.get`. `query?` in the places of `session.save` |
 | 12, Details | A newer `query.analyze` and `export.preview` ends the older one of its tab; `cancel` for `export.preview`; `span` also with the code `query` |
 | 12, Preferences | The history of queries, and that it is the session's while one is open |
 | 14a | A session keeps queries |
@@ -2344,6 +2445,7 @@ Each sentence of 11a, in its order.
 | Compressed exports, Parquet, Excel, SQLite, Markdown | Spec, section 21: they need crates |
 | Progress of an export in the page | The protocol has no event for it, as before. `export_made` tells it to the command line; an event would be a small change |
 | The query language in the filter bar, or as a view | Not asked for |
+| `$` as the records of a stage | Phase 2z. The view of a stage is a view with a filter, so nothing is to be built here |
 | Several files in one `bigjson export` | Not asked for; a loop of the shell does it |
 | Fuzzing the reader of queries | Phase 5, with that of conditions. The property tests of a1 stand in until then |
 | The npm packages, a release | With the owner |
@@ -2366,3 +2468,4 @@ This plan goes on with the proposed answers. Another answer changes only the pac
 | 10 | `bigjson export -` first copies all of standard input to the disk. An endless pipe therefore gives nothing. (D25) | Yes for this version | Reading lines as they come needs a container of its own for pipes: about one package |
 | 11 | At most 10,000,000 steps for one record, 256 KiB for a query, 16 regular expressions in it. (D5, D19) | Yes | Numbers in s2 |
 | 12 | Left out of the first version: `{[x]: 1}`, `([k, v]) => …`, `Math.max(...list)`, patterns in `split` and `replaceAll`. The errors say what to write in their place. (D4) | Yes | Each is a day's work in a1, b and f1 |
+| 13 | Your text says that the fields of the query are picked "in the same go as the filter of the bar". The plan reads each record once from the disk, but looks through its bytes twice when it matches: once for the filter, once for the query. (D23) | Yes: records that do not match cost nothing more, and the evaluator of the filter stays as it is | The two are joined into one walk: `cond` and b, about one package |
