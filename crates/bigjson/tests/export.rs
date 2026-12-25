@@ -1297,3 +1297,28 @@ fn a_file_that_changes_while_a_query_is_exported() {
         assert!(is_empty(&server.path("out")));
     }
 }
+
+#[test]
+fn exports_that_wait_for_an_index_take_no_place() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.json", "[1,2]", hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let view = tab.view(&file);
+    let waiting: Vec<u64> = (0..3)
+        .map(|n| tab.send("export", to(&view, "jsonl", &format!("out/{n}.jsonl"))))
+        .collect();
+    let path = server.write("in/b.jsonl", "1\n");
+    let file = tab.open(&path);
+    let view = tab.view(&file);
+    // The lines of a file are found without an index.
+    let answer = tab.ask("export", to(&view, "jsonl", "out/b.jsonl"));
+    assert_eq!(answer["records"], 1);
+    gate.open();
+    for id in waiting {
+        assert_eq!(tab.answer(id)["records"], 2);
+    }
+}
