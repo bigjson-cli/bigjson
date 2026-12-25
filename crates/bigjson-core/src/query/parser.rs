@@ -1,2 +1,2003 @@
 //! Tokens to a tree, or to the one right error (Queries reference, "Grammar" and
 //! "Errors").
+//!
+//! The reader calls itself only for the levels that
+//! [`QUERY_MAX_DEPTH`] counts. A chain is read with a loop, however long it is.
+
+use std::collections::HashMap;
+
+use super::hint::{
+    Called, FUNCTIONS, FunctionKind, META, METHODS, MethodKind, hint, is_group, is_kept,
+    is_statement, kinds,
+};
+use super::lexer::{Lexeme, Lexical, Mistake};
+use super::tree::{
+    Each, Expr, Function, Item, Link, LinkKind, Member, Node, Part, Step, StepKind, Test, Tree,
+};
+use crate::cond::{Arithmetic, Kind};
+use crate::limits::QUERY_MAX_DEPTH;
+
+/// Reads the tokens of `text`. The first mistake ends it.
+pub(super) fn parse(text: &str, tokens: &[Lexeme]) -> Result<Tree, Mistake> {
+    if let Some(mistake) = Mistake::first(tokens) {
+        return Err(mistake);
+    }
+    let tokens = tokens.iter();
+    let tokens: Vec<_> = tokens
+        .filter(|token| !matches!(token.kind, Lexical::Comment))
+        .collect();
+    let mut parser = Parser {
+        text,
+        functions: functions(&tokens),
+        tokens,
+        at: 0,
+        depth: 0,
+        names: Vec::new(),
+        member: None,
+    };
+    parser.query().map_err(|mistake| *mistake)
+}
+
+/// Each `(` that starts the names of a function, with the `)` that ends them: a `=>` stands
+/// behind that one (Queries reference, 11.1). Both as numbers of tokens.
+fn functions(tokens: &[&Lexeme]) -> HashMap<usize, usize> {
+    let mut functions = HashMap::new();
+    let mut open = Vec::new();
+    for (at, token) in tokens.iter().enumerate() {
+        match token.kind {
+            Lexical::Symbol("(") => open.push(at),
+            Lexical::Symbol(")") => {
+                if let Some(start) = open.pop()
+                    && let Some(next) = tokens.get(at + 1)
+                    && matches!(next.kind, Lexical::Symbol("=>"))
+                {
+                    functions.insert(start, at);
+                }
+            }
+            _ => {}
+        }
+    }
+    functions
+}
+
+struct Parser<'a> {
+    text: &'a str,
+    /// Without comments. None of them is bad.
+    tokens: Vec<&'a Lexeme>,
+    /// The next token.
+    at: usize,
+    functions: HashMap<usize, usize>,
+    /// How many levels are open (Queries reference, section 3).
+    depth: usize,
+    /// The names that hold here, from the outside.
+    names: Vec<&'a str>,
+    /// The member that was read last, for the hint about names with a hyphen.
+    member: Option<LastMember>,
+}
+
+/// `r.headers.user`, in bytes.
+#[derive(Clone, Copy)]
+struct LastMember {
+    /// Of the value that the member is one of.
+    start: usize,
+    /// Of the dot before the name.
+    dot: usize,
+    /// Of the name.
+    name: usize,
+    end: usize,
+}
+
+/// How many names a function takes.
+#[derive(Clone, Copy)]
+enum Takes {
+    /// That of a step.
+    One,
+    Item,
+    Result,
+}
+
+/// The mistake is boxed to keep the frames of the recursion small.
+type Parsed<T> = Result<T, Box<Mistake>>;
+
+// ------------------------------------------------------------------ tokens and mistakes
+
+impl<'a> Parser<'a> {
+    fn token(&self) -> Option<&'a Lexeme> {
+        self.tokens.get(self.at).copied()
+    }
+
+    fn source(&self, token: &Lexeme) -> &'a str {
+        &self.text[token.start..token.end]
+    }
+
+    fn symbol_at(&self, at: usize) -> Option<&'static str> {
+        match self.tokens.get(at)?.kind {
+            Lexical::Symbol(symbol) => Some(symbol),
+            _ => None,
+        }
+    }
+
+    fn word_at(&self, at: usize) -> Option<&'a str> {
+        let token = self.tokens.get(at)?;
+        matches!(token.kind, Lexical::Word).then(|| self.source(token))
+    }
+
+    fn is(&self, symbol: &str) -> bool {
+        self.symbol_at(self.at) == Some(symbol)
+    }
+
+    fn take(&mut self, symbol: &str) -> bool {
+        let found = self.is(symbol);
+        self.at += usize::from(found);
+        found
+    }
+
+    fn expect(&mut self, symbol: &str) -> Parsed<()> {
+        if self.take(symbol) {
+            Ok(())
+        } else {
+            self.misfit(format!("Missing \"{symbol}\""))
+        }
+    }
+
+    /// The place of the tokens from `first` to `last`, both included.
+    fn place(&self, first: usize, last: usize) -> (usize, usize) {
+        (self.tokens[first].start, self.tokens[last].end)
+    }
+
+    fn fail_at<T>(&self, message: impl Into<String>, (start, end): (usize, usize)) -> Parsed<T> {
+        Err(Box::new(Mistake {
+            message: message.into(),
+            start,
+            end,
+        }))
+    }
+
+    /// A mistake at the next token, or at the end of the text when there is none. White
+    /// space and comments at the end do not count.
+    fn fail<T>(&self, message: impl Into<String>) -> Parsed<T> {
+        let end = self.tokens.last().map_or(0, |token| token.end);
+        let place = self
+            .token()
+            .map_or((end, end), |token| (token.start, token.end));
+        self.fail_at(message, place)
+    }
+
+    /// The same for a token that does not fit here. Some of them have a message of their own
+    /// wherever they stand in a function.
+    fn misfit<T>(&self, message: String) -> Parsed<T> {
+        if self.depth == 0 {
+            return self.fail(message);
+        }
+        match (self.symbol_at(self.at), self.word_at(self.at)) {
+            (Some(symbol), _) if sets(symbol) => self.fail(NOTHING_IS_SET),
+            (Some(symbol), _) if fits_nowhere(symbol) => {
+                self.fail(format!("Unexpected \"{symbol}\""))
+            }
+            (_, Some("typeof" | "instanceof")) => {
+                self.fail("Use is(x, \"string\") in place of typeof")
+            }
+            _ => self.fail(message),
+        }
+    }
+
+    /// A value must stand here, and none does.
+    fn no_value<T>(&self) -> Parsed<T> {
+        if let Some(word) = self.word_at(self.at)
+            && is_statement(word)
+        {
+            return self.no_statement(word);
+        }
+        let before = self.tokens[self.at - 1];
+        self.misfit(format!(
+            "Expected a value after \"{}\"",
+            self.source(before)
+        ))
+    }
+
+    fn no_statement<T>(&self, word: &str) -> Parsed<T> {
+        self.fail(format!(
+            "\"{word}\" is not part of this language: a query has no statements"
+        ))
+    }
+
+    /// Goes one level deeper, with the next token, and goes behind it.
+    fn enter(&mut self) -> Parsed<()> {
+        if self.depth == QUERY_MAX_DEPTH {
+            return self.fail("This query is nested too deeply");
+        }
+        self.depth += 1;
+        self.at += 1;
+        Ok(())
+    }
+
+    /// The end of a level.
+    fn leave(&mut self, symbol: &str) -> Parsed<()> {
+        self.expect(symbol)?;
+        self.depth -= 1;
+        Ok(())
+    }
+
+    /// A node from the token `first` up to here.
+    fn node(&self, first: usize, expr: Expr) -> Node {
+        let (start, end) = self.place(first, self.at - 1);
+        Node { expr, start, end }
+    }
+}
+
+const NOTHING_IS_SET: &str = "Nothing can be set in a query. Use == to compare";
+const PLAIN_NAMES: &str = "A function takes plain names, such as r => r.id";
+
+/// Whether a symbol of JavaScript sets something.
+fn sets(symbol: &str) -> bool {
+    matches!(symbol, "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++" | "--")
+}
+
+fn fits_nowhere(symbol: &str) -> bool {
+    matches!(symbol, ";" | "**" | "&" | "|" | "^" | "~" | "<<" | ">>")
+}
+
+// ------------------------------------------------------------------ steps and functions
+
+impl<'a> Parser<'a> {
+    fn query(&mut self) -> Parsed<Tree> {
+        const STEPS: &str = "Expected .filter(…), .map(…) or .flatMap(…)";
+
+        if self.word_at(0) != Some("$") {
+            return self.fail("Expected a query such as $.map(r => r.id)");
+        }
+        self.at = 1;
+        let mut steps = Vec::new();
+        while let Some(token) = self.token() {
+            if self.take(".") {
+                match self.word_at(self.at) {
+                    Some(name) => steps.push(self.step(name)?),
+                    None => return self.fail(STEPS),
+                }
+            } else if steps.is_empty() {
+                break;
+            } else {
+                let source = self.source(token);
+                return self.fail(format!(
+                    "Unexpected \"{source}\" after the end of the query"
+                ));
+            }
+        }
+        if steps.is_empty() {
+            return self.fail(STEPS);
+        }
+        Ok(Tree { steps })
+    }
+
+    fn step(&mut self, name: &str) -> Parsed<Step> {
+        let method = METHODS.iter().find(|method| method.name == name);
+        let kind = match method.map(|method| method.what) {
+            Some(MethodKind::Each(Each::Filter)) => Some(StepKind::Filter),
+            Some(MethodKind::Each(Each::Map)) => Some(StepKind::Map),
+            Some(MethodKind::Each(Each::FlatMap)) => Some(StepKind::FlatMap),
+            _ => None,
+        };
+        let (Some(method), Some(kind)) = (method, kind) else {
+            return self.fail(format!(
+                "\"{name}\" is no step. The steps are filter, map and flatMap, and each works on one record by itself"
+            ));
+        };
+        let (start, end) = self.place(self.at, self.at);
+        self.at += 1;
+        if !self.is("(") {
+            return self.fail("Missing \"(\"");
+        }
+        self.enter()?;
+        let (function, _) = self.function_and_more(method, Takes::One, (start, end))?;
+        Ok(Step {
+            kind,
+            function,
+            start,
+            end,
+        })
+    }
+
+    /// The arguments of a method whose first one is a function, and the `)`.
+    fn function_and_more<T>(
+        &mut self,
+        method: &Called<T>,
+        takes: Takes,
+        name: (usize, usize),
+    ) -> Parsed<(Function, Vec<Node>)> {
+        let function = self.function(takes)?;
+        let more = if self.take(",") {
+            self.arguments()?
+        } else {
+            self.leave(")")?;
+            Vec::new()
+        };
+        self.count(method, 1 + more.len(), name)?;
+        Ok((function, more))
+    }
+
+    /// Arguments up to the `)`, and that one.
+    fn arguments(&mut self) -> Parsed<Vec<Node>> {
+        let mut arguments = Vec::new();
+        while !self.is(")") {
+            arguments.push(self.value()?);
+            if !self.take(",") {
+                break;
+            }
+        }
+        self.leave(")")?;
+        Ok(arguments)
+    }
+
+    fn count<T>(&self, called: &Called<T>, count: usize, name: (usize, usize)) -> Parsed<()> {
+        if (called.least..=called.most).contains(&count) {
+            return Ok(());
+        }
+        let (name_of_it, signature) = (called.name, called.signature);
+        self.fail_at(format!("\"{name_of_it}\" is written {signature}"), name)
+    }
+
+    fn function(&mut self, takes: Takes) -> Parsed<Function> {
+        let outside = self.names.len();
+        self.function_names(takes)?;
+        // The `=>`.
+        self.at += 1;
+        if self.is("{") {
+            return self.fail("Put ( ) around the object: r => ({ … })");
+        }
+        let body = Box::new(self.value()?);
+        let names = self.names.len() - outside;
+        self.names.truncate(outside);
+        Ok(Function { names, body })
+    }
+
+    /// The names of a function, up to its `=>`.
+    fn function_names(&mut self, takes: Takes) -> Parsed<()> {
+        let outside = self.names.len();
+        let (first, last);
+        if self.functions.contains_key(&self.at) {
+            self.at += 1;
+            first = self.at;
+            loop {
+                self.function_name(outside)?;
+                if self.is(")") {
+                    break;
+                }
+                if !self.take(",") {
+                    return self.fail(PLAIN_NAMES);
+                }
+            }
+            last = self.at - 1;
+            self.at += 1;
+        } else if self.word_at(self.at).is_some() && self.symbol_at(self.at + 1) == Some("=>") {
+            first = self.at;
+            self.function_name(outside)?;
+            last = first;
+        } else {
+            return self.no_function();
+        }
+
+        let (range, message) = match takes {
+            Takes::One => (1..=1, "one name"),
+            Takes::Item => (1..=2, "one or two names: the item and its position"),
+            Takes::Result => (
+                2..=3,
+                "two or three names: the result so far, the item and its position",
+            ),
+        };
+        if range.contains(&(self.names.len() - outside)) {
+            Ok(())
+        } else {
+            let place = self.place(first, last);
+            self.fail_at(format!("This function takes {message}"), place)
+        }
+    }
+
+    fn function_name(&mut self, outside: usize) -> Parsed<()> {
+        let word = self.word_at(self.at);
+        let Some(word) = word.filter(|word| !word.contains('$')) else {
+            return self.fail(PLAIN_NAMES);
+        };
+        if is_statement(word) {
+            return self.no_statement(word);
+        }
+        if is_kept(word) {
+            return self.fail(format!("\"{word}\" cannot be a name"));
+        }
+        if self.names[outside..].contains(&word) {
+            return self.fail(format!("This function has the name \"{word}\" twice"));
+        }
+        self.names.push(word);
+        self.at += 1;
+        Ok(())
+    }
+
+    /// A function must stand here, and none does.
+    fn no_function<T>(&self) -> Parsed<T> {
+        if let Some(word) = self.word_at(self.at) {
+            if is_statement(word) {
+                return self.no_statement(word);
+            }
+            let (name, length) = self.name_of_a_function(word);
+            let behind = self.at + length;
+            let is_alone =
+                behind == self.tokens.len() || matches!(self.symbol_at(behind), Some(")" | ","));
+            if is_alone && FUNCTIONS.iter().any(|function| function.name == name) {
+                let place = self.place(self.at, behind - 1);
+                return self.fail_at("Write a function here, such as x => Number(x)", place);
+            }
+        }
+        // Only inside of a function: `$.map(= 1)` is not in one yet.
+        if !self.names.is_empty() && self.symbol_at(self.at).is_some_and(sets) {
+            return self.fail(NOTHING_IS_SET);
+        }
+        self.fail("Expected a function such as r => r.id")
+    }
+
+    /// `Number` or `Math.floor` at this place, and how many tokens it has.
+    fn name_of_a_function(&self, word: &'a str) -> (String, usize) {
+        match self.word_at(self.at + 2) {
+            Some(second) if is_group(word) && self.symbol_at(self.at + 1) == Some(".") => {
+                (format!("{word}.{second}"), 3)
+            }
+            _ => (word.to_owned(), 1),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ operators
+
+/// The parts of a sum or a product, and the operators between them.
+struct Chain {
+    /// The number of its first token.
+    first: usize,
+    parts: Vec<Node>,
+    operators: Vec<Arithmetic>,
+}
+
+impl Chain {
+    fn new(first: usize) -> Self {
+        Self {
+            first,
+            parts: Vec::new(),
+            operators: Vec::new(),
+        }
+    }
+}
+
+impl Parser<'_> {
+    fn value(&mut self) -> Parsed<Node> {
+        let first = self.at;
+        let value = self.either()?;
+        if self.is("?") {
+            // On its own, so that what it needs is not on the stack for other values.
+            self.choice(first, value)
+        } else {
+            Ok(value)
+        }
+    }
+
+    fn choice(&mut self, first: usize, condition: Node) -> Parsed<Node> {
+        self.enter()?;
+        let yes = self.value()?;
+        self.expect(":")?;
+        let no = self.value()?;
+        self.depth -= 1;
+        Ok(self.node(first, Expr::Choice(Box::new([condition, yes, no]))))
+    }
+
+    /// `??`, `||` and `&&` in one function, because every level goes through it.
+    fn either(&mut self) -> Parsed<Node> {
+        let first = self.at;
+        let (mut first_of_any, mut first_of_all) = (first, first);
+        let (mut others, mut any, mut all) = (Vec::new(), Vec::new(), Vec::new());
+        let mut before = None;
+        loop {
+            all.push(self.comparison()?);
+            let operator = self.symbol_at(self.at);
+            let operator = operator.filter(|symbol| matches!(*symbol, "&&" | "||" | "??"));
+            if let (Some(before), Some(operator)) = (before, operator)
+                && (before == "??") != (operator == "??")
+            {
+                let other = if before == "??" { operator } else { before };
+                return self.fail(format!("Put ( ) around \"??\" or around \"{other}\""));
+            }
+            before = operator;
+            if operator != Some("&&") {
+                any.push(self.join(first_of_all, &mut all, Expr::And));
+                if operator != Some("||") {
+                    others.push(self.join(first_of_any, &mut any, Expr::Or));
+                }
+            }
+            if operator.is_none() {
+                return Ok(self.join(first, &mut others, Expr::Else));
+            }
+            self.at += 1;
+            if all.is_empty() {
+                first_of_all = self.at;
+            }
+            if any.is_empty() && all.is_empty() {
+                first_of_any = self.at;
+            }
+        }
+    }
+
+    /// One part stays as it is; several are joined. The parts are taken.
+    fn join(&self, first: usize, parts: &mut Vec<Node>, join: fn(Vec<Node>) -> Expr) -> Node {
+        let mut parts = std::mem::take(parts);
+        match parts.pop() {
+            Some(only) if parts.is_empty() => only,
+            last => {
+                parts.extend(last);
+                self.node(first, join(parts))
+            }
+        }
+    }
+
+    /// `==` and `<` with their like in one function, because every level goes through it.
+    /// Each of the two levels has one operator at most.
+    fn comparison(&mut self) -> Parsed<Node> {
+        const TWO: &str = "Put ( ) around one of the comparisons";
+
+        let first = self.at;
+        let mut before = None;
+        loop {
+            let first_of_side = self.at;
+            let mut side = self.sum()?;
+            if let Some(test) = self.operator(relation) {
+                self.at += 1;
+                let sides = Box::new([side, self.sum()?]);
+                if self.operator(relation).is_some() {
+                    return self.fail(TWO);
+                }
+                side = self.node(first_of_side, Expr::Test(test, sides));
+            }
+            let operator = self.operator(equality);
+            if let Some((test, left)) = before {
+                if operator.is_some() {
+                    return self.fail(TWO);
+                }
+                return Ok(self.node(first, Expr::Test(test, Box::new([left, side]))));
+            }
+            let Some(test) = operator else {
+                return Ok(side);
+            };
+            self.at += 1;
+            before = Some((test, side));
+        }
+    }
+
+    /// The operator that stands here, when it is one of those.
+    fn operator<T>(&self, known: fn(&str) -> Option<T>) -> Option<T> {
+        let found = self.symbol_at(self.at).or_else(|| self.word_at(self.at));
+        found.and_then(known)
+    }
+
+    /// Sums and products in one function, because every level goes through it.
+    fn sum(&mut self) -> Parsed<Node> {
+        let mut sum = Chain::new(self.at);
+        let mut product = Chain::new(self.at);
+        loop {
+            product.parts.push(self.unary()?);
+            let operator = self.operator(arithmetic);
+            let is_of_sum = matches!(operator, Some(Arithmetic::Add | Arithmetic::Subtract));
+            if let Some(operator) = operator
+                && !is_of_sum
+            {
+                self.at += 1;
+                product.operators.push(operator);
+                continue;
+            }
+            sum.parts.push(self.calculation(product));
+            let Some(operator) = operator else {
+                return Ok(self.calculation(sum));
+            };
+            self.at += 1;
+            sum.operators.push(operator);
+            product = Chain::new(self.at);
+        }
+    }
+
+    fn calculation(&self, chain: Chain) -> Node {
+        let mut parts = chain.parts.into_iter();
+        let first = parts.next().expect("a chain has a part");
+        if chain.operators.is_empty() {
+            return first;
+        }
+        let others = chain.operators.into_iter().zip(parts).collect();
+        self.node(chain.first, Expr::Calculation(Box::new(first), others))
+    }
+
+    fn unary(&mut self) -> Parsed<Node> {
+        let outside = self.depth;
+        let first = self.at;
+        while self.is("!") || self.is("-") {
+            self.enter()?;
+        }
+        let last = self.at;
+        let value = self.postfix()?;
+        self.depth = outside;
+        Ok((first..last).rev().fold(value, |value, at| {
+            let value = Box::new(value);
+            let expr = if self.symbol_at(at) == Some("!") {
+                Expr::Not(value)
+            } else {
+                Expr::Negative(value)
+            };
+            self.node(at, expr)
+        }))
+    }
+}
+
+fn equality(symbol: &str) -> Option<Test> {
+    match symbol {
+        "==" | "===" => Some(Test::Equal),
+        "!=" | "!==" => Some(Test::NotEqual),
+        _ => None,
+    }
+}
+
+fn relation(symbol: &str) -> Option<Test> {
+    match symbol {
+        "<" => Some(Test::Less),
+        "<=" => Some(Test::LessOrEqual),
+        ">" => Some(Test::Greater),
+        ">=" => Some(Test::GreaterOrEqual),
+        "in" => Some(Test::In),
+        _ => None,
+    }
+}
+
+fn arithmetic(symbol: &str) -> Option<Arithmetic> {
+    match symbol {
+        "+" => Some(Arithmetic::Add),
+        "-" => Some(Arithmetic::Subtract),
+        "*" => Some(Arithmetic::Multiply),
+        "/" => Some(Arithmetic::Divide),
+        "%" => Some(Arithmetic::Remainder),
+        _ => None,
+    }
+}
+
+// ------------------------------------------------------------------ members and methods
+
+impl Parser<'_> {
+    fn postfix(&mut self) -> Parsed<Node> {
+        let first = self.at;
+        let value = self.primary()?;
+        let mut links = Vec::new();
+        loop {
+            let link = self.at;
+            let Some(kind) = self.link(first)? else {
+                break;
+            };
+            let (start, end) = self.place(link, self.at - 1);
+            links.push(Link { kind, start, end });
+        }
+        if links.is_empty() {
+            Ok(value)
+        } else {
+            Ok(self.node(first, Expr::Chain(Box::new(value), links)))
+        }
+    }
+
+    /// The next link of a chain that starts with the token `first`.
+    fn link(&mut self, first: usize) -> Parsed<Option<LinkKind>> {
+        match self.symbol_at(self.at) {
+            Some("[") => self.position().map(Some),
+            Some("?.") if self.symbol_at(self.at + 1) == Some("[") => {
+                self.at += 1;
+                self.position().map(Some)
+            }
+            Some("." | "?.") => self.member(first).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// `[x]`. A text there is the name of a member.
+    fn position(&mut self) -> Parsed<LinkKind> {
+        self.enter()?;
+        let position = self.value()?;
+        self.leave("]")?;
+        Ok(match position.expr {
+            Expr::Text(name) => LinkKind::Member(name),
+            Expr::Template(parts) if parts.is_empty() => LinkKind::Member(String::new()),
+            Expr::Template(mut parts) if matches!(parts[..], [Part::Text(_)]) => {
+                match parts.pop() {
+                    Some(Part::Text(name)) => LinkKind::Member(name),
+                    _ => unreachable!("it was just looked at"),
+                }
+            }
+            expr => LinkKind::At(Node { expr, ..position }),
+        })
+    }
+
+    /// `.name` or `.name(…)`.
+    fn member(&mut self, first: usize) -> Parsed<LinkKind> {
+        let dot = self.at;
+        let Some(name) = self.word_at(dot + 1) else {
+            if self.symbol_at(dot + 1).is_some_and(sets) {
+                self.at += 1;
+                return self.fail(NOTHING_IS_SET);
+            }
+            return self.fail("Expected a name after \".\"");
+        };
+        self.at += 2;
+        if self.is("(") {
+            return self.method(name);
+        }
+        let (name_start, end) = self.place(dot + 1, dot + 1);
+        self.member = Some(LastMember {
+            start: self.tokens[first].start,
+            dot: self.tokens[dot].start,
+            name: name_start,
+            end,
+        });
+        Ok(LinkKind::Member(name.to_owned()))
+    }
+
+    fn method(&mut self, name: &str) -> Parsed<LinkKind> {
+        let place = self.place(self.at - 1, self.at - 1);
+        let Some(method) = METHODS.iter().find(|method| method.name == name) else {
+            let hint = hint(name, METHODS.iter().map(|method| method.name));
+            return self.fail_at(format!("Unknown method \"{name}\".{hint}"), place);
+        };
+        self.enter()?;
+        match method.what {
+            MethodKind::Each(each) => {
+                let (function, _) = self.function_and_more(method, Takes::Item, place)?;
+                Ok(LinkKind::Each(each, function))
+            }
+            MethodKind::Reduce => {
+                let (function, mut more) = self.function_and_more(method, Takes::Result, place)?;
+                Ok(LinkKind::Reduce(function, more.pop()))
+            }
+            MethodKind::Plain(plain) => {
+                let arguments = self.arguments()?;
+                self.count(method, arguments.len(), place)?;
+                Ok(LinkKind::Method(plain, arguments))
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ values
+
+impl<'a> Parser<'a> {
+    fn primary(&mut self) -> Parsed<Node> {
+        let Some(token) = self.token() else {
+            return self.no_value();
+        };
+        self.no_function_here()?;
+        match &token.kind {
+            Lexical::Word => self.word(self.source(token)),
+            Lexical::Number(number) => Ok(self.literal(Expr::Number(*number))),
+            Lexical::Text(text) => Ok(self.literal(Expr::Text(text.clone()))),
+            Lexical::Characters { .. } => self.template(),
+            Lexical::Pattern(_) => self.pattern(),
+            Lexical::Symbol("(") => self.group(),
+            Lexical::Symbol("[") => self.list(),
+            Lexical::Symbol("{") => self.object(),
+            _ => self.no_value(),
+        }
+    }
+
+    fn literal(&mut self, expr: Expr) -> Node {
+        self.at += 1;
+        self.node(self.at - 1, expr)
+    }
+
+    /// A function where a value must stand.
+    fn no_function_here(&self) -> Parsed<()> {
+        const ONLY: &str =
+            "A function can stand only in map, filter, flatMap, some, every, find and reduce";
+        let start = self.at;
+        if let Some(&end) = self.functions.get(&start) {
+            let has_names = end > start + 1;
+            let place = if has_names {
+                self.place(start + 1, end - 1)
+            } else {
+                self.place(start, end)
+            };
+            return self.fail_at(ONLY, place);
+        }
+        if self.word_at(start).is_some() && self.symbol_at(start + 1) == Some("=>") {
+            return self.fail(ONLY);
+        }
+        Ok(())
+    }
+
+    fn group(&mut self) -> Parsed<Node> {
+        self.enter()?;
+        let value = self.value()?;
+        self.leave(")")?;
+        Ok(value)
+    }
+
+    fn list(&mut self) -> Parsed<Node> {
+        let first = self.at;
+        self.enter()?;
+        let mut items = Vec::new();
+        while !self.is("]") {
+            items.push(if self.take("...") {
+                Item::Spread(self.value()?)
+            } else {
+                Item::One(self.value()?)
+            });
+            if !self.take(",") {
+                break;
+            }
+        }
+        self.leave("]")?;
+        Ok(self.node(first, Expr::List(items)))
+    }
+
+    fn object(&mut self) -> Parsed<Node> {
+        let first = self.at;
+        self.enter()?;
+        let mut members = Vec::new();
+        while self.token().is_some() && !self.is("}") {
+            let member = if self.take("...") {
+                Member::Spread(self.value()?)
+            } else {
+                let name = self.member_name()?;
+                let value = if self.take(":") {
+                    self.value()?
+                } else {
+                    self.short_member(&name)?
+                };
+                Member::Named(name, value)
+            };
+            members.push(member);
+            if !self.take(",") {
+                break;
+            }
+        }
+        self.leave("}")?;
+        Ok(self.node(first, Expr::Object(members)))
+    }
+
+    /// The name that a member of an object begins with.
+    fn member_name(&mut self) -> Parsed<String> {
+        let name = match self.token().map(|token| (token, &token.kind)) {
+            Some((token, Lexical::Word)) => self.source(token).to_owned(),
+            Some((_, Lexical::Text(name))) => name.clone(),
+            Some((_, Lexical::Symbol("["))) => {
+                return self
+                    .fail("The names in an object are fixed. Use Object.fromEntries for others");
+            }
+            Some((token, _)) => {
+                let source = self.source(token);
+                return self.misfit(format!("Unexpected \"{source}\""));
+            }
+            None => return self.expect("}").map(|()| String::new()),
+        };
+        self.at += 1;
+        Ok(name)
+    }
+
+    /// `{a}` is `{a: a}`. The name was read, and no `:` stands behind it.
+    fn short_member(&mut self, name: &str) -> Parsed<Node> {
+        if self.is(",") || self.is("}") {
+            if META.iter().any(|(meta, _)| *meta == name) && self.word_at(self.at - 1).is_some() {
+                let short = &name[1..];
+                self.at -= 1;
+                return self.fail(format!(
+                    "\"{name}\" needs a name here, such as {{{short}: {name}}}"
+                ));
+            }
+            let can_be_a_name =
+                |word: &str| !word.contains('$') && !is_kept(word) && !is_statement(word);
+            if let Some(word) = self.word_at(self.at - 1).filter(|word| can_be_a_name(word)) {
+                self.at -= 1;
+                return self.name(word);
+            }
+        }
+        self.expect(":")?;
+        unreachable!("the caller has looked for it")
+    }
+
+    fn template(&mut self) -> Parsed<Node> {
+        let first = self.at;
+        let mut parts = Vec::new();
+        loop {
+            // `${` stands behind each run that does not close the template, and behind `}`
+            // a run or the next `${`: the tokens are made so.
+            if let Some(Lexeme {
+                kind: Lexical::Characters { text, closes, .. },
+                ..
+            }) = self.token()
+            {
+                self.at += 1;
+                if !text.is_empty() {
+                    parts.push(Part::Text(text.clone()));
+                }
+                if *closes {
+                    return Ok(self.node(first, Expr::Template(parts)));
+                }
+            }
+            self.enter()?;
+            parts.push(Part::Value(self.value()?));
+            self.leave("}")?;
+        }
+    }
+
+    /// `/re/.test(s)`.
+    fn pattern(&mut self) -> Parsed<Node> {
+        let first = self.at;
+        let Lexical::Pattern(pattern) = &self.tokens[first].kind else {
+            return self.no_value();
+        };
+        if self.symbol_at(first + 1) != Some(".") || self.word_at(first + 2) != Some("test") {
+            return self.fail("A regular expression can stand only in /…/.test(text)");
+        }
+        self.at = first + 3;
+        if !self.is("(") {
+            return self.misfit("Missing \"(\"".to_owned());
+        }
+        self.enter()?;
+        let mut arguments = self.arguments()?;
+        let text = arguments.pop().filter(|_| arguments.is_empty());
+        let Some(text) = text else {
+            let place = self.place(first + 2, first + 2);
+            return self.fail_at("\"test\" is written /…/.test(s)", place);
+        };
+        Ok(self.node(first, Expr::Matches(pattern.clone(), Box::new(text))))
+    }
+
+    /// A word where a value must stand.
+    fn word(&mut self, word: &'a str) -> Parsed<Node> {
+        let expr = match word {
+            "true" | "false" => Expr::Boolean(word == "true"),
+            "null" => Expr::Null,
+            "undefined" => Expr::Undefined,
+            // They have a message of their own, or begin no value.
+            "in" | "typeof" | "instanceof" => return self.no_value(),
+            "$" => {
+                return self.fail(
+                    "\"$\" stands only at the start. Inside a function use its name, such as r",
+                );
+            }
+            _ if is_statement(word) => return self.no_value(),
+            _ if word.starts_with('$') => {
+                let Some((_, meta)) = META.iter().find(|(name, _)| *name == word) else {
+                    let known = META.map(|(name, _)| name).join(", ");
+                    return self.fail(format!("Unknown field \"{word}\". Use {known}"));
+                };
+                Expr::Meta(*meta)
+            }
+            _ if is_kept(word) || self.symbol_at(self.at + 1) == Some("(") => {
+                return self.call(word);
+            }
+            _ => return self.name(word),
+        };
+        Ok(self.literal(expr))
+    }
+
+    fn name(&mut self, word: &str) -> Parsed<Node> {
+        match self.names.iter().rposition(|name| *name == word) {
+            Some(at) => Ok(self.literal(Expr::Name(at))),
+            None => {
+                let hint = self.name_with_a_hyphen().unwrap_or_else(|| {
+                    // The inner names first.
+                    hint(word, self.names.iter().rev().copied())
+                });
+                self.fail(format!("Unknown name \"{word}\".{hint}"))
+            }
+        }
+    }
+
+    /// What to write for `r.user-agent`: the next token is the word `agent`.
+    fn name_with_a_hyphen(&self) -> Option<String> {
+        let touches = |before: usize| self.tokens[before].end == self.tokens[before + 1].start;
+        let hyphen = self.at.checked_sub(1)?;
+        let member = self.member?;
+        if self.symbol_at(hyphen) != Some("-")
+            || !touches(hyphen)
+            || self.tokens[hyphen].start != member.end
+        {
+            return None;
+        }
+        // The name goes on: `r.x-request-id`.
+        let mut last = self.at;
+        while self.symbol_at(last + 1) == Some("-")
+            && let Some(next) = self.tokens.get(last + 2)
+            && matches!(next.kind, Lexical::Word | Lexical::Number(_))
+            && touches(last)
+            && touches(last + 1)
+        {
+            last += 2;
+        }
+        let value = self.text[member.start..member.dot].trim_end();
+        let name = &self.text[member.name..self.tokens[last].end];
+        Some(format!(
+            " Write {value}[\"{name}\"] for a name with a hyphen"
+        ))
+    }
+
+    fn call(&mut self, word: &'a str) -> Parsed<Node> {
+        let first = self.at;
+        let (name, length) = self.name_of_a_function(word);
+        let place = self.place(first, first + length - 1);
+        let Some(function) = FUNCTIONS.iter().find(|function| function.name == name) else {
+            let hint = hint(&name, FUNCTIONS.iter().map(|function| function.name));
+            return self.fail_at(format!("Unknown function \"{name}\".{hint}"), place);
+        };
+        self.at += length;
+        if !self.is("(") {
+            return self.misfit("Missing \"(\"".to_owned());
+        }
+        self.enter()?;
+        let mut arguments = self.arguments()?;
+        self.count(function, arguments.len(), place)?;
+        let expr = match function.what {
+            FunctionKind::Call(call) => Expr::Call(call, arguments),
+            FunctionKind::Is => {
+                let kind = arguments.pop().map(|kind| self.kind(&kind)).transpose()?;
+                let (Some(kind), Some(value)) = (kind, arguments.pop()) else {
+                    unreachable!("they were counted")
+                };
+                Expr::Is(Box::new(value), kind)
+            }
+        };
+        Ok(self.node(first, expr))
+    }
+
+    fn kind(&self, node: &Node) -> Parsed<Kind> {
+        let place = (node.start, node.end);
+        let Expr::Text(name) = &node.expr else {
+            let message = "\"is\" needs a type in quotes, such as \"string\"";
+            return self.fail_at(message, place);
+        };
+        let kind = Kind::ALL.into_iter().find(|kind| kind.name() == name);
+        kind.map_or_else(
+            || {
+                let hint = hint(name, kinds());
+                self.fail_at(format!("Unknown type \"{name}\".{hint}"), place)
+            },
+            Ok,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use proptest::prelude::*;
+
+    use super::super::lexer::{SYMBOLS, tokens};
+    use super::*;
+    use crate::cond::{MetaField, Number, Pattern, STACK_BYTES};
+    use crate::limits::{QUERY_MAX_BYTES, QUERY_PATTERNS_MAX};
+    use crate::query::{QueryError, compile, is_all, line_and_column};
+
+    /// How long a test waits before it fails.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// Runs a test on a thread with the stack that a query needs, and waits for it.
+    fn with_a_stack(test: impl FnOnce() + Send + 'static) {
+        let (done, wait) = mpsc::channel();
+        let thread = thread::Builder::new().stack_size(STACK_BYTES);
+        let thread = thread.spawn(move || {
+            test();
+            // Nobody waits any more when this took too long.
+            let _ = done.send(());
+        });
+        let thread = thread.expect("a thread");
+        match wait.recv_timeout(PATIENCE) {
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!("the reader has not ended"),
+            _ => {
+                if let Err(panic) = thread.join() {
+                    std::panic::resume_unwind(panic);
+                }
+            }
+        }
+    }
+
+    fn tree(text: &str) -> Tree {
+        parse(text, &tokens(text)).unwrap_or_else(|mistake| panic!("{text}: {mistake:?}"))
+    }
+
+    /// A value alone, with the names `a` to `i` around it.
+    fn value(text: &str) -> Node {
+        let query = format!("$.map(r => {text})");
+        let tokens = tokens(&query);
+        let tokens: Vec<_> = tokens.iter().collect();
+        let mut parser = Parser {
+            text: &query,
+            functions: functions(&tokens),
+            tokens,
+            at: "$ . map ( r =>".split(' ').count(),
+            depth: 1,
+            names: OUTSIDE.to_vec(),
+            member: None,
+        };
+        let value = parser.value();
+        let value = value.unwrap_or_else(|mistake| panic!("{text}: {mistake:?}"));
+        assert!(parser.is(")"), "{text}: something is left");
+        value
+    }
+
+    const OUTSIDE: [&str; 9] = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+
+    // ---------------------------------------------------------- a tree as text
+
+    /// Writes a tree as the text of a query: with the parentheses that it needs, or with
+    /// some around every operator. Two trees with the same text of the second kind are the
+    /// same but for their places.
+    struct Writer {
+        names: Vec<String>,
+        all: bool,
+    }
+
+    /// How tightly a node binds, as the rows of the reference, section 3, from the end.
+    fn level(node: &Node) -> usize {
+        match &node.expr {
+            Expr::Choice(_) => 0,
+            Expr::Else(_) => 1,
+            Expr::Or(_) => 2,
+            Expr::And(_) => 3,
+            Expr::Test(Test::Equal | Test::NotEqual, _) => 4,
+            Expr::Test(..) => 5,
+            Expr::Calculation(_, others) => match others[0].0 {
+                Arithmetic::Add | Arithmetic::Subtract => 6,
+                _ => 7,
+            },
+            Expr::Not(_) | Expr::Negative(_) => 8,
+            // A dot behind a number would be a part of it.
+            Expr::Chain(..) | Expr::Number(_) => 9,
+            _ => 10,
+        }
+    }
+
+    fn quoted(text: &str) -> String {
+        let text = text.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{}\"", text.replace('\n', "\\n"))
+    }
+
+    fn is_plain(name: &str) -> bool {
+        matches!(
+            &tokens(&format!("r.{name}"))[..],
+            [
+                _,
+                _,
+                Lexeme {
+                    kind: Lexical::Word,
+                    ..
+                }
+            ]
+        )
+    }
+
+    impl Writer {
+        fn new(all: bool) -> Self {
+            Self {
+                names: Vec::new(),
+                all,
+            }
+        }
+
+        fn tree(&mut self, tree: &Tree) -> String {
+            let mut text = "$".to_owned();
+            for step in &tree.steps {
+                let name = match step.kind {
+                    StepKind::Filter => "filter",
+                    StepKind::Map => "map",
+                    StepKind::FlatMap => "flatMap",
+                };
+                text += &format!(".{name}({})", self.function(&step.function));
+            }
+            text
+        }
+
+        fn function(&mut self, function: &Function) -> String {
+            let outside = self.names.len();
+            for at in outside..outside + function.names {
+                self.names.push(format!("n{at}"));
+            }
+            let mut names = self.names[outside..].join(", ");
+            if function.names > 1 {
+                names = format!("({names})");
+            }
+            let mut body = self.node(&function.body, 0);
+            if body.starts_with('{') {
+                body = format!("({body})");
+            }
+            self.names.truncate(outside);
+            format!("{names} => {body}")
+        }
+
+        fn nodes(&mut self, nodes: &[Node], least: usize, between: &str) -> String {
+            let nodes: Vec<_> = nodes.iter().map(|node| self.node(node, least)).collect();
+            nodes.join(between)
+        }
+
+        /// `least` is the level that needs no parentheses here.
+        fn node(&mut self, node: &Node, least: usize) -> String {
+            let level = level(node);
+            let text = self.bare(node);
+            if level < least || self.all && level < 9 {
+                format!("({text})")
+            } else {
+                text
+            }
+        }
+
+        fn bare(&mut self, node: &Node) -> String {
+            match &node.expr {
+                Expr::Undefined => "undefined".to_owned(),
+                Expr::Null => "null".to_owned(),
+                Expr::Boolean(value) => value.to_string(),
+                Expr::Number(number) => number.to_json(),
+                Expr::Text(text) => quoted(text),
+                Expr::Template(parts) => {
+                    let parts: Vec<_> = parts.iter().map(|part| self.part(part)).collect();
+                    format!("`{}`", parts.concat())
+                }
+                Expr::List(items) => {
+                    let mut item = |item: &Item| match item {
+                        Item::One(node) => self.node(node, 0),
+                        Item::Spread(node) => format!("...{}", self.node(node, 0)),
+                    };
+                    let items: Vec<_> = items.iter().map(&mut item).collect();
+                    format!("[{}]", items.join(", "))
+                }
+                Expr::Object(members) => {
+                    let members: Vec<_> =
+                        members.iter().map(|member| self.member(member)).collect();
+                    format!("{{{}}}", members.join(", "))
+                }
+                Expr::Meta(meta) => {
+                    let known = META.iter().find(|(_, known)| known == meta);
+                    known.expect("a known one").0.to_owned()
+                }
+                Expr::Name(at) => self.names[*at].clone(),
+                Expr::Chain(first, links) => {
+                    let mut text = self.node(first, 10);
+                    for link in links {
+                        text += &self.link(link);
+                    }
+                    text
+                }
+                Expr::Not(node) => format!("!{}", self.node(node, 8)),
+                Expr::Negative(node) => {
+                    let node = self.node(node, 8);
+                    let blank = if node.starts_with('-') { " " } else { "" };
+                    format!("-{blank}{node}")
+                }
+                Expr::Calculation(first, others) => {
+                    let least = level(node) + 1;
+                    let mut text = self.node(first, least);
+                    for (operator, other) in others {
+                        let operator = match operator {
+                            Arithmetic::Add => "+",
+                            Arithmetic::Subtract => "-",
+                            Arithmetic::Multiply => "*",
+                            Arithmetic::Divide => "/",
+                            Arithmetic::Remainder => "%",
+                        };
+                        text += &format!(" {operator} {}", self.node(other, least));
+                    }
+                    text
+                }
+                Expr::Test(test, sides) => {
+                    let test = match test {
+                        Test::Equal => " == ",
+                        Test::NotEqual => " != ",
+                        Test::Less => " < ",
+                        Test::LessOrEqual => " <= ",
+                        Test::Greater => " > ",
+                        Test::GreaterOrEqual => " >= ",
+                        Test::In => " in ",
+                    };
+                    self.nodes(&sides[..], level(node) + 1, test)
+                }
+                Expr::And(parts) => self.nodes(parts, 4, " && "),
+                Expr::Or(parts) => self.nodes(parts, 3, " || "),
+                Expr::Else(parts) => self.nodes(parts, 4, " ?? "),
+                Expr::Choice(parts) => {
+                    let condition = self.node(&parts[0], 1);
+                    format!("{condition} ? {}", self.nodes(&parts[1..], 0, " : "))
+                }
+                Expr::Call(call, arguments) => {
+                    let known = FUNCTIONS.iter().find(
+                        |known| matches!(known.what, FunctionKind::Call(known) if known == *call),
+                    );
+                    let name = known.expect("a known one").name;
+                    format!("{name}({})", self.nodes(arguments, 0, ", "))
+                }
+                Expr::Is(node, kind) => format!("is({}, \"{}\")", self.node(node, 0), kind.name()),
+                Expr::Matches(pattern, node) => {
+                    format!("{pattern:?}.test({})", self.node(node, 0))
+                }
+            }
+        }
+
+        fn part(&mut self, part: &Part) -> String {
+            match part {
+                Part::Text(text) => {
+                    let text = text.replace('\\', "\\\\").replace('`', "\\`");
+                    text.replace('$', "\\$")
+                }
+                Part::Value(node) => format!("${{{}}}", self.node(node, 0)),
+            }
+        }
+
+        fn member(&mut self, member: &Member) -> String {
+            match member {
+                Member::Named(name, node) => {
+                    let value = self.node(node, 0);
+                    if value == *name && matches!(node.expr, Expr::Name(_)) {
+                        value
+                    } else if is_plain(name) {
+                        format!("{name}: {value}")
+                    } else {
+                        format!("{}: {value}", quoted(name))
+                    }
+                }
+                Member::Spread(node) => format!("...{}", self.node(node, 0)),
+            }
+        }
+
+        fn link(&mut self, link: &Link) -> String {
+            let name_of = |wanted: &dyn Fn(MethodKind) -> bool| {
+                let known = METHODS.iter().find(|method| wanted(method.what));
+                known.expect("a known one").name
+            };
+            match &link.kind {
+                LinkKind::Member(name) if is_plain(name) => format!(".{name}"),
+                LinkKind::Member(name) => format!("[{}]", quoted(name)),
+                LinkKind::At(node) => format!("[{}]", self.node(node, 0)),
+                LinkKind::Method(method, arguments) => {
+                    let name =
+                        name_of(&|kind| matches!(kind, MethodKind::Plain(kind) if kind == *method));
+                    format!(".{name}({})", self.nodes(arguments, 0, ", "))
+                }
+                LinkKind::Each(each, function) => {
+                    let name =
+                        name_of(&|kind| matches!(kind, MethodKind::Each(kind) if kind == *each));
+                    format!(".{name}({})", self.function(function))
+                }
+                LinkKind::Reduce(function, start) => {
+                    let start = start.as_ref().map(|start| self.node(start, 0));
+                    let start = start.map_or_else(String::new, |start| format!(", {start}"));
+                    format!(".reduce({}{start})", self.function(function))
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- random trees
+
+    /// Choices for a random tree. When there are no more, the first one is always taken, and
+    /// that one ends the tree.
+    struct Dice(std::vec::IntoIter<u8>);
+
+    impl Dice {
+        fn below(&mut self, count: usize) -> usize {
+            usize::from(self.0.next().unwrap_or(0)) % count
+        }
+
+        fn of<T: Copy>(&mut self, all: &[T]) -> T {
+            all[self.below(all.len())]
+        }
+
+        fn many<T>(&mut self, least: usize, mut one: impl FnMut(&mut Self) -> T) -> Vec<T> {
+            let count = least + self.below(3);
+            (0..count).map(|_| one(self)).collect()
+        }
+
+        fn tree(&mut self) -> Tree {
+            let kinds = [StepKind::Map, StepKind::Filter, StepKind::FlatMap];
+            let steps = self.many(1, |dice| Step {
+                kind: dice.of(&kinds),
+                function: dice.function(1, 0, 4),
+                start: 0,
+                end: 0,
+            });
+            Tree { steps }
+        }
+
+        fn function(&mut self, own: usize, names: usize, depth: usize) -> Function {
+            Function {
+                names: own,
+                body: Box::new(self.node(names + own, depth)),
+            }
+        }
+
+        fn nodes(&mut self, least: usize, names: usize, depth: usize) -> Vec<Node> {
+            self.many(least, |dice| dice.node(names, depth))
+        }
+
+        /// A node that sees so many names, with at most so many levels of others in it.
+        fn node(&mut self, names: usize, depth: usize) -> Node {
+            let expr = if depth == 0 {
+                self.leaf(names)
+            } else {
+                self.expr(names, depth - 1)
+            };
+            Node {
+                expr,
+                start: 0,
+                end: 0,
+            }
+        }
+
+        fn leaf(&mut self, names: usize) -> Expr {
+            match self.below(8) {
+                0..=2 => Expr::Name(self.below(names)),
+                3 => Expr::Number(Number::written(self.of(&["0", "7", "0.5", "1e21", "12"]))),
+                4 => Expr::Text(
+                    self.of(&["", "a", "é\"\\\n", "`${b}`", "string"])
+                        .to_owned(),
+                ),
+                5 => self.of(&META.map(|(_, meta)| meta)).into(),
+                6 => Expr::Boolean(self.below(2) == 0),
+                _ if self.below(2) == 0 => Expr::Null,
+                _ => Expr::Undefined,
+            }
+        }
+
+        fn expr(&mut self, names: usize, depth: usize) -> Expr {
+            use Arithmetic::{Add, Divide, Multiply, Remainder, Subtract};
+            let member_names = ["a", "in", "$b", "n0", "map", "", "a b", "é"];
+            match self.below(18) {
+                0 => self.leaf(names),
+                1 => {
+                    let texts = ["a", "`", "$", "${", "\\", "\n\"'"];
+                    let mut parts = Vec::new();
+                    for _ in 0..self.below(4) {
+                        if self.below(2) == 0 {
+                            parts.push(Part::Text(self.of(&texts).to_owned()));
+                        }
+                        parts.push(Part::Value(self.node(names, depth)));
+                    }
+                    Expr::Template(parts)
+                }
+                2 => Expr::List(self.many(0, |dice| {
+                    let node = dice.node(names, depth);
+                    if dice.below(3) == 0 {
+                        Item::Spread(node)
+                    } else {
+                        Item::One(node)
+                    }
+                })),
+                3 => Expr::Object(self.many(0, |dice| {
+                    let node = dice.node(names, depth);
+                    if dice.below(3) == 0 {
+                        Member::Spread(node)
+                    } else {
+                        Member::Named(dice.of(&member_names).to_owned(), node)
+                    }
+                })),
+                4 => Expr::Not(Box::new(self.node(names, depth))),
+                5 => Expr::Negative(Box::new(self.node(names, depth))),
+                kind @ (6 | 7) => {
+                    let operators: &[_] = if kind == 6 {
+                        &[Add, Subtract]
+                    } else {
+                        &[Multiply, Divide, Remainder]
+                    };
+                    let first = Box::new(self.node(names, depth));
+                    let others = self.many(1, |dice| (dice.of(operators), dice.node(names, depth)));
+                    Expr::Calculation(first, others)
+                }
+                8 | 9 => {
+                    let test = self.of(&[
+                        Test::Equal,
+                        Test::NotEqual,
+                        Test::Less,
+                        Test::LessOrEqual,
+                        Test::Greater,
+                        Test::GreaterOrEqual,
+                        Test::In,
+                    ]);
+                    let sides = [self.node(names, depth), self.node(names, depth)];
+                    Expr::Test(test, Box::new(sides))
+                }
+                10 => Expr::And(self.nodes(2, names, depth)),
+                11 => Expr::Or(self.nodes(2, names, depth)),
+                12 => Expr::Else(self.nodes(2, names, depth)),
+                13 => Expr::Choice(Box::new([
+                    self.node(names, depth),
+                    self.node(names, depth),
+                    self.node(names, depth),
+                ])),
+                14 => match self.of(&FUNCTIONS).what {
+                    FunctionKind::Is => {
+                        Expr::Is(Box::new(self.node(names, depth)), self.of(&Kind::ALL))
+                    }
+                    FunctionKind::Call(
+                        call @ (super::super::tree::Call::MathMax
+                        | super::super::tree::Call::MathMin),
+                    ) => Expr::Call(call, self.nodes(1, names, depth)),
+                    FunctionKind::Call(call) => Expr::Call(call, vec![self.node(names, depth)]),
+                },
+                15 => {
+                    let source = self.of(&["a", "[/]\\/", "^\\d+$"]);
+                    let pattern = Pattern::new(source, self.of(&["", "i", "ms"]));
+                    let node = Box::new(self.node(names, depth));
+                    Expr::Matches(pattern.expect("a pattern"), node)
+                }
+                _ => {
+                    let first = Box::new(self.node(names, depth));
+                    let links = self.many(1, |dice| Link {
+                        kind: dice.link(names, depth, &member_names),
+                        start: 0,
+                        end: 0,
+                    });
+                    Expr::Chain(first, links)
+                }
+            }
+        }
+
+        fn link(&mut self, names: usize, depth: usize, member_names: &[&str]) -> LinkKind {
+            match self.below(3) {
+                0 => LinkKind::Member(self.of(member_names).to_owned()),
+                1 => {
+                    let node = self.node(names, depth);
+                    match node.expr {
+                        // These two are members.
+                        Expr::Text(name) => LinkKind::Member(name),
+                        Expr::Template(_) => LinkKind::Member("a".to_owned()),
+                        _ => LinkKind::At(node),
+                    }
+                }
+                _ => {
+                    let method = self.of(&METHODS);
+                    match method.what {
+                        MethodKind::Each(each) => {
+                            let own = 1 + self.below(2);
+                            LinkKind::Each(each, self.function(own, names, depth))
+                        }
+                        MethodKind::Reduce => {
+                            let own = 2 + self.below(2);
+                            let function = self.function(own, names, depth);
+                            let start = (self.below(2) == 0).then(|| self.node(names, depth));
+                            LinkKind::Reduce(function, start)
+                        }
+                        MethodKind::Plain(plain) => {
+                            let most = method.most.min(3);
+                            let count = method.least + self.below(most - method.least + 1);
+                            let arguments = (0..count).map(|_| self.node(names, depth)).collect();
+                            LinkKind::Method(plain, arguments)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    impl From<MetaField> for Expr {
+        fn from(meta: MetaField) -> Self {
+            Self::Meta(meta)
+        }
+    }
+
+    fn check_a_random_tree(choices: Vec<u8>) -> Result<(), TestCaseError> {
+        let made = Dice(choices.into_iter()).tree();
+        let text = Writer::new(false).tree(&made);
+        let read = parse(&text, &tokens(&text));
+        let read = read.map_err(|mistake| TestCaseError::fail(format!("{text}: {mistake:?}")))?;
+        let [made, read] = [made, read].map(|tree| Writer::new(true).tree(&tree));
+        prop_assert_eq!(made, read, "{}", text);
+        Ok(())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2_000))]
+
+        // Four levels fit on the stack of any thread.
+        #[test]
+        fn what_is_written_back_is_read_again(choices in prop::collection::vec(any::<u8>(), 0..200)) {
+            check_a_random_tree(choices)?;
+        }
+    }
+
+    // ---------------------------------------------------------- the grammar
+
+    #[test]
+    fn operators_bind_as_in_javascript() {
+        for (text, expected) in [
+            ("a ?? (b && c)", "(a ?? (b && c))"),
+            ("!a == b", "((!a) == b)"),
+            (
+                "-a * b + c < d == e && f || g",
+                "(((((((-a) * b) + c) < d) == e) && f) || g)",
+            ),
+            ("a ? b : c ? d : e", "(a ? b : (c ? d : e))"),
+            // Added.
+            ("a ? b ? c : d : e", "(a ? (b ? c : d) : e)"),
+            ("a - b - c + d", "(a - b - c + d)"),
+            ("a / b * c % d", "(a / b * c % d)"),
+            ("a - (b - c)", "(a - (b - c))"),
+            ("a || b && c || d", "(a || (b && c) || d)"),
+            ("a ?? b ?? c ? d : e", "((a ?? b ?? c) ? d : e)"),
+            ("(a === b) !== c", "((a == b) != c)"),
+            ("a < b !== c >= d", "((a < b) != (c >= d))"),
+            ("\"k\" in a && b", "((\"k\" in a) && b)"),
+            ("- - !a.b", "(-(-(!a.b)))"),
+            ("a -b", "(a - b)"),
+            ("a*-b", "(a * (-b))"),
+            ("(((a)))", "a"),
+        ] {
+            let value = value(text);
+            let mut writer = Writer {
+                names: OUTSIDE.map(str::to_owned).to_vec(),
+                all: true,
+            };
+            assert_eq!(writer.node(&value, 0), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_node_has_its_place() {
+        let text = "$ .map( r => [(r.a) + 1 , -r?.b [0] ] ) // é";
+        let tree = tree(text);
+        let step = &tree.steps[0];
+        let source = |start: usize, end: usize| &text[start..end];
+        assert_eq!(source(step.start, step.end), "map");
+        let body = &step.function.body;
+        assert_eq!(source(body.start, body.end), "[(r.a) + 1 , -r?.b [0] ]");
+        fn walk(node: &Node, places: &mut Vec<(usize, usize)>) {
+            places.push((node.start, node.end));
+            if let Expr::Chain(_, links) = &node.expr {
+                places.extend(links.iter().map(|link| (link.start, link.end)));
+            }
+            node.each_child(&mut |child| walk(child, places));
+        }
+        let mut places = Vec::new();
+        walk(body, &mut places);
+        let places: Vec<_> = places
+            .into_iter()
+            .map(|(start, end)| source(start, end))
+            .collect();
+        assert_eq!(
+            places[1..],
+            [
+                "(r.a) + 1",
+                "r.a",
+                ".a",
+                "r",
+                "1",
+                "-r?.b [0]",
+                "r?.b [0]",
+                "?.b",
+                "[0]",
+                "r",
+                "0",
+            ]
+        );
+    }
+
+    #[test]
+    fn names_are_found_from_the_inside() {
+        fn names(node: &Node, found: &mut Vec<usize>) {
+            if let Expr::Name(at) = node.expr {
+                found.push(at);
+            }
+            node.each_child(&mut |child| names(child, found));
+        }
+        for (text, expected) in [
+            (
+                "$.map(r => r.a.map(r => r.b.map((x, i) => [r, x, i])))",
+                &[0, 1, 1, 2, 3][..],
+            ),
+            // Behind the inner function the outer name holds again.
+            ("$.map(r => [r.a.map(r => r), r])", &[0, 1, 0]),
+            (
+                "$.map(r => r.a.reduce((r, x, i) => [r, x, i], r))",
+                &[0, 1, 2, 3, 0],
+            ),
+            ("$.map(a => a).map(b => ({b}))", &[0, 0]),
+        ] {
+            let mut found = Vec::new();
+            for step in &tree(text).steps {
+                names(&step.function.body, &mut found);
+            }
+            assert_eq!(found, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_name_in_brackets_is_a_member() {
+        for (text, member) in [
+            ("a[\"a\"]", Some("a")),
+            ("a['a']", Some("a")),
+            ("a[`a`]", Some("a")),
+            ("a[b]", None),
+            ("a?.[\"a\"]", Some("a")),
+            ("a?.a", Some("a")),
+            // Added.
+            ("a[``]", Some("")),
+            ("a[\"\"]", Some("")),
+            ("a[`${b}`]", None),
+            ("a[0]", None),
+            ("a[-1]", None),
+            ("a.length", Some("length")),
+            ("a.map", Some("map")),
+            ("a.in", Some("in")),
+            ("a.$line", Some("$line")),
+        ] {
+            let value = value(text);
+            let Expr::Chain(_, links) = &value.expr else {
+                panic!("{text} is no chain");
+            };
+            let found = match &links[..] {
+                [
+                    Link {
+                        kind: LinkKind::Member(name),
+                        ..
+                    },
+                ] => Some(&**name),
+                [
+                    Link {
+                        kind: LinkKind::At(_),
+                        ..
+                    },
+                ] => None,
+                _ => panic!("{text} is something else"),
+            };
+            assert_eq!(found, member, "{text}");
+        }
+    }
+
+    #[test]
+    fn every_method_and_function_is_read() {
+        let check =
+            |name: &str, signature: &str, before: &str, first: &str, least: usize, most: usize| {
+                let text = |count: usize| {
+                    let mut arguments = vec![first];
+                    arguments.resize(count, "1");
+                    format!("$.map(r => {before}{name}({}))", arguments.join(", "))
+                };
+                let largest = most.min(5);
+                for count in [least, largest] {
+                    let read = Writer::new(false).tree(&tree(&text(count)));
+                    assert!(read.contains(&format!("{name}(")), "{read}");
+                }
+                // A comma may stand behind the last one.
+                if largest > 0 {
+                    tree(&text(largest).replace("))", ",))"));
+                }
+                let start = "$.map(r => ".len() + before.len();
+                let place = Some((start, start + name.len()));
+                let expected = (format!("\"{name}\" is written {signature}"), place);
+                if least > 0 && !first.contains("=>") {
+                    assert_eq!(error(&text(0)), expected);
+                }
+                if most < usize::MAX {
+                    assert_eq!(error(&text(most + 1)), expected);
+                }
+            };
+        for method in METHODS {
+            let first = match method.what {
+                MethodKind::Each(_) => "x => x",
+                MethodKind::Reduce => "(a, x) => a",
+                MethodKind::Plain(_) => "r",
+            };
+            check(
+                method.name,
+                method.signature,
+                "r.",
+                first,
+                method.least,
+                method.most,
+            );
+        }
+        for function in FUNCTIONS {
+            if matches!(function.what, FunctionKind::Call(_)) {
+                check(
+                    function.name,
+                    function.signature,
+                    "",
+                    "r",
+                    function.least,
+                    function.most,
+                );
+            }
+        }
+        for kind in kinds() {
+            tree(&format!("$.map(r => is(r, '{kind}'))"));
+        }
+    }
+
+    // ---------------------------------------------------------- limits
+
+    /// The message and the place of the error in a text, in UTF-16 units.
+    fn error(text: &str) -> (String, Option<(usize, usize)>) {
+        let error = compile(text).err();
+        let QueryError { message, span } =
+            error.unwrap_or_else(|| panic!("{text} must not be read"));
+        (message, span.map(|span| (span.start, span.end)))
+    }
+
+    const TOO_DEEP: &str = "This query is nested too deeply";
+
+    #[test]
+    fn a_deep_query_fits_the_stack() {
+        with_a_stack(|| {
+            for (open, inside, close, token) in [
+                ("(", "r", ")", 0..1),
+                ("[", "r", "]", 0..1),
+                // An object needs parentheses behind `=>`, which are a level too.
+                ("{a:", "r", "}", 0..1),
+                ("!", "r", "", 0..1),
+                ("`${", "r", "}`", 1..3),
+                ("r.map(x => ", "r", ")", 5..6),
+                // Added.
+                ("- ", "r", "", 0..1),
+                ("r ? r : ", "r", "", 2..3),
+                ("r ? ", "r", " : r", 2..3),
+                ("r[", "r", "]", 1..2),
+                ("Math.max(r, ", "r", ")", 8..9),
+            ] {
+                let is_object = open == "{a:";
+                let (before, after, outside) = if is_object {
+                    ("$.map(r => (", "))", 2)
+                } else {
+                    ("$.map(r => ", ")", 1)
+                };
+                let text = |levels: usize| {
+                    let count = levels - outside;
+                    format!(
+                        "{before}{}{inside}{}{after}",
+                        open.repeat(count),
+                        close.repeat(count)
+                    )
+                };
+                let query = compile(&text(200)).unwrap_or_else(|error| panic!("{open}: {error:?}"));
+                let _ = query.columns();
+                drop(query);
+                let start = before.len() + open.len() * (200 - outside);
+                let expected = Some((start + token.start, start + token.end));
+                assert_eq!(error(&text(201)), (TOO_DEEP.to_owned(), expected), "{open}");
+                assert_eq!(
+                    error(&text(5_000)),
+                    (TOO_DEEP.to_owned(), expected),
+                    "{open}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn a_long_chain_is_flat() {
+        const LONGEST: usize = 256 * 1024;
+        for (before, link, after) in [
+            ("$.map(r=>r", "+r", ")"),
+            ("$.map(r=>r", "&&r", ")"),
+            ("$.map(r=>r", "||r", ")"),
+            ("$.map(r=>r", "??r", ")"),
+            ("$.map(r=>r", ".a", ")"),
+            ("$.map(r=>r", "[0]", ")"),
+            ("$.map(r=>r", ".trim()", ")"),
+            ("$", ".map(r=>r)", ""),
+            ("$.map(r=>`", "${r}", "`)"),
+            // Added.
+            ("$.map(r=>r", "*r", ")"),
+            ("$.map(r=>[r", ",r", "])"),
+            ("$.map(r=>({a:r", ",a:r", "}))"),
+            ("$.flatMap(r=>[{a:r}", ",{a:r}", "])"),
+            ("$.flatMap(r=>[{a:r}]", ".slice()", ")"),
+        ] {
+            let count = (LONGEST - before.len() - after.len()) / link.len();
+            let text = format!("{before}{}{after}", link.repeat(count));
+            with_a_stack(move || {
+                let query = compile(&text).unwrap_or_else(|error| panic!("{link}: {error:?}"));
+                let _ = (query.columns(), query.needs_whole_record());
+                drop(query);
+            });
+        }
+    }
+
+    #[test]
+    fn a_query_has_limits() {
+        let longest = usize::try_from(QUERY_MAX_BYTES).expect("it is small");
+        assert_eq!(longest, 256 * 1024);
+        let query = "$.map(r => r)";
+        // The limit counts bytes: an `é` has two.
+        let text = format!("{query}//{}", "é".repeat((longest - query.len() - 2) / 2));
+        let text = format!("{text}{}", " ".repeat(longest - text.len()));
+        assert_eq!(text.len(), longest);
+        assert!(compile(&text).is_ok());
+        assert_eq!(
+            error(&format!("{text} ")),
+            ("This query is too long".to_owned(), None)
+        );
+
+        let text = |count: usize| format!("$.map(r => [{}])", "/a/.test(r),".repeat(count));
+        assert!(compile(&text(QUERY_PATTERNS_MAX)).is_ok());
+        let start = "$.map(r => [".len() + 16 * "/a/.test(r),".len();
+        let expected = "This query has more than 16 regular expressions".to_owned();
+        assert_eq!(error(&text(17)), (expected, Some((start, start + 3))));
+    }
+
+    // ---------------------------------------------------------- random text
+
+    const QUERIES: [&str; 6] = [
+        "$.map(r => r.id)",
+        "$.filter(r => r.a == \"é😀\" && /a+/i.test(r.b)).map(r => ({...r, a: 1.5}))",
+        "$.flatMap(r => r.items.map((i, n) => ({id: r.id, sku: i.sku, sum: i.qty * -n})))",
+        "$.map(r => r.l.reduce((a, x) => a + x, 0) ?? `a${r.b ? \"}\" : 'c'}\\n`)",
+        "$.map(r => [Math.max(1, 2, r.l[0]), is(r.a, \"string\"), $line, r?.[\"a\"]?.[0]])",
+        "// a\n$ /* b */ .map(r => ({\"a b\": !r.a, r, c: Object.keys(r).length}))",
+    ];
+
+    fn check_any_text(text: &str) -> Result<(), TestCaseError> {
+        let Err(QueryError { message, span }) = compile(text) else {
+            return Ok(());
+        };
+        prop_assert!(!message.is_empty());
+        let span = span.expect("it has a place");
+        let units = text.encode_utf16().count();
+        prop_assert!(
+            span.start <= span.end && span.end <= units,
+            "{text}: {span:?}"
+        );
+        let (line, column) = line_and_column(text, span.start);
+        prop_assert!(line >= 1 && column >= 1);
+        let _ = is_all(text);
+        Ok(())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4_000))]
+
+        #[test]
+        fn nothing_ends_the_reader(
+            pieces in prop::collection::vec(prop_oneof![
+                4 => prop::sample::select(SYMBOLS).prop_map(str::to_owned),
+                4 => prop::sample::select(&WORDS[..]).prop_map(str::to_owned),
+                1 => any::<char>().prop_map(String::from),
+            ], 0..25),
+            at in any::<prop::sample::Index>(),
+            query in prop::sample::select(&QUERIES[..]),
+            put_in in prop::option::of(prop::sample::select(&['(', ')', '"', '`', '{', '}', ',', '.', '=', ' ', '/', 'x', '1', '$', '\\'][..])),
+        ) {
+            // Any text, the same as the body of a function, and a query with one character
+            // that is another one or is not there.
+            let any = pieces.join(" ");
+            check_any_text(&any)?;
+            check_any_text(&format!("$.map(r => {any})"))?;
+            let characters: Vec<_> = query.chars().collect();
+            let at = at.index(characters.len());
+            let changed = characters[..at].iter().chain(put_in.iter()).chain(&characters[at + 1..]);
+            check_any_text(&changed.collect::<String>())?;
+        }
+    }
+
+    const WORDS: [&str; 22] = [
+        "$",
+        "$.map(r =>",
+        "r",
+        "a",
+        "x =>",
+        "(a, b) =>",
+        "(",
+        ")",
+        ".map(",
+        ".reduce(",
+        "is(",
+        "Math.max(",
+        "Number",
+        "in",
+        "typeof",
+        "let",
+        "null",
+        "$line",
+        "\"string\"",
+        "`a${",
+        "}`",
+        "/a/.test(",
+    ];
+
+    #[test]
+    fn the_sound_queries_are_sound() {
+        for query in QUERIES {
+            assert!(compile(query).is_ok(), "{query}");
+        }
+    }
+}

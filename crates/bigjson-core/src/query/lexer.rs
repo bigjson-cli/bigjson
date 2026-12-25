@@ -34,6 +34,7 @@ pub(super) enum Lexical {
     /// token.
     Characters {
         text: String,
+        #[allow(dead_code, reason = "the completion needs it")]
         opens: bool,
         closes: bool,
     },
@@ -83,7 +84,7 @@ impl Mistake {
 }
 
 /// A place in bytes as one in UTF-16 units.
-pub(super) fn span(text: &str, start: usize, end: usize) -> TextSpan {
+fn span(text: &str, start: usize, end: usize) -> TextSpan {
     let units = |text: &str| text.encode_utf16().count();
     let before = units(&text[..start]);
     TextSpan {
@@ -93,7 +94,7 @@ pub(super) fn span(text: &str, start: usize, end: usize) -> TextSpan {
 }
 
 /// All symbols (Queries reference, 2.1), the longer ones first.
-const SYMBOLS: &[&str] = &[
+pub(super) const SYMBOLS: &[&str] = &[
     "...", "===", "!==", "?.", "??", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=",
     "/=", "%=", "**", "++", "--", "<<", ">>", ".", "(", ")", "[", "]", "{", "}", ",", ":", "?",
     "+", "-", "*", "/", "%", "!", "<", ">", ";", "=", "&", "|", "^", "~",
@@ -104,6 +105,26 @@ pub(super) fn is_space(character: char) -> bool {
     matches!(character,
         '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
         | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
+
+/// A text without the white space and the comments at its start. A comment that is not closed
+/// stays.
+pub(super) fn skip_space(text: &str) -> &str {
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start_matches(is_space);
+        let behind = if rest.starts_with("//") {
+            Some(rest.find('\n').unwrap_or(rest.len()))
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            comment.find("*/").map(|end| end + "/**/".len())
+        } else {
+            None
+        };
+        match behind {
+            Some(at) => rest = &rest[at..],
+            None => return rest,
+        }
+    }
 }
 
 /// Cuts a text into tokens, comments included. It never fails: what cannot be read is a
@@ -276,7 +297,7 @@ impl<'a> Lexer<'a> {
                 self.push(rest.find('\n').unwrap_or(rest.len()), Lexical::Comment);
             }
             '/' if rest.starts_with("/*") => match rest[2..].find("*/") {
-                Some(length) => self.push(length + 4, Lexical::Comment),
+                Some(length) => self.push(length + "/**/".len(), Lexical::Comment),
                 None => self.push_open("Missing closing \"*/\""),
             },
             '/' if !self.ends_a_value => self.read_pattern(),
