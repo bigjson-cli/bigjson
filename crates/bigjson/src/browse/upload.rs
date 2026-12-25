@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use bigjson_core::limits::COPY_NAME_MAX_BYTES;
 use percent_encoding::percent_decode_str;
 
-use super::Browser;
+use super::{Access, Browser};
 use crate::failure::Failure;
 use crate::folders::{
     LOCK_FILE_EXTENSION, NAME_FILE_EXTENSION, create_private_file, create_private_folder,
@@ -29,10 +29,13 @@ pub struct Upload {
     /// The first failure of `write`. A part is then missing, so the copy can no
     /// longer be finished.
     failed: Option<Failure>,
+    /// The folder of copies of the session that was open at the beginning.
+    session: Option<PathBuf>,
+    access: Access,
 }
 
 impl Browser {
-    /// Starts a copy of a dropped file. `name` is the value of `X-File-Name`,
+    /// Starts a copy of a dropped file, in the open session if there is one. `name` is the value of `X-File-Name`,
     /// still percent-encoded. It is used for display and for the extension
     /// only: the stored name is random.
     ///
@@ -45,14 +48,17 @@ impl Browser {
             Failure::new(ErrorCode::Upload, "The name of the file cannot be read")
         })?;
         let name = last_part(&name);
+        let session = self.access.copies_of_session();
         let (path, file) = self
-            .create_copy(extension(&name))
+            .create_copy(session.as_deref(), extension(&name))
             .map_err(|error| failure(&error))?;
         Ok(Upload {
             path,
             name: name[..name.floor_char_boundary(COPY_NAME_MAX_BYTES)].to_owned(),
             file: Some(file),
             failed: None,
+            session,
+            access: self.access.clone(),
         })
     }
 
@@ -86,8 +92,13 @@ impl Browser {
         begin().inspect_err(|_| remove_copy(&path))
     }
 
-    fn create_copy(&self, extension: Option<String>) -> io::Result<(PathBuf, File)> {
-        let path = new_place(self.copies()?, extension)?;
+    fn create_copy(
+        &self,
+        session: Option<&Path>,
+        extension: Option<String>,
+    ) -> io::Result<(PathBuf, File)> {
+        let copies = session.map_or_else(|| self.copies(), Ok)?;
+        let path = new_place(copies, extension)?;
         let file = create_private_file(&path)?;
         Ok((path, file))
     }
@@ -122,6 +133,7 @@ impl Upload {
     ///
     /// `upload`, with the reason of the system.
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        self.look_at_session();
         if self.failed.is_none()
             && let Some(file) = &mut self.file
         {
@@ -138,12 +150,24 @@ impl Upload {
     /// `upload`, with the reason of the system, also when a `write` failed
     /// before. The copy is then deleted.
     pub fn finish(mut self) -> Result<PathBuf, Failure> {
+        self.look_at_session();
         if let Some(failure) = self.failed.take() {
             return Err(failure);
         }
         let path = self.complete().map_err(|error| failure(&error))?;
         self.file = None;
         Ok(path)
+    }
+
+    /// A copy belongs to the session that is open when it is dropped. The next one could
+    /// not keep it.
+    fn look_at_session(&mut self) {
+        if self.failed.is_none() && self.access.copies_of_session() != self.session {
+            self.failed = Some(Failure::new(
+                ErrorCode::Upload,
+                "Another session was opened during the copy. Drop the file again.",
+            ));
+        }
     }
 
     fn complete(&self) -> io::Result<PathBuf> {

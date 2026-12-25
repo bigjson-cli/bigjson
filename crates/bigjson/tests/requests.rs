@@ -575,18 +575,6 @@ fn requests_of_later_phases_are_refused() {
         ("save", json!({ "file": id })),
         ("save.as", json!({ "file": id, "path": "b.jsonl" })),
         ("schema.infer", json!({ "file": id, "container": [] })),
-        ("session.list", json!({})),
-        ("session.open", json!({ "session": "a-12345678" })),
-        ("session.create", json!({ "name": "a", "files": "current" })),
-        (
-            "session.rename",
-            json!({ "session": "a-12345678", "name": "b" }),
-        ),
-        (
-            "session.duplicate",
-            json!({ "session": "a-12345678", "name": "b" }),
-        ),
-        ("session.delete", json!({ "session": "a-12345678" })),
         ("index.list", json!({ "file": id, "container": [] })),
         (
             "index.create",
@@ -598,8 +586,6 @@ fn requests_of_later_phases_are_refused() {
             "index.delete",
             json!({ "file": id, "container": [], "fields": ["a"] }),
         ),
-        ("storage.get", json!({})),
-        ("storage.clear", json!({ "what": "cache" })),
     ] {
         let request = tab.send(op, fields);
         let error = tab.answer(request);

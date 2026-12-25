@@ -235,3 +235,45 @@ pub(super) fn is_full(path: &str) -> bool {
     let is_drive = |path: &[u8]| matches!(path, [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic());
     path.starts_with('/') || path.starts_with(r"\\") || is_drive(path.as_bytes())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn not_every_folder_is_a_project() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let root = fs::canonicalize(folder.path()).expect("the folder");
+        let (home, data) = (root.join("home/me"), root.join("home/me/.data/bigjson"));
+        fs::create_dir_all(&data).expect("the folders");
+        let project = |given: &Path, home: Option<&Path>, data: &Path| {
+            let folders = Folders::under(data, &root);
+            let place = Place::new(given.to_owned(), true, &folders, home);
+            place.project().map(Path::to_path_buf)
+        };
+        let home = Some(&*home);
+        for given in ["home/me/shop/sessions", "srv/shop/sessions"] {
+            let given = root.join(given);
+            assert_eq!(project(&given, home, &data).as_deref(), given.parent());
+        }
+        for given in [
+            "home/me/sessions",
+            "home/sessions",
+            "sessions",
+            "home/me/.data/sessions",
+            "home/me/.data/bigjson/sessions",
+            "home/me/.data/bigjson/x/sessions",
+        ] {
+            assert_eq!(project(&root.join(given), home, &data), None, "{given}");
+        }
+        // Also when what bigjson keeps lies elsewhere.
+        let elsewhere = root.join("var");
+        for given in ["home/me/sessions", "home/sessions"] {
+            let found = project(&root.join(given), home, &elsewhere);
+            assert_eq!(found, None, "{given}");
+        }
+        let drive = root.ancestors().last().expect("the root");
+        assert_eq!(project(&drive.join("sessions"), None, &data), None);
+        assert_eq!(project(drive, None, &data), None);
+    }
+}

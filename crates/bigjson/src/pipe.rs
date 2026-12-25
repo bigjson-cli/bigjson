@@ -117,7 +117,7 @@ impl Place {
         self.put(State::Ended);
     }
 
-    fn has_ended(&self) -> bool {
+    pub fn has_ended(&self) -> bool {
         matches!(*lock(&self.0), State::Ended)
     }
 }

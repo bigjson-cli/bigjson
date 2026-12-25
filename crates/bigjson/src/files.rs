@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
@@ -28,6 +28,7 @@ mod hub;
 mod passes;
 mod profiles;
 mod restore;
+mod switch;
 mod track;
 mod watch;
 
@@ -42,7 +43,7 @@ use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::pipe::Place;
 use crate::protocol::{self, ErrorCode, FileId, FileKind, InputState, OpenFile};
-use crate::saved_sessions::Origin;
+use crate::saved_sessions::{FilePlace, Origin};
 use crate::server::testing::{Handle as FileHandle, Hooks};
 use crate::server::work::Work;
 use crate::session::saved::{Current, name_beside};
@@ -89,6 +90,12 @@ struct Shared {
     session: Mutex<Option<Arc<Current>>>,
     /// How many views were sent for it.
     views_sent: AtomicU64,
+    /// Held while another session is opened.
+    changing: Mutex<()>,
+    /// See [`Files::in_one_step`].
+    steps: RwLock<()>,
+    /// The end has begun.
+    is_ending: AtomicBool,
 }
 
 /// The one file that bigjson itself writes while it is open: the copy of
@@ -115,9 +122,22 @@ impl OwnCopy {
         self.is_at(path).then(|| lock(&self.turn))
     }
 
+    /// Whether nothing is read any more, and nobody needs the copy here.
+    fn has_ended(&self) -> bool {
+        self.place.get().is_none_or(Place::has_ended)
+    }
+
+    /// Ends the reading. Blocks: a copy that no session names is deleted.
+    fn end(&self) {
+        if let Some(place) = self.place.get() {
+            place.end();
+        }
+    }
+
     fn state(&self, path: &Path) -> Option<InputState> {
         self.is_at(path).then(|| {
-            if self.is_complete.load(Ordering::Acquire) {
+            // Also when the reading was ended for another session.
+            if self.is_complete.load(Ordering::Acquire) || self.has_ended() {
                 InputState::Ended
             } else {
                 InputState::Arriving
@@ -232,6 +252,9 @@ impl Files {
             is_list_due: AtomicBool::new(false),
             session: Mutex::default(),
             views_sent: AtomicU64::new(0),
+            changing: Mutex::default(),
+            steps: RwLock::default(),
+            is_ending: AtomicBool::new(false),
         });
         let files = Arc::downgrade(&shared);
         shared.runtime.spawn(passes::tidy(files, links));
@@ -307,39 +330,76 @@ impl Files {
         cancel: &Cancel,
     ) -> Result<(Arc<File>, bool), Failure> {
         let path = self.shared.access.resolve(path)?;
-        let id = {
-            let mut hub = self.hub();
-            if let Some(file) = hub.file_at(&path) {
-                return Ok((file, false));
+        loop {
+            let origin = origin.clone();
+            if let Some(added) = self.try_to_add(&path, kind, origin, cancel)? {
+                return Ok(added);
             }
-            hub.new_file_id()
+        }
+    }
+
+    /// `None`: a session was made from the open files meanwhile. This one belongs to it,
+    /// too, so it has to be opened anew.
+    fn try_to_add(
+        &self,
+        path: &Path,
+        kind: Option<FileKind>,
+        origin: Origin,
+        cancel: &Cancel,
+    ) -> Result<Option<(Arc<File>, bool)>, Failure> {
+        let (id, switches, session) = {
+            let mut hub = self.hub();
+            if hub.is_switching() {
+                return Err(another_session());
+            }
+            if let Some(file) = hub.file_at(path) {
+                return Ok(Some((file, false)));
+            }
+            // Once for all steps: they are about one session.
+            (hub.new_file_id(), hub.switches(), self.current())
         };
-        // Once for all steps: they are about one session.
-        let current = self.current();
-        let place = current
-            .as_ref()
-            .and_then(|current| Self::place_at(current, &path, &origin));
+        // Data of a pipe that lies elsewhere came before the session, and is not in it.
+        let current = session.as_ref().filter(|current| {
+            origin != Origin::Pipe || matches!(current.place_of(path), FilePlace::Copy(_))
+        });
+        let is_dropped = |current: &&Arc<Current>| {
+            origin == Origin::Named && matches!(current.place_of(path), FilePlace::Copy(_))
+        };
+        let origin = if current.as_ref().is_some_and(is_dropped) {
+            Origin::Dropped
+        } else {
+            origin
+        };
+        let place = current.and_then(|current| Self::place_at(current, path, &origin));
         let known = place.as_ref().and_then(|place| place.known.as_ref());
         let is_known = known.is_some();
         let known_kind = known.and_then(|known| known.kind);
         let reading = Reading {
             id,
-            path: &path,
-            real: &path,
+            path,
+            real: path,
             kind: kind.or(known_kind),
-            session: current.clone().zip(place.map(|place| place.seat)),
+            session: current.cloned().zip(place.map(|place| place.seat)),
             is_anew: is_known && kind.is_some() && kind != known_kind,
         };
         let (file, since) = self.read(reading, cancel)?;
         // Before it is open: when this is stopped, nothing has changed.
-        let moved = match &current {
+        let moved = match current {
             Some(current) if is_known => self.moved(current, &file, since, Some(cancel))?,
             _ => Moved::nothing(),
         };
+        let _step = self.in_one_step();
         let mut hub = self.hub();
+        if hub.switches() != switches {
+            // The user has asked for it in another session.
+            return Err(another_session());
+        }
+        if !self.is_open_session(session.as_ref()) {
+            return Ok(None);
+        }
         // Another tab can have opened it meanwhile.
-        if let Some(file) = hub.file_at(&path) {
-            return Ok((file, false));
+        if let Some(file) = hub.file_at(path) {
+            return Ok(Some((file, false)));
         }
         hub.add_file(Arc::clone(&file))?;
         // Only a message to the watcher. Under the lock, so that it comes before
@@ -347,10 +407,19 @@ impl Files {
         self.shared.watcher.watch(&file.path);
         drop(hub);
         tracing::info!("Opened {:?}", file.path);
-        if let Some(current) = &current {
+        if let Some(current) = current {
             self.remember(current, &file, kind, origin, moved);
         }
-        Ok((file, true))
+        Ok(Some((file, true)))
+    }
+
+    /// Whether this is what is open now. `None`: no session.
+    fn is_open_session(&self, session: Option<&Arc<Current>>) -> bool {
+        match (session, self.current()) {
+            (None, None) => true,
+            (Some(one), Some(other)) => Arc::ptr_eq(one, &other),
+            _ => false,
+        }
     }
 
     /// Starts what runs beside an open file: its index and its profile. From now
@@ -381,18 +450,30 @@ impl Files {
     ///
     /// `not_open`.
     pub fn close(&self, id: FileId) -> Result<(), Failure> {
-        let file = self.get(id)?;
-        self.forget(&file);
-        let mut hub = self.hub();
-        let gone = hub.remove_file(id)?;
-        hub.tell_files();
-        drop(hub);
+        let gone = self.take_out(id, || ())?;
+        self.hub().tell_files();
         self.closed(gone);
         Ok(())
     }
 
-    /// To be called after a file was taken out of the hub, without its lock. The
-    /// session has [forgotten](Self::forget) it before that.
+    /// Takes a file out of the session and out of the hub. `answer` is called in the step
+    /// that ends its views. [`closed`](Self::closed) follows, and the pages are not told
+    /// here.
+    ///
+    /// # Errors
+    ///
+    /// `not_open`.
+    pub(crate) fn take_out(&self, id: FileId, answer: impl FnOnce()) -> Result<hub::Gone, Failure> {
+        let _step = self.in_one_step();
+        // Before the answer: whoever hears it can rely on it.
+        self.forget(&*self.get(id)?);
+        let mut hub = self.hub();
+        let gone = hub.remove_file(id)?;
+        answer();
+        Ok(gone)
+    }
+
+    /// To be called after a file was [taken out](Self::take_out), without a lock.
     pub(crate) fn closed(&self, gone: hub::Gone) {
         self.shared.watcher.unwatch(&gone.file.path);
         tracing::info!("Closed {:?}", gone.file.path);
@@ -405,6 +486,7 @@ impl Files {
             self.shared.runtime.spawn_blocking(move || place.end());
         }
         self.let_go_of_file(gone);
+        self.forget_copies_of_others();
     }
 
     /// The same for a file that was closed or read again. Its passes are ended by
@@ -423,16 +505,44 @@ impl Files {
     /// `not_open` and those of [`open`](Self::open). The old file then stays
     /// open.
     pub fn reload(&self, id: FileId, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
-        let read = self.read_again(id, kind, &Cancel::new())?;
-        let file = Arc::clone(&read.file);
-        let mut hub = self.hub();
-        let gone = hub.replace_file(Arc::clone(&file))?;
-        hub.tell_files();
-        drop(hub);
-        Self::remember_again(&read, kind);
+        loop {
+            let read = self.read_again(id, kind, &Cancel::new())?;
+            if self.put_back(&read, kind, |_| ())? {
+                return Ok(read.file);
+            }
+        }
+    }
+
+    /// Puts the new state of a file into the place of the old one, and ends the views of
+    /// that. `answer` is called before the pages are told. `false`: a session was made
+    /// from the open files meanwhile, so the file has to be read again for it.
+    ///
+    /// # Errors
+    ///
+    /// `not_open`.
+    pub(crate) fn put_back(
+        &self,
+        read: &ReadAgain,
+        kind: Option<FileKind>,
+        answer: impl FnOnce(&File),
+    ) -> Result<bool, Failure> {
+        let file = &read.file;
+        let gone = {
+            let _step = self.in_one_step();
+            let mut hub = self.hub();
+            if !self.is_open_session(read.session.as_ref()) {
+                return Ok(false);
+            }
+            let gone = hub.replace_file(Arc::clone(file))?;
+            answer(file);
+            hub.tell_files();
+            drop(hub);
+            Self::remember_again(read, kind);
+            gone
+        };
         self.let_go_of_file(gone);
-        self.start_again(&file);
-        Ok(file)
+        self.start_again(file);
+        Ok(true)
     }
 
     /// The new state of an open file, which is not in the hub yet. Blocks. It ends
@@ -593,9 +703,22 @@ impl Files {
     /// Closes all files and ends all tabs. Nothing can be opened after it. The session
     /// is written and let go. Gives what the user has to hear of that.
     pub(crate) fn stop(&self) -> Vec<Failure> {
-        let gone = self.hub().stop();
+        let gone = {
+            let mut hub = self.hub();
+            // What is being opened for it is not needed any more.
+            if let Some(current) = self.current() {
+                current.stopping().cancel();
+            }
+            hub.stop()
+        };
         self.shared.passes.stop();
         self.shared.watcher.stop();
+        if self.shared.is_ending.swap(true, Ordering::AcqRel) {
+            // The first call does the rest. It can hang with the disk.
+            return Vec::new();
+        }
+        // A switch that runs lets go of the session before, which has to be written.
+        let _one = self.one_change();
         let told = self.let_go(gone.files());
         // Dropped without the lock: this can close files.
         drop(gone);
@@ -842,6 +965,13 @@ impl File {
         self.is_closed.load(Ordering::Acquire)
     }
 
+    /// Whether a thread indexes something in it, or may still save the index.
+    fn is_being_indexed(&self) -> bool {
+        self.tracks()
+            .iter()
+            .any(|track| track.job().is_being_indexed())
+    }
+
     /// Ends the work on the file. What reads it at this moment stops soon.
     fn close(&self) {
         self.is_closed.store(true, Ordering::Release);
@@ -893,6 +1023,14 @@ fn failure_of_file(error: Error) -> Failure {
         error => error,
     }
     .into()
+}
+
+/// For a file that was being opened while the session changed.
+fn another_session() -> Failure {
+    Failure::new(
+        ErrorCode::Cancelled,
+        "Another session was opened meanwhile, so this file was not opened",
+    )
 }
 
 /// For a request that names a file or a view that is not there.

@@ -378,6 +378,11 @@ impl Job {
         }
     }
 
+    /// Whether a thread reads the container for its index, or may still save that.
+    pub(super) fn is_being_indexed(&self) -> bool {
+        lock(&self.index).is_running
+    }
+
     /// Tells the pages how far the index is. When it is complete, also what
     /// follows for the file from that.
     pub(super) fn report(&self, files: &Files) {

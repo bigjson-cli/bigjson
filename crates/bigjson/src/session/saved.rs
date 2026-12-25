@@ -24,7 +24,7 @@ use super::tab::Kind;
 use crate::browse::{remove_copy, shown_path};
 use crate::failure::Failure;
 use crate::files::{File, Files, lock};
-use crate::folders::{canonical, is_real_folder, name_file};
+use crate::folders::{is_real_folder, name_file};
 use crate::pipe::Notices;
 use crate::prefs;
 use crate::protocol::{
@@ -54,8 +54,6 @@ pub(crate) struct Current {
     folders: Mutex<HashMap<FileKey, IndexFolder>>,
     /// The number of the newest view.
     newest_view: Mutex<u64>,
-    /// One request after the other mends files.
-    mending: tokio::sync::Mutex<()>,
     /// Set when the session is let go.
     stopping: Cancel,
     /// When the state has to be written.
@@ -107,8 +105,8 @@ impl Timer {
 }
 
 impl Current {
-    /// `given` is the folder of `--session-dir`, canonical. `project` is what
-    /// [`project_around`] says of it.
+    /// `given` is the folder of `--session-dir`, canonical, and `project` the folder
+    /// around it, when it is one.
     pub fn new(
         locked: Locked,
         given: Option<PathBuf>,
@@ -129,7 +127,6 @@ impl Current {
             is_untold: AtomicBool::new(false),
             folders: Mutex::default(),
             newest_view: Mutex::new(0),
-            mending: tokio::sync::Mutex::default(),
             stopping: Cancel::new(),
             due: watch::Sender::new(None),
             timer: Timer {
@@ -521,7 +518,7 @@ impl Current {
             Ok(()) => {
                 *has_failed = false;
                 for file in unkept.values().filter_map(Weak::upgrade) {
-                    file.keep_from_now(self);
+                    file.keep_from_now();
                 }
                 if let Some(gate) = &self.written_gate {
                     gate.wait(&self.stopping);
@@ -585,6 +582,18 @@ impl Current {
         }
     }
 
+    /// The session was opened from the page, and its files are open or missing. Tells
+    /// the user what they cannot see there.
+    pub fn begins(&self, files: &Files) {
+        self.has_started();
+        self.tell_refused(files);
+        if !self.locked.has_lock() {
+            self.say(&no_locks(&self.locked.state().name));
+        }
+        // That it was used, and what has moved in its files.
+        self.is_due_in(SESSION_WRITE_DELAY);
+    }
+
     /// The start is over: the user has heard of everything up to now.
     pub fn has_started(&self) {
         self.has_started.store(true, Ordering::Release);
@@ -644,21 +653,6 @@ impl Current {
     }
 }
 
-/// The project of a folder of sessions that was given: the folder around it. There is none
-/// when that is the home folder, the root of a drive or a folder around the home folder,
-/// or when it has to do with what bigjson keeps (design spec, section 14a, "What is
-/// trusted"). `given` is canonical.
-pub(crate) fn project_around(given: &Path, home: Option<&Path>, data: &Path) -> Option<PathBuf> {
-    let around = given.parent()?;
-    let home = home.map(canonical);
-    let data = canonical(data);
-    let is_project = around.parent().is_some()
-        && !home.is_some_and(|home| home.starts_with(around))
-        && !data.starts_with(around)
-        && !around.starts_with(&data);
-    is_project.then(|| around.to_owned())
-}
-
 /// Drops the names of containers that are neither in the view nor indexed.
 pub(crate) fn drop_unused_names(state: &mut State, files: &HashMap<String, FileKey>) {
     let mut used = HashSet::new();
@@ -689,6 +683,14 @@ pub(crate) fn name_beside(copy: &Path) -> Option<String> {
     let name = String::from_utf8_lossy(&bytes);
     let name: String = name.chars().filter(|letter| !letter.is_control()).collect();
     (!name.is_empty()).then_some(name)
+}
+
+/// For the terminal: nothing keeps another bigjson away from the session.
+pub(crate) fn no_locks(name: &str) -> String {
+    format!(
+        "The folder of the session {name} knows no locks. Do not open it in another \
+         bigjson at the same time: both would lose changes."
+    )
 }
 
 fn no_session() -> Failure {
@@ -767,7 +769,8 @@ pub(super) async fn save(context: &Context, request: SessionSave) -> Result<(), 
 /// `session.mend`.
 pub(super) async fn mend(context: &Context, request: SessionMend) -> Result<(), Failure> {
     let files = &context.app.files;
-    let current = files.current().ok_or_else(no_session)?;
+    // Asked again when it is this request's turn.
+    files.current().ok_or_else(no_session)?;
     let is_right = match request.how {
         MendHow::Move => request.path.is_some() && request.files.len() == 1,
         MendHow::Open | MendHow::Remove => request.path.is_none(),
@@ -778,7 +781,9 @@ pub(super) async fn mend(context: &Context, request: SessionMend) -> Result<(), 
         ));
     }
     let _turn = context.tab.turn(Kind::Open).await;
-    let _one_at_a_time = current.mending.lock().await;
+    // One change of the open files after the other, also of the session.
+    let _one = context.app.sessions.turn.lock().await;
+    let current = files.current().ok_or_else(no_session)?;
     let mended = {
         let (files, current) = (files.clone(), Arc::clone(&current));
         let app = Arc::clone(&context.app);
@@ -812,41 +817,4 @@ pub(super) async fn mend(context: &Context, request: SessionMend) -> Result<(), 
         files.start(file);
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn not_every_folder_is_a_project() {
-        let folder = tempfile::tempdir().expect("a temporary folder");
-        let root = fs::canonicalize(folder.path()).expect("the folder");
-        let (home, data) = (root.join("home/me"), root.join("home/me/.data/bigjson"));
-        fs::create_dir_all(&data).expect("the folders");
-        let project = |given: &Path| project_around(given, Some(&home), &data);
-        for given in ["home/me/shop/sessions", "srv/shop/sessions"] {
-            let given = root.join(given);
-            assert_eq!(project(&given).as_deref(), given.parent());
-        }
-        for given in [
-            "home/me/sessions",
-            "home/sessions",
-            "sessions",
-            "home/me/.data/sessions",
-            "home/me/.data/bigjson/sessions",
-            "home/me/.data/bigjson/x/sessions",
-        ] {
-            assert_eq!(project(&root.join(given)), None, "{given}");
-        }
-        // Also when what bigjson keeps lies elsewhere.
-        let elsewhere = root.join("var");
-        for given in ["home/me/sessions", "home/sessions"] {
-            let found = project_around(&root.join(given), Some(&home), &elsewhere);
-            assert_eq!(found, None, "{given}");
-        }
-        let drive = root.ancestors().last().expect("the root");
-        assert_eq!(project_around(&drive.join("sessions"), None, &data), None);
-        assert_eq!(project_around(drive, None, &data), None);
-    }
 }

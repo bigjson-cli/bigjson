@@ -45,6 +45,10 @@ pub(crate) struct Work {
     /// Looking whether an open file changed.
     pub checks: Arc<Semaphore>,
     pub opens: Arc<Semaphore>,
+    /// The list of sessions, and what changes one that is not open.
+    pub sessions: Arc<Semaphore>,
+    /// Opening another session. One after the other.
+    pub switches: Arc<Semaphore>,
     pub uploads: Arc<Semaphore>,
     /// Searches for a dropped file. Each has many threads of its own.
     pub searches: Arc<Semaphore>,
@@ -76,6 +80,8 @@ impl Work {
             prefs: limit(16),
             checks: limit(32),
             opens: limit(OPENS),
+            sessions: limit(4),
+            switches: limit(1),
             uploads: limit(16),
             searches: limit(2),
             profiles: limit(2),

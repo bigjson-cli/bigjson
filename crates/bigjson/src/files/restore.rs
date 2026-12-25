@@ -30,7 +30,8 @@ use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::folders::canonical;
 use crate::protocol::{
-    ContainerPath, ErrorCode, FileKind, PathStep, RecordId, ServerEvent, SessionUpdated,
+    ContainerPath, ErrorCode, FileKind, OpenSession, PathStep, RecordId, ServerEvent,
+    SessionUpdated,
 };
 use crate::saved_sessions::{FileKey, FilePlace, Locked, Origin, SavedFile, State};
 use crate::server::SpareHandles;
@@ -201,9 +202,19 @@ impl Files {
         unimplemented!("a session from open files")
     }
 
+    /// The open session as the pages know it. None during a switch, as there is no file.
+    pub(crate) fn session_in(&self, hub: &Hub) -> Option<OpenSession> {
+        let current = self.current().filter(|_| !hub.is_switching())?;
+        Some(current.open_session())
+    }
+
     /// `session.updated`, for all tabs. The caller has just told them the files.
     pub(crate) fn tell_session(&self, hub: &Hub) {
-        let session = self.current().map(|current| current.open_session());
+        if hub.is_switching() {
+            // The switch tells it at its end, after the files.
+            return;
+        }
+        let session = self.session_in(hub);
         hub.tell_all(&Event::new(ServerEvent::SessionUpdated(SessionUpdated {
             session,
         })));
@@ -242,20 +253,34 @@ impl Files {
     /// Opens the files of a session at the start, before anything else is opened. Blocks
     /// until all are open or missing.
     pub(crate) fn restore(&self, current: &Arc<Current>) {
-        current.remove_unnamed_copies();
-        if let Some(copies) = current.copies() {
-            self.shared.access.allow_copies(copies.to_owned());
+        for file in self.open_files_of(current) {
+            self.start(&file);
         }
-        *lock(&self.shared.session) = Some(Arc::clone(current));
+    }
+
+    /// The session is the open one from now on, and its files are opened. Nobody is told,
+    /// and the files are not [started](Self::start). Blocks until all are open or missing.
+    pub(super) fn open_files_of(&self, current: &Arc<Current>) -> Vec<Arc<File>> {
+        current.remove_unnamed_copies();
+        self.make_current(current, &self.hub());
         let files = current.locked().state().files.into_iter();
         let wanted = files.map(|file| Wanted {
             file,
             to: None,
             is_asked: false,
         });
-        for file in self.open_wanted(current, wanted.collect()) {
-            self.start(&file);
+        self.open_wanted(current, wanted.collect())
+    }
+
+    /// The session is the open one from now on, and is written when that is due.
+    pub(super) fn make_current(&self, current: &Arc<Current>, hub: &Hub) {
+        if hub.is_stopped() {
+            // The end has looked for the open session already.
+            current.stopping().cancel();
         }
+        let copies = current.copies().map(Path::to_path_buf);
+        self.shared.access.open_copies(copies);
+        *lock(&self.shared.session) = Some(Arc::clone(current));
         let write = Current::write_when_due(self.clone(), Arc::downgrade(current));
         self.shared.runtime.spawn(write);
     }
@@ -438,6 +463,13 @@ impl Files {
             && let Some(key) = file.key()
         {
             current.has_changed(&key);
+        }
+        if moved.is_unsure {
+            current.say(&format!(
+                "Whether the lists in {} are still where they were was not found out in time. \
+                 Their places stay as they are, and the next start looks again.",
+                file.name
+            ));
         }
         // Without its state on the disk, the next start looks for the lists again.
         if file.is_unkept() && !moved.is_unsure {
@@ -736,9 +768,12 @@ impl Files {
     /// A file could not be read again and stays open as it was. When its indexes went on
     /// the way, they are kept anew.
     pub(super) fn is_still_open(current: &Current, file: &Arc<File>) {
-        if let Some(key) = file.key()
-            && current.folder_of(&key).identity().is_none()
-        {
+        let Some(key) = file.key() else { return };
+        let folder = current.folder_of(&key);
+        if folder.identity().is_none() {
+            if let Some(session) = &mut *lock(&file.session) {
+                session.folder = Some(folder);
+            }
             file.is_unkept.store(true, Ordering::Release);
             current.is_to_be_kept(file);
             current.is_due_in(SESSION_WRITE_DELAY);
@@ -817,21 +852,12 @@ impl Files {
             .change(|state| state.view.active = Some(shown_path(path)));
     }
 
-    /// The last of the session: what has grown is saved, the state is written, and the
-    /// lock is given back. Blocks. Gives what the user has to hear of.
+    /// The end of the open session, if there is one. Blocks. Gives what the user has to
+    /// hear of.
     pub(super) fn let_go(&self, files: &[Arc<File>]) -> Vec<Failure> {
-        let Some(current) = lock(&self.shared.session).take() else {
-            return Vec::new();
-        };
-        current.stopping().cancel();
-        for file in files {
-            file.save_growth();
-        }
-        let told = current.write();
-        if let Some(copies) = current.copies() {
-            self.shared.access.forget_copies(copies);
-        }
-        told
+        let current = lock(&self.shared.session).take();
+        self.shared.access.open_copies(None);
+        current.map_or_else(Vec::new, |current| self.leave(&current, files))
     }
 }
 
@@ -883,15 +909,17 @@ impl File {
 
     /// The places in the state on the disk are those of this file. From now on its state
     /// and its indexes are kept. Blocks.
-    pub(crate) fn keep_from_now(&self, current: &Current) {
-        let Some(seat) = self.seat() else { return };
-        if seat.has_left.load(Ordering::Acquire) {
+    ///
+    /// They go into the folder that this file got when it was read. When it was read again
+    /// since then, that one was cleared if another state is in it now, and takes nothing.
+    pub(crate) fn keep_from_now(&self) {
+        let session = lock(&self.session).clone();
+        let Some(InSession { seat, folder }) = session else {
             return;
-        }
-        let folder = current.folder_of(&seat.key);
-        if let Some(session) = &mut *lock(&self.session) {
-            session.folder = Some(folder.clone());
-        }
+        };
+        let Some(folder) = folder.filter(|_| !seat.has_left.load(Ordering::Acquire)) else {
+            return;
+        };
         loop {
             let identity = self.identity();
             if let Err(error) = folder.set_identity(&identity) {
@@ -917,7 +945,7 @@ impl File {
     /// Saves the index of a file that has grown: while it grows, that is done only from
     /// time to time. With the same folder as before, so that the numbers of the runs in
     /// it stay.
-    fn save_growth(&self) {
+    pub(super) fn save_growth(&self) {
         if self.grown.load(Ordering::Acquire) == 0 || self.is_unkept() {
             return;
         }
