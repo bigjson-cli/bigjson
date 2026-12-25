@@ -1475,6 +1475,45 @@ mod tests {
         assert_eq!(kept.identity(), Some(file.identity()));
     }
 
+    /// The state of the session that is being left is on its way to the disk.
+    #[test]
+    fn the_end_waits_for_a_switch() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = write_lines(&folder);
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let gate = crate::server::testing::Gate::new();
+        let hooks = Hooks {
+            no_watcher: true,
+            disk_gate: Some(gate.clone()),
+            // Nothing is written by itself.
+            clock: Some(crate::server::testing::Clock::new()),
+            ..Hooks::default()
+        };
+        let files = with_hooks(&folder, hooks);
+        files.open(&path, None).expect("it opens");
+        let session = files.saved().expect("a session").id().0.clone();
+        let wait = |what: &str, is_so: &dyn Fn() -> bool| {
+            let until = std::time::Instant::now() + PATIENCE;
+            while !is_so() {
+                assert!(std::time::Instant::now() < until, "{what}: not in time");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| files.switch_to(None, false, |_| ()));
+            wait("the writing", &|| gate.waiting() == 1);
+            scope.spawn(|| {
+                wait("the end", &|| files.hub().is_stopped());
+                gate.open();
+            });
+            files.stop();
+            let state = folder.path().join("data/sessions").join(session);
+            let state = std::fs::read_to_string(state.join("session.jsonl"));
+            assert!(state.expect("a state").contains("a.jsonl"));
+        });
+    }
+
     /// Between the two steps of opening, another tab can close the file.
     #[test]
     fn a_file_that_was_closed_at_once_is_not_remembered() {

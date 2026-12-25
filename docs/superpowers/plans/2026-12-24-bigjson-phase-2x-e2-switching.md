@@ -64,6 +64,9 @@ Commit: `feat: list, rename, duplicate and delete sessions from the page`
 | `a_file_that_is_being_opened_stays_out_of_the_other_session` (added) | `file.open` held at a gate during a switch | an error; it is in neither session |
 | `a_new_tab_during_a_switch_sees_no_mixture` (added) | `hello` while the files of the other session are held at a gate | neither files nor a session; both events follow |
 | `an_end_during_a_switch_loses_nothing` (added) | the end of the server while the files of the other session are held at a gate | both states are whole, and no lock is left |
+| `a_list_during_a_switch_is_not_told` (added) | the list after a `file.close` falls into the middle of a switch | one `files.updated`, that of the switch |
+| `a_session_that_is_still_held_can_be_opened_again` (added) | a `file.open` that is held at a gate still has the session that was left; it is opened again | it is `free` in the list, and opens; never `session_busy` |
+| `an_end_during_the_last_writing_loses_nothing` (added) | the end while the state of the session that is left is being written | the state is on the disk |
 | `back_and_forth` (added) | from one session to another and back, many times | each time the right files; never `session_busy` |
 
 Commit: `feat: switch between sessions in the page`
@@ -77,11 +80,14 @@ Commit: `feat: switch between sessions in the page`
 | `a_copy_goes_into_the_session` | a dropped copy; stop; delete the cache; start | the view stays open at first; then the file opens from the session, under its name, with `records` in `hello` |
 | `a_view_of_a_copy_is_remembered` | the same, with a filter and a place | they are restored |
 | `a_pipe_that_still_runs` | standard input that is `arriving`; `create`, then with `force`; the same after it has ended | `busy`; the file stays open and is not in the session; copied, and there after a new start with `input: "ended"` and the same kind |
+| `a_pipe_that_has_ended_goes_into_the_session` (the second half of the row above) | the four kinds of input of `a_pipe_goes_into_the_session`; the program is killed after the answer | as above |
+| `a_pipe_that_still_runs_stays_in_the_earlier_session` (added) | another session has the copy that arrives; `create` with `force`; the end of the input; leaving | the earlier session keeps it, with all that arrives; nobody is asked |
 | `a_copy_of_an_earlier_session_stays_there` | a session with a copy, `create` with `current` | both have it; the view stays open; "Reload" reads the new one |
 | `a_session_from_a_session` | another session is open | the old one has its files and is free; the new one has the same files, filters and places, the names of the indexed fields, no index of a field, the starred filters only |
-| `a_refused_name_makes_nothing` | `a/b`; a name that is taken; a folder that cannot be written | `bad_name`, `exists`, `write_failed`; the old session is still open and no half one is left |
+| `a_refused_name_makes_nothing`, `a_session_that_cannot_be_written_makes_nothing` (Unix) | `a/b`; a name that is taken; a folder that cannot be written, as another user than root | `bad_name`, `exists`, `write_failed`; the old session is still open and no half one is left |
 | `a_dropped_file_lands_in_the_session` (`tests/upload.rs`) | `POST /upload` with a session open, and after leaving it | in its `copies`, allowed under a `--root`; in the cache again; after a new start the first one opens from the session |
-| `a_copying_that_is_cut_off_leaves_nothing` (added) | the tab goes while a copy is copied | the old state; no new session |
+| `a_copying_that_is_cut_off_leaves_nothing` (added) | the tab goes while a copy is copied; then the file that is copied is closed, and another one opened | the old state and no new session; then the session has what is open at the end |
+| `a_copy_ends_with_its_session` (added, `tests/upload.rs`) | a dropped file that is still being sent when the session changes | the upload fails, and nothing is left in the old session |
 
 Commits: `feat: make a session from the open files`, `feat: put dropped files into the open session`
 
@@ -115,3 +121,37 @@ Further decisions:
 - **A file that was being opened when the session changed** is refused with `cancelled`. When a session was made from the open files meanwhile, it is opened again, for that one.
 - **`session: null` without a session** does nothing, as in the demo: there is nothing to leave.
 - **The new files** `src/session/switch.rs` and `src/files/switch.rs` are not in the map. The files beside them have between 800 and 1,400 lines already.
+- **Which reason comes first.** A session that is not there, damaged or open elsewhere, and a name that cannot be used, are told before the user is asked about an export or the pipe. Nothing was locked or made then.
+- **A session that was just left** can still be held by a request that has not noticed. Who opens, renames, duplicates or deletes it waits for that, at most 5 seconds.
+- **`changed`** does not name a file that was read again: the user knows it. It is unknown for a session that was made from open files.
+- **A copy in `view`, `changed` and `session.save`** is named by the path that is open, as the page knows it, and in the state by the one of the session.
+- **A file that is open, but not in the session** (standard input that still arrives, a path that is not UTF-8) is a file like any other. The copy of standard input is a reason for `busy` when no session has it.
+- **What `storage.get` counts.** `copies` has the copy of its own standard input, and none of another bigjson. A copy that is just being sent counts, and is not cleared. `unused` counts the indexes; the few bytes that say for which state they were made go with them. Clearing takes the lock of a closed session for a moment, and is no use of it. A damaged session is left alone: nobody can tell what belongs to it.
+- **Orphans of the open session** are cleared too, but not the folder of a file that is being opened, or that was closed a moment ago.
+- **The files of the view are opened before all others**, and not only begun before them. With few handles another file could take the last one: `too_few_handles_leave_files_out` failed in 7 of 150 runs on a busy machine, before this package as well.
+
+## A changed seam
+
+`Files::keep_in(Option<Arc<Locked>>)` has no way to say which copy stands for which open file, and nobody calls it with `None`: leaving closes the files. It is private now, and part of `Files::make_from_open(&Arc<Current>, …)` in `src/files/switch.rs`. What it does is what the plan says. `Files::saved` and `File::{key, index_folder, identity}` are as in the plan. The containers that are open are held until their indexes are saved.
+
+## For package h
+
+- `Files::switch_to` ends all work on the closed files: `File::close`, `Passes::forget`, and it waits up to 2 seconds for the threads that index (`File::is_being_indexed`), so that nothing is written after the lock was given back. A build of a field index has to be waited for in the same place.
+- `Files::make_from_open` keeps the files and gives each a new folder (`File::index_folder`). Builds and readers with the old one have to end before `Files::leave`.
+- `File::identity` is that of the open file. Of a copy that the session has for itself, the folder has another one (`StandIn`).
+- `unused_of` in `src/session/storage.rs` finds the folders that nobody needs; `Room::freed` belongs beside their `clear`.
+
+## How the rules were tried
+
+31 rules were broken by hand, one at a time, in a copy of the repository. 29 were seen by a test. Two cannot be seen here:
+
+- That the folder of a copied file gets the state of the copy and not that of the open file. They differ only on a file system that rounds times.
+- That the hub names no file to a new tab during a switch. The files are in it only for a moment before the end; the test sees the session, which is the longer part.
+
+Three tests came from this: `a_list_during_a_switch_is_not_told`, `the_end_waits_for_a_switch` (`src/files/restore.rs`) and `a_list_that_is_closed_at_once_is_saved_too`.
+
+In Chromium, with two tabs on the release program: a session was made from open files, a new empty one made, the first one opened again (filter and place were as before), renamed, duplicated, one deleted in the dialog, the storage dialog opened, the session left, and the copy opened from the empty screen. The other tab followed each time, with its message. No error in the console.
+
+## Found, and not mended
+
+- A copy of a file that was dropped without a session lies in the cache and stands among the recent files. When it is opened from there while a session is open, the session has a path into the cache, and the copy goes after 7 days. It would have to be copied into the session then.

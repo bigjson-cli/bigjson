@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bigjson::browse::shown_path;
-use bigjson::server::testing::{Gate, Hooks, PassGate};
+use bigjson::server::testing::{Clock, Gate, Hooks, PassGate};
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{
@@ -484,6 +484,35 @@ fn a_close_just_before_a_switch() {
     assert_eq!(names_in(&state), ["c.json"]);
 }
 
+/// The list after a close can also fall into the middle of a switch.
+#[test]
+fn a_list_during_a_switch_is_not_told() {
+    let lists = Gate::new();
+    let _open_lists = OpenAtEnd(lists.clone());
+    let (hooks, gate, _open) = opening();
+    let server = two_sessions(Hooks {
+        list_gate: Some(lists.clone()),
+        ..hooks
+    });
+    let (mut tab, hello) = server.greeted_tab();
+    let b = id_of(&mut tab, "b");
+    tab.ask("file.close", json!({ "file": hello["files"][0]["id"] }));
+    wait_until("the list after the close", || lists.waiting() == 1);
+    gate.close();
+    let request = tab.send("session.open", to(&b));
+    wait_until("the file of the other session", || gate.waiting() == 1);
+    lists.open();
+    wait_until("the late list", || lists.waiting() == 0);
+    // Whatever it had to say is in line after these.
+    tab.settle();
+    server.tab().settle();
+    gate.open();
+    assert_eq!(tab.answer(request)["session"]["name"], "b");
+    let (before, _) = before_the_session(&mut tab);
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(open(&before[0]), ["b.json"]);
+}
+
 #[test]
 fn the_same_session_again_does_nothing() {
     let server = two_sessions(Hooks::default());
@@ -610,6 +639,69 @@ fn a_file_that_is_being_opened_stays_out_of_the_other_session() {
     for (name, files) in [("a", vec!["a.jsonl", "c.json"]), ("new", vec![])] {
         assert_eq!(names_in(&state_in(&folder_of(&place, name))), files);
     }
+}
+
+/// A request that has begun before the switch still holds the session. Who opens it again
+/// waits for that, and is not told that another bigjson has it.
+#[test]
+fn a_session_that_is_still_held_can_be_opened_again() {
+    let (hooks, gate, _open) = opening();
+    let server = two_sessions(hooks);
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let path = server.write("x.json", "[1]");
+    let a = id_of(&mut tab, "a");
+    gate.close();
+    let file = other.send("file.open", json!({ "path": path }));
+    wait_until("the file", || gate.waiting() == 1);
+    tab.ask("session.create", json!({ "name": "new", "files": "none" }));
+    assert_eq!(states(&mut tab).len(), 3);
+    let again = tab.send("session.open", to(&a));
+    for _ in 0..3 {
+        // It is free for the user all the time.
+        let all = states(&mut other);
+        assert!(
+            all.contains(&("a".to_owned(), "free".to_owned())),
+            "{all:?}"
+        );
+    }
+    gate.open();
+    assert_eq!(tab.answer(again)["session"]["name"], "a");
+    assert_eq!(other.answer(file)["code"], "cancelled");
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(open(&hello), ["a.jsonl", "c.json"]);
+}
+
+/// The end of bigjson waits until the session that is being left is on the disk.
+#[test]
+fn an_end_during_the_last_writing_loses_nothing() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    gate.open();
+    let server = two_sessions(Hooks {
+        disk_gate: Some(gate.clone()),
+        // Nothing is written by itself.
+        clock: Some(Clock::new()),
+        ..Hooks::default()
+    });
+    let mut tab = server.tab();
+    let b = id_of(&mut tab, "b");
+    let folder = folder_of(&server.place, "a");
+    tab.open(&server.write("x.json", "[1]"));
+    gate.close();
+    tab.send("session.open", to(&b));
+    wait_until("the writing", || gate.waiting() == 1);
+    let opener = std::thread::spawn(move || {
+        // The end has begun.
+        let is_closed = tab.is_closed();
+        gate.open();
+        is_closed
+    });
+    let _place = server.stop();
+    assert_eq!(
+        names_in(&state_in(&folder)),
+        ["a.jsonl", "c.json", "x.json"]
+    );
+    assert!(opener.join().expect("no panic"), "the end did not begin");
 }
 
 #[test]
@@ -756,6 +848,34 @@ fn a_session_from_open_files_opens_indexed() {
     let (mut tab, hello) = server.greeted_tab();
     assert_eq!(hello["files"][0]["records"], 1_500_000);
     let view = orders(&mut tab, &hello["files"][1]);
+    assert_eq!(view["records"], NUMBERS);
+}
+
+/// The view on a list is closed before the list was saved. Nobody else holds its index.
+#[test]
+fn a_list_that_is_closed_at_once_is_saved_too() {
+    let place = Place::new();
+    place.write("b.json", with_orders());
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    let hooks = Hooks {
+        disk_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = place.start_with(&["b.json"], hooks);
+    let (mut tab, hello) = server.greeted_tab();
+    let view = orders(&mut tab, &hello["files"][0]);
+    orders_indexed(&mut tab, &view);
+    tab.ask("session.create", from_open("mine"));
+    // The files are handed over, and their indexes wait for the state.
+    wait_until("the state", || gate.waiting() == 1);
+    tab.ask("view.close", json!({ "view": view["id"] }));
+    gate.open();
+    drop(tab);
+    let (hooks, _, _open) = no_indexing();
+    let server = server.stop().start_with(&["--session", "mine"], hooks);
+    let (mut tab, hello) = server.greeted_tab();
+    let view = orders(&mut tab, &hello["files"][0]);
     assert_eq!(view["records"], NUMBERS);
 }
 
@@ -915,6 +1035,35 @@ fn a_pipe_that_still_runs() {
     // Nothing is lost any more.
     tab.ask("session.open", to(&Value::Null));
     assert!(is_empty(&program.place.folders().copies));
+}
+
+/// Saved without it, what still arrives stays with the session before.
+#[test]
+fn a_pipe_that_still_runs_stays_in_the_earlier_session() {
+    let (program, input, mut tab, _) = piped(&["--session", "one"], "1\n2\n", false);
+    assert_eq!(tab.refused("session.create", from_open("two")), "busy");
+    let mut fields = from_open("two");
+    fields["force"] = true.into();
+    tab.ask("session.create", fields);
+    let folders = ["one", "two"].map(|name| folder_of(&program.place, name));
+    let mut input = input.expect("it is open");
+    input.write_all(b"3\n").expect("somebody reads");
+    drop(input);
+    hello_that(&mut tab, "the end of the input", |hello| {
+        let file = &hello["files"][0];
+        file["input"] == "ended" && file["records"] == 3
+    });
+    let names = folders.each_ref().map(|folder| names_in(&state_in(folder)));
+    assert_eq!(names, [vec!["copy".to_owned()], vec![]]);
+    // A session has it, so nothing is lost and nobody is asked.
+    tab.ask("session.open", to(&Value::Null));
+    assert_eq!(copies_in(&folders[0]), ["", ".name"]);
+    let one = id_of(&mut tab, "one");
+    tab.ask("session.open", to(&one));
+    let hello = hello_that(&mut tab, "the index", |hello| {
+        hello["files"][0]["records"] == 3
+    });
+    assert_eq!(hello["files"][0]["input"], "ended");
 }
 
 #[test]
@@ -1118,6 +1267,10 @@ fn a_session_that_cannot_be_written_makes_nothing() {
     let mut command = Program::command();
     let top = place.data().parent().expect("a folder").to_owned();
     if fs::metadata(&top).expect("the folder").uid() == 0 {
+        // The other user need not be able to enter the folder of the program.
+        let program = top.join("bigjson");
+        fs::copy(command.get_program(), &program).expect("the program");
+        command = std::process::Command::new(program);
         let mut waiting = vec![top];
         while let Some(path) = waiting.pop() {
             chown(&path, Some(NOBODY), Some(NOBODY)).expect("another owner");

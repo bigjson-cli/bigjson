@@ -122,6 +122,11 @@ impl Place {
         matches!(*lock(&self.0), State::There { .. })
     }
 
+    /// Whether a session names the copy, so that the end of the reading leaves it there.
+    pub fn is_kept(&self) -> bool {
+        matches!(*lock(&self.0), State::There { is_kept: true, .. })
+    }
+
     fn has_ended(&self) -> bool {
         matches!(*lock(&self.0), State::Ended)
     }

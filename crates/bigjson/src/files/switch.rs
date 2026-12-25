@@ -24,6 +24,7 @@ use super::restore::{InSession, Seat, StandIn};
 use super::{File, Files, Hub, Track, lock};
 use crate::browse::{copy_into, shown_path};
 use crate::failure::Failure;
+use crate::pipe::Place;
 use crate::protocol::{
     ErrorCode, HistoryEntry, MissingFile, OpenSession, SessionPlace, SessionView,
 };
@@ -83,9 +84,11 @@ impl Files {
         if self.is_arriving(hub) {
             return busy("Standard input is still open. Stop reading it and switch?");
         }
-        let path = self.shared.own_copy.needed()?;
-        let is_saved = hub.file_at(path).is_some_and(|file| file.key().is_some());
-        if is_saved {
+        let own = &self.shared.own_copy;
+        let path = own.needed()?;
+        let is_here = hub.file_at(path).is_some_and(|file| file.key().is_some());
+        // It can also lie in the session that was open before.
+        if is_here || own.place.get().is_some_and(Place::is_kept) {
             return None;
         }
         busy("What was piped in is in no session. Delete it and switch?")
@@ -134,6 +137,11 @@ impl Files {
         }
         let told = left.map(|left| {
             let told = self.leave(&left, &files);
+            // One that saves its index must not meet whoever opens the session next.
+            let until = Instant::now() + INDEX_END_MAX;
+            while files.iter().any(|file| file.is_being_indexed()) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             (left, told)
         });
         drop(files);
@@ -159,19 +167,15 @@ impl Files {
         Ok(())
     }
 
-    /// The last of a session: its state is written, then what has grown is saved, and
-    /// nothing works for it any more. Its lock is given back when the last one drops it.
-    /// Blocks. Gives what the user has to hear of.
+    /// The last of a session: its state is written, and then what has grown is saved. Its
+    /// lock is given back when the last one drops it. Blocks. Gives what the user has to
+    /// hear of.
     pub(super) fn leave(&self, current: &Current, files: &[Arc<File>]) -> Vec<Failure> {
         current.stopping().cancel();
         // First: the indexes can be built again.
         let told = current.write();
         for file in files {
             file.save_growth();
-        }
-        let until = Instant::now() + INDEX_END_MAX;
-        while files.iter().any(|file| file.is_being_indexed()) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(1));
         }
         told
     }
