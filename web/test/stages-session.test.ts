@@ -1422,6 +1422,81 @@ describe('typed text stays when the tree changes on the way', () => {
   });
 });
 
+it('the newer of two views is there first', async () => {
+  const { stages, session, place, backend, change } = await show([add(ODD), add('n > 100', 1)]);
+  const late: ServerMessage[] = [];
+  backend.keepsBack = (message) =>
+    'view' in message && typeof message.view === 'object' && late.push(message) > 0;
+  const edited = stages.edit(2);
+  await until(() => late.length === 1, 'the first view');
+  session.draftFilter('n < 400');
+  await change(edit(1, 'n > 0'));
+  await until(() => late.length === 2, 'the second view');
+  backend.keepsBack = () => false;
+  for (const message of late.reverse()) {
+    backend.push(message);
+    await settle();
+  }
+  await edited;
+  expect(place).toMatchObject({ stage: 2, editing: 2, draft: 'n < 400' });
+});
+
+it('the text of the bar is entered while the rest is made', async () => {
+  const { stages, session, place, backend } = await show([add(ODD)]);
+  await stages.show(1);
+  session.draftFilter('n > 9');
+  backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
+  const others = stages.showRest(1);
+  await until(() => backend.count('stages.change') === 1, 'the request');
+  await session.setFilter('n > 9');
+  backend.release();
+  await others;
+  expect(place).toMatchObject({ stage: 2, draft: 'n > 9', filter: { text: '' } });
+});
+
+it('a view that fails on the way to another stage leaves the right records', async () => {
+  const { stages, place, backend, change, notices, session } = await show([add(ODD), add('n > 100', 1)]);
+  await stages.show(2);
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  await change(edit(2, 'n > 799'));
+  const broken: boolean[] = [];
+  session.on('filter', () => place.isBroken && broken.push(true));
+  let isFirst = true;
+  backend.reply = ({ op }) => {
+    if (op !== 'view.open' || !isFirst) return undefined;
+    isFirst = false;
+    return failure('internal', 'Broken.');
+  };
+  await stages.show(1);
+  await until(() => place.count?.matched === 100, 'the right records');
+  expect(place).toMatchObject({ stage: 2, isBroken: false });
+  expect([broken, notices]).toEqual([[], ['Broken.']]);
+});
+
+it('a filter that is called back while the right records come', async () => {
+  const { stages, place, backend, change, session } = await show([add(ODD), add('n > 100', 1)]);
+  await stages.show(2);
+  const hold = () => {
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  };
+  const broken: boolean[] = [];
+  session.on('filter', () => place.isBroken && broken.push(true));
+  hold();
+  await change(edit(2, 'n > 799'));
+  const wrong = session.setFilter('n >');
+  backend.release();
+  hold();
+  await wrong;
+  // The page asks for the right records by itself.
+  await until(() => place.opening?.text === '', 'the next view');
+  const entered = session.setFilter('n < 850');
+  session.callBackFilter();
+  backend.release();
+  expect(await entered).toBe(false);
+  await until(() => place.count?.matched === 100, 'the right records');
+  expect(broken).toEqual([]);
+});
+
 it('text that was typed and deleted does not come back', async () => {
   const { session, stages, place, backend } = await show([add(ODD)]);
   await stages.show(1);
@@ -1534,6 +1609,25 @@ describe('changes of this tab whose answer was lost', () => {
     expect(place).toMatchObject({ stage: null, stages: [{ id: 2, name: 'large' }] });
     expect(notices).toEqual([]);
   });
+});
+
+it('an edit that was answered is not remembered', async () => {
+  for (const isRefused of [false, true]) {
+    const { stages, session, backend, change, notices } = await show([add(ODD)]);
+    await stages.edit(1);
+    if (isRefused)
+      backend.reply = ({ op }) => (op === 'stages.change' ? failure('internal', 'Broken.') : undefined);
+    expect(await session.enterFilter('n > 5')).toBe(!isRefused);
+    backend.reply = () => undefined;
+    if (!isRefused) {
+      await stages.edit(1);
+      await change(edit(1, 'n > 7'));
+    }
+    notices.length = 0;
+    // The same text, and this time it is the other tab.
+    await change(edit(1, 'n > 5'));
+    expect(notices).toEqual(['The filter of this stage was changed in another tab']);
+  }
 });
 
 it('a deletion that was answered is not remembered', async () => {

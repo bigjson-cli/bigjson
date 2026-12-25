@@ -168,7 +168,7 @@ export class Stages {
   /** The bar of a place when the user has set out for another stage, until he is there. */
   readonly #bars = new WeakMap<TabPlace, Bar>();
   /** Who waits to replace the old records of a place. */
-  readonly #replacing = new WeakMap<TabPlace, { isUntried: boolean }>();
+  readonly #replacing = new WeakSet<TabPlace>();
   /**
    * What this tab has asked for, as long as it has not heard what became of that: stages to
    * delete, and stages with their new filter. The answer can be lost with the connection.
@@ -263,8 +263,6 @@ export class Stages {
     place.filter = stage === null ? null : { text: '', highlights: [], unindexed: [] };
     place.draft = draft;
     if (draft !== '') place.refused = refused;
-    const bar = this.#bars.get(place);
-    if (bar) bar.applied = '';
   }
 
   /** Shows the stage that a new tree leaves. */
@@ -304,9 +302,10 @@ export class Stages {
     const text = isElsewhere ? '' : (place.filter?.text ?? '');
     let opened: Promise<boolean>;
     if (isElsewhere) {
-      if (isEnteredSince(place, bar)) bar.draft = null;
-      if (draft === bar.draft && this.#bars.get(place) !== bar) place.draft = marked(draft);
-      this.#bars.set(place, bar);
+      if (this.#bars.get(place) !== bar) {
+        this.#bars.set(place, bar);
+        if (typedAfter(place, bar) === '') place.draft = marked(draft);
+      }
       // The session empties the bar of the next stage, unless its text is another one than now.
       // What was typed before this view was asked for would go, too. So it sees another one now.
       const now = place.draft;
@@ -338,7 +337,6 @@ export class Stages {
     const isOther = place.draft.trim() !== text;
     const isReplaced =
       isElsewhere ||
-      place.opening !== null ||
       place.draft !== draft ||
       // The same text can have been entered and called back: nobody tells. So once more.
       (isOther && (place.refused !== refused || !isRepeat));
@@ -351,19 +349,14 @@ export class Stages {
    * the right ones; when just that has failed, "Try again" stands in their place.
    */
   async #replaceOld(place: TabPlace, isUntried: boolean): Promise<void> {
-    const waiting = this.#replacing.get(place);
-    if (waiting) {
-      waiting.isUntried ||= isUntried;
-      return;
-    }
-    const own = { isUntried };
-    this.#replacing.set(place, own);
+    if (this.#replacing.has(place)) return; // somebody waits, and tries it once more
+    this.#replacing.add(place);
     while (place.opening) await new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN));
     this.#replacing.delete(place);
     // Without a connection all views are gone, and are opened again when it is back.
     const { client } = this.#host;
     if (!place.windows || this.#hasRecords(place) || client.state !== 'open' || !this.#isOpen(place)) return;
-    if (own.isUntried) {
+    if (isUntried) {
       await this.#ask(place, place.stage, barOf(place), true);
     } else {
       place.isBroken = true;
@@ -705,9 +698,8 @@ interface Request {
 
 /** What stands in the bar, what is applied there and what is on its way, before an action waits. */
 interface Bar {
-  /** `null`: whatever stands there was entered since. */
-  draft: string | null;
-  applied: string;
+  readonly draft: string;
+  readonly applied: string;
   readonly opening: TabPlace['opening'];
   /** At the end: the user has typed since, or has emptied the bar. */
   isTyped: boolean;
