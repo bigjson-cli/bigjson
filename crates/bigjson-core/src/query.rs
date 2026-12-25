@@ -6,7 +6,7 @@
 //! language.
 //!
 //! `lexer` cuts a text into tokens, `parser` makes a tree of them, and `columns` finds the
-//! columns of a table in it. Nothing here runs a query yet.
+//! columns of a table in it. `run` runs it on a record, and `outputs` writes what it gives.
 
 mod analysis;
 mod columns;
@@ -17,6 +17,8 @@ mod parser;
 mod run;
 mod tree;
 mod value;
+
+use std::sync::OnceLock;
 
 use crate::error::ErrorCode;
 use crate::limits::QUERY_MAX_BYTES;
@@ -62,6 +64,8 @@ pub struct Query {
     deciding: TextSpan,
     needs_whole_record: bool,
     needs_number: bool,
+    /// Made by the first run: the editor reads a query at each key, and runs none.
+    prepared: OnceLock<run::Prepared>,
 }
 
 /// Reads a query. Needs the stack of [`STACK_BYTES`](crate::cond::STACK_BYTES). The
@@ -84,6 +88,7 @@ pub fn compile(text: &str) -> Result<Query, QueryError> {
         deciding: lexer::span(text, deciding.start, deciding.end),
         needs_whole_record: tree.needs_whole_record(),
         needs_number: tree.reads_the_number(),
+        prepared: OnceLock::new(),
         tree,
     })
 }
