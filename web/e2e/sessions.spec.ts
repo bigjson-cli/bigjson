@@ -21,7 +21,7 @@ import {
   test,
   zoomIntoOrders,
 } from './page.ts';
-import { generate, type Program } from './program.ts';
+import { generate, large, type Program } from './program.ts';
 
 const hundredThousand = () => generate('events.jsonl', { records: 100_000 });
 const orders = () => generate('orders.json', { dataset: 'orders', records: 2_000 });
@@ -161,19 +161,32 @@ test('finds a file that has moved', async ({ page, run }, testInfo) => {
   expect(await matches(page)).toBe(20);
 });
 
-test('a file that changed since the session was used is told', async ({ page, run }, testInfo) => {
+test('a file that changed since the session was used is told', async ({ page, context, run }, testInfo) => {
   const path = write(testInfo.outputPath('files', 'logs.jsonl'), 'logs', 40);
   const first = await run({ args: IN_SESSION, files: [path] });
   await openPage(page, first);
   await first.stop();
   write(path, 'changed', 30);
 
-  await openPage(page, await run({ args: IN_SESSION }));
-  await expect(record(page, '1')).toContainText('"changed"');
-  const banner = page.locator('.banner.since');
-  await expect(banner).toHaveText('This file changed since the session was used. The place can differ.');
-  await banner.getByRole('button', { name: 'Close' }).click();
-  await expect(banner).toBeHidden();
+  const program = await run({ args: IN_SESSION });
+  const other = await context.newPage();
+  const banner = (tab: Page) => tab.locator('.banner.since');
+  for (const tab of [page, other]) {
+    await openPage(tab, program);
+    await expect(record(tab, '1')).toContainText('"changed"');
+    await expect(banner(tab)).toHaveText(
+      'This file changed since the session was used. The place can differ.',
+    );
+  }
+  // It changes once more, and one tab reads it again for both.
+  write(path, 'again', 20);
+  for (const tab of [page, other]) await expect(tab.locator('.banner.disk')).toBeVisible();
+  await page.getByRole('button', { name: 'Reload', exact: true }).click();
+  for (const tab of [page, other]) {
+    await expect(record(tab, '1')).toContainText('"again"');
+    await expect(tab.locator('.banner.disk')).toBeHidden();
+    await expect(banner(tab)).toBeHidden();
+  }
 });
 
 test('opens nothing of a stranger', async ({ page, run }, testInfo) => {
@@ -302,8 +315,13 @@ const faultsIn = (page: Page, selector: string): Promise<string[]> =>
     if (!top) return [`no ${selector}`];
     const name = (element: Element) =>
       `${element.tagName.toLowerCase()}.${element.className} "${(element.textContent ?? '').slice(0, 30)}"`;
-    const isShown = (element: Element) =>
-      element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden';
+    const isShown = (element: Element) => {
+      const { width, height } = element.getBoundingClientRect();
+      // One pixel is what is left of a text for screen readers alone.
+      return width > 1 && height > 1 && getComputedStyle(element).visibility !== 'hidden';
+    };
+    const box = top.getBoundingClientRect();
+    if (box.top < -0.5 || box.bottom > innerHeight + 0.5) faults.push(`too high: ${name(top)}`);
     const all = [top, ...top.querySelectorAll<HTMLElement>('*')].filter(isShown);
     for (const element of all) {
       const at = element.getBoundingClientRect();
@@ -314,6 +332,13 @@ const faultsIn = (page: Page, selector: string): Promise<string[]> =>
       // A long name ends with `…`, and a list that scrolls does so on purpose, but not sideways.
       if (isCut && overflowX !== 'visible' && textOverflow !== 'ellipsis' && element.tagName !== 'INPUT') {
         faults.push(`cut: ${name(element)}`);
+      }
+    }
+    for (const element of all) {
+      const { overflowY } = getComputedStyle(element);
+      const isCut = element.scrollHeight > element.clientHeight + 1 && element.clientHeight > 0;
+      if (isCut && ['hidden', 'clip'].includes(overflowY) && element.tagName !== 'INPUT') {
+        faults.push(`cut below: ${name(element)}`);
       }
     }
     // What can be pressed, and what is only text, does not lie over its like.
@@ -335,34 +360,40 @@ const faultsIn = (page: Page, selector: string): Promise<string[]> =>
     return faults;
   }, selector);
 
+/** Looks at something until nothing is wrong with it. A dialog also in a low window. */
+async function fits(page: Page, what: string, selector = 'dialog[open]'): Promise<void> {
+  for (const height of selector.startsWith('dialog') ? [480, 720] : [720]) {
+    await page.setViewportSize({ width: 380, height });
+    // It can still grow with what the program answers.
+    const message = `${what}, ${height} px high`;
+    await expect.poll(() => faultsIn(page, selector), { message }).toEqual([]);
+  }
+}
+
 test('fits a narrow window', async ({ page, run }, testInfo) => {
   await page.setViewportSize({ width: 380, height: 720 });
   const long = `${'a very long name '.repeat(3)}of a session`;
   await makeSessions(run, testInfo.outputPath('files'), ['first', long]);
   const path = write(testInfo.outputPath('files', `${'long-'.repeat(12)}name.jsonl`), 'logs');
   await openPage(page, await run({ files: [path] }));
-  const fits = async (what: string, selector = 'dialog[open]') => {
-    // A dialog can still grow with what the program answers.
-    await expect.poll(() => faultsIn(page, selector), { message: what }).toEqual([]);
-  };
   /** Each dialog that the menu of the session button leads to. */
   const each = async (label: string, title: string, content = title) => {
     await pickSession(page, label);
     await expect(dialog(page, title)).toContainText(content);
-    await fits(label);
+    await fits(page, label);
     await page.keyboard.press('Escape');
     await expect(dialog(page, title)).toHaveCount(0);
   };
 
-  await fits('the top bar', '.topbar');
+  await fits(page, 'the top bar', '.topbar');
   await sessionButton(page).click();
   await expect(page.getByRole('menuitem', { name: 'first' })).toBeVisible();
-  await fits('the menu', '.popover');
+  await fits(page, 'the menu', '.popover');
   await page.keyboard.press('Escape');
   await each('Save as session…', 'Save as session');
   await each('New session…', 'New session');
   await saveAs(page, `${long}, too`.slice(0, 64));
-  await fits('the top bar with a session', '.topbar');
+  await fits(page, 'the top bar with a session', '.topbar');
   await each('Rename…', 'Rename session');
   await each('Duplicate…', 'Duplicate session');
   await each('Storage…', 'Storage', 'Indexes on fields:');
@@ -370,11 +401,11 @@ test('fits a narrow window', async ({ page, run }, testInfo) => {
   await pickSession(page, 'All sessions…');
   const list = dialog(page, 'Sessions');
   await expect(list.getByRole('option')).toHaveCount(3);
-  await fits('All sessions…');
+  await fits(page, 'All sessions…');
   await list.locator('.session-row').last().getByRole('button', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Delete…' }).click();
   await expect(dialog(page, /^Delete /)).toBeVisible();
-  await fits('Delete…');
+  await fits(page, 'Delete…');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
@@ -383,10 +414,52 @@ test('fits a narrow window', async ({ page, run }, testInfo) => {
   const drawer = page.locator('#drawer');
   await expect(drawer).toContainText('This file is small');
   await expect(drawer).toContainText('of 50 GB used');
-  await fits('the drawer', '#drawer');
+  await fits(page, 'the drawer', '#drawer');
   const box = await drawer.boundingBox();
   expect(box?.x).toBeGreaterThanOrEqual(0);
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(380);
   await drawer.getByRole('button', { name: 'Rebuild all…' }).click();
-  await fits('Rebuild all…');
+  await fits(page, 'Rebuild all…');
+});
+
+test('what a session tells and asks fits a narrow window', async ({ page, run }, testInfo) => {
+  await page.setViewportSize({ width: 380, height: 720 });
+  const name = `${'long-'.repeat(12)}name.jsonl`;
+  const path = write(testInfo.outputPath('files', name), 'logs');
+  const theirs = await run({ args: IN_SESSION, files: [path], data: testInfo.outputPath('theirs') });
+  await theirs.stop();
+  write(path, 'changed', 30);
+  await openPage(page, await run({ args: IN_SESSION, data: testInfo.outputPath('theirs') }));
+  await expect(page.locator('.banner.since')).toBeVisible();
+  await fits(page, 'the note about a changed file', '.banner.since');
+
+  const mine = testInfo.outputPath('mine');
+  cpSync(join(theirs.data, 'sessions'), join(mine, 'data', 'sessions'), { recursive: true });
+  await page.goto((await run({ args: IN_SESSION, data: mine })).url);
+  const held = page.locator('.banner.held');
+  await expect(held).toBeVisible();
+  await fits(page, 'the banner of a stranger', '.banner.held');
+  await held.getByRole('button', { name: 'Show them' }).click();
+  await expect(dialog(page, 'Files that were not opened')).toContainText(name);
+  await fits(page, 'Files that were not opened');
+
+  // The question before something is lost: what was piped in is in no session.
+  await makeSessions(run, testInfo.outputPath('files'), ['other']);
+  await openPage(page, await run({ files: ['--from-pipe'], piped: true, text: '{"a":1}\n{"a":2}\n' }));
+  await pickSession(page, 'other');
+  await expect(dialog(page, 'Standard input is open')).toContainText('What was piped in is deleted.');
+  await fits(page, 'the question before a switch');
+
+  // The drawer with fields in it, and all that a row can say.
+  await openPage(page, await run({ args: ['--session', 'fields'], files: [large()] }));
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('i');
+  const drawer = page.locator('#drawer');
+  await expect(page.getByRole('combobox', { name: 'Field to index' })).toBeFocused();
+  for (const field of ['level', 'user.id']) {
+    await page.keyboard.type(field);
+    await page.keyboard.press('Enter');
+  }
+  await expect(drawer.locator('.idx-state').filter({ hasText: /^ready · .* · / })).toHaveCount(3);
+  await fits(page, 'the drawer with fields', '#drawer');
 });
