@@ -1,7 +1,7 @@
 //! A container in use: its index, which runs on a thread of its own, and what
 //! the pages were told about it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -226,6 +226,21 @@ impl Track {
 
 thread_local! {
     static IS_WALKING: Cell<bool> = const { Cell::new(false) };
+    static WALKS: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) };
+}
+
+/// Runs something that may read chunks, and counts in `walks` each one that this thread
+/// begins to read: before its first byte, so before anything can be made of it.
+pub(super) fn count_walks<T>(walks: &Arc<AtomicU64>, run: impl FnOnce() -> T) -> T {
+    struct End;
+    impl Drop for End {
+        fn drop(&mut self) {
+            WALKS.set(None);
+        }
+    }
+    WALKS.set(Some(Arc::clone(walks)));
+    let _end = End;
+    run()
 }
 
 /// This thread goes through the records of a chunk. At the end of the walk, the
@@ -235,6 +250,11 @@ struct Walking;
 impl Walking {
     fn begin() -> Self {
         IS_WALKING.set(true);
+        WALKS.with_borrow(|walks| {
+            if let Some(walks) = walks {
+                walks.fetch_add(1, Ordering::AcqRel);
+            }
+        });
         Self
     }
 }

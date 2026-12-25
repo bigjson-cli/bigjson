@@ -22,21 +22,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{Condition, Reads, field_path};
-use bigjson_core::container::Container;
+use bigjson_core::container::{Chunk, Container, Walk};
 use bigjson_core::error::Error;
 use bigjson_core::fields::{FieldIndex, FieldIndexes, FieldReader, Room, indexed_field};
 use bigjson_core::limits::{
     FIELD_INDEX_MIN_BYTES, FIELD_INDEXES_MAX, FIELD_INDEXES_MAX_BYTES, SESSION_WRITE_DELAY,
     UNINDEXED_FIELDS_MAX,
 };
-use bigjson_core::pass::{Filtered, News};
+use bigjson_core::pass::{Answered, Candidate, Filtered, News, RecordTest, Verdict};
 use bigjson_core::path::{self, FieldPath};
 use bigjson_core::saved::{IndexFolder, Seal};
 use bigjson_core::source::{DiskState, compare};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
 
-use super::track::key;
+use super::track::{count_walks, key};
 use super::{File, Files, Track, WeakFiles, convert, lock, not_open, to_core};
 use crate::failure::Failure;
 use crate::folders::is_real_folder;
@@ -399,17 +399,48 @@ struct Opened {
     folder: IndexFolder,
     /// That of the state to which they belong. What they say is of no use to a later one.
     epoch: u64,
-    /// So many of their chunks are known to be of the file as it was opened. A build reads
-    /// whatever is there, and the file can change before anybody notices.
+    /// How many chunks the builds have begun to read. A build reads whatever is there, and
+    /// the file can change before anybody notices.
+    read: Arc<AtomicU64>,
+    /// So many of them are known to be of the file as it was opened. Both only go up,
+    /// whatever is deleted or damaged meanwhile.
     proven: Arc<AtomicU64>,
 }
 
-impl Opened {
-    /// The chunks that all fields hold together.
-    fn chunks(&self) -> u64 {
-        self.indexes.list().iter().map(|index| index.chunks).sum()
+/// Counts what a build reads: see [`Opened::read`].
+struct Counted {
+    test: Arc<dyn RecordTest>,
+    read: Arc<AtomicU64>,
+}
+
+impl RecordTest for Counted {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        self.test.test(record, cancel)
     }
 
+    fn cannot_match(&self, text: &[u8]) -> bool {
+        self.test.cannot_match(text)
+    }
+
+    fn needs_number(&self) -> bool {
+        self.test.needs_number()
+    }
+
+    fn whole_chunk(
+        &self,
+        container: &dyn Container,
+        chunk: &Chunk,
+        how: Walk<'_>,
+    ) -> Result<Option<Answered>, Error> {
+        count_walks(&self.read, || self.test.whole_chunk(container, chunk, how))
+    }
+
+    fn is_kept(&self) -> bool {
+        self.test.is_kept()
+    }
+}
+
+impl Opened {
     /// Deletes all of them.
     fn remove_all(&self) {
         for index in self.indexes.list() {
@@ -418,7 +449,8 @@ impl Opened {
             }
         }
         // One that cannot be deleted is not tried again at each look.
-        self.proven.store(self.chunks(), Ordering::Release);
+        self.proven
+            .fetch_max(self.read.load(Ordering::Acquire), Ordering::AcqRel);
     }
 }
 
@@ -801,13 +833,14 @@ impl File {
     /// To be asked when no build runs on them, or when one has read all: what is read after
     /// this is not covered. Blocks.
     fn proves(&self, opened: &Opened) -> bool {
-        let chunks = opened.chunks();
-        if chunks <= opened.proven.load(Ordering::Acquire) {
+        // Before the file is asked: what is read from now on is not covered.
+        let read = opened.read.load(Ordering::Acquire);
+        if read <= opened.proven.load(Ordering::Acquire) {
             return true;
         }
         let is_same = self.is_as_it_was_read();
         if is_same == Some(true) {
-            opened.proven.store(chunks, Ordering::Release);
+            opened.proven.fetch_max(read, Ordering::AcqRel);
         }
         is_same != Some(false)
     }
@@ -1167,9 +1200,9 @@ impl Files {
             indexes: self.fields().open(&folder, &indexed.core),
             folder,
             epoch,
+            read: Arc::default(),
             proven: Arc::default(),
         };
-        opened.proven.store(opened.chunks(), Ordering::Release);
         {
             let mut state = lock(&indexed.state);
             if state.epoch != epoch || state.is_over {
@@ -1442,10 +1475,11 @@ impl Files {
         };
         // It gives its chunks back.
         drop(old);
-        // One can have been deleted or damaged. What takes its place is new.
-        opened.proven.fetch_min(opened.chunks(), Ordering::AcqRel);
-        let test = match opened.indexes.build(&wanted) {
-            Ok(test) => test,
+        let test: Arc<dyn RecordTest> = match opened.indexes.build(&wanted) {
+            Ok(test) => Arc::new(Counted {
+                test,
+                read: Arc::clone(&opened.read),
+            }),
             Err(error) => return Self::give_up(indexed, epoch, &failure_of_build(error)),
         };
         // A reader does not see fields that are new.
@@ -2267,7 +2301,16 @@ mod tests {
         // A new folder has others, and the room of the old ones is free at once.
         assert!(fields.used() > Some(0));
         let new = fields.clear(&folder).expect("it is cleared");
-        assert_eq!(fields.used(), Some(0));
+        // A thread that is at a chunk gives back its room when it notices that.
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while fields.used() != Some(0) {
+            assert!(
+                std::time::Instant::now() < until,
+                "{:?} are not given back",
+                fields.used()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert!(!Arc::ptr_eq(&first, &fields.open(&new, &root)));
         drop((first, opened));
         files.stop();

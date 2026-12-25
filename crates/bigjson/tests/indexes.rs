@@ -921,8 +921,18 @@ fn a_file_that_grows_large_enough_gets_its_index() {
     updated(&mut tab, "the index", |event| {
         event["refused"].is_null() && states(event) == pairs(&[("level", "ready")])
     });
-    let (count, share) = errors(&mut tab, &file);
-    assert_eq!((count, share), (errors_in(4 * LOGS_PER_CHUNK), 0.75));
+    // The first half of the new lines can be noticed alone.
+    let right = json!([errors_in(4 * LOGS_PER_CHUNK), 0.75]);
+    let until = Instant::now() + support::PATIENCE;
+    for attempt in 0.. {
+        // Another text each time, so that no result is used again.
+        let view = tab.filter(&file, &format!("level in [\"error\", \"{attempt}\"]"));
+        let count = tab.counted(&view);
+        if json!([count["matched"], count["fromIndex"]]) == right {
+            break;
+        }
+        assert!(Instant::now() < until, "not all is indexed: {count}");
+    }
 }
 
 /// Two files of the same size in the session `a`.
@@ -1009,6 +1019,14 @@ fn a_second_change_meets_no_index() {
 /// Changes the file while a build waits before its first chunk, and nobody notices it. After
 /// `end`, the file is the same again. What was built of the other one must not count.
 fn change_during_a_build(end: impl FnOnce(&Server, &mut Tab, &Value, &PassGate)) {
+    change_during_a_build_after(&[], end);
+}
+
+/// The same when these fields were indexed before.
+fn change_during_a_build_after(
+    before: &[&str],
+    end: impl FnOnce(&Server, &mut Tab, &Value, &PassGate),
+) {
     let (hooks, gate) = gated();
     let hooks = Hooks {
         no_watcher: true,
@@ -1019,6 +1037,10 @@ fn change_during_a_build(end: impl FnOnce(&Server, &mut Tab, &Value, &PassGate))
     let path = server.path("a.jsonl");
     let time = fs::metadata(&path).and_then(|facts| facts.modified());
     let time = time.expect("the time of the file");
+    if !before.is_empty() {
+        gate.let_through(3);
+        index(&mut tab, &file, before);
+    }
     tab.ask("index.create", fields(&file, &root(), &["level"]));
     wait_until("the build", || gate.waiting() > 0);
     let text = logs(4);
@@ -1078,6 +1100,86 @@ fn a_build_that_is_stopped_after_a_change_leaves_nothing() {
 #[test]
 fn a_build_that_the_end_stops_after_a_change_leaves_nothing() {
     change_during_a_build(|server, _, file, gate| two_chunks(server, file, gate));
+}
+
+/// Fewer chunks than before are no proof: those of another field were deleted.
+#[test]
+fn a_deleted_field_proves_nothing_for_another_one() {
+    change_during_a_build_after(&["ts"], |server, tab, file, gate| {
+        tab.ask("index.delete", fields(file, &root(), &["ts"]));
+        two_chunks(server, file, gate);
+    });
+}
+
+/// The same when a further field comes after that, with a build of its own.
+#[test]
+fn a_new_field_proves_nothing_for_another_one() {
+    change_during_a_build_after(&["ts"], |server, tab, file, gate| {
+        two_chunks(server, file, gate);
+        tab.ask("index.delete", fields(file, &root(), &["ts"]));
+        let arrived = gate.arrived();
+        tab.ask("index.create", fields(file, &root(), &["n"]));
+        wait_until("the new build", || gate.arrived() > arrived);
+    });
+}
+
+/// A chunk that takes the place of a damaged one is as new as any other.
+#[test]
+fn a_repaired_chunk_proves_nothing() {
+    let (server, mut tab, file) = with_logs(&logs(4), any_size(Hooks::default()));
+    index(&mut tab, &file, &["level"]);
+    drop(tab);
+    let place = server.stop();
+    damage(&only(&place));
+    let (hooks, gate) = gated();
+    let hooks = Hooks {
+        no_watcher: true,
+        ..hooks
+    };
+    let (server, mut tab, file) = again(place, hooks);
+    let opened = OpenPassesAtEnd(gate.clone());
+    ready(&mut tab, &file, &root());
+    let path = server.path("a.jsonl");
+    let time = fs::metadata(&path).and_then(|facts| facts.modified());
+    let time = time.expect("the time of the file");
+    // The damaged chunk, and the last one, which is in no index.
+    let view = tab.filter(&file, IS_ERROR);
+    gate.let_through(2);
+    tab.counted(&view);
+    wait_until("the repair", || gate.waiting() == 1);
+    let text = logs(4);
+    overwrite(&server, "a.jsonl", &text.replace("error", "eager"));
+    gate.open();
+    assert_eq!(tab.event("file.changed")["what"], "changed");
+    drop(tab);
+    let place = server.stop();
+    drop(opened);
+    assert_eq!(field_files(&only(&place)), [], "of the other file");
+    let file = OpenOptions::new().write(true).open(&path);
+    let mut file = file.expect("the file");
+    file.write_all(text.as_bytes()).expect("it is written");
+    file.set_modified(time).expect("the time is set");
+    let (_server, mut tab, file) = again(place, any_size(Hooks::default()));
+    ready(&mut tab, &file, &root());
+    assert_eq!(errors(&mut tab, &file).0, errors_in(4 * LOGS_PER_CHUNK));
+}
+
+/// A log that grows while it is indexed is still the same file: nothing is built twice.
+#[test]
+fn a_build_that_ends_after_growth_counts() {
+    let (hooks, gate) = gated();
+    let hooks = Hooks {
+        no_watcher: true,
+        ..hooks
+    };
+    let (server, mut tab, file) = with_logs(&logs(4), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    tab.ask("index.create", fields(&file, &root(), &["level"]));
+    wait_until("the build", || gate.waiting() > 0);
+    append(&server, "{\"n\":0}\n");
+    gate.open();
+    ready(&mut tab, &file, &root());
+    assert_eq!(gate.read(), 3);
 }
 
 /// The cached copy is replaced after it was opened, so the session gets the new content and
