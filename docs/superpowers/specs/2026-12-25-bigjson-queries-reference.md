@@ -709,12 +709,12 @@ A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `
 
 | What the case gives | `js: true` | `js: false` | Total |
 |---|---|---|---|
-| `expect`, JSONL | 269 | 264 | 533 |
+| `expect`, JSONL | 272 | 264 | 536 |
 | `expect`, JSON | 0 | 8 | 8 |
 | `expect`, CSV | 0 | 57 | 57 |
 | `expect`, TSV | 0 | 7 | 7 |
 | `error` | 0 | 140 | 140 |
-| Total | 269 | 476 | 745 |
+| Total | 272 | 476 | 748 |
 
 8 cases have broken records, and 7 have a record that breaks a limit. The last case is a text above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
 
