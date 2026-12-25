@@ -102,6 +102,10 @@ function takesRecordApart(node: Node): boolean {
   /** Where the record would be looked at as a whole, and the other parts of the node. */
   const whole: Node[] = [];
   const others: Node[] = [];
+  // Not with `push(...nodes)`: a text can have more of them than the stack has room for.
+  const add = (list: Node[], nodes: readonly Node[]) => {
+    for (const one of nodes) list.push(one);
+  };
   switch (node.type) {
     case 'template':
       for (const part of node.parts) if (typeof part !== 'string') whole.push(part);
@@ -113,13 +117,14 @@ function takesRecordApart(node: Node): boolean {
       for (const { name, value } of node.members) (name === undefined ? whole : others).push(value);
       break;
     case 'calculation':
-      whole.push(node.first, ...node.more.map(({ value }) => value));
+      whole.push(node.first);
+      for (const { value } of node.more) whole.push(value);
       break;
     case 'comparison':
       whole.push(node.left, node.right);
       break;
     case 'call':
-      whole.push(...node.args);
+      add(whole, node.args);
       break;
     case 'is':
     case 'test':
@@ -132,7 +137,7 @@ function takesRecordApart(node: Node): boolean {
     case 'and':
     case 'or':
     case 'else':
-      others.push(...node.items);
+      add(others, node.items);
       break;
     case 'choice':
       others.push(node.condition, node.yes, node.no);
@@ -143,7 +148,7 @@ function takesRecordApart(node: Node): boolean {
       (isMember ? others : whole).push(node.of);
       for (const link of node.links) {
         if (link.type === 'at') others.push(link.position);
-        else if (link.type === 'method') whole.push(...link.args);
+        else if (link.type === 'method') add(whole, link.args);
         else if (link.type === 'each' || link.type === 'reduce') others.push(link.function.body);
         if (link.type === 'reduce' && link.initial) whole.push(link.initial);
       }
@@ -311,7 +316,7 @@ interface Frame {
   value: Value | null;
   /** That value is a side of a calculation or a comparison. */
   isSide: boolean;
-  /** That value is all of the part since the last `,`, `:` or `=>`. */
+  /** That value is all of the part since the last `,`, `:` or `=>`. Of names: they are only that. */
   isAlone: boolean;
   /** What is known of the value before the `==` or `!=` that was read last. */
   compared: Known | null;
@@ -344,7 +349,8 @@ class Reader {
   #callee: Callee | null = null;
   /**
    * What stands before, or before the dot that does, when that is no value: the first word of the
-   * name of a function such as `Object`, `$`, or a pattern, for which `/` stands.
+   * name of a function such as `Object`, `$`, a pattern, for which `/` stands, or what cannot be
+   * read, for which `#` does.
    */
   group: string | null = null;
   /** It cannot become a query any more. */
@@ -363,7 +369,9 @@ class Reader {
     const { frame, group } = this;
     const callee = this.#callee;
     this.#callee = null;
-    if (piece.text !== '.' && piece.text !== '?.') this.group = piece.kind === 'pattern' ? '/' : null;
+    if (piece.text !== '.' && piece.text !== '?.') this.group = groupOf(piece);
+    const isNames = piece.kind === 'word' || (piece.kind === 'symbol' && [',', ')'].includes(piece.text));
+    if (frame.type === 'names' && !isNames) frame.isAlone = false;
     if (frame.type === 'query') this.#readStep(piece, callee);
     else if (piece.kind === 'word') this.#word(piece.text, group);
     else if (piece.kind === 'symbol') this.#symbol(piece.text, callee);
@@ -448,7 +456,8 @@ class Reader {
         else this.#open(takesNames(frame) ? 'names' : 'group', ')');
         return;
       case '[':
-        if (frame.value) this.#open('position', ']', { receiver: frame.value.known });
+        if (this.before?.text === '.') this.#openMisfit();
+        else if (frame.value) this.#open('position', ']', { receiver: frame.value.known });
         else this.#open('list', ']');
         return;
       case '{':
@@ -493,6 +502,12 @@ class Reader {
   /** Something that does not fit here, so nothing is offered behind it. */
   #misfit(): void {
     Object.assign(this.frame, { value: { known: null }, isAlone: false });
+  }
+
+  /** `r.[`: a name must stand behind the dot. */
+  #openMisfit(): void {
+    this.#open('position', ']', { isEmpty: false });
+    this.#misfit();
   }
 
   /** As the lexer has it: a `}` ends the last `{` or `${`, whatever is open in it. */
@@ -554,8 +569,8 @@ class Reader {
 
   #arrow(): void {
     const { frame } = this;
-    if (!takesFunction(frame) || frame.argument > 0 || frame.hasArrow) {
-      this.#operator('=>');
+    if (!takesFunction(frame) || frame.argument > 0 || frame.hasArrow || frame.names.length === 0) {
+      this.#misfit();
       return;
     }
     const { type, name: called, receiver } = frame.callee as Callee;
@@ -577,7 +592,7 @@ class Reader {
     const part = this.#part(frame);
     switch (frame.type) {
       case 'names':
-        around.names = frame.names;
+        around.names = frame.isAlone && frame.names.length <= NAMES_OF_REDUCE.length ? frame.names : [];
         around.value = { known: null };
         break;
       case 'group':
@@ -630,6 +645,13 @@ const listOf = (item: Known | null): Known => known({ types: new Set(['array']),
 /** Whether a value can be a list or a text. */
 const hasType = ({ types, item }: Known, type: 'array' | 'string'): boolean =>
   types === null || types.has(type) || (type === 'array' && item !== null);
+
+/** See `Reader.group`. A pattern that is wrong is one too. */
+function groupOf({ kind, text }: Lexeme): string | null {
+  if (kind === 'pattern') return '/';
+  if (kind !== 'bad') return null;
+  return text.startsWith('/') ? '/' : '#';
+}
 
 const takesFunction = ({ type, callee }: Frame): boolean =>
   type === 'call' &&

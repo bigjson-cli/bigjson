@@ -9,7 +9,7 @@ import { type ExportSettings, write } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { Completion, ContainerPath, Field, ValueType, ViewKind } from '../src/protocol/index.ts';
-import { connect, type TestTab } from './connect.ts';
+import { connect, settle, type TestTab } from './connect.ts';
 import { cases } from './queries/cases.ts';
 import { fileOf } from './view.ts';
 
@@ -474,6 +474,24 @@ describe('the editor', () => {
     expect(completions.map(({ label }) => label)).toEqual(offered);
   });
 
+  it.each([
+    ['$.map(r => r.a', '+1', ')'],
+    ['$.map(r => 1', '==1&&1', ')'],
+    ['$.map(r => Math.max(1', ',1', '))'],
+    ['$.map(r => r.a.concat(1', ',1', '))'],
+    ['$.map(r => [1', ',1', '])'],
+    ['$.map(r => `', '${1}', '`)'],
+    ['$.map(r => ({a:1', ',a', '})).filter(a => a)'],
+    ['$.map(a => ({a', ',a', '}))'],
+  ])('many parts as in `%s%s` are analysed', (start, part, end) => {
+    const text = start + part.repeat(Math.floor((MOST - start.length - end.length) / part.length)) + end;
+    const { error, whole, tokens } = analyzeQuery(text, text.length, 'list', false, PROFILE);
+    // Only the names that hold nowhere are wrong.
+    expect(error?.message ?? '').toBe(start.includes('({a:1') ? 'Unknown name "a".' : '');
+    expect(whole).toBe(false);
+    expect(tokens.length).toBeGreaterThan(100_000);
+  });
+
   it('names are offered up to the deepest place', () => {
     const inside = (levels: number) => labels(`$.map(r => ${'['.repeat(levels)}|`);
     expect(inside(199)[0]).toBe('r');
@@ -797,6 +815,53 @@ describe('the offers of the program', () => {
     expect(found('serag')).toEqual([]);
   });
 
+  // Points of a review, each with what the program offers there.
+  it('no offer would be a mistake', () => {
+    for (const text of [
+      ...['r.["', 'r.[', 'r?.a.["', 'r["a", ', '(r.a, ', '$.', 'Math?.', 'is?.', '/a/?.', '# .', '"a\\q".'],
+      ...['r.user.id == "', 'r.latency_ms == "'],
+      // The program offers values here, but none can stand here.
+      'r.a !',
+    ]) {
+      expect([text, labelsOf(`$.map(r => ${text}`)]).toEqual([text, []]);
+    }
+    for (const names of ['()', '({a})', '(a = 1)', '(a, b, c, d)', '5']) {
+      expect([names, labelsOf(`$.map(${names} => `)]).toEqual([names, []]);
+      expect([names, labelsOf(`$.map(${names} => r.`)]).toEqual([names, []]);
+    }
+  });
+
+  it('behind a pattern stands its test, also when it is wrong', () => {
+    for (const pattern of ['/a/', '/(/', '/a/g', '/(?=a)/', `/${'a'.repeat(9_000)}/`]) {
+      expect(labelsOf(`$.map(r => ${pattern}.`)).toEqual(['test(s)']);
+      expect(labelsOf(`$.map(r => ${pattern}.test(r.a) || ${pattern}.te`)).toEqual(['test(s)']);
+    }
+  });
+
+  it('values and texts are filtered as all offers are', () => {
+    expect(labelsOf('$.map(r => r.level == "rr')).toEqual([]);
+    expect(labelsOf('$.map(r => r.level == nf')).toEqual([]);
+    expect(labelsOf('$.map(r => is(r.ts, "date')).toEqual(['"date-time"']);
+    expect(labelsOf('$.map(r => is(r.ts, "date-time')).toEqual([]);
+    expect(labelsOf('$.map(r => r.level == "info')).toEqual([]);
+    expect(labelsOf('$.map(r => r["user')).toEqual(['user-agent']);
+    expect(labelsOf('$.map(r => r[`level`] == ').slice(0, 3)).toEqual(LEVELS);
+    // The part behind the quote is replaced, and the quote stays.
+    const [offer] = offersOf("$.map(r => r.level == 'inf");
+    expect(offer).toMatchObject({ insert: "info'", from: 23, to: 26 });
+  });
+
+  it('nothing more is known than the reference says', () => {
+    for (const text of [
+      '$.map(r => ({a: 1})).map(x => x).map(x => x.',
+      '$.map(r => r.items.map(i => ({a: 1})).map(x => x).at(0).',
+      '$.map(r => r.level.concat("a").',
+      '$.map(r => r["user-agent"].filter(x => x).',
+    ]) {
+      expect([text, labelsOf(text)]).toEqual([text, ALL_LABELS]);
+    }
+  });
+
   it('a message fits the page', () => {
     const messageOf = (text: string) => analyzeQuery(text, 0, 'list', false, null).error?.message ?? '';
     const long = messageOf(`$.map(r => ${'n'.repeat(200_000)})`);
@@ -927,6 +992,46 @@ describe('exports and previews', () => {
       query: '$.map(r => r)',
     });
     expect([whole.text.length, whole.text.at(-1), whole.outputs]).toEqual([64 * 1024, '\n', 1]);
+  });
+
+  it.each(['jsonl', 'json', 'csv', 'tsv'] as const)('a preview of %s counts each byte', async (format) => {
+    // The first two records fill the text to its last byte, so nobody looks at the third.
+    const around = { jsonl: 1 + 1, json: 2 + 2, csv: 3 + 2 + 2, tsv: 2 + 1 + 1 }[format];
+    const isTable = format === 'csv' || format === 'tsv';
+    const quotes = isTable ? 0 : 2 * '{"n":""}'.length;
+    const [first, second] = [32_000, 64 * 1024 - 32_000 - around - quotes];
+    const query = '$.map(r => ({n: r.n}))';
+    const preview = async (length: number) => {
+      const lines = [first, length, 5].map((count) => `{"n":"${'a'.repeat(count)}"}`);
+      const tab = open(serverOf(lines));
+      return tab.ask('export.preview', { view: await viewOf(tab), format, query });
+    };
+    const full = await preview(second);
+    expect(Buffer.byteLength(full.text)).toBe(64 * 1024);
+    expect(full).toMatchObject({ outputs: 2, looked: 2, end: 'limit' });
+    // With one byte less there is still room.
+    expect(await preview(second - 1)).toMatchObject({ looked: 3 });
+  });
+
+  it('a stopped export writes nothing', async () => {
+    const step = new Stepper();
+    const tab = open(serverOf(numbered(500), { filtering: { records: 100, step } }));
+    const settings = { view: await viewOf(tab), format: 'jsonl', path: '/tmp/a.jsonl' } as const;
+    const stopped = expect(tab.ask('export', settings)).rejects.toMatchObject({ code: 'cancelled' });
+    await tab.ask('cancel', { target: tab.lastId() });
+    await stopped;
+    // It would be done after these steps.
+    for (let n = 0; n < 10; n++) {
+      step.next();
+      await settle();
+    }
+    const again = tab.ask('export', settings);
+    const go = setInterval(() => step.next());
+    try {
+      expect(await again).toMatchObject({ records: 500 });
+    } finally {
+      clearInterval(go);
+    }
   });
 
   it('a preview does not wait for ever', async () => {
@@ -1074,6 +1179,9 @@ describe('exports and previews', () => {
         expect(error).toEqual({ ev: 'error', re: tab.lastId(), code, message, ...(span && { span }) });
       }
     }
+    // The analysis says the same, and nothing of whole records.
+    const wrong = analyzeQuery('$.map(r => "toString" in r)', 0, 'list', true, null);
+    expect(wrong).toMatchObject({ error: { message: NO_COLUMNS }, whole: false });
     // It goes before the target, of which the user would be asked.
     const onItself = { view, format: 'jsonl', query: '$.map', path: '/test.jsonl' } as const;
     await expect(tab.ask('export', onItself)).rejects.toMatchObject({ code: 'query' });
@@ -1135,7 +1243,10 @@ it('queries have a history', async () => {
   // The same text as a filter and as a query: two lists, one star.
   await tab.ask('prefs.set', { key: 'historyUse', value: 'a' });
   // A text that asks for all records is no query, and no mistake.
-  for (const text of ['a', 'b', ' ', '', '$', ' $ // all', '/* */']) await use(text);
+  for (const text of ['a', 'b', ' ', '', '$', ' $ ', '// all', '/* x */ $']) await use(text);
+  await expect(use(' '.repeat(MOST + 1))).rejects.toMatchObject({
+    ...{ code: 'query', message: 'This query is too long' },
+  });
   await star('a', true);
   await star('x', true);
   expect(await shown()).toEqual(['b', 'a*']);
