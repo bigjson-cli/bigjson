@@ -86,7 +86,8 @@ pub trait RecordTest: Send + Sync {
     /// and again when the chunk has other records after the file has grown. It may
     /// read the chunk itself with [`Container::walk`], and hands on `how` then. An
     /// answer that cannot be about the chunk ends the pass with [`Error::Fault`]: see
-    /// [`Answered`].
+    /// [`Answered`]. What `each` must not do in [`Container::walk`] holds for its walks
+    /// too.
     ///
     /// # Errors
     ///
