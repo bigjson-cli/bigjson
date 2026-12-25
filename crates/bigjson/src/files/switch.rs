@@ -159,16 +159,9 @@ impl Files {
         }
         let told = left.map(|left| {
             let told = self.leave(&left, &files);
-            // One that saves its index must not meet whoever opens the session next.
-            let until = Instant::now() + INDEX_END_MAX;
-            while files.iter().any(|file| file.is_being_indexed()) && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            self.wait_until_written(&left, files);
             (left, told)
         });
-        if let Some((left, _)) = &told {
-            hold_until_indexed(left, files);
-        }
         let opened = next.map(|next| self.open_files_of(next));
         {
             let mut hub = self.hub();
@@ -221,8 +214,25 @@ impl Files {
         let told = current.write();
         for file in files {
             file.save_growth();
+            file.save_ended_indexes();
         }
         told
+    }
+
+    /// One that saves an index of these files must not meet whoever opens the session
+    /// next. When the disk does not answer, the lock is given back later.
+    pub(super) fn wait_until_written(&self, left: &Arc<Current>, files: Vec<Arc<File>>) {
+        let (fields, indexes) = (Arc::clone(self.fields()), left.indexes());
+        let is_written = move || {
+            !files.iter().any(|file| file.is_being_indexed()) && !fields.are_open_below(&indexes)
+        };
+        let until = Instant::now() + INDEX_END_MAX;
+        while !is_written() {
+            if Instant::now() >= until {
+                return hold_until(left, is_written);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Of the copies of earlier sessions, only those that are open may be used. To be
@@ -300,8 +310,14 @@ impl Files {
                 drop(taken.held);
                 drop(no_writing);
                 next.begins(self);
+                for file in &taken.files {
+                    self.follow_indexes(file);
+                    // Those of the session before.
+                    file.save_ended_indexes();
+                }
                 if let Some(left) = taken.left {
                     left.tell(self, &self.leave(&left, &[]));
+                    self.wait_until_written(&left, Vec::new());
                 }
                 return Ok(());
             }
@@ -316,6 +332,8 @@ impl Files {
         making: &mut Making,
         answer: &mut Option<impl FnOnce(Option<OpenSession>)>,
     ) -> Result<Option<Taken>, Failure> {
+        // Dropped after the locks.
+        let mut taken_back = Vec::new();
         let _alone = self.alone();
         let hub = self.hub();
         if hub.is_stopped() {
@@ -345,7 +363,13 @@ impl Files {
                     stand_in: open.stand_in.clone(),
                 }
             });
+            let key = session.as_ref().map(|session| &session.seat.key);
+            let wanted = state.files.iter().find(|known| Some(&known.key) == key);
+            let wanted = wanted.map_or(&[][..], |known| &known.indexed);
             *lock(&file.session) = session;
+            file.is_kept_later();
+            // The builds of the session before end here. The filters go on without.
+            taken_back.push(file.want_indexes(wanted));
         }
         let left = self.current();
         self.make_current(next, &hub);
@@ -392,18 +416,14 @@ impl Files {
 
 /// Keeps the lock of a session that was left as long as a thread can still save an index
 /// there. Else another bigjson could open it, and get files that it does not expect.
-fn hold_until_indexed(left: &Arc<Current>, files: Vec<Arc<File>>) {
-    let is_running = |files: &[Arc<File>]| files.iter().any(|file| file.is_being_indexed());
-    if !is_running(&files) {
-        return;
-    }
+fn hold_until(left: &Arc<Current>, is_written: impl Fn() -> bool + Send + 'static) {
     tracing::warn!("The disk does not answer: a session is given back later");
     let left = Arc::clone(left);
     let wait = move || {
-        while is_running(&files) {
+        while !is_written() {
             std::thread::sleep(Duration::from_millis(10));
         }
-        drop(files);
+        drop(is_written);
         drop(left);
     };
     let thread = std::thread::Builder::new().name("let go".to_owned());

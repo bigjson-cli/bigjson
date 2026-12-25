@@ -15,6 +15,7 @@ use tokio::sync::watch;
 use super::Running;
 pub use super::program::runtime;
 pub use super::start_with;
+use crate::protocol::FileId;
 pub use crate::session::tab::Load;
 
 /// Called with the name of each request, before its work starts.
@@ -87,6 +88,10 @@ pub struct Hooks {
     /// bigjson ends between the writing of a session and the deleting of what it does
     /// not name any more: nothing is deleted.
     pub no_deleting: bool,
+    /// The fields of a container of this size or more can be indexed.
+    pub field_index_min: Option<u64>,
+    /// So many bytes all indexes on fields may take together.
+    pub field_indexes_max: Option<u64>,
 }
 
 /// How long changes on disk are collected before a file is looked at.
@@ -109,6 +114,18 @@ pub fn load(server: &Running) -> Load {
 pub fn session_writes(server: &Running) -> u64 {
     let session = server.app.files.current();
     session.map_or(0, |session| session.writes())
+}
+
+/// What all indexes on fields take. `None` as long as nobody has asked for any.
+#[must_use]
+pub fn field_room(server: &Running) -> Option<u64> {
+    server.app.files.fields().used()
+}
+
+/// The chunks that count of the index on a field of a whole file.
+#[must_use]
+pub fn indexed_chunks(server: &Running, file: u64, field: &str) -> Option<u64> {
+    crate::files::indexes::indexed_chunks(&server.app.files, FileId(file), field)
 }
 
 /// How much memory a filter is thought to need when so many threads test records.
@@ -331,6 +348,11 @@ impl PassGate {
     pub fn open(&self) {
         self.passage().is_open = true;
         self.0.1.notify_all();
+    }
+
+    /// Holds the chunks that come from now on, but for those that were let through.
+    pub fn close(&self) {
+        self.passage().is_open = false;
     }
 
     /// How many chunks went through.

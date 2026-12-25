@@ -8,10 +8,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::doc::detect_kind;
@@ -25,17 +26,18 @@ use bigjson_core::saved::IndexFolder;
 use bigjson_core::source::{DiskState, Identity, ReadAt, SourceFile, compare, first_record_offset};
 use bigjson_core::span::Span;
 
+use super::indexes::{Home, is_given_up};
 use super::{File, Files, Given, Hub, ReadAgain, Reading, convert, lock};
 use crate::browse::shown_path;
 use crate::failure::Failure;
-use crate::folders::canonical;
+use crate::folders::{canonical, is_real_folder};
 use crate::protocol::{
     ContainerPath, ErrorCode, FileKind, OpenSession, PathStep, RecordId, ServerEvent,
     SessionUpdated,
 };
 use crate::saved_sessions::{FileKey, FilePlace, Locked, Origin, SavedFile, State};
 use crate::server::SpareHandles;
-use crate::session::saved::{Current, drop_unused_names};
+use crate::session::saved::{Current, drop_unused_names, no_session};
 use crate::session::tab::Event;
 
 /// How long the lists of changed documents are looked for, all together. Those that are
@@ -237,6 +239,7 @@ impl Files {
         let Ok(real) = self.shared.access.resolve(path) else {
             return;
         };
+        current.knows_fields(self.fields());
         let place = current.place_of(&real);
         let state = current.locked().state();
         for file in state.files.iter().filter(|file| file.place == place) {
@@ -282,6 +285,7 @@ impl Files {
             // The end has looked for the open session already.
             current.stopping().cancel();
         }
+        current.knows_fields(self.fields());
         let copies = current.copies().map(Path::to_path_buf);
         self.shared.access.open_copies(copies);
         *lock(&self.shared.session) = Some(Arc::clone(current));
@@ -479,8 +483,12 @@ impl Files {
             ));
         }
         // Without its state on the disk, the next start looks for the lists again.
-        if file.is_unkept() && !moved.is_unsure {
-            current.is_to_be_kept(file);
+        if file.is_unkept() {
+            if moved.is_unsure {
+                file.has_no_home();
+            } else {
+                current.is_to_be_kept(file);
+            }
         }
     }
 
@@ -654,6 +662,14 @@ impl Files {
             {
                 self.shared.watcher.watch(&file.path);
                 Self::keep_later(current, &file, &moved);
+                let wanted = state
+                    .files
+                    .iter()
+                    .find(|it| Some(&it.key) == file.key().as_ref());
+                if let Some(wanted) = wanted {
+                    // It has none yet, so nothing is taken back.
+                    drop(file.want_indexes(&wanted.indexed));
+                }
                 new.push(file);
             }
         }
@@ -759,6 +775,7 @@ impl Files {
             file,
             moved,
             session,
+            is_other_kind,
         } = read;
         let (Some(current), Some(seat)) = (session, file.seat()) else {
             return;
@@ -768,12 +785,26 @@ impl Files {
             move_places(state, &path, &path, &seat.key, moved);
             for known in state.files.iter_mut().filter(|it| it.key == seat.key) {
                 known.kind = kind.or(known.kind);
+                if *is_other_kind {
+                    // They are about the records of before.
+                    known.indexed.clear();
+                }
             }
             tidy_names(state, current);
         });
         Self::keep_later(current, file, moved);
         current.is_read_again(&seat.key);
         current.is_due_in(SESSION_WRITE_DELAY);
+    }
+
+    /// The file is new here: its indexes are those that the session names. They are begun
+    /// by [`start`](Self::start).
+    pub(super) fn take_wanted(current: &Current, file: &File) {
+        let Some(key) = file.key() else { return };
+        let files = current.locked().state().files;
+        if let Some(known) = files.into_iter().find(|known| known.key == key) {
+            drop(file.want_indexes(&known.indexed));
+        }
     }
 
     /// A file could not be read again and stays open as it was. When its indexes went on
@@ -868,7 +899,12 @@ impl Files {
     pub(super) fn let_go(&self, files: &[Arc<File>]) -> Vec<Failure> {
         let current = lock(&self.shared.session).take();
         self.shared.access.open_copies(None);
-        current.map_or_else(Vec::new, |current| self.leave(&current, files))
+        current.map_or_else(Vec::new, |current| {
+            let told = self.leave(&current, files);
+            // Only for the builds: a thread that indexes can hang with the disk.
+            self.wait_until_written(&current, Vec::new());
+            told
+        })
     }
 }
 
@@ -888,6 +924,41 @@ impl File {
     /// there cannot be deleted.
     pub(crate) fn index_folder(&self) -> Option<IndexFolder> {
         lock(&self.session).as_ref()?.folder.clone()
+    }
+
+    /// Whether indexes on its fields have a place.
+    pub(super) fn home(&self) -> Home {
+        let session = lock(&self.session).clone();
+        let Some(InSession {
+            folder, stand_in, ..
+        }) = session
+        else {
+            return Home::Nowhere;
+        };
+        let Some(folder) = folder.filter(|folder| !is_given_up(folder)) else {
+            return Home::Never("The old indexes of this file cannot be deleted");
+        };
+        if let Some(stand_in) = stand_in
+            && has_other_content(&stand_in.identity, &self.identity())
+        {
+            return Home::Never("The copy in the session is another one. Reload the file first.");
+        }
+        if folder.identity().is_some() {
+            Home::Folder(folder)
+        } else if self.indexes_are_homeless() {
+            Home::Never("What the session knows of this file cannot be written")
+        } else if self.is_unkept() {
+            Home::Later
+        } else {
+            // The build says what is wrong.
+            Home::Folder(folder)
+        }
+    }
+
+    /// The saved index of the records of a container: its bytes, and when it was saved.
+    pub(super) fn record_index(&self, path: &ContainerPath) -> Option<(u64, SystemTime)> {
+        let path = convert::container_path(path)?;
+        self.index_folder()?.record_index(&path)
     }
 
     /// Where the session has it: the open one, or a copy that was made for the session.
@@ -956,6 +1027,7 @@ impl File {
             let identity = self.kept_identity();
             if let Err(error) = folder.set_identity(&identity) {
                 tracing::warn!("The state of a file is not kept in its session: {error}");
+                self.has_no_home();
                 return;
             }
             if stand_in.is_some() && has_other_content(&identity, &self.identity()) {
@@ -976,6 +1048,19 @@ impl File {
             }
         }
         self.is_unkept.store(false, Ordering::Release);
+        self.wake_indexes();
+        if let Some(shared) = self.files.upgrade() {
+            let files = Files { shared };
+            for track in self.tracks() {
+                files.records_are_kept(track);
+            }
+        }
+    }
+
+    /// Its folder takes another state soon: that of another session.
+    pub(super) fn is_kept_later(&self) {
+        self.is_unkept.store(true, Ordering::Release);
+        self.has_no_indexes();
     }
 
     /// Saves the index of a file that has grown: while it grows, that is done only from
@@ -1065,6 +1150,65 @@ pub(super) fn match_with_folder(
         since,
         is_unkept,
     })
+}
+
+/// Whether the indexes of a file can be deleted and built again. Asked before anything is
+/// deleted: a folder is given up by the attempt, whatever becomes of it.
+///
+/// # Errors
+///
+/// `no_session`; `write_failed`: nothing has changed.
+pub(super) fn can_be_rebuilt(
+    session: Option<&Arc<Current>>,
+    seat: Option<&Arc<Seat>>,
+) -> Result<(), Failure> {
+    let (Some(current), Some(seat)) = (session, seat) else {
+        return Err(no_session());
+    };
+    let folder = current.folder_of(&seat.key);
+    if !is_real_folder(folder.path()) {
+        // Nothing of ours is there.
+        return Ok(());
+    }
+    let entries = fs::read_dir(folder.path()).into_iter().flatten().flatten();
+    let is_container = |name: &str| {
+        let is_hex = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+        name.len() == 16 && name.bytes().all(is_hex)
+    };
+    let inner = entries.filter(|entry| entry.file_name().to_str().is_some_and(is_container));
+    let inner = inner.map(|entry| entry.path());
+    let inner = inner.filter(|path| is_real_folder(path));
+    // Whoever can make a file in a folder can delete one there. After a crash, files of these
+    // names are deleted with the others.
+    let own = folder.path().join("identity.0000000000000000.tmp");
+    let probes = inner.map(|folder| folder.join("records.probe.tmp"));
+    for probe in [own].into_iter().chain(probes) {
+        let try_out = || {
+            match fs::remove_file(&probe) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+            // Never through a link.
+            let made = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&probe);
+            made.map(drop)?;
+            fs::remove_file(&probe)
+        };
+        if let Err(error) = try_out() {
+            tracing::warn!("The indexes of a file cannot be deleted: {error}");
+            return Err(not_cleared());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn not_cleared() -> Failure {
+    Failure::new(
+        ErrorCode::WriteFailed,
+        "The old indexes of this file cannot be deleted, so they are not built again",
+    )
 }
 
 /// What [`match_with_folder`] has found.

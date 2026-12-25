@@ -311,7 +311,10 @@ impl Files {
             compare(&file.path, source.identity(), to_core(file.kind))
         };
         match state {
-            Ok(DiskState::Same) => lock(&file.disk).told = None,
+            Ok(DiskState::Same) => {
+                lock(&file.disk).told = None;
+                file.go_on_with_indexes();
+            }
             Ok(DiskState::Grown(now)) => self.grow(file, now),
             Ok(DiskState::Changed) => self.tell_disk(file, FileChange::Changed),
             Ok(DiskState::Gone) => self.tell_disk(file, FileChange::Gone),
@@ -337,6 +340,7 @@ impl Files {
         // Once for each change that is told, and not at each look: a filter that
         // is opened later works on what the open handle reads.
         if what == FileChange::Changed {
+            file.pause_indexes();
             for track in file.tracks() {
                 self.passes().forget(&track);
             }
@@ -368,6 +372,9 @@ impl Files {
             });
         }
         file.grown.fetch_add(1, Ordering::AcqRel);
+        file.go_on_with_indexes();
+        // One that was too small can have become large enough.
+        file.wake_indexes();
         file.root.job().start_index(self);
     }
 }

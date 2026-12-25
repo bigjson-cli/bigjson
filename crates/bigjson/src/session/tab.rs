@@ -18,7 +18,8 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use crate::failure::Failure;
 use crate::files::{lock, not_open};
 use crate::protocol::{
-    AnswerMessage, ErrorCode, ErrorReport, FileChange, FileChanged, FileId, ServerEvent, ViewId,
+    AnswerMessage, ErrorCode, ErrorReport, FieldIndexInfo, FileChange, FileChanged, FileId,
+    IndexState, ServerEvent, ViewId,
 };
 use crate::server::work::internal;
 
@@ -476,6 +477,13 @@ enum Topic {
         view: ViewId,
         is_last: bool,
     },
+    /// The indexes on fields of a container, by the text of its path. `done`: nothing is
+    /// being built.
+    Fields {
+        file: FileId,
+        container: String,
+        done: bool,
+    },
     Files,
     /// The open session. It follows the list of files that belongs to it.
     Session,
@@ -496,6 +504,18 @@ impl Topic {
                     done,
                 },
                 Self::Index {
+                    file: old_file,
+                    container: old_container,
+                    done: old_done,
+                },
+            )
+            | (
+                Self::Fields {
+                    file,
+                    container,
+                    done,
+                },
+                Self::Fields {
                     file: old_file,
                     container: old_container,
                     done: old_done,
@@ -529,6 +549,15 @@ impl Event {
                 container: container(&progress.container),
                 done: progress.done,
             },
+            ServerEvent::IndexUpdated(indexes) => {
+                let is_building =
+                    |field: &FieldIndexInfo| field.index.state == IndexState::Building;
+                Topic::Fields {
+                    file: indexes.file,
+                    container: container(&indexes.container),
+                    done: !indexes.fields.iter().any(is_building),
+                }
+            }
             ServerEvent::ProfileReady(ready) => Topic::Profile {
                 file: ready.file,
                 container: container(&ready.container),
@@ -606,7 +635,10 @@ mod tests {
     use futures_util::FutureExt;
 
     use super::*;
-    use crate::protocol::{ContainerPath, FilesUpdated, IndexProgress, TextRange, ViewCount};
+    use crate::protocol::{
+        ContainerIndexes, ContainerPath, FilesUpdated, IndexInfo, IndexProgress, TextRange,
+        ViewCount,
+    };
 
     fn progress(records: u64, done: bool) -> Event {
         Event::new(ServerEvent::IndexProgress(IndexProgress {
@@ -771,6 +803,55 @@ mod tests {
         assert_eq!(matched(), [5, 8]);
         let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
         assert_eq!(tab.load().unsent_bytes, bytes);
+    }
+
+    /// A tab that reads nothing while indexes are built gets the newest state, and how each
+    /// build has ended.
+    #[test]
+    fn the_end_of_a_build_stays_in_line() {
+        let indexes = |file: u64, share: f64, state: IndexState| {
+            let index = |state| IndexInfo {
+                state,
+                share,
+                bytes: 0,
+                built_at: None,
+                message: None,
+            };
+            Event::new(ServerEvent::IndexUpdated(ContainerIndexes {
+                file: FileId(file),
+                container: ContainerPath(Vec::new()),
+                records: index(IndexState::Ready),
+                fields: vec![FieldIndexInfo {
+                    path: "a".to_owned(),
+                    index: index(state),
+                }],
+                refused: None,
+            }))
+        };
+        for end in [IndexState::Ready, IndexState::Stopped, IndexState::Failed] {
+            let tab = Tab::new(1);
+            for event in [
+                indexes(1, 0.1, IndexState::Building),
+                indexes(2, 0.2, IndexState::Building),
+                indexes(1, 0.3, IndexState::Building),
+                indexes(1, 0.4, end),
+                // The file has grown.
+                indexes(1, 0.5, IndexState::Building),
+                indexes(1, 0.6, IndexState::Building),
+            ] {
+                tab.tell(&event);
+            }
+            let shares = || -> Vec<f64> {
+                let lines = in_line(&tab);
+                let share = |line: &serde_json::Value| line["fields"][0]["share"].as_f64();
+                lines.iter().filter_map(share).collect()
+            };
+            assert_eq!(shares(), [0.2, 0.4, 0.6], "{end:?}");
+            tab.tell(&indexes(1, 0.7, end));
+            assert_eq!(shares(), [0.2, 0.7], "{end:?}");
+            let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
+            assert_eq!(tab.load().unsent_bytes, bytes);
+        }
     }
 
     #[test]

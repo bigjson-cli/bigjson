@@ -575,17 +575,6 @@ fn requests_of_later_phases_are_refused() {
         ("save", json!({ "file": id })),
         ("save.as", json!({ "file": id, "path": "b.jsonl" })),
         ("schema.infer", json!({ "file": id, "container": [] })),
-        ("index.list", json!({ "file": id, "container": [] })),
-        (
-            "index.create",
-            json!({ "file": id, "container": [], "fields": ["a"] }),
-        ),
-        ("index.rebuild", json!({ "file": id })),
-        ("index.stop", json!({ "file": id, "container": [] })),
-        (
-            "index.delete",
-            json!({ "file": id, "container": [], "fields": ["a"] }),
-        ),
     ] {
         let request = tab.send(op, fields);
         let error = tab.answer(request);
@@ -622,6 +611,7 @@ fn without_a_session_nothing_is_said_of_one() {
     for (op, fields) in [
         ("session.save", json!({ "view": nothing_shown })),
         ("session.mend", json!({ "files": [path], "how": "open" })),
+        ("index.rebuild", json!({ "file": file["id"] })),
     ] {
         assert_eq!(tab.refused(op, fields), "no_session", "{op}");
     }
