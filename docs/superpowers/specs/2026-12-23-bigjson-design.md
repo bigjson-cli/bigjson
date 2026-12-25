@@ -760,7 +760,7 @@ Details:
 Sessions, indexes and storage:
 
 - **`state`** of a session is `free`, `open` (here), `elsewhere` (in another bigjson) or `damaged`. `first` has the names of the first three files, and `bytes` is the size of the whole folder.
-- **`session.open`** and **`session.create`** act for all tabs ([section 14a](#14a-sessions), "Switching"). The answer comes when the files are open or are in `missing`. `files.updated` and `session.updated` follow. Failures: `not_found`, `session_busy`, `session_damaged`, `busy`; for `create` also `bad_name` and `exists`. After a failure nothing has changed. With `session: null` no session and no file is open afterwards.
+- **`session.open`** and **`session.create`** act for all tabs ([section 14a](#14a-sessions), "Switching"). The answer comes when the files are open or are in `missing`. `files.updated` and `session.updated` follow. Failures: `not_found`, `session_busy`, `session_damaged`, `busy`; for `create` also `bad_name` and `exists`. After a failure nothing has changed. With `session: null` the open session is left, and no session and no file is open afterwards. When no session is open, it does nothing, and the open files stay.
 - **`session.create`** with `current` closes nothing: the open files, and the views, stay as they are ([section 14a](#14a-sessions), "A session from open files").
 - **`id`** of a session is the name of its folder. A request names the session in `session`, because `id` is the number of the request. bigjson takes it from the page only when it has the form of a name that it makes itself. Anything else is `not_found`, before the disk is touched.
 - **`session.rename`** and **`session.duplicate`** fail with `bad_name` or `exists`. **`session.delete`** of the session that is open here fails with `busy`, and of one that is open elsewhere with `session_busy`. A duplicate has the same files, filters, copies and indexed fields. The indexes themselves are built when it is opened.
@@ -1032,6 +1032,8 @@ sessions/
 
 **Decision:** a session is open in one bigjson at a time. Opening it a second time is refused: "The session `<name>` is open in another bigjson." Two programs that write one state would lose each other's work, and a read-only second one would need rules of its own. The lock is one of the system, so it ends with the program, also after a crash. To list the sessions, bigjson tries each lock for a moment; so opening tries for 200 milliseconds before it says that a session is open elsewhere. Where the system has no locks, as on some network drives, bigjson says so in the terminal and goes on without one.
 
+A session that was just left can still be held by work that has not ended. Opening, renaming, duplicating and deleting it wait for that, at most 5 seconds. Then the answer is `read_failed`, and the user can try again.
+
 ### Opening a session
 
 The files are opened as if they stood on the command line, those that were open last first. Then each is compared with the state for which its indexes were saved ([section 6](#6-reading)):
@@ -1061,7 +1063,7 @@ A file that is opened while a session is open belongs to it. Closing a file take
 A session can be opened, made and left in the page without a new start of bigjson. All browser tabs follow, because they share the open files.
 
 1. The other session is locked and read first. If that fails, nothing changes.
-2. Without `force`, the answer is `busy` when something would be lost or cut off: a running export, standard input that is still arriving, and its copy when no session has it. From phase 3 on, pending changes too. With `force` the export is stopped and the reading ends. A copy that belongs to the session stays in it with what has arrived; one that belongs to none is deleted, as when its file is closed.
+2. Without `force`, the answer is `busy` when something would be lost or cut off: a running export, standard input that is still arriving, and its copy when no session has it. From phase 3 on, pending changes too. With `force` the export is stopped and the reading ends. A copy that belongs to the session stays in it with what has arrived; one that belongs to none is deleted, as when its file is closed. The answer is also `busy` when the state of the open session cannot be written: then what has changed in it would be lost. Nothing has changed, and `force` goes on without it. When there is another reason, too, one message names both: the first other reason, and that the session cannot be saved.
 3. The state of the old session is written. Its passes and the building of its indexes stop. What was built is used the next time.
 4. All files are closed, and the views in every browser tab with them. The files of the other session are opened. The list of open files changes in one step, so no page is told a list that mixes the two sessions. `session.updated` follows the new list.
 
@@ -1083,6 +1085,8 @@ A session folder can come from somebody else: in a shared project, or from the i
 ### Copies in a session
 
 While a session is open, standard input and dropped files are copied into its folder `copies`. These copies are not deleted after 7 days, not by `--clear-cache`, and **not when bigjson ends**: that rule of [section 14](#14-opening-files) for standard input holds only without a session. Their record index is saved as for any file of the session. The kind of standard input is stored, because the copy alone does not tell it. They go when the file is closed, which takes it out of the session, or when the session is deleted. The page asks before it closes what came through a pipe, also after a new start: `input` of the file is `ended` then. When a session is made from the open files, their copies are copied into it.
+
+When a copy that lies in the cache or in another session is opened while a session is open, it is copied into the open session and opens under its path there. This does not hold for bigjson's own copy of the standard input of this run, nor when the session has no folder for copies.
 
 A copy that was not opened is deleted when the reading ends. When a session is opened, files in `copies` that its state does not name are deleted. The name file of a copy that is named stays.
 
@@ -1258,6 +1262,7 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | Session whose state cannot be read, or was made by a newer version (`session_damaged`) | "The session `<name>` cannot be read: …" with the reason | The same; never writes over it |
 | A name that is not allowed (`bad_name`), or is taken (`exists`) | "A name has 1 to 64 characters, without `/` and `\`", or "There is a session `<name>` already" | Refuses |
 | An export runs while the user leaves a session, or the open session is to be deleted (`busy`) | "An export is running. Stop it and switch?" | Waits for `force` |
+| The state of the open session cannot be written when the user opens, makes or leaves a session (`busy`) | Title "The session cannot be saved", text "The session `<name>` cannot be saved: … Switch and lose what changed?", buttons "Cancel" and "Switch anyway" | Waits for `force` |
 | Something that needs a session, without one (`no_session`) | "Indexes are kept in a session", with "Save as session…" | Refuses |
 | A field that cannot be indexed (`index_refused`) | The reason: the limit, or that the file is small | Refuses |
 | No space while an index is built (`no_space` in `index.updated`) | "There is not enough space for the index" at the index, with "Go on" | Stops building; what is built stays |
