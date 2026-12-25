@@ -9,13 +9,13 @@ import type {
 } from '../../protocol/index.ts';
 import type { Fields } from '../../transport.ts';
 import { type Container, type DemoRecord, textToSend } from '../containers.ts';
-import { type Condition, compile } from '../evaluate.ts';
+import type { Condition } from '../evaluate.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import type { Index } from '../indexing.ts';
-import { DRAW_CHECK_BYTES, FILTER_BYTES, LIMITS, WINDOW_TEXT_BYTES } from '../limits.ts';
+import { DRAW_CHECK_BYTES, LIMITS, WINDOW_TEXT_BYTES } from '../limits.ts';
 import { Count, matches, type Pace } from '../passes.ts';
-import { QueryError } from '../query.ts';
 import type { DemoView } from '../server.ts';
+import { conditionOf } from '../stages.ts';
 import { isBlank, utf8Length } from '../text.ts';
 
 export default {
@@ -30,7 +30,12 @@ export default {
     const { id } = view;
     const { unindexed, fromIndex } =
       filter && spec?.mode === 'filter'
-        ? server.fields.forFilter(spec.text, file, path, container)
+        ? server.fields.forFilter(
+            [...(spec.within ?? []), spec].map(({ text }) => text).filter((text) => !isBlank(text)),
+            file,
+            path,
+            container,
+          )
         : { unindexed: [], fromIndex: 0 };
     tab.views.set(id, view);
     if (filter) {
@@ -88,15 +93,7 @@ export default {
 function filterOf(spec: ViewSpec | null): Condition | null {
   if (spec === null) return null;
   if (spec.mode !== 'filter') throw new Refusal('internal', 'This version of bigjson cannot do this yet.');
-  if (utf8Length(spec.text) > FILTER_BYTES) throw new Refusal('filter', 'This filter is too long');
-  if (isBlank(spec.text)) return null;
-  try {
-    return compile(spec.text);
-  } catch (error) {
-    if (!(error instanceof QueryError)) throw error;
-    const { code, message, start, end } = error;
-    throw new Refusal(code, message, { start, end });
-  }
+  return conditionOf(spec.text, spec.within ?? []);
 }
 
 /** One `view.window`, with the records that come later. */

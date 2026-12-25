@@ -17,7 +17,7 @@ import {
 } from './page.ts';
 import { generate } from './program.ts';
 
-/** The keys that the dialog lists. A new one needs a step below. */
+/** The keys that the dialog lists. A new one needs a step below; those of stages have theirs in `stages.spec.ts`. */
 const LISTED = [
   '/',
   'Enter',
@@ -26,12 +26,15 @@ const LISTED = [
   'Ctrl Space',
   '↑ ↓ Enter',
   'Esc',
+  'N',
+  /Enter$/,
   '↑ ↓',
   'Space',
   'PgUp PgDn',
   'Home End',
   'G',
   'Backspace',
+  'T',
   '→ ←',
   /click$/,
   /O$/,

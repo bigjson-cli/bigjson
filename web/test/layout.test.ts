@@ -13,6 +13,8 @@ import { mountPanels } from '../src/panels.ts';
 import type { Session } from '../src/session.ts';
 import { mountSessions } from '../src/sessionspanel.ts';
 import { mountSidebar } from '../src/sidebar.ts';
+import { mountStageBar } from '../src/stagebar.ts';
+import { mountStagesPanel } from '../src/stagespanel.ts';
 import { mountStatusBar } from '../src/statusbar.ts';
 import { mountStorage } from '../src/storagepanel.ts';
 import { mountTopbar } from '../src/topbar.ts';
@@ -29,6 +31,8 @@ vi.mock('../src/openfiles.ts', () => ({ mountOpenFiles: vi.fn(() => ({ open: vi.
 vi.mock('../src/rowactions.ts', () => ({ mountRowActions: vi.fn() }));
 vi.mock('../src/sessionspanel.ts', () => ({ mountSessions: vi.fn() }));
 vi.mock('../src/sidebar.ts', () => ({ mountSidebar: vi.fn() }));
+vi.mock('../src/stagebar.ts', () => ({ mountStageBar: vi.fn() }));
+vi.mock('../src/stagespanel.ts', () => ({ mountStagesPanel: vi.fn() }));
 vi.mock('../src/statusbar.ts', () => ({ mountStatusBar: vi.fn(() => ({ goTo: vi.fn() })) }));
 vi.mock('../src/storagepanel.ts', () => ({ mountStorage: vi.fn() }));
 vi.mock('../src/suggestbar.ts', () => ({ mountSuggestBar: vi.fn() }));
@@ -92,6 +96,7 @@ describe('the layout', () => {
     const added = [
       ...['empty-command', 'file-search', 'close-listed'],
       ...['session-button', 'go-on', 'st-from-index', 'st-index-hint', 'i-layers'],
+      ...['stage-chain', 'next-stage', 'stages-panel', 'stages-title', 'stage-count', 'stage-tree'],
     ];
     expect(ids.toSorted()).toEqual([...wanted, ...added].toSorted());
     expect(new Set(ids).size).toBe(ids.length);
@@ -122,6 +127,25 @@ describe('the layout', () => {
     ]);
   });
 
+  it('the elements of stages wait', () => {
+    buildLayout(document.body);
+    const at = (id: string) => document.getElementById(id) as HTMLElement;
+    for (const id of ['stage-chain', 'stages-panel']) expect(at(id), id).toMatchObject({ hidden: true });
+    expect(at('next-stage')).toMatchObject({ textContent: 'Next stage', disabled: true, type: 'button' });
+    expect(at('next-stage').nextElementSibling?.id).toBe('bulk-edit');
+    expect(at('next-stage').previousElementSibling?.id).toBe('query-box');
+    const chain = at('stage-chain');
+    expect([chain.tagName, chain.getAttribute('aria-label')]).toEqual(['NAV', 'Stages']);
+    expect(chain.parentElement?.className).toBe('filterbar');
+    expect(chain.nextElementSibling?.className).toBe('filter-row');
+    expect(at('stages-panel').nextElementSibling?.classList.contains('fields-head')).toBe(true);
+    const tree = at('stage-tree');
+    expect([tree.getAttribute('role'), tree.getAttribute('aria-labelledby')]).toEqual([
+      'tree',
+      'stages-title',
+    ]);
+  });
+
   it('has no style attribute and no script', () => {
     buildLayout(document.body);
     expect(document.body.querySelectorAll('[style], script, style')).toHaveLength(0);
@@ -132,10 +156,9 @@ it('the tag for the theme is there once', () => {
   expect(page.split('<html lang="en">')).toHaveLength(2);
 });
 
-it('both pages link the eight style sheets, in the same order', () => {
-  const sheets = ['tokens', 'layout', 'data', 'panels', 'filter', 'sessions', 'indexes', 'layers'].map(
-    (name) => `/src/styles/${name}.css`,
-  );
+it('both pages link the nine style sheets, in the same order', () => {
+  const names = ['tokens', 'layout', 'data', 'panels', 'filter', 'stages', 'sessions', 'indexes', 'layers'];
+  const sheets = names.map((name) => `/src/styles/${name}.css`);
   for (const html of [page, demoPage]) {
     expect([...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(([, href]) => href)).toEqual(
       sheets,
@@ -160,9 +183,15 @@ it('`h` sets properties, attributes and texts, and makes no HTML out of a text',
 });
 
 it('every way leads to its place', () => {
-  const session = {} as Session;
-  const open = { sessions: vi.fn(), indexes: vi.fn(), storage: vi.fn(), saveAs: vi.fn(), add: vi.fn() };
-  const mounts = { mountTopbar, mountSidebar, mountStatusBar, mountStorage, mountSessions, mountIndexes };
+  const open = {
+    ...{ sessions: vi.fn(), indexes: vi.fn(), storage: vi.fn(), saveAs: vi.fn(), add: vi.fn() },
+    ...{ next: vi.fn(), tree: vi.fn() },
+  };
+  const session = { stages: { next: open.next } } as unknown as Session;
+  const mounts = {
+    ...{ mountTopbar, mountSidebar, mountStatusBar, mountStorage, mountSessions, mountIndexes },
+    ...{ mountStageBar, mountStagesPanel },
+  };
   const early: string[] = [];
   vi.mocked(mountStorage).mockImplementation(() => {
     early.push('storage');
@@ -176,6 +205,7 @@ it('every way leads to its place', () => {
     early.push('indexes');
     return { open: open.indexes, add: open.add };
   });
+  vi.mocked(mountStagesPanel).mockImplementation(() => ({ focus: open.tree }));
   // The top bar is still the first one, before what it opens is there.
   vi.mocked(mountTopbar).mockImplementation(() => {
     expect(early).toEqual([]);
@@ -199,4 +229,6 @@ it('every way leads to its place', () => {
   expect(leads(mountIndexes, 'saveAs')).toEqual([['saveAs']]);
   expect(leads(mountHelp, 'openSessions')).toEqual([['sessions']]);
   expect(leads(mountHelp, 'openIndexes')).toEqual([['indexes']]);
+  expect(leads(mountHelp, 'nextStage')).toEqual([['next']]);
+  expect(leads(mountHelp, 'focusStages')).toEqual([['tree']]);
 });

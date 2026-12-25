@@ -8,6 +8,7 @@ import { type Dialog, openDialog } from './layers.ts';
 import { suggestedName } from './paths.ts';
 import type { ExportAnswer, FileKind, OpenFile } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import { labelOf, wayTo } from './stages.ts';
 
 /** The last part of a path, with either separator. */
 const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
@@ -64,6 +65,11 @@ export function mountExport(session: Session): { open(): void } {
 
 function openExport(session: Session, place: Place): void {
   const filter = place.filter?.text ?? '';
+  /** The way to the stage: `All records › errors › pay`. */
+  const stage = [
+    'All records',
+    ...wayTo(place.stages, place.stage).map((one) => labelOf(place.stages, one)),
+  ].join(' › ');
   const { windows } = place;
   const path = h('input.text-input.mono', {
     value: suggestedPath(place.file.info),
@@ -95,7 +101,8 @@ function openExport(session: Session, place: Place): void {
   const body = h(
     'div.form',
     {},
-    h('p.where-line', {}, 'Where ', h('code', {}, filter)),
+    place.stage !== null ? h('p.where-line.stage-line', {}, 'In ', h('strong', {}, stage)) : null,
+    filter ? h('p.where-line', {}, 'Where ', h('code', {}, filter)) : null,
     session.readOnly ? null : field('Write to', path),
     field('Format', format),
     ...[amount, broken, state, problem],

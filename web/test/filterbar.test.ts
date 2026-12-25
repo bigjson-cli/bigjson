@@ -99,6 +99,25 @@ it('enter applies', async () => {
   expect(session.place?.filter?.text).toBe('level == "error"');
 });
 
+it('Ctrl Enter can be caught before the bar', async () => {
+  const { session } = await page();
+  const enter = vi.spyOn(session, 'enterFilter').mockResolvedValue(true);
+  const caught = vi.fn((event: Event) => {
+    if (!(event as KeyboardEvent).ctrlKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  // As the bar of the stages does it, in the capturing phase.
+  $('query-box').addEventListener('keydown', caught, { capture: true });
+  type('level == "error"');
+  const init = { key: 'Enter', bubbles: true, cancelable: true };
+  input().dispatchEvent(new KeyboardEvent('keydown', { ...init, ctrlKey: true }));
+  expect(caught).toHaveBeenCalledOnce();
+  expect(enter).not.toHaveBeenCalled();
+  input().dispatchEvent(new KeyboardEvent('keydown', init));
+  expect(enter).toHaveBeenCalledExactlyOnceWith('level == "error"');
+});
+
 it('an error in the middle is told at once', async () => {
   await page();
   type('a === 1');

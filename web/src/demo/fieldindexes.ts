@@ -185,9 +185,14 @@ export class FieldIndexes {
     return this.#server.sessions.isOpen ? null : 'session';
   }
 
-  /** What indexes have to do with a filter. */
-  forFilter(text: string, file: DemoFile, path: ContainerPath, container: Container) {
-    const { fields, isWhole } = fieldsOf(text);
+  /** What indexes have to do with a filter and the stages above it. No text is blank. */
+  forFilter(texts: readonly string[], file: DemoFile, path: ContainerPath, container: Container) {
+    const all = texts.map(fieldsOf);
+    // Each field once, those of the first stage first.
+    const fields = all
+      .flatMap(({ fields }) => fields)
+      .filter((one, at, every) => every.findIndex((other) => pathText(other) === pathText(one)) === at);
+    const isWhole = all.some(({ isWhole }) => isWhole);
     const known = this.#at(file, path)?.fields ?? [];
     const best = fields.map((wanted) =>
       Math.max(0, ...known.filter(({ names }) => serves(names, wanted)).map(({ step }) => step)),

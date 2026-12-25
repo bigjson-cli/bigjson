@@ -67,6 +67,9 @@ Files: `src/{layout,help,panels,bulk}.ts`, new `src/{stagebar,stagespanel}.ts`, 
 | `the shortcuts dialog lists what works`, `the keys of stages` (`help`, the second added) | the three keys; `N`, `T` with and without a file, a tree, a dialog, a text field | listed; taken only where they do something |
 | `Ctrl Enter can be caught before the bar` (`filterbar`, added) | a capturing listener on `#query-box` | nothing is applied |
 | the limits (`limits`) | the four numbers | equal the Rust file |
+| `indexes answer a chain when they have all its fields` (`demo-indexing`, added) | an index on both fields, on one, and a search in one stage | 1; 0; 0 |
+| `the elements of stages wait` (`layout`, added) | the page | where they stand, hidden or off |
+| `a text without stages is a condition as before` (`stage-hooks`, added) | `conditionOf` with no `within` | as `view.open` before |
 | `a refusal names its link`, `a file that is closed has no trees`, `a save goes through the trees` (`stage-hooks`, added) | a `Refusal` with `link`; `file.close`; `session.save` with trees in the state | the `error` has it; `forget`; `fill`, `putInto`, `addMissing` in this order, and an old place with a tree stays |
 
 Commit: `feat: make room for the stages in the page`

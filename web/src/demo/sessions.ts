@@ -8,6 +8,7 @@ import type {
   SessionFiles,
   SessionId,
   SessionInfo,
+  SessionPlace,
   SessionStorage,
   SessionView,
 } from '../protocol/index.ts';
@@ -81,6 +82,8 @@ interface Stored {
 }
 
 const NO_VIEW: SessionView = { active: null, places: [] };
+/** Says which list of which file it is. */
+const listOf = ({ file, container }: SessionPlace): string => JSON.stringify([file, container]);
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 const isSameName = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
 const storedFile = (path: string): StoredFile => ({
@@ -199,14 +202,22 @@ export class DemoSessions {
     const open = new Set(this.#server.files.map(({ path }) => path));
     const isKnown = (path: string) => open.has(path) && files.some((file) => file.path === path);
     const isMissing = (path: string) => files.some((file) => file.path === path && file.missing);
-    const places = view.places.filter(({ file }) => isKnown(file));
+    // The trees in the same three steps as in the program.
+    const { stages } = this.#server;
+    const places = stages.fill(view).places.filter(({ file }) => isKnown(file));
     const named = new Set(places.map(({ file }) => file));
+    const lists = new Set(places.map(listOf));
+    // A tab never names a file that is missing, and it can have missed that one was
+    // opened. So the places of a file that it does not name stay. Nor does it name a list
+    // that only another tab has shown: it stays when it has a tree.
+    const others = old.places
+      .map((place) => stages.putInto(place))
+      .filter((place) => !named.has(place.file) || (place.stages?.length && !lists.has(listOf(place))));
+    const all = stages.addMissing([...places, ...others]);
     const active = view.active !== null && isKnown(view.active) ? view.active : null;
     this.#current.view = {
       active: active ?? (old.active !== null && isMissing(old.active) ? old.active : null),
-      // A tab never names a file that is missing, and it can have missed that one was
-      // opened. So the places of a file that it does not name stay.
-      places: [...places, ...old.places.filter(({ file }) => !named.has(file))],
+      places: all.filter((place) => files.some(({ path }) => path === place.file)),
     };
   }
 

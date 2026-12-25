@@ -34,10 +34,13 @@ export class Refusal extends Error {
   readonly code: ErrorCode;
   /** What to underline in the text of a filter. */
   readonly span: TextRange | undefined;
+  /** The place in `within` of the filter that is wrong. */
+  readonly link: number | undefined;
 
-  constructor(code: ErrorCode, message: string, span?: TextRange) {
+  constructor(code: ErrorCode, message: string, span?: TextRange, link?: number) {
     super(message);
     this.code = code;
     this.span = span;
+    this.link = link;
   }
 }
