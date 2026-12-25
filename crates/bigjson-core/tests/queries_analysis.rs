@@ -1,12 +1,22 @@
 //! What the editor gets of a query: colours, the error, the columns and the offers
 //! (Queries reference, 2.2, 12 and 15), and the first query from the fields of a file.
 
+use std::fs;
+use std::path::PathBuf;
+use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use bigjson_core::cond::STACK_BYTES;
+use bigjson_core::kind::ContainerKind;
 use bigjson_core::path::{FieldPath, FieldStep};
-use bigjson_core::profile::{Field, Profile, SeenType};
-use bigjson_core::query::{QueryError, compile, from_fields};
+use bigjson_core::profile::{Field, Numbers, Profile, Scalar, SeenType, SeenValue};
+use bigjson_core::query::{
+    Analysis, Completion, CompletionKind, QueryError, TextSpan, TokenKind, analyze, compile,
+    from_fields, is_all,
+};
+use proptest::prelude::*;
+use serde_json::{Map, Value};
 
 /// Runs a test on a thread with the stack that a query needs.
 fn with_a_stack(test: impl FnOnce() + Send) {
@@ -135,5 +145,1287 @@ fn a_query_from_the_fields() {
             };
             assert_eq!(from_fields(&profile), Err(expected));
         }
+    });
+}
+
+/// The fields of the records that the reference, 1, has as its example, and some more.
+fn events() -> Profile {
+    use SeenType::{Array, Boolean, Integer, Null, Number, Object, String};
+    let text = |text: &str| Scalar::String(text.to_owned());
+    let number = |number: &str| Scalar::Number(number.to_owned());
+    let with_values = |mut field: Field, values: &[(Scalar, f64)]| {
+        let values = values.iter().cloned();
+        field.values = values
+            .map(|(value, share)| SeenValue { value, share })
+            .collect();
+        field
+    };
+    let mut latency = field(&["latency_ms"], 0.9996, &[Integer, String, Null]);
+    latency.numbers = Some(Numbers {
+        minimum: "-3".to_owned(),
+        median: "40".to_owned(),
+        p95: "800".to_owned(),
+        maximum: "9e999".to_owned(),
+        estimated: false,
+    });
+    profile_of(vec![
+        field(&["id"], 1.0, &[Integer]),
+        field(&["ts"], 1.0, &[String]),
+        with_values(
+            field(&["level"], 1.0, &[String]),
+            &[
+                (text("info"), 0.914),
+                (text("error"), 0.031),
+                (text("a\"'\\\n"), 0.01),
+            ],
+        ),
+        field(&["user"], 0.5, &[Object]),
+        field(&["user", "id"], 0.5, &[String]),
+        field(&["user", "name"], 0.4, &[String, Null]),
+        field(&["user-agent"], 0.5, &[String]),
+        latency,
+        with_values(
+            field(&["code"], 0.0004, &[Integer]),
+            &[
+                (number("-5"), 0.5),
+                (Scalar::Null, 0.25),
+                (number("1e999"), 0.1),
+                (Scalar::Boolean(true), 0.1),
+                (text("low"), 0.05),
+            ],
+        ),
+        field(&["items"], 0.1, &[Array]),
+        field(&["items", "[]", "sku"], 1.0, &[String]),
+        field(&["items", "[]", "qty"], 1.0, &[Integer]),
+        field(&["items", "[]", "parts"], 1.0, &[Array]),
+        field(&["items", "[]", "parts", "[]", "size"], 1.0, &[Number]),
+        field(&["tags"], 0.5, &[Array]),
+        with_values(
+            field(&["tags", "[]"], 1.0, &[String]),
+            &[(text("beta"), 1.5)],
+        ),
+        field(&["ok"], 0.5, &[Boolean]),
+        field(&["mixed"], 0.5, &[Array, String]),
+    ])
+}
+
+fn analysed(text: &str) -> Analysis {
+    let end = text.encode_utf16().count();
+    analyze(text, end, ContainerKind::List, false, Some(&events()))
+}
+
+fn offers(text: &str) -> Vec<Completion> {
+    analysed(text).completions
+}
+
+fn labels(text: &str) -> Vec<String> {
+    offers(text).into_iter().map(|offer| offer.label).collect()
+}
+
+/// The text with an offer put in.
+fn taken(text: &str, offer: &Completion) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let part = |units: &[u16]| String::from_utf16(units).expect("whole characters");
+    let (before, behind) = (&units[..offer.replace.start], &units[offer.replace.end..]);
+    part(before) + &offer.insert + &part(behind)
+}
+
+/// The text with the first offer put in.
+fn accepted(text: &str) -> String {
+    let offers = offers(text);
+    let offer = offers.first();
+    taken(text, offer.unwrap_or_else(|| panic!("{text}: no offer")))
+}
+
+const ON_A_LIST: [&str; 12] = [
+    "map(f)",
+    "filter(f)",
+    "flatMap(f)",
+    "some(f)",
+    "every(f)",
+    "find(f)",
+    "reduce(f, start)",
+    "includes(x)",
+    "at(i)",
+    "slice(from, to)",
+    "concat(x, …)",
+    "join(s)",
+];
+const ON_A_TEXT: [&str; 11] = [
+    "includes(x)",
+    "at(i)",
+    "slice(from, to)",
+    "startsWith(x)",
+    "endsWith(x)",
+    "toLowerCase()",
+    "toUpperCase()",
+    "trim()",
+    "split(s)",
+    "replaceAll(a, b)",
+    "padStart(n, s)",
+];
+const ON_BOTH: [&str; 20] = [
+    "map(f)",
+    "filter(f)",
+    "flatMap(f)",
+    "some(f)",
+    "every(f)",
+    "find(f)",
+    "reduce(f, start)",
+    "includes(x)",
+    "at(i)",
+    "slice(from, to)",
+    "concat(x, …)",
+    "join(s)",
+    "startsWith(x)",
+    "endsWith(x)",
+    "toLowerCase()",
+    "toUpperCase()",
+    "trim()",
+    "split(s)",
+    "replaceAll(a, b)",
+    "padStart(n, s)",
+];
+const FUNCTIONS: [&str; 17] = [
+    "Number(x)",
+    "String(x)",
+    "Object.keys(o)",
+    "Object.values(o)",
+    "Object.entries(o)",
+    "Object.fromEntries(l)",
+    "JSON.parse(s)",
+    "JSON.stringify(x)",
+    "Array.isArray(x)",
+    "Math.floor(n)",
+    "Math.ceil(n)",
+    "Math.round(n)",
+    "Math.trunc(n)",
+    "Math.abs(n)",
+    "Math.min(n, …)",
+    "Math.max(n, …)",
+    "is(x, \"kind\")",
+];
+const RECORD: [&str; 11] = [
+    "id",
+    "ts",
+    "level",
+    "user",
+    "user-agent",
+    "latency_ms",
+    "code",
+    "items",
+    "tags",
+    "ok",
+    "mixed",
+];
+const ITEM: [&str; 3] = ["sku", "qty", "parts"];
+const KINDS: [&str; 18] = [
+    "string",
+    "number",
+    "integer",
+    "boolean",
+    "null",
+    "array",
+    "object",
+    "email",
+    "uuid",
+    "date-time",
+    "date",
+    "ipv4",
+    "url",
+    "json",
+    "int",
+    "numeric",
+    "empty",
+    "unique",
+];
+
+/// The names, and then what can stand behind them wherever a value can.
+fn values<'a>(names: &[&'a str]) -> Vec<&'a str> {
+    [names, &["$line", "$bytes"], &FUNCTIONS].concat()
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "one table")]
+fn every_place_has_its_offers() {
+    with_a_stack(|| {
+        let kinds = KINDS.map(|kind| format!("\"{kind}\""));
+        let kinds: Vec<_> = kinds.iter().map(String::as_str).collect();
+        let starts = ["Start from the fields", "$.map(r => ", "$.filter(r => "];
+        let steps = ["map(", "filter(", "flatMap("];
+        let levels = ["\"info\"", "\"error\"", r#""a\"'\\\n""#];
+        let nothing: Vec<&str> = Vec::new();
+        for (text, expected) in [
+            // The text is empty.
+            ("", starts.to_vec()),
+            (" \n// a\n", starts.to_vec()),
+            ("$", starts[1..].to_vec()),
+            // Behind `$.`, or a step and a dot.
+            ("$.", steps.to_vec()),
+            ("$ // a\n .", steps.to_vec()),
+            ("$.map(r => r.id).", steps.to_vec()),
+            ("$.map(r => r.id).filter(x => (x)).fl", vec!["flatMap("]),
+            // Behind a value and a dot.
+            ("$.map(r => r.", RECORD.to_vec()),
+            ("$.map(r => r?.", RECORD.to_vec()),
+            ("$.map(r => r.user.", vec!["id", "name"]),
+            ("$.map(r => r.ts.", ON_A_TEXT.to_vec()),
+            ("$.map(r => r.tags.", ON_A_LIST.to_vec()),
+            ("$.map(r => r.mixed.", ON_BOTH.to_vec()),
+            ("$.map(r => r.id.", nothing.clone()),
+            ("$.map(r => r.none.", ON_BOTH.to_vec()),
+            // Inside of `["`.
+            ("$.map(r => r[\"", RECORD.to_vec()),
+            ("$.map(r => r.user?.['", vec!["id", "name"]),
+            ("$.map(r => r.id[\"", nothing.clone()),
+            // Where a value can stand.
+            ("$.map(r => ", values(&["r"])),
+            (
+                "$.map(r => r.items.map((i, at) => ",
+                values(&["i", "at", "r"]),
+            ),
+            (
+                "$.map(r => r.items.reduce((sum, i, at) => sum + ",
+                values(&["sum", "i", "at", "r"]),
+            ),
+            ("$.map(r => r.items.map(r => ", values(&["r"])),
+            ("$.map(r => r.items.map(i => i.qty).at(", values(&["r"])),
+            ("$.map(r => r.items.reduce((a, i) => a, ", values(&["r"])),
+            ("$.map(r => ({a: r.id, b: ", values(&["r"])),
+            ("$.map(r => ({...", values(&["r"])),
+            ("$.map(r => [r.id, ", values(&["r"])),
+            ("$.map(r => [...", values(&["r"])),
+            ("$.map(r => `a ${", values(&["r"])),
+            // The `}` ends the `${`, whatever is open in it.
+            ("$.map(r => [`${(r.a} b`, ", values(&["r"])),
+            ("$.map(r => r.ok ? ", values(&["r"])),
+            ("$.map(r => r.ok ? 1 : ", values(&["r"])),
+            ("$.map(r => (", values(&["r"])),
+            ("$.map(r => !", values(&["r"])),
+            ("$.map(r => \"a\" in ", values(&["r"])),
+            ("$.map(r => r.items[", values(&["r"])),
+            ("$.map(r => Math.max(r.id, ", values(&["r"])),
+            ("$.map(r => /a/.test(", values(&["r"])),
+            ("$.map(r => is(", values(&["r"])),
+            ("$.map(r => r.ts.slice(1, ", values(&["r"])),
+            // Behind a comparison with a member that is known.
+            (
+                "$.filter(r => r.level == ",
+                [&levels[..], &values(&["r"])].concat(),
+            ),
+            (
+                "$.filter(r => r.ok && r[\"level\"] !== ",
+                [&levels[..], &values(&["r"])].concat(),
+            ),
+            (
+                "$.filter(r => r.tags.some(t => t != ",
+                [&["\"beta\""][..], &values(&["t", "r"])].concat(),
+            ),
+            (
+                "$.filter(r => r.code == ",
+                [&["-5", "null", "true", "\"low\""][..], &values(&["r"])].concat(),
+            ),
+            (
+                "$.filter(r => r.latency_ms == ",
+                [&["-3", "40", "800"][..], &values(&["r"])].concat(),
+            ),
+            ("$.filter(r => r.latency_ms == \"", nothing.clone()),
+            ("$.filter(r => r.level == \"", levels.to_vec()),
+            ("$.filter(r => r.code == \"", vec!["\"low\""]),
+            ("$.filter(r => 1 + r.code == ", values(&["r"])),
+            ("$.filter(r => !r.code == ", values(&["r"])),
+            ("$.filter(r => r.level > ", values(&["r"])),
+            ("$.filter(r => r.user == ", values(&["r"])),
+            // The second argument of `is(`.
+            ("$.map(r => is(r.ts, ", kinds.clone()),
+            ("$.map(r => is([r.ts, 1], \"", kinds),
+            // The first argument of a method that takes a function.
+            ("$.map(", vec!["x => "]),
+            ("$.map(r => r).flatMap(", vec!["x => "]),
+            ("$.map(r => r.items.map(", vec!["x => "]),
+            ("$.map(x => x.items.map(", vec!["y => "]),
+            ("$.map(x => x.items.map(y => y.parts.some(", vec!["z => "]),
+            (
+                "$.map(x => x.items.map(y => y.parts.some(z => z.a.every(",
+                nothing.clone(),
+            ),
+            ("$.map(y => y.items.reduce(", vec!["(x, z) => "]),
+            // Behind the name of a group of functions, and behind a pattern.
+            ("$.map(r => Object.", FUNCTIONS[2..6].to_vec()),
+            (
+                "$.map(r => Math.m",
+                vec!["Math.min(n, …)", "Math.max(n, …)"],
+            ),
+            ("$.map(r => /a/i.", vec!["test(s)"]),
+        ] {
+            assert_eq!(labels(text), expected, "{text}");
+        }
+
+        // Nothing fits, or it would be a mistake.
+        for text in [
+            // A comment, a text, a number, a pattern.
+            "// a",
+            "$.map(r => r.a // r.",
+            "$.map(r => /* r.",
+            "$.map(r => \"us",
+            "$.map(r => ({\"us",
+            "$.map(r => 12",
+            "$.map(r => 1a",
+            "$.map(r => /us",
+            "$.map(r => /us/i",
+            "$.map(r => `us",
+            "$.map(r => `${r.id} us",
+            "$.map(r => `${r.id}",
+            "$.map(r => `\\q us",
+            "$.map(r => r.level == \"info\"",
+            // Behind a value.
+            "$.map(r => r ",
+            "$.map(r => r.items[0]",
+            "$.map(r => (r.a) ",
+            // The names of a function and of members, and other arguments.
+            "$.map((",
+            "$.map(r => r.items.map((",
+            "$.map(r => r.items.map((i, ",
+            "$.map(r => {",
+            "$.map(r => ({",
+            "$.map(r => ({a: 1, ",
+            "$.map(r => r.items.map(i => i, ",
+            "$.map(r => r.ts.trim(",
+            "$.map(r => r.ts.at(1, ",
+            "$.map(r => is(r.ts, \"int\", ",
+            "$.map(r => (r, ",
+            "$.map(r => r.a[0, ",
+            "$.map(r => Math.floor(...",
+            // Outside of a function.
+            "$.map(r => r.a, ",
+            "$ + ",
+            "Math.max(",
+            "r.",
+            "[",
+            "\"",
+            "$?.",
+            // What the language does not have.
+            "$.sort(",
+            "$.map(r => is.",
+            "$.map(r => Math?.",
+            "$.map(r => $.",
+            "$.map(r => r.a = ",
+            "$.map(r => typeof ",
+            "$.map(r => # ",
+            "$.map(r => + .",
+        ] {
+            assert_eq!(labels(text), nothing, "{text}");
+        }
+    });
+}
+
+#[test]
+fn what_is_put_in_is_what_is_meant() {
+    with_a_stack(|| {
+        for (text, expected) in [
+            ("$", "$.map(r => "),
+            ("$.ma", "$.map("),
+            ("$.map(r => r.US", "$.map(r => r.user"),
+            ("$.map(r => r[\"user", "$.map(r => r[\"user-agent\"]"),
+            ("$.map(r => r['us", "$.map(r => r['user']"),
+            ("$.map(r => r.ts.tr", "$.map(r => r.ts.trim()"),
+            ("$.map(r => r.ts.sl", "$.map(r => r.ts.slice("),
+            ("$.map(r => Math.fl", "$.map(r => Math.floor("),
+            ("$.map(r => math.fl", "$.map(r => math.flatMap("),
+            ("$.map(r => ma", "$.map(r => Math.floor("),
+            ("$.map(r => $b", "$.map(r => $bytes"),
+            ("$.map(rec => 1 + re", "$.map(rec => 1 + rec"),
+            (
+                "$.filter(r => r.level == er",
+                "$.filter(r => r.level == \"error\"",
+            ),
+            (
+                "$.filter(r => r.level == \"er",
+                "$.filter(r => r.level == \"error\"",
+            ),
+            (
+                "$.filter(r => r.level == 'a",
+                r"$.filter(r => r.level == 'a",
+            ),
+            (
+                "$.map(r => is(r.ts, \"da",
+                "$.map(r => is(r.ts, \"date-time\"",
+            ),
+            (
+                "$.map(r => is(r.ts, 'time",
+                "$.map(r => is(r.ts, 'date-time'",
+            ),
+            (
+                "$.map(r => is(r.ts, da",
+                "$.map(r => is(r.ts, \"date-time\"",
+            ),
+            // Places count UTF-16 units.
+            (
+                "/* 😀 */ $.map(r => \"😀\" + r.us",
+                "/* 😀 */ $.map(r => \"😀\" + r.user",
+            ),
+        ] {
+            let expected = if text.ends_with("'a") {
+                // Its quote is that of the user.
+                "$.filter(r => r.level == 'a\"\\'\\\\\\n'"
+            } else {
+                expected
+            };
+            assert_eq!(accepted(text), expected, "{text}");
+        }
+        let offers = offers("");
+        assert_eq!(Ok(&offers[0].insert), from_fields(&events()).as_ref());
+
+        // Only the text before the cursor counts, and only that is replaced.
+        let text = "$.map(r => r.us + 1)";
+        let place = |offer: &Completion| (offer.replace.start, offer.replace.end);
+        let profile = events();
+        let at = |cursor: usize| analyze(text, cursor, ContainerKind::List, false, Some(&profile));
+        let found = at(15).completions;
+        assert_eq!(
+            (found[0].label.as_str(), place(&found[0])),
+            ("user", (13, 15))
+        );
+        assert_eq!(taken(text, &found[0]), "$.map(r => r.user + 1)");
+        assert_eq!(at(14).completions[0].replace.end, 14);
+        assert_eq!(at(usize::MAX).completions, []);
+        let half = analyze("$.map(r => '😀", 13, ContainerKind::List, false, None);
+        assert_eq!(half.completions, []);
+    });
+}
+
+#[test]
+fn an_offer_says_what_it_is() {
+    with_a_stack(|| {
+        let described = |text: &str| -> Vec<_> {
+            let offers = offers(text).into_iter();
+            offers
+                .map(|offer| (offer.label, offer.kind, offer.detail))
+                .collect()
+        };
+        let one = |label: &str, kind: CompletionKind, detail: &str| {
+            (label.to_owned(), kind, detail.to_owned())
+        };
+        use CompletionKind::{Field, Function, Method, Query, Record, Type, Value};
+        assert_eq!(described("")[0], one("Start from the fields", Query, ""));
+        assert_eq!(described("$.fi"), [one("filter(", Method, "")]);
+        assert_eq!(
+            described("$.map(r => r.lev"),
+            [one("level", Field, "str · 100%")]
+        );
+        assert_eq!(
+            described("$.map(r => r.lat"),
+            [one("latency_ms", Field, "mix · ≈>99.9%")]
+        );
+        assert_eq!(
+            described("$.map(r => r.ts.tri"),
+            [one("trim()", Method, "")]
+        );
+        assert_eq!(
+            described("$.map(r => isx || i"),
+            [one("is(x, \"kind\")", Function, "")]
+        );
+        assert_eq!(
+            described(
+                "$.map(r => ({a: r.level, b: {}, c: [1].filter(x => x), d: 1, e: r.none, ...r.user})).map(x => x."
+            ),
+            [
+                one("a", Field, "str · 100%"),
+                one("b", Field, "obj"),
+                one("c", Field, ""),
+                one("d", Field, ""),
+                one("e", Field, ""),
+                one("id", Field, "str · ≈50%"),
+                one("name", Field, "str · ≈40%"),
+            ]
+        );
+        assert_eq!(
+            described("$.map(rr => rr.items.reduce((ra, rb, rc) => r")[..4],
+            [
+                one("ra", Field, "result so far"),
+                one("rb", Field, "item"),
+                one("rc", Field, "position"),
+                one("rr", Field, "record"),
+            ]
+        );
+        assert_eq!(
+            described("$.map(r => $l"),
+            [one("$line", Record, "record number")]
+        );
+        assert_eq!(
+            described("$.filter(r => r.level == inf"),
+            [one("\"info\"", Value, "≈91.4%")]
+        );
+        assert_eq!(
+            described("$.map(r => is(r, uu"),
+            [one("\"uuid\"", Type, "")]
+        );
+        assert_eq!(described("$.map(")[0].1, Query);
+
+        let whole = Profile {
+            whole: true,
+            ..events()
+        };
+        let text = "$.map(r => r.ok";
+        let exact = analyze(&text[..14], 14, ContainerKind::List, false, Some(&whole));
+        assert_eq!(exact.completions[0].detail, "bool · 50%");
+
+        // The name of the member, and an analysis without a profile.
+        let bare = |text: &str, container| -> Vec<_> {
+            let found = analyze(text, text.len(), container, false, None).completions;
+            found.into_iter().map(|offer| offer.label).collect()
+        };
+        assert_eq!(
+            bare("$.map(r => $", ContainerKind::Object),
+            ["$line", "$bytes", "$key"]
+        );
+        assert_eq!(
+            bare("$.map(r => $", ContainerKind::List),
+            ["$line", "$bytes"]
+        );
+        assert_eq!(
+            bare("", ContainerKind::List),
+            ["$.map(r => ", "$.filter(r => "]
+        );
+        assert_eq!(bare("$.map(r => r.", ContainerKind::List), ON_BOTH);
+        assert_eq!(
+            bare("$.map(r => ({a: 1})).map(x => x.", ContainerKind::List),
+            ["a"]
+        );
+    });
+}
+
+#[test]
+fn the_typed_part_filters() {
+    with_a_stack(|| {
+        let names = [
+            "agent",
+            "user_agent",
+            "user-agent",
+            "userAgent",
+            "AGENTS",
+            "useragent",
+        ];
+        let profile = named(&names);
+        let labels = |typed: &str| -> Vec<_> {
+            let text = format!("$.map(r => r.{typed}");
+            let found = analyze(
+                &text,
+                text.len(),
+                ContainerKind::List,
+                false,
+                Some(&profile),
+            );
+            found
+                .completions
+                .into_iter()
+                .map(|offer| offer.label)
+                .collect()
+        };
+        assert_eq!(
+            labels("ag"),
+            ["agent", "AGENTS", "user_agent", "user-agent", "userAgent"]
+        );
+        // The one that is typed is left out.
+        assert_eq!(
+            labels("agent"),
+            ["AGENTS", "user_agent", "user-agent", "userAgent"]
+        );
+        assert_eq!(labels("AGENT")[0], "agent");
+        assert_eq!(labels("serag"), Vec::<String>::new());
+
+        let many: Vec<_> = (0..300).map(|at| format!("a_b{at}")).collect();
+        let many = named(&many.iter().map(String::as_str).collect::<Vec<_>>());
+        for (text, first) in [("$.map(r => r.", "a_b0"), ("$.map(r => r.b2", "a_b2")] {
+            let found = analyze(text, text.len(), ContainerKind::List, false, Some(&many));
+            assert_eq!(found.completions.len(), 100);
+            assert_eq!(found.completions[0].label, first);
+        }
+        // Those that begin with it, and of the others as many as there is room for.
+        let both: Vec<_> = (0..180)
+            .map(|at| {
+                if at % 3 == 0 {
+                    format!("b{at}")
+                } else {
+                    format!("a_b{at}")
+                }
+            })
+            .collect();
+        let both = named(&both.iter().map(String::as_str).collect::<Vec<_>>());
+        let text = "$.map(r => r.b";
+        let found = analyze(text, text.len(), ContainerKind::List, false, Some(&both));
+        let found: Vec<_> = found.completions.iter().map(|offer| &offer.label).collect();
+        assert_eq!(
+            (found.len(), found[59].as_str(), found[60].as_str()),
+            (100, "b177", "a_b1")
+        );
+    });
+}
+
+#[test]
+fn offers_follow_the_steps() {
+    with_a_stack(|| {
+        assert_eq!(
+            labels("$.map(r => ({a: r.user})).map(x => x.a."),
+            ["id", "name"]
+        );
+    });
+}
+
+#[test]
+fn items_of_a_list() {
+    with_a_stack(|| {
+        let text = "$.flatMap(r => r.items.filter(i => i.qty > 1).map(i => i.";
+        assert_eq!(labels(text), ITEM);
+    });
+}
+
+#[test]
+fn what_is_known_of_a_value() {
+    with_a_stack(|| {
+        let user = &["id", "name"][..];
+        for (text, expected) in [
+            // The name of a step, behind filters and behind other steps.
+            (
+                "$.filter(r => r.ok).filter(r => r.ok).map(x => x.",
+                &RECORD[..],
+            ),
+            ("$.map(r => r).map(x => x.", &ON_BOTH),
+            ("$.flatMap(r => r.items).map(x => x.", &ON_BOTH),
+            (
+                "$.map(r => ({a: r.user})).filter(x => x.a).map(x => x.",
+                &["a"],
+            ),
+            ("$.map(r => ((({a: r.user})))).map(x => (x).a.", user),
+            // An object: its last value counts, and the members of others in it.
+            (
+                "$.map(r => ({u: r.id, r, 'u': r.user, \"b c\": 1})).map(x => x.",
+                &["u", "r", "b c"],
+            ),
+            (
+                "$.map(r => ({u: r.id, r, 'u': r.user, \"b c\": 1})).map(x => x.u.",
+                user,
+            ),
+            ("$.map(r => ({r})).map(x => x.r.user.", user),
+            (
+                "$.map(r => ({...r.user, id: r.user, ...1})).map(x => x.",
+                user,
+            ),
+            ("$.map(r => ({...r.user, id: r.user})).map(x => x.id.", user),
+            ("$.map(r => ({a: {b: r.user}})).map(x => x.a.b.", user),
+            ("$.map(r => ({a: r.id + r.user})).map(x => x.a.", &ON_BOTH),
+            (
+                "$.map(r => ({a: r.ok ? r.user : r.user})).map(x => x.a.",
+                &ON_BOTH,
+            ),
+            ("$.map(r => ({a: `${r.a}`, b: r.user})).map(x => x.b.", user),
+            // Lists and their items.
+            ("$.map(r => r.items.map((x, i) => x.", &ITEM),
+            ("$.map(r => r.items.map((x, i) => i.", &ON_BOTH),
+            ("$.map(r => r.items.map(i => i.parts.map(p => p.", &["size"]),
+            ("$.map(r => r.items.reduce((sum, i) => i.", &ITEM),
+            ("$.map(r => r.items.reduce((sum, i) => sum.", &ON_BOTH),
+            ("$.map(r => r.items.find(i => i.ok).", &ITEM),
+            ("$.map(r => r.items.at(-1).", &ITEM),
+            (
+                "$.map(r => r.items.slice(1, 2).concat(r.tags).at(0).",
+                &ITEM,
+            ),
+            (
+                "$.map(r => r.items.map(i => ({n: i.parts})).find(o => o.n).",
+                &["n"],
+            ),
+            (
+                "$.map(r => r.items.map(i => ({n: i.parts})).find(o => o.n).n.at(0).",
+                &["size"],
+            ),
+            ("$.map(r => r.tags.at(0).", &ON_A_TEXT),
+            ("$.map(r => r.ts.slice(1).", &ON_A_TEXT),
+            ("$.map(r => r.items.filter(i => i.ok).", &ON_A_LIST),
+            // An inner name hides an outer one.
+            ("$.map(r => r.items.map(r => r.", &ITEM),
+            ("$.map(r => r.items.map(r => r.sku).at(r.", &RECORD),
+            // In brackets, and what is no more than close to it.
+            ("$.map(r => r[\"user\"].", user),
+            ("$.map(r => r[`user`].", user),
+            ("$.map(r => r?.[\"items\"].at(0).", &ITEM),
+            ("$.map(r => r[r.user].", &ON_BOTH),
+            ("$.map(r => r.items[0].", &ON_BOTH),
+            ("$.map(r => (r.user).", user),
+            ("$.map(r => (r.id, r.user).", &ON_BOTH),
+            ("$.map(r => String(r.user).", &ON_BOTH),
+            ("$.map(r => \"a\".", &ON_BOTH),
+            ("$.map(r => 1 .", &ON_BOTH),
+            ("$.map(r => `${r.user}`.", &ON_BOTH),
+            ("$.map(r => [r.user].", &ON_BOTH),
+            ("$.map(r => r /* a. */ . /* b */ user // c.\n .", user),
+            ("$.map(r => r.items.map(i => `${i.", &ITEM),
+        ] {
+            assert_eq!(labels(text), expected, "{text}");
+        }
+    });
+}
+
+#[test]
+fn a_name_that_is_no_word() {
+    with_a_stack(|| {
+        for (text, expected) in [
+            ("$.map(r => r.us", "$.map(r => r[\"user-agent\"]"),
+            ("$.map(r => r . us", "$.map(r => r [\"user-agent\"]"),
+            ("$.map(r => r?.us", "$.map(r => r?.[\"user-agent\"]"),
+        ] {
+            let found = offers(text);
+            let offer = found.iter().find(|offer| offer.label == "user-agent");
+            let result = taken(text, offer.expect("it is offered"));
+            assert_eq!(result, expected);
+            assert!(compile(&format!("{result})")).is_ok());
+        }
+    });
+}
+
+// --------------------------------------------------------------- random queries
+
+/// Writes sound queries, from a row of numbers.
+struct Writer<'a> {
+    numbers: std::slice::Iter<'a, u16>,
+}
+
+impl Writer<'_> {
+    /// 0 when the numbers are used up, which ends every value soon.
+    fn pick(&mut self, count: u16) -> u16 {
+        self.numbers.next().map_or(0, |number| number % count)
+    }
+
+    fn query(&mut self) -> String {
+        let mut text = "$".to_owned();
+        for _ in 0..=self.pick(3) {
+            let step = ["map", "filter", "flatMap"][usize::from(self.pick(3))];
+            let body = self.value(3, &mut vec!["r"]);
+            text += &format!(".{step}(r => ({body}))");
+        }
+        text
+    }
+
+    fn value(&mut self, depth: usize, names: &mut Vec<&'static str>) -> String {
+        let name = |writer: &mut Self, names: &[&'static str]| {
+            let count = u16::try_from(names.len()).expect("a few");
+            names[usize::from(writer.pick(count))]
+        };
+        if depth == 0 {
+            return name(self, names).to_owned();
+        }
+        let depth = depth - 1;
+        match self.pick(16) {
+            0 => name(self, names).to_owned(),
+            1 => format!("{}.user.id", name(self, names)),
+            2 => format!("{}[\"user-agent\"]", name(self, names)),
+            3 => format!("{}?.level == {}", name(self, names), self.value(0, names)),
+            4 => {
+                let operator = ["+", "&&", "<", "%"][usize::from(self.pick(4))];
+                let [a, b] = [(); 2].map(|()| self.value(depth, names));
+                format!("({a}) {operator} ({b})")
+            }
+            5 => {
+                let [a, b, c] = [(); 3].map(|()| self.value(depth, names));
+                format!("(({a}) ? {b} : {c})")
+            }
+            6 => {
+                let [a, b] = [(); 2].map(|()| self.value(depth, names));
+                format!("({{a: {a}, \"b-c\": {b}, ...r}})")
+            }
+            7 => format!("[{}, ...r.items]", self.value(depth, names)),
+            8 => format!("is({}, \"date-time\")", self.value(depth, names)),
+            9 => format!("Math.max(1, {})", self.value(depth, names)),
+            10 => format!("/a[/]b/i.test({})", self.value(depth, names)),
+            11 => format!("(!{})", self.value(depth, names)),
+            12 => format!("`a ${{{}}} b`", self.value(depth, names)),
+            13 => format!("r.ts.slice(1, {}).trim()", self.value(depth, names)),
+            place => {
+                let list = format!("{}.items", name(self, names));
+                names.extend(["i", "n"]);
+                let body = self.value(depth, names);
+                names.truncate(names.len() - 2);
+                if place == 14 {
+                    format!("{list}.map((i, n) => ({body}))")
+                } else {
+                    format!("{list}.reduce((i, n) => ({body}), $line)")
+                }
+            }
+        }
+    }
+}
+
+/// Puts behind a text what the reader misses, until it is a query.
+fn ended(text: &str) -> Result<String, QueryError> {
+    let mut text = text.to_owned();
+    for _ in 0..100 {
+        let Err(error) = compile(&text) else {
+            return Ok(text);
+        };
+        // The place is that behind the last token.
+        let end = text.trim_end().encode_utf16().count();
+        let is_at_the_end = error.span.is_some_and(|span| span.start == end);
+        let missing = error.message.strip_prefix("Missing \"");
+        if let Some(missing) = missing.and_then(|rest| rest.strip_suffix('"'))
+            && is_at_the_end
+        {
+            text += missing;
+        } else if error.message.starts_with("Expected a function") && is_at_the_end {
+            let is_reduce = text.trim_end().ends_with("reduce(");
+            text += if is_reduce { "(t, u) => 1" } else { "u => 1" };
+        } else if error.message.starts_with("Expected a value") && is_at_the_end {
+            text += " 1";
+        } else if error.message.contains(" is written ") && text.ends_with(')') {
+            // The call that was ended just now needs one argument more.
+            text.pop();
+            text += ", \"int\")";
+        } else {
+            return Err(error);
+        }
+    }
+    panic!("it has no end: {text}");
+}
+
+/// What stands behind the last `${` that has no `}`.
+fn in_the_template(text: &str) -> &str {
+    let is_open = |inside: &&str| {
+        let mut depth = 0;
+        inside.chars().all(|character| {
+            depth += i32::from(character == '{') - i32::from(character == '}');
+            depth >= 0
+        })
+    };
+    let mut insides = text.rmatch_indices("${").map(|(at, _)| &text[at + 2..]);
+    insides.find(is_open).expect("the place is in a template")
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn an_offer_can_be_taken(numbers in prop::collection::vec(any::<u16>(), 0..24)) {
+        let query = Writer { numbers: numbers.iter() }.query();
+        let mut result = Ok(());
+        with_a_stack(|| result = check_offers(&query));
+        result?;
+    }
+}
+
+fn check_offers(query: &str) -> Result<(), TestCaseError> {
+    let error = compile(query).err();
+    prop_assert_eq!(&error, &None, "{}", query);
+    let profile = events();
+    for (cut, _) in query.char_indices() {
+        let before = &query[..cut];
+        let analysis = analyze(before, cut, ContainerKind::List, false, Some(&profile));
+        for offer in &analysis.completions {
+            let text = taken(before, offer);
+            if compile(&text).is_err_and(|error| error.message == "Missing closing \"`\"") {
+                // An open template hides every other error. What stands in it is looked at
+                // alone, with names for those that hold there.
+                let alone = format!("$.map(r => r.a.map((i, n) => ({}", in_the_template(&text));
+                let ended = ended(&alone);
+                prop_assert!(ended.is_ok(), "{} at {}: {:?}", text, before, ended);
+                continue;
+            }
+            let ended = ended(&text);
+            prop_assert!(ended.is_ok(), "{} at {}: {:?}", text, before, ended);
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------- long texts
+
+/// The most that a test waits.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+#[test]
+fn a_long_text_fits_the_stack() {
+    let size = 256 * 1024;
+    let filled = |before: &str, part: &str, after: &str| {
+        let count = (size - before.len() - after.len()) / part.len();
+        format!("{before}{}{after}", part.repeat(count))
+    };
+    let nested =
+        |count: usize, part: &str, after: &str| format!("$.map(r=>{}{after}", part.repeat(count));
+    for (name, text, expected) in [
+        ("sum", filled("$.map(a=>a", "+a", "+"), Some("a")),
+        (
+            "sum of members",
+            filled("$.map(r=>r.id", "+r.id", "+r.us"),
+            Some("user"),
+        ),
+        ("members", filled("$.map(r=>r", ".a", "."), Some("map(f)")),
+        ("items", filled("$.map(r=>r", "[0]", "."), Some("map(f)")),
+        ("open parentheses", filled("", "(", ""), None),
+        (
+            "open parentheses in a function",
+            filled("$.map(r=>", "(", ""),
+            Some("r"),
+        ),
+        ("open lists", filled("$.map(r=>", "[", "r."), Some("id")),
+        (
+            "open templates",
+            filled("$.map(r=>", "`${", "r."),
+            Some("id"),
+        ),
+        (
+            "closed parentheses",
+            {
+                let count = size / 2 - 10;
+                format!("$.map(r=>{}r{}.", "(".repeat(count), ")".repeat(count))
+            },
+            Some("id"),
+        ),
+        (
+            "filters",
+            filled("$", ".filter(r=>r)", ".map(r=>r."),
+            Some("id"),
+        ),
+        (
+            "objects",
+            filled("$", ".map(r=>({a:r,b:r.a}))", ".map(r=>r.b."),
+            Some("a"),
+        ),
+        (
+            "objects without an end",
+            filled("$", ".map(r=>({b:r.b}))", ".map(r=>r.b."),
+            Some("map(f)"),
+        ),
+        (
+            "functions",
+            filled("$.map(r=>", "r.map(r=>", "r."),
+            Some("map(f)"),
+        ),
+        (
+            "functions with other names",
+            filled("$.map(r=>", "r.map(q=>", "r."),
+            Some("id"),
+        ),
+        (
+            "members of an object",
+            filled("$.map(r=>({", "a:r.id,", "})).map(x=>x.a."),
+            None,
+        ),
+        (
+            "doubled spreads",
+            nested(1, "({...r,...r})", ")").replace("({...r,...r})", &{
+                let mut object = "...r".to_owned();
+                for _ in 0..12 {
+                    object = format!("...{{{object}}},...{{{object}}}");
+                }
+                format!("({{{object}}})")
+            }) + ".map(x=>x.",
+            Some("id"),
+        ),
+        (
+            "steps with doubled spreads",
+            filled("$", ".map(r=>({...r,...r}))", ".map(r=>r."),
+            None,
+        ),
+        ("names", filled("$.map((", "a,", "a)=>a."), None),
+    ] {
+        assert!(text.len() <= size, "{name}");
+        let (send, receive) = mpsc::channel();
+        let thread = thread::Builder::new().stack_size(STACK_BYTES);
+        let thread = thread
+            .spawn(move || {
+                let started = Instant::now();
+                let analysis = analysed(&text);
+                // Nobody waits any more when this fails.
+                let _ = send.send((analysis, started.elapsed()));
+            })
+            .expect("a thread");
+        let answer = receive.recv_timeout(PATIENCE);
+        let (analysis, time) = answer.unwrap_or_else(|_| panic!("no answer to {name}"));
+        thread.join().expect("it has answered");
+        println!("{name}: {time:?}");
+        let first = analysis.completions.first();
+        assert_eq!(first.map(|offer| offer.label.as_str()), expected, "{name}");
+        assert!(!analysis.tokens.is_empty(), "{name}");
+    }
+}
+
+// --------------------------------------------------------- colours, errors, columns
+
+fn cases() -> Vec<Map<String, Value>> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/queries/cases.json");
+    let text = fs::read_to_string(path).expect("the file is there");
+    let cases: Value = serde_json::from_str(&text).expect("it is JSON");
+    let cases = cases.as_array().expect("an array");
+    let case = |case: &Value| case.as_object().expect("an object").clone();
+    cases.iter().map(case).collect()
+}
+
+#[test]
+fn an_unfinished_text_has_colours() {
+    let cases = cases();
+    let profile = events();
+    let threads = 4;
+    // Each cut is an analysis of its own.
+    thread::scope(|scope| {
+        for part in 0..threads {
+            let (cases, profile) = (&cases, &profile);
+            let thread = thread::Builder::new().stack_size(STACK_BYTES);
+            let check = move || {
+                for case in cases.iter().skip(part).step_by(threads) {
+                    let query = case["query"].as_str().expect("a text");
+                    // The long ones are cut at some places only.
+                    let apart = query.len() / 1_000 + 1;
+                    let apart = if query.len() > 20_000 {
+                        query.len() / 4
+                    } else {
+                        apart
+                    };
+                    for (cut, _) in query.char_indices().step_by(apart) {
+                        has_colours(&query[..cut], profile);
+                    }
+                    has_colours(query, profile);
+                }
+            };
+            thread.spawn_scoped(scope, check).expect("a thread");
+        }
+    });
+}
+
+/// The tokens lie in order inside of the text, and only white space lies between them.
+fn has_colours(text: &str, profile: &Profile) {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let analysis = analyze(
+        text,
+        units.len(),
+        ContainerKind::Object,
+        true,
+        Some(profile),
+    );
+    let mut at = 0;
+    let is_space = |from: usize, to: usize| {
+        let between = String::from_utf16(&units[from..to]).expect("whole characters");
+        between
+            .chars()
+            .all(|character| character.is_whitespace() || character == '\u{feff}')
+    };
+    for token in &analysis.tokens {
+        assert!(
+            token.span.start >= at && token.span.end > token.span.start,
+            "{text}"
+        );
+        assert!(is_space(at, token.span.start), "{text}");
+        at = token.span.end;
+    }
+    assert!(is_space(at, units.len()), "{text}");
+}
+
+#[test]
+fn every_token_has_its_colour() {
+    use TokenKind::{
+        Boolean, Comment, Dot, Error, Field, Function, Keyword, Meta, Name, Null, Number, Operator,
+        Punctuation, Regex, String,
+    };
+    with_a_stack(|| {
+        for (text, expected) in [
+            ("$.map(r", &[Meta, Dot, Function, Punctuation, Name][..]),
+            ("r?.a.true", &[Name, Dot, Field, Dot, Field]),
+            (
+                "r./* a */map /* b */ (",
+                &[Name, Dot, Comment, Function, Comment, Punctuation],
+            ),
+            ("// a", &[Comment]),
+            (
+                "{a: b, in: c, $: 1, d}",
+                &[
+                    Punctuation,
+                    Field,
+                    Punctuation,
+                    Name,
+                    Punctuation,
+                    Field,
+                    Punctuation,
+                    Name,
+                    Punctuation,
+                    Field,
+                    Punctuation,
+                    Number,
+                    Punctuation,
+                    Name,
+                    Punctuation,
+                ],
+            ),
+            // The innermost bracket is no `{`.
+            ("[a: 1", &[Punctuation, Name, Punctuation, Number]),
+            (
+                "{a ? b : c",
+                &[Punctuation, Name, Operator, Name, Punctuation, Name],
+            ),
+            ("$line $key $a", &[Meta, Meta, Meta]),
+            ("true false null undefined", &[Boolean, Boolean, Null, Null]),
+            (
+                "in typeof instanceof return",
+                &[Keyword, Keyword, Keyword, Keyword],
+            ),
+            (
+                "is Number String JSON Object Array Math max",
+                &[
+                    Function, Function, Function, Function, Function, Function, Function, Name,
+                ],
+            ),
+            (
+                "\"a\" 'b' /c/i",
+                &[String, String, Operator, Name, Operator, Name],
+            ),
+            ("(/c/i", &[Punctuation, Regex]),
+            (
+                "`a${1}b`",
+                &[String, Punctuation, Number, Punctuation, String],
+            ),
+            ("a = ; ...", &[Name, Operator, Punctuation, Operator]),
+            ("1.5.2 # \"a", &[Error, Error, Error]),
+            ("a `b${c", &[Name, Error]),
+            ("\"a\\q\"", &[Error]),
+            // A pattern behind a bad one is not looked at.
+            ("[/(/, /)/", &[Punctuation, Error, Punctuation, Regex]),
+        ] {
+            let kinds: Vec<_> = analysed(text)
+                .tokens
+                .iter()
+                .map(|token| token.kind)
+                .collect();
+            assert_eq!(kinds, expected, "{text}");
+        }
+        let tokens = analysed("\"😀\" a").tokens;
+        assert_eq!(tokens[1].span, TextSpan { start: 5, end: 6 });
+    });
+}
+
+/// What the reader says of a text, as an analysis has it.
+fn expected(text: &str, is_table: bool) -> (Option<QueryError>, Option<Vec<String>>, bool) {
+    if is_all(text) {
+        return (None, None, false);
+    }
+    match compile(text) {
+        Err(error) => (Some(error), None, false),
+        Ok(query) => match query.columns() {
+            Ok(columns) => {
+                let names = columns.iter().map(|column| column.name()).collect();
+                (None, Some(names), query.needs_whole_record())
+            }
+            Err(error) if is_table => (Some(error), None, false),
+            Err(_) => (None, None, query.needs_whole_record()),
+        },
+    }
+}
+
+fn is_as_the_reader_has_it(text: &str) {
+    for is_table in [false, true] {
+        let found = analyze(text, 0, ContainerKind::List, is_table, None);
+        let found = (found.error, found.columns, found.whole);
+        let start: String = text.chars().take(200).collect();
+        assert_eq!(found, expected(text, is_table), "{start} {is_table}");
+    }
+}
+
+#[test]
+fn the_error_is_that_of_the_reader() {
+    with_a_stack(|| {
+        for case in cases() {
+            is_as_the_reader_has_it(case["query"].as_str().expect("a text"));
+        }
+        for text in ["", " \n", "$", "// a", "$ /* a */"] {
+            for is_table in [false, true] {
+                let found = analyze(text, 0, ContainerKind::List, is_table, Some(&events()));
+                assert_eq!((found.error, found.columns), (None, None), "{text}");
+            }
+        }
+    });
+}
+
+#[test]
+fn patterns_are_as_the_reader_has_them() {
+    with_a_stack(|| {
+        let tested = |patterns: &[&str]| {
+            let tests: Vec<_> = patterns
+                .iter()
+                .map(|one| format!("{one}.test(r.a)"))
+                .collect();
+            format!(
+                "$.map(r => ({{é: [{}], \"a.b\": 1, a: {{b: 2}}}}))",
+                tests.join(", ")
+            )
+        };
+        let many = |count: usize| vec!["/a/i"; count];
+        let (long, longer) = ("é".repeat(4_096), "é".repeat(4_097));
+        let (long, longer) = (format!("/{long}/"), format!("/{longer}/z"));
+        for text in [
+            tested(&["/a|b/", "/\\pL[/]\\/{2}/imsx", "/é😀+/x"]),
+            tested(&["/é/", "/(é/", "/b/", "/)/"]),
+            tested(&["/é/g", "/a/ii", "/(?=a)/", "/(a)\\1/", "/\\w{999}{999}/"]),
+            tested(&["/é/ii"]),
+            tested(&["/(?=é)/m"]),
+            tested(&["/(é)\\1/"]),
+            tested(&["/\\w{999}{999}/x"]),
+            tested(&many(16)),
+            tested(&many(17)),
+            tested(&[&many(16)[..], &["/(/"]].concat()),
+            tested(&[&long]),
+            tested(&[&longer]),
+            tested(&["/(/", &longer]),
+            // Behind a pattern stands what the text says of the place.
+            "$.map(r => [/é+/.test(r.a), x])".to_owned(),
+            "$.map(r => /é+b/)".to_owned(),
+            "$.map(r => ({/é+b/: 1}))".to_owned(),
+            "$.map(r => /é+b/.exec(r))".to_owned(),
+            "$.map(r => [/a/.test(r), `${/b+/.test(r)}".to_owned(),
+            "$.map(r => [`${/(/.test(r)}".to_owned(),
+            "$.map(r => r.a / 2 / 3)".to_owned(),
+            "$.map(r => /a".to_owned(),
+            "$ // a / b / c".to_owned(),
+        ] {
+            // The second time they are remembered.
+            is_as_the_reader_has_it(&text);
+            is_as_the_reader_has_it(&text);
+        }
+    });
+}
+
+#[test]
+fn a_message_fits_the_page() {
+    with_a_stack(|| {
+        let name = "n".repeat(200_000);
+        let error = |text: &str| analysed(text).error.expect("it is wrong");
+        let found = error(&format!("$.map(r => {name})"));
+        assert_eq!(found.message.chars().count(), 299);
+        assert!(found.message.starts_with("Unknown name \"nnn"), "{found:?}");
+        assert!(found.message.ends_with("nnn\"."), "{found:?}");
+        assert!(found.message.contains('…'));
+        assert_eq!(found.span.map(|span| span.end - span.start), Some(200_000));
+        assert_eq!(
+            error("$.map(r => \u{1})").message,
+            "Unexpected \"\u{2401}\""
+        );
+        assert_eq!(
+            error("$.map(r => \u{7f})").message,
+            "Unexpected \"\u{2421}\""
+        );
+    });
+}
+
+#[test]
+fn whole_records() {
+    with_a_stack(|| {
+        for (body, whole) in [
+            ("r", false),
+            ("({...r})", true),
+            ("Object.keys(r)", true),
+            ("r[r.x]", true),
+            ("r == 1", true),
+            ("({...r.a})", false),
+            ("\"a\" in r", true),
+        ] {
+            let text = format!("$.map(r => {body})");
+            assert_eq!(analysed(&text).whole, whole, "{text}");
+        }
+        // `false` when there is an error.
+        assert!(!analysed("$.map(r => ({...r})").whole);
     });
 }

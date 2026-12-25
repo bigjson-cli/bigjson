@@ -21,7 +21,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - **`===` and `!==`** are as `==` and `!=`.
 - **The typed part filters values** by the rule of 15, not by "contains" of the Conditions reference.
 - **No offer** where a value would be an argument too many, where the names of a function stand, and outside of a function.
-- **Messages for the page** have at most 300 characters: the middle of a longer one is left out. Control characters in them are written as escapes. All cases of the reference are shorter and have none.
+- **Messages for the page** have at most 300 characters: the middle of a longer one is left out. Control characters in them are written as signs (`␀`). All cases of the reference are shorter and have none.
 
 ## Patterns
 
@@ -44,7 +44,9 @@ Files: `src/query/analysis.rs`, `src/query/analysis/{reading,colours,structure,k
 | Test | Input | Result |
 |---|---|---|
 | `every_place_has_its_offers` | each row of the reference, 15.1, with a profile of `events` | labels and `insert` in order; the text with the offer put in is what is meant |
+| `what_is_put_in_is_what_is_meant`, `an_offer_says_what_it_is` (added) | offers taken in each form, quotes of both kinds, a cursor inside of the text; kinds and details, with a whole profile, without one, in an object | the text; label, kind, detail |
 | `the_typed_part_filters` (added) | beginnings, parts behind `_`, `-` and a capital letter, other case, the whole name, more than 100 | the order; the whole name is left out; 100 |
+| `a_word_fits_at_its_parts` (added, in `complete.rs`) | words with `_`, `-`, capital letters | where the typed part is found |
 | `offers_follow_the_steps` | `$.map(r => ({a: r.user})).map(x => x.a.` | the fields of `user` |
 | `items_of_a_list` | `$.flatMap(r => r.items.filter(i => i.qty > 1).map(i => i.` | the fields of `items[]` |
 | `what_is_known_of_a_value` (added) | each form of the reference, 15.2, and forms beside it | members and methods |
@@ -55,7 +57,8 @@ Files: `src/query/analysis.rs`, `src/query/analysis/{reading,colours,structure,k
 | `every_token_has_its_colour` (added) | each row of the reference, 2.2 | the kinds |
 | `the_error_is_that_of_the_reader` | all cases, with and without a table | as `compile` and `columns`; `None` for a blank text |
 | `patterns_are_as_the_reader_has_them` (added) | good, bad and too large ones, 17 of them, in an open template, with characters outside ASCII, each twice | as `compile` |
-| `a_message_fits_the_page` (added) | a name of 256 KiB, a control character | at most 300 characters; an escape |
+| `a_pattern_is_compiled_once`, `a_cheap_pattern_stands_for_a_known_one` (added, in `reading.rs`) | the same patterns again, one changed, a bad one before others, more than are remembered | how many are compiled; the text that the reader gets |
+| `a_message_fits_the_page` (added) | a name of 256 KiB, a control character | at most 300 characters; a sign |
 | `whole_records` | `r => r`, `{...r}`, `Object.keys(r)`, `r[x]`, `r == 1`, `{...r.a}`, `"a" in r` | `false`, `true` four times, `false`, `true` |
 
 Commit: `feat: analyse a query for the editor`
