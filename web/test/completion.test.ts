@@ -2,8 +2,9 @@
 // The completion list under the filter input. What is offered, and in which
 // order, is the server's: here the demo's.
 import { afterEach, expect, it, vi } from 'vitest';
+import { CompletionList } from '../src/completion.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
-import { $ } from '../src/dom.ts';
+import { $, h } from '../src/dom.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
 import { closePages, openPage, press } from './panels-page.ts';
@@ -213,4 +214,179 @@ it('a closed list is no popover', async () => {
   keydown('Escape');
   expect(document.querySelector('.popover')).toBeNull();
   expect(list().hidden).toBe(true);
+});
+
+// ------------------------------------------------- a field of several lines
+
+const LINES = '$\n  .map(r => r.a)\n  .fil';
+const OFFER = {
+  label: 'filter(',
+  kind: 'method',
+  detail: 'a step',
+  insert: 'filter(',
+  from: 22,
+  to: 25,
+} as const;
+
+/** Lets go of the lists of the fields that a test has made. */
+const fields: CompletionList[] = [];
+afterEach(() => {
+  for (const list of fields.splice(0)) list.remove();
+});
+
+/** A field at 100, 50 with lines of 20px, whose letters are all 8px wide. */
+function fieldOf(value: string) {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    measureText: (text: string) => ({ width: text.length * 8 }),
+  } as never);
+  const area = h('textarea', { value });
+  Object.assign(area.style, { lineHeight: '20px', fontSize: '13px', padding: '6px 8px' });
+  const rect = { left: 100, top: 50, bottom: 176, right: 500, width: 400, height: 126, x: 100, y: 50 };
+  area.getBoundingClientRect = () => ({ ...rect, toJSON: () => rect });
+  const host = h('div', {}, area);
+  const around = h('div', {}, host);
+  document.body.append(around);
+  const heard: string[] = [];
+  around.addEventListener('keydown', ({ key }) => heard.push(key));
+  const source = { want: vi.fn(), drop: vi.fn() };
+  const completion = new CompletionList(area, source, { id: 'of-the-field', host });
+  fields.push(completion);
+  const caret = (at: number) => {
+    area.focus();
+    area.setSelectionRange(at, at);
+  };
+  /** Whether the field took the key for itself. */
+  const key = (name: string, more: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...more });
+    area.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const list = () => document.getElementById('of-the-field') as HTMLElement;
+  const offer = () => {
+    caret(area.value.length);
+    completion.show(area.value, area.value.length, [OFFER, { ...OFFER, label: 'find' }]);
+  };
+  return { area, host, completion, source, caret, key, list, offer, heard };
+}
+
+it('a list for a field of several lines', () => {
+  const { area, host, completion, source, caret, key, list, offer, heard } = fieldOf(LINES);
+  expect(list().parentElement).toBe(host);
+
+  // Without a list each key does what it does in a field, but for `↓` on the last line.
+  caret(LINES.indexOf('r.a'));
+  for (const name of ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape']) expect(key(name), name).toBe(false);
+  expect(source.want).not.toHaveBeenCalled();
+  expect(heard).toEqual(['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape']);
+  caret(LINES.length);
+  expect(key('ArrowDown')).toBe(true);
+  expect(source.want).toHaveBeenCalledOnce();
+  caret(3);
+  expect(key(' ', { ctrlKey: true })).toBe(true);
+  expect(source.want).toHaveBeenCalledTimes(2);
+
+  // On line 2, at the word that is replaced: 6px of padding and two lines, 8px and 7 letters.
+  caret(LINES.indexOf('p(r'));
+  const at = LINES.indexOf('p(r');
+  completion.show(LINES, at, [{ ...OFFER, from: at, to: at }]);
+  expect(completion.isOpen).toBe(true);
+  expect(list().style.top).toBe(`${50 + 6 + 2 * 20 + 5}px`);
+  expect(list().style.left).toBe(`${100 + 8 + 5 * 8 - 40}px`);
+
+  // With it the keys are those of the list, and nothing around the field sees them.
+  heard.length = 0;
+  offer();
+  expect(key('ArrowDown')).toBe(true);
+  expect(key('Escape')).toBe(true);
+  expect(completion.isOpen).toBe(false);
+  expect(heard).toEqual([]);
+  for (const name of ['Tab', 'Enter']) {
+    area.value = LINES;
+    offer();
+    expect(key(name), name).toBe(true);
+    expect(area.value).toBe(`${LINES.slice(0, -3)}filter(`);
+  }
+  // These two press a button of the dialog.
+  for (const more of [{ ctrlKey: true }, { metaKey: true }]) {
+    area.value = LINES;
+    offer();
+    expect(key('Enter', more)).toBe(false);
+    expect(area.value).toBe(LINES);
+    expect(completion.isOpen).toBe(false);
+  }
+  expect(heard).toEqual(['Enter', 'Enter']);
+
+  // The empty text is asked for only by Ctrl+Space.
+  source.want.mockClear();
+  for (const blank of ['', ' \n ']) {
+    area.value = blank;
+    caret(blank.length);
+    expect(key('ArrowDown')).toBe(false);
+    area.click();
+    area.dispatchEvent(new KeyboardEvent('keyup', { key: 'End' }));
+    area.dispatchEvent(new InputEvent('input'));
+  }
+  expect(source.want).not.toHaveBeenCalled();
+  expect(key(' ', { ctrlKey: true })).toBe(true);
+  expect(source.want).toHaveBeenCalledOnce();
+});
+
+it('two lists do not meet', async () => {
+  await openPage({ samples: [events] });
+  const { area, list: own, offer } = fieldOf(LINES);
+  type('lev');
+  await opened();
+  const ids = rows().map(({ id }) => id);
+  offer();
+  expect([input().getAttribute('aria-controls'), area.getAttribute('aria-controls')]).toEqual([
+    'completion',
+    'of-the-field',
+  ]);
+  expect(document.querySelectorAll('[role="listbox"]')).toHaveLength(2);
+  const others = [...own().children].map(({ id }) => id);
+  expect(others).toHaveLength(2);
+  expect(new Set([...ids, ...others]).size).toBe(ids.length + 2);
+  expect(others).toContain(area.getAttribute('aria-activedescendant'));
+  // The focus is in the field now, so the other list has closed by itself.
+  expect(isOpen()).toBe(false);
+  expect(area.getAttribute('aria-expanded')).toBe('true');
+});
+
+it('the list stays beside the caret', () => {
+  const { area, list, offer } = fieldOf(LINES);
+  Object.defineProperty(list(), 'offsetHeight', { value: 100 });
+  offer();
+  const [top, left] = [50 + 6 + 3 * 20 + 5, 100 + 8 + 3 * 8 - 40];
+  expect([list().style.top, list().style.left]).toEqual([`${top}px`, `${left}px`]);
+  area.scrollTop = 30;
+  area.scrollLeft = 10;
+  area.dispatchEvent(new Event('scroll'));
+  expect([list().style.top, list().style.left]).toEqual([`${top - 30}px`, `${left - 10}px`]);
+  // A tab goes on to the next stop, eight letters apart.
+  area.value = '\tab\t.x';
+  area.scrollTop = 0;
+  area.scrollLeft = 0;
+  offer();
+  expect(list().style.left).toBe(`${100 + 8 + 18 * 8 - 40}px`);
+
+  // No room below the line: above it.
+  area.value = LINES;
+  vi.stubGlobal('innerHeight', 200);
+  area.getBoundingClientRect = () => ({ left: 100, top: 100, bottom: 190 }) as DOMRect;
+  offer();
+  expect(list().style.top).toBe(`${100 + 6 + 2 * 20 - 5 - 100}px`);
+});
+
+it('a list that is taken away', () => {
+  const { area, completion, source, key, list, offer } = fieldOf(LINES);
+  offer();
+  completion.remove();
+  expect(list()).toBeNull();
+  expect(completion.isOpen).toBe(false);
+  source.drop.mockClear();
+  expect(key('ArrowDown')).toBe(false);
+  area.dispatchEvent(new InputEvent('input'));
+  area.blur();
+  expect(source.want).not.toHaveBeenCalled();
+  expect(source.drop).not.toHaveBeenCalled();
 });
