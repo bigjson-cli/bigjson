@@ -7,14 +7,14 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 
-use bigjson::server::testing::{Hooks, field_room, indexed_chunks};
+use bigjson::server::testing::{Gate, Hooks, field_room, indexed_chunks};
 use bigjson_core::limits::PROGRESS_EVENTS_PER_SECOND;
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, again, any_size, errors_in, field_files, fields, folder_of, gated, index,
     indexes_that, listed, logs, logs_from, of, on_the_disk, pass_threads, ready, states, with_logs,
 };
-use support::server::{OpenPassesAtEnd, Place, Server, numbered_lines, wait_until};
+use support::server::{OpenAtEnd, OpenPassesAtEnd, Place, Server, numbered_lines, wait_until};
 use support::session::{indexed, only, state};
 use support::tab::{Tab, each, window};
 
@@ -30,15 +30,14 @@ fn pairs(rows: &[(&str, &str)]) -> Vec<(String, String)> {
 /// The next `index.updated` about a container that `fits`. Those before it are dropped.
 fn updated(tab: &mut Tab, what: &str, fits: impl Fn(&Value) -> bool) -> Value {
     loop {
-        let event = tab.event("index.updated");
+        let event = tab.next_that(what, |message| message["ev"] == "index.updated");
         if fits(&event) {
             return event;
         }
-        assert!(event["ev"] == "index.updated", "{what}");
     }
 }
 
-/// The names of the messages in line.
+/// How many messages of this name are in line.
 fn count_of(tab: &Tab, name: &str) -> usize {
     let messages = tab.waiting.iter();
     messages.filter(|message| message["ev"] == name).count()
@@ -57,7 +56,10 @@ fn a_field_is_indexed() {
     let mut other = server.tab();
     let begun = Instant::now();
     tab.ask("index.create", fields(&file, &root(), &["level"]));
-    let first = tab.event("index.updated");
+    // Before it, one can say that the index of the records is saved now.
+    let first = updated(&mut tab, "the beginning", |event| {
+        event["fields"] != json!([])
+    });
     assert_eq!(
         (&first["file"], &first["container"]),
         (&file["id"], &root())
@@ -154,6 +156,28 @@ fn half_an_index_goes_on() {
     gate.open();
     ready(&mut tab, &file, &root());
     assert_eq!(gate.read(), CHUNKS - 1 - 4);
+}
+
+/// As after a crash between the building and the writing of the state.
+#[test]
+fn an_index_that_the_session_does_not_name_goes() {
+    let (server, mut tab, file) = with_logs(&logs(3), any_size(Hooks::default()));
+    index(&mut tab, &file, &["level"]);
+    let session = only(&server.place).join("session.jsonl");
+    wait_until("the state", || {
+        state(&server.place)["files"][0]["indexed"].is_array()
+    });
+    let before = fs::read(&session).expect("the state");
+    index(&mut tab, &file, &["ts"]);
+    drop(tab);
+    let place = server.stop();
+    let both = field_files(&only(&place)).len();
+    fs::write(&session, before).expect("it is written");
+    let (server, mut tab, file) = again(place, any_size(Hooks::default()));
+    let list = ready(&mut tab, &file, &root());
+    assert_eq!(states(&list), pairs(&[("level", "ready")]));
+    assert!(field_files(&only(&server.place)).len() < both);
+    assert_eq!(field_room(server.running()), Some(on_the_disk(&server)));
 }
 
 #[test]
@@ -340,12 +364,12 @@ fn stopping_and_deleting() {
         chunks("level") == Some(4) && chunks("ts") == Some(4)
     });
     tab.ask("index.stop", of(&file, &root()));
+    // The last event says how much is there.
     let stopped = updated(&mut tab, "the stop", |event| {
-        event["fields"][0]["state"] == "stopped"
+        event["fields"][0]["state"] == "stopped" && event["fields"][0]["share"] == 0.4
     });
     let both = [("level", "stopped"), ("ts", "stopped")];
     assert_eq!(states(&stopped), pairs(&both));
-    assert_eq!(stopped["fields"][0]["share"], 0.4);
     // What is built is used.
     wait_until("the end of the pass", || gate.waiting() == 0);
     let read = gate.read();
@@ -363,6 +387,15 @@ fn stopping_and_deleting() {
         states(indexes) == pairs(&[("level", "stopped"), ("ts", "ready")])
     });
     assert_eq!(gate.read() - read, 5);
+
+    // One that is ready stays as it is.
+    let read = gate.read();
+    let time = listed(&mut tab, &file, &root())["fields"][1]["builtAt"].clone();
+    tab.ask("index.create", fields(&file, &root(), &["ts"]));
+    let list = listed(&mut tab, &file, &root());
+    assert_eq!(states(&list)[1].1, "ready");
+    assert_eq!(list["fields"][1]["builtAt"], time);
+    assert_eq!(gate.read(), read);
 
     // Deleting.
     let session = only(&server.place);
@@ -393,6 +426,31 @@ fn stopping_and_deleting() {
     wait_until("the state", || {
         state(&server.place)["files"][0].get("indexed").is_none()
     });
+}
+
+/// The two are built together from then on: what is there is passed over, and the rest is
+/// read once.
+#[test]
+fn a_later_field_joins_the_build() {
+    const CHUNKS: usize = 30;
+    let (hooks, gate) = gated();
+    let (server, mut tab, file) = with_logs(&logs(CHUNKS as u64), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let id = file["id"].as_u64().expect("a number");
+    tab.ask("index.create", fields(&file, &root(), &["level"]));
+    gate.let_through(3);
+    wait_until("three chunks", || {
+        indexed_chunks(server.running(), id, "level") == Some(3)
+    });
+    tab.ask("index.create", fields(&file, &root(), &["ts"]));
+    let list = listed(&mut tab, &file, &root());
+    let both = [("level", "building"), ("ts", "building")];
+    assert_eq!(states(&list), pairs(&both));
+    gate.open();
+    ready(&mut tab, &file, &root());
+    // What the first build was at can still have gone through the gate.
+    let joined = 3 + (CHUNKS - 1) + pass_threads();
+    assert!(gate.read() <= joined, "{} of {joined}", gate.read());
 }
 
 #[test]
@@ -741,13 +799,50 @@ fn a_list_in_a_changed_document_is_indexed_again() {
     });
     // It is found again after a new start, too.
     drop(tab);
-    let server = server
-        .stop()
-        .start_with(&args[..2], any_size(Hooks::default()));
-    let file = indexed(&server)["files"][0].clone();
+    let gate = Gate::new();
+    let hooks = any_size(Hooks {
+        index_gate: Some(gate.clone()),
+        ..Hooks::default()
+    });
+    let server = server.stop().start_with(&args[..2], hooks);
+    let _open = OpenAtEnd(gate.clone());
+    // Until the document is indexed, nobody knows the list. That is no failure.
+    wait_until("the index of the document", || gate.waiting() == 1);
     let mut tab = server.tab();
+    tab.settle();
+    gate.open();
+    let file = indexed(&server)["files"][0].clone();
     ready(&mut tab, &file, &moved);
     assert_eq!(field_room(server.running()), Some(on_the_disk(&server)));
+}
+
+/// The index of a list is ready, and nothing follows the file for it. It must not answer for
+/// the file as it was.
+#[test]
+fn a_list_in_a_changed_file_is_read() {
+    let place = Place::new();
+    let text = with_a_list("a");
+    place.write("a.json", &text);
+    let args = ["--session", "a", "a.json"];
+    let server = place.start_with(&args, any_size(Hooks::default()));
+    let file = indexed(&server)["files"][0].clone();
+    let mut tab = server.tab();
+    let orders = orders_in(&text);
+    tab.ask("index.create", fields(&file, &orders, &["id"]));
+    ready(&mut tab, &file, &orders);
+    let count = |tab: &mut Tab, text: &str| {
+        let view = tab.filter_in(&file, orders.clone(), text);
+        let count = tab.counted(&view);
+        (count["matched"].clone(), count.get("fromIndex").is_some())
+    };
+    assert_eq!(count(&mut tab, "id > 90"), (json!(10), true));
+    overwrite(
+        &server,
+        "a.json",
+        &text.replace("{\"id\":95}", "{\"id\":15}"),
+    );
+    assert_eq!(tab.event("file.changed")["what"], "changed");
+    assert_eq!(count(&mut tab, "id > 89 and id != 90"), (json!(9), false));
 }
 
 #[test]

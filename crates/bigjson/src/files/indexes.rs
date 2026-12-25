@@ -1047,8 +1047,24 @@ impl Files {
             }
             state.opened = Some(opened.clone());
         }
+        Self::remove_unwanted(indexed, &opened);
         indexed.serve(&opened);
         Ok(opened)
+    }
+
+    /// Deletes the indexes that the session does not name. A crash can leave one, just after
+    /// it was asked for. Nobody else would ever give back its room.
+    fn remove_unwanted(indexed: &Indexed, opened: &Opened) {
+        for index in opened.indexes.list() {
+            let is_wanted = indexed.at(opened.epoch, |state| {
+                state.fields.iter().any(|field| field.path == index.field)
+            });
+            if is_wanted == Some(false)
+                && let Err(error) = opened.indexes.remove(&index.field)
+            {
+                tracing::warn!("An index that nobody needs stays: {error}");
+            }
+        }
     }
 
     /// Finds out how much of the wanted indexes lies on the disk. One that is complete is
@@ -1620,18 +1636,20 @@ impl Files {
                 if state.is_over || file.is_closed() {
                     return Err(not_open("file"));
                 }
+                let mut is_any = false;
                 for field in &wanted {
                     match state.fields.iter_mut().find(|it| it.path == *field) {
+                        // It stays as it is.
+                        Some(known) if known.state == IndexState::Ready => continue,
                         Some(known) => {
-                            if known.state != IndexState::Ready {
-                                known.state = IndexState::Building;
-                                known.message = None;
-                            }
+                            known.state = IndexState::Building;
+                            known.message = None;
                         }
                         None => state.fields.push(Field::new(field.clone())),
                     }
+                    is_any = true;
                 }
-                state.is_stale = true;
+                state.is_stale |= is_any;
             }
             Self::change_state_of(&current, &key, path, |fields| {
                 for field in wanted.iter().map(ToString::to_string) {
@@ -1667,11 +1685,18 @@ impl Files {
                 state.opened.clone(),
             )
         };
+        let track = gone.0.as_ref().map(|run| Arc::clone(&run.track));
         drop(gone);
-        if let Some(opened) = opened
-            && let Err(error) = opened.indexes.save()
-        {
-            tracing::warn!("The list of an index is not written: {error}");
+        if let Some(opened) = opened {
+            // More can have been built since the last look.
+            let list = opened.indexes.list();
+            let chunks = track.map(|track| track.chunks());
+            let known = chunks.filter(|chunks| chunks.complete);
+            let known = known.map(|chunks| chunks.known);
+            indexed.at(opened.epoch, |state| state.take_in(&list, known));
+            if let Err(error) = opened.indexes.save() {
+                tracing::warn!("The list of an index is not written: {error}");
+            }
         }
         // Those that are ready go on with the file.
         indexed.wake();
@@ -1963,6 +1988,70 @@ mod tests {
             !files.fields().are_open_below(Path::new("/")),
             "something is open"
         );
+    }
+
+    /// Two of them would write into the same files.
+    #[test]
+    fn a_folder_has_its_indexes_open_once() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let text = "{\"a\":1}\n".repeat(600_000);
+        let (_folder, files, file) = in_session(any_size(), &text);
+        create(&files, &file, &["a"]);
+        wait_for(&file, &[("a", IndexState::Ready)]);
+        let (fields, root) = (files.fields(), path::ContainerPath::File);
+        let folder = file.index_folder().expect("a folder");
+        let first = fields.open(&folder, &root);
+        assert!(Arc::ptr_eq(&first, &fields.open(&folder, &root)));
+        let below = folder.path().parent().expect("a folder");
+        assert!(fields.are_open_below(below));
+        // Read again, the file has the same ones, also when a thread still holds them.
+        let again = files.reload(file.id(), None).expect("it is read");
+        assert!(again.index_folder().is_some());
+        wait_for(&again, &[("a", IndexState::Ready)]);
+        let indexed = again.indexed(&ContainerPath(Vec::new())).expect("a file");
+        let opened = lock(&indexed.state).opened.clone().expect("it is open");
+        assert!(Arc::ptr_eq(&first, &opened.indexes));
+        // A new folder has others, and the room of the old ones is free at once.
+        assert!(fields.used() > Some(0));
+        let new = fields.clear(&folder).expect("it is cleared");
+        assert_eq!(fields.used(), Some(0));
+        assert!(!Arc::ptr_eq(&first, &fields.open(&new, &root)));
+        drop((first, opened));
+        files.stop();
+        assert!(!fields.are_open_below(below));
+    }
+
+    /// The test of a filter lives as long as its result, and must not keep the indexes.
+    #[test]
+    fn a_reader_can_be_taken_back() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let text = "{\"a\":1}\n".repeat(600_000);
+        let (_folder, files, file) = in_session(any_size(), &text);
+        let reader = files.reader_for(&file.root).expect("a place for one");
+        let condition = bigjson_core::cond::compile("a == 1").expect("it compiles");
+        let ask = || reader.get(|question| Some(question(&condition)));
+        assert!(ask().is_none(), "nothing is there yet");
+        create(&files, &file, &["a"]);
+        wait_for(&file, &[("a", IndexState::Ready)]);
+        assert!(ask().is_some());
+        // The same one, until something changes.
+        let same = [ask(), ask()].map(|reader| reader.expect("a reader"));
+        assert!(Arc::ptr_eq(&same[0], &same[1]));
+        drop(same);
+        // One whose condition is gone is asked again later.
+        let now = lock(&reader.served.now).clone();
+        reader.served.change(now);
+        assert!(reader.get(|_| None).is_none());
+        assert!(ask().is_some());
+        files.close(file.id()).expect("it is open");
+        assert!(ask().is_none());
+        assert!(
+            !files.fields().are_open_below(Path::new("/")),
+            "a reader holds them"
+        );
+        files.stop();
     }
 
     /// The session can change while a thread looks at the disk. What it has found is about
