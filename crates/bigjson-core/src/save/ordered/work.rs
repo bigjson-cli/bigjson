@@ -214,9 +214,9 @@ impl Work<'_> {
         let records = self.make_walked(
             chunk,
             &mut |position, record| {
-                // Also those of a walk that has begun anew.
                 while positions.next_if(|&wanted| wanted < position).is_some() {}
-                if positions.next_if_eq(&position).is_none() {
+                // It stays there: a walk that begins anew asks for the same one again.
+                if positions.peek() != Some(&position) {
                     return Ok(Asked::Skip);
                 }
                 these.ask(position, record, end)
@@ -276,7 +276,8 @@ impl Work<'_> {
     }
 
     /// Walks over the chunk and takes the records that `ask` wants. Gives the number of
-    /// records in the chunk.
+    /// records in the chunk. `ask` is asked in the order of the file, and it can be asked
+    /// for the same record twice, one time after the other.
     fn make_walked(
         &self,
         chunk: &Chunk,

@@ -522,35 +522,52 @@ fn memory_stays_bounded() {
 /// A thread that waits for its turn holds no lock that the first one needs.
 #[test]
 fn large_records_do_not_wait_for_each_other() {
-    let large = |number: u8| {
-        let mut text = vec![b'0' + number; 17 * MIB as usize];
-        text.push(b'\n');
-        text
+    // The first chunk has a small record, and then large ones.
+    let digits = |number: usize| {
+        let count = if number == 0 { 1 } else { 17 * MIB as usize };
+        char::from(b'0' + number as u8).to_string().repeat(count)
     };
-    // The first chunk has a small record, and then a large one.
-    let mut text = b"0\n".to_vec();
-    (1..8).for_each(|number| text.extend(large(number)));
-    let cut = Arc::new(Cut::new(lines(text.clone()), 4));
-    let kept = Kept::default();
-    let maker = make(|record, out, _| {
-        let text = record.text.expect("it is read");
-        if text == b"0" {
-            // The second chunk has made more than it may keep, and its walk has the lock
-            // for its next record.
-            cut.alone
-                .wait_for(2, "the second record of the second chunk");
-        }
-        let made = copy(record, out);
-        kept.make(text.len() + 1);
-        Ok(made)
-    });
-    let export = Export::new(Arc::clone(&cut), &maker).threads(2);
-    let mut found = Vec::new();
-    let done = export.to(To::Stream(&mut found), &mut |_| (), &mut || Ok(()));
-    assert_eq!(done.expect("it is written"), counted(8));
-    assert!(found == text, "the bytes are others");
-    // No record was given to the maker twice.
-    assert_eq!(kept.made.load(Ordering::SeqCst), text.len() as u64);
+    let expected: String = (0..8).map(|number| digits(number) + "\n").collect();
+    let members = (0..8).map(|number| format!("\"{number}\":\"{}\"", digits(number)));
+    let object = format!("{{{}}}", members.collect::<Vec<_>>().join(","));
+    // A pass that knows all matches of an object leads to a walk that passes over others.
+    for (container, is_known) in [(lines(expected.clone()), false), (document(object), true)] {
+        let cut = Arc::new(Cut::new(container, 4));
+        let shared: Arc<dyn Container> = cut.clone();
+        let test = ByCondition::of("$bytes > 0");
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        let filtered = open(&passes, &shared, "$bytes > 0");
+        assert_eq!(wait_until_done(&filtered).matched, 8);
+        let locked_before = cut.alone.count();
+        let kept = Kept::default();
+        let maker = make(|record, out, _| {
+            let text = record.text.expect("it is read");
+            let text = text.strip_prefix(b"\"").unwrap_or(text);
+            let text = text.strip_suffix(b"\"").unwrap_or(text);
+            if text == b"0" {
+                // The second chunk has made more than it may keep, and its walk has the
+                // lock for its next record.
+                let what = "the second record of the second chunk";
+                cut.alone.wait_for(locked_before + 2, what);
+            }
+            out.extend(text);
+            out.push(b'\n');
+            kept.make(text.len() + 1);
+            Ok(Made::Outputs(1))
+        });
+        let known = Choice::Matching {
+            test: &*test,
+            known: Some(&filtered),
+        };
+        let choice = if is_known { known } else { Choice::Every };
+        let export = Export::new(Arc::clone(&cut), &maker);
+        let (done, found) = export.choice(choice).threads(2).text();
+        assert_eq!(done, counted(8));
+        assert!(found == expected, "the bytes are others");
+        // No record was given to the maker twice.
+        assert_eq!(kept.made.load(Ordering::SeqCst), expected.len() as u64);
+    }
 }
 
 #[test]
