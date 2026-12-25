@@ -14,6 +14,10 @@ use crate::limits::MIB;
 
 /// How much of its outputs each thread may keep until they are written, besides the
 /// outputs of one record.
+///
+/// Measured (`benches/export.rs`): with 1 or 2 MiB three threads stand still for each
+/// other and take up to 1.7 times as long, with 4 to 16 MiB they do not. An output can be
+/// larger than its record, so it is not the smallest of these.
 const KEPT_BYTES: usize = 8 * MIB as usize;
 
 /// A thread hands over its outputs when it has so many of them.

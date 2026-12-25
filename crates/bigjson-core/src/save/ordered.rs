@@ -7,6 +7,7 @@
 //! ([`desk`]).
 
 mod desk;
+mod preview;
 #[cfg(test)]
 mod tests;
 mod work;
@@ -28,6 +29,7 @@ use crate::container::Container;
 use crate::error::Error;
 use crate::kind::FileKind;
 use crate::pass::{Candidate, Filtered, RecordTest};
+use crate::scan::validate_within;
 use crate::span::Span;
 use crate::table::Frame;
 
@@ -62,7 +64,8 @@ pub enum Made {
 }
 
 /// Writes records as [`export`](super::export) does. For the preview of an export
-/// without a query.
+/// without a query. A record that is not read for its size is [`Made::Failed`], which is
+/// the one difference.
 pub struct AsIs(pub FileKind);
 
 impl Maker for AsIs {
@@ -72,11 +75,32 @@ impl Maker for AsIs {
 
     fn make(
         &self,
-        _record: &Candidate<'_>,
-        _out: &mut Vec<u8>,
-        _cancel: &Cancel,
+        record: &Candidate<'_>,
+        out: &mut Vec<u8>,
+        cancel: &Cancel,
     ) -> Result<Made, Error> {
-        Err(Error::Fault)
+        let Some(text) = record.text else {
+            return Ok(Made::Failed);
+        };
+        match self.0 {
+            FileKind::Jsonl => {
+                let start = out.len();
+                out.extend_from_slice(text);
+                records::on_one_line(&mut out[start..]);
+                out.push(b'\n');
+            }
+            FileKind::Json => {
+                if validate_within(text, Some(cancel))
+                    .ok_or(Error::Cancelled)?
+                    .is_err()
+                {
+                    return Ok(Made::Broken);
+                }
+                out.extend_from_slice(b",\n");
+                out.extend_from_slice(text);
+            }
+        }
+        Ok(Made::Outputs(1))
     }
 }
 
@@ -395,12 +419,12 @@ pub struct Preview {
 ///
 /// Those of `matches` and of the maker, and why a record cannot be read.
 pub fn first_outputs(
-    _container: &dyn Container,
-    _matches: &mut dyn Matching,
-    _maker: &dyn Maker,
-    _frame: &Frame,
-    _most: First,
-    _cancel: &Cancel,
+    container: &dyn Container,
+    matches: &mut dyn Matching,
+    maker: &dyn Maker,
+    frame: &Frame,
+    most: First,
+    cancel: &Cancel,
 ) -> Result<Preview, Error> {
-    Err(Error::Fault)
+    preview::first_outputs(container, matches, maker, frame, most, cancel)
 }

@@ -393,6 +393,17 @@ pub fn of_json() -> Frame {
     }
 }
 
+/// `line_end` as in CSV or TSV.
+pub fn of_table(line_end: &str) -> Frame {
+    let head = format!("\u{feff}a{line_end}").into_bytes();
+    Frame {
+        empty: head.clone(),
+        head,
+        lead: b"",
+        tail: b"",
+    }
+}
+
 /// A test that does some chunks as a whole, and leaves some records of them open.
 pub struct Whole {
     pub test: Arc<dyn RecordTest>,

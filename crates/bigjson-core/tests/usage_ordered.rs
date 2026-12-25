@@ -24,7 +24,8 @@ use bigjson_core::kind::{ContainerKind, FileKind};
 use bigjson_core::limits::{CHUNK_BYTES, MIB};
 use bigjson_core::pass::{Candidate, Passes, RecordTest, Verdict};
 use bigjson_core::save::{
-    Choice, Counted, Made, Maker, Matching, Ordered, To, export, export_made, export_to,
+    AsIs, Choice, Counted, First, Made, Maker, Matching, Ordered, Preview, To, export, export_made,
+    export_to, first_outputs,
 };
 use bigjson_core::scan::validate;
 use bigjson_core::source::{Identity, ReadAt};
@@ -968,7 +969,10 @@ fn a_stream_gets_the_same_bytes() {
                 assert!(told.is_sorted_by(|one, next| one < next), "{told:?}");
                 assert!(told[0] > 0.0);
                 assert_eq!(told.last(), Some(&1.0));
-                done.expect("it is written")
+                let done = done.expect("it is written");
+                // Now and then, and not only at the end.
+                assert!(done.records < 1_000 || told.len() > 100);
+                done
             };
             let mut stream = Vec::new();
             let done = to(To::Stream(&mut stream));
@@ -1165,6 +1169,306 @@ fn a_stream_that_is_slow() {
         let most = threads * (KEPT_BYTES + one_output);
         assert!(kept.most() <= most, "{threads}: {} of {most}", kept.most());
     }
+}
+
+/// Writes a record as many times as its first byte says, in the form of a frame.
+fn times(frame: &Frame) -> impl Maker + use<> {
+    let lead = frame.lead;
+    let end = match (&frame.head[..], lead) {
+        (_, b",\n") => "",
+        (head, _) if head.ends_with(b"\r\n") => "\r\n",
+        _ => "\n",
+    };
+    make(
+        move |record: &Candidate<'_>, out: &mut Vec<u8>, _: &Cancel| {
+            let Some(text) = record.text else {
+                return Ok(Made::Failed);
+            };
+            let count = match text.first() {
+                Some(b'!') => return Ok(Made::Broken),
+                Some(b'?') => return Ok(Made::Failed),
+                Some(digit) => u64::from(digit - b'0'),
+                None => 0,
+            };
+            for number in 0..count {
+                out.extend(lead);
+                if end == "\r\n" {
+                    // A cell with a line end in it, and quotes.
+                    out.extend(format!("{number},\"a\"\"\r\n\"\"b\",").as_bytes());
+                }
+                out.extend(text);
+                out.extend(end.as_bytes());
+            }
+            Ok(Made::Outputs(count))
+        },
+    )
+}
+
+fn frames() -> [Frame; 4] {
+    [of_lines(), of_json(), of_table("\r\n"), of_table("\n")]
+}
+
+/// The first outputs of a container.
+#[track_caller]
+fn first(container: &dyn Container, maker: &dyn Maker, frame: &Frame, most: First) -> Preview {
+    let mut matches = List::of(container);
+    let cancel = Cancel::new();
+    first_outputs(container, &mut matches, maker, frame, most, &cancel).expect("it reads")
+}
+
+const PLENTY: First = First {
+    records: 1_000,
+    outputs: 1_000,
+    bytes: MIB,
+};
+
+#[test]
+fn a_preview_is_the_beginning_of_the_export() {
+    let texts = ["1a\n0\n!\n3b\n\n?\n2c\n1d", "0\n!\n0", ""];
+    for text in texts {
+        let container = lines(text);
+        for frame in frames() {
+            let maker = times(&frame);
+            let export = Export::of(Arc::clone(&container), &maker).frame(frame.clone());
+            let (done, whole) = export.text();
+            let all = first(&*container, &maker, &frame, PLENTY);
+            // All but the end.
+            let end = if done.outputs == 0 { b"" } else { frame.tail };
+            let end = std::str::from_utf8(end).expect("UTF-8");
+            assert_eq!(all.text.clone() + end, whole);
+            assert!(all.is_all);
+            assert_eq!(all.outputs, done.outputs);
+            assert_eq!((all.skipped, all.failed), (done.skipped, done.failed));
+            assert_eq!(all.looked, text.lines().count() as u64);
+            // And any part of it.
+            for outputs in 1..=done.outputs {
+                let most = First { outputs, ..PLENTY };
+                let part = first(&*container, &maker, &frame, most);
+                assert_eq!(part.outputs, outputs);
+                assert!(whole.starts_with(&part.text), "{:?}", part.text);
+                // A whole output ends with the text of its record.
+                let is_letter = |last: char| last.is_ascii_alphabetic();
+                assert!(part.text.trim_end().ends_with(is_letter), "{:?}", part.text);
+                assert!(!part.is_all);
+                if outputs == done.outputs {
+                    assert_eq!(part.text, all.text);
+                } else {
+                    assert!(part.text.len() < all.text.len());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_preview_ends_at_its_limits() {
+    let container = lines("1a\n0\n3b\n1cé\n1d\n");
+    let of = |maker: &dyn Maker, frame: &Frame, most| {
+        let found = first(&*container, maker, frame, most);
+        (found.text, found.outputs, found.looked, found.is_all)
+    };
+    let frame = of_lines();
+    let maker = times(&frame);
+    let of_text = |most| of(&maker, &frame, most);
+    let text = |text: &str, outputs, looked, is_all| (text.to_owned(), outputs, looked, is_all);
+    // Records.
+    let records = |records| First { records, ..PLENTY };
+    assert_eq!(of_text(records(0)), text("", 0, 0, false));
+    assert_eq!(of_text(records(2)), text("1a\n", 1, 2, false));
+    assert_eq!(
+        of_text(records(4)),
+        text("1a\n3b\n3b\n3b\n1cé\n", 5, 4, false)
+    );
+    // Nobody has asked whether there are more.
+    assert!(!of_text(records(5)).3);
+    assert!(of_text(records(6)).3);
+    // Outputs, also between those of one record.
+    let outputs = |outputs| First { outputs, ..PLENTY };
+    assert_eq!(of_text(outputs(0)), text("", 0, 0, false));
+    assert_eq!(of_text(outputs(3)), text("1a\n3b\n3b\n", 3, 3, false));
+    // Bytes. The mark takes three.
+    let bytes = |bytes| First { bytes, ..PLENTY };
+    assert_eq!(
+        of_text(bytes(100)),
+        text("1a\n3b\n3b\n3b\n1cé\n1d\n", 6, 5, true)
+    );
+    assert_eq!(
+        of_text(bytes(20)),
+        text("1a\n3b\n3b\n3b\n1cé\n1d\n", 6, 5, false)
+    );
+    assert_eq!(
+        of_text(bytes(19)),
+        text("1a\n3b\n3b\n3b\n1cé…", 5, 5, false)
+    );
+    // In the middle of the character of two bytes.
+    assert_eq!(of_text(bytes(18)), text("1a\n3b\n3b\n3b\n1c…", 5, 5, false));
+    assert_eq!(of_text(bytes(16)), text("1a\n3b\n3b\n3b\n1…", 5, 4, false));
+    assert_eq!(of_text(bytes(5)), text("1a…", 1, 3, false));
+    assert_eq!(of_text(bytes(3)), text("1a\n", 1, 1, false));
+
+    // A head that is longer than all may be.
+    let frame = of_table("\r\n");
+    let maker = times(&frame);
+    assert_eq!(of(&maker, &frame, bytes(5)), text("…", 0, 0, false));
+    // One that leaves no room for an output is all that is shown.
+    assert_eq!(
+        of(&maker, &frame, records(0)),
+        text("\u{feff}a\r\n", 0, 0, false)
+    );
+
+    // Bytes that are not UTF-8 are shown as elsewhere.
+    let broken = lines(b"1\xff\n".to_vec());
+    let found = first(&*broken, &times(&of_lines()), &of_lines(), PLENTY);
+    assert_eq!((found.text.as_str(), found.outputs), ("1\u{fffd}\n", 1));
+}
+
+#[test]
+fn a_preview_asks_for_no_more_than_it_needs() {
+    struct Counts<'a>(List, usize, &'a Cancel);
+    impl Matching for Counts<'_> {
+        fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Record>>, Error> {
+            self.1 += 1;
+            if self.1 == 4 {
+                self.2.cancel();
+            }
+            self.0.next(cancel)
+        }
+    }
+    // Three records in each answer.
+    let container = lines("1a\n".repeat(30));
+    let maker = times(&of_lines());
+    let of = |most| {
+        let cancel = Cancel::new();
+        let mut matches = Counts(List::of(&*container), 0, &cancel);
+        let found = first_outputs(
+            &*container,
+            &mut matches,
+            &maker,
+            &of_lines(),
+            most,
+            &cancel,
+        );
+        (found, matches.1)
+    };
+    for (most, asked) in [
+        (
+            First {
+                records: 0,
+                ..PLENTY
+            },
+            0,
+        ),
+        (
+            First {
+                records: 3,
+                ..PLENTY
+            },
+            1,
+        ),
+        (
+            First {
+                records: 4,
+                ..PLENTY
+            },
+            2,
+        ),
+        (
+            First {
+                outputs: 6,
+                ..PLENTY
+            },
+            2,
+        ),
+        (First { bytes: 9, ..PLENTY }, 1),
+        (
+            First {
+                bytes: 10,
+                ..PLENTY
+            },
+            2,
+        ),
+    ] {
+        let (found, count) = of(most);
+        found.expect("it reads");
+        assert_eq!(count, asked, "{most:?}");
+    }
+    // The signal.
+    let (found, count) = of(PLENTY);
+    assert!(matches!(found, Err(Error::Cancelled)), "{found:?}");
+    assert_eq!(count, 4);
+}
+
+#[test]
+fn a_preview_leaves_out_what_an_export_leaves_out() {
+    let mut text = b"[1]\n[2\n".to_vec();
+    text.extend(b"\"".iter().chain(&vec![b'x'; 65 * MIB as usize]));
+    text.extend(b"\"\n[3]");
+    let container = lines(text);
+    let first_of = |kind, frame: Frame| {
+        let found = first(&*container, &AsIs(kind), &frame, PLENTY);
+        assert_eq!((found.looked, found.is_all), (4, true));
+        (found.text, found.outputs, found.skipped, found.failed)
+    };
+    let of_json = first_of(FileKind::Json, of_json());
+    assert_eq!(of_json, ("[\n[1],\n[3]".to_owned(), 2, 1, 1));
+    let of_lines_ = first_of(FileKind::Jsonl, of_lines());
+    assert_eq!(of_lines_, ("[1]\n[2\n[3]\n".to_owned(), 3, 0, 1));
+
+    // The names of members and the numbers reach the maker.
+    let object = document("{\"a\\u0062\": 1, \"c\": [\n2]}");
+    let maker = Make {
+        make: |record: &Candidate<'_>, out: &mut Vec<u8>, _: &Cancel| {
+            let (number, key) = (record.number, record.key);
+            out.extend(format!("{number:?} {key:?} {}\n", record.bytes).as_bytes());
+            Ok(Made::Outputs(1))
+        },
+        needs_number: true,
+    };
+    let found = first(&*object, &maker, &of_lines(), PLENTY);
+    assert_eq!(
+        found.text,
+        "Some(1) Some(\"ab\") 1\nSome(2) Some(\"c\") 4\n"
+    );
+}
+
+/// The same records with a maker and without one.
+#[track_caller]
+fn assert_as_export(container: &Arc<dyn Container>, records_in_a_chunk: usize, threads: usize) {
+    for (format, frame) in [(FileKind::Jsonl, of_lines()), (FileKind::Json, of_json())] {
+        let maker = AsIs(format);
+        let cut = Cut::new(Arc::clone(container), records_in_a_chunk);
+        let export = Export::new(Arc::new(cut), &maker).frame(frame);
+        let (done, made) = export.threads(threads).bytes();
+        let mut stream = Vec::new();
+        let old = export_to(
+            &**container,
+            &mut List::of(&**container),
+            format,
+            To::Stream(&mut stream),
+            &mut |_| (),
+            &Cancel::new(),
+        );
+        let old = old.expect("it is written");
+        assert_eq!((done.outputs, done.skipped), (old.records, old.skipped));
+        assert_eq!((done.failed, done.first_failed), (0, None));
+        assert!(made == stream, "other bytes as {format:?}");
+    }
+}
+
+#[test]
+fn large_records_as_they_are_equal_export() {
+    let large = |bytes: u64| {
+        let mut text = vec![b'x'; bytes as usize];
+        (text[0], text[bytes as usize - 1]) = (b'"', b'"');
+        text
+    };
+    let mut text = b"1\n".to_vec();
+    // The last one is as large as a record may be.
+    for bytes in [17 * MIB, 64 * MIB] {
+        text.extend(large(bytes));
+        text.extend(b"\n\"broken\n");
+    }
+    assert_as_export(&lines(text), 2, 2);
 }
 
 /// Pieces of a record that the conditions below look at.
@@ -1391,4 +1695,20 @@ fn a_tested_chunk_is_not_walked() {
     let mut picked = lock(&cut.picked).clone();
     picked.sort_unstable();
     assert_eq!(picked, [1, 2]);
+}
+
+proptest! {
+    #[test]
+    fn records_as_they_are_equal_export(
+        file in files(),
+        spaces in generated::spaces(),
+        items in prop::collection::vec(generated::json(), 0..20),
+        records_in_a_chunk in 1..9_usize,
+        threads in 1..=3_usize,
+    ) {
+        assert_as_export(&file.open(), records_in_a_chunk, threads);
+        // Records over several lines.
+        let list = document(generated::Json::List(items).spaced(&spaces));
+        assert_as_export(&list, records_in_a_chunk, threads);
+    }
 }
