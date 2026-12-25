@@ -53,7 +53,8 @@ async function exporting({ file = lines(), filter = 'n >= 0', isReadOnly, isCoun
     backend.push({ ev: 'view.count', view, ...start, elapsed: 1, ticks: [], ...facts });
   };
   if (isCounting) count({ matched: 5 });
-  else await until(() => session.place?.count?.done === true, 'the count');
+  else if (filter) await until(() => session.place?.count?.done === true, 'the count');
+  else await until(() => !($('bulk-edit') as HTMLButtonElement).disabled, 'the button');
   const dialogs = () => [...document.querySelectorAll('dialog')];
   const dialog = () => dialogs()[0] as HTMLDialogElement;
   const names = (within: ParentNode) =>
@@ -68,7 +69,7 @@ async function exporting({ file = lines(), filter = 'n >= 0', isReadOnly, isCoun
       input.dispatchEvent(new Event('input', { bubbles: true }));
     },
     choose: (format: string) => {
-      const select = dialog().querySelector('select') as HTMLSelectElement;
+      const select = dialog().querySelector('select.format') as HTMLSelectElement;
       select.value = format;
       select.dispatchEvent(new Event('change', { bubbles: true }));
     },
@@ -97,16 +98,20 @@ it('the button waits for a match', async () => {
   count({ matched: 1 });
   expect(isOff()).toBe(false);
   await session.setFilter('');
-  expect(isOff()).toBe(true);
+  await until(() => session.place?.windows !== null, 'the view without a filter');
+  expect(isOff()).toBe(false);
 });
 
 it('the format changes the extension', async () => {
-  const { path, choose, type, says, click, exports } = await exporting();
+  const { path, choose, type, says, click, exports, dialog } = await exporting();
   expect(says()).toContain('Where n >= 0');
   expect(path().value).toBe('/data/logs/events.filtered.jsonl');
-  expect([...document.querySelectorAll('dialog option')].map(({ textContent }) => textContent)).toEqual([
+  const formats = dialog().querySelectorAll('select.format option');
+  expect([...formats].map(({ textContent }) => textContent)).toEqual([
     'JSONL, one record per line',
     'JSON array',
+    'CSV, a table with commas',
+    'TSV, a table with tabs',
   ]);
   choose('json');
   expect(path().value).toBe('/data/logs/events.filtered.json');
@@ -461,6 +466,68 @@ describe('the end of a stopped export', () => {
     expect([dialogs().length, toast()]).toEqual([0, null]);
     expect(link).not.toHaveBeenCalled();
   });
+});
+
+it('every list can be exported', async () => {
+  const isOff = () => ($('bulk-edit') as HTMLButtonElement).disabled;
+  const top = (dialog: HTMLElement) => [
+    dialog.getAttribute('aria-label'),
+    ...[...dialog.querySelectorAll('p.where-line')].map(({ textContent }) => textContent),
+  ];
+  const all = await exporting({ filter: '' });
+  expect([isOff(), ...top(all.dialog())]).toEqual([false, 'Export records', 'All records']);
+  expect(all.path().value).toBe('/data/logs/events.export.jsonl');
+  expect(all.says()).toContain('20 records to export');
+  expect(all.says()).not.toContain('so far');
+  closePages();
+
+  const some = await exporting();
+  expect([isOff(), ...top(some.dialog())]).toEqual([false, 'Export matching records', 'Where n >= 0']);
+  await some.click('Cancel');
+  await some.session.setFilter('n > 999');
+  await until(() => some.session.place?.count?.done === true, 'the count of none');
+  expect(isOff()).toBe(true);
+  closePages();
+
+  await openPage({ samples: [] });
+  expect(isOff()).toBe(true);
+});
+
+it('a stage is a filtered list', async () => {
+  const { session, backend, dialog, click, says, path } = await exporting();
+  noteChains(backend);
+  await click('Cancel');
+  await putOnStage(session, [{ id: 1, name: 'some', text: 'n > 3' }], 1);
+  await session.setFilter('');
+  await until(() => session.place?.count?.done === true, 'the count of the stage');
+  $('bulk-edit').click();
+  expect(dialog().getAttribute('aria-label')).toBe('Export matching records');
+  expect(path().value).toBe('/data/logs/events.filtered.jsonl');
+  expect(says()).toContain(`${session.place?.count?.matched} records to export`);
+  expect(dialog().querySelectorAll('p.where-line:not(.stage-line)')).toHaveLength(0);
+});
+
+it('the ending follows the format', async () => {
+  const { path, choose, type, dialog } = await exporting();
+  for (const format of ['json', 'csv', 'tsv', 'jsonl']) {
+    choose(format);
+    expect(path().value).toBe(`/data/logs/events.filtered.${format}`);
+  }
+  for (const other of ['jsonl', 'NDJSON', 'json', 'csv', 'Tsv']) {
+    type(`/data/a.${other}`);
+    choose('csv');
+    expect(path().value).toBe('/data/a.csv');
+    choose('jsonl');
+  }
+  // Written by hand: nothing is added to a name that ends in none of the five.
+  for (const typed of ['/data/matches', '/data/matches.txt', '/data.json/matches', 'x.csv.gz']) {
+    type(typed);
+    for (const format of ['json', 'csv', 'tsv', 'jsonl']) {
+      choose(format);
+      expect(path().value).toBe(typed);
+    }
+  }
+  expect(dialog()).toBeDefined();
 });
 
 it('the export says in which stage it is', async () => {

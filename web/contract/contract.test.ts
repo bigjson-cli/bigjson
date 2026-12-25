@@ -333,7 +333,7 @@ describe('the demo server and the program', () => {
         const answer = await program.tab.ask('export', { view: view.id, format: 'jsonl' });
         if (!('download' in answer)) throw new Error('No download');
         const stored = await program.downloadName(answer.download);
-        expect(stored, name).toBe(suggestedName(name));
+        expect(stored, name).toBe(suggestedName(name, 'jsonl', true));
       }
     } finally {
       await rm(folder, { recursive: true, force: true });
