@@ -18,7 +18,7 @@ import { Refusal } from './handler.ts';
 import { FILTER_BYTES, STAGE_DEPTH, STAGE_NAME_CHARS, STAGE_TEXTS_BYTES, STAGES } from './limits.ts';
 import { type Node, parse, QueryError, tokenize } from './query.ts';
 import type { DemoFile, DemoServer } from './server.ts';
-import { isBlank, utf8Length } from './text.ts';
+import { utf8Length } from './text.ts';
 
 // ------------------------------------------------------------------ the trees
 
@@ -36,6 +36,11 @@ const TOO_DEEP = `A chain has at most ${STAGE_DEPTH} stages`;
 const refused = (message: string) => new Refusal('stage_refused', message);
 const isRest = ({ rest }: StageFilter) => rest ?? false;
 const isName = (name: string) => name !== '' && [...name].length <= STAGE_NAME_CHARS && !/\p{Cc}/u.test(name);
+/**
+ * A name without the white space around it, as Rust sees it. That of `trim` is the one of the
+ * language of filters: "next line" is none there, and the byte-order mark is.
+ */
+const trimmedName = (name: string) => name.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
 const bytesOf = ({ text, name = '' }: Stage) => utf8Length(text) + utf8Length(name);
 
 /** The trees of the open files, by the id of the file and the path of the container. */
@@ -53,11 +58,18 @@ export class DemoStages {
     return this.#treeOf(file, container).stages;
   }
 
-  /** Throws a `Refusal`. */
-  change(file: DemoFile, container: ContainerPath, change: StageChange): StagesAnswer {
+  /** Throws a `Refusal`. `lookForList` throws one when the file has no such list. */
+  change(
+    file: DemoFile,
+    container: ContainerPath,
+    change: StageChange,
+    lookForList: () => void = () => {},
+  ): StagesAnswer {
     const tree = this.#treeOf(file, container);
-    // A filter that cannot be read is refused before anybody looks at the tree.
+    // A filter that cannot be read is refused before anybody looks at the file or the tree.
     if ('text' in change) check(change.text);
+    // Stages that are there can always be deleted.
+    if (change.kind !== 'delete') lookForList();
     const answer = changed(tree, change);
     if (answer.stages !== tree.stages) {
       const bytes = answer.stages.reduce((sum, stage) => sum + bytesOf(stage), 0);
@@ -185,7 +197,7 @@ function changed({ stages, last }: Tree, change: StageChange) {
     }
     case 'rename': {
       const stage = stageOf(change.stage);
-      const name = change.name?.trim() ?? '';
+      const name = trimmedName(change.name ?? '');
       if (name !== '' && !isName(name)) {
         throw new Refusal('bad_name', `A name has 1 to ${STAGE_NAME_CHARS} characters`);
       }
@@ -207,7 +219,8 @@ export function makeSound(stages: readonly SessionStage[]): SessionStage[] {
   const levels = new Map<StageId, number>();
   const filters = new Set<string>();
   let bytes = 0;
-  for (const { name, ...stage } of stages) {
+  for (const { name: given, ...stage } of stages) {
+    const name = given === undefined ? undefined : trimmedName(given);
     const { id, parent } = stage;
     const text = stage.text.trim();
     const above = parent === undefined ? 0 : levels.get(parent);
@@ -252,14 +265,19 @@ function read(text: string, before = 0, link?: number): { condition: Condition; 
   }
 }
 
-/** The condition of `view.open`. `null`: all records. Throws a `Refusal`, with `link`. */
-export function conditionOf(text: string, within: readonly StageFilter[]): Condition | null {
-  if (utf8Length(text) > FILTER_BYTES) throw new Refusal('filter', 'This filter is too long');
+/** The limits of a chain, whatever is asked of it. */
+export function checkChain(within: readonly StageFilter[]): void {
   if (within.length > STAGE_DEPTH) throw refused(TOO_DEEP);
   if (within.reduce((sum, link) => sum + utf8Length(link.text), 0) > STAGE_TEXTS_BYTES) {
     throw new Refusal('filter', 'The filters of these stages are too long together');
   }
-  const links = [...within, ...(isBlank(text) ? [] : [{ text }])];
+}
+
+/** The condition of `view.open`. `null`: all records. Throws a `Refusal`, with `link`. */
+export function conditionOf(text: string, within: readonly StageFilter[]): Condition | null {
+  if (utf8Length(text) > FILTER_BYTES) throw new Refusal('filter', 'This filter is too long');
+  checkChain(within);
+  const links = [...within, ...(text.trim() === '' ? [] : [{ text }])];
   let patterns = 0;
   const conditions = links.map((link, at) => {
     const { condition, ...counted } = read(link.text, patterns, at < within.length ? at : undefined);

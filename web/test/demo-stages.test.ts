@@ -651,16 +651,21 @@ it('a tab that is behind brings nothing back', async () => {
   expect(saved(server)).toEqual([place([], { stages: [kept(1, 'n > 1')] })]);
 });
 
+/** A record of the first file that can hold a list, and a list of the second one. */
+const [INSIDE, IN_LISTS] = [1, 2].map((file) => {
+  const { id } = new DemoServer({ samples: SAMPLES, sessions: [] }).file(file).root.record(1);
+  return [id];
+}) as [ContainerPath, ContainerPath];
+
 it('a tree of another tab stays', async () => {
-  const lists = [[], ['1']] as const;
-  const tree = place([...lists[1]], {
+  const tree = place([...INSIDE], {
     ...{ filter: 'x', stage: 1, anchor: at('9') },
     stages: [kept(1, 'n > 1', { anchor: at('3'), fraction: 0.2 })],
   });
   const first = place([]);
   const { server, tab, other } = start([work([first, tree])]);
   await other.ask('stages.change', {
-    ...{ file: 1, container: ['1'] },
+    ...{ file: 1, container: INSIDE },
     change: { kind: 'add', text: 'n > 2' },
   });
   const now = { ...tree, stages: [...(tree.stages ?? []), kept(2, 'n > 2')] };
@@ -670,12 +675,12 @@ it('a tree of another tab stays', async () => {
   await save(tab, first);
   expect(saved(server)).toEqual([first, now]);
   // A tree for which there is no place: the file shows itself.
-  await add(other, '. > 1', 2, ['7']);
+  await add(other, '$line > 1', 2, IN_LISTS);
   await save(tab, first);
   expect(saved(server)).toEqual([
     ...[first, now],
     { ...first, file: LISTS },
-    { ...place(['7'], { stages: [kept(1, '. > 1')] }), file: LISTS },
+    { ...place(IN_LISTS, { stages: [kept(1, '$line > 1')] }), file: LISTS },
   ]);
 });
 
@@ -692,4 +697,15 @@ it('a strange tree of a tab is not kept', async () => {
   const { server, tab } = start([work([])]);
   await save(tab, place([], { stages: [kept(1, 'a'), kept(1, 'b')], stage: 9 }));
   expect(saved(server)).toEqual([place([], { stages: [kept(1, 'a')] })]);
+});
+
+it('only a list that is there gets stages', async () => {
+  const { tab } = start([work([])]);
+  const change = (step: StageChange, container: ContainerPath) =>
+    tab.ask('stages.change', { file: 1, container, change: step });
+  await expect(change({ kind: 'add', text: 'a' }, ['1'])).rejects.toMatchObject({ code: 'container_gone' });
+  await expect(change({ kind: 'add', text: 'a ==' }, ['1'])).rejects.toMatchObject({ code: 'filter' });
+  await expect(change({ kind: 'delete', stage: 1 }, ['1'])).rejects.toMatchObject({ code: 'stage_refused' });
+  expect(await treeOf(tab, 1, ['1'])).toEqual([]);
+  expect(await change({ kind: 'add', text: 'a' }, INSIDE)).toMatchObject({ stage: 1 });
 });
