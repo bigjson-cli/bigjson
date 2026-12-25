@@ -1,6 +1,6 @@
 # bigjson: hand-off
 
-Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 4 of phase 2x is `3fd09a5c0707615bcc3610fb3c1d7f526d409bc6` (plus this file).
+Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 5 of phase 2x is `136978520545398eca06d05508c20af4cc53bbb4` (plus this file).
 
 ## Where things stand
 
@@ -10,7 +10,7 @@ Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 4 of 
 | 1 Viewer | merged |
 | 2 Filter | merged (last follow-up: pull request 50). No acceptance report yet. |
 | 2h Load files (`--from-file`, `--from-dir`, `--from-pipe`, close and find files in the page) | merged (pull requests 48, 52) |
-| 2x Sessions and field indexes | design and plan merged (pull request 51); waves 1 to 3 merged (`s`: pull requests 54, 55; `c`, `w`, `a`, `b`: 57 to 60; `f`, `g`, `e1`, `d`: 62 to 65; `e2`: 67). Wave 5 is next. |
+| 2x Sessions and field indexes | design and plan merged (pull request 51); waves 1 to 3 merged (`s`: pull requests 54, 55; `c`, `w`, `a`, `b`: 57 to 60; `f`, `g`, `e1`, `d`: 62 to 65; `e2`: 67; repair 1: 69; `h`: 70). Wave 6, the last, is next. |
 | 3 Editing, 4 Schema check, 5 Hardening | not planned, not started |
 
 Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md` (with the Conditions reference and the UI reference beside it).
@@ -18,9 +18,9 @@ Plans: `docs/superpowers/plans/` (phase 2: `2026-12-23-bigjson-phase-2-filter.md
 
 ## In flight
 
-The owner gave the word to go on with phase 2x. Wave 4 (`e2`) is merged and its session archived. Checks on its head, which is `main` (Linux, Chromium only): fmt and clippy clean, 1,434 Rust tests, in `web/` check, typecheck, build, 1,505 tests, 13 contract tests, 58 end-to-end tests. Wave 5 is package `h` alone, on Opus, from this `main`.
+The owner gave the word to go on with phase 2x. Wave 5 (`h`) is merged and its session archived. Checks on its head merged with `main` (Linux, Chromium only): fmt and clippy clean, 1,496 Rust tests, in `web/` check, typecheck, build, 1,505 tests, 13 contract tests, 58 end-to-end tests. Wave 6 is package `j` alone, on Opus, from this `main`.
 
-**A fault under repair.** In one of two full Rust runs a test of the library never ended: `fields::tests::a_file_that_grows_during_the_walk` (package d's code). Alone under load it hung in 2 of 360 runs. It is not known yet whether the program or only the test is at fault; if it is the program, a build or a filter on a growing file could hang. A repair session on Opus works on `claude/p2x-repair-1`, in the library only, beside package `h`.
+**The repair between the waves.** A test of the library sometimes never ended (`fields::tests::a_file_that_grows_during_the_walk`). The fault was in the test only; the program cannot reach it (pull request 69).
 
 Left open by the last reviews (not blocking, not started):
 - Memory guess of filters: long paths of positions (`a[0][0]…`) are guessed about 5 times too low; five rules have no test; a client that never closes its old views can hold up to three times the 1 GiB limit.
@@ -31,7 +31,7 @@ Left open by the last reviews (not blocking, not started):
 
 ## What comes next (not started)
 
-Phase 2x by its plan: 11 packages in 6 waves. Next: wave 5. What the waves leave for the later packages: `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-notes-from-wave-2.md` and `…-notes-from-wave-3.md` and `…-notes-from-wave-4.md` beside it.
+Phase 2x by its plan: 11 packages in 6 waves. Next: wave 6. What the waves leave for the later packages: `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-notes-from-wave-2.md` and `…-notes-from-wave-3.md` `…-notes-from-wave-4.md` and `…-notes-from-wave-5.md` beside it.
 
 | Wave | Packages |
 |---|---|
@@ -39,7 +39,7 @@ Phase 2x by its plan: 11 packages in 6 waves. Next: wave 5. What the waves leave
 | 2 | `a` columns and conditions, `b` saved record indexes and pass, `c` sessions on disk, `w` tab state and demo server (merged) |
 | 3 | `d` field indexes on disk, `e1` sessions from the command line, `f` session pages, `g` index pages (merged) |
 | 4 | `e2` switching, sessions from open files, storage (merged) |
-| 5 | `h` field indexes in the server |
+| 5 | `h` field indexes in the server (merged) |
 | 6 | `j` joining |
 
 Then: the phase 2 acceptance report, and phases 3, 4, 5, each planned (plan into `docs/` through a pull request) and then built.
@@ -123,6 +123,12 @@ Each stands at the default named until he says otherwise.
 - `Files::keep_in` is private inside `Files::make_from_open`; the plan's signature could not name the copies.
 - A copy in the cache that is opened while a session is open is copied into the session.
 - Left as they are, and his to decide: leaving without a session does nothing (spec 12 can be read more strictly); a history entry sent during a switch can land in the other history (a field `session` in `prefs.set` would cure it); a crash during a long copy leaves an empty named session; clearing the copies also deletes those that another running bigjson has open.
+
+**Decided by the coordinator in wave 5** (each stands until he says otherwise):
+- Filters without an index that test every record are 2 to 3 % slower than before the indexes (314 against 323 ms on 400 MiB). Accepted.
+- If a file changes and has its old bytes and time back within one build, the index keeps what was read in between. Accepted as a limit; closing it needs a change in the library.
+- A log that stops growing is answered from its index only after the next save of its state, which today comes only with a later growth or on leaving. Given to package `j` to mend.
+- Measured by `h` on 10 GB (29.5 million records, 4 virtual cores): `level != "info"` 9.0 s without and 152 ms with an index; building two indexes 10.8 s, 35 MB.
 
 - GitHub billing, if runs on GitHub are wanted again.
 
