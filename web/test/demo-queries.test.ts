@@ -1,11 +1,13 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the texts are queries
 // The query language of the demo server, on the cases of the Queries reference and on the
 // outputs of a JavaScript engine.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { QueryError, readPattern, tokensOf } from '../src/demo/queries/lexer.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
+import { type ExportSettings, openExport, type QueryRecord, write } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
-import { cases, type QueryCase } from './queries/cases.ts';
+import { cases, type QueryCase, readSpec } from './queries/cases.ts';
 
 const isTable = ({ format }: Pick<QueryCase, 'format'>) => format === 'csv' || format === 'tsv';
 const shown = (query: string) => query.slice(0, 200);
@@ -255,5 +257,234 @@ describe('colours', () => {
       }
     }
     expect(coloursOf('$ `a${r.b').at(-1)).toBe('`a${r.b error');
+  });
+});
+
+/** The texts as records 1, 2, … of a list. */
+const recordsOf = (texts: readonly string[]): QueryRecord[] =>
+  texts.map((text, at) => ({ text, number: at + 1 }));
+
+/** What a query makes of one record, as JSONL. */
+const made = (query: string, record: string): string =>
+  write(recordsOf([record]), { format: 'jsonl', query }).text;
+
+function settingsOf({ query, format = 'jsonl', missing, guard, excel }: QueryCase): ExportSettings {
+  return {
+    format,
+    query,
+    ...(missing !== undefined && { missing }),
+    ...(guard !== undefined && { guard }),
+    ...(excel !== undefined && { excel }),
+  };
+}
+
+function resultOf(one: QueryCase) {
+  const { text, skipped, failed } = write(recordsOf(one.records), settingsOf(one));
+  return { text, skipped, failed };
+}
+const expected = ({ expect: text, skipped = 0, failed = 0 }: QueryCase) => ({ text, skipped, failed });
+
+/** The examples of a section of the reference: its record, an expression, and what it gives. */
+function examplesOf(heading: string): { record: string; expression: string; gives: string }[] {
+  const [, behind = ''] = readSpec('2026-12-25-bigjson-queries-reference.md').split(`\n${heading} `);
+  const [text = ''] = behind.split(/\n##+ /);
+  const record = /The record is `(.+)`[.,]/.exec(text)?.[1] ?? '';
+  const code = (cell = '') => /^(`+) ?(.*?) ?\1$/.exec(cell)?.[2]?.replaceAll('\\|', '|') ?? '';
+  const rows = text.split('\n').filter((line) => line.startsWith('| '));
+  // A result stands behind its expression, in a column "Gives".
+  let columns: number[] = [];
+  return rows.flatMap((line) => {
+    const cells = line.split(/(?<!\\)\|/).map((cell) => cell.trim());
+    if (cells.includes('Gives')) {
+      columns = cells.flatMap((cell, at) => (cell === 'Gives' ? [at] : []));
+      return [];
+    }
+    return columns.map((at) => ({ record, expression: code(cells[at - 1]), gives: code(cells[at]) }));
+  });
+}
+
+describe('running', () => {
+  it('every case gives its result', () => {
+    const those = cases.filter(({ error }) => !error);
+    const wrong = those
+      .map((one) => ({
+        query: shown(one.query),
+        note: one.note,
+        found: resultOf(one),
+        wanted: expected(one),
+      }))
+      .filter(({ found, wanted }) => JSON.stringify(found) !== JSON.stringify(wanted));
+    expect(wrong).toEqual([]);
+  });
+
+  it('the generated outputs are given', () => {
+    const file = new URL('../../crates/bigjson-core/tests/queries/generated.json', import.meta.url);
+    const generated = JSON.parse(readFileSync(file, 'utf8')) as {
+      records: string[];
+      cases: { query: string; expect: string }[];
+    };
+    expect(generated.cases.length).toBe(400);
+    const records = recordsOf(generated.records);
+    const wrong = generated.cases
+      .map((one) => ({ ...one, found: write(records, { format: 'jsonl', query: one.query }).text }))
+      .filter((one) => one.found !== one.expect);
+    expect(wrong).toEqual([]);
+  });
+
+  it.each(['### 4.3', '## 5.', '### 6.3', '## 7.', '### 8.2', '### 9.1'])(
+    'the examples of the reference are given: %s',
+    (heading) => {
+      const examples = examplesOf(heading);
+      expect(examples.length).toBeGreaterThan(10);
+      const run = examples.map((one) => ({
+        ...one,
+        found: made(`$.map(r => ${one.expression})`, one.record),
+      }));
+      expect(run.filter(({ gives, found }) => found !== (gives && `${gives}\n`))).toEqual([]);
+    },
+  );
+
+  it('whole numbers are exact', () => {
+    const record =
+      '{"max":18446744073709551615,"min":-9223372036854775808,"i":9223372036854775807,"over":18446744073709551616}';
+    const examples = {
+      'r.i + 1': '9223372036854775808',
+      'r.max + 0': '18446744073709551615',
+      'r.max + 1': '18446744073709552000',
+      'r.max - r.max': '0',
+      'r.max * r.max': '3.402823669209385e+38',
+      'r.max / 5': '3689348814741910323',
+      'r.max % 10': '5',
+      'r.min - 1': '-9223372036854775808',
+      'r.min % 10': '-8',
+      '-r.min': '9223372036854775808',
+      '-r.max': '-18446744073709552000',
+      '-r.i - 1': '-9223372036854775808',
+      'Math.abs(r.min)': '9223372036854775808',
+      'Math.max(r.i, r.max)': '18446744073709551615',
+      'r.over + 0': '18446744073709552000',
+      'r.over': '18446744073709551616',
+      'r.max == 18446744073709551614': 'false',
+      'r.max == r.over': 'true',
+      'is(r.over, "integer")': 'true',
+      'Number("18446744073709551615.0")': '18446744073709551615',
+      '1844674407370955161.5e1': '18446744073709551615',
+      '36893488147419103232.5 == 36893488147419103232': 'true',
+      'is(36893488147419103232.5, "integer")': 'false',
+      '0.1e-2': '0.001',
+      '5e-324': '5e-324',
+      '1e-7': '1e-7',
+      '123456789012345680000 + 0': '123456789012345680000',
+    };
+    const found = Object.keys(examples).map((one) => [one, made(`$.map(r => ${one})`, record).trimEnd()]);
+    expect(Object.fromEntries(found)).toEqual(examples);
+  });
+
+  it('a long chain runs', () => {
+    const record = '{"n":1,"s":" x ","t":true}';
+    for (const { query, value } of LONG_CHAINS) {
+      expect(made(query, record)).toBe(value === undefined ? '{}\n' : `{"v":${value}}\n`);
+    }
+  });
+
+  it('a query that never ends is stopped', () => {
+    const those = cases.filter(({ failed }) => failed);
+    expect(those.length).toBeGreaterThan(5);
+    for (const one of those) {
+      const start = performance.now();
+      expect(resultOf(one)).toEqual(expected(one));
+      expect(performance.now() - start, shown(one.query)).toBeLessThan(1_000);
+    }
+  });
+
+  it('what grows without an end is stopped', () => {
+    const many = `{"l":[${Array(5_000).fill(1).join()}]}`;
+    const queries = [
+      '$.map(r => r.l.map(a => r.l.map(b => a + b)))',
+      '$.map(r => r.l.reduce((a, x) => a.concat(a), [1]).length)',
+      '$.map(r => r.l.reduce((a, x) => ({a, b: a}), 1)).map(x => x.a.a == x.b.b)',
+      '$.map(r => r.l.reduce((a, x) => `${a}${a}`, "ab") == "")',
+      '$.map(r => r.l.reduce((a, x) => a.replaceAll("", "abc"), "ab").length)',
+      '$.map(r => r.l.reduce((a, x) => a.split("").join(a), "abc").length)',
+      '$.flatMap(r => r.l.slice(0, 80)).map(x => " ".padStart(1000000))',
+    ];
+    const found = queries.map((query) => write(recordsOf([many]), { format: 'jsonl', query }));
+    expect(found).toEqual(
+      queries.map(() => ({ text: '', records: 0, skipped: 0, failed: 1, firstFailed: 1 })),
+    );
+  });
+
+  it('an export names the first record that failed', () => {
+    const query = '$.map(r => "x".padStart(r).length)';
+    const records = recordsOf(['1', '{', '1e12', '2', '1e13']);
+    expect(write(records, { format: 'jsonl', query })).toEqual({
+      text: '1\n2\n',
+      records: 2,
+      skipped: 1,
+      failed: 2,
+      firstFailed: 3,
+    });
+  });
+
+  it('the name of a record is there', () => {
+    const records = [{ text: '{ "a": 1 }', number: 7, key: 'é "x"' }];
+    const query = '$.map(r => [$line, $key, $bytes])';
+    expect(write(records, { format: 'jsonl', query }).text).toBe('[7,"é \\"x\\"",10]\n');
+  });
+
+  it('a query that cannot be read is refused', () => {
+    const refusal = (settings: ExportSettings) => {
+      try {
+        openExport(settings);
+      } catch (error) {
+        if (error instanceof QueryError) return [error.code, error.message, error.span];
+      }
+      return null;
+    };
+    expect(refusal({ format: 'jsonl', query: '$.map(r => x)' })).toEqual([
+      'query',
+      'Unknown name "x".',
+      { start: 11, end: 12 },
+    ]);
+    expect(refusal({ format: 'csv', query: '$.map(r => r)' })?.[2]).toEqual({ start: 2, end: 5 });
+    // The fields come from the profile, which is not known here.
+    expect(refusal({ format: 'csv' })).toEqual([
+      'query',
+      'The fields of these records are not known. Write a query that ends in {…} with fixed names.',
+      undefined,
+    ]);
+  });
+
+  it('a record above 64 MiB fails', () => {
+    const records = recordsOf([`"${'é'.repeat(32 * 1024 * 1024)}"`, '1']);
+    const { text, failed, skipped } = write(records, { format: 'jsonl', query: '$.map(r => r == 1)' });
+    expect({ text, failed, skipped }).toEqual({ text: 'true\n', failed: 1, skipped: 0 });
+  });
+
+  it('deep records are handed on and compared', () => {
+    const deep = '['.repeat(100_000) + ']'.repeat(100_000);
+    const query = '$.filter(r => r.a == r.b).map(r => r.a)';
+    expect(made(query, `{"a": ${deep}, "b" : ${deep}}`)).toBe(`${deep}\n`);
+  });
+
+  it('kinds are those of the product', () => {
+    const kinds = {
+      '["2028-02-29", "2026-02-29", "1900-02-29", "2026-04-31"]': ['date', '[true,false,false,false]'],
+      '["2026-02-28T10:00:60Z", "2026-02-30T10:00:00Z", "2026-02-28T10:00:00+99:99"]': [
+        'date-time',
+        '[true,false,false]',
+      ],
+      '["0.0.0.0", "255.1.2.3", "01.2.3.4", "256.1.1.1", "1.2.3", "1.2.3.4\\n"]': [
+        'ipv4',
+        '[true,true,false,false,false,false]',
+      ],
+      '[[1, 1.0], [1, "1"], [{"a":1,"b":2}, {"b":2,"a":1}], [9007199254740993, 9007199254740992]]': [
+        'unique',
+        '[false,true,false,true]',
+      ],
+    };
+    for (const [record, [kind, gives]] of Object.entries(kinds)) {
+      expect(made(`$.map(r => r.map(x => is(x, "${kind}")))`, record)).toBe(`${gives}\n`);
+    }
   });
 });

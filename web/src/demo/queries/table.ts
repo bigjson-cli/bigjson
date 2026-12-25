@@ -2,6 +2,7 @@
 // becomes text (Queries reference, sections 12 and 13).
 import { QueryError } from './lexer.ts';
 import type { Node, Step } from './parser.ts';
+import { type Budget, type JsonWriter, Members, plain, Stop, type Value, WrittenText } from './values.ts';
 
 // ----------------------------------------------------------------- columns
 
@@ -74,4 +75,70 @@ export function columnsOf(steps: readonly Step[]): Column[] {
     names.add(name);
     return { path, name };
   });
+}
+
+// ------------------------------------------------------------------- lines
+
+export type TableFormat = 'csv' | 'tsv';
+
+/** How the rows of a table are written. */
+export interface TableForm {
+  format: TableFormat;
+  columns: readonly Column[];
+  /** Whether a `'` goes before a text that a spreadsheet would run. */
+  isGuarded: boolean;
+  /** The cell of a value that is not there. */
+  missing: string;
+}
+
+export const LINE_ENDS: Record<TableFormat, string> = { csv: '\r\n', tsv: '\n' };
+
+const guarded = (text: string, { isGuarded }: TableForm): string =>
+  isGuarded && /^[=+\-@]/.test(text) ? `'${text}` : text;
+
+/** The cell of a value, before anything is quoted. */
+export function cellOf(value: Value, form: TableForm, json: JsonWriter, budget: Budget): string {
+  if (value === undefined) return form.missing;
+  if (value === null) return '';
+  const read = value instanceof WrittenText ? plain(value, budget) : value;
+  return typeof read === 'string' ? guarded(read, form) : json.write(read).text;
+}
+
+const TSV_ESCAPES: Record<string, string> = { '\\': '\\\\', '\t': '\\t', '\n': '\\n', '\r': '\\r' };
+
+/** One line of a table, without its end. */
+function lineOf(cells: readonly string[], format: TableFormat): string {
+  if (format === 'tsv') {
+    return cells.map((cell) => cell.replace(/[\\\t\n\r]/g, (sign) => TSV_ESCAPES[sign] ?? sign)).join('\t');
+  }
+  // Readers pass over an empty line.
+  if (cells.length === 1 && cells[0] === '') return '""';
+  return cells.map((cell) => (/[",\r\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell)).join(',');
+}
+
+/** The line of names. */
+export const headOf = (form: TableForm): string =>
+  lineOf(
+    form.columns.map(({ name }) => guarded(name, form)),
+    form.format,
+  );
+
+/** The line of an output. More than `most` characters break a limit. */
+export function rowOf(
+  output: Value,
+  form: TableForm,
+  json: JsonWriter,
+  budget: Budget,
+  most: number,
+): string {
+  let length = 0;
+  const cells = form.columns.map(({ path }) => {
+    let value = output;
+    for (const name of path) value = value instanceof Members ? value.members.get(name) : undefined;
+    const cell = cellOf(value, form, json, budget);
+    length += cell.length;
+    if (length > most) throw new Stop();
+    return cell;
+  });
+  return lineOf(cells, form.format);
 }
