@@ -24,7 +24,7 @@ const ONLY = env.BIGJSON_STAGE_SEED === undefined ? null : Number(env.BIGJSON_ST
 /** These steps are no answer to the question what is to stand in the bar. */
 const KEEPS_BAR = /^(elsewhere|rename|count|the next|reload|lose|other|try|write)/;
 /** So many runs wait for their timers together. */
-const TOGETHER = 100;
+const TOGETHER = 200;
 
 const RECORDS = Array.from({ length: 24 }, (_, n) => ({ n, odd: n % 2 === 1 }));
 const file = (name: string): SampleFile => ({
@@ -381,7 +381,7 @@ class Run {
     await this.settled();
     const { session } = this;
     const [sixty, fortyFive, long] = LARGE as [string, string, string];
-    const [below, above] = this.random(3) === 0 ? [this.newText(), long] : [fortyFive, sixty];
+    const [below, above] = this.random(10) === 0 ? [this.newText(), long] : [fortyFive, sixty];
     const [id] = this.tree().map((stage) => stage.id);
     if (id === undefined) return;
     this.run(session.stages.show(this.one(this.tree()).id));
@@ -425,7 +425,8 @@ class Run {
   async step(): Promise<void> {
     const { session, place } = this;
     const { stages } = session;
-    const text = this.random(12) === 0 ? this.one(LARGE) : this.one(TEXTS);
+    const text =
+      this.random(12) === 0 ? (LARGE[this.random(8) === 0 ? 2 : this.random(2)] as string) : this.one(TEXTS);
     const label = short(text);
     const id = this.one(this.tree())?.id ?? 1;
     const known = this.one(place.stages)?.id ?? null;
