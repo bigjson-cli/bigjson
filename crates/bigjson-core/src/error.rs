@@ -26,6 +26,8 @@ pub enum ErrorCode {
     Filter,
     /// `regex`: the condition has a regular expression that is not supported.
     Regex,
+    /// `query`: the query does not parse, or it does not tell the columns of a table.
+    Query,
     /// `too_large`: the record or value is too large for what was asked.
     TooLarge,
     /// `changed`: the file changed on disk.
@@ -50,7 +52,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// All codes, in the order of the enum.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::NotFound,
         Self::NoPermission,
         Self::IsFolder,
@@ -59,6 +61,7 @@ impl ErrorCode {
         Self::ContainerGone,
         Self::Filter,
         Self::Regex,
+        Self::Query,
         Self::TooLarge,
         Self::Changed,
         Self::Cancelled,
@@ -82,6 +85,7 @@ impl ErrorCode {
             Self::ContainerGone => "container_gone",
             Self::Filter => "filter",
             Self::Regex => "regex",
+            Self::Query => "query",
             Self::TooLarge => "too_large",
             Self::Changed => "changed",
             Self::Cancelled => "cancelled",
@@ -96,8 +100,8 @@ impl ErrorCode {
 }
 
 /// An error while opening, reading or writing a file. Its text is a full sentence for
-/// the user. The errors of a condition are in `cond`, because they carry a
-/// place in the text.
+/// the user. The errors of a condition are in `cond` and those of a query in `query`,
+/// because they carry a place in the text.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// There is no file at the path.

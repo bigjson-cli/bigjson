@@ -107,6 +107,12 @@ fn the_codes_of_a_condition_are_spelled_as_in_the_spec() {
 }
 
 #[test]
+fn the_code_of_a_query_is_spelled_as_in_the_spec() {
+    assert_eq!(ErrorCode::Query.as_str(), "query");
+    assert_eq!(ErrorCode::ALL.len(), 18);
+}
+
+#[test]
 fn all_codes_are_listed_in_order_and_spelled_differently() {
     for (at, code) in ErrorCode::ALL.into_iter().enumerate() {
         assert_eq!(code as usize, at, "{code:?}");

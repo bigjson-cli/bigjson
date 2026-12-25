@@ -11,7 +11,18 @@ import {
   FILTER_HISTORY_MAX,
   LIMITS,
   ONE_LINE_BYTES,
+  PREVIEW_OUTPUTS,
+  PREVIEW_RECORDS,
+  PREVIEW_TEXT_BYTES,
   PROGRESS_EVENTS_PER_SECOND,
+  QUERY_BYTES,
+  QUERY_DEPTH,
+  QUERY_FIELDS,
+  QUERY_HISTORY_MAX,
+  QUERY_OUTPUT_BYTES,
+  QUERY_PATTERNS,
+  QUERY_STEPS,
+  QUERY_VALUE_DEPTH,
   SESSION_INDEX_FILE_BYTES,
   SESSION_NAME_CHARS,
   SESSION_UNUSED_AGE,
@@ -83,13 +94,24 @@ it.each([
   ['SESSION_INDEX_MIN_FILE_BYTES', SESSION_INDEX_FILE_BYTES],
   ['SESSION_NAME_MAX_CHARS', SESSION_NAME_CHARS],
   ['SESSION_UNUSED_AGE', SESSION_UNUSED_AGE],
+  ['QUERY_MAX_BYTES', QUERY_BYTES],
+  ['QUERY_MAX_DEPTH', QUERY_DEPTH],
+  ['QUERY_PATTERNS_MAX', QUERY_PATTERNS],
+  ['QUERY_MAX_STEPS', QUERY_STEPS],
+  ['QUERY_OUTPUT_MAX_BYTES', QUERY_OUTPUT_BYTES],
+  ['QUERY_VALUE_MAX_DEPTH', QUERY_VALUE_DEPTH],
+  ['QUERY_FIELDS_MAX', QUERY_FIELDS],
+  ['QUERY_HISTORY_MAX', QUERY_HISTORY_MAX],
+  ['PREVIEW_RECORDS_MAX', PREVIEW_RECORDS],
+  ['PREVIEW_OUTPUTS_MAX', PREVIEW_OUTPUTS],
+  ['PREVIEW_TEXT_MAX_BYTES', PREVIEW_TEXT_BYTES],
 ])('%s is the same in the demo', (name, value) => {
   expect(value).toBe(rust(name));
 });
 
 describe('limits equal the Rust file', () => {
-  it('all ten are there', () => {
-    expect(Object.keys(ui)).toHaveLength(10);
+  it('all eleven are there', () => {
+    expect(Object.keys(ui)).toHaveLength(11);
   });
 
   it.each(Object.entries(ui))('%s', (name, value) => {

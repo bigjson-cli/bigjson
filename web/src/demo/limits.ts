@@ -64,3 +64,36 @@ export const SESSION_NAME_CHARS = 64;
 
 /** A session that was not opened for so many milliseconds has unused indexes: SESSION_UNUSED_AGE. */
 export const SESSION_UNUSED_AGE = 30 * 24 * 60 * 60 * 1_000;
+
+/** Longest text of a query: QUERY_MAX_BYTES. */
+export const QUERY_BYTES = 256 * KIB;
+
+/** Deepest nesting of a query: QUERY_MAX_DEPTH. */
+export const QUERY_DEPTH = 200;
+
+/** Most regular expressions in a query: QUERY_PATTERNS_MAX. */
+export const QUERY_PATTERNS = 16;
+
+/** Most steps of work on one record: QUERY_MAX_STEPS. */
+export const QUERY_STEPS = 10_000_000;
+
+/** Most bytes that the outputs of one record take: QUERY_OUTPUT_MAX_BYTES. */
+export const QUERY_OUTPUT_BYTES = 64 * MIB;
+
+/** Deepest nesting of a value that a query makes: QUERY_VALUE_MAX_DEPTH. */
+export const QUERY_VALUE_DEPTH = 1_000;
+
+/** Most fields in a query that is made from the field profile: QUERY_FIELDS_MAX. */
+export const QUERY_FIELDS = 1_000;
+
+/** Queries that the history keeps, starred ones not counted: QUERY_HISTORY_MAX. */
+export const QUERY_HISTORY_MAX = 200;
+
+/** Records of a view that a preview looks at: PREVIEW_RECORDS_MAX. */
+export const PREVIEW_RECORDS = 1_000;
+
+/** Outputs that a preview shows: PREVIEW_OUTPUTS_MAX. */
+export const PREVIEW_OUTPUTS = 20;
+
+/** Longest text of a preview: PREVIEW_TEXT_MAX_BYTES. */
+export const PREVIEW_TEXT_BYTES = 64 * KIB;

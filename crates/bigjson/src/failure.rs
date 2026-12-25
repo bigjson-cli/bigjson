@@ -104,6 +104,7 @@ fn from_core(code: ErrorCode) -> protocol::ErrorCode {
         ErrorCode::ContainerGone => protocol::ErrorCode::ContainerGone,
         ErrorCode::Filter => protocol::ErrorCode::Filter,
         ErrorCode::Regex => protocol::ErrorCode::Regex,
+        ErrorCode::Query => protocol::ErrorCode::Query,
         ErrorCode::TooLarge => protocol::ErrorCode::TooLarge,
         ErrorCode::Changed => protocol::ErrorCode::Changed,
         ErrorCode::Cancelled => protocol::ErrorCode::Cancelled,

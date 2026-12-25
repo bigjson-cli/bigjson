@@ -22,3 +22,5 @@ export const SESSION_VIEW_DELAY = 2_000;
 export const SESSION_VIEW_INTERVAL = 5_000;
 /** Containers of one file whose place a session remembers. */
 export const SESSION_PLACES_MAX = 20;
+/** Longest text of a query, in bytes. */
+export const QUERY_MAX_BYTES = 256 * 1024;
