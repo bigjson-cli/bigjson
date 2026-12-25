@@ -25,10 +25,6 @@ Companion documents:
 | b | Licence | MIT |
 | c | Platforms | macOS (Apple and Intel chips), Linux (x64 and arm64), Windows (x64) |
 | d | Will the GitHub repository be public by the first release? | No default; needed before the first release is published. If it stays private: each build minute costs 0.006 US dollars on Linux, 0.010 on Windows and 0.062 on macOS (checked on 2026-12-23), so pull requests are tested on Linux only ([section 18](#18-testing)); and npm does not support its "provenance" proof of where a package was built. A public repository pays nothing for builds. |
-| e | Stages ([section 8b](#8b-stages)): beside a stage, also "the rest", the records that its filter did not match? | Yes |
-| f | Can a saved chain of stages be used on another file? | Not in the first version; "Copy as one filter" gives the chain as one condition |
-| g | Stages without a session | Kept as long as bigjson runs and the file is open |
-| h | When are stages built? | After phase 2y, as phase 2z |
 
 **Limits of version 1** (approved)
 
@@ -60,7 +56,7 @@ Smaller limits are in [section 20](#20-limits).
 | 0.2 Filter | filter, count, see suggestions, export matches |
 | 0.2x Sessions | keep files, filters and indexes in a named session, and index fields so that filters on them need not read the file |
 | 0.2y Queries | export what a query makes of the records, as JSONL, JSON, CSV or TSV, also from the command line without the page |
-| 0.2z Stages (proposed) | filter step by step, go back, branch, and see all stages of a file as a tree that the session keeps |
+| 0.2z Stages | filter step by step, go back, branch, and see all stages of a file as a tree that the session keeps |
 | 0.3 Editing | edit records singly and in bulk, undo, save |
 | 0.4 Schema check | find records that break or fit a schema |
 | 1.0 | rely on it: speed work, very large files, accessibility, documentation |
@@ -490,7 +486,7 @@ Every part has a seal of its own, and every file a format version ([section 14a]
 
 ## 8b. Stages
 
-**Proposed on 2026-12-25 after a talk with the owner; not approved yet.** He asked for: filtering step by step, each step on what the one before left; going back to an earlier step and starting another from it; all of it saved, and shown as a tree. The rest is a proposal, and the questions e to h of "For the owner" are open.
+**Approved by the owner on 2026-12-25.** He asked for: filtering step by step, each step on what the one before left; going back to an earlier step and starting another from it; all of it saved, and shown as a tree. He approved the rest as proposed, with the four defaults marked **Decision (owner)** below.
 
 A filter so far is one text for a container. To narrow it, the user makes the text longer. With **stages** he narrows step by step:
 
@@ -507,7 +503,7 @@ All records                      2,000,000
 
 - A stage has a parent, a filter of [Conditions](#8-conditions-and-the-filter-pass), and a name if the user gives one. Without a name it is shown by its filter.
 - Its records are those of its parent that match its filter. The top of each tree is the container itself, with all its records.
-- **The rest (question e).** Beside a stage, the user can open its counterpart: the records of the parent that the filter did not match, broken ones included. So a pile of records can be sorted away kind by kind until nothing is left.
+- **The rest. Decision (owner):** Beside a stage, the user can open its counterpart: the records of the parent that the filter did not match, broken ones included. So a pile of records can be sorted away kind by kind until nothing is left.
 - The stages of one container form a tree. Each container of each file has its own tree.
 - **Limits:** a chain is at most 20 stages deep, and a tree has at most 500 stages.
 
@@ -534,8 +530,8 @@ All records                      2,000,000
 ### What is kept
 
 - **In a session:** the trees of every container that the session remembers, with names, filters, the place in each stage, and the stage that was on the screen. They are part of the state file, and they come back when the session is opened.
-- **Without a session (question g):** the trees live as long as bigjson runs and the file is open.
-- **On another file (question f):** not in this version. "Copy as one filter" gives the chain as one condition, which can be used anywhere.
+- **Without a session. Decision (owner):** the trees live as long as bigjson runs and the file is open.
+- **On another file. Decision (owner):** not in this version. "Copy as one filter" gives the chain as one condition, which can be used anywhere.
 
 ### Protocol
 
@@ -1630,7 +1626,9 @@ Acceptance:
 5. A CSV and a TSV file that bigjson wrote are read back by an independent reader to the values of the outputs.
 6. The outputs of `$.map(r => r)` as JSONL are as many lines as the count, less the broken records.
 
-### Phase 2z: Stages (release 0.2z), proposed
+### Phase 2z: Stages (release 0.2z)
+
+**Decision (owner):** it is built after phase 2y.
 
 At its end the user can filter step by step, go back to any stage, branch from it, sort the rest away, and find the whole tree again when the session is opened ([section 8b](#8b-stages)).
 
@@ -1643,7 +1641,7 @@ At its end the user can filter step by step, go back to any stage, branch from i
 | f The chain, Next stage and the tree | `web/`: `stagebar` (new), `stagespanel` (new), `filterbar`, `sidebar` | w |
 | j Joining | contract and end-to-end tests in `web/`, README, UI reference | all others |
 
-The plan is written when the owner has approved section 8b.
+The plan is written when phase 2y is under way.
 
 Acceptance:
 
@@ -1961,4 +1959,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 12 | `files.updated` follows each close at once | Closes within 20 milliseconds are told together | With 500 files the whole list went out 499 times |
 | UI reference, 3, 8, 11 | Nothing about many files, and nothing about closing standard input | `Find a file`, `Close N files`, `Close the others`, the place of the focus, the question about `stdin` | They follow sections 14 and 15 |
 | 11, 12, 13, 19, 21 | An export writes whole records, as JSONL or a JSON array, from the page only | Section 11a and phase 2y: an export with a query, also as CSV and TSV, also from the command line | The owner asked for it and approved it on 2026-12-25 |
-| 8, 12, 14a, 15, 19, 21 | One filter for a container | Section 8b and phase 2z, proposed: stages, a tree of filters on filters | The owner asked for it on 2026-12-25 |
+| 8, 12, 14a, 15, 19, 21 | One filter for a container | Section 8b and phase 2z: stages, a tree of filters on filters | The owner asked for it and approved it on 2026-12-25 |
