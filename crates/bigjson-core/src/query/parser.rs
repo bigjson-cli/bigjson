@@ -297,7 +297,13 @@ impl<'a> Parser<'a> {
         let (start, end) = self.place(self.at, self.at);
         self.at += 1;
         if !self.is("(") {
-            return self.misfit("Missing \"(\"".to_owned());
+            let missing = "Missing \"(\"";
+            // A word has no message of its own here: it stands behind no value.
+            return if self.word_at(self.at).is_some() {
+                self.fail(missing)
+            } else {
+                self.misfit(missing.to_owned())
+            };
         }
         self.enter()?;
         let (function, _) = self.function_and_more(method, Takes::One, (start, end))?;
@@ -2054,6 +2060,7 @@ mod tests {
             ("$.map«|»", "Unexpected \"|\""),
             ("$.map «=» r", set),
             ("$.map «r»", "Missing \"(\""),
+            ("$.map «typeof»", "Missing \"(\""),
             ("$.map(«»", no_function),
             // Functions.
             ("$.map(«function» (r) { return r })", no_function),

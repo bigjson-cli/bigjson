@@ -17,10 +17,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 
 ## Points that the reference left open
 
-The first version of this package chose for itself where the reference had two readings. The coordinator then settled them together with package f1a, and the reference says them now (917 cases, 273 of them errors): this package follows it. Two readings are not in it yet:
-
-- `Unexpected "|"` and `Nothing can be set …` also stand in place of the `Missing "("` behind the name of a step: `$.map|`, `$.map = r`.
-- The advice for a name with a hyphen copies the path as it is typed, blanks included: `r .a-b` gives `r ["a-b"]`.
+The first version of this package chose for itself where the reference had two readings. The coordinator then settled them together with package f1a, and the reference says them now (951 cases, 291 of them errors): this package follows it.
 
 Tasks 3 and 4 are committed in the other order: the error cases ask for the columns of tables, so they pass only when both are there.
 

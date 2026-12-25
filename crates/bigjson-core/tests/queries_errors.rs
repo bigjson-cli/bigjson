@@ -87,7 +87,7 @@ fn every_error_case_has_its_message_and_its_place() {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-        assert_eq!(count, 273);
+        assert_eq!(count, 291);
     });
 }
 
@@ -106,7 +106,7 @@ fn every_other_case_is_read() {
                 None => counts.1 += 1,
             }
         }
-        assert_eq!(counts.0 + counts.1, 644);
+        assert_eq!(counts.0 + counts.1, 660);
         assert!(counts.1 > 0, "some cases have no query");
     });
 }
