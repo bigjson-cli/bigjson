@@ -13,6 +13,8 @@ Section "Package b" of [2026-12-25-bigjson-phase-2y-queries.md](2026-12-25-bigjs
 - **Made values are measured before their JSON is written.** They share their parts, and forty lists that each hold the one before twice kept the writer busy for eight seconds, without a look at the signal. So `String`, `JSON.stringify`, a template and `join` pay one step for each item and member that the text goes over, counted beforehand with each shared part looked at once, and an output of JSONL or JSON whose parts alone need more bytes than are left is refused at once. A row of a table has no such check, because its cells can be empty.
 - **Levels.** `Value` has no place for its depth. Beside each value goes an upper bound: a made list is one deeper than its items, an item one less deep than its list. Only when the bound is above 1,000 the value is measured, each shared part once, and the bound becomes exact. So the limit holds while a value is made, and is never wrong.
 - **The memory for heavy records** is one lock for the whole program, not for each query: two exports at the same time share the memory too. It counts all bytes that a record has made, also those that are gone.
+- **Names cost what texts do** (after the review): before the names of made objects are compared, their bytes are counted, once for each comparison that sorting or looking for a name can need. Each KiB is a step.
+- **Getting ready looks at the signal** before each pattern (after the review). What is begun and stopped is not kept.
 - **The property tests** (`raw_and_made_values_are_one`, `equal_as_conditions_say`, `kinds_as_conditions_say`) need only what the crate gives to everybody, so they stand in `tests/queries_property.rs`, which the map names. `PROPTEST_CASES` sets the number of cases. The other tests of the parts stand in `src/query/run/`.
 - **The limits** are tested in `src/query/run/tests.rs`, with a lock of their own where the lock matters. The memory is measured in a process of its own, which the test starts from its own program.
 
@@ -38,6 +40,7 @@ Section "Package b" of [2026-12-25-bigjson-phase-2y-queries.md](2026-12-25-bigjs
 | `a_position_can_be_one_of_a_text` (added) | `r.a[0]`, `r.a[0].length`, `r[1][0]` on texts, lists, objects and nothing | as the links followed one by one |
 | `raw_and_made_values_are_one` (proptest) | a value as JSON of the record, through `JSON.parse`, built from literals; every method, function and operator | the same output, but for digits and escapes that were made |
 | `equal_as_conditions_say` (proptest) | pairs of JSON values | `r.a == r.b` is `a == b` of `cond`, except when both are missing |
+| `links_lead_to_the_same` (proptest, review) | values, up to three links | picked and read one by one: the same |
 | `kinds_as_conditions_say` (proptest) | values, all 18 kinds | `is(r.a, "K")` is `a is K` |
 
 ## Task 3: limits
@@ -52,6 +55,13 @@ Section "Package b" of [2026-12-25-bigjson-phase-2y-queries.md](2026-12-25-bigjs
 | `a_large_record_that_is_handed_on` | 63 MiB with `r => r`; one without a text | written; `Failed` |
 | `all_outputs_of_a_record_share_the_limit` (added) | outputs of exactly 64 MiB together, one byte more, one output more, in all four formats | written; `Failed` twice |
 | `a_text_costs_a_step_for_each_part_of_it` (added) | `String` of a list that doubles 20 and 25 times | `Done`, `Failed` |
+| `long_names_cost_what_long_texts_do` (review) | `==`, `in`, `o[x]`, `...`, `Object.fromEntries` on names of 128 KiB | at least a step for each KiB and comparison |
+| `members_that_are_not_there_are_gone_over_too` (review) | a deep value with 1,000 such members, measured and written | a step for each |
+| `the_whole_length_of_a_text_is_counted` (review) | texts of 12 MiB compared; one with an escape; one that gets longer in capitals | the steps |
+| `a_test_without_steps_is_no_answer` (review) | tests as the last step, with every number of steps that is too small | `Failed`, never left out |
+| `no_record_pays_for_the_first_search`, `getting_ready_can_be_stopped` (review) | a pattern, 100 steps; the signal set | `Done`; `Cancelled`, and nothing kept |
+| `outputs_and_texts_share_what_is_gone_over` (review) | blanks in outputs and in texts, just enough and one less | `Outputs`, `Failed` |
+| `made_objects_are_equal_by_name`, `the_last_of_two_members_counts_everywhere`, `numbers_beyond_a_double` (review) | small values | their results |
 | `it_can_be_stopped` | a slow pattern on 20 MiB, two loops, a text of 30 MiB; the signal set after the start | `Cancelled` within a second |
 | `memory_of_one_record` | the five forms of the plan, each in a process of its own | below 1.5 GiB; `Failed` but for the last one |
 | `a_long_chain_runs` | 20,000 links of each kind, 2,000 steps | done, on `STACK_BYTES` |
