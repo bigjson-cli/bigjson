@@ -19,10 +19,11 @@ use futures_util::FutureExt;
 use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
+use super::chain::Chain;
 use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Holder, Kind, Tab};
-use super::{analyze, export, indexes, records, saved, storage, switch, windows};
+use super::{analyze, export, indexes, records, saved, stages, storage, switch, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
@@ -232,6 +233,9 @@ impl Context {
             ClientRequest::IndexStop(request) => indexes::stop(self, request).await,
             ClientRequest::IndexDelete(request) => indexes::delete(self, request).await,
             ClientRequest::IndexRebuild(request) => indexes::rebuild(self, request).await,
+            ClientRequest::StagesGet(request) => stages::get(self, request).await,
+            ClientRequest::StagesChange(request) => stages::change(self, request).await,
+            ClientRequest::StagesText(request) => stages::text(self, request).await,
             // Done when it was read.
             ClientRequest::Cancel(_) => {
                 self.answer(&Empty {});
@@ -424,16 +428,17 @@ impl Context {
         let condition = match request.spec {
             None => None,
             Some(ViewSpec::Schema { .. }) => return Err(not_yet()),
-            Some(ViewSpec::Filter { within, .. }) if !within.is_empty() => return Err(not_yet()),
-            Some(ViewSpec::Filter { text, .. }) if filter::is_blank(&text) => None,
-            Some(ViewSpec::Filter { text, .. }) => {
-                let list = List {
-                    tab: self.tab.id,
-                    file: request.file,
-                    container: request.container.clone(),
-                };
-                Some(CompiledFilter::new(&self.app.files, &self.app.work, text, &list).await?)
-            }
+            Some(ViewSpec::Filter { text, within }) => match Chain::of(text, within)? {
+                None => None,
+                Some(chain) => {
+                    let list = List {
+                        tab: self.tab.id,
+                        file: request.file,
+                        container: request.container.clone(),
+                    };
+                    Some(CompiledFilter::new(&self.app.files, &self.app.work, chain, &list).await?)
+                }
+            },
         };
         let (file, track) = self.track(request.file, request.container).await?;
         let files = &self.app.files;

@@ -12,6 +12,7 @@ use crate::failure::Failure;
 use crate::files::lock;
 use crate::prefs::check_length;
 use crate::protocol::ErrorCode;
+use crate::session::chain::Chain;
 
 /// How long a job that asks for files by their path may take. A network drive
 /// that is gone can hang for minutes.
@@ -146,6 +147,16 @@ impl Work {
         job.await.map_err(|_| internal())
     }
 
+    /// Compiles the condition of a view: its stages and its filter together. Where and
+    /// when it runs is as for [`compile`](Self::compile).
+    ///
+    /// # Errors
+    ///
+    /// `filter` and `regex` with their span, and with the stage that is wrong.
+    pub async fn compile_chain(&self, chain: Chain) -> Result<Condition, Failure> {
+        self.read(move || chain.compile()).await?
+    }
+
     /// Compiles the condition of a view. Unlike a [`Typed`] text, no other
     /// request of the tab replaces it: it ends early only when it is dropped
     /// before a thread is free. An empty text is an error here, so the caller
@@ -155,6 +166,7 @@ impl Work {
     ///
     /// `filter` and `regex` with their span, and `filter` for a text that is too
     /// long, which is not compiled.
+    #[allow(dead_code, reason = "the change of a stage reads its filter with it")]
     pub async fn compile(&self, text: String) -> Result<Condition, Failure> {
         check_length(&text)?;
         let compiled = self.read(move || cond::compile(&text)).await?;

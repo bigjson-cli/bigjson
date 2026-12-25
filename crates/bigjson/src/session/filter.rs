@@ -16,12 +16,12 @@ use bigjson_core::pass::{
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 
+use super::chain::Chain;
 use super::tab::{Event, Tab};
 use crate::failure::Failure;
 use crate::files::conditions::{ChunkEnd, List, Placed, Room, Slot};
 use crate::files::indexes::Reader;
 use crate::files::{Files, InUse, Track, View, is_walking, lock, not_open};
-use crate::prefs::check_length;
 use crate::protocol::{ErrorCode, ErrorReport, Highlight, ServerEvent, ViewCount, ViewId};
 use crate::server::work::Work;
 
@@ -46,6 +46,11 @@ pub(super) fn is_blank(text: &str) -> bool {
     text.chars().all(is_space)
 }
 
+/// A text without the blanks around it.
+pub(super) fn trimmed(text: &str) -> &str {
+    text.trim_matches(is_space)
+}
+
 /// The byte-order mark is a blank there, and "next line" is not.
 fn is_space(character: char) -> bool {
     (character.is_whitespace() && character != '\u{85}') || character == '\u{feff}'
@@ -60,26 +65,25 @@ pub(super) struct CompiledFilter {
 }
 
 impl CompiledFilter {
-    /// `text` is not [blank](is_blank). `list` is what the view will show.
+    /// `list` is what the view will show.
     ///
     /// # Errors
     ///
-    /// Those of [`Work::compile`] and of
+    /// Those of [`Work::compile_chain`] and of
     /// [`Conditions::room`](crate::files::conditions::Conditions::room).
     pub async fn new(
         files: &Files,
         work: &Work,
-        text: String,
+        chain: Chain,
         list: &List,
     ) -> Result<Self, Failure> {
         // One that is in use is not compiled again, whatever blanks are around it.
-        check_length(&text)?;
-        let name = format!("filter:{}", text.trim_matches(is_space));
+        let name = chain.name();
         // Before it is compiled: that is what takes the memory.
-        let room = files.conditions().room(&name, &text, list)?;
+        let room = files.conditions().room(&name, &chain, list)?;
         let condition = match room.find() {
             Some(condition) => condition,
-            None => room.place(work.compile(text).await?),
+            None => room.place(work.compile_chain(chain).await?),
         };
         Ok(Self {
             name,
@@ -652,6 +656,12 @@ mod tests {
     use futures_util::FutureExt;
     use serde_json::Value;
 
+    /// A filter without stages.
+    fn chain_of(text: &str) -> Chain {
+        let chain = Chain::of(text.to_owned(), Vec::new());
+        chain.expect("it is short").expect("it is not blank")
+    }
+
     /// The condition is there as long as the first value is.
     fn test_of(text: &str) -> (Placed, ByCondition) {
         let condition = compile(text).expect("it compiles");
@@ -660,7 +670,7 @@ mod tests {
             file: FileId(1),
             container: ContainerPath(Vec::new()),
         };
-        let room = Conditions::default().room(text, text, &list);
+        let room = Conditions::default().room(text, &chain_of(text), &list);
         let placed = room.expect("there is room").place(condition);
         let test = ByCondition::new(&placed, None);
         (placed, test)
@@ -727,7 +737,7 @@ mod tests {
                 file: self.file.id(),
                 container: path.clone(),
             };
-            CompiledFilter::new(&self.files, &self.work, text.to_owned(), &list).await
+            CompiledFilter::new(&self.files, &self.work, chain_of(text), &list).await
         }
 
         async fn view_in(&self, call: &Call, path: ContainerPath, text: &str) -> View {

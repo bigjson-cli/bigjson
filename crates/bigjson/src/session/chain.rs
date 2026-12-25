@@ -1,0 +1,138 @@
+//! What a view with a filter tests: the stages above, and the text of the bar.
+
+use bigjson_core::cond::{ChainError, Condition, Link, compile_chain};
+use bigjson_core::limits::{STAGE_DEPTH_MAX, STAGE_TEXTS_MAX_BYTES};
+
+use super::filter::{is_blank, trimmed};
+use crate::failure::Failure;
+use crate::prefs::check_length;
+use crate::protocol::{ErrorCode, StageFilter};
+
+/// At least one condition, each of them not blank.
+pub(crate) struct Chain {
+    links: Vec<StageFilter>,
+    /// How many of them are stages. The one behind them is the text of the bar.
+    stages: usize,
+}
+
+impl Chain {
+    /// `None` when all records are to be shown.
+    ///
+    /// # Errors
+    ///
+    /// `stage_refused`: too many stages. `filter`: too long, alone or together.
+    pub fn of(text: String, within: Vec<StageFilter>) -> Result<Option<Self>, Failure> {
+        check_length(&text)?;
+        let stages = within.len();
+        if stages > STAGE_DEPTH_MAX {
+            let message = format!("A chain has at most {STAGE_DEPTH_MAX} stages");
+            return Err(Failure::new(ErrorCode::StageRefused, message));
+        }
+        let bytes: usize = within.iter().map(|link| link.text.len()).sum();
+        if bytes as u64 > STAGE_TEXTS_MAX_BYTES {
+            let message = "The filters of these stages are too long together";
+            return Err(Failure::new(ErrorCode::Filter, message));
+        }
+        let mut links = within;
+        if !is_blank(&text) {
+            links.push(StageFilter { text, rest: false });
+        }
+        Ok((!links.is_empty()).then_some(Self { links, stages }))
+    }
+
+    /// Two chains with one name have the same records. A filter that has become a stage
+    /// keeps its name, and with it the result of its pass.
+    pub fn name(&self) -> String {
+        if let [StageFilter { text, rest: false }] = &self.links[..] {
+            return format!("filter:{}", trimmed(text));
+        }
+        let links = self
+            .links
+            .iter()
+            .map(|link| (trimmed(&link.text), link.rest));
+        let links: Vec<_> = links.collect();
+        format!("stages:{}", serde_json::json!(links))
+    }
+
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        self.links.iter().map(|link| link.text.as_str())
+    }
+
+    /// On a thread with the stack for it.
+    pub fn compile(&self) -> Result<Condition, Failure> {
+        let links = self.links.iter().map(|link| Link {
+            text: &link.text,
+            is_rest: link.rest,
+        });
+        let links: Vec<_> = links.collect();
+        compile_chain(&links).map_err(|ChainError { link, error }| Failure {
+            link: (link < self.stages).then_some(link as u64),
+            ..error.into()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(text: &str, rest: bool) -> StageFilter {
+        StageFilter {
+            text: text.to_owned(),
+            rest,
+        }
+    }
+
+    fn chain(within: &[StageFilter], text: &str) -> Chain {
+        let chain = Chain::of(text.to_owned(), within.to_vec());
+        chain.expect("it is short").expect("a condition")
+    }
+
+    /// A kept result is found by the name, so another chain must never have it.
+    #[test]
+    fn chains_with_one_name_have_the_same_links() {
+        let (a, b, not_a) = (link("a", false), link("b", false), link("a", true));
+        let name = |within: &[StageFilter], text: &str| chain(within, text).name();
+        assert_eq!(name(&[], " a\u{feff}"), "filter:a");
+        assert_eq!(name(std::slice::from_ref(&a), ""), "filter:a");
+        let both = name(&[a.clone(), b.clone()], "");
+        assert_eq!(name(std::slice::from_ref(&a), "\tb "), both);
+        let others = [
+            name(&[], "a"),
+            both,
+            name(std::slice::from_ref(&not_a), ""),
+            name(&[not_a.clone(), b.clone()], ""),
+            name(&[a.clone(), link("b", true)], ""),
+            name(&[b, a.clone()], ""),
+            name(&[a.clone(), a], ""),
+            name(&[], r#"[["a",false],["b",false]]"#),
+            name(&[link(r#"a",false],["b"#, false)], "x"),
+        ];
+        let different: std::collections::HashSet<_> = others.iter().collect();
+        assert_eq!(different.len(), others.len(), "{others:?}");
+    }
+
+    #[test]
+    fn long_chains_are_refused() {
+        let refused = |within: Vec<StageFilter>, text: &str| {
+            let refused = Chain::of(text.to_owned(), within).err();
+            refused.map(|failure| (failure.code, failure.message))
+        };
+        assert!(matches!(Chain::of(" ".to_owned(), Vec::new()), Ok(None)));
+        let links = |count: usize| vec![link("a", false); count];
+        assert_eq!(refused(links(STAGE_DEPTH_MAX), "a"), None);
+        let message = "A chain has at most 20 stages".to_owned();
+        let expected = Some((ErrorCode::StageRefused, message));
+        assert_eq!(refused(links(STAGE_DEPTH_MAX + 1), ""), expected);
+
+        let most = usize::try_from(STAGE_TEXTS_MAX_BYTES).expect("it fits");
+        let long = |bytes: usize| link(&"a".repeat(bytes), false);
+        assert_eq!(refused(vec![long(1), long(most - 1)], "a"), None);
+        let message = "The filters of these stages are too long together".to_owned();
+        let expected = Some((ErrorCode::Filter, message));
+        assert_eq!(refused(vec![long(1), long(most)], ""), expected);
+        let message = "This filter is too long".to_owned();
+        let expected = Some((ErrorCode::Filter, message));
+        assert_eq!(refused(Vec::new(), &"a".repeat(most + 1)), expected);
+    }
+}
