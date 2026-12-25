@@ -5,7 +5,13 @@ import { RequestError } from '../src/client.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import type { ErrorCode, ExportAnswer, ViewCount } from '../src/protocol/index.ts';
+import type {
+  ErrorCode,
+  ExportAnswer,
+  ExportPreviewAnswer,
+  QueryAnalyzeAnswer,
+  ViewCount,
+} from '../src/protocol/index.ts';
 import { labelOf } from '../src/stages.ts';
 import { failure, until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
@@ -27,12 +33,17 @@ interface Options {
   isReadOnly?: boolean;
   /** The count is told by the test. */
   isCounting?: boolean;
+  /** Files besides the first one. */
+  others?: SampleFile[];
+  /** Before the dialog is opened. */
+  before?: (page: Awaited<ReturnType<typeof openPage>>) => void;
 }
 
 /** A page with a filter, and the dialog. */
-async function exporting({ file = lines(), filter = 'n >= 0', isReadOnly, isCounting }: Options = {}) {
+async function exporting(options: Options = {}) {
+  const { file = lines(), filter = 'n >= 0', isReadOnly, isCounting, others = [], before } = options;
   const filtering = isCounting ? { filtering: { records: 1, step: new Stepper() } } : {};
-  const { backend, session } = await openPage({ samples: [file], ...filtering }, (backend) => {
+  const page = await openPage({ samples: [file, ...others], ...filtering }, (backend) => {
     if (!isReadOnly) return;
     // Everything else as the demo says it.
     const { connect } = backend;
@@ -46,6 +57,7 @@ async function exporting({ file = lines(), filter = 'n >= 0', isReadOnly, isCoun
       return transport;
     };
   });
+  const { backend, session } = page;
   await session.setFilter(filter);
   const count = (facts: Partial<ViewCount>) => {
     const view = session.place?.windows?.view.id;
@@ -59,12 +71,43 @@ async function exporting({ file = lines(), filter = 'n >= 0', isReadOnly, isCoun
   const dialog = () => dialogs()[0] as HTMLDialogElement;
   const names = (within: ParentNode) =>
     [...within.querySelectorAll('footer button')].map(({ textContent }) => textContent);
+  before?.(page);
   $('bulk-edit').click();
+  const one = <E extends HTMLElement>(selector: string) => dialog().querySelector(selector) as E;
+  const change = (element: HTMLElement, type = 'change') =>
+    element.dispatchEvent(new Event(type, { bubbles: true }));
   return {
-    ...{ backend, session, count, dialogs, dialog, names },
-    path: () => dialog().querySelector('input') as HTMLInputElement,
+    ...{ backend, session, count, dialogs, dialog, names, one },
+    area: () => one<HTMLTextAreaElement>('textarea'),
+    /** Types a text as a user does: all of it at once, the caret at its end. */
+    query: (text: string) => {
+      const area = one<HTMLTextAreaElement>('textarea');
+      area.focus();
+      area.value = text;
+      area.setSelectionRange(text.length, text.length);
+      change(area, 'input');
+    },
+    missing: (value: string) => {
+      one<HTMLSelectElement>('select.missing').value = value;
+      change(one('select.missing'));
+    },
+    value: (text: string) => {
+      one<HTMLInputElement>('input.missing-value').value = text;
+      change(one('input.missing-value'), 'input');
+    },
+    check: (name: 'as-they-are' | 'excel', isOn = true) => {
+      one<HTMLInputElement>(`input.${name}`).checked = isOn;
+      change(one(`input.${name}`));
+    },
+    preview: () => one<HTMLElement>('pre.preview'),
+    below: () => one<HTMLElement>('.preview-status').textContent,
+    fieldSays: () => one<HTMLElement>('.query-error:not([hidden])')?.textContent ?? null,
+    enabled: () => ['Export', 'Download'].map((name) => !button(name, dialog()).disabled),
+    previews: () =>
+      backend.requests('export.preview').map(({ id: _, op: __, view: ___, ...fields }) => fields),
+    path: () => dialog().querySelector('input.write-to') as HTMLInputElement,
     type: (path: string) => {
-      const input = dialog().querySelector('input') as HTMLInputElement;
+      const input = dialog().querySelector('input.write-to') as HTMLInputElement;
       input.value = path;
       input.dispatchEvent(new Event('input', { bubbles: true }));
     },
@@ -74,7 +117,7 @@ async function exporting({ file = lines(), filter = 'n >= 0', isReadOnly, isCoun
       select.dispatchEvent(new Event('change', { bubbles: true }));
     },
     says: () => dialog().querySelector('.dialog-body')?.textContent ?? '',
-    error: () => dialog().querySelector<HTMLElement>('[role="alert"]:not([hidden])')?.textContent ?? null,
+    error: () => dialog().querySelector<HTMLElement>('.dialog-error:not([hidden])')?.textContent ?? null,
     click: async (name: string, within: ParentNode = dialog()) => {
       button(name, within).click();
       await settle();
@@ -304,7 +347,7 @@ it('read only offers a download', async () => {
   const { dialog, names, says, exports, click, session } = await exporting({ isReadOnly: true });
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   expect(session.readOnly).toBe(true);
-  expect(dialog().querySelector('input')).toBeNull();
+  expect(dialog().querySelector('input.write-to')).toBeNull();
   expect(says()).not.toContain('Write to');
   expect(names(dialog())).toEqual(['Cancel', 'Download']);
   await click('Download');
@@ -528,6 +571,588 @@ it('the ending follows the format', async () => {
     }
   }
   expect(dialog()).toBeDefined();
+});
+
+const MAP = '$.map(r => ({n: r.n}))';
+
+/** `Ctrl Space` behind the `r.` of a query, where names of members can follow. */
+function openList(area: HTMLTextAreaElement): void {
+  const at = area.value.lastIndexOf('r.') + 2;
+  area.setSelectionRange(at, at);
+  const key = { key: ' ', ctrlKey: true, bubbles: true, cancelable: true };
+  area.dispatchEvent(new KeyboardEvent('keydown', key));
+}
+
+/** An answer of `export.preview`. */
+const shown = (more: Partial<ExportPreviewAnswer> = {}): ExportPreviewAnswer => ({
+  ...{ text: '{"n":0}\n', outputs: 20, looked: 34, skipped: 0, failed: 0, end: 'limit' },
+  ...more,
+});
+
+/** Fake timers from here on: the demo answers in turns of its own, which `pass` drives. */
+const useClock = () => vi.useFakeTimers();
+const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+it('a query is sent with its settings', async () => {
+  const page = await exporting();
+  const { query, choose, missing, check, click, exports, says, path } = page;
+  query(MAP);
+  await settle();
+  expect(says()).toContain('20 records go into the query');
+  choose('csv');
+  missing('null');
+  check('as-they-are');
+  check('excel');
+  await settle();
+  const to = path().value;
+  await click('Export');
+  expect(exports()).toEqual([
+    { format: 'csv', query: MAP, missing: { value: 'null' }, guard: false, excel: true, path: to },
+  ]);
+  await until(() => page.dialogs().length === 0, 'the end');
+
+  // Nothing that is at its default, and nothing that the format does not have.
+  $('bulk-edit').click();
+  page.check('as-they-are');
+  page.check('excel');
+  choose('jsonl');
+  query('  // only a comment');
+  await settle();
+  await click('Export');
+  expect(exports().at(-1)).toEqual({ format: 'jsonl', path: '/data/logs/events.filtered.jsonl' });
+});
+
+it('a table shows its switches', async () => {
+  const { query, choose, one, check } = await exporting();
+  const state = () => [!one<HTMLElement>('.missing-row').hidden, !one<HTMLElement>('.switches').hidden];
+  const expected: Record<string, [boolean[], boolean[]]> = {
+    jsonl: [
+      [false, false],
+      [true, false],
+    ],
+    json: [
+      [false, false],
+      [true, false],
+    ],
+    csv: [
+      [true, true],
+      [true, true],
+    ],
+    tsv: [
+      [true, true],
+      [true, true],
+    ],
+  };
+  for (const [format, [without, withQuery]] of Object.entries(expected)) {
+    choose(format);
+    query('');
+    expect([format, ...state()]).toEqual([format, ...without]);
+    query(MAP);
+    expect([format, ...state()]).toEqual([format, ...withQuery]);
+  }
+  expect(one('.switches').textContent).toContain('Write texts as they are');
+  expect(one('.switches').textContent).toContain(
+    'Texts that begin with = + - @ can run as formulas in a spreadsheet',
+  );
+  expect(one('.switches').textContent).toContain('For Excel');
+  check('excel');
+});
+
+it('the value must be JSON', async () => {
+  const { query, missing, value, one, click, exports, enabled } = await exporting();
+  query(MAP);
+  await settle();
+  const input = () => one<HTMLInputElement>('input.missing-value');
+  expect(input().hidden).toBe(true);
+  missing('value');
+  expect(input().hidden).toBe(false);
+  const note = () => one<HTMLElement>('.not-json');
+  expect(note().textContent).toBe('The value must be JSON: text needs double quotes');
+  // Empty: there is nothing to say yet.
+  expect([enabled(), note().hidden]).toEqual([[false, false], true]);
+  value('abc');
+  expect([enabled(), note().hidden]).toEqual([[false, false], false]);
+  value('"abc"');
+  expect([enabled(), note().hidden]).toEqual([[true, true], true]);
+  await click('Export');
+  expect(exports()[0]?.missing).toEqual({ value: '"abc"' });
+});
+
+it('the preview follows the typing', async () => {
+  const { backend, query, preview, previews, below, choose } = await exporting();
+  await until(() => previews().length === 1, 'the first preview');
+  await settle();
+  const lineNumbers = preview()
+    .textContent?.trimEnd()
+    .split('\n')
+    .map((line) => JSON.parse(line).n);
+  expect(lineNumbers).toEqual(Array.from({ length: 20 }, (_, n) => n));
+  expect(below()).toBe('The first 20 outputs of 20 records');
+  useClock();
+  for (const text of ['$', '$.', '$.m', '$.map(r => r', '$.map(r => r.n)']) {
+    query(text);
+    await pass(50);
+  }
+  await pass(249);
+  expect(previews()).toHaveLength(1);
+  await pass(1);
+  await pass(1_000);
+  expect(previews()).toHaveLength(2);
+  expect(previews()[1]).toEqual({ format: 'jsonl', query: '$.map(r => r.n)' });
+  expect(preview().textContent).toContain('0\n1\n2\n');
+
+  // The answer to an older request comes late: it is not shown.
+  const newest = () => backend.requests('export.preview').at(-1)?.id;
+  let first: number | undefined;
+  backend.keepsBack = (message) => 're' in message && message.re === first;
+  query('$.map(r => r.n + 100)');
+  backend.reply = ({ op, id }) => {
+    if (op === 'export.preview') first ??= id;
+    return undefined;
+  };
+  await pass(1_000);
+  expect(first).toBe(newest());
+  query('$.map(r => r.n + 200)');
+  await pass(1_000);
+  expect(preview().textContent).toContain('200\n201\n');
+  backend.letIn();
+  await pass(1_000);
+  expect(preview().textContent).toContain('200\n201\n');
+  expect(backend.requests('cancel').map(({ target }) => target)).toEqual([first]);
+  choose('json');
+  await pass(1_000);
+  expect(preview().textContent).toContain('[\n200,');
+});
+
+it('no preview is asked for before the query is known, or while an export runs', async () => {
+  const { backend, query, previews, dialogs } = await exporting();
+  useClock();
+  await pass(1_000);
+  const before = previews().length;
+  // The analysis takes its time.
+  backend.reply = ({ op }) => (op === 'query.analyze' ? 'hold' : undefined);
+  query('$.map(r => r.n)');
+  await pass(1_000);
+  expect(previews()).toHaveLength(before);
+  backend.release();
+  await pass(1_000);
+  expect(previews()).toHaveLength(before + 1);
+
+  // An export stops the preview that runs, and none is asked for while it does.
+  backend.reply = ({ op }) => (op === 'export.preview' || op === 'export' ? 'hold' : undefined);
+  query('$.map(r => r.n + 1)');
+  await pass(1_000);
+  const running = backend.requests('export.preview').at(-1)?.id;
+  button('Export', dialogs()[0]).click();
+  await pass(1_000);
+  expect(backend.requests('cancel').map(({ target }) => target)).toEqual([running]);
+  expect(previews()).toHaveLength(before + 2);
+});
+
+it('a wrong query keeps the last preview', async () => {
+  const { query, preview, previews, enabled, fieldSays, path } = await exporting();
+  useClock();
+  query(MAP);
+  await pass(1_000);
+  const good = preview().textContent;
+  const asked = previews().length;
+  expect([good, preview().classList.contains('stale'), enabled()]).toEqual([good, false, [true, true]]);
+  query('$.map(r => nothing)');
+  await pass(1_000);
+  expect(fieldSays()).toContain('(line 1, column 12)');
+  expect([preview().textContent, preview().classList.contains('stale')]).toEqual([good, true]);
+  expect(previews()).toHaveLength(asked);
+  expect(enabled()).toEqual([false, false]);
+  expect(path().disabled).toBe(false);
+  query('$.map(r => r.n)');
+  await pass(1_000);
+  expect([preview().classList.contains('stale'), enabled()]).toEqual([false, [true, true]]);
+});
+
+it('the preview says what it saw', async () => {
+  const answers: ExportPreviewAnswer[] = [];
+  let asked = 0;
+  const { choose, below, count, session } = await exporting({
+    isCounting: true,
+    before: ({ session }) => {
+      vi.spyOn(session, 'previewExport').mockImplementation(async (settings) => {
+        if (!Object.getOwnPropertyDescriptor(settings, 'format')?.get) asked += 1;
+        return answers.shift() ?? shown();
+      });
+      useClock();
+    },
+  });
+  let format = 'jsonl';
+  const after = async (answer: ExportPreviewAnswer) => {
+    answers.push(answer);
+    format = format === 'json' ? 'jsonl' : 'json';
+    choose(format);
+    await pass(300);
+    return below();
+  };
+  await pass(300);
+  expect(below()).toBe('The first 20 outputs of 34 records');
+  expect(await after(shown({ end: 'all', outputs: 7, looked: 7 }))).toBe('All 7 outputs of 7 records');
+  expect(await after(shown({ outputs: 1, looked: 1 }))).toBe('The first 1 output of 1 record');
+  expect(await after(shown({ outputs: 0, looked: 1_000, text: '' }))).toBe(
+    'None of the first 1,000 records gives an output',
+  );
+  expect(await after(shown({ skipped: 3, failed: 1 }))).toBe(
+    'The first 20 outputs of 34 records · 3 broken left out · 1 not finished',
+  );
+  const looking = shown({ end: 'time', outputs: 3, looked: 500 });
+  expect(await after(looking)).toBe('3 outputs so far, still looking for matching records');
+
+  // Asked again when the count has moved, at most once in 2 seconds.
+  let before = asked;
+  count({ matched: 5 });
+  await pass(5_000);
+  expect(asked).toBe(before);
+  answers.push(looking, looking);
+  count({ matched: 6 });
+  await pass(0);
+  expect(asked).toBe(before + 1);
+  count({ matched: 7 });
+  await pass(1_999);
+  expect(asked).toBe(before + 1);
+  await pass(1);
+  expect(asked).toBe(before + 2);
+  // Once it has all, the count does not matter.
+  await pass(5_000);
+  count({ matched: 8 });
+  await pass(5_000);
+  before = asked;
+  count({ matched: 9 });
+  await pass(5_000);
+  expect(asked).toBe(before);
+
+  // A table without a query has the fields of the profile as its columns.
+  choose('csv');
+  await pass(1_000);
+  before = asked;
+  const profile = session.place?.profile;
+  Object.assign(session.place ?? {}, { profile: { ...profile } });
+  session.emit('profile');
+  await pass(1_000);
+  expect(asked).toBe(before + 1);
+  session.emit('profile'); // the same one
+  await pass(1_000);
+  expect(asked).toBe(before + 1);
+});
+
+it('a refusal of a preview is told', async () => {
+  const { backend, query, fieldSays, below, preview } = await exporting();
+  useClock();
+  await pass(1_000);
+  const good = preview().textContent;
+  backend.reply = ({ op }) =>
+    op === 'export.preview' ? failure('internal', 'This version of bigjson cannot do this yet.') : undefined;
+  query(MAP);
+  await pass(1_000);
+  expect(below()).toBe('This version of bigjson cannot do this yet.');
+  expect([preview().textContent, preview().classList.contains('stale')]).toEqual([good, true]);
+  backend.reply = ({ op }) =>
+    op === 'export.preview'
+      ? { ...failure('query', 'Too many columns'), span: { start: 2, end: 5 } }
+      : undefined;
+  query('$.map(r => r)');
+  await pass(1_000);
+  expect(fieldSays()).toBe('Too many columns (line 1, column 3)');
+});
+
+it('what comes from the file is only text', async () => {
+  const text = '{"a":"<img src=x onerror=alert(1)>"}\n';
+  const { preview } = await exporting({
+    before: ({ session }) => {
+      vi.spyOn(session, 'previewExport').mockResolvedValue(shown({ text }));
+    },
+  });
+  await until(() => preview().textContent !== '', 'the preview');
+  expect([...preview().childNodes].map(({ nodeType }) => nodeType)).toEqual([Node.TEXT_NODE]);
+  expect(preview().textContent).toBe(text);
+  expect([preview().getAttribute('role'), preview().getAttribute('aria-label'), preview().tabIndex]).toEqual([
+    'region',
+    'Preview',
+    0,
+  ]);
+});
+
+it('a refusal of a query goes to the field', async () => {
+  const { backend, query, click, dialogs, fieldSays, error, enabled } = await exporting();
+  query(MAP);
+  await settle();
+  backend.reply = ({ op }) =>
+    op === 'export' ? { ...failure('query', 'No such thing'), span: { start: 2, end: 5 } } : undefined;
+  await click('Export');
+  expect(dialogs()).toHaveLength(1);
+  expect(fieldSays()).toBe('No such thing (line 1, column 3)');
+  expect(error()).toBeNull();
+  expect(enabled()).toEqual([true, true]);
+});
+
+it('starting from the fields', async () => {
+  const START = 'Start from the fields';
+  const made = { label: START, kind: 'query' as const, detail: '', insert: MAP, from: 0, to: 0 };
+  const other = { label: '$', kind: 'query' as const, detail: '', insert: '$.map(r => ', from: 0, to: 0 };
+  let answer: Partial<QueryAnalyzeAnswer> | null = { completions: [other, made] };
+  const empty: unknown[][] = [];
+  let holds = false;
+  let release = () => {};
+  const page = await exporting({
+    before: ({ session }) => {
+      Object.assign(session.place ?? {}, { profile: null });
+      vi.spyOn(session, 'analyzeQuery').mockImplementation(async (...args) => {
+        if (args[0] !== '') return null;
+        empty.push(args);
+        const given = answer && { tokens: [], error: null, completions: [], whole: false, ...answer };
+        if (holds) await new Promise<void>((resolve) => (release = resolve));
+        return given;
+      });
+    },
+  });
+  const { session, dialog, area, click, fieldSays, one, dialogs } = page;
+  const start = () => button(START, dialog());
+  const say = (profile: object | null) => {
+    Object.assign(session.place ?? {}, { profile });
+    session.emit('profile');
+  };
+  expect(start().disabled).toBe(true); // no profile yet
+  const profileWith = (...paths: string[]) => ({
+    fields: paths.map((path) => ({ path, types: [], present: 1 })),
+    whole: true,
+    suggestions: [],
+  });
+  say(profileWith('items[].a', '.'));
+  expect(start().disabled).toBe(true); // no field of the record itself
+  say(profileWith('."a.b"'));
+  expect(start().disabled).toBe(false);
+  say(profileWith('n'));
+  await settle();
+  expect(empty).toEqual([]);
+  holds = true;
+  await click(START);
+  expect([start().disabled, empty]).toEqual([true, [['', 0, 'jsonl']]]);
+  release();
+  await settle();
+  expect([area().value, start().disabled]).toEqual([MAP, false]);
+  holds = false;
+
+  // Replaced as typing would, so that the browser's undo brings it back.
+  page.query('$.n');
+  const calls: unknown[][] = [];
+  Object.defineProperty(document, 'execCommand', {
+    configurable: true,
+    value: (command: string, _: boolean, text: string) => {
+      calls.push([command, text, area().selectionStart, area().selectionEnd]);
+      return false;
+    },
+  });
+  await click(START);
+  expect([calls, area().value]).toEqual([[['insertText', MAP, 0, 3]], MAP]);
+  Reflect.deleteProperty(document, 'execCommand');
+
+  // No such completion: the field says so. No answer: nothing happens.
+  page.query('');
+  answer = { completions: [other] };
+  await click(START);
+  expect([area().value, fieldSays()]).toEqual([
+    '',
+    'These records have too many fields for this, or too long names. Write a query with those that you want.',
+  ]);
+  page.query('');
+  answer = null;
+  await click(START);
+  expect([area().value, fieldSays()]).toEqual(['', null]);
+
+  // A key in the field wins.
+  answer = { completions: [made] };
+  holds = true;
+  await click(START);
+  press('a', area());
+  release();
+  await settle();
+  expect(area().value).toBe('');
+
+  // An answer that comes while the field is off, or after the dialog, changes nothing.
+  await click(START);
+  page.backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
+  await click('Export');
+  expect([start().disabled, one<HTMLTextAreaElement>('textarea').disabled]).toEqual([true, true]);
+  release();
+  await settle();
+  expect(area().value).toBe('');
+  page.backend.release();
+  await until(() => dialogs().length === 0, 'the end of the export');
+  $('bulk-edit').click();
+  await click(START);
+  await click('Cancel');
+  release();
+  await settle();
+  expect(dialogs()).toEqual([]);
+  expect(session.place?.queryDraft).toBe('');
+});
+
+it('the draft stays', async () => {
+  const page = await exporting({ others: [lines('other.jsonl')] });
+  const { session, query, area, click, dialogs } = page;
+  query('$.map(r => r.n)');
+  await click('Cancel');
+  $('bulk-edit').click();
+  expect(area().value).toBe('$.map(r => r.n)');
+  await click('Cancel');
+  // Another container has its own.
+  const [first, second] = session.files as [(typeof session.files)[number], (typeof session.files)[number]];
+  session.activate(second);
+  await until(() => session.place?.windows !== null && session.place?.file === second, 'the other file');
+  await settle();
+  $('bulk-edit').click();
+  expect(area().value).toBe('');
+  await click('Cancel');
+  session.activate(first);
+  await until(() => session.place?.windows !== null && session.place?.file === first, 'the first file');
+  await until(() => session.place?.count?.done === true, 'its count');
+  $('bulk-edit').click();
+  expect(area().value).toBe('$.map(r => r.n)');
+  await click('Export');
+  await until(() => dialogs().length === 0, 'the end');
+  expect(session.place?.query).toBe('$.map(r => r.n)');
+  Object.assign(session.place ?? {}, { queryDraft: '' });
+  $('bulk-edit').click();
+  expect(area().value).toBe('$.map(r => r.n)');
+});
+
+it('the sentence at the end', async () => {
+  const cases: [object, string][] = [
+    [
+      { records: 1_204, skipped: 3, failed: 1, firstFailed: 17, path: '/a.csv' },
+      'Exported 1,204 records to /a.csv, 3 broken records left out, 1 not finished: the first is record 17',
+    ],
+    [
+      { records: 1, skipped: 0, failed: 2_000, firstFailed: 1_500, path: '/a.csv' },
+      'Exported 1 record to /a.csv, 2,000 not finished: the first is record 1,500',
+    ],
+    [
+      { records: 0, skipped: 1, failed: 0, path: '/a.csv' },
+      'Exported 0 records to /a.csv, 1 broken record left out',
+    ],
+  ];
+  for (const [answer, sentence] of cases) {
+    const { backend, click, toast } = await exporting();
+    backend.reply = ({ op }) => (op === 'export' ? answer : undefined);
+    await click('Export');
+    expect(toast()).toBe(sentence);
+    closePages();
+  }
+});
+
+it('enter with a modifier exports', async () => {
+  const chord = (target: Element, more: KeyboardEventInit = { ctrlKey: true }) => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...more });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const ended = async (dialogs: () => unknown[]) => until(() => dialogs().length === 0, 'the end');
+  const inField = await exporting();
+  inField.query(MAP);
+  await settle();
+  chord(inField.area(), { key: 'Enter' });
+  expect(inField.exports()).toEqual([]);
+  expect(chord(inField.area())).toBe(true);
+  await ended(inField.dialogs);
+  expect(inField.exports()).toHaveLength(1);
+  $('bulk-edit').click();
+  inField.type('/data/other.jsonl'); // the first one is there now
+  expect(chord(inField.path(), { metaKey: true })).toBe(true);
+  await ended(inField.dialogs);
+  expect(inField.exports()[1]?.path).toBeDefined();
+  // While it is disabled, nothing.
+  $('bulk-edit').click();
+  inField.missing('value');
+  chord(inField.area());
+  await settle();
+  expect([inField.dialogs().length, inField.exports().length]).toEqual([1, 2]);
+  // With the completion list open it closes and exports.
+  inField.missing('omit');
+  inField.query(MAP);
+  openList(inField.area());
+  await until(() => inField.area().getAttribute('aria-expanded') === 'true', 'the list');
+  chord(inField.area());
+  await settle();
+  expect(inField.exports()).toHaveLength(3);
+  closePages();
+
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const readOnly = await exporting({ isReadOnly: true });
+  chord(readOnly.area());
+  await ended(readOnly.dialogs);
+  expect(readOnly.exports()).toEqual([{ format: 'jsonl' }]);
+});
+
+it('closing takes everything along', async () => {
+  const page = await exporting();
+  const { backend, session, query, area, click, previews, dialogs } = page;
+  await until(() => previews().length === 1, 'the first preview');
+  await settle();
+  backend.reply = ({ op }) => (op === 'export.preview' ? 'hold' : undefined);
+  query('$.map(r => r.n)');
+  openList(area());
+  await until(() => previews().length === 2, 'the preview that stays');
+  await until(() => area().getAttribute('aria-expanded') === 'true', 'the list');
+  const running = backend.requests('export.preview').at(-1)?.id;
+  const field = area();
+  await click('Cancel');
+  expect(dialogs()).toEqual([]);
+  expect(backend.requests('cancel').map(({ target }) => target)).toEqual([running]);
+  expect(document.querySelector('#query-completion')).toBeNull();
+  // Nothing is asked and nothing painted any more.
+  const before = backend.sent.length;
+  backend.release();
+  session.emit('count');
+  session.emit('profile');
+  field.dispatchEvent(new Event('input'));
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await settle();
+  expect(
+    backend.sent.slice(before).filter(({ op }) => op === 'export.preview' || op === 'query.analyze'),
+  ).toEqual([]);
+  expect(session.place?.queryDraft).toBe('$.map(r => r.n)');
+});
+
+it('the notes', async () => {
+  const { query, choose, says, session } = await exporting();
+  const WHOLE = 'This query needs whole records and is slower';
+  const COLUMNS = 'The columns are the fields of the records. Start from the fields to choose them.';
+  const FEW = 'A field that only few records have can be missing.';
+  const noted = () => [WHOLE, COLUMNS, FEW].map((note) => says().includes(note));
+  await settle();
+  expect(noted()).toEqual([false, false, false]);
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: it is a query.
+  query('$.map(r => `${r}`)');
+  await until(() => noted()[0] === true, 'the answer');
+  query(MAP);
+  await settle();
+  expect(noted()).toEqual([false, false, false]);
+  query('');
+  choose('csv');
+  expect(noted()).toEqual([false, true, false]);
+  const profile = session.place?.profile;
+  Object.assign(session.place ?? {}, { profile: { ...profile, whole: false } });
+  session.emit('profile');
+  expect(noted()).toEqual([false, true, true]);
+  choose('jsonl');
+  expect(noted()).toEqual([false, false, false]);
+});
+
+it('broken records are left out with a query and in a table', async () => {
+  const { count, says, choose, query } = await exporting({ isCounting: true });
+  count({ matched: 9, broken: 2, done: true });
+  const is = () => says().includes('2 broken records are left out');
+  expect(is()).toBe(false);
+  query(MAP);
+  expect(is()).toBe(true);
+  query('');
+  choose('tsv');
+  expect(is()).toBe(true);
 });
 
 it('the export says in which stage it is', async () => {

@@ -6,8 +6,15 @@ import type { Place } from './files.ts';
 import { formatCount, plural } from './format.ts';
 import { type Dialog, openDialog } from './layers.ts';
 import { suggestedName } from './paths.ts';
-import type { ExportAnswer, ExportFormat, OpenFile } from './protocol/index.ts';
-import type { Session } from './session.ts';
+import type {
+  ExportAnswer,
+  ExportFormat,
+  ExportPreviewAnswer,
+  MissingValue,
+  OpenFile,
+} from './protocol/index.ts';
+import { queryField } from './queryfield.ts';
+import { type ExportSettings, isQuery, type Session } from './session.ts';
 import { labelOf, wayTo } from './stages.ts';
 
 /** The last part of a path, with either separator. */
@@ -22,6 +29,25 @@ function suggestedPath({ path, name }: OpenFile, format: ExportFormat, isFiltere
 
 /** An ending of a path that goes with a format. */
 const ENDING = /\.(jsonl|ndjson|json|csv|tsv)$/i;
+
+/** So long after the last change a preview is asked for. */
+const PREVIEW_PAUSE = 300;
+/** A preview that is still looking is asked for again at most this often. */
+const PREVIEW_AGAIN = 2_000;
+/** A longer query is not checked while it is typed (see `queryfield.ts`), so none waits for it. */
+const CHECKED_LENGTH = 20_000;
+
+const START = 'Start from the fields';
+const NO_START =
+  'These records have too many fields for this, or too long names. Write a query with those that you want.';
+/** The path of a field of the record itself: one name, quoted or not. */
+const RECORD_FIELD = /^\.?(?:"(?:[^"\\]|\\.)*"|[^."[\]]+)$/;
+
+const NOT_JSON = 'The value must be JSON: text needs double quotes';
+const WHOLE_NOTE = 'This query needs whole records and is slower';
+const COLUMNS_NOTE = 'The columns are the fields of the records. Start from the fields to choose them.';
+const SOME_FIELDS_NOTE = ' A field that only few records have can be missing.';
+const GUARD_NOTE = 'Texts that begin with = + - @ can run as formulas in a spreadsheet';
 
 const FORMATS: [ExportFormat, string][] = [
   ['jsonl', 'JSONL, one record per line'],
@@ -67,7 +93,36 @@ function startDownload(id: string): void {
 function resultOf(answer: ExportAnswer): string {
   const where = 'path' in answer ? ` to ${answer.path}` : '';
   const leftOut = answer.skipped > 0 ? `, ${plural(answer.skipped, 'broken record')} left out` : '';
-  return `Exported ${plural(answer.records, 'record')}${where}${leftOut}`;
+  const { failed, firstFailed } = answer;
+  const first = firstFailed === undefined ? '' : `: the first is record ${formatCount(firstFailed)}`;
+  const unfinished = failed > 0 ? `, ${formatCount(failed)} not finished${first}` : '';
+  return `Exported ${plural(answer.records, 'record')}${where}${leftOut}${unfinished}`;
+}
+
+/** The line below a preview. */
+function previewSentence({ outputs, looked, skipped, failed, end }: ExportPreviewAnswer): string {
+  const leftOut =
+    (skipped > 0 ? ` · ${formatCount(skipped)} broken left out` : '') +
+    (failed > 0 ? ` · ${formatCount(failed)} not finished` : '');
+  const sentence =
+    end === 'time'
+      ? `${plural(outputs, 'output')} so far, still looking for matching records`
+      : end === 'all'
+        ? `All ${plural(outputs, 'output')} of ${plural(looked, 'record')}`
+        : outputs === 0
+          ? `None of the first ${plural(looked, 'record')} gives an output`
+          : `The first ${plural(outputs, 'output')} of ${plural(looked, 'record')}`;
+  return sentence + leftOut;
+}
+
+/** The text of `Write this value` as JSON; `null` when it is none. */
+function jsonValue(text: string): { value: string } | null {
+  try {
+    JSON.parse(text);
+    return { value: text };
+  } catch {
+    return null;
+  }
 }
 
 /** The dialog of an export, and its button `#bulk-edit`. */
@@ -98,7 +153,7 @@ function openExport(session: Session, place: Place): void {
   ].join(' › ');
   const { windows } = place;
   const isFiltered = place.filter !== null;
-  const path = h('input.text-input.mono', {
+  const path = h('input.text-input.mono.write-to', {
     value: suggestedPath(place.file.info, 'jsonl', isFiltered),
     ...{ autocomplete: 'off', spellcheck: false },
   });
@@ -107,6 +162,22 @@ function openExport(session: Session, place: Place): void {
     {},
     ...FORMATS.map(([value, label]) => h('option', { value }, label)),
   );
+  const missing = h(
+    'select.text-input.missing',
+    {},
+    h('option', { value: 'omit' }, 'Leave them out'),
+    h('option', { value: 'null' }, 'Write null'),
+    h('option', { value: 'value' }, 'Write this value'),
+  );
+  const value = h('input.text-input.mono.missing-value', {
+    ...{ autocomplete: 'off', spellcheck: false, hidden: true, 'aria-label': 'Value to write' },
+  });
+  const notJson = h('p.form-note.bad.not-json', { hidden: true }, NOT_JSON);
+  const asTheyAre = h('input.as-they-are', { type: 'checkbox' });
+  const forExcel = h('input.excel', { type: 'checkbox' });
+  const notes = h('div.export-notes');
+  const preview = h('pre.preview', { role: 'region', tabIndex: 0, 'aria-label': 'Preview' });
+  const below = h('p.form-note.preview-status', { role: 'status' });
   const amount = h('p.affected');
   const broken = h('p.form-note', { hidden: true });
   const state = h('p.form-note', { role: 'status' });
@@ -116,6 +187,8 @@ function openExport(session: Session, place: Place): void {
   let isClosed = false;
   /** Whether a file may be replaced. */
   let question: Dialog | null = null;
+  /** `Start from the fields` waits for its answer. */
+  let isStarting = false;
 
   /**
    * What the dialog speaks of is what an export would write. The same filter in a view
@@ -123,16 +196,247 @@ function openExport(session: Session, place: Place): void {
    */
   const isCurrent = () => !isClosed && session.place === place && place.windows === windows;
 
+  const query = queryField({
+    text: place.queryDraft || place.query || '',
+    format: 'jsonl',
+    analyze: (text, cursor, of) => session.analyzeQuery(text, cursor, of),
+    changed: queryChanged,
+  });
+  /** As the draft of the container has it. */
+  let drafted = query.text;
+  const area = query.el.querySelector('textarea') as HTMLTextAreaElement;
+  const start = h('button.btn', { type: 'button', onclick: () => void startFromFields() }, START);
+  query.el.querySelector('.query-head')?.append(h('span.grow'), start);
+
+  const formatOf = () => format.value as ExportFormat;
+  const isTable = () => format.value === 'csv' || format.value === 'tsv';
+  const hasQuery = () => isQuery(query.text);
+  const showsMissing = () => hasQuery() || isTable();
+
+  /** What is chosen, without what is at its default. `null`: the value to write is no JSON. */
+  function settings(): ExportSettings | null {
+    let written: MissingValue | null = 'omit';
+    if (showsMissing() && missing.value === 'null') written = { value: 'null' };
+    else if (showsMissing() && missing.value === 'value') written = jsonValue(value.value);
+    if (written === null) return null;
+    return {
+      format: formatOf(),
+      ...(hasQuery() && { query: query.text }),
+      ...(written !== 'omit' && { missing: written }),
+      ...(isTable() && asTheyAre.checked && { guard: false }),
+      ...(isTable() && forExcel.checked && { excel: true }),
+    };
+  }
+  const isWrongQuery = () => Boolean(query.answer?.error);
+  const isBlocked = () => isWrongQuery() || settings() === null;
+
+  // -------------------------------------------------------------- the preview
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** What the preview that is asked for, or comes next, is about. */
+  let wanted: string | null = null;
+  /** It waits until the field knows whether the query is wrong. */
+  let isAwaited = false;
+  let asked = { at: 0, matched: 0, profile: place.profile };
+  /** The last answer was still looking for records. */
+  let isLooking = false;
+  /** The preview could not be made. */
+  let isFailed = false;
+
+  const matched = () => amountOf(place)?.records ?? 0;
+  const dim = () => preview.classList.toggle('stale', isWrongQuery() || isFailed);
+
+  /**
+   * A newer call is the only way to stop the last preview of the session. This one fails when
+   * its format is read, before it asks for anything.
+   */
+  const stopPreview = () => {
+    const nothing: ExportSettings = {
+      get format(): ExportFormat {
+        throw new Error('No preview is wanted.');
+      },
+    };
+    void session.previewExport(nothing).catch(() => {});
+  };
+
+  function stopTimer(): void {
+    clearTimeout(timer);
+    timer = undefined;
+    isAwaited = false;
+  }
+
+  /**
+   * After a change: a preview, 300 ms after the last one.
+   *
+   * @param isNew  also for the same settings
+   */
+  function refresh(isNew = false): void {
+    dim();
+    const chosen = settings();
+    if (running || !chosen || isWrongQuery()) {
+      stopTimer();
+      wanted = null;
+      return;
+    }
+    // The mark for Excel is no part of a preview.
+    const { excel: _, ...of } = chosen;
+    const about = JSON.stringify(of);
+    if (!isNew && about === wanted) return;
+    wanted = about;
+    stopTimer();
+    timer = setTimeout(() => void ask(), PREVIEW_PAUSE);
+  }
+
+  async function ask(): Promise<void> {
+    timer = undefined;
+    const chosen = settings();
+    if (!isCurrent() || running || !chosen || isWrongQuery()) return;
+    // A query that may turn out wrong is not sent before the field knows.
+    if (chosen.query && chosen.query.length <= CHECKED_LENGTH && !query.answer) {
+      isAwaited = true;
+      return;
+    }
+    asked = { at: Date.now(), matched: matched(), profile: place.profile };
+    isLooking = false;
+    try {
+      const { excel: _, ...of } = chosen;
+      const answer = await session.previewExport(of);
+      if (!answer || isClosed) return;
+      isFailed = false;
+      isLooking = answer.end === 'time';
+      preview.textContent = answer.text;
+      below.textContent = previewSentence(answer);
+      dim();
+      countMoved();
+    } catch (error) {
+      if (isClosed) return;
+      const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
+      if (refused.code === 'cancelled' || refused.code === 'not_open') return;
+      isFailed = true;
+      if (refused.code === 'query') query.refuse(refused.message, refused.span);
+      below.textContent = refused.code === 'query' ? '' : refused.message;
+      dim();
+    }
+  }
+
+  /** A preview that was still looking is asked for again, not too often. */
+  function countMoved(): void {
+    if (!isLooking || timer !== undefined || isAwaited || matched() === asked.matched) return;
+    timer = setTimeout(() => void ask(), Math.max(0, asked.at + PREVIEW_AGAIN - Date.now()));
+  }
+
+  // -------------------------------------------------------------- what shows
+
+  function showControls(): void {
+    const table = isTable();
+    missingRow.hidden = !showsMissing();
+    switches.hidden = !table;
+    value.hidden = missing.value !== 'value';
+    notJson.hidden = !showsMissing() || missing.value !== 'value' || !value.value || Boolean(settings());
+    const texts = [];
+    if (hasQuery() && query.answer?.whole) texts.push(WHOLE_NOTE);
+    if (table && !hasQuery()) {
+      texts.push(COLUMNS_NOTE + (place.profile && !place.profile.whole ? SOME_FIELDS_NOTE : ''));
+    }
+    notes.replaceChildren(...texts.map((text) => h('p.form-note', {}, text)));
+  }
+
+  function showAmount(): void {
+    const known = amountOf(place);
+    if (!known) return;
+    const { records, isWhole } = known;
+    const what = hasQuery() ? `${records === 1 ? 'goes' : 'go'} into the query` : 'to export';
+    amount.textContent = `${plural(records, 'record')} ${what}${isWhole ? '' : ' so far'}`;
+    const counts = format.value !== 'jsonl' || hasQuery();
+    const isLeftOut = counts && (!isWhole || known.broken !== 0);
+    broken.hidden = !isLeftOut;
+    const verb = known.broken === 1 ? 'record is' : 'records are';
+    const text =
+      isWhole && known.broken !== null
+        ? `${formatCount(known.broken)} broken ${verb} left out`
+        : 'Broken records are left out';
+    broken.textContent = isLeftOut ? text : '';
+  }
+
+  function queryChanged(): void {
+    if (query.text !== drafted && session.place === place) {
+      drafted = query.text;
+      session.draftQuery(drafted);
+    }
+    showControls();
+    showAmount();
+    showState();
+    // The answer that was waited for is there.
+    if (isAwaited && query.answer) {
+      isAwaited = false;
+      dim();
+      void ask();
+    } else refresh();
+  }
+
+  function changed(): void {
+    tell(null);
+    showControls();
+    showAmount();
+    showState();
+    refresh();
+  }
+
+  async function startFromFields(): Promise<void> {
+    if (isStarting || running) return;
+    isStarting = true;
+    showState();
+    // A key that the user presses in the field wins.
+    let isTyped = false;
+    const typed = new AbortController();
+    for (const type of ['keydown', 'input']) {
+      area.addEventListener(type, () => (isTyped = true), { signal: typed.signal });
+    }
+    const answer = await session.analyzeQuery('', 0, formatOf());
+    typed.abort();
+    isStarting = false;
+    // The field may be off by now, or the dialog gone.
+    if (!isCurrent() || running) return;
+    showState();
+    if (isTyped) return;
+    const made = answer?.completions.find(({ label }) => label === START);
+    if (made) query.put(made.insert);
+    else {
+      if (answer) query.refuse(NO_START);
+      query.focus();
+    }
+  }
+
+  // -------------------------------------------------------------- the dialog
+
   const field = (label: string, control: HTMLElement) => h('label', {}, h('span', {}, label), control);
+  const missingRow = h(
+    'div.export-row.missing-row',
+    {},
+    field('Values that are not there', missing),
+    value,
+    notJson,
+  );
+  const check = (box: HTMLInputElement, label: string) => h('label.export-switch', {}, box, label);
+  const switches = h(
+    'div.switches',
+    {},
+    h('div.export-checks', {}, check(asTheyAre, 'Write texts as they are'), check(forExcel, 'For Excel')),
+    h('p.form-note', {}, GUARD_NOTE),
+  );
   const body = h(
     'div.form',
     {},
     place.stage !== null ? h('p.where-line.stage-line', {}, 'In ', h('strong', {}, stage)) : null,
     filter ? h('p.where-line', {}, 'Where ', h('code', {}, filter)) : null,
     isFiltered ? null : h('p.where-line', {}, 'All records'),
+    query.el,
+    h('div.export-row', {}, field('Format', format)),
+    ...[missingRow, switches, notes],
+    h('div.export-preview', {}, h('p.form-note', {}, 'Preview'), preview, below),
+    ...[amount, broken],
     session.readOnly ? null : field('Write to', path),
-    field('Format', format),
-    ...[amount, broken, state, problem],
+    ...[state, problem],
   );
   const download = {
     label: 'Download',
@@ -152,30 +456,19 @@ function openExport(session: Session, place: Place): void {
   };
   const dialog: Dialog = openDialog({
     title: isFiltered ? 'Export matching records' : 'Export records',
+    cls: 'wide',
     body,
     actions: [{ label: 'Cancel', run: cancel }, download, ...(session.readOnly ? [] : [toPath])],
     onClose: () => {
       isClosed = true;
       for (const stop of stops) stop();
       running?.abort();
+      stopTimer();
+      query.close();
+      stopPreview();
     },
   });
   const [cancelButton, downloadButton, exportButton] = dialog.buttons;
-
-  function showAmount(): void {
-    const known = amountOf(place);
-    if (!known) return;
-    const { records, isWhole } = known;
-    amount.textContent = `${plural(records, 'record')} to export${isWhole ? '' : ' so far'}`;
-    const isLeftOut = format.value === 'json' && (!isWhole || known.broken !== 0);
-    broken.hidden = !isLeftOut;
-    const verb = known.broken === 1 ? 'record is' : 'records are';
-    const text =
-      isWhole && known.broken !== null
-        ? `${formatCount(known.broken)} broken ${verb} left out`
-        : 'Broken records are left out';
-    broken.textContent = isLeftOut ? text : '';
-  }
 
   /** Without an export it closes the dialog. */
   function cancel(): boolean {
@@ -196,10 +489,12 @@ function openExport(session: Session, place: Place): void {
     const isStopping = running?.signal.aborted ?? false;
     state.textContent = isStopping ? 'Stopping…' : isRunning ? 'Exporting…' : '';
     if (cancelButton) cancelButton.disabled = isStopping;
-    path.disabled = isRunning;
-    format.disabled = isRunning;
-    if (downloadButton) downloadButton.disabled = isRunning;
-    if (exportButton) exportButton.disabled = isRunning || path.value.trim() === '';
+    for (const control of [path, format, missing, value, asTheyAre, forExcel]) control.disabled = isRunning;
+    query.setDisabled(isRunning);
+    const fields = place.profile?.fields ?? [];
+    start.disabled = isRunning || isStarting || !fields.some(({ path }) => RECORD_FIELD.test(path));
+    if (downloadButton) downloadButton.disabled = isRunning || isBlocked();
+    if (exportButton) exportButton.disabled = isRunning || isBlocked() || path.value.trim() === '';
   }
 
   function tell(message: string | null): void {
@@ -214,12 +509,18 @@ function openExport(session: Session, place: Place): void {
       close();
       return;
     }
+    const chosen = settings();
+    if (!chosen || isWrongQuery()) return;
     const run = new AbortController();
     running = run;
     tell(null);
+    // A preview would wait for a place while the export runs.
+    stopTimer();
+    wanted = null;
+    stopPreview();
     showState();
     const fields = {
-      format: format.value as ExportFormat,
+      ...chosen,
       ...(to !== null && { path: to }),
       ...(overwrite && { overwrite }),
     };
@@ -241,8 +542,10 @@ function openExport(session: Session, place: Place): void {
         return;
       }
       showState();
+      refresh();
       const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
       if (refused.code === 'exists' && to !== null) askToReplace(to);
+      else if (refused.code === 'query') query.refuse(refused.message, refused.span);
       else tell(reasonOf(refused, to === null));
     }
   }
@@ -266,21 +569,43 @@ function openExport(session: Session, place: Place): void {
 
   format.addEventListener('change', () => {
     path.value = path.value.replace(ENDING, `.${format.value}`);
-    tell(null);
-    showAmount();
+    query.setFormat(formatOf());
+    changed();
   });
+  for (const control of [missing, asTheyAre, forExcel]) control.addEventListener('change', changed);
+  value.addEventListener('input', changed);
   path.addEventListener('input', () => {
     tell(null);
     showState();
   });
+  // `Ctrl Enter`, or `⌘ Enter`, presses the button of the dialog that writes.
+  dialog.el.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
+    if ((event.target as Element).closest('.popover, .dialog') !== dialog.el) return;
+    event.preventDefault();
+    const main = session.readOnly ? downloadButton : exportButton;
+    if (main && !main.disabled) main.click();
+  });
   const stops = [
-    session.on('count index files', showAmount),
+    session.on('count index files', () => {
+      showAmount();
+      countMoved();
+    }),
+    // The columns of a table without a query are the fields of the profile.
+    session.on('profile', () => {
+      if (session.place !== place) return;
+      showControls();
+      showState();
+      if (isTable() && !hasQuery() && place.profile !== asked.profile) refresh(true);
+    }),
     // What the dialog speaks of is not on screen any more.
     session.on('filter place files', () => {
       if (!isCurrent()) close();
     }),
   ];
+  showControls();
   showAmount();
   showState();
+  refresh();
   (session.readOnly ? downloadButton : path)?.focus();
 }
