@@ -156,8 +156,19 @@ it('the tag for the theme is there once', () => {
   expect(page.split('<html lang="en">')).toHaveLength(2);
 });
 
-it('both pages link the nine style sheets, in the same order', () => {
-  const names = ['tokens', 'layout', 'data', 'panels', 'filter', 'stages', 'sessions', 'indexes', 'layers'];
+it('both pages link the ten style sheets, in the same order', () => {
+  const names = [
+    'tokens',
+    'layout',
+    'data',
+    'panels',
+    'filter',
+    'stages',
+    'sessions',
+    'indexes',
+    'export',
+    'layers',
+  ];
   const sheets = names.map((name) => `/src/styles/${name}.css`);
   for (const html of [page, demoPage]) {
     expect([...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(([, href]) => href)).toEqual(

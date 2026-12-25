@@ -99,11 +99,13 @@ export class CompletionList {
     // An empty input only opens the list when asked to, by ArrowDown or Ctrl+Space.
     listen('input', () => (input.value.trim() ? source.want() : this.close()));
     listen('blur', () => this.close());
+    const moves = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+    if (this.#isLong) moves.push('PageUp', 'PageDown');
     const hasText = () => (this.#isLong ? input.value.trim() : input.value) !== '';
     listen('click', () => (hasText() ? source.want() : this.close()));
     listen('keyup', (event) => {
       const { key } = event as KeyboardEvent;
-      if (hasText() && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) source.want();
+      if (hasText() && moves.includes(key)) source.want();
     });
     if (this.#isLong) {
       // The field itself, or a dialog around it. Scrolling does not bubble.

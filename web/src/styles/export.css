@@ -1,0 +1,99 @@
+/* The dialog of an export. Here: the field for the query (package f2 of phase 2y). The
+   colours of its tokens are those of the filter bar, in `filter.css`. */
+
+.query-edit {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.query-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.query-head label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.query-lines {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg-input);
+}
+.query-lines:focus-within {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+}
+.query-lines.invalid {
+  border-color: var(--danger);
+}
+/* The field and its coloured copy must lay out their text the same way. */
+.query-area,
+.query-copy {
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  font: 13px / 20px var(--font-data);
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  tab-size: 8;
+  white-space: pre;
+}
+.query-area {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  outline: 0;
+  resize: none;
+  background: none;
+  color: transparent;
+  caret-color: var(--text);
+  scrollbar-width: thin;
+}
+.query-area.plain {
+  color: var(--text);
+}
+/* One text over the lines: it wraps, unlike a query. */
+.query-area::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+  white-space: pre-wrap;
+}
+.query-area::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: transparent;
+}
+.query-area.plain::selection {
+  color: var(--text);
+}
+.query-copy {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.query-lines:has(.query-area:disabled) {
+  opacity: 0.6;
+}
+.query-copy .t-comment {
+  color: var(--text-muted);
+  font-style: italic;
+}
+.query-copy .t-error {
+  color: var(--danger);
+}
+.query-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+/* `method` is longer than the words of the filter bar. */
+.query-edit .completion .kind {
+  width: 44px;
+}

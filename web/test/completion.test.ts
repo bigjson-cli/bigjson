@@ -285,6 +285,12 @@ it('a list for a field of several lines', () => {
   expect(key(' ', { ctrlKey: true })).toBe(true);
   expect(source.want).toHaveBeenCalledTimes(2);
 
+  // `↑` and `↓` go through the text, and any other way to another place asks again.
+  for (const name of ['ArrowUp', 'ArrowDown', 'PageUp', 'Home']) {
+    area.dispatchEvent(new KeyboardEvent('keyup', { key: name }));
+  }
+  expect(source.want).toHaveBeenCalledTimes(4);
+
   // On line 2, at the word that is replaced: 6px of padding and two lines, 8px and 7 letters.
   caret(LINES.indexOf('p(r'));
   const at = LINES.indexOf('p(r');
