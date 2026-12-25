@@ -9,6 +9,9 @@
 
 mod analysis;
 mod columns;
+#[allow(dead_code, reason = "the reader of the grammar is not there yet")]
+mod hint;
+#[allow(dead_code, reason = "the reader of the grammar is not there yet")]
 mod lexer;
 mod outputs;
 mod parser;
