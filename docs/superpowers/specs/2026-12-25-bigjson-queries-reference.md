@@ -184,7 +184,7 @@ Rules that the grammar does not show:
 
 ### 4.2 Made values
 
-- **A made object** keeps the order in which its names came. A later member with the same name takes the place of the earlier one. A member whose value is not there is a member: `"a" in {a: undefined}` is true, `Object.keys` lists it, and only what writes JSON leaves it out: the output and `JSON.stringify`.
+- **A made object** keeps the order in which its names came. A later member with the same name takes the place of the earlier one. A member whose value is not there is a member: `"a" in {a: undefined}` is true, `Object.keys` lists it, and only what writes JSON leaves it out: the output, by its setting, and the JSON that `JSON.stringify`, `String`, a template and `join` make, whatever the setting.
 - `...x` in an object adds the members of an object, and nothing for any other value. In a list it adds the items of a list, and nothing for any other value.
 
 ### 4.3 Examples
@@ -470,7 +470,7 @@ One error at a time, in the order of the Conditions reference, 12: the first tok
 | `A function can stand only in map, filter, flatMap, some, every, find and reduce` | an arrow elsewhere | the arrow's names, in the same way |
 | `Expected a value after "X"` | nothing, or a token that begins no value, where one must stand: `r.a +`, `[1, , 2]`, `Math.max(...r.l)` | the token found there, or end |
 | `Expected a name after "."` | behind `.` or `?.` of a value, not of a step; the message has the `.` for both | the `.` or `?.` |
-| `Missing "X"` | a bracket, `:` or `(` that must come. In `{…}` a word is short for `a: a` only before `,` or `}` and when it can be a name, otherwise the `:` is missing: `{r.a}`, `{null}`. The name of a function in a value needs its `(`: `r => Number`. When the text ends inside of an object where a member or a `,` could come, the `}` is missing | the token found there, or end |
+| `Missing "X"` | a bracket, `:` or `(` that must come. In `{…}` a word is short for `a: a` only before `,` or `}` and when it can be a name, otherwise the `:` is missing: `{r.a}`, `{null}`. The name of a function in a value needs its `(`: `r => Number`. When the text ends inside of an object where a member or a `,` could come, the `}` is missing; directly behind a word that begins a member it is the `:`: `({a` | the token found there, or end |
 | `Unknown name "X".` + hint | `x.id`, `a$b`. Also: with a `-` that touches it and the member before it, so not in `r.a -b`, ` Write r["user-agent"] for a name with a hyphen`, with the actual path, stands in place of the hint | the word |
 | `Unknown method "X".` + hint | `x.foo(…)` | the word |
 | `Unknown function "X".` + hint | `foo(…)`, `Math.pow(…)`, `Object.assign(…)`: `X` with what stands before the dot. Also without a `(`: `Math.PI`, and `Math` alone | the words |
@@ -716,12 +716,12 @@ A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `
 
 | What the case gives | `js: true` | `js: false` | Total |
 |---|---|---|---|
-| `expect`, JSONL | 275 | 273 | 548 |
+| `expect`, JSONL | 275 | 275 | 550 |
 | `expect`, JSON | 0 | 9 | 9 |
 | `expect`, CSV | 0 | 59 | 59 |
 | `expect`, TSV | 0 | 8 | 8 |
-| `error` | 0 | 173 | 173 |
-| Total | 275 | 522 | 797 |
+| `error` | 0 | 175 | 175 |
+| Total | 275 | 526 | 801 |
 
 8 cases have broken records, and 8 have a record that breaks a limit. The last case is a text above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
 
