@@ -62,6 +62,9 @@ Section "Package b" of [2026-12-25-bigjson-phase-2y-queries.md](2026-12-25-bigjs
 | `no_record_pays_for_the_first_search`, `getting_ready_can_be_stopped` (review) | a pattern, 100 steps; the signal set | `Done`; `Cancelled`, and nothing kept |
 | `outputs_and_texts_share_what_is_gone_over` (review) | blanks in outputs and in texts, just enough and one less | `Outputs`, `Failed` |
 | `made_objects_are_equal_by_name`, `the_last_of_two_members_counts_everywhere`, `numbers_beyond_a_double` (review) | small values | their results |
+| `every_operation_costs_what_it_touches` (second review) | each row of the table below, on values of 16 KiB | a round costs at least what the row says |
+| `every_operation_ends_and_can_be_stopped` (second review) | the same on 256 KiB, in a loop without end | `Failed` at a small part of the limit; ended within a second of the signal |
+| `work_asks_the_signal_often`, `looking_among_many_made_members_is_counted` (second review) | 1,024 steps after the signal; an object with 12,800 made members | `Cancelled`; a step for 64 members |
 | `it_can_be_stopped` | a slow pattern on 20 MiB, two loops, a text of 30 MiB; the signal set after the start | `Cancelled` within a second |
 | `memory_of_one_record` | the five forms of the plan, each in a process of its own | below 1.5 GiB; `Failed` but for the last one |
 | `a_long_chain_runs` | 20,000 links of each kind, 2,000 steps | done, on `STACK_BYTES` |
@@ -71,3 +74,41 @@ Section "Package b" of [2026-12-25-bigjson-phase-2y-queries.md](2026-12-25-bigjs
 ## Task 4: speed
 
 `benches/query.rs`, commit `perf: measure what a query costs`. The records of `events` have no list of orders, so the example of 11a asks their tags in its place. The five queries of the plan on 400 MiB of `events` through `export_made`, against `export` without a query, on 1, 3 and all threads. Goal on 3 threads and more: the first query takes at most one and a half times as long as `export`.
+
+## What each operation costs
+
+Besides one step for the part of the query itself. KiB, items and 32 bytes are counted as begun. "Text" is a text in the hands of the query; one of the record costs `decoded` first. The list `OPERATIONS` in `src/query/run/tests.rs` has a row for each line, and two tests run all of them.
+
+| Operation | Charged | Where |
+|---|---|---|
+| a text of the record that is looked into | each KiB; with an escape in it also 32 bytes made | `read::decoded` |
+| a number of the record that is looked into | each KiB of its digits | `read::number` |
+| `[i]`, `.name`, `length` on JSON | each KiB, each eighth child | `read::passed_over` |
+| `[i]` on a made list, `length` of one | nothing | `read::item`, `read::length` |
+| `.name`, `[x]` on a made object | each 64th member, and the name for each other one of its length | `read::member` |
+| `[i]`, `at`, `length`, `slice` on a text | each KiB up to the place, or of all of it; what is made | `read::item`, `texts::method` |
+| `"k" in o` | each member; the names as above | `read::has_member` |
+| `==`, `!=` | JSON: each KiB of both, and each piece that `cond` compares; made: each item and member, the names once for each comparison of sorting them; texts of one length: each KiB. Values of two kinds: nothing | `compare::as_val`, `equal_so_far` |
+| `<` and the like | as `==`, for two numbers and two texts only | `compare::order` |
+| `+` of texts, a template, `join` | 32 bytes made; `join` each item | `compare::calculate`, `eval::template`, `lists::join` |
+| `includes` of a list | each item, and what `==` with it costs | `lists::includes` |
+| `includes`, `startsWith`, `endsWith` of a text | each KiB of the text; `includes` also of what it looks for, and nothing when that is longer | `texts::method` |
+| `split`, `replaceAll` | the same, each part, and what is made | `texts::split`, `replace_all` |
+| `trim`, case, `padStart` | each KiB, and 32 bytes made; `padStart` before it makes them | `texts` |
+| `/…/.test` | each KiB, and the units of the search | `eval::matches` |
+| `map filter flatMap some every find reduce slice concat at(-1) ...` on a list | each item gone over; the KiB of JSON; copies of made texts | `read::each_item`, `add_items`, `count_items` |
+| `...`, `Object.keys values entries` | each KiB, two for each member, names that are decoded; `entries` two more for each entry; the names once for each comparison that finds a doubled one | `read::members`, `calls::of_object` |
+| `Object.fromEntries` | each entry, its name and its value; the names as above | `calls::from_entries` |
+| `JSON.parse` | each KiB, and 32 bytes when the text is not of the record | `calls::parse` |
+| `JSON.stringify`, `String` of a list or an object | each item and member in the text, also those that are not there; each KiB of JSON in it; 32 bytes made | `work::json` |
+| `Number` of a text | each KiB | `calls::to_number` |
+| `is` with a format, `json`, `integer` | each KiB, and the units of `cond` | `compare::is_of_kind` |
+| `is` with `unique` | each KiB, each item, and the units of `cond`; a made list as `JSON.stringify` first | the same |
+| `is` with `empty` | the blanks before the first item; a made object each member | `compare::is_empty_kind` |
+| `is` with a type, `Array.isArray`, `!`, `&&` | nothing; a number its digits | `compare`, `read::is_empty` |
+| `flatMap` as a step | each item of its list | `read::add_items` |
+| an output | no steps: at most 64 MiB, and 1 GiB gone over without a byte | `outputs`, `table` |
+
+The signal is asked after 1,024 steps at the latest. Below that is one operation on one text, which nothing stops.
+
+`[i]`, `.name` and `length` count each eighth child and not each one: a query may look up a price among 10,000 for each of 1,000 items, which is quick, and would otherwise be at the limit.
