@@ -4,7 +4,7 @@
 // Both need `cargo build --release -p bigjson` and, for the program to hold the
 // page, `npm run build` before it.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, renameSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Writable } from 'node:stream';
@@ -62,7 +62,7 @@ export function withLastLine(path: string, name: string, line: string): string {
   return copy;
 }
 
-/** The folder of `large`, made by the configuration and deleted after the run. */
+/** Names the folder of `large`. `setup.ts` deletes it after the run. */
 export const LARGE_FOLDER = 'BIGJSON_E2E_LARGE';
 
 /**
@@ -74,6 +74,7 @@ export function large(): string {
   if (!folder) throw new Error(`${LARGE_FOLDER} is not set: see playwright.config.ts`);
   const path = join(folder, 'large.jsonl');
   if (existsSync(path)) return path;
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
   const half = `${path}.${process.pid}`;
   const args = ['xtask', 'gen', '--dataset', 'events', '--size', '300MiB', '--out', half];
   execFileSync('cargo', args, { cwd: repository, stdio: 'pipe' });
