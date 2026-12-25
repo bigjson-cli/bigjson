@@ -41,6 +41,13 @@ describe('a chain as text', () => {
       'not (a or "x") and b',
       '(not (not (a or "x") and b) or $valid == false and not (not ($bytes >= 0 or "x") and $bytes < 0) or $bytes > 67108864)',
     ],
+    [
+      'not not a or "x"',
+      '(not (not not a or "x") or $valid == false and not (not not $bytes < 0 or "x") or $bytes > 67108864)',
+    ],
+    // `$valid` and `$raw` need the record, also beside what is known without it.
+    ['len($raw) == $bytes', '(not (len($raw) == $bytes) or $bytes > 67108864)'],
+    ['$valid == ($line > 3)', '(not ($valid == ($line > 3)) or $bytes > 67108864)'],
     // Some tests are known of a record that is too large, and others are not.
     ['$line > 5 or "x"', '(not ($line > 5 or "x") or $bytes > 67108864 and not ($line > 5 or $bytes < 0))'],
     [
@@ -199,6 +206,11 @@ it('patterns count in the whole chain', () => {
   expect(() => conditionOf(patterns(41), [link(patterns(60))])).toThrow(
     refusal('regex', tooMany, { link: undefined, span: spanOf41 }),
   );
+  // Those of all links above count, and not only of the last one.
+  const forty = link(patterns(40));
+  const inThird = refusal('regex', tooMany, { link: 2, span: { start: 20 * 7, end: 20 * 7 + 3 } });
+  expect(() => conditionOf('', [forty, forty, forty])).toThrow(inThird);
+  expect(() => joinedText([forty, forty, forty])).toThrow(inThird);
   // One filter alone says it as the program does.
   expect(conditionOf(patterns(100), [])).not.toBeNull();
   const alone = 'This filter has more than 100 regular expressions';
