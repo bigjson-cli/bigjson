@@ -2,20 +2,38 @@
 //! all open files. They live in the hub, because all tabs share them.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use bigjson_core::limits::{
+    STAGE_DEPTH_MAX, STAGE_NAME_MAX_CHARS, STAGE_TEXTS_MAX_BYTES, STAGES_MAX,
+};
 
 use crate::failure::Failure;
 use crate::protocol::{
-    ContainerPath, FileId, SessionPlace, SessionView, Stage, StageChange, StageId,
+    ContainerPath, ErrorCode, FileId, SessionPlace, SessionStage, SessionView, Stage, StageChange,
+    StageId,
 };
+
+/// Most lists of a file that have stages at the same time. A session keeps at most 20 of
+/// them, and each can have 1 MiB of filters.
+pub(crate) const TREES_MAX: usize = 100;
+
+/// Most lists of a file of which it is known which ids were given there, also when they have
+/// no stages any more.
+const LISTS_MAX: usize = 10_000;
 
 /// The tree of a container.
 #[derive(Clone, Default)]
-#[cfg_attr(not(test), expect(dead_code, reason = "the requests read it"))]
-pub(crate) struct StageTree {
-    stages: Vec<Stage>,
+struct StageTree {
+    /// In the order in which they were made, so a parent stands before its children. A save
+    /// takes them along under the lock of the hub, without a copy.
+    stages: Arc<Vec<Stage>>,
     /// The highest id that was ever given in it. No id is given twice, because the pages
     /// know places and counts by it.
     last: u32,
+    /// It comes from the state of a session, and nobody has looked whether the file has such
+    /// a list.
+    is_unproven: bool,
 }
 
 /// The trees of the open files.
@@ -30,10 +48,14 @@ struct FileTrees {
     trees: HashMap<ContainerPath, StageTree>,
     /// What is not in `trees` has none, whatever a session says: its lists are others now.
     is_all_known: bool,
+    /// Every tree that the state of the session has is here, so it need not be read again,
+    /// and what a place of it says more counts no longer. A tab can still bring one that is
+    /// known nowhere else.
+    is_state_read: bool,
 }
 
 /// What became of a change.
-#[expect(dead_code, reason = "the requests change trees")]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Changed {
     /// After `add`: the stage that was added, or was there already.
     pub stage: Option<StageId>,
@@ -44,48 +66,338 @@ pub(crate) struct Changed {
 /// The trees of the open files at one moment, by the path of the file as it is shown.
 #[derive(Default)]
 pub(crate) struct KnownTrees {
-    trees: HashMap<(String, ContainerPath), Vec<Stage>>,
+    trees: HashMap<(String, ContainerPath), Arc<Vec<Stage>>>,
     /// Files of which every tree is in `trees`.
     whole: HashSet<String>,
 }
 
+impl StageTree {
+    fn of(stages: Vec<Stage>) -> Self {
+        let last = stages.iter().map(|stage| stage.id.0).max();
+        Self {
+            stages: Arc::new(stages),
+            last: last.unwrap_or_default(),
+            is_unproven: false,
+        }
+    }
+
+    fn change(&mut self, change: StageChange) -> Result<Changed, Failure> {
+        let is_changed = match change {
+            StageChange::Add { parent, text, rest } => return self.add(parent, &text, rest),
+            StageChange::Edit { stage, text } => self.edit(stage, &text)?,
+            StageChange::Rename { stage, name } => self.rename(stage, name.as_deref())?,
+            StageChange::Delete { stage } => self.delete(stage)?,
+        };
+        Ok(Changed {
+            stage: None,
+            is_changed,
+        })
+    }
+
+    fn add(&mut self, parent: Option<StageId>, text: &str, rest: bool) -> Result<Changed, Failure> {
+        let text = filter_of(text)?;
+        // One that is no longer there has nothing below it.
+        let depth = parent.map_or(Ok(0), |parent| self.depth_of(parent))?;
+        let is_same =
+            |stage: &&Stage| stage.parent == parent && stage.rest == rest && stage.text == text;
+        if let Some(there) = self.stages.iter().find(is_same) {
+            return Ok(Changed {
+                stage: Some(there.id),
+                is_changed: false,
+            });
+        }
+        if depth >= STAGE_DEPTH_MAX {
+            return Err(refused(format!(
+                "A chain has at most {STAGE_DEPTH_MAX} stages"
+            )));
+        }
+        if self.stages.len() >= STAGES_MAX {
+            return Err(refused(format!(
+                "A list has at most {STAGES_MAX} stages. Delete some first."
+            )));
+        }
+        self.have_room_for(self.bytes() + text.len())?;
+        // Only a state of somebody else has such an id.
+        let last = self.last.checked_add(1).ok_or_else(|| {
+            refused("This list cannot have more stages. Close the file and open it again.")
+        })?;
+        self.last = last;
+        let id = StageId(last);
+        Arc::make_mut(&mut self.stages).push(Stage {
+            id,
+            parent,
+            name: None,
+            text: text.to_owned(),
+            rest,
+        });
+        Ok(Changed {
+            stage: Some(id),
+            is_changed: true,
+        })
+    }
+
+    /// Gives the stage and its counterpart another filter.
+    fn edit(&mut self, id: StageId, text: &str) -> Result<bool, Failure> {
+        let text = filter_of(text)?;
+        let Stage {
+            parent, text: old, ..
+        } = self.stage(id)?.clone();
+        if old == text {
+            return Ok(false);
+        }
+        let beside = |stage: &&Stage| stage.parent == parent;
+        if self.stages.iter().filter(beside).any(|it| it.text == text) {
+            return Err(refused("There is a stage with this filter already"));
+        }
+        // A parent has at most two with one filter: a stage and its rest.
+        let is_meant = |stage: &Stage| stage.parent == parent && stage.text == old;
+        let count = self.stages.iter().filter(|stage| is_meant(stage)).count();
+        self.have_room_for(self.bytes() - count * old.len() + count * text.len())?;
+        for stage in Arc::make_mut(&mut self.stages) {
+            if is_meant(stage) {
+                text.clone_into(&mut stage.text);
+            }
+        }
+        Ok(true)
+    }
+
+    fn rename(&mut self, id: StageId, name: Option<&str>) -> Result<bool, Failure> {
+        let old = &self.stage(id)?.name;
+        let name = match name {
+            Some(name) if !name.trim().is_empty() => Some(checked_name(name)?),
+            _ => None,
+        };
+        if *old == name {
+            return Ok(false);
+        }
+        let length = |name: &Option<String>| name.as_ref().map_or(0, String::len);
+        self.have_room_for(self.bytes() - length(old) + length(&name))?;
+        let stages = Arc::make_mut(&mut self.stages).iter_mut();
+        for stage in stages.filter(|stage| stage.id == id) {
+            stage.name.clone_from(&name);
+        }
+        Ok(true)
+    }
+
+    fn delete(&mut self, id: StageId) -> Result<bool, Failure> {
+        self.stage(id)?;
+        let mut gone = HashSet::from([id]);
+        Arc::make_mut(&mut self.stages).retain(|stage| {
+            // Its parent was seen before it.
+            let goes = stage.id == id || stage.parent.is_some_and(|it| gone.contains(&it));
+            if goes {
+                gone.insert(stage.id);
+            }
+            !goes
+        });
+        Ok(true)
+    }
+
+    fn stage(&self, id: StageId) -> Result<&Stage, Failure> {
+        let stage = self.stages.iter().find(|stage| stage.id == id);
+        stage.ok_or_else(|| refused("This stage is no longer there"))
+    }
+
+    /// How many stages the chain down to this one has.
+    fn depth_of(&self, id: StageId) -> Result<usize, Failure> {
+        let mut depth = 1;
+        let mut stage = self.stage(id)?;
+        // A parent stands before its children, so this ends.
+        while let Some(parent) = stage.parent {
+            stage = self.stage(parent)?;
+            depth += 1;
+        }
+        Ok(depth)
+    }
+
+    /// What its filters and names take.
+    fn bytes(&self) -> usize {
+        self.stages.iter().map(bytes_of).sum()
+    }
+
+    /// Deleting is always possible, so only what makes it larger is refused.
+    fn have_room_for(&self, bytes: usize) -> Result<(), Failure> {
+        if bytes as u64 > STAGE_TEXTS_MAX_BYTES && bytes > self.bytes() {
+            return Err(refused(
+                "The filters of these stages are too long together. Delete some stages first.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn bytes_of(stage: &Stage) -> usize {
+    stage.text.len() + stage.name.as_ref().map_or(0, String::len)
+}
+
+fn refused(message: impl Into<String>) -> Failure {
+    Failure::new(ErrorCode::StageRefused, message)
+}
+
+/// A blank of the language of conditions, as in `session/filter.rs`: the byte-order mark is
+/// one, and "next line" is not.
+fn is_space(character: char) -> bool {
+    (character.is_whitespace() && character != '\u{85}') || character == '\u{feff}'
+}
+
+/// The filter of a stage as it is kept: without the blanks around it.
+///
+/// # Errors
+///
+/// `filter`: there is nothing else.
+pub(crate) fn filter_of(text: &str) -> Result<&str, Failure> {
+    let text = text.trim_matches(is_space);
+    if text.is_empty() {
+        return Err(Failure::new(ErrorCode::Filter, "A stage needs a filter"));
+    }
+    Ok(text)
+}
+
+/// The name of a stage without the white space around it. Unlike that of a session, it may
+/// have a `/`: a filter can be a good name.
+fn checked_name(name: &str) -> Result<String, Failure> {
+    let name = name.trim();
+    // Counted only as far as needed: the text can come from a page.
+    let count = name.chars().take(STAGE_NAME_MAX_CHARS + 1).count();
+    if (1..=STAGE_NAME_MAX_CHARS).contains(&count) && !name.contains(char::is_control) {
+        return Ok(name.to_owned());
+    }
+    let message = format!("A name has 1 to {STAGE_NAME_MAX_CHARS} characters");
+    Err(Failure::new(ErrorCode::BadName, message))
+}
+
+impl FileTrees {
+    /// What is not in `trees` has none.
+    fn is_whole(&self) -> bool {
+        self.is_all_known || self.is_state_read
+    }
+
+    fn may_begin(&self, container: &ContainerPath) -> bool {
+        !self.is_all_known && !self.trees.contains_key(container)
+    }
+
+    /// Whether a list without stages can get some.
+    fn has_room_for(&self, container: &ContainerPath) -> Result<(), Failure> {
+        let trees = self.trees.values();
+        if trees.filter(|tree| !tree.stages.is_empty()).count() >= TREES_MAX {
+            return Err(refused(format!(
+                "A file has at most {TREES_MAX} lists with stages. Delete the stages of some first."
+            )));
+        }
+        if self.trees.len() >= LISTS_MAX && !self.trees.contains_key(container) {
+            return Err(refused(
+                "This file cannot have stages in more lists. Close it and open it again.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Trees {
-    /// `None`: nobody has asked for it yet, so a session can still know one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the requests ask for it"))]
+    /// `None`: a session can still know one.
     pub fn get(&self, file: FileId, container: &ContainerPath) -> Option<&[Stage]> {
         let file = self.files.get(&file)?;
         let tree = file.trees.get(container).map(|tree| &tree.stages[..]);
-        tree.or(file.is_all_known.then_some(&[]))
+        tree.or(file.is_whole().then_some(&[]))
     }
 
-    /// Takes the tree that the open session knows, unless one is known here.
-    pub fn begin(&mut self, _file: FileId, _container: &ContainerPath, _known: Vec<Stage>) {}
+    /// Takes the tree that the open session knows, unless one is known here. The state of a
+    /// session has only sound ones, but it can name lists that the file does not have: see
+    /// [`unproven`](Self::unproven).
+    pub fn begin(&mut self, file: FileId, container: &ContainerPath, known: Vec<Stage>) {
+        let mut tree = StageTree::of(known);
+        tree.is_unproven = !container.0.is_empty();
+        self.begin_with(file, container, tree);
+    }
 
-    /// Does one step. A failed one changes nothing.
+    /// Takes a sound tree that only a tab knows. The file has such a list.
+    pub fn take(&mut self, file: FileId, container: &ContainerPath, tree: Vec<Stage>) {
+        self.begin_with(file, container, StageTree::of(tree));
+    }
+
+    /// One for which there is no room is left out.
+    fn begin_with(&mut self, file: FileId, container: &ContainerPath, tree: StageTree) {
+        let file = self.files.entry(file).or_default();
+        if file.may_begin(container) && file.has_room_for(container).is_ok() {
+            file.trees.insert(container.clone(), tree);
+        }
+    }
+
+    /// Whether a tree of a tab is one that nobody knows here.
+    pub fn is_new(&self, file: FileId, container: &ContainerPath) -> bool {
+        let file = self.files.get(&file);
+        file.is_none_or(|file| file.may_begin(container))
+    }
+
+    /// Whether `begin` was called for every tree that the state of the session has for this
+    /// file, or none of them counts any more.
+    pub fn is_state_read(&self, file: FileId) -> bool {
+        self.files.get(&file).is_some_and(FileTrees::is_whole)
+    }
+
+    pub fn state_is_read(&mut self, file: FileId) {
+        self.files.entry(file).or_default().is_state_read = true;
+    }
+
+    /// The lists with stages of which nobody knows whether the file has them.
+    pub fn unproven(&self, file: FileId) -> Vec<ContainerPath> {
+        let trees = self.files.get(&file).into_iter().flat_map(|it| &it.trees);
+        let lists = trees.filter(|(_, tree)| tree.is_unproven && !tree.stages.is_empty());
+        lists.map(|(list, _)| list.clone()).collect()
+    }
+
+    /// Somebody has looked for a list. The tree of one that is not there goes.
+    pub fn prove(&mut self, file: FileId, container: &ContainerPath, is_there: bool) {
+        let file = self.files.get_mut(&file);
+        if let Some(tree) = file.and_then(|file| file.trees.get_mut(container)) {
+            tree.is_unproven = false;
+            if !is_there {
+                tree.stages = Arc::default();
+            }
+        }
+    }
+
+    /// Does one step. A failed one changes nothing. Nobody looks here whether the file has
+    /// such a list.
     ///
     /// # Errors
     ///
-    /// `stage_refused`, and `bad_name`.
-    #[expect(dead_code, reason = "the requests change trees")]
+    /// `stage_refused`, `bad_name`, and `filter` for a blank text. Nobody looks here whether
+    /// a filter parses.
     pub fn change(
         &mut self,
-        _file: FileId,
-        _container: &ContainerPath,
-        _change: StageChange,
+        file: FileId,
+        container: &ContainerPath,
+        change: StageChange,
     ) -> Result<Changed, Failure> {
-        Err(Failure::not_yet())
+        let known = self.files.get(&file).map(|file| &file.trees);
+        let old = known.and_then(|trees| trees.get(container));
+        // It shares its stages with the old one until it changes them.
+        let mut tree = old.cloned().unwrap_or_default();
+        if tree.stages.is_empty()
+            && matches!(change, StageChange::Add { .. })
+            && let Some(file) = self.files.get(&file)
+        {
+            file.has_room_for(container)?;
+        }
+        let changed = tree.change(change)?;
+        // Only what has worked leaves something behind.
+        let trees = &mut self.files.entry(file).or_default().trees;
+        trees.insert(container.clone(), tree);
+        Ok(changed)
     }
 
     /// Puts a tree there as if it had been made there, also for the tests of other modules.
     #[cfg(test)]
     pub fn put(&mut self, file: FileId, container: &ContainerPath, stages: Vec<Stage>) {
-        let last = stages.iter().map(|stage| stage.id.0).max();
-        let tree = StageTree {
-            stages,
-            last: last.unwrap_or_default(),
-        };
         let file = self.files.entry(file).or_default();
-        file.trees.insert(container.clone(), tree);
+        file.trees.insert(container.clone(), StageTree::of(stages));
+    }
+
+    /// Of how many lists something is known here.
+    #[cfg(test)]
+    pub fn lists_of(&self, file: FileId) -> usize {
+        self.files.get(&file).map_or(0, |file| file.trees.len())
     }
 
     /// The file is closed.
@@ -99,6 +411,7 @@ impl Trees {
         let trees = FileTrees {
             trees: HashMap::new(),
             is_all_known: true,
+            ..FileTrees::default()
         };
         self.files.insert(file, trees);
     }
@@ -123,13 +436,34 @@ impl Trees {
 
     /// Every tree of this file is known here now: what is not has none.
     pub fn is_all_known(&mut self, file: FileId) {
-        self.files.entry(file).or_default().is_all_known = true;
+        let file = self.files.entry(file).or_default();
+        file.is_all_known = true;
+        // One in which no id was given says nothing more than that. Without this, each
+        // reload would leave the paths of before.
+        file.trees.retain(|_, tree| tree.last > 0);
     }
 
     /// Puts the trees that are here into the places that a tab names, and gives them all.
     /// Of the stages of the tab only the places count. No place is added.
-    pub fn fill(&self, _view: &mut SessionView, _open: &HashMap<String, FileId>) -> KnownTrees {
-        KnownTrees::default()
+    pub fn fill(&self, view: &mut SessionView, open: &HashMap<String, FileId>) -> KnownTrees {
+        let mut known = KnownTrees::default();
+        for (path, id) in open {
+            let Some(file) = self.files.get(id) else {
+                continue;
+            };
+            let trees = file.trees.iter();
+            known.trees.extend(trees.map(|(container, tree)| {
+                let list = (path.clone(), container.clone());
+                (list, Arc::clone(&tree.stages))
+            }));
+            if file.is_whole() {
+                known.whole.insert(path.clone());
+            }
+        }
+        for place in &mut view.places {
+            known.put_into(place);
+        }
+        known
     }
 }
 
@@ -138,14 +472,51 @@ impl KnownTrees {
     #[cfg(test)]
     pub fn of(trees: impl IntoIterator<Item = ((String, ContainerPath), Vec<Stage>)>) -> Self {
         Self {
-            trees: trees.into_iter().collect(),
+            trees: trees
+                .into_iter()
+                .map(|(list, tree)| (list, Arc::new(tree)))
+                .collect(),
             whole: HashSet::new(),
         }
     }
 
     /// Gives a place the tree from here, with the anchors that it has. A place whose tree
     /// is not known here stays as it is.
-    pub fn put_into(&self, _place: &mut SessionPlace) {}
+    pub fn put_into(&self, place: &mut SessionPlace) {
+        let tree = match self
+            .trees
+            .get(&(place.file.clone(), place.container.clone()))
+        {
+            Some(tree) => &tree[..],
+            None if self.whole.contains(&place.file) => &[],
+            None => return,
+        };
+        let left = std::mem::take(&mut place.stages).into_iter();
+        let mut left: HashMap<_, _> = left
+            .map(|stage| (stage.id, (stage.anchor, stage.fraction)))
+            .collect();
+        let stages = tree.iter().cloned().map(|stage| {
+            let (anchor, fraction) = left.remove(&stage.id).unwrap_or((None, 0.0));
+            let Stage {
+                id,
+                parent,
+                name,
+                text,
+                rest,
+            } = stage;
+            SessionStage {
+                id,
+                parent,
+                name,
+                text,
+                rest,
+                anchor,
+                fraction,
+            }
+        });
+        place.stages = stages.collect();
+        keep_shown(place);
+    }
 
     /// The lists that have stages, with the path of their file.
     pub fn lists(&self) -> impl Iterator<Item = &(String, ContainerPath)> {
@@ -206,8 +577,57 @@ impl KnownTrees {
     }
 }
 
-/// Takes out of a place what no tree can have: see the rules under "Decided in the plan".
-pub(crate) fn make_sound(_place: &mut SessionPlace) {}
+/// Takes out the stage on the screen when it is not in the tree.
+fn keep_shown(place: &mut SessionPlace) {
+    let stages = &place.stages;
+    let shown = place.stage.take();
+    place.stage = shown.filter(|shown| stages.iter().any(|stage| stage.id == *shown));
+}
+
+/// Takes out of a place what no tree can have. A state can come from anybody, and the tree
+/// of a message from a page that is behind.
+///
+/// Out go a stage without an id of its own, one whose parent does not stand before it, one
+/// that is too deep, one that is there twice, one without a filter, and what has no room;
+/// and with each of them all below it. A bad name goes, and its stage stays.
+pub(crate) fn make_sound(place: &mut SessionPlace) {
+    /// The filters below a parent, without a copy to look for one.
+    type Filters = HashMap<(Option<StageId>, bool), HashSet<String>>;
+    let mut filters = Filters::new();
+    let mut depths: HashMap<StageId, usize> = HashMap::new();
+    let mut bytes = 0;
+    place.stages.retain_mut(|stage| {
+        let above = match stage.parent {
+            None => Some(0),
+            Some(parent) => depths.get(&parent).copied(),
+        };
+        let Some(above) = above.filter(|above| *above < STAGE_DEPTH_MAX) else {
+            return false;
+        };
+        let Ok(text) = filter_of(&stage.text) else {
+            return false;
+        };
+        let beside = filters.entry((stage.parent, stage.rest)).or_default();
+        if stage.id.0 == 0 || depths.contains_key(&stage.id) || beside.contains(text) {
+            return false;
+        }
+        if let Some(name) = stage.name.take() {
+            stage.name = checked_name(&name).ok();
+        }
+        // Also what does not fit: so nothing that comes after it stays.
+        bytes += text.len() + stage.name.as_ref().map_or(0, String::len);
+        if depths.len() >= STAGES_MAX || bytes as u64 > STAGE_TEXTS_MAX_BYTES {
+            return false;
+        }
+        beside.insert(text.to_owned());
+        if text.len() < stage.text.len() {
+            stage.text = text.to_owned();
+        }
+        depths.insert(stage.id, above + 1);
+        true
+    });
+    keep_shown(place);
+}
 
 #[cfg(test)]
 mod tests;
