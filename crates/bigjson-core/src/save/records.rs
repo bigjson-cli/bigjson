@@ -1,9 +1,7 @@
 //! Writes records one after the other, as lines or as a JSON array.
 
-use std::path::Path;
-
 use super::sink::Sink;
-use super::{Exported, Matching, Output};
+use super::{Exported, Matching, Output, Told};
 use crate::cancel::Cancel;
 use crate::container::Container;
 use crate::error::Error;
@@ -21,25 +19,30 @@ const _: () = assert!(PIECE_BYTES >= PIECE_MIN_BYTES as u64);
 /// Two records with at most this many bytes between them are read together.
 const GAP_MAX_BYTES: u64 = 16 * KIB;
 
-/// Writes all records of `matches` to `file`, which is empty, and flushes it to
-/// the disk. `target` is only named in errors. Also gives the size of the file.
+/// Writes all records of `matches` to `out`, which is empty, and flushes it to
+/// the disk. Also gives the size of what was written.
 pub(super) fn write(
     container: &dyn Container,
     matches: &mut dyn Matching,
     format: FileKind,
-    file: impl Output,
-    target: &Path,
+    out: Sink<'_, impl Output>,
+    told: &mut Told<'_>,
     cancel: &Cancel,
 ) -> Result<(Exported, u64), Error> {
     let mut writer = Writer {
         format,
-        out: Sink::new(file, target),
+        out,
         done: Exported {
             records: 0,
             skipped: 0,
         },
     };
-    while let Some(records) = matches.next(cancel)? {
+    loop {
+        // It can take long to find the next ones.
+        writer.out.hand_on()?;
+        let Some(records) = matches.next(cancel)? else {
+            break;
+        };
         // Asked for each time: the file can have grown, and new records then lie
         // behind the end of the old source.
         let bytes = container.bytes();
@@ -58,6 +61,7 @@ pub(super) fn write(
             let around = Span::new(together[0].start, together[together.len() - 1].end);
             if around.len() > PIECE_BYTES {
                 writer.large(&*bytes, around, cancel)?;
+                told.at(around.end);
                 continue;
             }
             let mut read = bytes.read_span(around)?;
@@ -65,9 +69,15 @@ pub(super) fn write(
                 let place = Span::new(text.start - around.start, text.end - around.start);
                 writer.small(&mut read[place.range()])?;
             }
+            told.at(around.end);
         }
     }
-    writer.finish(cancel)
+    let done = writer.finish(cancel)?;
+    told.all();
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    Ok(done)
 }
 
 /// How many of the first records are read at once. At least one.
@@ -103,7 +113,14 @@ impl<W: Output> Writer<'_, W> {
     /// Reads and writes a record piece by piece. For an array it is checked on
     /// the way, and taken back when it is broken. So it is read only once, and
     /// what was checked is what was written.
+    ///
+    /// From a stream nothing can be taken back. There it is read once more before that.
     fn large(&mut self, bytes: &dyn ReadAt, text: Span, cancel: &Cancel) -> Result<(), Error> {
+        let is_checked_before = self.format == FileKind::Json && !self.out.can_cut();
+        if is_checked_before && !is_valid(bytes, text, cancel)? {
+            self.done.skipped += 1;
+            return Ok(());
+        }
         let before = self.out.length();
         self.begin()?;
         let mut check = (self.format == FileKind::Json).then(|| Check::new(text.start));
@@ -118,6 +135,9 @@ impl<W: Output> Writer<'_, W> {
             if let Some(check) = &mut check
                 && !check.goes_on(&read, at == text.end)
             {
+                if is_checked_before {
+                    return Err(Error::Changed);
+                }
                 self.done.skipped += 1;
                 return self.out.back_to(before);
             }
@@ -143,15 +163,10 @@ impl<W: Output> Writer<'_, W> {
         }
     }
 
-    /// Writes a record or a part of it. A line break in valid JSON stands only
-    /// between two tokens, so in a line it can be a blank.
+    /// Writes a record or a part of it.
     fn text(&mut self, text: &mut [u8]) -> Result<(), Error> {
         if self.format == FileKind::Jsonl {
-            let mut from = 0;
-            while let Some(at) = memchr::memchr(b'\n', &text[from..]) {
-                text[from + at] = b' ';
-                from += at + 1;
-            }
+            on_one_line(text);
         }
         self.out.write(text)
     }
@@ -163,6 +178,33 @@ impl<W: Output> Writer<'_, W> {
         }
         Ok((self.done, self.out.finish(cancel)?))
     }
+}
+
+/// A line break in valid JSON stands only between two tokens, so in a line it can be a
+/// blank.
+pub(super) fn on_one_line(text: &mut [u8]) {
+    let mut from = 0;
+    while let Some(at) = memchr::memchr(b'\n', &text[from..]) {
+        text[from + at] = b' ';
+        from += at + 1;
+    }
+}
+
+/// Reads a large record to its end and says whether it is valid.
+fn is_valid(bytes: &dyn ReadAt, text: Span, cancel: &Cancel) -> Result<bool, Error> {
+    let mut check = Check::new(text.start);
+    let mut at = text.start;
+    while at < text.end {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let piece = Span::new(at, text.end.min(at + PIECE_BYTES));
+        at = piece.end;
+        if !check.goes_on(&bytes.read_span(piece)?, at == text.end) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Checks a text that comes in pieces, as [`validate`] checks a whole one.

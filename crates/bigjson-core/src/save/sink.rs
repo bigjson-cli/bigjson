@@ -59,6 +59,11 @@ impl<'a, W: Output> Sink<'a, W> {
         self.flush()
     }
 
+    /// Whether what was written can be taken back.
+    pub(super) fn can_cut(&self) -> bool {
+        self.out.can_cut()
+    }
+
     /// Drops everything behind the first `length` bytes.
     pub(super) fn back_to(&mut self, length: u64) -> Result<(), Error> {
         self.flush()?;

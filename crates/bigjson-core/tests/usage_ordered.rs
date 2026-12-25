@@ -6,22 +6,26 @@ mod ordered_support;
 mod pass_support;
 
 use std::fmt::Write as _;
+use std::fs;
 use std::io;
 use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Direction, End};
+use bigjson_core::container::{Container, Direction, End, Record};
 use bigjson_core::error::Error;
 use bigjson_core::jsonl::Lines;
-use bigjson_core::kind::ContainerKind;
+use bigjson_core::kind::{ContainerKind, FileKind};
 use bigjson_core::limits::{CHUNK_BYTES, MIB};
 use bigjson_core::pass::{Candidate, Passes, RecordTest, Verdict};
-use bigjson_core::save::{Choice, Counted, Made, Maker, Ordered, To, export_made};
+use bigjson_core::save::{
+    Choice, Counted, Made, Maker, Matching, Ordered, To, export, export_made, export_to,
+};
 use bigjson_core::scan::validate;
 use bigjson_core::source::{Identity, ReadAt};
 use bigjson_core::table::Frame;
@@ -423,6 +427,23 @@ impl Kept {
         self.now.fetch_sub(bytes as i64, Ordering::SeqCst);
     }
 
+    /// Waits until so many bytes were made, and then until nobody makes more.
+    ///
+    /// What a test judges is the most that was kept, whatever the time. But threads
+    /// without a limit would go far beyond it in this moment.
+    #[track_caller]
+    fn wait_until_quiet(&self, enough: u64) {
+        let made = || self.made.load(Ordering::SeqCst);
+        wait_until("the threads to make enough", || made() >= enough);
+        let (mut before, mut since) = (made(), Instant::now());
+        wait_until("the threads to wait", || {
+            if made() != before {
+                (before, since) = (made(), Instant::now());
+            }
+            since.elapsed() > Duration::from_millis(50)
+        });
+    }
+
     fn most(&self) -> u64 {
         u64::try_from(self.most.load(Ordering::SeqCst)).expect("something was made")
     }
@@ -472,25 +493,12 @@ fn memory_stays_bounded() {
     let one_output = 20 * 2_000_u64;
     for threads in [1, 2, 4_u64] {
         let kept = Kept::default();
-        let calls = AtomicU64::new(0);
         let maker = make(|record, out, _| {
             if number_of(record) == 1 && threads > 1 {
                 // The others go on until they have made what they may, but for the last
                 // pieces, which they can still have in their hands.
-                let enough = (threads - 1) * (KEPT_BYTES - MIB);
-                let made = || kept.made.load(Ordering::SeqCst);
-                wait_until("the other chunks", || made() >= enough);
-                // What is judged is the most that was kept, whatever the time. If they had
-                // no limit, they would go far beyond it in this moment.
-                let (mut before, mut since) = (made(), Instant::now());
-                wait_until("the others to wait", || {
-                    if made() != before {
-                        (before, since) = (made(), Instant::now());
-                    }
-                    since.elapsed() > Duration::from_millis(50)
-                });
+                kept.wait_until_quiet((threads - 1) * (KEPT_BYTES - MIB));
             }
-            calls.fetch_add(1, Ordering::SeqCst);
             out.extend(record.text.expect("it is small").repeat(20));
             kept.make(one_output as usize);
             Ok(Made::Outputs(1))
@@ -783,6 +791,380 @@ fn progress_goes_up() {
     );
     done.expect("it is written");
     assert_eq!(told, [1.0]);
+}
+
+/// The settings of an export to a file.
+fn to_file(path: &Path, overwrite: bool) -> To<'_> {
+    To::File { path, overwrite }
+}
+
+#[test]
+fn the_last_moment_to_refuse() {
+    let maker = make(|record, out, _| Ok(copy(record, out)));
+    let export = Export::new(Arc::new(Cut::new(numbers(90), 3)), &maker);
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("out");
+    for refuses in [true, false] {
+        let mut calls = 0;
+        let own = thread::current().id();
+        let mut before_finish = || {
+            calls += 1;
+            assert_eq!(thread::current().id(), own);
+            // All bytes are there, and the name is not.
+            let names = names(&folder);
+            assert_eq!(names.len(), 1);
+            assert!(names[0].ends_with(".tmp"), "{names:?}");
+            let size = fs::metadata(folder.path().join(&names[0])).expect("the file");
+            assert_eq!(size.len(), 10 * 2 + 80 * 3);
+            if refuses {
+                return Err(Error::ContainerGone);
+            }
+            Ok(())
+        };
+        let done = export.to(to_file(&path, false), &mut |_| (), &mut before_finish);
+        assert_eq!(calls, 1);
+        if refuses {
+            assert!(matches!(done, Err(Error::ContainerGone)), "{done:?}");
+            assert_eq!(names(&folder), [""; 0]);
+        } else {
+            assert_eq!(done.expect("it is written"), counted(90));
+            assert_eq!(names(&folder), ["out"]);
+        }
+    }
+    let mut stream = Vec::new();
+    let never = &mut || panic!("a stream gets no name");
+    let done = export.to(To::Stream(&mut stream), &mut |_| (), never);
+    assert_eq!(done.expect("it is written"), counted(90));
+    assert_eq!(fs::read(&path).expect("the file"), stream);
+
+    // The signal can come in this moment, too.
+    let cancel = Cancel::new();
+    let export = export.cancel(&cancel);
+    let mut before_finish = || {
+        cancel.cancel();
+        Ok(())
+    };
+    let done = export.to(to_file(&path, true), &mut |_| (), &mut before_finish);
+    assert!(matches!(done, Err(Error::Cancelled)), "{done:?}");
+    assert_eq!(names(&folder), ["out"]);
+    assert_eq!(fs::read(&path).expect("the file"), stream);
+}
+
+/// All records of a container, a few at a time.
+struct List(Vec<Vec<Record>>);
+
+impl List {
+    fn of(container: &dyn Container) -> Self {
+        let mut parts: Vec<_> = all(container).chunks(3).map(<[_]>::to_vec).collect();
+        parts.reverse();
+        Self(parts)
+    }
+}
+
+impl Matching for List {
+    fn next(&mut self, _cancel: &Cancel) -> Result<Option<Vec<Record>>, Error> {
+        Ok(self.0.pop())
+    }
+}
+
+#[test]
+fn a_file_is_written_as_by_export() {
+    let container = numbers(20);
+    let expected: String = (0..20).map(|number| format!("{number}\n")).collect();
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("out");
+    let theirs = folder.path().join("no").join("out");
+    let maker = make(|record, out, _| Ok(copy(record, out)));
+    let never = make(|_, _, _| panic!("the target is looked at first"));
+    // Without a maker, and with one.
+    type Write<'a> = Box<dyn Fn(&Path, bool, bool) -> Result<u64, Error> + 'a>;
+    let writes: [Write<'_>; 2] = [
+        Box::new(|path, overwrite, _| {
+            let done = export_to(
+                &*container,
+                &mut List::of(&*container),
+                FileKind::Jsonl,
+                to_file(path, overwrite),
+                &mut |_| (),
+                &Cancel::new(),
+            );
+            done.map(|done| done.records)
+        }),
+        Box::new(|path, overwrite, is_refused| {
+            let maker: &dyn Maker = if is_refused { &never } else { &maker };
+            let export = Export::of(Arc::clone(&container), maker);
+            let done = export.to(to_file(path, overwrite), &mut |_| (), &mut || Ok(()));
+            done.map(|done| done.outputs)
+        }),
+    ];
+    for write in writes {
+        fs::write(&path, "old").expect("a file");
+        match write(&path, false, true) {
+            Err(Error::Exists { path }) => assert_eq!(path, Path::new("out")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fs::read_to_string(&path).expect("the file"), "old");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("a mode");
+        }
+        assert_eq!(write(&path, true, false).expect("it is written"), 20);
+        assert_eq!(fs::read_to_string(&path).expect("the file"), expected);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).expect("the file").permissions().mode();
+            assert_eq!(mode & 0o7777, 0o640);
+        }
+        assert_eq!(names(&folder), ["out"]);
+        fs::remove_file(&path).expect("it goes");
+        assert_eq!(write(&path, false, false).expect("it is written"), 20);
+        assert_eq!(fs::read_to_string(&path).expect("the file"), expected);
+        // Where no folder is.
+        match write(&theirs, false, true) {
+            Err(Error::Write { path, .. }) => assert_eq!(path, theirs),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(names(&folder), ["out"]);
+    }
+
+    // Somebody takes the name while it is written.
+    fs::remove_file(&path).expect("it goes");
+    let maker = make(|record, out, _| {
+        if number_of(record) == 9 {
+            fs::write(&path, "theirs").expect("a file");
+        }
+        Ok(copy(record, out))
+    });
+    let export = Export::of(container.clone(), &maker);
+    let done = export.to(to_file(&path, false), &mut |_| (), &mut || Ok(()));
+    assert!(matches!(done, Err(Error::Exists { .. })), "{done:?}");
+    assert_eq!(names(&folder), ["out"]);
+    assert_eq!(fs::read_to_string(&path).expect("the file"), "theirs");
+}
+
+#[test]
+fn a_stream_gets_the_same_bytes() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("out");
+    let text = "{\"a\": 1}\n[2]\n{\"broken\n\"4\"\n".repeat(1_000);
+    let list = document("[1,\n[2,\n3], {\"a\":\n4}]");
+    for container in [lines(text), list, lines("")] {
+        for format in [FileKind::Jsonl, FileKind::Json] {
+            let to = |to: To<'_>| {
+                let mut told = Vec::new();
+                let mut matches = List::of(&*container);
+                let mut progress = |part| told.push(part);
+                let cancel = Cancel::new();
+                let done = export_to(
+                    &*container,
+                    &mut matches,
+                    format,
+                    to,
+                    &mut progress,
+                    &cancel,
+                );
+                assert!(told.is_sorted_by(|one, next| one < next), "{told:?}");
+                assert!(told[0] > 0.0);
+                assert_eq!(told.last(), Some(&1.0));
+                done.expect("it is written")
+            };
+            let mut stream = Vec::new();
+            let done = to(To::Stream(&mut stream));
+            assert_eq!(to(to_file(&path, true)), done);
+            assert!(fs::read(&path).expect("the file") == stream);
+            // And as `export` does it.
+            let mut matches = List::of(&*container);
+            let old = export(
+                &*container,
+                &mut matches,
+                format,
+                &path,
+                true,
+                &Cancel::new(),
+            );
+            assert_eq!(old.expect("it is written"), done);
+            assert!(fs::read(&path).expect("the file") == stream);
+        }
+        for frame in [of_lines(), of_json()] {
+            let lead = frame.lead;
+            let maker = make(|record, out, _| {
+                out.extend(lead);
+                Ok(copy(record, out))
+            });
+            let export = Export::of(Arc::clone(&container), &maker).frame(frame);
+            let (done, stream) = export.bytes();
+            let written = export.to(to_file(&path, true), &mut |_| (), &mut || Ok(()));
+            assert_eq!(written.expect("it is written"), done);
+            assert!(fs::read(&path).expect("the file") == stream);
+        }
+    }
+}
+
+#[test]
+fn a_large_broken_record_does_not_reach_a_stream() {
+    let large = |end: &str| format!("[{}{end}", "1234567,".repeat(3 * MIB as usize / 8));
+    let text = ["1", &large("8}"), "2", &large("8]"), &large("\"cut"), "3"].join("\n");
+    let container = lines(text.clone());
+    let mut stream = Vec::new();
+    let done = export_to(
+        &*container,
+        &mut List::of(&*container),
+        FileKind::Json,
+        To::Stream(&mut stream),
+        &mut |_| (),
+        &Cancel::new(),
+    );
+    let done = done.expect("it is written");
+    assert_eq!((done.records, done.skipped), (4, 2));
+    let expected = ["1", "2", &large("8]"), "3"].join(",\n");
+    assert!(stream == format!("[\n{expected}\n]\n").into_bytes());
+
+    // It is changed between the two looks at it. What was written cannot be taken back,
+    // so nobody may believe that it is whole.
+    let good = large("8]");
+    let last = good.len() as u64 - 1;
+    let container = lines(good.clone());
+    let mut matches = List::of(&*container);
+    let changes: Arc<dyn Container> = Arc::new(Cut::new(container, 1).reads(Changes {
+        bytes: good.into_bytes(),
+        at: last,
+        looks: AtomicU64::new(0),
+    }));
+    let done = export_to(
+        &*changes,
+        &mut matches,
+        FileKind::Json,
+        To::Stream(&mut Vec::new()),
+        &mut |_| (),
+        &Cancel::new(),
+    );
+    assert!(matches!(done, Err(Error::Changed)), "{done:?}");
+}
+
+/// Bytes of which one is another from the second look on.
+struct Changes {
+    bytes: Vec<u8>,
+    at: u64,
+    looks: AtomicU64,
+}
+
+impl ReadAt for Changes {
+    fn size(&self) -> u64 {
+        self.bytes.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let count = self.bytes.read_at(offset, buffer)?;
+        let is_there = (offset..offset + count as u64).contains(&self.at);
+        if is_there && self.looks.fetch_add(1, Ordering::SeqCst) > 0 {
+            buffer[(self.at - offset) as usize] = b'}';
+        }
+        Ok(count)
+    }
+}
+
+/// A stream that takes so many bytes and is closed then.
+struct Closes {
+    left: usize,
+    writes_after_that: usize,
+}
+
+impl io::Write for Closes {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.left == 0 {
+            self.writes_after_that += 1;
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let count = bytes.len().min(self.left);
+        self.left -= count;
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_stream_that_closes() {
+    let container = numbers(200_000);
+    let working = AtomicI64::new(0);
+    let maker = make(|record, out, _| {
+        working.fetch_add(1, Ordering::SeqCst);
+        let made = copy(record, out);
+        working.fetch_sub(1, Ordering::SeqCst);
+        Ok(made)
+    });
+    let export = Export::new(Arc::new(Cut::new(container.clone(), 1_000)), &maker);
+    for has_maker in [true, false] {
+        let mut stream = Closes {
+            left: 10 * 1024,
+            writes_after_that: 0,
+        };
+        let to = To::Stream(&mut stream);
+        let error = if has_maker {
+            export.to(to, &mut |_| (), &mut || Ok(())).err()
+        } else {
+            let mut matches = List::of(&*container);
+            let format = FileKind::Jsonl;
+            export_to(
+                &*container,
+                &mut matches,
+                format,
+                to,
+                &mut |_| (),
+                &Cancel::new(),
+            )
+            .err()
+        };
+        match error {
+            Some(Error::Write { path, reason }) => {
+                assert_eq!(path, Path::new("standard output"));
+                assert_eq!(reason.kind(), io::ErrorKind::BrokenPipe);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(working.load(Ordering::SeqCst), 0);
+        // Only the one that has told it.
+        assert_eq!(stream.writes_after_that, 1);
+    }
+}
+
+#[test]
+fn a_stream_that_is_slow() {
+    let text: String = (0..2_000)
+        .map(|number| format!("{number:02000}\n"))
+        .collect();
+    let file = lines(text);
+    let one_output = 20 * 2_000_u64;
+    // One chunk makes more than may wait, or many of them do.
+    for (threads, records_in_a_chunk) in [(1, 1_000), (3, 1_000), (3, 10_u64)] {
+        let kept = Kept::default();
+        let maker = make(|record, out, _| {
+            out.extend(record.text.expect("it is small").repeat(20));
+            kept.make(one_output as usize);
+            Ok(Made::Outputs(1))
+        });
+        let cut = Cut::new(file.clone(), records_in_a_chunk as usize);
+        let export = Export::new(Arc::new(cut), &maker).threads(threads as usize);
+        let mut has_waited = false;
+        let mut stream = Drain {
+            kept: &kept,
+            before: &mut || {
+                if !std::mem::replace(&mut has_waited, true) {
+                    kept.wait_until_quiet(KEPT_BYTES - MIB);
+                }
+            },
+            size: 0,
+        };
+        let done = export.to(To::Stream(&mut stream), &mut |_| (), &mut || Ok(()));
+        assert_eq!(done.expect("it is written"), counted(2_000));
+        assert_eq!(stream.size, 2_000 * one_output);
+        let most = threads * (KEPT_BYTES + one_output);
+        assert!(kept.most() <= most, "{threads}: {} of {most}", kept.most());
+    }
 }
 
 /// Pieces of a record that the conditions below look at.

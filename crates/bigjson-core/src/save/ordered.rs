@@ -21,7 +21,7 @@ use std::thread;
 use self::desk::{Desk, Next};
 use self::work::Work;
 use super::sink::{Sink, Stream};
-use super::{Exported, Matching, Output, Told, into_file};
+use super::{Exported, Matching, Output, Told, into_file, records};
 use crate::cancel::Cancel;
 use crate::cond::STACK_BYTES;
 use crate::container::Container;
@@ -309,14 +309,52 @@ fn write<W: Output>(
 ///
 /// As [`export`](super::export).
 pub fn export_to(
-    _container: &dyn Container,
-    _matches: &mut dyn Matching,
-    _format: FileKind,
-    _to: To<'_>,
-    _progress: &mut dyn FnMut(f64),
-    _cancel: &Cancel,
+    container: &dyn Container,
+    matches: &mut dyn Matching,
+    format: FileKind,
+    to: To<'_>,
+    progress: &mut dyn FnMut(f64),
+    cancel: &Cancel,
 ) -> Result<Exported, Error> {
-    Err(Error::Fault)
+    to_through(
+        |file| file,
+        container,
+        matches,
+        format,
+        to,
+        progress,
+        cancel,
+    )
+}
+
+/// [`export_to`] with a disk that a test can choose.
+pub(super) fn to_through<O: Output>(
+    disk: impl FnOnce(File) -> O,
+    container: &dyn Container,
+    matches: &mut dyn Matching,
+    format: FileKind,
+    to: To<'_>,
+    progress: &mut dyn FnMut(f64),
+    cancel: &Cancel,
+) -> Result<Exported, Error> {
+    let mut told = Told::new(container.extent().span, progress);
+    match to {
+        To::File { path, overwrite } => into_file(
+            |file| {
+                let sink = Sink::new(disk(file), path);
+                records::write(container, matches, format, sink, &mut told, cancel)
+            },
+            path,
+            overwrite,
+            &mut || Ok(()),
+            cancel,
+        ),
+        To::Stream(stream) => {
+            let sink = Sink::new(Stream(stream), Stream::name());
+            let done = records::write(container, matches, format, sink, &mut told, cancel);
+            done.map(|(done, _)| done)
+        }
+    }
 }
 
 /// How much a preview looks at, and how much it shows.
@@ -333,7 +371,8 @@ pub struct First {
 /// The beginning of an export.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preview {
-    /// The head of the frame and the outputs. One that was cut ends with `…`.
+    /// The head of the frame and the outputs. One that was cut ends with `…`, which is
+    /// inside the limit. When there is no output and `is_all`, it is the whole file.
     pub text: String,
     /// The outputs in `text`.
     pub outputs: u64,
