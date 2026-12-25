@@ -1650,6 +1650,8 @@ Acceptance:
 3. A tree of 50 stages on a file of 10 GB is saved with its session and is there again after bigjson was killed and started.
 4. Stages are made, shown, renamed, edited and deleted in the page by keyboard alone, and a second browser tab follows.
 
+### Phase 3: Editing (release 0.3)
+
 
 At its end the user can make every edit of section 10, undo and redo, review the changes, and save.
 
