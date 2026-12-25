@@ -295,18 +295,17 @@ impl Files {
             let next = order.len();
             order.entry(path.clone()).or_insert(next);
         }
+        let place_of = |&at: &usize| order.get(&current.shown(&wanted[at].file)).copied();
         let mut line: Vec<usize> = (0..wanted.len()).collect();
         // Stable, so the others keep their order.
-        line.sort_by_key(|&at| {
-            let place = order.get(&current.shown(&wanted[at].file));
-            place.copied().unwrap_or(usize::MAX)
-        });
+        line.sort_by_key(|at| place_of(at).unwrap_or(usize::MAX));
+        let seen = line.iter().filter(|at| place_of(at).is_some()).count();
 
         let search = self.search(current, None);
         let outcomes: Vec<OnceLock<Outcome>> = wanted.iter().map(|_| OnceLock::new()).collect();
-        let (next, is_full) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let is_full = AtomicBool::new(false);
         let spare = SpareHandles::take(&self.shared.hooks);
-        let open_next = || {
+        let open_next = |line: &[usize], next: &AtomicUsize| {
             while let Some(&at) = line.get(next.fetch_add(1, Ordering::SeqCst)) {
                 let outcome = if is_full.load(Ordering::SeqCst) {
                     Outcome::Failed(no_handles())
@@ -323,13 +322,19 @@ impl Files {
                 let _ = outcomes[at].set(outcome);
             }
         };
-        std::thread::scope(|scope| {
-            for _ in 1..OPENERS.min(wanted.len()) {
-                // Without a further thread, this one opens all.
-                let _ = std::thread::Builder::new().spawn_scoped(scope, open_next);
-            }
-            open_next();
-        });
+        // One after the other: else a file that nobody has seen could take the last handle.
+        let (seen, others) = line.split_at(seen);
+        for line in [seen, others] {
+            let next = AtomicUsize::new(0);
+            let open_next = || open_next(line, &next);
+            std::thread::scope(|scope| {
+                for _ in 1..OPENERS.min(line.len()) {
+                    // Without a further thread, this one opens all.
+                    let _ = std::thread::Builder::new().spawn_scoped(scope, open_next);
+                }
+                open_next();
+            });
+        }
         drop(search);
         drop(spare);
         let outcomes = outcomes.into_iter().map(OnceLock::into_inner);
