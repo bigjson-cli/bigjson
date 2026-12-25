@@ -67,6 +67,23 @@ describe('reading', () => {
     expect(found).toEqual(those.map(({ columns }) => columns));
   });
 
+  it('a table has at most 10,000 columns', () => {
+    // Half of them lie in an object, and the step in front does not decide.
+    const query = (count: number) => {
+      const names = Array.from({ length: count }, (_, at) => `c${at}: 1`);
+      const inner = `in: {${names.slice(0, 5_000).join()}}`;
+      return `$.map(r => r).map(r => ({${inner}, ${names.slice(5_000).join()}})).filter(r => true)`;
+    };
+    expect(columnsOf(parse(query(10_000)))).toHaveLength(10_000);
+    const error = { message: 'A table can have at most 10,000 columns', start: 14, end: 17 };
+    expect(errorOf(query(10_001), 'csv')).toEqual(error);
+    expect(errorOf(query(10_001))).toBeNull();
+    // A name that comes again is one column, and so is the same object in a list.
+    expect(columnsOf(parse(`$.map(r => ({${'a: 1,'.repeat(10_001)}}))`))).toHaveLength(1);
+    const list = `$.flatMap(r => [${'{a: {b: 1}},'.repeat(10_001)}])`;
+    expect(columnsOf(parse(list)).map(({ name }) => name)).toEqual(['a.b']);
+  });
+
   it('a long chain is flat', () => {
     for (const { query } of LONG_CHAINS) {
       const steps = parse(query);

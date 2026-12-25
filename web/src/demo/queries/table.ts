@@ -13,6 +13,9 @@ export interface Column {
   name: string;
 }
 
+/** Most columns of a table. */
+const COLUMNS = 10_000;
+
 /** The names of an object that the text tells. `null`: one column. */
 type Shape = Map<string, Shape | null>;
 
@@ -38,9 +41,7 @@ function fixedList(node: Node): Shape | null {
   if (node.type === 'list') {
     const shapes = node.items.map(({ isSpread, value }) => (isSpread ? null : fixedObject(value)));
     const [first = null, ...others] = shapes;
-    const isSame = (shape: Shape | null) =>
-      first && shape && JSON.stringify(pathsOf(shape)) === JSON.stringify(pathsOf(first));
-    return others.every(isSame) ? first : null;
+    return others.every((shape) => first && shape && isSame(first, shape)) ? first : null;
   }
   if (node.type !== 'chain') return null;
   // `filter` and `slice` hand on what they get.
@@ -56,8 +57,26 @@ function fixedList(node: Node): Shape | null {
 
 const fixedObjects = (node: Node): Shape | null => fixedObject(node) ?? fixedList(node);
 
-const pathsOf = (shape: Shape): string[][] =>
-  [...shape].flatMap(([name, inner]) => (inner ? pathsOf(inner).map((path) => [name, ...path]) : [[name]]));
+/** Whether two objects give the same columns in the same order. */
+function isSame(one: Shape, other: Shape): boolean {
+  if (one.size !== other.size) return false;
+  const others = other.entries();
+  for (const [name, inner] of one) {
+    const [otherName, otherInner] = others.next().value ?? ['', null];
+    if (name !== otherName || !inner !== !otherInner) return false;
+    if (inner && otherInner && !isSame(inner, otherInner)) return false;
+  }
+  return true;
+}
+
+/** The ways to the columns, one after the other: there can be too many to make them all. */
+function* pathsOf(shape: Shape, around: readonly string[] = []): Generator<string[]> {
+  for (const [name, inner] of shape) {
+    const path = [...around, name];
+    if (inner) yield* pathsOf(inner, path);
+    else yield path;
+  }
+}
 
 /** The columns that the text of a query tells. Throws a `QueryError` when it tells none. */
 export function columnsOf(steps: readonly Step[]): Column[] {
@@ -69,12 +88,17 @@ export function columnsOf(steps: readonly Step[]): Column[] {
     throw new QueryError('A table needs a query that ends in {…} with fixed names.', { start, end });
   }
   const names = new Set<string>();
-  return pathsOf(shape).map((path) => {
+  const columns: Column[] = [];
+  for (const path of pathsOf(shape)) {
+    if (columns.length === COLUMNS) {
+      throw new QueryError('A table can have at most 10,000 columns', { start, end });
+    }
     const name = path.join('.');
     if (names.has(name)) throw new QueryError(`Two columns have the name "${name}"`, { start, end });
     names.add(name);
-    return { path, name };
-  });
+    columns.push({ path, name });
+  }
+  return columns;
 }
 
 // ------------------------------------------------------------------- lines
