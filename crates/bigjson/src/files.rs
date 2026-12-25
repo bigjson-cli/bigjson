@@ -837,7 +837,7 @@ impl Files {
                 self.moved(current, &file, since, Some(cancel))?
             }
             // Only a session keeps a state of the file to compare it with.
-            _ => Moved::as_a_whole(self.since(old, &file, &real)?),
+            _ => Moved::as_a_whole(self.since(old, &file, &real)),
         };
         Ok(ReadAgain {
             file,
@@ -847,17 +847,18 @@ impl Files {
         })
     }
 
-    /// What has become of an open file that was read again without a session.
-    fn since(&self, old: &File, new: &File, real: &Path) -> Result<Since, Failure> {
+    /// What has become of an open file that was read again without a session. When that
+    /// cannot be found out it counts as changed: the new state was read already.
+    fn since(&self, old: &File, new: &File, real: &Path) -> Since {
         let before = old.identity();
         if new.identity() == before {
-            return Ok(Since::Same);
+            return Since::Same;
         }
         let _still = self.shared.own_copy.hold(&new.path);
-        Ok(match compare(real, &before, to_core(new.kind))? {
-            DiskState::Same | DiskState::Grown(_) => Since::Same,
-            DiskState::Changed | DiskState::Gone => Since::Changed,
-        })
+        match compare(real, &before, to_core(new.kind)) {
+            Ok(DiskState::Same | DiskState::Grown(_)) => Since::Same,
+            Ok(DiskState::Changed | DiskState::Gone) | Err(_) => Since::Changed,
+        }
     }
 
     /// As [`start`](Self::start), for a file whose folder is watched already.

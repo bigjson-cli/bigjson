@@ -89,7 +89,7 @@ fn stage(id: u32) -> SessionStage {
         id: StageId(id),
         parent: None,
         name: None,
-        text: "a == 1".to_owned(),
+        text: format!("a == {id}"),
         rest: false,
         anchor: Some(anchor()),
         fraction: 0.25,
@@ -221,6 +221,22 @@ fn a_tree_without_a_place_gets_one() {
     files.stop();
 }
 
+/// Which of them have no room must not change from save to save.
+#[test]
+fn trees_without_a_place_come_in_a_firm_order() {
+    let names: Vec<String> = (10..40).map(|number| format!("list {number}")).collect();
+    let trees = names.iter().rev().map(|name| {
+        let tree = vec![Stage::from(stage(1))];
+        ((X.to_owned(), list(name)), tree)
+    });
+    let mut places = Vec::new();
+    KnownTrees::of(trees).add_missing(&mut places);
+    let found: Vec<_> = places.into_iter().map(|place| place.container).collect();
+    let expected = names.iter().map(|name| list(name));
+    let expected: Vec<_> = [list("")].into_iter().chain(expected).collect();
+    assert_eq!(found, expected);
+}
+
 /// While a file is read again, the hub has its lists at their new places before the state
 /// has them. A save in between would bring both together.
 #[test]
@@ -259,7 +275,10 @@ fn a_reload_and_a_save_take_turns() {
     });
 
     let gate = Gate::new();
-    *lock(&current.held.gate) = Some(gate.clone());
+    current.hold_at(Gates {
+        reload: Some(gate.clone()),
+        ..Gates::default()
+    });
     fs::write(&path, new_text).expect("a file");
     std::thread::scope(|scope| {
         let _open = OpenAtEnd(gate.clone());
@@ -287,9 +306,7 @@ fn a_reload_and_a_save_take_turns() {
             };
             runtime.block_on(keep_view(asked, request))
         });
-        wait_until("the save behind the reload", || {
-            current.held.waits.load(Ordering::SeqCst) == 1
-        });
+        wait_until("the save behind the reload", || current.waits() == 1);
         let before = places(&current);
         assert_eq!(before[0].fraction, 0.0, "it was saved in between");
         gate.open();
@@ -330,28 +347,28 @@ fn a_file_that_was_opened_again_is_another_one() {
             place_in(&of_y, ""),
         ]),
     };
-    // Nobody finds the names of a list as long as all threads for that are taken.
-    let work = files.work().clone();
-    let threads = work.records.available_permits();
-    let taken = Arc::clone(&work.records).try_acquire_many_owned(threads as u32);
-    let taken = taken.expect("nobody else is at work");
+    let gate = Gate::new();
+    current.hold_at(Gates {
+        save: Some(gate.clone()),
+        ..Gates::default()
+    });
     let tab = files.hub().add_tab().expect("it runs");
     let new = std::thread::scope(|scope| {
+        let _open = OpenAtEnd(gate.clone());
         let save = scope.spawn(|| {
             let asked = Asked {
                 files: &files,
-                work: &work,
+                work: files.work(),
                 tab: &tab,
                 cancel: &Cancel::new(),
                 number: files.number_of_view(),
             };
             runtime.block_on(keep_view(asked, request))
         });
-        // It has seen the files by then.
-        wait_until("the save at the names", || tab.load().working == 1);
+        wait_until("the save at the names", || gate.waiting() == 1);
         files.close(file.id()).expect("it is open");
         let new = files.open(&x, kind).expect("it opens");
-        drop(taken);
+        gate.open();
         save.join().expect("no panic").expect("it is saved");
         new
     });

@@ -1830,7 +1830,7 @@ mod tests {
             id: StageId(id),
             parent: None,
             name: None,
-            text: "a == 1".to_owned(),
+            text: format!("a == {id}"),
             rest: false,
             anchor: Some(anchor()),
             fraction: 0.25 * f64::from(id),
@@ -1915,6 +1915,28 @@ mod tests {
         assert_eq!((now.stages, now.stage), (Vec::new(), None));
         assert_eq!((now.file, now.container), (shown, itself.clone()));
         assert_eq!(known(&itself), Some(0));
+        files.stop();
+    }
+
+    /// The new state was read already, so the reload goes on. What is not known to have
+    /// stayed counts as another file.
+    #[test]
+    fn a_file_that_cannot_be_compared_has_changed() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = write_lines(&folder);
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let old = files.open(&path, None).expect("it opens");
+        assert_eq!(files.since(&old, &old, &path), Since::Same);
+        append(&path);
+        let new = files.reload(old.id(), None).expect("it is read again");
+        assert_eq!(files.since(&old, &new, &path), Since::Same);
+        // No system has such a name, so the question itself fails.
+        let too_long = folder.path().join("a".repeat(5_000));
+        let kind = bigjson_core::kind::FileKind::Jsonl;
+        assert!(compare(&too_long, &old.identity(), kind).is_err());
+        assert_eq!(files.since(&old, &new, &too_long), Since::Changed);
         files.stop();
     }
 

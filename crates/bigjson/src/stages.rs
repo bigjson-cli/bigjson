@@ -163,7 +163,13 @@ impl KnownTrees {
             .map(|place| (place.file.clone(), place.container.clone()))
             .collect();
         let mut files: HashSet<_> = there.iter().map(|(file, _)| file.clone()).collect();
-        for list in self.lists() {
+        // In a firm order: with too many of them, the last ones have no room.
+        let mut lists: Vec<_> = self.lists().collect();
+        lists.sort_by_cached_key(|(file, list)| {
+            let list = serde_json::to_string(list).unwrap_or_default();
+            (file.clone(), list)
+        });
+        for list in lists {
             let itself = (list.0.clone(), ContainerPath(Vec::new()));
             let first = files.insert(list.0.clone()).then_some(&itself);
             for (file, container) in first.into_iter().chain([list]) {

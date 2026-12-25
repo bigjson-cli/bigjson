@@ -1570,7 +1570,7 @@ fn the_state_keeps_a_tree() {
                 px: -3.25,
             }),
             fraction: 0.75,
-            ..stage(1, "level == \"error\"\n")
+            ..stage(1, "level ==\n\"error\"")
         },
         SessionStage {
             parent: Some(StageId(1)),
@@ -1601,7 +1601,7 @@ fn the_state_keeps_a_tree() {
     let locked = open(&sessions, &made);
     assert_eq!(locked.state(), state);
     let stages = json!([
-        {"id": 1, "name": "errors \u{1d11e}", "text": "level == \"error\"\n",
+        {"id": 1, "name": "errors \u{1d11e}", "text": "level ==\n\"error\"",
          "anchor": {"id": "12+1", "line": 7, "px": -3.25}, "fraction": 0.75},
         {"id": 4, "parent": 1, "text": "a == 1", "rest": true, "fraction": 0.0},
     ]);

@@ -89,15 +89,25 @@ pub(crate) struct Current {
     held: AtMoves,
 }
 
-/// What a test sees of a file that is read again while its places are kept.
+/// What a test sees of a save and a reload that meet.
 #[cfg(test)]
 #[derive(Default)]
 struct AtMoves {
-    /// The hub has the new places, and the state does not get them before this gate is
-    /// open.
-    gate: Mutex<Option<Gate>>,
+    gates: Mutex<Gates>,
     /// How often somebody had to wait for [`Current::trees_turn`].
     waits: std::sync::atomic::AtomicUsize,
+}
+
+/// Where a test holds a save or a reload.
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct Gates {
+    /// A `session.save` has seen the files and their trees, and goes on to the names of the
+    /// lists only when this gate is open.
+    pub save: Option<Gate>,
+    /// The hub has the new places of a file that was read again, and the state does not get
+    /// them before this gate is open.
+    pub reload: Option<Gate>,
 }
 
 /// What a file that was taken out of the session leaves behind.
@@ -668,10 +678,31 @@ impl Current {
     /// Between the hub and the state, while a file is read again.
     #[cfg(test)]
     pub fn has_moved_in_the_hub(&self) {
-        let gate = lock(&self.held.gate).clone();
+        let gate = lock(&self.held.gates).reload.clone();
         if let Some(gate) = gate {
             gate.wait(&Cancel::new());
         }
+    }
+
+    /// Between the two looks of a save at the hub.
+    #[cfg(test)]
+    fn has_seen_the_hub(&self) {
+        let gate = lock(&self.held.gates).save.clone();
+        if let Some(gate) = gate {
+            gate.wait(&Cancel::new());
+        }
+    }
+
+    /// From now on, saves and reloads wait at these.
+    #[cfg(test)]
+    pub fn hold_at(&self, gates: Gates) {
+        *lock(&self.held.gates) = gates;
+    }
+
+    /// How often somebody had to wait for [`trees_turn`](Self::trees_turn).
+    #[cfg(test)]
+    pub fn waits(&self) -> usize {
+        self.held.waits.load(Ordering::SeqCst)
     }
 
     /// The trees that the state has for a file, as the pages know its path.
@@ -928,17 +959,18 @@ pub(super) async fn save(context: &Context, request: SessionSave) -> Result<(), 
 }
 
 /// What a `session.save` needs beside its message.
-struct Asked<'a> {
-    files: &'a Files,
-    work: &'a Work,
-    tab: &'a Tab,
-    cancel: &'a Cancel,
+pub(super) struct Asked<'a> {
+    pub files: &'a Files,
+    pub work: &'a Work,
+    pub tab: &'a Tab,
+    pub cancel: &'a Cancel,
     /// Which view is the newest: two tasks can end in another order than they were begun
     /// in.
-    number: u64,
+    pub number: u64,
 }
 
-async fn keep_view(asked: Asked<'_>, request: SessionSave) -> Result<(), Failure> {
+/// Puts what a page shows into the state, with the trees of the hub.
+pub(super) async fn keep_view(asked: Asked<'_>, request: SessionSave) -> Result<(), Failure> {
     let files = asked.files;
     let current = files.current().ok_or_else(no_session)?;
     if request
@@ -959,6 +991,8 @@ async fn keep_view(asked: Asked<'_>, request: SessionSave) -> Result<(), Failure
         let trees = hub.trees.fill(&mut view, &ids_of(&open));
         (open, trees.lists().cloned().collect())
     };
+    #[cfg(test)]
+    current.has_seen_the_hub();
     // Those that are known need not be looked for.
     let wanted: Vec<(Arc<File>, ContainerPath)> = {
         let known = current.locked.state().named;

@@ -174,8 +174,9 @@ impl Work {
     }
 
     /// Runs a job that reads the text of a condition on one of the [`READERS`]. A
-    /// job that panics gives `internal`.
-    async fn read<T: Send + 'static>(
+    /// job that panics gives `internal`. For a text that nothing replaces; one that is
+    /// being typed goes through [`typed`](Self::typed).
+    pub async fn read<T: Send + 'static>(
         &self,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Failure> {
