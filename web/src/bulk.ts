@@ -14,6 +14,7 @@ import type {
   HistoryEntry,
   MissingValue,
   OpenFile,
+  TextRange,
 } from './protocol/index.ts';
 import { queryField } from './queryfield.ts';
 import { type ExportSettings, isQuery, type Session } from './session.ts';
@@ -279,6 +280,12 @@ function openExport(session: Session, place: Place): void {
    */
   const isCurrent = () => !isClosed && session.place === place && place.windows === windows;
 
+  /**
+   * The refusal that stands under the field: the format and the text that it is about, and
+   * whether a preview brought it. The field drops it when one of the two changes.
+   */
+  let refusal: { about: string; isOfPreview: boolean } | null = null;
+
   /** The questions of the field about its query, counted. */
   let questions = 0;
   /** The text and the format of which the newest question got no answer. */
@@ -345,6 +352,22 @@ function openExport(session: Session, place: Place): void {
     };
   }
   const isWrongQuery = () => Boolean(query.answer?.error);
+  const aboutField = () => `${format.value} ${query.text}`;
+
+  function refuse(message: string, span?: TextRange, isOfPreview = false): void {
+    query.refuse(message, span);
+    refusal = { about: aboutField(), isOfPreview };
+  }
+
+  /**
+   * Only another format, and back, makes the field drop a refusal, or ask about a text that
+   * it does not know.
+   */
+  function renewField(): void {
+    const chosen = formatOf();
+    query.setFormat(chosen === 'json' ? 'jsonl' : 'json');
+    query.setFormat(chosen);
+  }
   const isBlocked = () => isWrongQuery() || settings() === null;
 
   // -------------------------------------------------------------- the preview
@@ -422,6 +445,11 @@ function openExport(session: Session, place: Place): void {
       if (!answer || isClosed) return;
       isFailed = false;
       isLooking = answer.end === 'time';
+      // What an earlier preview was refused for is accepted now.
+      if (refusal?.isOfPreview) {
+        refusal = null;
+        renewField();
+      }
       preview.textContent = answer.text;
       below.textContent = previewSentence(answer);
       dim();
@@ -435,7 +463,7 @@ function openExport(session: Session, place: Place): void {
       if (!now || previewOf(now) !== previewOf(chosen)) return;
       if (isTable() && !hasQuery() && place.profile !== profile) return;
       isFailed = true;
-      if (refused.code === 'query') query.refuse(refused.message, refused.span);
+      if (refused.code === 'query') refuse(refused.message, refused.span, true);
       below.textContent = refused.code === 'query' ? '' : refused.message;
       dim();
     }
@@ -481,6 +509,7 @@ function openExport(session: Session, place: Place): void {
   }
 
   function queryChanged(): void {
+    if (refusal && refusal.about !== aboutField()) refusal = null;
     if (query.text !== drafted && session.place === place) {
       drafted = query.text;
       session.draftQuery(drafted);
@@ -507,13 +536,10 @@ function openExport(session: Session, place: Place): void {
 
   /**
    * Has the field ask about its query when it does not know it: a question of `Start from the
-   * fields` takes the place of its own. Only another format makes the field ask.
+   * fields` takes the place of its own. Not while a refusal stands there: it would go.
    */
   function askAgain(): void {
-    if (!hasQuery() || query.answer) return;
-    const format = formatOf();
-    query.setFormat(format === 'json' ? 'jsonl' : 'json');
-    query.setFormat(format);
+    if (hasQuery() && !query.answer && !refusal) renewField();
   }
 
   async function startFromFields(): Promise<void> {
@@ -537,7 +563,7 @@ function openExport(session: Session, place: Place): void {
     const made = answer?.completions.find(({ label }) => label === START);
     if (made) query.put(made.insert);
     else {
-      if (answer) query.refuse(NO_START);
+      if (answer) refuse(NO_START);
       query.focus();
     }
   }
@@ -688,7 +714,7 @@ function openExport(session: Session, place: Place): void {
         else (session.readOnly ? downloadButton : path)?.focus();
       }
       if (refused.code === 'exists' && to !== null) askToReplace(to);
-      else if (refused.code === 'query') query.refuse(refused.message, refused.span);
+      else if (refused.code === 'query') refuse(refused.message, refused.span);
       else tell(reasonOf(refused, to === null));
     }
   }
@@ -711,6 +737,7 @@ function openExport(session: Session, place: Place): void {
   }
 
   format.addEventListener('change', () => {
+    refusal = null;
     path.value = path.value.replace(ENDING, `.${format.value}`);
     query.setFormat(formatOf());
     changed();

@@ -1419,6 +1419,98 @@ it('an answer of the history that comes too late opens no list', async () => {
   expect(document.querySelector('.popover')).toBeNull();
 });
 
+it('a preview that succeeds takes away the refusal of an earlier one', async () => {
+  const { backend, session, choose, fieldSays, preview } = await exporting();
+  useClock();
+  await pass(1_000);
+  backend.reply = ({ op }) => (op === 'export.preview' ? failure('query', 'Not known yet') : undefined);
+  choose('csv');
+  await pass(1_000);
+  expect(fieldSays()).toBe('Not known yet');
+  // The profile learns more, and the same settings are accepted.
+  backend.reply = () => undefined;
+  Object.assign(session.place ?? {}, { profile: { ...session.place?.profile } });
+  session.emit('profile');
+  await pass(1_000);
+  expect([fieldSays(), preview().classList.contains('stale')]).toEqual([null, false]);
+});
+
+it('a preview that succeeds leaves the refusal of an export', async () => {
+  const { backend, query, fieldSays, dialog } = await exporting();
+  useClock();
+  query(MAP);
+  await pass(1_000);
+  backend.reply = ({ op }) => (op === 'export' ? failure('query', 'Not for an export') : undefined);
+  button('Export', dialog()).click();
+  await pass(1_000); // and with it the preview that follows
+  expect(fieldSays()).toBe('Not for an export');
+});
+
+it('a start that puts nothing in keeps the refusal that is shown', async () => {
+  const { backend, query, fieldSays, area, dialog, preview } = await exporting();
+  useClock();
+  await pass(1_000);
+  backend.reply = ({ op }) => (op === 'export.preview' ? failure('query', 'No such step') : undefined);
+  // So long that the field does not check it: only the preview does.
+  query(`$.nope(r => r) // ${'x'.repeat(20_001)}`);
+  await pass(1_000);
+  expect(fieldSays()).toBe('No such step');
+  backend.reply = ({ op }) => (op === 'query.analyze' ? 'hold' : undefined);
+  button('Start from the fields', dialog()).click();
+  press('ArrowLeft', area());
+  backend.release();
+  await pass(1_000);
+  expect([fieldSays(), preview().classList.contains('stale')]).toEqual(['No such step', true]);
+});
+
+it('a late refusal of a table with the fields of before is not shown', async () => {
+  const { backend, session, choose, fieldSays } = await exporting({ file: wide(), filter: '' });
+  useClock();
+  await pass(1_000);
+  holding(backend, 'export.preview');
+  choose('csv');
+  await pass(300);
+  Object.assign(session.place ?? {}, { profile: { ...session.place?.profile } });
+  session.emit('profile');
+  backend.release();
+  await pass();
+  expect(fieldSays()).toBeNull();
+  await pass(1_000);
+  expect(fieldSays()).toContain(TOO_MANY);
+});
+
+it('a preview that waits for an analysis goes on when that one fails', async () => {
+  const { backend, query, previews } = await exporting();
+  useClock();
+  await pass(1_000);
+  const before = previews().length;
+  holding(backend, 'query.analyze');
+  query('$.map(r => r.n)');
+  await pass(1_000);
+  expect(previews()).toHaveLength(before);
+  const request = backend.requests('query.analyze').at(-1);
+  backend.push({ ...failure('internal', 'No analysis.'), re: request?.id });
+  await pass(1_000);
+  expect(previews().at(-1)?.query).toBe('$.map(r => r.n)');
+});
+
+it('only the newest question of the field says that no answer comes', async () => {
+  const { backend, query, previews } = await exporting();
+  useClock();
+  await pass(1_000);
+  const before = previews().length;
+  holding(backend, 'query.analyze');
+  for (const text of ['$.map(r => r.n)', '$.map(r => r)', '$.map(r => r.n)']) {
+    query(text);
+    await pass(100);
+  }
+  await pass(1_000);
+  const [first] = backend.requests('query.analyze');
+  backend.push({ ...failure('internal', 'Overtaken.'), re: first?.id });
+  await pass(1_000);
+  expect(previews()).toHaveLength(before);
+});
+
 /** A generator of the same numbers for the same seed (mulberry32). */
 function seeded(seed: number): (below: number) => number {
   let state = seed;
