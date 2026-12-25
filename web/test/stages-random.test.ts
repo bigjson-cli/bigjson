@@ -9,7 +9,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import type { Condition } from '../src/demo/evaluate.ts';
 import { DemoServer, Stepper } from '../src/demo/server.ts';
 import { conditionOf } from '../src/demo/stages.ts';
-import type { TabPlace } from '../src/files.ts';
+import type { Place, TabPlace } from '../src/files.ts';
 import type { RequestMessage, Stage, StageChange, ViewSpec } from '../src/protocol/index.ts';
 import { Session } from '../src/session.ts';
 import { chainOf } from '../src/stages.ts';
@@ -89,12 +89,25 @@ class Run {
   #typed = 100;
   /** What the user has typed last, until he does something else with the bar. */
   #bar: { place: TabPlace; text: string } | null = null;
+  /** The filter that was entered last, until the user does something else with the bar. */
+  #entered: { place: TabPlace; text: string } | null = null;
+  #notices = 0;
+  /** A listener has seen a line end in the bar. */
+  #ends = false;
+  /** All that anybody may see in a bar. */
+  readonly #texts = new Set(['', ...TEXTS, ...LARGE]);
   /** Requests of a connection that is lost get no answer. */
   #from = 0;
   #seed: number;
   #running = 0;
 
   constructor(seed: number) {
+    this.session.on('notice', () => {
+      this.#notices += 1;
+    });
+    // Whoever listens sees the bar, also while a view is on its way.
+    for (const topic of ['filter', 'stages', 'place'])
+      this.session.on(topic, () => this.place && this.session.active && this.lookAt(this.place));
     // The first numbers of seeds that lie side by side would be alike.
     this.#seed = (seed * 7_919 + 104_729) % 2_147_483_647;
     this.backend.reply = (message: RequestMessage) => {
@@ -202,12 +215,26 @@ class Run {
     await this.other.ask('stages.change', { file: id, container: [], change }).catch(() => {});
   }
 
+  lookAt({ draft }: TabPlace): void {
+    if (draft.includes('\n')) this.#ends = true;
+  }
+
+  /** Nobody finds a character in the bar that no user has typed. */
+  checkText(place: Place): void {
+    expect(this.#ends, 'a line end in the bar').toBe(false);
+    const { draft } = place;
+    const isKnown =
+      this.#texts.has(draft) || /^n < \d+$/.test(draft) || place.stages.some(({ text }) => text === draft);
+    expect(isKnown, `the bar has ${JSON.stringify(short(draft))}`).toBe(true);
+  }
+
   /** What must hold at every moment. */
   checkStage(): void {
     for (const { place } of this.session.files) {
       const isThere = place.stage === null || place.stages.some(({ id }) => id === place.stage);
       expect(isThere, 'the stage is in the tree of the page').toBe(true);
       expect(place.editing === null || place.editing === place.stage, 'what is edited is shown').toBe(true);
+      this.checkText(place);
     }
   }
 
@@ -237,6 +264,11 @@ class Run {
   /** The bar holds what the user has typed last, also when that is nothing. */
   checkBar(): void {
     if (this.#bar) expect(this.#bar.place.draft, 'the bar').toBe(this.#bar.text);
+    if (!this.#entered || this.#notices > 0) return;
+    const { place, text } = this.#entered;
+    // "Next stage" can have made a stage of it.
+    const stage = place.stages.find(({ id }) => id === place.stage)?.text;
+    expect([place.draft.trim(), place.filter?.text, stage], 'what was entered').toContain(text);
   }
 
   /** What must hold when nothing is on its way. */
@@ -301,6 +333,7 @@ class Run {
     this.steps.push(`(${text})`);
     this.session.draftFilter(text);
     this.#bar = { place: this.place, text };
+    this.#entered = null;
   }
 
   /**
@@ -317,6 +350,48 @@ class Run {
       await this.giveAll();
       await this.settled();
     }
+  }
+
+  /** "Next stage" empties the bar, and there is nothing to make a second stage of. */
+  async makeOne(): Promise<void> {
+    await this.giveAll();
+    await this.settled();
+    const { session, place } = this;
+    const text = this.random(3) === 0 && place.filter?.text ? place.filter.text : this.newText();
+    this.steps.push(`apply ${short(text)}, next twice`);
+    this.run(session.setFilter(text));
+    await this.giveAll();
+    if (place.editing !== null || place.filter?.text !== text || place.draft !== text || place.isBroken)
+      return;
+    const isMade = session.stages.next();
+    this.run(isMade);
+    await this.giveAll();
+    // The chain is too long, or the stage below cannot be opened.
+    if (!(await isMade) || place.isBroken || this.#hasFailed) return;
+    expect([place.draft, place.filter?.text], 'the bar after the next stage').toEqual(['', '']);
+    const stages = this.tree().length;
+    expect(await session.stages.next(), 'nothing is left to make one of').toBe(false);
+    await this.giveAll();
+    expect(this.tree(), 'one stage').toHaveLength(stages);
+  }
+
+  /** A filter in the bar, and then another tab makes the chain above it too much. */
+  async makeTooMuch(): Promise<void> {
+    await this.giveAll();
+    await this.settled();
+    const { session } = this;
+    const [sixty, fortyFive, long] = LARGE as [string, string, string];
+    const [below, above] = this.random(3) === 0 ? [this.newText(), long] : [fortyFive, sixty];
+    const [id] = this.tree().map((stage) => stage.id);
+    if (id === undefined) return;
+    this.run(session.stages.show(this.one(this.tree()).id));
+    await this.giveAll();
+    this.run(session.setFilter(below));
+    await this.giveAll();
+    this.steps.push(`${short(below)} in the bar, elsewhere: edit ${id} ${short(above)}`);
+    await this.change({ kind: 'edit', stage: id, text: above });
+    if (above === long) await this.change({ kind: 'add', parent: id, text: `${long} or true` });
+    await this.giveAll();
   }
 
   /** Types while an action waits for its answers. The text must stand in the bar at the end. */
@@ -377,6 +452,9 @@ class Run {
       ['count', () => this.counting.next()],
       ['count', () => this.counting.next()],
       ['count all', () => this.countAll()],
+      ['make one', () => this.makeOne()],
+      ['make one', () => this.makeOne()],
+      ['too much', () => this.makeTooMuch()],
       ['the next view fails', () => (this.failing = 1 + this.random(2))],
       ['during next', () => this.typeDuring('next', () => stages.next())],
       [`during edit ${known}`, () => known !== null && this.typeDuring('edit', () => stages.edit(known))],
@@ -405,8 +483,16 @@ class Run {
     ];
     const [name, run] = this.one(steps);
     this.steps.push(name);
-    if (!KEEPS_BAR.test(name)) this.#bar = null;
+    if (!KEEPS_BAR.test(name)) {
+      this.#bar = null;
+      this.#entered = null;
+    }
+    const isEntered = /^(filter|enter) /.test(name) && place.editing === null;
     await run();
+    if (isEntered) {
+      this.#entered = { place, text };
+      this.#notices = 0;
+    }
     await this.quiet();
     this.checkStage();
     for (let answers = this.random(4); answers > 0; answers--) {
