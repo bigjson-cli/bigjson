@@ -4,12 +4,13 @@ mod support;
 
 use std::sync::Arc;
 
-use bigjson::server::testing::Hooks;
+use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::cond::{Link, joined_text};
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
-use support::server::{Place, Server};
-use support::session::{place_in, save};
+use support::program::Program;
+use support::server::{OpenAtEnd, Place, Server, wait_until};
+use support::session::{all_in, forge, id_of, indexed, place_in, save, state, state_in, state_of};
 use support::tab::Tab;
 
 /// Without a profile: it reads the file, too.
@@ -426,4 +427,490 @@ fn read_only_has_stages() {
     assert_eq!(texts(&get(&mut tab, file, &top())), ["a == 1"]);
     let within = json!({ "within": [{ "text": " a == 1 " }] });
     assert_eq!(tab.ask("stages.text", within)["text"], "a == 1");
+}
+
+// ------------------------------------------------------------------------ in a session
+
+const SESSION: [&str; 2] = ["--session", "a"];
+
+/// The view of the open session.
+fn view_of(tab: &mut Tab) -> Value {
+    tab.ask("hello", json!({}))["session"]["view"].take()
+}
+
+/// The places of a file in the open session.
+fn places_of(tab: &mut Tab, path: &str) -> Vec<Value> {
+    let view = view_of(tab);
+    let places = view["places"].as_array().expect("a list").iter();
+    let of_file = places.filter(|place| place["file"] == path);
+    of_file.cloned().collect()
+}
+
+/// A place with a stage on the screen, a filter in the bar, and an anchor. `stages` are
+/// those of the server; each gets a place of its own, with a share that JSON keeps exactly.
+fn with_tree(path: &str, container: &Value, stages: &Value, shown: u64) -> Value {
+    let mut place = place_in(path, container, 0.25);
+    place["filter"] = "z == 1".into();
+    place["anchor"] = json!({ "id": "0", "line": 0, "px": 1.5 });
+    let stages = stages.as_array().expect("a list").iter();
+    let stages = stages.map(|stage| {
+        let mut stage = stage.clone();
+        let id = stage["id"].as_u64().expect("a number");
+        stage["anchor"] = json!({ "id": "0", "line": id, "px": 0.5 });
+        stage["fraction"] = json!(id as f64 / 64.0);
+        stage
+    });
+    place["stages"] = stages.collect();
+    place["stage"] = shown.into();
+    place
+}
+
+/// Makes a tree of three stages, the last one a rest, and gives it.
+fn make_tree(tab: &mut Tab, file: &Value, container: &Value) -> Value {
+    let first = add(tab, file, container, None, "a == 1");
+    let child = add(tab, file, container, Some(&first), "b == 1");
+    let named = json!({ "kind": "rename", "stage": child, "name": "second" });
+    change(tab, file, container, named);
+    let rest = json!({ "kind": "add", "text": "b == 1", "parent": first, "rest": true });
+    change(tab, file, container, rest)["stages"].take()
+}
+
+/// The container of a member of a document, by the offset of the member.
+fn member(text: &str, name: &str) -> Value {
+    let at = text.find(&format!("\"{name}\"")).expect("the member");
+    json!([at.to_string()])
+}
+
+/// A server with the session `a` and these files, which are indexed. Gives the files, too.
+fn with_session(files: &[(&str, &str)]) -> (Server, Tab, Vec<Value>) {
+    let place = Place::new();
+    for (name, text) in files {
+        place.write(name, text);
+    }
+    let names: Vec<_> = files.iter().map(|(name, _)| *name).collect();
+    let server = place.start_with(&[&SESSION[..], &names].concat(), hooks());
+    let files = indexed(&server)["files"].take();
+    let tab = server.tab();
+    (server, tab, files.as_array().expect("a list").clone())
+}
+
+fn path_of(file: &Value) -> &str {
+    file["path"].as_str().expect("a path")
+}
+
+#[test]
+fn a_tree_comes_back() {
+    let (server, mut tab, files) = with_session(&[("a.jsonl", "1\n")]);
+    let (file, path) = (&files[0], path_of(&files[0]));
+    let tree = make_tree(&mut tab, file, &top());
+    assert_eq!(tree.as_array().map(Vec::len), Some(3));
+    let place = with_tree(path, &top(), &tree, 2);
+    save(&mut tab, path, std::slice::from_ref(&place));
+
+    // Left and opened in the page.
+    let id = id_of(&mut tab, "a");
+    tab.ask("session.open", json!({ "session": null }));
+    let answer = tab.ask("session.open", json!({ "session": id }));
+    let expected = json!({ "active": path, "places": [place] });
+    assert_eq!(answer["session"]["view"], expected);
+    let file = tab.ask("hello", json!({}))["files"][0].take();
+    assert_eq!(get(&mut tab, &file, &top()), tree);
+    drop(tab);
+
+    // In a new start. The first thing that a page does can be a change.
+    let server = server.stop().start_with(&SESSION, hooks());
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(hello["session"]["view"], expected);
+    let file = &hello["files"][0];
+    assert_eq!(add(&mut tab, file, &top(), None, "c == 1"), 4);
+    assert_eq!(
+        texts(&get(&mut tab, file, &top())),
+        ["a == 1", "b == 1", "b == 1", "c == 1"]
+    );
+}
+
+#[test]
+fn a_tab_that_is_behind_brings_nothing_back() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let place = Place::new();
+    let path = place.write("a.jsonl", "1\n");
+    let hooks = Hooks {
+        before_request: Some(Arc::new(move |op| {
+            if op == "session.save" {
+                held.wait(&bigjson_core::cancel::Cancel::new());
+            }
+        })),
+        ..hooks()
+    };
+    let server = place.start_with(&["--session", "a", "a.jsonl"], hooks);
+    let _open = OpenAtEnd(gate.clone());
+    let (mut one, hello) = server.greeted_tab();
+    let mut two = server.tab();
+    let file = &hello["files"][0];
+    let tree = make_tree(&mut one, file, &top());
+    let old = with_tree(&path, &top(), &tree, 2);
+    let view = json!({ "active": path, "places": [old] });
+    let saved = two.send("session.save", json!({ "view": view }));
+    wait_until("the save at the gate", || gate.waiting() == 1);
+    change(
+        &mut one,
+        file,
+        &top(),
+        json!({ "kind": "delete", "stage": 2 }),
+    );
+    gate.open();
+    assert_eq!(two.answer(saved).get("ev"), None);
+
+    let mut expected = old.clone();
+    expected["stages"].as_array_mut().expect("a list").remove(1);
+    // The one on the screen was the deleted one.
+    expected.as_object_mut().expect("an object").remove("stage");
+    assert_eq!(view_of(&mut one)["places"], json!([expected]));
+    assert_eq!(texts(&get(&mut two, file, &top())), ["a == 1", "b == 1"]);
+    drop((one, two));
+    let place = server.stop();
+    assert_eq!(
+        state(&place)["view"]["places"][0]["stages"],
+        expected["stages"]
+    );
+}
+
+#[test]
+fn a_tree_of_another_tab_stays() {
+    let text = r#"{"orders":[1,2],"users":[3]}"#;
+    let (server, mut one, files) = with_session(&[("x.json", text), ("y.json", "[1]")]);
+    let (x, y) = (&files[0], path_of(&files[1]));
+    let orders = member(text, "orders");
+    let tree = make_tree(&mut one, x, &orders);
+    let of_x = [
+        place_in(path_of(x), &top(), 0.75),
+        place_in(path_of(x), &member(text, "users"), 0.5),
+        with_tree(path_of(x), &orders, &tree, 3),
+    ];
+    save(&mut one, path_of(x), &of_x);
+    assert_eq!(places_of(&mut one, path_of(x)), of_x);
+
+    // Another tab, which shows nothing of X.
+    let mut two = server.tab();
+    save(&mut two, y, &[place_in(y, &top(), 0.0)]);
+    assert_eq!(places_of(&mut one, path_of(x)), of_x);
+    // Then only the top of X. A place without a tree goes with that, as before.
+    let new = place_in(path_of(x), &top(), 0.125);
+    save(&mut two, y, &[place_in(y, &top(), 0.0), new.clone()]);
+    let expected = [new, of_x[2].clone()];
+    assert_eq!(places_of(&mut one, path_of(x)), expected);
+
+    drop((one, two));
+    let server = server.stop().start_with(&SESSION, hooks());
+    let mut tab = server.tab();
+    assert_eq!(places_of(&mut tab, path_of(x)), expected);
+}
+
+#[test]
+fn a_tree_survives_a_kill() {
+    let place = Place::new();
+    let path = place.write("a.jsonl", "1\n");
+    let program = Program::start(place, &["--session", "a", "a.jsonl"]);
+    let (mut tab, hello) = program.greeted_tab();
+    let file = &hello["files"][0];
+    let mut parent = None;
+    for number in 1..=50 {
+        let text = format!("a == {number}");
+        let id = add(&mut tab, file, &top(), parent.as_ref(), &text);
+        // Five branches of ten stages.
+        parent = (number % 10 > 0).then_some(id);
+    }
+    let tree = get(&mut tab, file, &top());
+    let saved = with_tree(&path, &top(), &tree, 37);
+    save(&mut tab, &path, std::slice::from_ref(&saved));
+    let place = Arc::clone(&program.place);
+    wait_until("the tree on the disk", || {
+        let state = state(&place);
+        let stages = state.pointer("/view/places/0/stages");
+        stages
+            .and_then(Value::as_array)
+            .is_some_and(|stages| stages.len() == 50)
+    });
+    // It gets no chance to write.
+    drop(program);
+
+    let program = Program::start(place, &SESSION);
+    let (mut tab, hello) = program.greeted_tab();
+    assert_eq!(hello["session"]["view"]["places"], json!([saved]));
+    assert_eq!(get(&mut tab, &hello["files"][0], &top()), tree);
+}
+
+#[test]
+fn a_new_session_takes_the_trees() {
+    let place = Place::new();
+    let path = place.write("a.jsonl", "1\n");
+    let server = place.start_with(&["a.jsonl"], hooks());
+    let (mut tab, hello) = server.greeted_tab();
+    let file = &hello["files"][0];
+    // Made without a session: the first save has it.
+    let tree = make_tree(&mut tab, file, &top());
+    let create = |name: &str| json!({ "name": name, "files": "current" });
+    tab.ask("session.create", create("one"));
+    save(&mut tab, &path, &[place_in(&path, &top(), 0.25)]);
+    let kept = view_of(&mut tab)["places"][0]["stages"].take();
+    let texts_of = |stages: &Value| texts(stages).join(", ");
+    assert_eq!(texts_of(&kept), texts_of(&tree));
+
+    let saved = with_tree(&path, &top(), &tree, 2);
+    save(&mut tab, &path, std::slice::from_ref(&saved));
+    let answer = tab.ask("session.create", create("two"));
+    assert_eq!(answer["session"]["view"]["places"], json!([saved]));
+    assert_eq!(get(&mut tab, file, &top()), tree);
+    let id = id_of(&mut tab, "two");
+    tab.ask(
+        "session.duplicate",
+        json!({ "session": id, "name": "three" }),
+    );
+
+    let sessions = server.place.folders().sessions;
+    let mut names = Vec::new();
+    for folder in all_in(&sessions) {
+        let state = state_in(&folder);
+        assert_eq!(state["view"]["places"], json!([saved]), "{}", state["name"]);
+        names.push(state["name"].clone());
+    }
+    names.sort_by_key(ToString::to_string);
+    assert_eq!(names, ["one", "three", "two"]);
+}
+
+#[test]
+fn the_last_stage_stays_deleted() {
+    let (server, mut tab, files) = with_session(&[("a.jsonl", "1\n"), ("b.json", "[1]")]);
+    let (file, path, other) = (&files[0], path_of(&files[0]), path_of(&files[1]));
+    add(&mut tab, file, &top(), None, "a == 1");
+    let tree = get(&mut tab, file, &top());
+    save(&mut tab, path, &[with_tree(path, &top(), &tree, 1)]);
+    change(
+        &mut tab,
+        file,
+        &top(),
+        json!({ "kind": "delete", "stage": 1 }),
+    );
+    // The place is at the top and unmoved: the page sends nothing of it.
+    save(&mut tab, other, &[place_in(other, &top(), 0.0)]);
+    let has_none = |tab: &mut Tab| {
+        let places = places_of(tab, path);
+        assert!(places.iter().all(|place| place.get("stages").is_none()));
+        assert!(places.iter().all(|place| place.get("stage").is_none()));
+    };
+    has_none(&mut tab);
+    assert_eq!(get(&mut tab, file, &top()), json!([]));
+    drop(tab);
+    let server = server.stop().start_with(&SESSION, hooks());
+    let (mut tab, hello) = server.greeted_tab();
+    has_none(&mut tab);
+    let file = hello["files"].as_array().expect("a list").iter();
+    let file = file
+        .into_iter()
+        .find(|file| file["path"] == path)
+        .expect("it is open");
+    assert_eq!(get(&mut tab, file, &top()), json!([]));
+}
+
+/// Both lists of `data` in the first text, and only `orders` in the second one, elsewhere.
+const BEFORE: &str = r#"{"meta":1,"data":{"orders":[1,2],"users":[3]}}"#;
+const AFTER: &str = r#"{"meta":[1,2,3,4,5,6],"data":{"items":[1],"orders":[1,2,3]}}"#;
+
+/// A list in `data`.
+fn in_data(text: &str, name: &str) -> Value {
+    let mut path = member(text, "data");
+    path.as_array_mut().expect("a list").push(name.into());
+    path
+}
+
+/// The session `a` with a tree in the document, and in each of its lists. Gives the places,
+/// too.
+fn with_three_trees() -> (Server, Tab, Value, Vec<Value>) {
+    let (server, mut tab, mut files) = with_session(&[("a.json", BEFORE)]);
+    let file = files.remove(0);
+    let lists = [top(), in_data(BEFORE, "orders"), in_data(BEFORE, "users")];
+    let places = lists.iter().map(|list| {
+        let tree = make_tree(&mut tab, &file, list);
+        with_tree(path_of(&file), list, &tree, 2)
+    });
+    let places: Vec<_> = places.collect();
+    save(&mut tab, path_of(&file), &places);
+    (server, tab, file, places)
+}
+
+/// What is left of these places in `AFTER`.
+fn moved(places: &[Value]) -> Vec<Value> {
+    let mut left = places[..2].to_vec();
+    left[1]["container"] = in_data(AFTER, "orders");
+    for place in &mut left {
+        place.as_object_mut().expect("an object").remove("anchor");
+        for stage in place["stages"].as_array_mut().expect("a list") {
+            stage.as_object_mut().expect("an object").remove("anchor");
+        }
+    }
+    left
+}
+
+/// Asks for all lists of before and after.
+fn assert_moved(tab: &mut Tab, file: &Value) {
+    let tree = ["a == 1", "b == 1", "b == 1"];
+    for list in [top(), in_data(AFTER, "orders")] {
+        assert_eq!(texts(&get(tab, file, &list)), tree, "{list}");
+    }
+    for list in [
+        in_data(BEFORE, "orders"),
+        in_data(BEFORE, "users"),
+        in_data(AFTER, "users"),
+    ] {
+        assert_eq!(get(tab, file, &list), json!([]), "{list}");
+    }
+}
+
+fn reload(tab: &mut Tab, file: &Value) {
+    tab.ask("file.reload", json!({ "file": file["id"] }));
+}
+
+#[test]
+fn a_reload_keeps_the_tree() {
+    let (server, mut tab, file, places) = with_three_trees();
+    server.write("a.json", AFTER);
+    reload(&mut tab, &file);
+    assert_moved(&mut tab, &file);
+    let expected = moved(&places);
+    assert_eq!(places_of(&mut tab, path_of(&file)), expected);
+    drop(tab);
+    let place = server.stop();
+    let stages = |place: &Value| place["stages"].clone();
+    let written = state(&place)["view"]["places"].take();
+    let written = written.as_array().expect("a list").iter().map(stages);
+    let expected = expected.iter().map(stages);
+    assert_eq!(written.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
+}
+
+#[test]
+fn a_tree_goes_with_a_list_that_is_gone() {
+    let (server, mut tab, file, places) = with_three_trees();
+    server.write("a.json", AFTER);
+    reload(&mut tab, &file);
+    // A tab that has not heard of it.
+    save(&mut tab, path_of(&file), &places);
+    assert_moved(&mut tab, &file);
+    let users = in_data(BEFORE, "users");
+    let kept = places_of(&mut tab, path_of(&file));
+    let of_users = kept.iter().filter(|place| place["container"] == users);
+    assert!(
+        of_users.clone().all(|place| place.get("stages").is_none()),
+        "{kept:?}"
+    );
+    let with_trees = kept.iter().filter(|place| place.get("stages").is_some());
+    assert_eq!(with_trees.count(), 2, "{kept:?}");
+}
+
+#[test]
+fn a_reload_moves_a_tree_that_nobody_has_opened() {
+    let (server, tab, file, places) = with_three_trees();
+    drop(tab);
+    let server = server.stop().start_with(&SESSION, hooks());
+    indexed(&server);
+    let mut tab = server.tab();
+    let file = json!({ "id": 1, "path": file["path"] });
+    // Nobody has asked for a tree yet.
+    server.write("a.json", AFTER);
+    reload(&mut tab, &file);
+    save(&mut tab, path_of(&file), &places);
+    assert_moved(&mut tab, &file);
+    let kept = places_of(&mut tab, path_of(&file));
+    let with_trees = kept.iter().filter(|place| place.get("stages").is_some());
+    let lists: Vec<_> = with_trees.map(|place| &place["container"]).collect();
+    assert_eq!(lists, [&top(), &in_data(AFTER, "orders")]);
+}
+
+#[test]
+fn a_reload_without_a_session() {
+    let server = Place::new().start_with(&[], hooks());
+    let path = server.write("a.json", BEFORE);
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let lists = [top(), in_data(BEFORE, "orders"), in_data(BEFORE, "users")];
+    for list in &lists {
+        make_tree(&mut tab, &file, list);
+    }
+    server.write("a.json", AFTER);
+    reload(&mut tab, &file);
+    let left = lists.map(|list| texts(&get(&mut tab, &file, &list)).len());
+    assert_eq!(left, [3, 0, 0]);
+    assert_eq!(get(&mut tab, &file, &in_data(AFTER, "orders")), json!([]));
+}
+
+#[test]
+fn a_changed_file_keeps_its_tree() {
+    let (server, tab, file, places) = with_three_trees();
+    drop(tab);
+    let place = server.stop();
+    place.write("a.json", AFTER);
+    let server = place.start_with(&SESSION, hooks());
+    let (mut tab, hello) = server.greeted_tab();
+    assert_moved(&mut tab, &hello["files"][0]);
+    assert_eq!(places_of(&mut tab, path_of(&file)), moved(&places));
+}
+
+#[test]
+fn a_state_of_somebody_else_is_checked() {
+    let place = Place::new();
+    let path = place.write("p/a.jsonl", "1\n");
+    let sessions = place.path("p/sessions");
+    let mut state = state_of("one", &["./a.jsonl"]);
+    let stage = |id: u64, text: &str| json!({ "id": id, "text": text, "fraction": 0.5 });
+    let below = |parent: u64, id, text| {
+        let mut stage = stage(id, text);
+        stage["parent"] = parent.into();
+        stage
+    };
+    let mut named = stage(4, "c == 1");
+    named["name"] = "a\nb".into();
+    let mut kept = place_in("./a.jsonl", &top(), 0.5);
+    kept["stages"] = json!([
+        stage(1, "a == 1"),
+        stage(1, "b == 1"),
+        stage(0, "b == 1"),
+        below(9, 2, "b == 1"),
+        below(2, 3, "b == 1"),
+        named,
+        stage(5, " "),
+        stage(6, "c == 1"),
+        stage(u32::MAX.into(), "a =="),
+    ]);
+    kept["stage"] = 2.into();
+    state["view"] = json!({ "active": "./a.jsonl", "places": [kept] });
+    forge(&sessions, "one-12345678", &state);
+    let folder = sessions.to_str().expect("a path").to_owned();
+    let server = place.start_with(&["--session-dir", &folder, "--session", "one"], hooks());
+    let (mut tab, hello) = server.greeted_tab();
+    // Below the folder around it, so it is opened on sight.
+    let file = &hello["files"][0];
+    let sound = [
+        stage(1, "a == 1"),
+        stage(4, "c == 1"),
+        stage(u32::MAX.into(), "a =="),
+    ];
+    let mut expected = place_in(&path, &top(), 0.5);
+    expected["stages"] = json!(sound);
+    assert_eq!(hello["session"]["view"]["places"], json!([expected]));
+    assert_eq!(
+        texts(&get(&mut tab, file, &top())),
+        ["a == 1", "c == 1", "a =="]
+    );
+    // One that does not parse shows when its view is opened.
+    let within = json!([{ "text": "a == 1" }, { "text": "a ==" }]);
+    let spec = json!({ "mode": "filter", "text": "", "within": within });
+    let open = json!({ "file": file["id"], "container": [], "spec": spec });
+    let error = refused(&mut tab, "view.open", open);
+    assert_eq!(
+        (&error["code"], &error["link"]),
+        (&json!("filter"), &json!(1))
+    );
+    let more = json!({ "kind": "add", "text": "d == 1" });
+    let error = refused(&mut tab, "stages.change", step(file, &top(), more));
+    assert_eq!(error["code"], "stage_refused");
 }
