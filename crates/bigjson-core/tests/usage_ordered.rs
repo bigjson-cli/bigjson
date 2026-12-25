@@ -570,6 +570,50 @@ fn large_records_do_not_wait_for_each_other() {
     }
 }
 
+/// A line slightly above the limit is read to its end before anybody knows its size. Its
+/// text is not handed out then, but the walk still has the lock.
+#[test]
+fn a_line_slightly_too_large_does_not_hold_up_the_first_chunk() {
+    let mib = MIB as usize;
+    let mut text = vec![b'1'; 17 * mib];
+    text.push(b'\n');
+    for _ in 0..30 {
+        text.resize(text.len() + mib / 4, b'2');
+        text.push(b'\n');
+    }
+    let last = text.len();
+    text.resize(last + 64 * mib + 1, b'3');
+    text.push(b'\n');
+
+    // The first line is held before its walk needs the lock, until the walk of the last one
+    // has it.
+    let is_held = Arc::new(AtomicBool::new(false));
+    let last_has_it = Arc::new(Signal::default());
+    let (held, has_it) = (Arc::clone(&is_held), Arc::clone(&last_has_it));
+    let bytes = Reads(text, move |offset| {
+        if held.load(Ordering::SeqCst) {
+            if offset > (last + 17 * mib) as u64 {
+                has_it.add();
+            } else if (8 * MIB..12 * MIB).contains(&offset) {
+                has_it.wait_for(1, "the last line");
+            }
+        }
+        Ok(())
+    });
+    let file = Arc::new(Lines::new(Arc::new(bytes), 0, None));
+    file.index(&Cancel::new()).expect("it reads");
+    is_held.store(true, Ordering::SeqCst);
+    let maker = AsIs(FileKind::Jsonl);
+    let (done, bytes) = Export::new(file, &maker).threads(2).bytes();
+    let expected = Counted {
+        outputs: 31,
+        skipped: 0,
+        failed: 1,
+        first_failed: Some(32),
+    };
+    assert_eq!((done, bytes.len()), (expected, last));
+}
+
 #[test]
 fn it_can_be_stopped() {
     let file = || Arc::new(Cut::new(numbers(90), 3));

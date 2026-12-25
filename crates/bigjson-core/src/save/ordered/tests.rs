@@ -2,12 +2,14 @@
 //! their borders fall into records, strings, escapes and characters.
 
 use std::num::NonZeroUsize;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use proptest::prelude::*;
 
+use super::desk::{Desk, Next};
+use super::work::Work;
 use super::{Choice, Counted, Made, Maker, Ordered, To, export_made};
 use crate::cancel::Cancel;
 use crate::container::{Container, Direction, End, Place, Query};
@@ -285,5 +287,90 @@ fn a_line_that_goes_on_is_tested_again() {
         let (done, bytes) = export(&file, choice, &AsLines, 1);
         assert_eq!(done.outputs, lines_before as u64);
         assert!(!bytes.contains(&b'3'));
+    }
+}
+
+/// The same when its text became shorter: the `\r` at the end belongs to the line end now.
+#[test]
+fn a_line_that_gets_its_line_end_is_tested_again() {
+    // Walked, and picked.
+    for lines_before in [200, 2] {
+        let mut text = b"123\n".repeat(lines_before);
+        text.extend(b"12\r");
+        let inner = Arc::new(Lines::new(Arc::new(text.clone()), 0, None));
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        let test = ByCondition::of("$bytes >= 3");
+        let filtered = open(&passes, &inner, "$bytes >= 3", Arc::clone(&test));
+        assert_eq!(wait_until_done(&filtered).matched, lines_before as u64 + 1);
+        text.push(b'\n');
+        let grown = Arc::clone(&inner);
+        let file: Arc<dyn Container> = Arc::new(Spy {
+            before: Box::new(move || grow(&grown, text.clone())),
+            ..Spy::with("file", inner, Gate::open())
+        });
+        let choice = Choice::Matching {
+            test: &*test,
+            known: Some(&filtered),
+        };
+        let (done, _) = export(&file, choice, &AsLines, 1);
+        assert_eq!(done.outputs, lines_before as u64);
+    }
+}
+
+/// Makes 16 MiB and gives up, and then a piece, over and over again.
+struct GivesUp {
+    output: usize,
+}
+
+impl Maker for GivesUp {
+    fn needs_number(&self) -> bool {
+        false
+    }
+
+    fn make(
+        &self,
+        record: &Candidate<'_>,
+        out: &mut Vec<u8>,
+        _cancel: &Cancel,
+    ) -> Result<Made, Error> {
+        if record.text == Some(b"fails") {
+            out.resize(out.len() + (16 << 20), b'x');
+            return Ok(Made::Failed);
+        }
+        out.resize(out.len() + self.output, b'x');
+        Ok(Made::Outputs(1))
+    }
+}
+
+/// What waits is counted by its length, so it must not take much more.
+#[test]
+fn what_waits_takes_no_more_than_it_counts() {
+    // Large outputs with failed ones between them, and many small ones.
+    for (text, output) in [
+        ("fails\n1\n".repeat(8), 257 * 1024),
+        ("1\n".repeat(20_000), 100),
+    ] {
+        let container: Arc<dyn Container> =
+            Arc::new(Lines::new(Arc::new(text.into_bytes()), 0, None));
+        let cancel = Cancel::new();
+        let desk = Desk::new(2, &cancel);
+        let work = Work {
+            container: &*container,
+            choice: Choice::Every,
+            maker: &GivesUp { output },
+            needs_number: false,
+            end: container.extent().span.end,
+            desk: &desk,
+            alone: &Mutex::new(()),
+        };
+        work.run();
+        let (mut length, mut capacity) = (0, 0);
+        while let Some(Next::Write(piece)) = desk.next().expect("nothing failed") {
+            length += piece.bytes.len();
+            capacity += piece.bytes.capacity();
+        }
+        assert!(length > 1 << 20);
+        assert!(capacity <= length + length / 4, "{capacity} for {length}");
     }
 }

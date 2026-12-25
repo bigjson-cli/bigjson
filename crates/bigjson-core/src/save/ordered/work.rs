@@ -8,7 +8,7 @@ use super::{Choice, Made, Maker};
 use crate::container::{Chunk, Container, Record, Walk, Walked};
 use crate::error::Error;
 use crate::kind::ContainerKind;
-use crate::limits::{TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
+use crate::limits::{CHUNK_BYTES, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
 use crate::pass::{
     Answered, Candidate, Filtered, PICKED_MAX, RecordTest, TestedChunk, guarded, has_bit, ones,
     read_record,
@@ -19,6 +19,14 @@ use crate::truth::Truth;
 /// A walk can hold [`Walk::alone`] while a record of more than this is in memory. It takes
 /// the lock for a record above twice of it, and for one that may become as large.
 const MAY_BE_ALONE_ABOVE_BYTES: u64 = TESTED_ALONE_ABOVE_BYTES / 2;
+
+/// A walk over lines keeps the lock until it ends. So the line that it took it for must be
+/// the last one of its chunk, or this thread would wait with the lock after it.
+const _: () = assert!(CHUNK_BYTES < MAY_BE_ALONE_ABOVE_BYTES);
+
+/// What an allocation may have beyond the outputs in it when they are handed over: only
+/// their length is counted.
+const SPARE_BYTES: usize = PIECE_BYTES / 4;
 
 /// What all threads of an export work with.
 pub(super) struct Work<'a> {
@@ -219,7 +227,7 @@ impl Work<'_> {
                 if positions.peek() != Some(&position) {
                     return Ok(Asked::Skip);
                 }
-                these.ask(position, record, end)
+                self.ask(these, position, record, end)
             },
             hand,
         )?;
@@ -231,6 +239,25 @@ impl Work<'_> {
         } else {
             Err(Error::Changed)
         }
+    }
+
+    /// Whether one of these records must be tested. `end` as in
+    /// [`make_these`](Self::make_these).
+    fn ask(&self, these: &These, position: u32, record: &Record, end: u64) -> Result<Asked, Error> {
+        let mut is_open = false;
+        if let Some(answered) = &these.answered {
+            answered.check_start(position, record.start)?;
+            is_open = has_bit(&answered.open, position);
+        }
+        // The last line had no line end when it was tested. It has gone on since, or a
+        // `\r` at its end belongs to its line end now.
+        let was_last = record.text_end.is_none_or(|text_end| text_end + 1 >= end);
+        let has_changed = was_last && self.container.extent().span.end != end;
+        Ok(if is_open || has_changed {
+            Asked::Test
+        } else {
+            Asked::Make
+        })
     }
 
     /// Reads a few records one by one. `false`: they are not there, and a walk finds out
@@ -255,7 +282,7 @@ impl Work<'_> {
             if record.start >= self.end {
                 break;
             }
-            let asked = these.ask(position, record, end)?;
+            let asked = self.ask(these, position, record, end)?;
             self.wait_if_full(hand)?;
             let span = record.text().ok_or(Error::Changed)?;
             if span.len() > TESTED_RECORD_MAX_BYTES {
@@ -304,8 +331,10 @@ impl Work<'_> {
                 }
                 // With a large record in memory this thread can hold the lock that the
                 // first chunk waits for. So it must not wait for the first chunk now.
-                let is_large =
-                    text.is_some_and(|text| text.len() as u64 > MAY_BE_ALONE_ABOVE_BYTES);
+                // Also when it has no text: a line slightly above the limit was read.
+                let is_large = record
+                    .text()
+                    .is_none_or(|text| text.len() > MAY_BE_ALONE_ABOVE_BYTES);
                 if hand.is_full && is_large && !self.desk.is_first(hand.chunk) {
                     goes_on_at = Some(position);
                     return Err(Error::Cancelled);
@@ -375,6 +404,7 @@ impl Work<'_> {
         }
         // Whatever the maker has left there.
         hand.out.truncate(before);
+        hand.out.shrink_to(before.max(PIECE_BYTES + SPARE_BYTES));
         Ok(())
     }
 
@@ -384,35 +414,19 @@ impl Work<'_> {
             return;
         }
         let mut bytes = std::mem::take(&mut hand.out);
-        if is_last {
-            // Very many chunks can wait with a few bytes each.
+        // Very many chunks can wait with a few bytes each.
+        if is_last || bytes.capacity() > bytes.len() + SPARE_BYTES {
             bytes.shrink_to_fit();
-        } else {
-            hand.out.reserve(PIECE_BYTES);
+        }
+        if !is_last {
+            // Most pieces are not much larger, so they need not grow.
+            hand.out.reserve_exact(PIECE_BYTES + SPARE_BYTES);
         }
         let piece = Piece {
             bytes,
             reached: hand.reached,
         };
         hand.is_full = !self.desk.hand_over(hand.chunk, piece);
-    }
-}
-
-impl These {
-    /// Whether one of these records must be tested. `end` as in [`Work::make_these`].
-    fn ask(&self, position: u32, record: &Record, end: u64) -> Result<Asked, Error> {
-        let mut is_open = false;
-        if let Some(answered) = &self.answered {
-            answered.check_start(position, record.start)?;
-            is_open = has_bit(&answered.open, position);
-        }
-        // The last line had no line end when it was tested, and has gone on since.
-        let has_gone_on = record.text_end.is_none_or(|text_end| text_end > end);
-        Ok(if is_open || has_gone_on {
-            Asked::Test
-        } else {
-            Asked::Make
-        })
     }
 }
 

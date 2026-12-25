@@ -134,7 +134,10 @@ pub enum To<'a> {
 
 /// What an export with a maker works with.
 pub struct Ordered<'a> {
-    /// The caller runs its index beside the export.
+    /// The caller runs its index beside the export. When that fails, it sets the signal of
+    /// the export, which can wait for a chunk that never comes. The export then says that it was
+    /// cancelled, and not why the index has failed. Only a pass in [`Choice::Matching`]
+    /// that was told to forget the container ends it by itself.
     pub container: &'a Arc<dyn Container>,
     /// Which of its records.
     pub choice: Choice<'a>,
@@ -169,6 +172,14 @@ pub struct Counted {
 }
 
 /// Makes and writes all outputs, in the order of the file.
+///
+/// It takes the records that begin before the end that the container has when it is
+/// called. The last line of a file is a record also without a line end, as everywhere:
+/// when a log grows meanwhile, that line is written as the file has it at one moment, and
+/// not as it may be completed later.
+///
+/// The signal is not seen while a write to a file or a stream blocks. It ends the export
+/// when that write returns.
 ///
 /// # Errors
 ///
