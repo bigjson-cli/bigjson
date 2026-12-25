@@ -6,8 +6,9 @@ one at a time or in bulk. It is one Rust program.
 
 ## State
 
-In development. Version 0.1, the read-only viewer, and the filter and export of
-version 0.2 are built but not published yet: there is nothing to install from npm.
+In development. Version 0.1, the read-only viewer, the filter and export of version
+0.2, and sessions and field indexes are built but not published yet: there is
+nothing to install from npm.
 To run it, build it as under "For contributors".
 
 ## Start
@@ -40,7 +41,8 @@ kubectl logs -f my-pod | bigjson --from-pipe    # what another program writes
 - Paths in a manifest count from its folder. Without `--recursive`, `--from-dir`
   leaves out the subfolders.
 - `--from-pipe` shows the data while it arrives, from a copy that is deleted when
-  bigjson ends. A JSON document opens when all of it is here.
+  bigjson ends, unless a [session](#sessions) is open. A JSON document opens when
+  all of it is here.
 - `--from-pipe=paths` reads a list of files instead, one on each line:
   `ls -t logs/*.jsonl | bigjson --from-pipe=paths`. With `=paths0` they end with a
   zero byte: `git ls-files -z '*.json' | bigjson --from-pipe=paths0`.
@@ -68,6 +70,95 @@ describes the whole language.
 `Export…` writes the matching records to a path, or downloads them, as JSONL or as
 a JSON array. A JSON array leaves broken records out and says how many. With
 `--read-only` there is only the download.
+
+## Sessions
+
+A session is a named piece of work. It remembers the open files, their filters, the
+places you were at, the filter history and the indexes, so you can go on where you
+stopped, also after a crash. Without one, bigjson remembers only recent files, recent
+filters and the look of the page.
+
+```sh
+bigjson --session "api errors" events.jsonl     # makes it, or opens it and adds the file
+bigjson --session "api errors"                  # goes on where you stopped
+bigjson --sessions                              # lists them
+```
+
+In the page, the button beside the name `bigjson` saves the open files as a session,
+switches to another one and leaves it. `Shift S` lists all sessions, to open, rename,
+duplicate and delete them. All tabs of the browser show the same session.
+
+- A large file opens at once with exact record numbers, because its record index is
+  kept in the session. A file that has changed since is read again, and one that has
+  moved can be found again in the page.
+- A session is open in one bigjson at a time. A second one is refused.
+- **A folder given with `--from-dir`, or a manifest, is not read again** when the
+  session opens: it has the files that were there. Run the same command again with
+  `--session` to add what is new.
+- What comes through `--from-pipe` in a session, and dropped files that were copied,
+  stay in the session until you close the file or delete the session.
+- Closing a file takes it out of the session. Your own files are never deleted.
+- Sessions are not encrypted. They hold paths and filters, and their indexes and
+  copies hold values from your files. On Linux and macOS only your user can read them.
+
+`Storage…` in the menu of the session button shows what sessions, indexes and copies
+take, and clears what is not needed.
+
+### Sessions in a project
+
+Sessions are kept in your data folder. `--session-dir` keeps them somewhere else,
+such as in a project:
+
+```sh
+bigjson --session-dir ./sessions --session "api errors" logs/a.jsonl
+```
+
+Paths of files inside the project, the folder around `sessions`, are stored relative
+to it, so the project can be moved or shared with its sessions. bigjson writes a
+`.gitignore` into the folder, unless one is there. It leaves out `indexes`, `copies`
+and `lock` of every session, because indexes and copies hold values from your files.
+The state itself, `session.jsonl`, with its paths and filters, is not left out.
+
+When somebody else made a session, bigjson opens only its files inside the project
+by itself. It lists the others and asks first, and it builds all indexes anew.
+
+## Indexes on fields
+
+A filter reads the whole file. An index on the fields that it names saves that. It is
+made only when you ask for it: press `I`, or `Index this field` in the card of a
+field, or take the offer in the status bar after a slow filter. Indexes are kept in a
+session, and are offered for files, and for lists in a JSON document, from 256 MiB on.
+A filter that was answered from one says `· index` in the status bar. Its result is
+always the same as without.
+
+Measured on 10 GB of log lines (29.5 million records) on a cloud machine with 4
+virtual cores at 2.1 GHz, one run each:
+
+| Filter | Without an index | With one |
+|---|---|---|
+| `level != "info"` | 9.0 s | 0.15 s |
+| five minutes of `ts` | 10.4 s | 0.11 s |
+
+Building both indexes took 10.8 seconds and at most 35 MB of memory. They take about
+1.1 GB on the disk, nearly all of it for the timestamps.
+
+**They are good for** fields with few different values, numbers and dates, and most
+of all for files that are larger than your memory.
+
+**They do not help**
+
+- a rare literal text, such as `user.id startswith "da28"`: without an index bigjson
+  skips records without the text already, so an index saves no computing time, only
+  reading from the disk. `startswith` on an indexed field is no faster than without;
+- a filter that searches the whole record (`"timeout"`), or one that reads another
+  field without an index and joins it with `or`;
+- files below 256 MiB, which are filtered in about 0.2 seconds anyway.
+
+When a file grows, its index grows with it. When it changes in any other way, its
+indexes are built again. A file that was changed and then got its old content and its
+old time back while an index was being built can leave a wrong index behind:
+`Rebuild all…` makes all indexes of a file anew. All indexes on fields together take
+at most 50 GB.
 
 ## Layout
 
