@@ -10,7 +10,7 @@ use super::hint::{
     Called, FUNCTIONS, FunctionKind, META, METHODS, MethodKind, hint, is_group, is_kept,
     is_statement, kinds,
 };
-use super::lexer::{Lexeme, Lexical, Mistake};
+use super::lexer::{Lexeme, Lexical, Mistake, hyphened};
 use super::tree::{
     Each, Expr, Function, Item, Link, LinkKind, Member, Node, Part, Step, StepKind, Test, Tree,
 };
@@ -33,29 +33,39 @@ pub(super) fn parse(text: &str, tokens: &[Lexeme]) -> Result<Tree, Mistake> {
         at: 0,
         depth: 0,
         names: Vec::new(),
+        outsides: Vec::new(),
+        argument: (0, 0),
         member: None,
     };
     parser.query().map_err(|mistake| *mistake)
 }
 
 /// Each `(` that starts the names of a function, with the `)` that ends them: a `=>` stands
-/// behind that one (Queries reference, 11.1). Both as numbers of tokens.
+/// behind that one (Queries reference, section 3). Both as numbers of tokens.
 fn functions(tokens: &[&Lexeme]) -> HashMap<usize, usize> {
     let mut functions = HashMap::new();
     let mut open = Vec::new();
     for (at, token) in tokens.iter().enumerate() {
-        match token.kind {
-            Lexical::Symbol("(") => open.push(at),
-            Lexical::Symbol(")") => {
-                if let Some(start) = open.pop()
+        let Lexical::Symbol(symbol) = token.kind else {
+            continue;
+        };
+        let closing = match symbol {
+            "(" => ")",
+            "[" => "]",
+            "{" | "${" => "}",
+            // One that is not of the kind of the last open one is passed over.
+            _ => {
+                if let Some((_, start)) = open.pop_if(|(closing, _)| *closing == symbol)
+                    && symbol == ")"
                     && let Some(next) = tokens.get(at + 1)
                     && matches!(next.kind, Lexical::Symbol("=>"))
                 {
                     functions.insert(start, at);
                 }
+                continue;
             }
-            _ => {}
-        }
+        };
+        open.push((closing, at));
     }
     functions
 }
@@ -71,6 +81,10 @@ struct Parser<'a> {
     depth: usize,
     /// The names that hold here, from the outside.
     names: Vec<&'a str>,
+    /// Where the names of each function begin in `names`.
+    outsides: Vec<usize>,
+    /// The first and the last token of the argument that was read last.
+    argument: (usize, usize),
     /// The member that was read last, for the hint about names with a hyphen.
     member: Option<LastMember>,
 }
@@ -164,11 +178,8 @@ impl<'a> Parser<'a> {
     }
 
     /// The same for a token that does not fit here. Some of them have a message of their own
-    /// wherever they stand in a function.
+    /// that goes before any other.
     fn misfit<T>(&self, message: String) -> Parsed<T> {
-        if self.depth == 0 {
-            return self.fail(message);
-        }
         match (self.symbol_at(self.at), self.word_at(self.at)) {
             (Some(symbol), _) if sets(symbol) => self.fail(NOTHING_IS_SET),
             (Some(symbol), _) if fits_nowhere(symbol) => {
@@ -226,6 +237,7 @@ impl<'a> Parser<'a> {
 }
 
 const NOTHING_IS_SET: &str = "Nothing can be set in a query. Use == to compare";
+const NO_KIND: &str = "\"is\" needs a type in quotes, such as \"string\"";
 const PLAIN_NAMES: &str = "A function takes plain names, such as r => r.id";
 
 /// Whether a symbol of JavaScript sets something.
@@ -285,7 +297,7 @@ impl<'a> Parser<'a> {
         let (start, end) = self.place(self.at, self.at);
         self.at += 1;
         if !self.is("(") {
-            return self.fail("Missing \"(\"");
+            return self.misfit("Missing \"(\"".to_owned());
         }
         self.enter()?;
         let (function, _) = self.function_and_more(method, Takes::One, (start, end))?;
@@ -319,7 +331,9 @@ impl<'a> Parser<'a> {
     fn arguments(&mut self) -> Parsed<Vec<Node>> {
         let mut arguments = Vec::new();
         while !self.is(")") {
+            let first = self.at;
             arguments.push(self.value()?);
+            self.argument = (first, self.at - 1);
             if !self.take(",") {
                 break;
             }
@@ -339,6 +353,7 @@ impl<'a> Parser<'a> {
     fn function(&mut self, takes: Takes) -> Parsed<Function> {
         let outside = self.names.len();
         self.function_names(takes)?;
+        self.outsides.push(outside);
         // The `=>`.
         self.at += 1;
         if self.is("{") {
@@ -347,6 +362,7 @@ impl<'a> Parser<'a> {
         let body = Box::new(self.value()?);
         let names = self.names.len() - outside;
         self.names.truncate(outside);
+        self.outsides.pop();
         Ok(Function { names, body })
     }
 
@@ -411,12 +427,10 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// A function must stand here, and none does.
+    /// A function must stand here, and none does. This goes before what is wrong with the
+    /// token itself.
     fn no_function<T>(&self) -> Parsed<T> {
         if let Some(word) = self.word_at(self.at) {
-            if is_statement(word) {
-                return self.no_statement(word);
-            }
             let (name, length) = self.name_of_a_function(word);
             let behind = self.at + length;
             let is_alone =
@@ -426,17 +440,15 @@ impl<'a> Parser<'a> {
                 return self.fail_at("Write a function here, such as x => Number(x)", place);
             }
         }
-        // Only inside of a function: `$.map(= 1)` is not in one yet.
-        if !self.names.is_empty() && self.symbol_at(self.at).is_some_and(sets) {
-            return self.fail(NOTHING_IS_SET);
-        }
         self.fail("Expected a function such as r => r.id")
     }
 
-    /// `Number` or `Math.floor` at this place, and how many tokens it has.
+    /// `Number` or `Math.floor` at this place, and how many tokens it has. Also `Number.max`,
+    /// which is no function.
     fn name_of_a_function(&self, word: &'a str) -> (String, usize) {
+        let has_members = is_group(word) || matches!(word, "Number" | "String" | "is");
         match self.word_at(self.at + 2) {
-            Some(second) if is_group(word) && self.symbol_at(self.at + 1) == Some(".") => {
+            Some(second) if has_members && self.symbol_at(self.at + 1) == Some(".") => {
                 (format!("{word}.{second}"), 3)
             }
             _ => (word.to_owned(), 1),
@@ -792,12 +804,8 @@ impl<'a> Parser<'a> {
             "A function can stand only in map, filter, flatMap, some, every, find and reduce";
         let start = self.at;
         if let Some(&end) = self.functions.get(&start) {
-            let has_names = end > start + 1;
-            let place = if has_names {
-                self.place(start + 1, end - 1)
-            } else {
-                self.place(start, end)
-            };
+            // For `()` it is the `)`.
+            let place = self.place(start + 1, (end - 1).max(start + 1));
             return self.fail_at(ONLY, place);
         }
         if self.word_at(start).is_some() && self.symbol_at(start + 1) == Some("=>") {
@@ -843,7 +851,7 @@ impl<'a> Parser<'a> {
                 let value = if self.take(":") {
                     self.value()?
                 } else {
-                    self.short_member(&name)?
+                    self.short_member()?
                 };
                 Member::Named(name, value)
             };
@@ -876,20 +884,26 @@ impl<'a> Parser<'a> {
     }
 
     /// `{a}` is `{a: a}`. The name was read, and no `:` stands behind it.
-    fn short_member(&mut self, name: &str) -> Parsed<Node> {
-        if self.is(",") || self.is("}") {
-            if META.iter().any(|(meta, _)| *meta == name) && self.word_at(self.at - 1).is_some() {
-                let short = &name[1..];
-                self.at -= 1;
-                return self.fail(format!(
-                    "\"{name}\" needs a name here, such as {{{short}: {name}}}"
-                ));
-            }
-            let can_be_a_name =
-                |word: &str| !word.contains('$') && !is_kept(word) && !is_statement(word);
-            if let Some(word) = self.word_at(self.at - 1).filter(|word| can_be_a_name(word)) {
+    fn short_member(&mut self) -> Parsed<Node> {
+        if let Some(word) = self.word_at(self.at - 1)
+            && (self.is(",") || self.is("}"))
+        {
+            let can_be_a_name = !word.contains('$') && !is_kept(word) && !is_statement(word);
+            if can_be_a_name {
                 self.at -= 1;
                 return self.name(word);
+            }
+            if META.iter().any(|(meta, _)| *meta == word) {
+                let short = &word[1..];
+                self.at -= 1;
+                return self.fail(format!(
+                    "\"{word}\" needs a name here, such as {{{short}: {word}}}"
+                ));
+            }
+            if word.starts_with('$') {
+                self.at -= 1;
+                // It has a message of its own.
+                return self.word(word);
             }
         }
         self.expect(":")?;
@@ -927,13 +941,13 @@ impl<'a> Parser<'a> {
         let Lexical::Pattern(pattern) = &self.tokens[first].kind else {
             return self.no_value();
         };
-        if self.symbol_at(first + 1) != Some(".") || self.word_at(first + 2) != Some("test") {
+        if self.symbol_at(first + 1) != Some(".")
+            || self.word_at(first + 2) != Some("test")
+            || self.symbol_at(first + 3) != Some("(")
+        {
             return self.fail("A regular expression can stand only in /…/.test(text)");
         }
         self.at = first + 3;
-        if !self.is("(") {
-            return self.misfit("Missing \"(\"".to_owned());
-        }
         self.enter()?;
         let mut arguments = self.arguments()?;
         let text = arguments.pop().filter(|_| arguments.is_empty());
@@ -978,8 +992,14 @@ impl<'a> Parser<'a> {
             Some(at) => Ok(self.literal(Expr::Name(at))),
             None => {
                 let hint = self.name_with_a_hyphen().unwrap_or_else(|| {
-                    // The inner names first.
-                    hint(word, self.names.iter().rev().copied())
+                    // Those of the innermost function first, each in its order.
+                    let mut known = Vec::with_capacity(self.names.len());
+                    let mut end = self.names.len();
+                    for &outside in self.outsides.iter().rev() {
+                        known.extend(&self.names[outside..end]);
+                        end = outside;
+                    }
+                    hint(word, known.into_iter())
                 });
                 self.fail(format!("Unknown name \"{word}\".{hint}"))
             }
@@ -988,27 +1008,17 @@ impl<'a> Parser<'a> {
 
     /// What to write for `r.user-agent`: the next token is the word `agent`.
     fn name_with_a_hyphen(&self) -> Option<String> {
-        let touches = |before: usize| self.tokens[before].end == self.tokens[before + 1].start;
-        let hyphen = self.at.checked_sub(1)?;
+        let hyphen = *self.tokens.get(self.at.checked_sub(1)?)?;
         let member = self.member?;
-        if self.symbol_at(hyphen) != Some("-")
-            || !touches(hyphen)
-            || self.tokens[hyphen].start != member.end
+        if !matches!(hyphen.kind, Lexical::Symbol("-"))
+            || hyphen.end != self.token()?.start
+            || hyphen.start != member.end
         {
             return None;
         }
-        // The name goes on: `r.x-request-id`.
-        let mut last = self.at;
-        while self.symbol_at(last + 1) == Some("-")
-            && let Some(next) = self.tokens.get(last + 2)
-            && matches!(next.kind, Lexical::Word | Lexical::Number(_))
-            && touches(last)
-            && touches(last + 1)
-        {
-            last += 2;
-        }
-        let value = self.text[member.start..member.dot].trim_end();
-        let name = &self.text[member.name..self.tokens[last].end];
+        // As it is typed. The name goes on over all that touches: `r.x-request-id`.
+        let value = &self.text[member.start..member.dot];
+        let name = hyphened(&self.text[member.name..]);
         Some(format!(
             " Write {value}[\"{name}\"] for a name with a hyphen"
         ))
@@ -1032,22 +1042,26 @@ impl<'a> Parser<'a> {
         let expr = match function.what {
             FunctionKind::Call(call) => Expr::Call(call, arguments),
             FunctionKind::Is => {
-                let kind = arguments.pop().map(|kind| self.kind(&kind)).transpose()?;
-                let (Some(kind), Some(value)) = (kind, arguments.pop()) else {
-                    unreachable!("they were counted")
-                };
+                let kind = self.kind()?;
+                // The second one is the text of the kind.
+                arguments.truncate(1);
+                let value = arguments.pop().expect("they were counted");
                 Expr::Is(Box::new(value), kind)
             }
         };
         Ok(self.node(first, expr))
     }
 
-    fn kind(&self, node: &Node) -> Parsed<Kind> {
-        let place = (node.start, node.end);
-        let Expr::Text(name) = &node.expr else {
-            let message = "\"is\" needs a type in quotes, such as \"string\"";
-            return self.fail_at(message, place);
+    /// The kind that the argument read last names: exactly one text in quotes.
+    fn kind(&self) -> Parsed<Kind> {
+        let (first, last) = self.argument;
+        let place = self.place(first, last);
+        let Lexical::Text(name) = &self.tokens[first].kind else {
+            return self.fail_at(NO_KIND, place);
         };
+        if first != last {
+            return self.fail_at(NO_KIND, place);
+        }
         let kind = Kind::ALL.into_iter().find(|kind| kind.name() == name);
         kind.map_or_else(
             || {
@@ -1112,6 +1126,8 @@ mod tests {
             at: "$ . map ( r =>".split(' ').count(),
             depth: 1,
             names: OUTSIDE.to_vec(),
+            outsides: vec![0],
+            argument: (0, 0),
             member: None,
         };
         let value = parser.value();
@@ -2034,17 +2050,22 @@ mod tests {
                 "$.map(r => r) «=» 1",
                 "Unexpected \"=\" after the end of the query",
             ),
-            ("$.map«;»", "Missing \"(\""),
+            ("$.map«;»", "Unexpected \";\""),
+            ("$.map«|»", "Unexpected \"|\""),
+            ("$.map «=» r", set),
+            ("$.map «r»", "Missing \"(\""),
             ("$.map(«»", no_function),
             // Functions.
+            ("$.map(«function» (r) { return r })", no_function),
+            ("$.map(«let» => 1)", &no_statements("let")),
+            ("$.map(«Number» + 1)", no_function),
+            ("$.map(«Number».max)", no_function),
             (
-                "$.map(«function» (r) { return r })",
-                &no_statements("function"),
+                "$.map(r => «Number.max»)",
+                "Unknown function \"Number.max\". Did you mean \"Number\"?",
             ),
-            (
-                "$.map(r => r.l.map(«async» x => x))",
-                &no_statements("async"),
-            ),
+            ("$.map(r => «is.a»)", "Unknown function \"is.a\"."),
+            ("$.map(r => r.l.map(«async» x => x))", no_function),
             ("$.map(«Number»(1))", no_function),
             ("$.map(«Math».pow)", no_function),
             ("$.map(«...»f)", no_function),
@@ -2057,7 +2078,7 @@ mod tests {
                 "$.map(r => r.l.reduce(«Math.max», 0))",
                 "Write a function here, such as x => Number(x)",
             ),
-            ("$.map(r => r.l.map(«=» 1))", set),
+            ("$.map(r => r.l.map(«=» 1))", no_function),
             ("$.map(«$» => 1)", plain_names),
             ("$.map((r, «)» => 1)", plain_names),
             ("$.map(r => r.l.map((x«;» i) => 1))", plain_names),
@@ -2067,7 +2088,7 @@ mod tests {
                 "$.map(r => r.l.reduce((«a, b, c, d») => a))",
                 "This function takes two or three names: the result so far, the item and its position",
             ),
-            ("$.map(r => «()» => 1)", only),
+            ("$.map(r => («)» => 1)", only),
             ("$.map(r => 1 + «x» => x)", only),
             (
                 "$.map(r => «{»a} => 1)",
@@ -2105,7 +2126,7 @@ mod tests {
             ("$.map(r => «/a/i»)", pattern),
             ("$.map(r => «/a/»?.test(r))", pattern),
             ("$.map(r => «/a/».exec(r))", pattern),
-            ("$.map(r => /a/.test«)»", "Missing \"(\""),
+            ("$.map(r => «/a/».test)", pattern),
             (
                 "$.map(r => /a/.«test»(r, 1))",
                 "\"test\" is written /…/.test(s)",
@@ -2118,7 +2139,10 @@ mod tests {
             ("$.map(r => ({«=» 1}))", set),
             ("$.map(r => ({a«(»b) {}}))", "Missing \":\""),
             ("$.map(r => ({«x»}))", "Unknown name \"x\"."),
-            ("$.map(r => ({$foo«}»))", "Missing \":\""),
+            (
+                "$.map(r => ({«$foo»}))",
+                "Unknown field \"$foo\". Use $line, $key, $bytes",
+            ),
             ("$.map(r => ({\"$line\"«}»))", "Missing \":\""),
             ("$.map(r => ({let«,» r}))", "Missing \":\""),
             ("$.map(r => ({a: 1«»", "Missing \"}\""),
@@ -2129,13 +2153,19 @@ mod tests {
                 "$.map(r => «$foo»(1))",
                 "Unknown field \"$foo\". Use $line, $key, $bytes",
             ),
-            ("$.map(r => Number«.»a)", "Missing \"(\""),
+            ("$.map(r => Number«[»0])", "Missing \"(\""),
             ("$.map(r => «Math»?.floor(1))", "Unknown function \"Math\"."),
             (
                 "$.map(r => is(r, «`string`»))",
                 "\"is\" needs a type in quotes, such as \"string\"",
             ),
             ("$.map(r => is(«x» => 1, 2, 3))", only),
+            ("$.map(r => is(r.a, «(\"string\")»))", NO_KIND),
+            ("$.map(r => is(r.a, «\"a\" + r.b»))", NO_KIND),
+            (
+                "$.map(r => is([is(r, \"string\")], «\"strin\"»))",
+                "Unknown type \"strin\". Did you mean \"string\"?",
+            ),
             ("$.map(r => («{a}») => 1)", only),
             ("$.map(r => r.trim()«(»1))", "Missing \")\""),
             // Names with a hyphen.
@@ -2146,9 +2176,11 @@ mod tests {
             ("$.map(r => r.l[0]?.a-«b»)", &hyphen("b", "r.l[0][\"a-b\"]")),
             (
                 "$.map(r => (r.a)\n .b-«c» -d)",
-                &hyphen("c", "(r.a)[\"b-c\"]"),
+                &hyphen("c", "(r.a)\n [\"b-c\"]"),
             ),
             ("$.map(r => r.trim()-«b»)", "Unknown name \"b\"."),
+            ("$.map(r => r.a-«b»-1.5)", &hyphen("b", "r[\"a-b-1\"]")),
+            ("$.map(r => r .a-«b»- 1)", &hyphen("b", "r [\"a-b\"]")),
             ("$.map(r => r-«b»)", "Unknown name \"b\"."),
             ("$.map(r => r.a- «b»)", "Unknown name \"b\"."),
         ] {

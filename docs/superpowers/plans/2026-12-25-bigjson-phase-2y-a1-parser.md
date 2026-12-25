@@ -15,15 +15,12 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - **A template that is not closed** is one token to the end of the text, whatever stands in it. For the completion there is `tokens_before`: it leaves such a template cut into its parts, because the text before the cursor nearly always has an open one there, and it does not compile patterns.
 - **What else `hint.rs` holds:** the words that the language knows, each once: methods and functions with their signature and the number of their arguments, the words that cannot be names, `$line`, `$key`, `$bytes`. The reader and the completion need the same lists.
 
-## Decisions where the reference leaves a choice
+## Points that the reference left open
 
-- A keyword (`in`, `typeof`, the words of statements) ends no value, so a `/` behind it starts a pattern, as in JavaScript. Behind a `.` it is a name like any other.
-- The words of a statement in place of a function, `$.map(function (r) …)`, give `"function" is not part of this language: a query has no statements`.
-- The name in `Write r["user-agent"] for a name with a hyphen` goes on over all words that touch: `r.x-request-id` is `r["x-request-id"]`.
-- `is(x, "kind")` wants quotes, as its message says: a template there is refused. In `r[…]` a template without `${}` is a name, as the phase plan says.
-- In the brackets of a list, a call or an access, the end of the text gives `Expected a value after "["`, as in Conditions.
-- `/a/.test` without a `(` is `Missing "("`; a pattern before anything else is `A regular expression can stand only in /…/.test(text)`.
-- `...x` in a list of a table is no fixed list, whatever `x` is: rule 4 of section 12.1 does not name it.
+The first version of this package chose for itself where the reference had two readings. The coordinator then settled them together with package f1a, and the reference says them now (917 cases, 273 of them errors): this package follows it. Two readings are not in it yet:
+
+- `Unexpected "|"` and `Nothing can be set …` also stand in place of the `Missing "("` behind the name of a step: `$.map|`, `$.map = r`.
+- The advice for a name with a hyphen copies the path as it is typed, blanks included: `r .a-b` gives `r ["a-b"]`.
 
 Tasks 3 and 4 are committed in the other order: the error cases ask for the columns of tables, so they pass only when both are there.
 
@@ -75,7 +72,7 @@ Files: `tests/queries_errors.rs`, `src/query/{parser,hint}.rs`.
 | `every_generated_query_is_read` (added) | `generated.json` | the same |
 | `a_place_has_a_line_and_a_column` | `\n`, `\r\n`, a character outside the first plane before it, the end of the text | line and column |
 | `errors_that_no_case_shows` (added, in `parser.rs`) | the rows of the reference, 11, in places that the cases leave out | message and place |
-| `a_hint_is_the_nearest_word` (added, in `hint.rs`) | the four rules of the Conditions reference, 12.3, case, a word of 100,000 letters | the hint |
+| `a_hint_is_the_nearest_word` (added, in `hint.rs`) | the rules of the Conditions reference, 12.3, case, a word of 100,000 letters | the hint |
 
 Commit: `feat: tell what is wrong with a query`
 

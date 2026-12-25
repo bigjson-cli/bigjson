@@ -89,8 +89,12 @@ pub fn compile(text: &str) -> Result<Query, QueryError> {
 }
 
 /// Whether the text says no more than `$`, or nothing: the export is one without a query.
+/// `false` for a text that is too long, which [`compile`] refuses.
 #[must_use]
 pub fn is_all(text: &str) -> bool {
+    if text.len() as u64 > QUERY_MAX_BYTES {
+        return false;
+    }
     let text = lexer::skip_space(text);
     lexer::skip_space(text.strip_prefix('$').unwrap_or(text)).is_empty()
 }
@@ -151,8 +155,9 @@ mod tests {
             assert!(!is_all(text), "{text}");
             assert!(compile(text).is_err(), "{text}");
         }
-        // Also when it is longer than any query.
-        assert!(is_all(&" ".repeat(300_000)));
+        let longest = " ".repeat(256 * 1024);
+        assert!(is_all(&longest));
+        assert!(!is_all(&format!("{longest} ")));
         let error = compile("").err().expect("a blank text is none");
         assert_eq!(error.span, Some(TextSpan { start: 0, end: 0 }));
     }

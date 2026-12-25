@@ -154,7 +154,7 @@ fn expression(pattern: &str) -> Regex {
 static WORD: LazyLock<Regex> = LazyLock::new(|| expression(r"^[\p{L}_$][\p{L}\p{N}_$]*"));
 static NUMBER: LazyLock<Regex> =
     LazyLock::new(|| expression(r"^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"));
-/// What is read as one number, whether it is one or not.
+/// What touches the end of a number belongs to it, and makes it wrong.
 static NUMBER_RUN: LazyLock<Regex> = LazyLock::new(|| expression(r"^[\p{L}\p{N}_.]+"));
 
 /// What is open at a place, as far as a `}` needs to know.
@@ -411,10 +411,9 @@ impl<'a> Lexer<'a> {
 
     fn read_number(&mut self) {
         let rest = self.rest();
-        // An exponent with a sign goes on behind the run.
-        let run = NUMBER_RUN.find(rest).map_or(rest, |run| run.as_str());
         let number = NUMBER.find(rest).map_or("", |number| number.as_str());
-        if number.is_empty() || NUMBER_RUN.is_match(&rest[number.len()..]) {
+        if let Some(more) = NUMBER_RUN.find(&rest[number.len()..]) {
+            let run = &rest[..number.len() + more.len()];
             let message = format!("\"{run}\" is not a number. Write it as JSON does: 1, 0.5, 1e3");
             self.push_bad(run.len(), message);
             return;
@@ -458,6 +457,14 @@ impl<'a> Lexer<'a> {
             _ => {}
         }
     }
+}
+
+/// The word at the start of a text, with all those that touch it with a hyphen between two:
+/// `x-request-id`.
+pub(super) fn hyphened(text: &str) -> &str {
+    static RUN: LazyLock<Regex> =
+        LazyLock::new(|| expression(r"^[\p{L}\p{N}_$]+(?:-[\p{L}\p{N}_$]+)*"));
+    RUN.find(text).map_or("", |run| run.as_str())
 }
 
 /// The length of the word at the start of a text, or 0.
