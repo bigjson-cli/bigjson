@@ -16,7 +16,7 @@ use super::density::{Density, SPOTS_MAX};
 use super::matches::Matches;
 use super::{News, RecordTest};
 use crate::cancel::Cancel;
-use crate::container::{Container, Direction};
+use crate::container::{Chunk, Container, Direction};
 use crate::error::Error;
 use crate::limits::{CHUNK_BYTES, KEPT_EARLIER_RESULTS};
 
@@ -600,6 +600,26 @@ impl Pass {
     pub(super) fn stop_counting(&mut self, hold: u64) {
         if let Some(hold) = self.holds.get_mut(&hold) {
             hold.counts = false;
+        }
+    }
+
+    /// The number of records of a chunk and those that match, when that is known for
+    /// each of them and the container still has these records.
+    pub(super) fn tested(
+        &self,
+        chunk: &Chunk,
+        container: &dyn Container,
+    ) -> Option<(u32, Matches)> {
+        match self.slots.get(in_memory(chunk.index))? {
+            Slot::Done(checked)
+                if self.failure.is_none()
+                    && checked.too_large == 0
+                    && checked.span == chunk.span
+                    && !checked.is_stale(chunk.index, container) =>
+            {
+                Some((checked.records, checked.matches.clone()))
+            }
+            Slot::Open(_) | Slot::Running(_) | Slot::Done(_) => None,
         }
     }
 

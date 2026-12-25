@@ -20,15 +20,15 @@ use crate::span::Span;
 use crate::truth::Truth;
 
 /// How long a test waits for another thread before it fails.
-pub(super) const PATIENCE: Duration = Duration::from_secs(20);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Waits until something is so.
 #[track_caller]
-pub(super) fn wait_for(what: &str, mut is_so: impl FnMut() -> bool) {
+pub(crate) fn wait_for(what: &str, mut is_so: impl FnMut() -> bool) {
     let started = Instant::now();
     while !is_so() {
         assert!(started.elapsed() < PATIENCE, "waited too long for: {what}");
@@ -37,22 +37,22 @@ pub(super) fn wait_for(what: &str, mut is_so: impl FnMut() -> bool) {
 }
 
 /// Lets a number of walks through.
-pub(super) struct Gate {
+pub(crate) struct Gate {
     left: Mutex<usize>,
     waiting: AtomicUsize,
     changed: Condvar,
 }
 
 impl Gate {
-    pub(super) fn open() -> Self {
+    pub(crate) fn open() -> Self {
         Self::with(usize::MAX)
     }
 
-    pub(super) fn shut() -> Self {
+    pub(crate) fn shut() -> Self {
         Self::with(0)
     }
 
-    pub(super) fn with(left: usize) -> Self {
+    pub(crate) fn with(left: usize) -> Self {
         Self {
             left: Mutex::new(left),
             waiting: AtomicUsize::new(0),
@@ -61,22 +61,22 @@ impl Gate {
     }
 
     /// Nobody goes through any more.
-    pub(super) fn shut_again(&self) {
+    pub(crate) fn shut_again(&self) {
         *lock(&self.left) = 0;
     }
 
     /// How many threads stand before it.
-    pub(super) fn waiting(&self) -> usize {
+    pub(crate) fn waiting(&self) -> usize {
         self.waiting.load(Ordering::SeqCst)
     }
 
-    pub(super) fn let_through(&self, count: usize) {
+    pub(crate) fn let_through(&self, count: usize) {
         let mut left = lock(&self.left);
         *left = left.saturating_add(count);
         self.changed.notify_all();
     }
 
-    pub(super) fn pass(&self) {
+    pub(crate) fn pass(&self) {
         let left = lock(&self.left);
         self.waiting.fetch_add(1, Ordering::SeqCst);
         let waited = self
@@ -93,28 +93,35 @@ impl Gate {
 
 /// A container that writes down which chunks are walked, before each one goes
 /// through the gate. The containers of a test can share the list.
-pub(super) struct Spy<C: ?Sized> {
-    pub(super) name: &'static str,
-    pub(super) walks: Arc<Mutex<Vec<(&'static str, u64)>>>,
-    pub(super) gate: Gate,
+pub(crate) struct Spy<C: ?Sized> {
+    pub(crate) name: &'static str,
+    pub(crate) walks: Arc<Mutex<Vec<(&'static str, u64)>>>,
+    pub(crate) gate: Gate,
     /// How often it was asked for its chunks.
-    pub(super) asked: AtomicUsize,
-    pub(super) inner: Arc<C>,
+    pub(crate) asked: AtomicUsize,
+    /// Called before a chunk is walked, and before records are picked.
+    pub(crate) before: Box<dyn Fn() + Send + Sync>,
+    pub(crate) inner: Arc<C>,
 }
 
 impl<C: Container + ?Sized + 'static> Spy<C> {
-    pub(super) fn new(name: &'static str, inner: Arc<C>, gate: Gate) -> Arc<Self> {
-        Arc::new(Self {
+    pub(crate) fn new(name: &'static str, inner: Arc<C>, gate: Gate) -> Arc<Self> {
+        Arc::new(Self::with(name, inner, gate))
+    }
+
+    pub(crate) fn with(name: &'static str, inner: Arc<C>, gate: Gate) -> Self {
+        Self {
             name,
             walks: Arc::default(),
             gate,
             asked: AtomicUsize::new(0),
+            before: Box::new(|| ()),
             inner,
-        })
+        }
     }
 
     /// The chunks that were walked, in the order in which they began.
-    pub(super) fn walked(&self) -> Vec<u64> {
+    pub(crate) fn walked(&self) -> Vec<u64> {
         let walks = lock(&self.walks);
         let own = walks.iter().filter(|(name, _)| *name == self.name);
         own.map(|&(_, index)| index).collect()
@@ -175,6 +182,7 @@ impl<C: Container + ?Sized> Container for Spy<C> {
     ) -> Result<u32, Error> {
         lock(&self.walks).push((self.name, chunk.index));
         self.gate.pass();
+        (self.before)();
         self.inner.walk(chunk, how, each)
     }
 
@@ -184,25 +192,26 @@ impl<C: Container + ?Sized> Container for Spy<C> {
         positions: &[u32],
         cancel: &Cancel,
     ) -> Result<Vec<Record>, Error> {
+        (self.before)();
         self.inner.pick(chunk, positions, cancel)
     }
 }
 
 /// The bytes of a chunk of [`lines`]: 8 lines of 8 bytes.
-pub(super) const CHUNK: u64 = 64;
+pub(crate) const CHUNK: u64 = 64;
 
 /// Lines in chunks of [`CHUNK`] bytes.
-pub(super) fn lines(bytes: impl Into<Vec<u8>>) -> Arc<Lines> {
+pub(crate) fn lines(bytes: impl Into<Vec<u8>>) -> Arc<Lines> {
     lines_of(Arc::new(bytes.into()))
 }
 
-pub(super) fn lines_of(bytes: Arc<dyn ReadAt>) -> Arc<Lines> {
+pub(crate) fn lines_of(bytes: Arc<dyn ReadAt>) -> Arc<Lines> {
     Arc::new(Lines::with_chunks(bytes, 0, CHUNK, 50))
 }
 
 /// So many chunks of lines. A line is `a` or, where `matches` says so, `x`, and
 /// its number from 0.
-pub(super) fn numbered(chunks: u64, matches: impl Fn(u64) -> bool) -> Vec<u8> {
+pub(crate) fn numbered(chunks: u64, matches: impl Fn(u64) -> bool) -> Vec<u8> {
     let line = |number| {
         let letter = if matches(number) { 'x' } else { 'a' };
         format!("{letter}{number:06}\n")
@@ -210,7 +219,7 @@ pub(super) fn numbered(chunks: u64, matches: impl Fn(u64) -> bool) -> Vec<u8> {
     (0..8 * chunks).map(line).collect::<String>().into_bytes()
 }
 
-pub(super) fn grow(lines: &Lines, bytes: impl Into<Vec<u8>>) {
+pub(crate) fn grow(lines: &Lines, bytes: impl Into<Vec<u8>>) {
     let bytes = bytes.into();
     let identity = Identity {
         size: bytes.size(),
@@ -222,14 +231,14 @@ pub(super) fn grow(lines: &Lines, bytes: impl Into<Vec<u8>>) {
 }
 
 /// A test made of a function, which counts its calls.
-pub(super) struct Asks<F> {
+pub(crate) struct Asks<F> {
     ask: F,
-    pub(super) calls: AtomicUsize,
+    pub(crate) calls: AtomicUsize,
     needs_number: bool,
 }
 
 impl<F: Fn(&Candidate<'_>, &Cancel) -> Result<Verdict, Error> + Send + Sync> Asks<F> {
-    pub(super) fn new(ask: F) -> Arc<Self> {
+    pub(crate) fn new(ask: F) -> Arc<Self> {
         Arc::new(Self {
             ask,
             calls: AtomicUsize::new(0),
@@ -237,7 +246,7 @@ impl<F: Fn(&Candidate<'_>, &Cancel) -> Result<Verdict, Error> + Send + Sync> Ask
         })
     }
 
-    pub(super) fn with_number(ask: F) -> Arc<Self> {
+    pub(crate) fn with_number(ask: F) -> Arc<Self> {
         Arc::new(Self {
             ask,
             calls: AtomicUsize::new(0),
@@ -245,7 +254,7 @@ impl<F: Fn(&Candidate<'_>, &Cancel) -> Result<Verdict, Error> + Send + Sync> Ask
         })
     }
 
-    pub(super) fn calls(&self) -> usize {
+    pub(crate) fn calls(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
     }
 }
@@ -263,7 +272,7 @@ impl<F: Fn(&Candidate<'_>, &Cancel) -> Result<Verdict, Error> + Send + Sync> Rec
     }
 }
 
-pub(super) fn verdict(truth: impl Into<Truth>) -> Result<Verdict, Error> {
+pub(crate) fn verdict(truth: impl Into<Truth>) -> Result<Verdict, Error> {
     Ok(Verdict {
         truth: truth.into(),
         valid: Some(true),
@@ -271,11 +280,11 @@ pub(super) fn verdict(truth: impl Into<Truth>) -> Result<Verdict, Error> {
 }
 
 /// Finds the records that start with `x`.
-pub(super) fn starts_with_x() -> Arc<dyn RecordTest> {
+pub(crate) fn starts_with_x() -> Arc<dyn RecordTest> {
     starts_with(b'x')
 }
 
-pub(super) fn starts_with(letter: u8) -> Arc<dyn RecordTest> {
+pub(crate) fn starts_with(letter: u8) -> Arc<dyn RecordTest> {
     Asks::new(move |record, _| {
         verdict(
             record
@@ -286,14 +295,14 @@ pub(super) fn starts_with(letter: u8) -> Arc<dyn RecordTest> {
 }
 
 /// A condition as a test, as the program makes one.
-pub(super) struct ByCondition(pub(super) Condition);
+pub(crate) struct ByCondition(pub(crate) Condition);
 
 impl ByCondition {
-    pub(super) fn of(text: &str) -> Arc<dyn RecordTest> {
+    pub(crate) fn of(text: &str) -> Arc<dyn RecordTest> {
         Arc::new(Self(cond::compile(text).expect("it compiles")))
     }
 
-    pub(super) fn subject<'a>(record: &Candidate<'a>) -> Subject<'a> {
+    pub(crate) fn subject<'a>(record: &Candidate<'a>) -> Subject<'a> {
         Subject {
             content: match record.text {
                 Some(text) => Content::Text(text),
@@ -326,17 +335,17 @@ impl RecordTest for ByCondition {
 }
 
 /// A test that does chunks as a whole, and asks another one about single records.
-pub(super) struct ByChunk<F> {
-    pub(super) records: Arc<dyn RecordTest>,
-    pub(super) whole: F,
-    pub(super) is_kept: bool,
+pub(crate) struct ByChunk<F> {
+    pub(crate) records: Arc<dyn RecordTest>,
+    pub(crate) whole: F,
+    pub(crate) is_kept: bool,
 }
 
 impl<F> ByChunk<F>
 where
     F: Fn(&dyn Container, &Chunk, Walk<'_>) -> Result<Option<Answered>, Error> + Send + Sync,
 {
-    pub(super) fn new(records: Arc<dyn RecordTest>, whole: F) -> Arc<Self> {
+    pub(crate) fn new(records: Arc<dyn RecordTest>, whole: F) -> Arc<Self> {
         Arc::new(Self {
             records,
             whole,
@@ -375,13 +384,13 @@ where
     }
 }
 
-pub(super) fn set_bit(bits: &mut [u64], position: u32) {
+pub(crate) fn set_bit(bits: &mut [u64], position: u32) {
     bits[position as usize / 64] |= 1 << (position % 64);
 }
 
 /// What an index would say about a chunk: that of a test on each record. Nothing is
 /// said about the records that `is_open` picks, and about those that were not read.
-pub(super) fn answer(
+pub(crate) fn answer(
     container: &dyn Container,
     chunk: &Chunk,
     how: Walk<'_>,
@@ -430,12 +439,12 @@ pub(super) fn answer(
 
 /// Threads in [`Passes::work`]. At the end they are stopped, also when a test
 /// fails, and joined: one that does not end fails the test.
-pub(super) struct Workers {
+pub(crate) struct Workers {
     passes: Arc<Passes>,
     threads: Vec<JoinHandle<()>>,
 }
 
-pub(super) fn workers(passes: &Arc<Passes>, count: usize) -> Workers {
+pub(crate) fn workers(passes: &Arc<Passes>, count: usize) -> Workers {
     let threads = (0..count).map(|_| {
         let passes = Arc::clone(passes);
         let builder = thread::Builder::new().stack_size(cond::STACK_BYTES);
@@ -449,7 +458,7 @@ pub(super) fn workers(passes: &Arc<Passes>, count: usize) -> Workers {
 
 impl Workers {
     /// Waits until all threads have ended.
-    pub(super) fn join(&mut self) {
+    pub(crate) fn join(&mut self) {
         let started = Instant::now();
         while !self.threads.iter().all(JoinHandle::is_finished) {
             if started.elapsed() > PATIENCE {
@@ -473,16 +482,16 @@ impl Drop for Workers {
     }
 }
 
-pub(super) fn no_news() -> News {
+pub(crate) fn no_news() -> News {
     Arc::new(|| ())
 }
 
-pub(super) fn dynamic<C: Container + 'static>(container: &Arc<C>) -> Arc<dyn Container> {
+pub(crate) fn dynamic<C: Container + 'static>(container: &Arc<C>) -> Arc<dyn Container> {
     Arc::clone(container) as Arc<dyn Container>
 }
 
 /// Opens a pass at the start of a container, without changes.
-pub(super) fn open<C: Container + 'static>(
+pub(crate) fn open<C: Container + 'static>(
     passes: &Arc<Passes>,
     container: &Arc<C>,
     name: &str,
@@ -492,7 +501,7 @@ pub(super) fn open<C: Container + 'static>(
 }
 
 #[track_caller]
-pub(super) fn wait_until_done(filtered: &Filtered) -> super::Count {
+pub(crate) fn wait_until_done(filtered: &Filtered) -> super::Count {
     wait_for("the count", || {
         if let Some(error) = filtered.failure() {
             panic!("the pass has failed: {error}");

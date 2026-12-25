@@ -283,6 +283,7 @@ fn passes_take_turns() {
     let passes = Passes::new();
     let one = Spy::new("one", lines(numbered(10, |_| true)), Gate::open());
     let other = Arc::new(Spy {
+        before: Box::new(|| ()),
         name: "other",
         walks: Arc::clone(&one.walks),
         gate: Gate::open(),
@@ -306,6 +307,7 @@ fn searches_take_turns() {
     let passes = Passes::new();
     let one = Spy::new("one", lines(numbered(10, |_| false)), Gate::shut());
     let other = Arc::new(Spy {
+        before: Box::new(|| ()),
         name: "other",
         walks: Arc::clone(&one.walks),
         gate: Gate::open(),
@@ -1746,6 +1748,7 @@ fn an_export_goes_on_while_searches_keep_coming() {
     let export = Spy::new("export", lines(numbered(400, |_| false)), Gate::shut());
     let beside = |text| {
         Arc::new(Spy {
+            before: Box::new(|| ()),
             name: "search",
             walks: Arc::clone(&export.walks),
             gate: Gate::open(),
@@ -1804,6 +1807,7 @@ fn a_search_that_goes_on_makes_up_for_nothing() {
     let passes = Passes::new();
     let one = Spy::new("one", lines(numbered(40, |n| n == 0)), Gate::open());
     let other = Arc::new(Spy {
+        before: Box::new(|| ()),
         name: "other",
         walks: Arc::clone(&one.walks),
         gate: Gate::shut(),
@@ -2036,6 +2040,7 @@ fn what_panics_at_its_end_ends_no_thread() {
 fn two_files() -> (Arc<Spy<crate::jsonl::Lines>>, Arc<Spy<crate::jsonl::Lines>>) {
     let one = Spy::new("one", lines(numbered(100, |n| n == 392)), Gate::open());
     let other = Arc::new(Spy {
+        before: Box::new(|| ()),
         name: "other",
         walks: Arc::clone(&one.walks),
         gate: Gate::shut(),
@@ -2088,6 +2093,7 @@ fn a_search_that_begins_while_an_export_waits_gets_no_start() {
     let (whole, other) = two_files();
     let text = numbered(100, |_| false);
     let one = Arc::new(Spy {
+        before: Box::new(|| ()),
         name: "one",
         walks: Arc::clone(&whole.walks),
         gate: Gate::open(),
@@ -2662,4 +2668,74 @@ fn a_whole_chunk_that_fails_ends_the_pass() {
         panic!("a fault that a test makes")
     });
     assert_eq!(fails_alone(&file, test).code(), ErrorCode::Internal);
+}
+
+/// What a pass knows of a chunk: its records and the positions of its matches.
+#[track_caller]
+fn tested(filtered: &Filtered, file: &dyn Container, index: u64) -> Option<(u32, Vec<u32>)> {
+    let chunk = file.chunk(index).expect("there is such a chunk");
+    let tested = filtered.tested(&chunk)?;
+    Some((tested.records, tested.matches))
+}
+
+#[test]
+fn a_tested_chunk_tells_its_matches() {
+    let passes = Passes::new();
+    // None of the first chunk, some of the second, all of the third, and a fourth that
+    // is not full: its last line has no line end.
+    let mut text = numbered(4, |number| matches!(number, 9 | 14 | 16..=23));
+    text.truncate(text.len() - 9);
+    let file = lines(text.clone());
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    assert_eq!(tested(&filtered, &*file, 0), None, "nobody has tested it");
+    let mut threads = workers(&passes, 1);
+    wait_until_done(&filtered);
+    let known = || [0, 1, 2, 3].map(|index| tested(&filtered, &*file, index));
+    let all = [
+        Some((8, vec![])),
+        Some((8, vec![1, 6])),
+        Some((8, (0..8).collect())),
+        Some((7, vec![])),
+    ];
+    assert_eq!(known(), all);
+    filtered.stop_counting();
+    assert_eq!(known(), all);
+
+    // The end that the pass has not heard of yet, and then the one that it knows, but has
+    // not tested.
+    let old = file.chunk(3).expect("the last chunk");
+    passes.stop();
+    threads.join();
+    text.extend(b"9\nx\n");
+    grow(&file, text);
+    assert_eq!(tested(&filtered, &*file, 3), None);
+    assert_eq!(filtered.tested(&old), None);
+    passes.grown(&dynamic(&file));
+    assert_eq!(tested(&filtered, &*file, 3), None);
+    assert_eq!(known()[..3], all[..3]);
+
+    // The results of a file that was changed say nothing any more.
+    passes.forget(&dynamic(&file));
+    assert_eq!(known(), [const { None }; 4]);
+}
+
+#[test]
+fn a_chunk_with_a_record_too_large_to_test_tells_nothing() {
+    let passes = Passes::new();
+    let mut text = b"x1\n".to_vec();
+    text.resize(text.len() + 65 * MIB as usize, b'x');
+    text.extend(b"\nx2\n");
+    let file: Arc<dyn Container> = Arc::new(crate::jsonl::Lines::new(Arc::new(text), 0, None));
+    let test = Asks::new(|record, _| {
+        verdict(match record.text {
+            Some(_) => Truth::True,
+            None => Truth::Unknown,
+        })
+    });
+    let filtered = passes.open(&file, "x", test, 0, 0, no_news());
+    let _workers = workers(&passes, 1);
+    assert_eq!(wait_until_done(&filtered).too_large, 1);
+    assert_eq!(tested(&filtered, &*file, 0), None);
+    let last = file.chunks().known - 1;
+    assert_eq!(tested(&filtered, &*file, last), Some((1, vec![0])));
 }

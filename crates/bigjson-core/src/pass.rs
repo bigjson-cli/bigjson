@@ -15,11 +15,11 @@ mod chunk;
 mod density;
 mod matches;
 #[cfg(test)]
-mod property_tests;
+pub(crate) mod property_tests;
 mod search;
 mod state;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +36,7 @@ use crate::error::Error;
 use crate::limits::KEPT_RESULTS_MAX_BYTES;
 use crate::truth::Truth;
 
+pub(crate) use self::chunk::{PICKED_MAX, has_bit, ones, read_record};
 pub use self::search::{InOrder, Search};
 
 /// Nobody tells a pass that the index of its container has moved, so a thread
@@ -396,7 +397,7 @@ fn tell(news: Vec<News>) {
 
 /// Runs something of the caller. A panic in it, or in what it drops, does not end
 /// the thread.
-fn guarded<T>(action: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn guarded<T>(action: impl FnOnce() -> T) -> Option<T> {
     match catch_unwind(AssertUnwindSafe(action)) {
         Ok(result) => Some(result),
         Err(carried) => {
@@ -470,11 +471,15 @@ impl Filtered {
 
     /// What the pass has found out about a chunk. `None` when it has not tested it, when
     /// the chunk has other records by now, and when a record in it was too large to test:
-    /// nobody knows then which one.
+    /// nobody knows then which one. Also `None` when the pass has failed.
     #[must_use]
-    pub fn tested(&self, _chunk: &Chunk) -> Option<TestedChunk> {
-        // It never says so yet. Whoever asks then tests the records.
-        None
+    pub fn tested(&self, chunk: &Chunk) -> Option<TestedChunk> {
+        let (records, matches) = self.with(|pass| pass.tested(chunk, &*self.container))?;
+        // There can be a million of them, so the lock is free again.
+        Some(TestedChunk {
+            records,
+            matches: matches.from(0).collect(),
+        })
     }
 
     /// Looks for matching records from the record on that starts at or after

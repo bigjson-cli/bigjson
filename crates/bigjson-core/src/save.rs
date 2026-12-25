@@ -9,9 +9,11 @@ use crate::cancel::Cancel;
 use crate::container::{Container, Record};
 use crate::error::Error;
 use crate::kind::FileKind;
+use crate::span::Span;
 
 mod ordered;
 mod records;
+mod sink;
 mod target;
 
 use target::Target;
@@ -72,42 +74,88 @@ pub fn export(
     overwrite: bool,
     cancel: &Cancel,
 ) -> Result<Exported, Error> {
-    export_through(
-        |file| file,
-        container,
-        matches,
-        format,
-        target,
+    let to = To::File {
+        path: target,
         overwrite,
-        cancel,
-    )
+    };
+    export_to(container, matches, format, to, &mut |_| (), cancel)
 }
 
-/// [`export`] with a disk that a test can choose.
-fn export_through<O: Output>(
-    disk: impl FnOnce(File) -> O,
-    container: &dyn Container,
-    matches: &mut dyn Matching,
-    format: FileKind,
+/// Makes a new file at `path`. `write` fills it, closes it and gives its size, and after
+/// that `before_finish` can still refuse it its name.
+fn into_file<T>(
+    write: impl FnOnce(File) -> Result<(T, u64), Error>,
     path: &Path,
     overwrite: bool,
+    before_finish: &mut dyn FnMut() -> Result<(), Error>,
     cancel: &Cancel,
-) -> Result<Exported, Error> {
+) -> Result<T, Error> {
     let target = Target::look_at(path, overwrite)?;
     let (file, temporary) = target.begin()?;
     // The file is closed when this returns, also after an error. Only then can
     // Windows delete it or give it another name.
-    let (done, size) = records::write(container, matches, format, disk(file), path, cancel)?;
-    if cancel.is_cancelled() {
-        return Err(Error::Cancelled);
-    }
+    let (done, size) = write(file)?;
+    let goes_on = || {
+        if cancel.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    goes_on()?;
+    before_finish()?;
+    goes_on()?;
     target.finish(temporary, size)?;
     Ok(done)
 }
 
-/// A new file that is written from its start to its end. A trait, so that a test
-/// can have a disk that is full.
+/// Tells how far an export is. What it tells goes up.
+struct Told<'a> {
+    start: u64,
+    bytes: u64,
+    last: f64,
+    progress: &'a mut dyn FnMut(f64),
+}
+
+impl<'a> Told<'a> {
+    /// For an export of the records in `span`.
+    fn new(span: Span, progress: &'a mut dyn FnMut(f64)) -> Self {
+        Self {
+            start: span.start,
+            bytes: span.len(),
+            last: 0.0,
+            progress,
+        }
+    }
+
+    /// All records up to this offset are written.
+    fn at(&mut self, offset: u64) {
+        let bytes = offset.saturating_sub(self.start);
+        if self.bytes > 0 {
+            // File sizes are below 2^53, so this is exact.
+            self.tell((bytes as f64 / self.bytes as f64).min(1.0));
+        }
+    }
+
+    fn all(&mut self) {
+        self.tell(1.0);
+    }
+
+    fn tell(&mut self, part: f64) {
+        if part > self.last {
+            self.last = part;
+            (self.progress)(part);
+        }
+    }
+}
+
+/// A new file that is written from its start to its end, or a stream. A trait, so that a
+/// test can have a disk that is full.
 trait Output: Write {
+    /// Whether what was written can be taken back. A stream cannot do that.
+    fn can_cut(&self) -> bool {
+        true
+    }
     /// Drops everything behind the first `length` bytes and goes on there.
     fn cut(&mut self, length: u64) -> io::Result<()>;
     /// Returns when everything is on the disk.
@@ -137,11 +185,14 @@ fn not_written(target: &Path, reason: io::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::num::NonZeroUsize;
     use std::sync::Arc;
 
     use super::*;
     use crate::jsonl::Lines;
+    use crate::pass::Candidate;
     use crate::record::RecordNumber;
+    use crate::table::Frame;
 
     /// A disk with room for `left` bytes.
     struct Full {
@@ -191,11 +242,35 @@ mod tests {
         }
     }
 
+    struct Copies;
+
+    impl Maker for Copies {
+        fn needs_number(&self) -> bool {
+            false
+        }
+
+        fn make(
+            &self,
+            record: &Candidate<'_>,
+            out: &mut Vec<u8>,
+            _cancel: &Cancel,
+        ) -> Result<Made, Error> {
+            out.extend(record.text.expect("it is small"));
+            Ok(Made::Outputs(1))
+        }
+    }
+
     #[test]
     fn a_full_disk_leaves_nothing() {
         let text = vec![b'1'; 3 * 1024 * 1024];
         let size = text.len() as u64;
-        let container = Lines::new(Arc::new(text), 0, None);
+        let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(text), 0, None));
+        let frame = Frame {
+            head: Vec::new(),
+            lead: b"",
+            tail: b"",
+            empty: Vec::new(),
+        };
         let record = Record {
             start: 0,
             number: RecordNumber::Exact(1),
@@ -211,23 +286,40 @@ mod tests {
                     if let Some(old) = old {
                         fs::write(&target, old).expect("a file");
                     }
-                    let result = export_through(
-                        |file| Full {
-                            file,
-                            left,
-                            late,
-                            says,
-                        },
-                        &container,
+                    let disk = |file| Full {
+                        file,
+                        left,
+                        late,
+                        says,
+                    };
+                    let to = || To::File {
+                        path: &target,
+                        overwrite: old.is_some(),
+                    };
+                    let exported = ordered::to_through(
+                        disk,
+                        &*container,
                         &mut Once(Some(vec![record])),
                         FileKind::Json,
-                        &target,
-                        old.is_some(),
+                        to(),
+                        &mut |_| (),
                         &Cancel::new(),
                     );
-                    match result {
-                        Err(Error::NoSpace { path }) => assert_eq!(path, target),
-                        other => panic!("{other:?}"),
+                    let made = Ordered {
+                        container: &container,
+                        choice: Choice::Every,
+                        maker: &Copies,
+                        frame: &frame,
+                        threads: NonZeroUsize::MIN,
+                        progress: &mut |_| (),
+                        before_finish: &mut || panic!("it is not written"),
+                    };
+                    let made = ordered::made_through(disk, made, to(), &Cancel::new());
+                    for error in [exported.err(), made.err()] {
+                        match error {
+                            Some(Error::NoSpace { path }) => assert_eq!(path, target),
+                            other => panic!("{other:?}"),
+                        }
                     }
                     let files = fs::read_dir(folder.path()).expect("the folder").count();
                     assert_eq!(files, usize::from(old.is_some()));
