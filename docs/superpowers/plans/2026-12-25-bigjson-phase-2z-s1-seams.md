@@ -16,7 +16,8 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - **What was left out of a state** is counted where the state is made fit to be written (`tidy`, `fitted`) and not where one is read. `Locked` turns it into the sentence, once for each file as long as the session is open, with the code `too_large`; it goes the way of `Locked::refused`. It never refuses a new name of a session.
 - **Without a session**, `read_for` compares the identity of the open file with the file on the disk (`source::compare`). Neither the same nor grown is `Since::Changed`. A document that has the same bytes and another time counts as changed, as everywhere.
 - **The gate between the hub and the state** is a field of `Current` that is there only in tests. `server/testing.rs` belongs to another package.
-- **What nobody uses yet** gets `allow(dead_code)` with its reason, because the packages that use it first do not own all of these files.
+- **What nobody uses yet.** `expect(dead_code)` in `src/stages.rs`: package b owns it and is the first user of all of it. `allow(dead_code)` at `Work::compile`, which b uses first and does not own.
+- **A file that is open beside a session and not in it** (no room, data of a pipe that came before) is compared as without a session: the session keeps no state of it either.
 - **Files that the plan does not list for this package** and that need a few lines: `src/saved_sessions.rs` and `src/saved_sessions/locked.rs`, for the sentence about trees without room. No other package of 2y or 2z owns them.
 
 ## Where the plan's text and `main` differ
