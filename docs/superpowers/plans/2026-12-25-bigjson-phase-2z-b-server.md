@@ -47,6 +47,9 @@ Tests as in the phase plan. `a_change_to_a_closed_file` stands in `src/session/s
 |---|---|---|
 | `a_wrong_link_of_a_copy_is_named` | `stages.text` with a link that does not parse; 21 links; none | as `view.open` says it |
 | `a_known_tree_is_not_looked_for_again` (in `src/session/stages.rs`) | somebody holds `trees_turn`; `get` of a list that the hub knows | an answer |
+| `a_tree_is_taken_from_the_state_in_turn` (there, too) | somebody holds `trees_turn` and changes the state; `get` of a list that the hub does not know | it waits, and has the new tree |
+
+`a_reload_during_a_save` of task 3 comes with this commit, because it needs the same tests around it.
 
 Commit: `feat: change stages in steps that all tabs hear of`
 
@@ -57,6 +60,10 @@ Files: `tests/stages.rs`, `src/session/stages.rs` (the tests with gates), `src/s
 Tests as in the phase plan. `a_reload_during_a_save` stands in `src/session/stages.rs`.
 
 Commit: `feat: keep the stages in the session`
+
+## Measured
+
+On 4 virtual cores with 15 GiB of memory, in a debug build: 100,000 stages of a strange tree are made sound in under a second (`a_huge_tree_costs_little`). `stages.text` for 20 rests of together 1,040,060 bytes, whose copy is several times too long, is refused after 1.2 s; the test process, with server and client in it, went from 25 to 42 MB at its peak. An `add` to a tree of 499 stages and 1,024,447 bytes is answered after 63 ms, a `get` after 37 ms.
 
 ## At the end
 

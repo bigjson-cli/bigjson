@@ -252,7 +252,6 @@ fn checked_name(name: &str) -> Result<String, Failure> {
 
 impl Trees {
     /// `None`: nobody has asked for it yet, so a session can still know one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the requests use it"))]
     pub fn get(&self, file: FileId, container: &ContainerPath) -> Option<&[Stage]> {
         let file = self.files.get(&file)?;
         let tree = file.trees.get(container).map(|tree| &tree.stages[..]);
@@ -274,7 +273,6 @@ impl Trees {
     ///
     /// `stage_refused`, `bad_name`, and `filter` for a blank text. Nobody looks here whether
     /// a filter parses.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the requests use it"))]
     pub fn change(
         &mut self,
         file: FileId,
