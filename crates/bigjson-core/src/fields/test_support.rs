@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
@@ -30,6 +31,37 @@ use crate::source::{Identity, ReadAt};
 
 /// How long a test waits for another thread before it fails.
 pub(super) const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Does something that ends soon after `cancel` is set, and fails when it takes longer
+/// than [`PATIENCE`]. So a test that waits for ever says so.
+#[track_caller]
+pub(super) fn in_time<T>(what: &str, cancel: &Cancel, action: impl FnOnce() -> T) -> T {
+    let (running, ended) = mpsc::channel::<()>();
+    let (result, was_too_late) = thread::scope(|scope| {
+        let watch = scope.spawn(move || {
+            let is_too_late = ended.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout);
+            if is_too_late {
+                cancel.cancel();
+            }
+            is_too_late
+        });
+        // Goes also when the action panics, and with it the other thread.
+        let running = running;
+        let result = action();
+        drop(running);
+        (result, watch.join().expect("no panic"))
+    });
+    assert!(!was_too_late, "{what} did not end in time");
+    result
+}
+
+/// Reads the index of a container to its end.
+#[track_caller]
+pub(super) fn read_index(container: &dyn Container) {
+    let cancel = Cancel::new();
+    let read = in_time("the index", &cancel, || container.index(&cancel));
+    read.expect("it reads");
+}
 
 /// The folder of one file in a session, and the room.
 pub(super) struct Site {
@@ -361,7 +393,7 @@ impl Container for Spy {
 /// Lines in chunks of `chunk` bytes, indexed.
 pub(super) fn lines(bytes: impl Into<Vec<u8>>, chunk: u64) -> Arc<Lines> {
     let lines = Lines::with_chunks(Arc::new(bytes.into()), 0, chunk, 97);
-    lines.index(&Cancel::new()).expect("it reads");
+    read_index(&lines);
     Arc::new(lines)
 }
 
@@ -370,11 +402,21 @@ pub(super) fn dynamic<C: Container + 'static>(container: &Arc<C>) -> Arc<dyn Con
     container
 }
 
+/// The file grows, and its index is read to the end.
+///
+/// Not for [`Spy::on_record`]: a walk can be reading its chunk for the index itself, and
+/// the index would wait for the walk that waits for it.
+#[track_caller]
 pub(super) fn grow(lines: &Lines, bytes: impl Into<Vec<u8>>) {
+    grow_unread(lines, bytes);
+    read_index(lines);
+}
+
+/// The file grows, and nobody has read the new part yet.
+pub(super) fn grow_unread(lines: &Lines, bytes: impl Into<Vec<u8>>) {
     let bytes = bytes.into();
     let identity = identity(bytes.size());
     lines.grow(Arc::new(bytes), identity);
-    lines.index(&Cancel::new()).expect("it reads");
 }
 
 /// The root of a document in small chunks, indexed.
@@ -386,7 +428,7 @@ pub(super) fn document(bytes: &[u8], chunk_bytes: u64) -> (Containers, Arc<dyn C
     let containers = Containers::with_sizes(sizes);
     let root = containers.document(Arc::new(bytes.to_vec()), 0);
     let root = root.expect("it opens");
-    root.index(&Cancel::new()).expect("it reads");
+    read_index(&*root);
     (containers, root)
 }
 
@@ -519,7 +561,8 @@ fn next_number() -> u64 {
     NEXT.fetch_add(1, Ordering::SeqCst)
 }
 
-/// Waits for the end of a pass. It may take any time as long as it goes on.
+/// Waits for the end of a pass. It may take any time as long as it goes on. One that does
+/// the same chunks again and again does not.
 #[track_caller]
 pub(super) fn ended(filtered: &Filtered) -> Result<Count, Error> {
     let (mut moved, mut checked) = (Instant::now(), 0);
@@ -531,10 +574,13 @@ pub(super) fn ended(filtered: &Filtered) -> Result<Count, Error> {
         if count.done {
             return Ok(count);
         }
-        if count.checked != checked {
+        if count.checked > checked {
             (moved, checked) = (Instant::now(), count.checked);
         }
-        assert!(moved.elapsed() < PATIENCE, "the pass does not go on");
+        assert!(
+            moved.elapsed() < PATIENCE,
+            "the pass does not go on after {checked} records"
+        );
         thread::sleep(Duration::from_micros(200));
     }
 }
@@ -557,9 +603,14 @@ pub(super) fn outcome(filtered: &Filtered) -> (Outcome, f64) {
     let count = ended(filtered).expect("the filter does not fail");
     let mut in_order = filtered.in_order();
     let mut records = Vec::new();
-    while let Some(more) = in_order.next(&Cancel::new()).expect("it reads") {
-        records.extend(more);
-    }
+    let cancel = Cancel::new();
+    let read = in_time("the search", &cancel, || {
+        while let Some(more) = in_order.next(&cancel)? {
+            records.extend(more);
+        }
+        Ok::<_, Error>(())
+    });
+    read.expect("it reads");
     let outcome = Outcome {
         matched: count.matched,
         checked: count.checked,
@@ -604,6 +655,7 @@ pub(super) fn answered(
 }
 
 /// Lets a build do one chunk on this thread.
+#[track_caller]
 pub(super) fn do_chunk(
     test: &dyn RecordTest,
     container: &dyn Container,
@@ -616,7 +668,9 @@ pub(super) fn do_chunk(
         cancel,
         alone: &alone,
     };
-    let answered = test.whole_chunk(container, &chunk, how)?;
+    let answered = in_time("the chunk", cancel, || {
+        test.whole_chunk(container, &chunk, how)
+    })?;
     Ok(answered.expect("a build does each chunk"))
 }
 

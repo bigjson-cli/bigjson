@@ -111,6 +111,11 @@ pub trait Container: Send + Sync {
     /// how many there are. A chunk of lines that is not indexed yet is indexed
     /// on the way, from the same bytes, unless another thread is at it.
     ///
+    /// `each` must not call [`index`](Self::index) on the same container, nor wait for a
+    /// thread that does: this walk can be reading its chunk for the index, which then
+    /// waits for the walk to end. Growing the file with
+    /// [`Lines::grow`](crate::jsonl::Lines::grow) is fine.
+    ///
     /// # Errors
     ///
     /// Those of `each`, and [`Error::Cancelled`], [`Error::Changed`] and

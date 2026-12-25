@@ -1323,8 +1323,12 @@ fn a_file_that_grows_during_the_walk() {
         .map(|size| (TEN, size, 1_160))
         .into_iter()
         .chain([1_207, 1_215, 1_227, 1_239].map(|size| (402, size, 1_200)));
-    let cases = cases.flat_map(|case| [(case, true), (case, false)]);
-    for ((chunk_bytes, size, last), is_before) in cases {
+    // When it has grown to its end, the pass goes on behind the index, or before it. Then
+    // the walk reads its chunk for the index too.
+    let cases = cases.flat_map(|case| {
+        [(true, true), (true, false), (false, true), (false, false)].map(|how| (case, how))
+    });
+    for ((chunk_bytes, size, last), (is_before, is_read)) in cases {
         let lines = lines(&whole[..size], chunk_bytes);
         let mut spy = Spy::new(dynamic(&lines));
         let grows = Arc::clone(&lines);
@@ -1338,7 +1342,8 @@ fn a_file_that_grows_during_the_walk() {
         } else {
             spy.on_record = Box::new(move |walked| {
                 if walked.record.start == last {
-                    grow(&grows, grown.clone());
+                    // The index would wait for this walk, when it reads the chunk for it.
+                    grow_unread(&grows, grown.clone());
                 }
             });
         }
@@ -1351,9 +1356,13 @@ fn a_file_that_grows_during_the_walk() {
         let filtered = workers.open(&container, "build", test);
         ended(&filtered).expect("it builds");
         // In some cases nothing was read before the file has grown.
-        grow(&lines, whole.clone());
+        grow_unread(&lines, whole.clone());
+        if is_read {
+            read_index(&*lines);
+        }
         workers.passes.grown(&container);
         ended(&filtered).expect("it builds");
+        read_index(&*lines);
         site.save_state(whole.len());
         assert_eq!(index_of(&indexes, "a").chunks, 5, "{size}");
         all_as_the_pass(&workers, &container, &indexes);
@@ -1542,7 +1551,7 @@ fn broken_and_large_records_are_unknown() {
     text.extend(b"\"}\n");
     text.extend((0..120).flat_map(lines_of));
     let lines = Lines::with_chunks(Arc::new(text.clone()), 0, 1 << 20, 1 << 18);
-    lines.index(&Cancel::new()).expect("it reads");
+    read_index(&lines);
     let container = dynamic(&Arc::new(lines));
     let workers = workers(2);
     let site = Site::new();
@@ -1985,7 +1994,7 @@ fn a_document_and_an_object() {
         let path = path.expect("it is there");
         let container = containers.open(&*root, &path, &Cancel::new());
         let container = container.expect("it opens");
-        container.index(&Cancel::new()).expect("it reads");
+        read_index(&*container);
         parts.push((path, container));
     }
     let mut site = Site::new();
@@ -2065,7 +2074,7 @@ fn a_document_that_is_still_read() {
     let indexes = site.open();
     let test = indexes.build(&paths(&["a"])).expect("it is made");
     let filtered = workers.open(&root, "build", test);
-    root.index(&Cancel::new()).expect("it reads");
+    read_index(&*root);
     ended(&filtered).expect("it builds");
     let known = root.chunks().known;
     assert_eq!(index_of(&indexes, "a").chunks, known);
@@ -2110,7 +2119,7 @@ fn half_a_million_values() {
     let source = Arc::new(text.into_bytes());
     let size = source.len();
     let container = dynamic(&Arc::new(Lines::with_chunks(source, 0, chunk, 1 << 18)));
-    container.index(&Cancel::new()).expect("it reads");
+    read_index(&*container);
     let workers = workers(2);
     let site = Site::new();
     site.save_state(size);
