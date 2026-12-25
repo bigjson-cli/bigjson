@@ -40,16 +40,20 @@ describe('a path as text', () => {
   });
 });
 
-describe('the name of an export', () => {
+it('the name says what it is', () => {
   // As the server calls a download: the last extension is cut, whatever it is.
-  it.each([
-    ['events.jsonl', 'events.filtered.jsonl'],
-    ['events.log', 'events.filtered.jsonl'],
-    ['a.b.json', 'a.b.filtered.jsonl'],
-    ['Data.NDJSON', 'Data.filtered.jsonl'],
-    ['data', 'data.filtered.jsonl'],
-    ['.hidden', '.hidden.filtered.jsonl'],
-  ])('%s', (name, suggested) => {
-    expect(suggestedName(name)).toBe(suggested);
-  });
+  const files: [string, string][] = [
+    ['events.jsonl', 'events'],
+    ['events.log', 'events'],
+    ['a.b.json', 'a.b'],
+    ['Data.NDJSON', 'Data'],
+    ['data', 'data'],
+    ['.hidden', '.hidden'],
+  ];
+  for (const [name, stem] of files) {
+    for (const format of ['jsonl', 'json', 'csv', 'tsv'] as const) {
+      expect(suggestedName(name, format, true)).toBe(`${stem}.filtered.${format}`);
+      expect(suggestedName(name, format, false)).toBe(`${stem}.export.${format}`);
+    }
+  }
 });

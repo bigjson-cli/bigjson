@@ -97,3 +97,81 @@
 .query-edit .completion .kind {
   width: 44px;
 }
+
+/* ------------------------------------------------- the rest of the dialog */
+
+/* A long line of a query, a preview or a filter scrolls in its place: the dialog is not widened. */
+.dialog .form > * {
+  min-width: 0;
+}
+.query-head .btn {
+  height: 24px;
+}
+.export-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+/* The label stands beside its choice. */
+.form .export-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.export-row .missing-value {
+  flex: 1;
+  min-width: 120px;
+}
+.export-row .not-json {
+  flex-basis: 100%;
+}
+.switches,
+.export-preview,
+.export-notes {
+  display: grid;
+  gap: 4px;
+}
+.export-notes:empty {
+  display: none;
+}
+.export-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.form label.export-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+/* At most 10 lines, and it scrolls both ways. */
+.preview {
+  max-height: calc(10 * 18px + 14px);
+  min-width: 0;
+  margin: 0;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-input);
+  font: 12px / 18px var(--font-data);
+  font-variant-ligatures: none;
+  tab-size: 8;
+  white-space: pre;
+}
+.preview.stale {
+  opacity: 0.55;
+}
+.preview-status:empty {
+  display: none;
+}
+
+/* Narrow: the two choices stand below their labels. */
+@media (max-width: 480px) {
+  .form .export-row label {
+    display: grid;
+    flex: 1 1 100%;
+    gap: 4px;
+  }
+}

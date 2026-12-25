@@ -42,6 +42,7 @@ const shortcuts = (): [string, [string, string][]][] => [
     'General',
     [
       [keyLabel('O'), 'Open files'],
+      [keyLabel('Enter'), 'Export, in the export dialog'],
       ['Shift S', 'All sessions'],
       ['I', 'Indexes of the container on screen'],
       ['?', 'This list'],
