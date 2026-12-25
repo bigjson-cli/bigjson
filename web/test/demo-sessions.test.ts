@@ -665,6 +665,37 @@ it('files that have changed are named until they are read again', async () => {
   expect((await tab.ask('hello', {})).session).not.toHaveProperty('changed');
 });
 
+it('a view changes only the places of the files that it names', async () => {
+  const place = (file: string, fraction: number) => ({ file, container: [], fraction });
+  const view = { active: ORDERS, places: [place(EVENTS, 0.1), place(USERS, 0.2), place('/gone.json', 0.3)] };
+  const { tab } = start({
+    sessions: [{ name: 'one', files: [EVENTS, USERS, '/gone.json'], view, state: 'open' }],
+  });
+  // A tab can have missed that a file was opened.
+  await tab.ask('session.save', {
+    view: { active: EVENTS, places: [place(EVENTS, 0.5), place(ORDERS, 0.4)] },
+  });
+  expect((await tab.ask('hello', {})).session?.view).toEqual({
+    active: EVENTS,
+    places: [place(EVENTS, 0.5), place(USERS, 0.2), place('/gone.json', 0.3)],
+  });
+  await tab.ask('file.close', { file: await fileId(tab) });
+  expect((await tab.ask('hello', {})).session?.view).toEqual({
+    active: null,
+    places: [place(USERS, 0.2), place('/gone.json', 0.3)],
+  });
+});
+
+it('the active file that is missing stays the active one', async () => {
+  const view = { active: '/gone.json', places: [] };
+  const { tab } = start({ sessions: [{ name: 'one', files: [EVENTS, '/gone.json'], view, state: 'open' }] });
+  const active = async () => (await tab.ask('hello', {})).session?.view.active;
+  await tab.ask('session.save', { view: { active: null, places: [] } });
+  expect(await active()).toBe('/gone.json');
+  await tab.ask('session.save', { view: { active: EVENTS, places: [] } });
+  expect(await active()).toBe(EVENTS);
+});
+
 it('a view of another session is ignored', async () => {
   const { tab } = start({ sessions: [{ name: 'one', files: [EVENTS], state: 'open' }] });
   const active = async () => (await tab.ask('hello', {})).session?.view.active;

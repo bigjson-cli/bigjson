@@ -181,22 +181,32 @@ export class DemoSessions {
 
   /** A file was closed: the session has it no longer. */
   removed(path: string): void {
-    if (this.#current) this.#current.files = this.#current.files.filter((file) => file.path !== path);
+    const session = this.#current;
+    if (!session) return;
+    session.files = session.files.filter((file) => file.path !== path);
+    const { active, places } = session.view;
+    session.view = {
+      active: active === path ? null : active,
+      places: places.filter(({ file }) => file !== path),
+    };
   }
 
   /** `id` is the session that the tab means. It may not have heard yet that another one is open. */
   save(view: SessionView, id?: SessionId): void {
     if (!this.#current) throw new Refusal('no_session', 'No session is open.');
     if (id !== undefined && id !== this.#current.id) return;
-    const isOpen = new Set(this.#server.files.map(({ path }) => path));
-    const missing = new Set(this.#current.files.flatMap((file) => (file.missing ? [file.path] : [])));
+    const { files, view: old } = this.#current;
+    const open = new Set(this.#server.files.map(({ path }) => path));
+    const isKnown = (path: string) => open.has(path) && files.some((file) => file.path === path);
+    const isMissing = (path: string) => files.some((file) => file.path === path && file.missing);
+    const places = view.places.filter(({ file }) => isKnown(file));
+    const named = new Set(places.map(({ file }) => file));
+    const active = view.active !== null && isKnown(view.active) ? view.active : null;
     this.#current.view = {
-      active: view.active !== null && isOpen.has(view.active) ? view.active : null,
-      places: [
-        ...view.places.filter(({ file }) => isOpen.has(file)),
-        // A tab knows nothing of files that are not open. They keep their places.
-        ...this.#current.view.places.filter(({ file }) => missing.has(file)),
-      ],
+      active: active ?? (old.active !== null && isMissing(old.active) ? old.active : null),
+      // A tab never names a file that is missing, and it can have missed that one was
+      // opened. So the places of a file that it does not name stay.
+      places: [...places, ...old.places.filter(({ file }) => !named.has(file))],
     };
   }
 
