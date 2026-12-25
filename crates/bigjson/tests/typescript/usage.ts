@@ -148,10 +148,11 @@ export async function sessions(): Promise<void> {
   const session: OpenSession | undefined = hello.session;
   const missing: MissingFile | undefined = session?.missing[0];
   const isHeld: boolean = missing?.why === 'held' || missing?.why === 'not_found';
+  const changed: string | undefined = session?.changed?.[0];
   // @ts-expect-error there is no such reason
   const isLost: boolean = missing?.why === 'lost';
 
-  void [folder, used, isFree, opened?.folder, made?.view.active, isHeld, isLost];
+  void [folder, used, isFree, opened?.folder, made?.view.active, isHeld, isLost, changed];
 }
 
 export async function indexes(): Promise<void> {

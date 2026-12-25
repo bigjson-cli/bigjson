@@ -985,7 +985,13 @@ view: SessionView,
 /**
  * Its files that are not open, and why.
  */
-missing: Array<MissingFile>, };
+missing: Array<MissingFile>, 
+/**
+ * The paths of the open files that were another file than the saved state says when
+ * the session opened them, so that the places in them can differ. Left out when
+ * there are none, or when nobody can tell.
+ */
+changed?: Array<string>, };
 
 /**
  * A large record in parts.

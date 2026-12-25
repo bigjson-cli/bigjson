@@ -26,6 +26,8 @@ export interface DemoSession {
   /** `open`: the server starts with it, and not with all samples. `free`, if absent. */
   state?: SessionInfo['state'];
   view?: SessionView;
+  /** These files are said to have changed since the session was used. */
+  changed?: readonly string[];
   /** It was used so many milliseconds ago. */
   age?: number;
   /** Made-up bytes: of copies, and of indexes that no file of it needs any more. */
@@ -60,6 +62,8 @@ export interface StoredFile {
   missing: MissingFile | null;
   isHeld: boolean;
   indexed: IndexedContainer[];
+  /** It is another file now than when the session was used. */
+  isChanged: boolean;
 }
 
 interface Stored {
@@ -79,7 +83,10 @@ interface Stored {
 const NO_VIEW: SessionView = { active: null, places: [] };
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 const isSameName = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
-const storedFile = (path: string): StoredFile => ({ path, missing: null, isHeld: false, indexed: [] });
+const storedFile = (path: string): StoredFile => ({
+  ...{ path, missing: null, isHeld: false, indexed: [] },
+  isChanged: false,
+});
 
 /** The name of the folder: the letters and digits of the name, and 8 hex digits. */
 function folderName(name: string, count: number): SessionId {
@@ -106,11 +113,23 @@ export class DemoSessions {
     this.#server = server;
     this.isExporting = isExporting;
     const now = Date.now();
-    for (const { name, files, held = [], state = 'free', view = NO_VIEW, age = 0, ...sizes } of sessions) {
+    for (const {
+      name,
+      files,
+      held = [],
+      changed = [],
+      state = 'free',
+      view = NO_VIEW,
+      age = 0,
+      ...sizes
+    } of sessions) {
       this.#all.push({
         ...{ id: this.#newId(name), name, view, history: [], usedAt: now - age },
         state: state === 'open' ? 'free' : state,
-        files: files.map((path) => ({ ...storedFile(path), isHeld: held.includes(path) })),
+        files: files.map((path) => ({
+          ...storedFile(path),
+          ...{ isHeld: held.includes(path), isChanged: changed.includes(path) },
+        })),
         copies: sizes.copies ?? 0,
         leftover: sizes.leftover ?? 0,
         isCleared: false,
@@ -136,7 +155,8 @@ export class DemoSessions {
     if (!this.#current) return null;
     const { id, name, view, files } = this.#current;
     const missing = files.flatMap((file) => (file.missing ? [file.missing] : []));
-    return { id, name, view, missing };
+    const changed = files.filter((file) => file.isChanged && !file.missing).map(({ path }) => path);
+    return { id, name, view, missing, ...(changed.length > 0 && { changed }) };
   }
 
   /** What the open session keeps about a file. */
@@ -151,6 +171,12 @@ export class DemoSessions {
     const wasMissing = Boolean(known?.missing);
     if (known) Object.assign(known, { missing: null, isHeld: false });
     return wasMissing;
+  }
+
+  /** The user has read a file again, and knows it. */
+  readAgain(path: string): void {
+    const file = this.fileAt(path);
+    if (file) file.isChanged = false;
   }
 
   /** A file was closed: the session has it no longer. */
@@ -427,10 +453,14 @@ export class DemoSessions {
   }
 }
 
-/** The files with the names of their indexed fields. The indexes themselves are built anew. */
+/**
+ * The files with the names of their indexed fields. The indexes themselves are built
+ * anew, and nobody can tell whether the files have changed.
+ */
 function copyOf(files: readonly StoredFile[]): StoredFile[] {
   return files.map((file) => ({
     ...file,
+    isChanged: false,
     indexed: file.indexed.map(({ path, fields }) => ({
       path,
       run: null,

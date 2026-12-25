@@ -8,6 +8,7 @@ export default {
       throw new Refusal('internal', `The demo server reads \`${file.info.name}\` only as ${file.info.kind}.`);
     }
     server.closeViews(file);
+    server.sessions.readAgain(file.info.path);
     afterAnswer(() => server.tellFiles());
     return { file: server.infoOf(file) };
   },

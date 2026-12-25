@@ -434,6 +434,11 @@ impl Files {
                 file.name
             ));
         }
+        if moved.since == Since::Changed
+            && let Some(key) = file.key()
+        {
+            current.has_changed(&key);
+        }
         // Without its state on the disk, the next start looks for the lists again.
         if file.is_unkept() && !moved.is_unsure {
             current.is_to_be_kept(file);
@@ -724,6 +729,7 @@ impl Files {
             tidy_names(state, current);
         });
         Self::keep_later(current, file, moved);
+        current.is_read_again(&seat.key);
         current.is_due_in(SESSION_WRITE_DELAY);
     }
 

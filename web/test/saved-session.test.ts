@@ -503,6 +503,19 @@ describe.each([
     expect(tab.backend.count('session.save')).toBe(0);
   });
 
+  it('the files that have changed are known', async () => {
+    const work: DemoSession = { ...WORK, changed: [DOCUMENT], state: 'open' };
+    const { session, backend } = await show({ sessions: [work, EMPTY] });
+    expect(session.saved?.changed).toEqual([DOCUMENT]);
+    const told = vi.fn();
+    session.on('session', told);
+    backend.push({ ev: 'session.updated', session: { ...session.saved, changed: [NUMBERS] } });
+    await until(() => told.mock.calls.length > 0, 'the event');
+    expect(session.saved?.changed).toEqual([NUMBERS]);
+    await session.createSession('mine', 'current');
+    expect(session.saved?.changed).toBeUndefined();
+  });
+
   it('a view says of which session it is', async () => {
     const shown = await show({ sessions: [{ ...EMPTY, files: [NUMBERS], state: 'open' }, WORK] });
     const { session, backend } = shown;

@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, replace_unnoticed, wait_until};
 use support::session::{
-    forge, indexed, missing, names_in, only, open, place_in, save, state, state_in, state_of,
-    wait_gone,
+    forge, hello_that, indexed, missing, names_in, only, open, place_in, save, state, state_in,
+    state_of, wait_gone,
 };
 use support::tab::{Tab, window};
 
@@ -150,6 +150,46 @@ fn a_file_that_changed_is_indexed_anew() {
     let mut wanted = place_in(&path, &json!([]), 0.5);
     wanted["filter"] = "n > 5".into();
     assert_eq!(view_of(&hello)["places"], json!([wanted]));
+}
+
+/// Their places can differ, and the page says so.
+#[test]
+fn the_files_that_changed_are_named() {
+    let place = Place::new();
+    let names = ["same.jsonl", "grown.jsonl", "other.jsonl", "away.json"];
+    let paths = names.map(|name| place.write(name, "{\"n\":1}\n"));
+    let server = place.start(&[&SESSION[..], &names].concat());
+    // A new session knows nothing of a time before.
+    let hello = indexed(&server);
+    assert_eq!(hello["session"].get("changed"), None);
+    let place = server.stop();
+    append(&paths[1], "{\"n\":2}\n");
+    fs::write(&paths[2], "{\"n\":3,\"more\":1}\n").expect("it is written");
+    fs::rename(&paths[3], place.path("aside")).expect("another name");
+    let server = place.start(&SESSION);
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(hello["session"]["changed"], json!([paths[2]]));
+
+    // One that comes back later.
+    fs::write(&paths[3], "[1,2,3]").expect("it is written");
+    tab.ask("session.mend", mend(&[&paths[3]], "open"));
+    let session = tab.event("session.updated")["session"].take();
+    assert_eq!(session["changed"], json!([paths[2], paths[3]]));
+
+    // The user has read this one again, and closes that one.
+    let id = |name: &str| {
+        let files = hello["files"].as_array().expect("a list");
+        let file = files.iter().find(|file| file["name"] == name);
+        file.expect("it is open")["id"].clone()
+    };
+    fs::write(&paths[2], "{\"n\":4,\"yet\":[1,2]}\n").expect("it is written");
+    tab.ask("file.reload", json!({ "file": id("other.jsonl") }));
+    let hello = hello_that(&mut tab, "the reloaded file", |hello| {
+        hello["session"]["changed"] == json!([paths[3]])
+    });
+    tab.ask("file.close", json!({ "file": hello["files"][3]["id"] }));
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["session"].get("changed"), None);
 }
 
 /// Two files of one path and size, where only the time of the change tells them apart.

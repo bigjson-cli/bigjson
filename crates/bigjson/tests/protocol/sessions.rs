@@ -1,7 +1,7 @@
 //! `session.*`, and what `hello` says of the open session.
 
 use bigjson::protocol::{
-    ClientRequest, ErrorCode, FileOpen, Held, Hello, MendHow, MissingFile, MissingWhy,
+    ClientRequest, ErrorCode, FileOpen, Held, Hello, MendHow, MissingFile, MissingWhy, OpenSession,
     SessionCreate, SessionDelete, SessionDuplicate, SessionId, SessionList, SessionMend,
     SessionOpen, SessionPlace, SessionRename, SessionSave, SessionState, SessionView,
 };
@@ -225,6 +225,21 @@ fn hello_has_the_session() {
     assert_eq!(session.folder.as_deref(), Some("/work/sessions"));
     assert_eq!(session.view.active.as_deref(), Some("/data/a.jsonl"));
     assert_eq!(session.missing.len(), 1);
+}
+
+/// The places in these can differ, and the page says so.
+#[test]
+fn a_session_names_the_files_that_changed() {
+    let changed = |more: &str| {
+        let text = format!(
+            r#"{{"id": "a-12345678", "name": "a", "view": {{"active": null, "places": []}},
+                "missing": []{more}}}"#
+        );
+        round_trip::<OpenSession>(&text).changed
+    };
+    assert_eq!(changed(""), [""; 0]);
+    let named = changed(r#", "changed": ["/data/a.jsonl", "/data/b.json"]"#);
+    assert_eq!(named, ["/data/a.jsonl", "/data/b.json"]);
 }
 
 #[test]

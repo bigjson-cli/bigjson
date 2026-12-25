@@ -45,6 +45,8 @@ pub(crate) struct Current {
     copies: Option<PathBuf>,
     /// The files that are not open, and why.
     missing: Mutex<Vec<(FileKey, MissingFile)>>,
+    /// The open files that were another file than the session knew when it opened them.
+    changed: Mutex<HashSet<FileKey>>,
     /// The pages were not told of a change of `missing`.
     is_untold: AtomicBool,
     /// The folders of indexes. One for each file, because two that are not clones of
@@ -123,6 +125,7 @@ impl Current {
             project,
             copies: copies.ok(),
             missing: Mutex::default(),
+            changed: Mutex::default(),
             is_untold: AtomicBool::new(false),
             folders: Mutex::default(),
             newest_view: Mutex::new(0),
@@ -333,8 +336,19 @@ impl Current {
             },
         });
         lock(&self.doomed).extend(doomed);
+        lock(&self.changed).retain(|key| !keys.contains(key));
         self.are_not_missing(keys);
         self.is_due_in(SESSION_WRITE_DELAY);
+    }
+
+    /// A file is another one than the session knew, so the places in it can differ.
+    pub fn has_changed(&self, key: &FileKey) {
+        lock(&self.changed).insert(key.clone());
+    }
+
+    /// The user has read the file again, and knows it.
+    pub fn is_read_again(&self, key: &FileKey) {
+        lock(&self.changed).remove(key);
     }
 
     /// The path of a file as the pages know it.
@@ -389,8 +403,14 @@ impl Current {
             id: self.locked.id().clone(),
             name: state.name,
             folder: self.given.as_deref().map(shown_path),
-            view: state.view,
+            view: state.view.clone(),
             missing: missing.into_iter().map(|(_, row)| row).collect(),
+            changed: {
+                let changed = lock(&self.changed);
+                let files = state.files.iter();
+                let files = files.filter(|file| changed.contains(&file.key));
+                files.map(|file| self.shown(file)).collect()
+            },
         }
     }
 

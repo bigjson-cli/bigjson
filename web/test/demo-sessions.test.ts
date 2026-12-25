@@ -646,6 +646,25 @@ it('an active file that is not open is not kept', async () => {
   expect((await tab.ask('hello', {})).session?.view.active).toBeNull();
 });
 
+it('files that have changed are named until they are read again', async () => {
+  const { tab } = start({
+    sessions: [
+      {
+        name: 'one',
+        files: [EVENTS, USERS, '/gone.json'],
+        changed: [EVENTS, USERS, '/gone.json'],
+        state: 'open',
+      },
+    ],
+  });
+  const changed = async () => (await tab.ask('hello', {})).session?.changed;
+  expect(await changed()).toEqual([EVENTS, USERS]);
+  await tab.ask('file.reload', { file: await fileId(tab) });
+  expect(await changed()).toEqual([USERS]);
+  await tab.ask('session.create', { name: 'two', files: 'current' });
+  expect((await tab.ask('hello', {})).session).not.toHaveProperty('changed');
+});
+
 it('a view of another session is ignored', async () => {
   const { tab } = start({ sessions: [{ name: 'one', files: [EVENTS], state: 'open' }] });
   const active = async () => (await tab.ask('hello', {})).session?.view.active;
