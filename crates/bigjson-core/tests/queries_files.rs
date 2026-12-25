@@ -118,6 +118,8 @@ fn every_query_case_has_the_fields_of_the_reference() {
     }
 }
 
+/// The numbers stand here and in the table of the reference, section 17, as for the
+/// cases of conditions: whoever adds a case changes both.
 #[test]
 fn the_number_of_query_cases_is_that_of_the_reference() {
     let mut counts = BTreeMap::new();
@@ -134,14 +136,14 @@ fn the_number_of_query_cases_is_that_of_the_reference() {
             .or_insert(0) += 1;
     }
     let expected = [
-        ("csv", false, 57),
-        ("error", false, 140),
-        ("json", false, 8),
-        ("jsonl", false, 264),
-        ("jsonl", true, 272),
-        ("tsv", false, 7),
+        ("csv", false, 59),
+        ("error", false, 173),
+        ("json", false, 9),
+        ("jsonl", false, 273),
+        ("jsonl", true, 275),
+        ("tsv", false, 8),
     ];
     let expected = expected.map(|(kind, js, count)| ((kind.to_owned(), js), count));
     assert_eq!(counts, BTreeMap::from(expected));
-    assert_eq!(counts.values().sum::<i32>(), 748);
+    assert_eq!(counts.values().sum::<i32>(), 797);
 }
