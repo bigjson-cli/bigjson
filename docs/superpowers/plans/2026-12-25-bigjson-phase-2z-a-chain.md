@@ -18,7 +18,8 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - **Which tests are answered** is taken from `Uses` of the compiled condition and not found again on the tokens. The tokens only say where each test stands. Both list the tests in the order of the text.
 - **The text is cut on `tokens_without_patterns`**, after it has compiled. It cuts a text that compiles in the same way, and it compiles no regular expression a second time.
 - **A link is trimmed** of the white space of the language (`is_space`), which is that of `trim` in JavaScript. Rust's own `trim` leaves U+FEFF.
-- **The number of cases** of the property tests is set with `BIGJSON_STAGE_CASES`.
+- **The number of cases** of the property tests is set with `BIGJSON_STAGE_CASES`; there is one file for `a_pass_finds_the_chain` for each 150 of them, because each has 10 MiB.
+- **"60 patterns and a text search"** has its patterns on `$key`: what can be answered of a record that is too large stands in the text twice, and the text search cannot. Patterns on a path are replaced there, so they do not count twice.
 
 ## Task 1: the text of a chain
 
@@ -33,7 +34,7 @@ Files: `src/cond/chain/{text,tests}.rs`, new `tests/usage_stages.rs`.
 | `what_a_test_is_replaced_with_fits` (added) | tests that touch `or`, `and`, `!` and parentheses | a text that compiles and has the same records |
 | `the_text_has_the_records_of_the_chain` (added) | all chains of two of the 20 texts of s1, each link also as a rest | the same records |
 | `a_chain_that_does_not_compile_has_no_text` (added) | the wrong chains of s1's tests | the error of `compile_chain` |
-| `a_long_chain_is_written_quickly` (added) | 1 MiB of tests; 100,000 pairs of parentheses side by side | no square of the length |
+| `a_long_chain_is_written_quickly` (added) | 150,000 tests; 50,000 pairs of parentheses side by side; 100,000 tests inside 190 pairs | no square of the length |
 
 `tests/usage_stages.rs`: `sort_records_by_stages` (added): a stage, its rest, and the copy as one filter, as a caller uses them.
 
@@ -62,3 +63,18 @@ Commit: `test: compare chains with their links, their text and columns`
 File: `benches/stages.rs`. 400 MiB of `events`: a chain of 5 links against the same as one text; the same with a rest in the middle; `level == "error"` as the first link before 4 slow ones. Goal: within 3 in 100 of the one text.
 
 Commit: `test: measure a chain against one filter`
+
+Measured on 4 virtual cores (Intel Xeon, 2.10 GHz) with 15 GiB of memory, in a release build, 419,430,640 bytes of `events` with 1,238,551 records in the memory of the system. The medians of 31 runs of each, in turns:
+
+| Chain | Threads | Matches | Chain | One text | Chain / text |
+|---|---|---|---|---|---|
+| 5 stages | 1 | 872,510 | 1,391 ms | 1,364 ms | 1.020 |
+| 5 stages | 3 | 872,510 | 467 ms | 466 ms | 1.002 |
+| 5 stages, a rest in the middle | 1 | 765,166 | 1,371 ms | 1,417 ms | 0.968 |
+| 5 stages, a rest in the middle | 3 | 765,166 | 473 ms | 479 ms | 0.987 |
+| `level == "error"`, then 4 slow stages | 1 | 25,764 | 215 ms | 218 ms | 0.986 |
+| `level == "error"`, then 4 slow stages | 3 | 25,764 | 76 ms | 78 ms | 0.977 |
+| the 4 slow stages alone | 1 | 573,366 | 2,061 ms | 2,101 ms | 0.981 |
+| the 4 slow stages alone | 3 | 573,366 | 797 ms | 807 ms | 0.987 |
+
+With 9 runs the ratios went from 0.928 to 1.031: that is noise of a virtual machine, because the first row compares nearly the same program.
