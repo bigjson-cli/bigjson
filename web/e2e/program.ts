@@ -62,6 +62,25 @@ export function withLastLine(path: string, name: string, line: string): string {
   return copy;
 }
 
+/** The folder of `large`, made by the configuration and deleted after the run. */
+export const LARGE_FOLDER = 'BIGJSON_E2E_LARGE';
+
+/**
+ * A file that is large enough for indexes on fields. It is made once in a run, for all
+ * browsers. A test that changes it copies it first.
+ */
+export function large(): string {
+  const folder = process.env[LARGE_FOLDER];
+  if (!folder) throw new Error(`${LARGE_FOLDER} is not set: see playwright.config.ts`);
+  const path = join(folder, 'large.jsonl');
+  if (existsSync(path)) return path;
+  const half = `${path}.${process.pid}`;
+  const args = ['xtask', 'gen', '--dataset', 'events', '--size', '300MiB', '--out', half];
+  execFileSync('cargo', args, { cwd: repository, stdio: 'pipe' });
+  renameSync(half, path);
+  return path;
+}
+
 /** Takes a file out of the page cache. Only Linux can be asked for that. */
 export function dropFromMemory(path: string): void {
   const dd = [`of=${path}`, 'oflag=nocache', 'conv=notrunc,fdatasync', 'count=0', 'status=none'];
@@ -73,8 +92,12 @@ export interface Program {
   readonly url: string;
   /** Its standard input, if it was started with `piped`. The caller ends it. */
   readonly input: Writable | null;
+  /** The folder in which it keeps everything. */
+  readonly data: string;
   /** Asks it to end, and waits until it has. A second call does nothing. */
   stop(): Promise<void>;
+  /** Ends it at once, as a crash does: it can write nothing more. */
+  kill(): Promise<void>;
 }
 
 export interface StartOptions {
@@ -111,11 +134,15 @@ export async function startProgram(options: StartOptions): Promise<Program> {
   const ended = new Promise<void>((resolve) => child.once('close', () => resolve()));
   const stop = () => end(child, ended);
   // A test run that is stopped leaves no program behind.
-  const kill = () => child.kill('SIGKILL');
-  process.once('exit', kill);
-  void ended.then(() => process.off('exit', kill));
+  const killAtOnce = () => child.kill('SIGKILL');
+  process.once('exit', killAtOnce);
+  void ended.then(() => process.off('exit', killAtOnce));
+  const kill = async () => {
+    killAtOnce();
+    await ended;
+  };
   try {
-    return { url: await linkOf(child), input: child.stdin, stop };
+    return { url: await linkOf(child), input: child.stdin, data: join(data, 'data'), stop, kill };
   } catch (error) {
     await stop();
     throw error;
