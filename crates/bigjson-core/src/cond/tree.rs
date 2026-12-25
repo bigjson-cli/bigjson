@@ -86,7 +86,7 @@ impl Tree {
 
 /// A word after `is` (Conditions reference, section 6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Type(ValueKind),
     Integer,
     Format(Format),
@@ -97,7 +97,7 @@ pub(super) enum Kind {
 
 impl Kind {
     /// All kinds, in the order of the Conditions reference, section 6.3.
-    pub(super) const ALL: [Self; 18] = [
+    pub(crate) const ALL: [Self; 18] = [
         Self::Type(ValueKind::String),
         Self::Type(ValueKind::Number),
         Self::Integer,
@@ -118,7 +118,7 @@ impl Kind {
         Self::Unique,
     ];
 
-    pub(super) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Type(kind) => kind.name(),
             Self::Integer => "integer",

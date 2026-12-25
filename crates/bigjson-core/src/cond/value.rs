@@ -14,7 +14,7 @@ use crate::kind::ValueKind;
 
 /// One value. Values of the record are only read when a test needs them.
 #[derive(Clone, Debug)]
-pub(super) enum Val<'a> {
+pub(crate) enum Val<'a> {
     /// A path that leads to nothing, or a function without a result.
     Missing,
     /// The result of a calculation that has none (Conditions reference, section
@@ -57,7 +57,7 @@ impl<'a> Val<'a> {
 
     /// The type of the value. `None` for what is missing. A date literal is no
     /// value of its own (Conditions reference, section 14.6).
-    pub(super) fn kind(&self) -> Option<ValueKind> {
+    pub(crate) fn kind(&self) -> Option<ValueKind> {
         Some(match self {
             Self::Missing | Self::NoNumber | Self::Moment(_) => return None,
             Self::Json(kind, _) => *kind,
