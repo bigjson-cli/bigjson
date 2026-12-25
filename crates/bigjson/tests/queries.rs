@@ -404,34 +404,52 @@ fn a_preview_with_numbers() {
     let with_number = on(&view, "jsonl", "$.map(r => [r.n, $line])");
     let answer = held.timed(with_number.clone());
     assert_eq!((&answer["text"], facts(&answer).4), (&json!(""), "time"));
-    // Without a filter the first number is missing as well.
-    let of_all = on(&all, "jsonl", "$.map(r => [r.n, $line])");
-    let answer = held.timed(of_all.clone());
-    assert_eq!(answer["end"], "time", "{answer}");
-    let text = answer["text"].as_str().expect("a text");
-    assert!("[1,1]\n".starts_with(text), "{text}");
-
     held.gate.open();
     held.index.open();
     let answer = preview(&mut held.tab, with_number);
     assert_eq!(answer["text"], format!("[{last},{last}]\n"));
     assert_eq!(facts(&answer), (1, 1, 0, 0, "all"));
-    let answer = preview(&mut held.tab, of_all);
+}
+
+/// The same without a filter. No pass has read anything, so nothing is known of numbers.
+#[test]
+fn a_preview_of_all_records_with_numbers() {
+    let mut held = held("a.jsonl", chunks_of_lines(4), hooks());
+    let all = held.tab.view(&held.file);
+    let fields = on(&all, "jsonl", "$.map(r => [r.n, $line])");
+    let answer = held.timed(fields.clone());
+    assert_eq!(answer["end"], "time", "{answer}");
+    let text = answer["text"].as_str().expect("a text");
+    // That the first line is the first one needs no index.
+    assert!("[1,1]\n".starts_with(text), "{text}");
+    held.index.open();
+    let answer = preview(&mut held.tab, fields);
     let text: String = (1..=20).map(|n| format!("[{n},{n}]\n")).collect();
     assert_eq!(answer["text"], text);
 }
 
 #[test]
 fn a_heavy_record_does_not_hold_a_preview() {
-    // The second record takes millions of steps for each output, and there are thousands.
-    let items = vec!["1"; 3_000].join(",");
-    let content = format!("{{\"l\":[]}}\n{{\"l\":[{items}]}}\n{{\"l\":[]}}\n");
-    let mut held = held("a.jsonl", content, hooks());
+    // The second record has a long text that is read thousands of times.
+    let items = vec!["1"; 2_500].join(",");
+    let text = "x".repeat(4 << 20);
+    let content = format!(
+        "{{\"l\":[],\"t\":\"\"}}\n{{\"l\":[{items}],\"t\":\"{text}\"}}\n{{\"l\":[],\"t\":\"\"}}\n"
+    );
+    let begun = Arc::new(AtomicUsize::new(0));
+    let with = Hooks {
+        previewed: Some(Arc::clone(&begun)),
+        ..hooks()
+    };
+    let mut held = held("a.jsonl", content, with);
     held.index.open();
     held.gate.open();
     let view = held.tab.view(&held.file);
-    let query = "$.map(r => r.l.filter(x => r.l.every(y => r.l.every(z => z == y))).length)";
-    let answer = held.timed(on(&view, "jsonl", query));
+    let query = "$.map(r => r.l.reduce((a, x) => a + r.t.length, 0))";
+    let id = held.tab.send("export.preview", on(&view, "jsonl", query));
+    wait_until("the second record", || begun.load(Ordering::SeqCst) == 2);
+    held.clock.advance(TIME);
+    let answer = held.tab.answer(id);
     assert_eq!(answer["text"], "0\n");
     assert_eq!(facts(&answer), (1, 1, 0, 0, "time"));
 }

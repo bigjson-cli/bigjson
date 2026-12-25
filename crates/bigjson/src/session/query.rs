@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
@@ -345,6 +345,7 @@ impl Look {
             maker: &*maker,
             is_over: beginning.is_over.clone(),
             is_cut: AtomicBool::new(false),
+            begun: beginning.files.hooks().previewed.clone(),
         };
         let most = First {
             // `beginning` ends before that, and knows why.
@@ -392,6 +393,8 @@ struct InTime<'a> {
     is_over: Cancel,
     /// The last record was not finished.
     is_cut: AtomicBool,
+    /// Where a test counts the records.
+    begun: Option<Arc<AtomicUsize>>,
 }
 
 impl Maker for InTime<'_> {
@@ -405,6 +408,9 @@ impl Maker for InTime<'_> {
         out: &mut Vec<u8>,
         _cancel: &Cancel,
     ) -> Result<Made, Error> {
+        if let Some(begun) = &self.begun {
+            begun.fetch_add(1, Ordering::SeqCst);
+        }
         let before = out.len();
         match self.maker.make(record, out, &self.is_over) {
             Err(Error::Cancelled) if self.is_over.is_cancelled() => {

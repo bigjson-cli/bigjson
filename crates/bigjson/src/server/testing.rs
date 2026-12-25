@@ -49,6 +49,8 @@ pub struct Hooks {
     pub flush_gate: Option<Gate>,
     /// A download that is written waits here before it is offered.
     pub offer_gate: Option<Gate>,
+    /// Counts the records that previews have begun to work on.
+    pub previewed: Option<Arc<AtomicUsize>>,
     /// Changes on disk are noticed only when the page gets the focus.
     pub no_watcher: bool,
     /// A panic in it is a panic in the work of the request.
