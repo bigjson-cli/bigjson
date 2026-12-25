@@ -256,6 +256,11 @@ export class DemoServer {
   }
 }
 
+/** Of these only the newest one of a tab matters: it ends the older ones. */
+const REPLACED = ['analyze', 'query.analyze', 'export.preview'] as const;
+const isReplaced = (op: string): op is (typeof REPLACED)[number] =>
+  (REPLACED as readonly string[]).includes(op);
+
 /** The server's side of one connection. */
 export class DemoTab {
   readonly views = new Map<ViewId, DemoView>();
@@ -284,8 +289,8 @@ export class DemoTab {
       setTimeout(() => this.send({ ev: 'error', ...error }));
       return;
     }
-    // Only the newest text in the input matters.
-    if (message.op === 'analyze') for (const id of [...this.#running.keys()]) this.stop(id, ['analyze']);
+    const { op } = message;
+    if (isReplaced(op)) for (const id of [...this.#running.keys()]) this.stop(id, [op]);
     const stop = new AbortController();
     this.#running.set(message.id, { op: message.op, stop });
     void this.#work(message, stop.signal).finally(() => this.#running.delete(message.id));

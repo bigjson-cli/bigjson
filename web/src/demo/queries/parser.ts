@@ -91,7 +91,7 @@ const EACH = ['map', 'filter', 'flatMap', 'some', 'every', 'find'] as const;
 export type EachName = (typeof EACH)[number];
 
 /** In the order of the reference. The hint looks at them in this order. */
-const METHODS = {
+export const METHODS = {
   map: signature('f', 1),
   filter: signature('f', 1),
   flatMap: signature('f', 1),
@@ -115,7 +115,7 @@ const METHODS = {
 };
 export type MethodName = Exclude<keyof typeof METHODS, EachName | 'reduce'>;
 
-const FUNCTIONS = {
+export const FUNCTIONS = {
   Number: signature('x', 1),
   String: signature('x', 1),
   'Object.keys': signature('o', 1),
@@ -136,7 +136,7 @@ const FUNCTIONS = {
 };
 export type FunctionName = Exclude<keyof typeof FUNCTIONS, 'is'>;
 
-const KINDS = [
+export const KINDS = [
   ...(['string', 'number', 'integer', 'boolean', 'null', 'array', 'object', 'email', 'uuid'] as const),
   ...(['date-time', 'date', 'ipv4', 'url', 'json', 'int', 'numeric', 'empty', 'unique'] as const),
 ];
