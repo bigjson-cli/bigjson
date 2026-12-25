@@ -67,6 +67,22 @@ README: a part "Stages". UI reference: a new section 20 as built.
 
 Commit: `docs: describe the stages`
 
+## What the tests have shown
+
+Mends, each in a commit of its own:
+
+- `hello` was refused after a new start of a session with more than 40 MiB of stages, and a `session.save` of that size would not have been read. Shown by `a_page_gets_a_session_full_of_trees`, `the_view_of_a_session_fits_a_message` and `a save fits into a message`.
+- The demo server and the program disagreed on U+0085 and U+FEFF in the bar, in a stage and in a name (`blanks are those of the program`); on a stage in a list that is not there (`a tree goes round`); and on the copy of a chain of more than 20 stages (`the wrong link is named`).
+
+Not mended, because the file belongs to phase 2y (`web/src/session.ts`): while the index of a document runs, a page that comes back to a list which the index has not reached says "This part of the file is gone." and shows the file itself. The list is there, and its tree is kept: see `a_list_that_the_index_has_not_reached`.
+
 ## Acceptance
 
-Filled in at the end.
+All runs on Linux with Chromium. **Firefox and WebKit were not run:** they are not on the machine. The tests are written for all three.
+
+| Point (spec, section 19, phase 2z) | Result |
+|---|---|
+| **1.** The records of a stage equal those of the chain written as one filter, with and without field indexes | Passed: `a_chain_is_its_text`, `columns_never_change_a_chain`, `a_pass_finds_the_chain` (a); `a chain has the same records`, `a chain is copied as the same text` (contract); `an index answers a stage`, on 300 MiB (end to end) |
+| **2.** A stage and its rest are the parent, and no record is in both | Passed: `a_stage_and_its_rest_make_up_the_parent` (a); `a stage and its rest make up the parent` (contract); `sorts a file by stages` (end to end) |
+| **3.** 50 stages on 10 GB are there again after a kill | Passed on small files: `a_tree_survives_a_kill` (b), `comes back after a kill` (end to end). On 10 GB not run: the owner, with the steps of the phase plan |
+| **4.** By keyboard alone, and a second tab follows | Passed: `does all of it by keyboard`, `the keys of stages`, `a second tab follows` (end to end). A screen reader was not run: the owner, or phase 5 |
