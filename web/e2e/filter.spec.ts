@@ -506,7 +506,9 @@ for (const before of ['', 'level == "warn"']) {
 
 test('tells why a filter is refused without a place', async ({ page, run }) => {
   await openPage(page, await run({ files: [twoThousand()] }));
-  await filterBy(page, `msg contains "${'x'.repeat(1_100_000)}"`);
+  // WebKit cuts the text of a field at 524,288 characters, so the text is long in
+  // bytes and not in characters: each of these takes three.
+  await filterBy(page, `msg contains "${'€'.repeat(400_000)}"`);
   await expect(page.locator('#filter-error')).toHaveText('This filter is too long');
   await expect(record(page, '1')).toBeVisible();
 });
