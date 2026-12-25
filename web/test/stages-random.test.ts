@@ -7,14 +7,14 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import type { Condition } from '../src/demo/evaluate.ts';
-import { DemoServer } from '../src/demo/server.ts';
+import { DemoServer, Stepper } from '../src/demo/server.ts';
 import { conditionOf } from '../src/demo/stages.ts';
 import type { TabPlace } from '../src/files.ts';
-import type { RequestMessage, Stage, StageChange } from '../src/protocol/index.ts';
+import type { RequestMessage, Stage, StageChange, ViewSpec } from '../src/protocol/index.ts';
 import { Session } from '../src/session.ts';
 import { chainOf } from '../src/stages.ts';
 import type { ServerMessage } from '../src/transport.ts';
-import { TestBackend, testClient } from './backend.ts';
+import { failure, TestBackend, testClient } from './backend.ts';
 import { connect } from './connect.ts';
 import { fileOf } from './view.ts';
 
@@ -41,12 +41,24 @@ const found = (condition: Condition | null): string =>
     return condition === null || condition.test(record) ? [at] : [];
   }).join();
 
+/** All links of a view. A filter that has become a stage keeps its view, so the bar is the last link. */
+const chainKey = (spec: ViewSpec | null): string =>
+  JSON.stringify(
+    spec?.mode === 'filter' ? [...(spec.within ?? []), ...(spec.text ? [{ text: spec.text }] : [])] : [],
+  );
+const sizeOf = (numbers: string): number => numbers.split(',').filter(Boolean).length;
+
 const turn = () => new Promise((resolve) => setTimeout(resolve));
 
 /** The page, and the answers that are on their way to it. */
 class Run {
   readonly steps: string[] = [];
-  readonly server = new DemoServer({ samples: FILES, sessions: [] });
+  /** Records are counted when a step says so. */
+  readonly counting = new Stepper();
+  readonly server = new DemoServer({
+    ...{ samples: FILES, sessions: [] },
+    filtering: { records: 7, step: this.counting },
+  });
   readonly backend = new TestBackend(this.server);
   readonly session = new Session(testClient(this.backend));
   readonly other = connect(this.server);
@@ -55,6 +67,15 @@ class Run {
   trees: ServerMessage[] = [];
   readonly #ops = new Map<number, string>();
   readonly #answered = new Set<number>();
+  /** What each view was asked for with. */
+  readonly #specs = new Map<number, ViewSpec | null>();
+  readonly #chains = new Map<number, string>();
+  /** So many of the next views are not opened. */
+  failing = 0;
+  /** One was not opened since the records were right. */
+  #hasFailed = false;
+  /** Texts that nobody else types. */
+  #typed = 100;
   /** Requests of a connection that is lost get no answer. */
   #from = 0;
   #seed: number;
@@ -63,14 +84,24 @@ class Run {
   constructor(seed: number) {
     // The first numbers of seeds that lie side by side would be alike.
     this.#seed = (seed * 7_919 + 104_729) % 2_147_483_647;
-    this.backend.reply = ({ id, op }: RequestMessage) => {
+    this.backend.reply = (message: RequestMessage) => {
+      const { id, op } = message;
       this.#ops.set(id, op);
-      return undefined;
+      if (op !== 'view.open') return undefined;
+      this.#specs.set(id, message.spec);
+      if (this.failing === 0) return undefined;
+      this.failing -= 1;
+      this.#hasFailed = true;
+      this.#answered.add(id);
+      return failure('internal', 'Broken.');
     };
     this.backend.keepsBack = (message) => {
       const re = 're' in message ? message.re : undefined;
       if (re !== undefined) this.#answered.add(re);
       const op = this.#ops.get(re ?? -1);
+      if (re !== undefined && 'view' in message && typeof message.view === 'object') {
+        this.#chains.set(message.view.id, chainKey(this.#specs.get(re) ?? null));
+      }
       if (op === 'view.open') this.views.push(message);
       else if (op?.startsWith('stages.') || ('ev' in message && message.ev === 'stages.updated'))
         this.trees.push(message);
@@ -142,6 +173,13 @@ class Run {
     this.run(this.session.stages.next());
   }
 
+  async countAll(): Promise<void> {
+    for (let steps = 0; steps < 6; steps++) {
+      this.counting.next();
+      await this.quiet();
+    }
+  }
+
   async change(change: StageChange): Promise<void> {
     const { id } = this.place.file.info;
     await this.other.ask('stages.change', { file: id, container: [], change }).catch(() => {});
@@ -156,33 +194,86 @@ class Run {
     }
   }
 
+  /** The views of the page on the server. */
+  openViews() {
+    const all = [...this.server.tabs].flatMap((tab) => [...tab.views.values()]);
+    return new Map(all.map((view) => [view.id, view]));
+  }
+
+  /** The page looks a few milliseconds later whether old records are to be replaced. */
+  async settled(): Promise<void> {
+    const isOld = () => this.place.count?.cancelled === true && !this.place.isBroken;
+    for (let rounds = 0; isOld() || this.place.opening; rounds++) {
+      if (rounds > 400) throw new Error('old records stay without a word');
+      await turn();
+      await this.giveAll();
+    }
+  }
+
   /** What must hold when nothing is on its way. */
-  check(): void {
+  async check(): Promise<void> {
+    await this.settled();
+    this.checkStage();
     const { place } = this;
     expect(place.opening, 'no view is being opened').toBeNull();
     expect(this.#running, 'every action has ended').toBe(0);
     expect(place.stages, 'the tree').toEqual(this.tree());
-    const { windows, count, filter, isBroken } = place;
-    if (isBroken) {
-      expect(count?.cancelled ?? true, 'an old count').toBe(true);
+    const all = this.openViews();
+    const known = this.session.files.flatMap(({ places }) => places.map(({ windows }) => windows?.view.id));
+    const open = known.filter((id) => id !== undefined && all.has(id));
+    expect([...all.keys()].toSorted(), 'no view is left open').toEqual(open.toSorted());
+
+    const { windows, filter } = place;
+    if (!windows) {
+      expect(place.failed, 'why there are no records').not.toBeNull();
       return;
     }
-    const view = [...this.server.tabs].flatMap((tab) => tab.views.get(windows?.view.id ?? -1) ?? [])[0];
-    expect(view, 'the view').toBeDefined();
-    const wanted = found(conditionOf(filter?.text ?? '', chainOf(place.stages, place.stage)));
-    expect(found(view?.filter ?? null), 'the records').toBe(wanted);
-    expect(filter !== null, 'a filter').toBe((view?.filter ?? null) !== null);
-    if (filter)
-      expect(count, 'the count').toMatchObject({
-        done: true,
-        matched: wanted.split(',').filter(Boolean).length,
-      });
-    else expect(count, 'the count').toBeNull();
-    for (const { id } of place.stages) {
-      const known = this.session.stages.countOf(place, id);
-      const all = found(conditionOf('', chainOf(place.stages, id)));
-      if (known !== null) expect(known, `the count of ${id}`).toBe(all.split(',').filter(Boolean).length);
+    const within = chainOf(place.stages, place.stage);
+    const text = filter?.text ?? '';
+    const isRight = this.#chains.get(windows.view.id) === chainKey({ mode: 'filter', text, within });
+    // After a failure the filter can be the old one again: then "Try again" stands over the right records.
+    const isFault = place.isBroken && !(isRight && this.#hasFailed);
+    expect(isRight || place.isBroken, 'old records say what they are').toBe(true);
+    expect(isRight && isFault, 'right records are no fault').toBe(false);
+    if (place.isBroken) {
+      expect(place.count, 'an old count').toMatchObject({ matched: 0, cancelled: true });
+      return;
     }
+    this.#hasFailed = false;
+    // Another tab has read the file again, and the page hears of it with the next event.
+    if (!all.has(windows.view.id)) return;
+    const wanted = found(conditionOf(text, within));
+    expect(found(all.get(windows.view.id)?.filter ?? null), 'the records').toBe(wanted);
+    if (filter) {
+      expect(place.count?.matched, 'the count').toBeLessThanOrEqual(sizeOf(wanted));
+      if (place.count?.done) expect(place.count.matched, 'the whole count').toBe(sizeOf(wanted));
+    } else {
+      expect(place.count, 'the count').toBeNull();
+    }
+    for (const { id } of place.stages) {
+      const count = this.session.stages.countOf(place, id);
+      const numbers = found(conditionOf('', chainOf(place.stages, id)));
+      if (count !== null) expect(count, `the count of ${id}`).toBe(sizeOf(numbers));
+    }
+  }
+
+  /** Types while an action waits for its answers. The text must stand in the bar at the end. */
+  async typeDuring(name: string, run: () => Promise<unknown>): Promise<void> {
+    await this.giveAll();
+    await this.settled();
+    this.steps.push(name);
+    this.run(run().catch(() => {}));
+    if (this.random(2) === 0) {
+      await this.quiet();
+      await this.give(this.random(2) === 0 ? this.views : this.trees);
+    }
+    this.#typed += 1;
+    const text = `n < ${this.#typed}`;
+    this.steps.push(`type ${text}`);
+    this.session.draftFilter(text);
+    await this.giveAll();
+    await this.settled();
+    expect(this.place.draft, 'what was typed').toBe(text);
   }
 
   /** One step. Its name goes into the message when a check fails. */
@@ -208,6 +299,18 @@ class Run {
       ['Esc', () => session.callBackFilter()],
       ['Esc', () => session.callBackFilter()],
       ['try again', () => session.tryAgain()],
+      ['count', () => this.counting.next()],
+      ['count', () => this.counting.next()],
+      ['count all', () => this.countAll()],
+      ['the next view fails', () => (this.failing = 1 + this.random(2))],
+      ['during next', () => this.typeDuring('next', () => stages.next())],
+      [`during edit ${known}`, () => known !== null && this.typeDuring('edit', () => stages.edit(known))],
+      [`during rest ${known}`, () => known !== null && this.typeDuring('rest', () => stages.showRest(known))],
+      [
+        `during remove ${known}`,
+        () => known !== null && this.typeDuring('remove', () => stages.remove(known)),
+      ],
+      [`during show ${known}`, () => this.typeDuring('show', () => stages.show(known))],
       [
         `elsewhere: remove ${place.stage ?? id}`,
         () => this.change({ kind: 'delete', stage: place.stage ?? id }),
@@ -219,6 +322,7 @@ class Run {
       ...(this.random(4) === 0
         ? ([
             ['reload', () => this.run(session.reload(place.file))],
+            ['elsewhere: reload', () => this.other.ask('file.reload', { file: place.file.info.id })],
             ['lose', () => this.lose()],
             ['other file', () => session.activate(this.one(session.files))],
           ] as [string, () => unknown][])
@@ -236,7 +340,7 @@ class Run {
       else await this.give(this.trees);
       this.checkStage();
     }
-    if (this.views.length + this.trees.length === 0) this.check();
+    if (this.views.length + this.trees.length === 0) await this.check();
   }
 
   async all(): Promise<void> {
@@ -248,12 +352,13 @@ class Run {
       await this.change({ kind: 'add', text: 'odd == true' });
       await this.change({ kind: 'add', parent: 1, text: 'n > 5' });
       await this.giveAll();
-      this.check();
+      await this.check();
       for (let step = 14 + this.random(12); step > 0; step--) await this.step();
       this.steps.push('< all');
       await this.giveAll();
-      this.checkStage();
-      this.check();
+      await this.check();
+      await this.countAll();
+      await this.check();
     } finally {
       this.session.client.close();
       this.other.transport.close();
