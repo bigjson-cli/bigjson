@@ -396,7 +396,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     const above = stages.find(({ id }) => id === stage)?.parent ?? null;
     const parent = stages.find(({ id }) => id === above);
     const name = parent ? shownText(labelOf(stages, parent), LABEL_SHOWN) : 'All records';
-    tellInstead('No records are left at this stage', `Back to ${name}`, () => session.stages.show(above));
+    const back = ['Back to ', h('bdi', {}, name)];
+    tellInstead('No records are left at this stage', back, () => session.stages.show(above));
   }
 
   function hideMessage(): void {
@@ -406,9 +407,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (hadFocus) host.focus();
   }
 
-  function tellInstead(text: string, action: string, run: () => void): void {
+  function tellInstead(text: string, action: string | (string | Node)[], run: () => void): void {
     said.textContent = text;
-    remedy.textContent = action;
+    remedy.replaceChildren(...[action].flat());
     remedy.onclick = run;
     message.hidden = false;
     if (!message.isConnected) host.append(message);

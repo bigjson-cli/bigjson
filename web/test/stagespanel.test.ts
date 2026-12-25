@@ -541,15 +541,75 @@ describe('a key that is held, and two presses', () => {
     expect([dialog(), place.editing, place.stage]).toEqual([null, null, null]);
   });
 
-  it('the rest is asked for once', async () => {
-    const { row, item, backend } = await show();
-    backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
-    for (let n = 0; n < 2; n++) {
-      row('service == "auth"').querySelector('button')?.click();
-      item('The rest').click();
+  const theRest = async (page: Awaited<ReturnType<typeof show>>, label: string) => {
+    page.row(label).querySelector('button')?.click();
+    page.item('The rest').click();
+    await settle();
+  };
+
+  it('The rest twice makes one stage and shows it', async () => {
+    const page = await show();
+    const notices: (string | null)[] = [];
+    page.session.on('notice', () => notices.push(page.session.notice));
+    page.backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
+    await theRest(page, 'service == "auth"');
+    await theRest(page, 'service == "auth"');
+    page.backend.release();
+    await settle();
+    expect(page.place.stages.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect([page.place.stage, notices]).toEqual([6, []]);
+  });
+
+  for (const [held, ops] of [
+    ['the view', ['view.open']],
+    ['the stage and the view', ['view.open', 'stages.change']],
+  ] as const) {
+    it(`The rest after another choice shows it, with ${held} held back`, async () => {
+      const page = await show();
+      await page.session.stages.show(1);
       await settle();
-    }
-    expect(backend.count('stages.change')).toBe(1);
+      page.backend.reply = ({ op }) => ((ops as readonly string[]).includes(op) ? 'hold' : undefined);
+      await theRest(page, 'service == "auth"');
+      page.row('All records').click();
+      await settle();
+      await theRest(page, 'service == "auth"');
+      page.backend.release();
+      await settle();
+      expect(page.place.stage).toBe(6);
+    });
+  }
+});
+
+describe('a held key in what the tree opens', () => {
+  /** Whether the browser is kept from doing what it does with a repeat. */
+  const isStopped = (target: Element | null | undefined, key: string) => {
+    if (!target) throw new Error('nothing there');
+    const event = new KeyboardEvent('keydown', { key, repeat: true, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it('chooses nothing from the menu', async () => {
+    const { row, items } = await show();
+    row('errors').querySelector('button')?.click();
+    expect([isStopped(items()[0], 'Enter'), isStopped(items()[0], ' ')]).toEqual([true, true]);
+  });
+
+  it('presses no button of the question', async () => {
+    const { row, key, dialog } = await show();
+    row('errors').focus();
+    await key('Delete');
+    expect(isStopped(button('Delete', dialog() as Element), 'Enter')).toBe(true);
+  });
+
+  it('renames once, and types its spaces into the name', async () => {
+    const { row, key, dialog } = await show();
+    row('errors').focus();
+    await key('F2');
+    const field = dialog()?.querySelector('input');
+    expect(isStopped(field, 'Enter')).toBe(true);
+    expect(isStopped(button('Rename', dialog() as Element), 'Enter')).toBe(true);
+    expect(isStopped(field, ' ')).toBe(false);
   });
 });
 
@@ -624,5 +684,25 @@ describe('a window that narrows under a dialog or a menu', () => {
     await settle();
     await key('Escape');
     expect(document.activeElement).toBe($('viewport'));
+  });
+});
+
+describe('names with marks of direction', () => {
+  it('keeps the marks that Arabic and Hebrew names hold, and makes tabs into spaces', async () => {
+    const { change, rows } = await show([{ kind: 'add', text: 'n\t>\t1' }]);
+    expect(rows()[1]?.querySelector('.label')?.textContent).toBe('n > 1');
+    await change({ kind: 'add', parent: 1, text: 'n > 2' });
+    // A name with a control character is refused, so these come by the filter and the name.
+    await change({ kind: 'rename', stage: 2, name: 'a\u200eb\u200fc\u061cd\u202ee' });
+    expect(rows()[2]?.querySelector('.label')?.textContent).toBe('a\u200eb\u200fc\u061cd\ufffde');
+  });
+
+  it('isolates the name in the title of the question', async () => {
+    const { row, key, dialog } = await show();
+    row('errors').focus();
+    await key('Delete');
+    const title = dialog()?.querySelector('h2');
+    expect(title?.querySelector('bdi')?.textContent).toBe('errors');
+    expect(title?.textContent).toBe('Delete errors?');
   });
 });

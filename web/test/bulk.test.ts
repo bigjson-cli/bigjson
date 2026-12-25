@@ -1903,3 +1903,34 @@ it('the export says in which stage it is', async () => {
   expect(await says('')).toEqual([TITLE, [true, `In ${way}`]]);
   expect(await says('n >= 5')).toEqual([TITLE, [true, `In ${way}`], [false, 'Where n >= 5']]);
 });
+
+it('the line about the stage shows a name that turns text around as harmless, each part alone', async () => {
+  const { session, backend, dialog, click } = await exporting();
+  noteChains(backend);
+  const stages = [
+    { id: 1, name: '\u202egnp.<b>x</b>', text: 'n > 3' },
+    { id: 2, parent: 1, text: 'n > 5' },
+  ];
+  await click('Cancel');
+  await putOnStage(session, stages, 2);
+  await until(() => session.place?.count?.done === true, 'the count');
+  $('bulk-edit').click();
+  const line = dialog().querySelector('p.stage-line');
+  expect(line?.textContent).toBe('In All records › \ufffdgnp.<b>x</b> › n > 5');
+  expect([...(line?.querySelectorAll('bdi') ?? [])].map(({ textContent }) => textContent)).toEqual([
+    'All records',
+    '\ufffdgnp.<b>x</b>',
+    'n > 5',
+  ]);
+  expect(line?.querySelector('b')).toBeNull();
+});
+
+it('the line about the stage cuts a long filter', async () => {
+  const { session, backend, dialog, click } = await exporting();
+  noteChains(backend);
+  await click('Cancel');
+  await putOnStage(session, [{ id: 1, text: `n != ${'9'.repeat(5_000)}` }], 1);
+  await until(() => session.place?.count?.done === true, 'the count');
+  $('bulk-edit').click();
+  expect(dialog().querySelector('p.stage-line')?.textContent?.length).toBeLessThan(300);
+});

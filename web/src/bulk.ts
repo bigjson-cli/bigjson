@@ -18,6 +18,7 @@ import type {
 } from './protocol/index.ts';
 import { queryField } from './queryfield.ts';
 import { type ExportSettings, isQuery, type Session } from './session.ts';
+import { shownText } from './stagebar.ts';
 import { labelOf, wayTo } from './stages.ts';
 
 /** The last part of a path, with either separator. */
@@ -206,6 +207,9 @@ async function openQueries(
   openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: 'Recent queries' });
 }
 
+/** So much of the label of a stage stands in the line about it, as in the chain. */
+const LABEL_SHOWN = 200;
+
 /** What a preview of these settings is about. The mark for Excel is no part of it. */
 const previewOf = ({ excel: _, ...of }: ExportSettings): string => JSON.stringify(of);
 
@@ -230,11 +234,11 @@ export function mountExport(session: Session): { open(): void } {
 
 function openExport(session: Session, place: Place): void {
   const filter = place.filter?.text ?? '';
-  /** The way to the stage: `All records › errors › pay`. */
-  const stage = [
+  /** The way to the stage: `All records › errors › pay`. Each part is isolated from the others. */
+  const way = [
     'All records',
-    ...wayTo(place.stages, place.stage).map((one) => labelOf(place.stages, one)),
-  ].join(' › ');
+    ...wayTo(place.stages, place.stage).map((one) => shownText(labelOf(place.stages, one), LABEL_SHOWN)),
+  ].flatMap((label, at) => [...(at > 0 ? [' › '] : []), h('bdi', {}, label)]);
   const { windows } = place;
   const isFiltered = place.filter !== null;
   const path = h('input.text-input.mono.write-to', {
@@ -594,7 +598,7 @@ function openExport(session: Session, place: Place): void {
   const body = h(
     'div.form',
     {},
-    place.stage !== null ? h('p.where-line.stage-line', {}, 'In ', h('strong', {}, stage)) : null,
+    place.stage !== null ? h('p.where-line.stage-line', {}, 'In ', h('strong', {}, ...way)) : null,
     filter ? h('p.where-line', {}, 'Where ', h('code', {}, filter)) : null,
     isFiltered ? null : h('p.where-line', {}, 'All records'),
     query.el,

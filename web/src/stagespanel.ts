@@ -68,9 +68,8 @@ export function mountStagesPanel(session: Session): { focus(): void } {
   /** The row that is in the tab order. */
   let at: Shown = null;
   let about: About | null = null;
-  /** The stages that this tab is deleting, and those whose rest it is asking for. */
+  /** The stages that this tab is deleting. */
   const deleting = new WeakMap<Place, Set<StageId>>();
-  const resting = new WeakMap<Place, Set<StageId>>();
 
   const closedOf = (place: Place) => {
     let known = closed.get(place);
@@ -301,17 +300,14 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     return wayTo(place.stages, id).some((one) => deleting.get(place)?.has(one.id));
   }
 
-  /** One step for each stage at a time. */
-  function send(sent: typeof deleting, id: StageId, step: () => Promise<void>): void {
+  /** One request for each stage at a time. */
+  function sendRemove(id: StageId): void {
     const { place } = session;
-    if (!place) return;
-    const ids = sent.get(place) ?? new Set();
-    if (ids.has(id) || isGoing(id)) return;
-    sent.set(place, ids.add(id));
-    void step().finally(() => ids.delete(id));
+    if (!place || isGoing(id)) return;
+    const ids = deleting.get(place) ?? new Set();
+    deleting.set(place, ids.add(id));
+    void session.stages.remove(id).finally(() => ids.delete(id));
   }
-
-  const sendRemove = (id: StageId) => send(deleting, id, () => session.stages.remove(id));
 
   function show(stage: Shown): void {
     if (isGoing(stage)) return;
@@ -322,7 +318,9 @@ export function mountStagesPanel(session: Session): { focus(): void } {
   function showRest(id: StageId): void {
     if (isGoing(id)) return;
     leaveSidebar();
-    send(resting, id, () => session.stages.showRest(id));
+    // Asked twice, it is made once all the same, and the later choice is the one that counts:
+    // to hold the second one back would lose it when another way was chosen in between.
+    void session.stages.showRest(id);
   }
 
   async function edit(id: StageId): Promise<void> {
@@ -389,7 +387,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       ],
     });
     guard(id, dialog);
-    noRepeats(dialog.el);
+    noRepeats(dialog.el, ['Enter']);
     field.select();
   }
 
@@ -409,14 +407,17 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       write(said, count === 0 ? 'The file stays as it is.' : `${gone} The file stays as it is.`);
     };
     tell();
+    const label = shownText(labelOf(place.stages, stage), LABEL_SHOWN);
     const dialog = openDialog({
       onClose: leaveShut,
-      title: `Delete ${shownText(labelOf(place.stages, stage), LABEL_SHOWN)}?`,
+      title: `Delete ${label}?`,
       body: h('div.form', {}, said),
       actions: [{ label: 'Cancel' }, { label: 'Delete', primary: true, run: () => sendRemove(id) }],
     });
+    // The name must not reorder the sentence around it.
+    dialog.el.querySelector('h2')?.replaceChildren('Delete ', h('bdi', {}, label), '?');
     guard(id, dialog, tell);
-    noRepeats(dialog.el);
+    noRepeats(dialog.el, ['Enter']);
   }
 
   function openStageMenu(anchor: Element, stage: Shown): void {

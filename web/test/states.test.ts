@@ -367,4 +367,5 @@ it('the way back names a stage without the marks that turn text around', async (
   await session.stages.next();
   await until(() => message()?.querySelector('button') != null, 'the message');
   expect(message()?.querySelector('button')?.textContent).toBe('Back to \ufffdgnp.x');
+  expect(message()?.querySelector('button bdi')?.textContent).toBe('\ufffdgnp.x');
 });

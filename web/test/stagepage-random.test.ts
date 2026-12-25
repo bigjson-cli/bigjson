@@ -85,6 +85,7 @@ class Run {
   constructor() {
     this.backend.reply = (message: RequestMessage) => {
       this.#ops.set(message.id, message.op);
+      if (message.op === 'stages.change') this.checkTarget(message.change);
       if (message.op === 'stages.change' && message.change.kind === 'delete') {
         const below = belowOf(this.place.stages, message.change.stage).length;
         if (below > 0 && !this.isAnswered)
@@ -113,6 +114,22 @@ class Run {
     const started = this.session.start();
     for (let turn = 0; turn < 20; turn++) await tick();
     await started;
+  }
+
+  /** An action is about the stage of the row on which it was asked for, and no other one. */
+  checkTarget(change: StageChange): void {
+    const wanted = (this.#row ?? this.about)?.stage;
+    const wrong = (what: string) => this.faults.push(`${what}, asked on the row of stage ${wanted}`);
+    if (change.kind === 'delete' || change.kind === 'rename') {
+      if (change.stage !== wanted) wrong(`${change.kind} of stage ${change.stage}`);
+    } else if (change.kind === 'edit') {
+      if (change.stage !== this.place.editing)
+        this.faults.push(`edit of ${change.stage}, not of the edited one`);
+    } else if (change.rest) {
+      const stage = this.place.stages.find(({ id }) => id === wanted);
+      if (stage?.text !== change.text || stage.parent !== change.parent)
+        wrong(`the rest of ${change.text} below ${change.parent}`);
+    }
   }
 
   seed(seed: number): void {
