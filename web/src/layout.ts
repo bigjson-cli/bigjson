@@ -58,6 +58,10 @@ const MARKUP = `
     <ul class="files" id="files"></ul>
     <button class="btn close-listed" id="close-listed" type="button" hidden></button>
     <div class="drop-hint">Drop files anywhere to open</div>
+    <section class="stages-panel" id="stages-panel" hidden>
+      <div class="side-head"><h2 id="stages-title">Stages</h2><span class="count" id="stage-count"></span></div>
+      <ul class="stage-tree" id="stage-tree" role="tree" aria-labelledby="stages-title"></ul>
+    </section>
     <div class="side-head fields-head"><h2>Fields</h2><span class="count" id="field-count"></span></div>
     <input class="field-search" id="field-search" type="search" placeholder="Find a field" aria-label="Find a field" autocomplete="off" spellcheck="false">
     <ul class="fields" id="fields"></ul>
@@ -65,6 +69,7 @@ const MARKUP = `
 
   <main class="content" id="content">
     <div class="filterbar">
+      <nav class="stage-chain" id="stage-chain" aria-label="Stages" hidden></nav>
       <div class="filter-row">
         <div class="query" id="query-box">
           <div class="query-field">
@@ -76,6 +81,7 @@ const MARKUP = `
           <button class="icon-btn" id="filter-history" aria-label="Recent filters" title="Recent filters"><svg class="i"><use href="#i-clock"/></svg></button>
           <button class="icon-btn" id="filter-help" aria-label="Filter syntax" title="Filter syntax"><svg class="i"><use href="#i-help"/></svg></button>
         </div>
+        <button class="btn" id="next-stage" type="button" disabled>Next stage</button>
         <button class="btn" id="bulk-edit" disabled>Export…</button>
       </div>
       <div class="filter-error" id="filter-error" role="alert" hidden></div>

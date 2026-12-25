@@ -97,3 +97,15 @@ export const PREVIEW_OUTPUTS = 20;
 
 /** Longest text of a preview: PREVIEW_TEXT_MAX_BYTES. */
 export const PREVIEW_TEXT_BYTES = 64 * KIB;
+
+/** Most stages in a chain: STAGE_DEPTH_MAX. */
+export const STAGE_DEPTH = 20;
+
+/** Most stages in the tree of a container: STAGES_MAX. */
+export const STAGES = 500;
+
+/** Most that the filters and names of a tree take together: STAGE_TEXTS_MAX_BYTES. */
+export const STAGE_TEXTS_BYTES = MIB;
+
+/** Longest name of a stage, in characters: STAGE_NAME_MAX_CHARS. */
+export const STAGE_NAME_CHARS = SESSION_NAME_CHARS;

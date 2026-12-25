@@ -24,6 +24,7 @@ import { Index, type IndexingOptions } from './indexing.ts';
 import { DRAW_CHECK_BYTES, FIELD_INDEX_BYTES } from './limits.ts';
 import { type Count, type Filtering, Pace } from './passes.ts';
 import { DEMO_SESSIONS, type DemoSession, DemoSessions } from './sessions.ts';
+import { DemoStages } from './stages.ts';
 
 export { Stepper } from './passes.ts';
 export type { DemoSession } from './sessions.ts';
@@ -109,6 +110,7 @@ export class DemoServer {
   };
   readonly sessions: DemoSessions;
   readonly fields = new FieldIndexes(this);
+  readonly stages = new DemoStages(this);
   readonly #indexes = new WeakMap<Container, Index>();
   readonly #layouts = new Map<string, ReturnType<typeof layOut>>();
   readonly #files = new Map<FileId, DemoFile>();
@@ -225,6 +227,7 @@ export class DemoServer {
     this.#files.delete(id);
     this.index(file, [], file.root).stop();
     this.closeViews(file);
+    this.stages.forget(id);
   }
 
   /** Indexes the records of a file anew. Its views are gone. */
@@ -338,8 +341,8 @@ export class DemoTab {
 
 function report(error: unknown, op: string): ErrorReport {
   if (error instanceof Refusal) {
-    const { code, message, span } = error;
-    return { code, message, ...(span && { span }) };
+    const { code, message, span, link } = error;
+    return { code, message, ...(span && { span }), ...(link !== undefined && { link }) };
   }
   return { code: 'internal', message: `The demo server failed on \`${op}\`: ${error}` };
 }

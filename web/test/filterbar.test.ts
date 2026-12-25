@@ -7,6 +7,7 @@ import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
 import type { RequestMessage } from '../src/protocol/index.ts';
 import { until } from './backend.ts';
+import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press, text } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -96,6 +97,25 @@ it('enter applies', async () => {
   expect(setFilter).toHaveBeenCalledExactlyOnceWith('level == "error"');
   await until(() => /match · /.test(text('filter-summary')), 'the count');
   expect(session.place?.filter?.text).toBe('level == "error"');
+});
+
+it('Ctrl Enter can be caught before the bar', async () => {
+  const { session } = await page();
+  const enter = vi.spyOn(session, 'enterFilter').mockResolvedValue(true);
+  const caught = vi.fn((event: Event) => {
+    if (!(event as KeyboardEvent).ctrlKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  // As the bar of the stages does it, in the capturing phase.
+  $('query-box').addEventListener('keydown', caught, { capture: true });
+  type('level == "error"');
+  const init = { key: 'Enter', bubbles: true, cancelable: true };
+  input().dispatchEvent(new KeyboardEvent('keydown', { ...init, ctrlKey: true }));
+  expect(caught).toHaveBeenCalledOnce();
+  expect(enter).not.toHaveBeenCalled();
+  input().dispatchEvent(new KeyboardEvent('keydown', init));
+  expect(enter).toHaveBeenCalledExactlyOnceWith('level == "error"');
 });
 
 it('an error in the middle is told at once', async () => {
@@ -195,6 +215,23 @@ it('clear empties and removes', async () => {
   await until(() => session.place?.filter === null, 'the records');
   expect(clear.hidden).toBe(true);
   expect(text('filter-summary')).toBe('');
+});
+
+it('nothing is cleared where nothing stands', async () => {
+  const { session, backend } = await page([few()]);
+  noteChains(backend);
+  await putOnStage(session, [{ id: 1, text: 'level == "error"' }], 1);
+  const clear = $('filter-clear');
+  expect(session.place?.filter?.text).toBe('');
+  expect(clear.hidden).toBe(true);
+  type('level');
+  expect(clear.hidden).toBe(false);
+  type('');
+  expect(clear.hidden).toBe(true);
+  await session.setFilter('level != "info"');
+  type('');
+  // The filter that is applied is still there to be taken away.
+  expect(clear.hidden).toBe(false);
 });
 
 it('the summary', async () => {

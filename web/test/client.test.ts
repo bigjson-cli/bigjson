@@ -198,6 +198,30 @@ it('an error keeps its span', async () => {
   expect(await other).toMatchObject({ code: 'internal', span: undefined });
 });
 
+it('a refusal names its link', async () => {
+  const { client, connection } = opened();
+  const errors: Promise<RequestError>[] = [];
+  for (const link of [0, undefined]) {
+    errors.push(
+      client.request('fs.recent', {}).then(
+        () => expect.unreachable(),
+        (error: RequestError) => error,
+      ),
+    );
+    const re = connection.sent.at(-1)?.id;
+    connection.receive({
+      ev: 'error',
+      re,
+      code: 'filter',
+      message: 'No.',
+      ...(link !== undefined && { link }),
+    });
+  }
+  const [first, second] = await Promise.all(errors);
+  expect(first?.link).toBe(0);
+  expect(second?.link).toBeUndefined();
+});
+
 it('a count can be stopped as long as the connection lives', async () => {
   const { client, connection } = opened();
   const answer = client.openView({ file: 1, container: [], spec: null });

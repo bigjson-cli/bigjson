@@ -8,6 +8,7 @@ import { buildingText, indexEntry, indexPanel, mentions } from '../src/indexpane
 import type { FieldIndexInfo, IndexInfo, IndexState } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
 import { failure, type TestBackend, until } from './backend.ts';
+import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -201,6 +202,24 @@ describe.each([
     panel.open();
     await until(() => (input().list?.options.length ?? 0) > 1, 'the names');
     expect(input().list?.options[0]?.value).toBe('latency_ms');
+  });
+
+  it('the indexes of a chain are named', async () => {
+    const { panel, session, backend, push } = await page();
+    noteChains(backend);
+    const stages = [
+      { id: 1, text: 'level == "error"' },
+      { id: 2, parent: 1, text: '/level/ and user.id != null' },
+    ];
+    await putOnStage(session, stages, 2);
+    panel.open();
+    const options = () => [...(input().list?.options ?? [])].map(({ value }) => value);
+    await until(() => options().length > 2, 'the names');
+    expect(options().slice(0, 3).toSorted()).toEqual(['level', 'user', 'user.id']);
+    push([field('level', 'ready')]);
+    await until(() => !options().includes('level'), 'what is left');
+    expect(options().slice(0, 2).toSorted()).toEqual(['user', 'user.id']);
+    expect(options()).toContain('latency_ms');
   });
 
   it('a field in a list names the list', async () => {

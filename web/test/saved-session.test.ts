@@ -4,10 +4,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, type DemoSession, Stepper } from '../src/demo/server.ts';
-import type { FileTab } from '../src/files.ts';
-import type { ContainerPath, SessionView } from '../src/protocol/index.ts';
+import type { FileTab, TabPlace } from '../src/files.ts';
+import type { ContainerPath, SessionStage, SessionView, ViewSpec } from '../src/protocol/index.ts';
 import { Session } from '../src/session.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
+import { noteChains } from './chains.ts';
 import { settle } from './connect.ts';
 import { fileOf, giveSizes, type Shown, showView } from './view.ts';
 
@@ -131,6 +132,36 @@ describe.each([
     await until(() => session.place?.count?.done === true, 'the count');
     expect(session.place?.count?.matched).toBe(400);
     expect(notices).toEqual([]);
+  });
+
+  it('a place comes back with its stages', async () => {
+    const at = (index: number) => ({ id: idIn(NUMBERS, index), line: 0, px: 0 });
+    const stages: SessionStage[] = [
+      { id: 1, name: 'odd ones', text: 'odd == true', anchor: at(301), fraction: 0.3 },
+      { id: 3, parent: 1, text: 'n > 500', rest: true, anchor: at(401), fraction: 0.4 },
+      { id: 4, parent: 3, text: 'n > 50', fraction: 0 },
+    ];
+    const place = { file: NUMBERS, container: [], anchor: at(401), fraction: 0.4, stages, stage: 3 };
+    let specs: (ViewSpec | null)[] = [];
+    const { session, numbers } = await show(
+      { sessions: [{ ...WORK, view: { active: NUMBERS, places: [place] }, state: 'open' }] },
+      (backend) => {
+        specs = noteChains(backend);
+      },
+    );
+    const within = [{ text: 'odd == true' }, { text: 'n > 500', rest: true }];
+    expect(specs[0]).toEqual({ mode: 'filter', text: '', within });
+    expect(numbers()[0]).toBe('402');
+    expect(session.place).toMatchObject({
+      ...{ stage: 3, draft: '', isDraft: false, filter: { text: '' }, count: { matched: 250 } },
+      stages: [{ id: 1, name: 'odd ones', text: 'odd == true' }, { id: 3 }, { id: 4 }],
+    });
+    const { left } = session.place as TabPlace;
+    expect([1, 3, 4].map((id) => left.get(id))).toEqual([
+      { anchor: at(301), fraction: 0.3 },
+      { anchor: at(401), fraction: 0.4 },
+      { anchor: null, fraction: 0 },
+    ]);
   });
 
   it('other files come back when they are activated', async () => {

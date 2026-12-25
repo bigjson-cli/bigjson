@@ -23,12 +23,15 @@ export class RequestError extends Error {
   readonly code: ErrorCode | 'disconnected';
   /** With `filter` and `regex`: what to underline in the text that was sent. */
   readonly span?: TextRange;
+  /** The place in `within` of the filter that is wrong. */
+  readonly link?: number;
 
-  constructor(code: ErrorCode | 'disconnected', message: string, span?: TextRange) {
+  constructor(code: ErrorCode | 'disconnected', message: string, span?: TextRange, link?: number) {
     super(message);
     this.name = 'RequestError';
     this.code = code;
     if (span) this.span = span;
+    if (link !== undefined) this.link = link;
   }
 }
 
@@ -276,7 +279,7 @@ class ProtocolClient implements Client {
       // The user cannot do anything about it: it is a fault of the page.
       if (message.code === 'bad_request') console.error(`bigjson: ${message.message}`);
       if (message.re !== undefined) {
-        this.#fail(message.re, new RequestError(message.code, message.message, message.span));
+        this.#fail(message.re, new RequestError(message.code, message.message, message.span, message.link));
         return;
       }
     }

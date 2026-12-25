@@ -38,6 +38,7 @@ import type {
   ViewRecord,
 } from './protocol/index.ts';
 import { placesFor, viewOf } from './savestate.ts';
+import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
 import type { Fields } from './transport.ts';
 import { Windows } from './windows.ts';
 
@@ -57,10 +58,20 @@ export type Topic =
   | 'filter'
   | 'count'
   | 'history'
+  /** The tree of the container on the screen, the stage that is shown, what is edited, a count. */
+  | 'stages'
   /** The named session that is open, its name, its files that are missing. */
   | 'session'
   /** The indexes of the container on the screen. */
   | 'indexes';
+
+/** How a view is opened, when it is not only for another text in the bar. */
+interface Opening {
+  /** A line that keeps its place on the screen. */
+  held?: LineRef;
+  /** Goes to this stage. */
+  stage?: Shown;
+}
 
 export type GoTarget = { number: number } | { fraction: number } | 'first' | 'last';
 
@@ -118,7 +129,7 @@ const missingOf = (saved: OpenSession | null): string =>
   JSON.stringify(saved?.missing.map(({ path }) => path) ?? []);
 
 /** What tells that something else may be on the screen. */
-const SCREEN_TOPICS: readonly Topic[] = ['frame', 'files', 'place', 'filter'];
+const SCREEN_TOPICS: readonly Topic[] = ['frame', 'files', 'place', 'filter', 'stages'];
 
 const nothing = () => {};
 const asError = (error: unknown): RequestError =>
@@ -140,6 +151,7 @@ const NO_VIEW: DataView = {
 
 export class Session {
   readonly client: Client;
+  readonly stages: Stages;
   readonly look = { wrap: false, colours: true };
   #files: TabFile[] = [];
   #active: TabFile | null = null;
@@ -210,6 +222,7 @@ export class Session {
 
   constructor(client: Client) {
     this.client = client;
+    this.stages = new Stages(this.#stageHost());
     this.#theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
     client.on('files.updated', ({ files }) => {
       const shown = this.#active?.info.id;
@@ -222,6 +235,10 @@ export class Session {
       this.#hint();
     });
     client.on('session.updated', ({ session }) => this.#takeSession(session));
+    client.on('stages.updated', ({ file, container, stages }) => {
+      const place = this.#fileOf(file)?.knownPlace(container);
+      if (place) this.stages.take(place, stages);
+    });
     client.on('index.progress', (event) => this.#indexed(event));
     client.on('file.changed', (event) => this.#changedOnDisk(event));
     client.on('index.updated', (event) => this.#indexesUpdated(event));
@@ -245,6 +262,35 @@ export class Session {
         { capture: true, passive: true },
       );
     }
+  }
+
+  #stageHost(): StageHost {
+    const session = this;
+    return {
+      client: this.client,
+      get place() {
+        return session.#place;
+      },
+      placeOf: (file, container) => this.#fileOf(file)?.knownPlace(container) ?? null,
+      open: (place, stage) => {
+        // The same stage again keeps what is applied in the bar.
+        if (stage === place.stage) return this.#open(place, undefined, { stage });
+        // A filter on its way was for the stage that is left: nobody misses it.
+        this.#wishes.delete(place);
+        return this.#open(place, '', { stage });
+      },
+      enterFilter: (text) => this.enterFilter(text),
+      changed: (place) => {
+        if (place !== this.#place) return;
+        this.#act(() => {
+          this.emit('stages');
+          this.emit('filter');
+        });
+      },
+      moved: () => this.#moved(),
+      tell: (message) => this.tell(message),
+      copyText: (text) => this.copyText(text),
+    };
   }
 
   get files(): readonly FileTab[] {
@@ -696,13 +742,21 @@ export class Session {
   // ------------------------------------------------------- saving what is shown
 
   /**
-   * Looks whether something else is on the screen: a file, a container, a filter or a
-   * top line. Not the share: it changes while a file grows, also where nobody looks.
+   * Looks whether something else is on the screen: a file, a container, a filter, a stage or
+   * a top line, or whether this tab has changed the tree. Not the share: it changes while a
+   * file grows, also where nobody looks.
    */
   #noteScreen(): void {
     const place = this.#place;
     const screen = place
-      ? JSON.stringify([place.file.info.path, place.path, place.filter?.text, place.anchor])
+      ? JSON.stringify([
+          place.file.info.path,
+          place.path,
+          place.filter?.text,
+          place.anchor,
+          place.stage,
+          place.stageChanges,
+        ])
       : '';
     if (screen === this.#screen) return;
     this.#screen = screen;
@@ -877,6 +931,8 @@ export class Session {
     this.emit('place');
     this.emit('filter');
     this.emit('count');
+    this.emit('stages');
+    void this.stages.load(place);
     if (place.windows) {
       this.#tellPartGone();
       // It goes on when the user comes back, unless a newer filter is on its way.
@@ -895,19 +951,22 @@ export class Session {
     // Without a view, nothing more is told about them.
     place.indexes = null;
     place.indexesRequest = null;
+    // The file may have been read again, and then its trees are others.
+    place.areStagesKnown = false;
     this.#recent = this.#recent.filter((other) => other !== place);
   }
 
   /**
-   * Opens a view of a place, in which the records of `text` are; empty: all records.
-   * The view of before stays until then. `held` is a line that keeps its place on the
-   * screen. `false` when it was refused, has failed, or another view was asked for.
+   * Opens a view of a place, in which the records of its stage are that match `text`; empty:
+   * all of them. The view of before stays until then. `false` when it was refused, has
+   * failed, or another view was asked for.
    */
-  async #open(place: TabPlace, text = place.filter?.text ?? '', held?: LineRef): Promise<boolean> {
+  async #open(place: TabPlace, text = place.filter?.text ?? '', to: Opening = {}): Promise<boolean> {
+    const { held, stage = place.stage } = to;
     const { client } = this;
     const { limits } = client.hello ?? {};
     if (client.state !== 'open' || !limits) return false; // done when the connection is back
-    const request = { text };
+    const request = { text, stage };
     place.opening = request;
     place.failed = null;
     const { draft } = place;
@@ -915,7 +974,9 @@ export class Session {
     if (place === this.#place) this.emit('filter');
     const { info } = place.file;
     const isWanted = () => place.opening === request;
-    const spec = text ? ({ mode: 'filter', text } as const) : null;
+    const within = chainOf(place.stages, stage);
+    const isFiltered = text !== '' || within.length > 0;
+    const spec = isFiltered ? { mode: 'filter' as const, text, ...(within.length > 0 && { within }) } : null;
     const opened = await this.#openView({ file: info.id, container: place.path, spec }).catch((error) => {
       if (isWanted()) this.#openFailed(place, text, asError(error));
       return null;
@@ -926,7 +987,8 @@ export class Session {
       client.request('view.close', { view: view.id }).catch(nothing);
       return false;
     }
-    const windows = this.#windowsOf(place, view, limits, text !== '');
+    const fraction = stage === place.stage ? place.fraction : (place.left.get(stage)?.fraction ?? 0);
+    const windows = this.#windowsOf(place, view, limits, isFiltered, fraction);
     const isHeld = held !== undefined && (await isLoaded(client, windows, held.id));
     if (!isWanted() || client.state !== 'open') {
       windows.close();
@@ -935,9 +997,18 @@ export class Session {
     const isFirst = place.windows === null;
     place.opening = null;
     place.takeView(windows, stopCount);
-    place.filter = text ? { text, highlights: view.highlights ?? [], unindexed: view.unindexed ?? [] } : null;
+    if (stage !== place.stage) {
+      const typed = place.draft;
+      place.goTo(stage);
+      // What was typed since the call stays.
+      place.draft = typed !== draft ? typed : text;
+    }
+    place.filter = isFiltered
+      ? { text, highlights: view.highlights ?? [], unindexed: view.unindexed ?? [] }
+      : null;
     place.count = early.count ?? null;
     place.isBroken = early.isBroken ?? false;
+    if (place.count) this.stages.counted(place);
     if (view.records !== null) place.progress((view.end ?? 0) - view.start, view.records, true);
     // "Show in context" removes the draft too, but not what was typed since the call.
     if (held && place.draft === draft) {
@@ -959,6 +1030,7 @@ export class Session {
       if (isFirst) this.emit('place');
       this.emit('filter');
       this.emit('count');
+      this.emit('stages');
       this.#tellPartGone();
     });
     return true;
@@ -976,9 +1048,9 @@ export class Session {
     }
   }
 
-  #windowsOf(place: TabPlace, view: View, limits: Limits, isFiltered: boolean): Windows {
+  #windowsOf(place: TabPlace, view: View, limits: Limits, isFiltered: boolean, fraction: number): Windows {
     const { info } = place.file;
-    const last = { fraction: place.fraction, size: info.size };
+    const last = { fraction, size: info.size };
     const windows = new Windows(this.client, info.id, place.path, view, limits, last, isFiltered);
     windows.setWhole(place.folds.expanded);
     let { records, end } = windows.view;
@@ -996,7 +1068,7 @@ export class Session {
 
   #openFailed(place: TabPlace, text: string, error: RequestError): void {
     place.opening = null;
-    const { code, message, span } = error;
+    const { code, message, span, link } = error;
     if (code === 'container_gone' && place.path.length > 0) {
       this.#gone(place);
       return;
@@ -1010,13 +1082,13 @@ export class Session {
     this.#wishes.delete(place); // it is answered, and what is wrong is told here
     this.#act(() => {
       const isOnScreen = place === this.#place;
-      if (text && (code === 'filter' || code === 'regex')) {
+      if (text && link === undefined && (code === 'filter' || code === 'regex')) {
         // It was applied, but it cannot be opened again: it becomes a draft.
         if (!place.windows && place.filter?.text === text) {
           // Unless another text stands there: that one stays.
           if (place.isDraft) this.tell(message);
           else place.draft = text;
-          place.filter = null;
+          place.filter = place.stage === null ? null : { text: '', highlights: [], unindexed: [] };
         }
         // What was typed meanwhile is another text.
         if (place.draft.trim() === text) {
@@ -1070,6 +1142,7 @@ export class Session {
       return;
     }
     place.count = count;
+    this.stages.counted(place);
     if (place === this.#place) this.emit('count');
   }
 
@@ -1107,51 +1180,68 @@ export class Session {
    * Applies a text; an empty one removes the filter. `true` when it was applied. A
    * refused text leaves the records and sets `refused`. An applied one goes into the
    * history. The top record stays on top, or the next one that matches, or else the
-   * nearest before.
+   * nearest before. While a stage is edited, a text only becomes the draft, and an empty one
+   * ends that: `false`.
    */
   async setFilter(text: string): Promise<boolean> {
     this.#moved();
     const place = this.#place;
     if (!place) return false;
+    if (place.editing !== null) {
+      // A click somewhere is no answer to the question what the stage is to be.
+      if (text.trim()) this.draftFilter(text);
+      else this.stages.stopEditing();
+      return false;
+    }
     this.draftFilter(text);
     place.refused = null;
     const wanted = text.trim();
     const wish = Symbol('filter');
     this.#wishes.set(place, wish);
+    // When another stage is on its way, the text is for that one.
+    const { stage } = place.opening ?? place;
     const isWhole = place.windows !== null && !place.isBroken && !place.count?.cancelled;
-    if (isWhole && wanted === (place.filter?.text ?? '')) {
+    if (isWhole && stage === place.stage && wanted === (place.filter?.text ?? '')) {
       place.opening = null; // a view that is on its way is not wanted any more
-    } else if (!(await this.#open(place, wanted))) {
+    } else if (!(await this.#open(place, wanted, { stage }))) {
       if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted);
       return false;
     }
-    if (wanted) {
-      this.#changeHistory({ key: 'historyUse', value: wanted }).catch((error) => {
-        // The filter counts for this tab, also when it cannot be stored. Only that the
-        // user has to make room is told, and once: not again with every filter.
-        const { code, message } = asError(error);
-        if (code !== 'filter' || this.#isHistoryFull) return;
-        this.#isHistoryFull = true;
-        this.tell(message);
-      });
-    }
+    if (wanted) this.#remember(wanted);
     return true;
+  }
+
+  /** Puts an applied filter into the history. */
+  #remember(text: string): void {
+    this.#changeHistory({ key: 'historyUse', value: text }).catch((error) => {
+      // The filter counts for this tab, also when it cannot be stored. Only that the
+      // user has to make room is told, and once: not again with every filter.
+      const { code, message } = asError(error);
+      if (code !== 'filter' || this.#isHistoryFull) return;
+      this.#isHistoryFull = true;
+      this.tell(message);
+    });
   }
 
   /** The newest filter of a place was not applied, and neither the filter nor the server is the reason. */
   #tellLost(place: TabPlace, wanted: string): void {
     // Without its file, or its container, there is nothing to filter.
     if (!this.#files.some((file) => file.places.includes(place))) return;
-    if (!wanted && !place.filter) return; // there was none to remove
+    if (!wanted && !place.filter?.text) return; // there was none to remove
     this.tell(filterLost(this.client.state === 'open', !wanted));
   }
 
   /**
    * `Esc` while a filter is being applied: the view that is on its way is called back.
-   * The one of before stays, and the text does not go into the history.
+   * The one of before stays, and the text does not go into the history. While a stage is
+   * edited, it ends that.
    */
   callBackFilter(): void {
     const place = this.#place;
+    if (place && place.editing !== null) {
+      this.stages.stopEditing();
+      return;
+    }
     const applying = place?.opening?.text;
     // Opening the applied filter again is nothing to call back. Removing it is.
     if (!place || applying === undefined || applying === (place.filter?.text ?? '')) return;
@@ -1162,18 +1252,44 @@ export class Session {
     else void this.#open(place);
   }
 
-  /** `setFilter`, or with `add` the applied filter `and` this text (see `combine`). */
-  useCondition(text: string, add: boolean): Promise<boolean> {
-    return this.setFilter(add ? combine(this.place?.filter?.text ?? '', text) : text);
+  /** `Enter` in the bar: `setFilter`, or the new filter of the stage that is edited. */
+  async enterFilter(text: string): Promise<boolean> {
+    const place = this.#place;
+    if (!place || place.editing === null) return this.setFilter(text);
+    this.draftFilter(text);
+    place.refused = null;
+    const wanted = text.trim();
+    if (!(await this.stages.applyEdit(place, wanted))) return false;
+    this.#remember(wanted);
+    return true;
   }
 
-  /** Removes the filter and keeps the record of this line where it is on the screen. */
+  /**
+   * `setFilter`, or with `add` the applied filter `and` this text (see `combine`). While a
+   * stage is edited: what stands in the bar `and` this text, and nothing is applied. When
+   * another stage is on its way, the applied filter is that of its view.
+   */
+  useCondition(text: string, add: boolean): Promise<boolean> {
+    const { place } = this;
+    const opening = this.#place?.opening;
+    let before = place?.filter?.text ?? '';
+    if (place && place.editing !== null) before = place.draft;
+    else if (opening && opening.stage !== place?.stage) before = opening.text;
+    return this.setFilter(add ? combine(before, text) : text);
+  }
+
+  /**
+   * Removes the filter and keeps the record of this line where it is on the screen. With an
+   * empty bar it shows the record in the stage above.
+   */
   async showInContext(line: LineRef): Promise<void> {
     this.#moved();
     const place = this.#place;
     if (!place?.filter) return;
     this.#wishes.delete(place);
-    await this.#open(place, '', line);
+    // Without a filter in the bar it is the stage that hides the neighbours.
+    const above = place.stages.find(({ id }) => id === place.stage)?.parent ?? null;
+    await this.#open(place, '', { held: line, ...(place.filter.text === '' && { stage: above }) });
   }
 
   /** Stops the count of the view, and with it what still searches for its records. */
@@ -1502,13 +1618,27 @@ export class Session {
 
   // ------------------------------------------------------------ the clipboard
 
-  /** This and `copyValue` are the only code that writes to the clipboard. Never rejects. */
-  async copyText(text: string): Promise<void> {
+  /**
+   * This is the only code that writes to the clipboard. A text that is still to come: call
+   * it inside the user's click, and when there is none, its reason is told. Never rejects.
+   */
+  async copyText(text: string | Promise<string>): Promise<void> {
+    let refused: RequestError | null = null;
     try {
-      await navigator.clipboard.writeText(text);
+      if (typeof text === 'string') {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const coming = text.catch((error) => {
+          refused = asError(error);
+          throw refused;
+        });
+        await write(coming);
+        await coming; // a clipboard may say yes although there is no text
+      }
       this.tell('Copied');
     } catch {
-      this.tell(COPY_REFUSED);
+      if (refused) this.#tellError(refused);
+      else this.tell(COPY_REFUSED);
     }
   }
 
@@ -1529,25 +1659,11 @@ export class Session {
       ...(path.length > 0 && { path }),
       full: true,
     };
-    let refused: RequestError | null = null;
-    const text = this.client.request('record.get', fields).then(
-      (answer) => {
-        const inFile = 'text' in answer ? answer.text : ''; // `full` never gives an outline
-        return as === 'value' && answer.valid !== false ? decoded(inFile) : inFile;
-      },
-      (error) => {
-        refused = asError(error);
-        throw refused;
-      },
-    );
-    try {
-      await write(text);
-      await text; // a clipboard may say yes although there is no text
-      this.tell('Copied');
-    } catch {
-      if (refused) this.#tellError(refused);
-      else this.tell(COPY_REFUSED);
-    }
+    const text = this.client.request('record.get', fields).then((answer) => {
+      const inFile = 'text' in answer ? answer.text : ''; // `full` never gives an outline
+      return as === 'value' && answer.valid !== false ? decoded(inFile) : inFile;
+    });
+    await this.copyText(text);
   }
 }
 

@@ -171,3 +171,33 @@ it('an index tells its size', async () => {
   expect(orders.end).toBeNull();
   expect(new Set(progress(2).map(({ size }) => size))).toEqual(new Set([progress(2).at(-1)?.bytes]));
 });
+
+it('the demo names the fields of a chain', () => {
+  const server = new DemoServer();
+  const file = server.file(1);
+  const named = (...texts: string[]) => server.fields.forFilter(texts, file, [], file.root);
+  // Those of the first stage come first, and each only once.
+  expect(named('level == "error" and exists(user.id)', 'service == "pay" or level == "warn"')).toEqual({
+    unindexed: ['level', 'user.id', 'service'],
+    fromIndex: 0,
+  });
+  expect(named('a == 1 and b == 1', 'c == 1', 'd == 1 and e == 1').unindexed).toEqual(['a', 'b', 'c', 'd']);
+  expect(named('level == "error"')).toEqual({ unindexed: ['level'], fromIndex: 0 });
+  expect(named()).toEqual({ unindexed: [], fromIndex: 0 });
+});
+
+it('indexes answer a chain when they have all its fields', async () => {
+  vi.useRealTimers();
+  const [EVENTS] = new DemoServer().files.map(({ path }) => path);
+  const sessions = [{ name: 'work', files: [EVENTS ?? ''], state: 'open' as const }];
+  const server = new DemoServer({ sessions });
+  const file = server.file(1);
+  const share = (...texts: string[]) => server.fields.forFilter(texts, file, [], file.root).fromIndex;
+  server.fields.create(file, [], ['level', 'service']);
+  await server.fields.build(file, []);
+  expect(share('level == "error"', 'service == "pay"')).toBe(1);
+  expect(share('level == "error"', 'latency_ms > 5')).toBe(0);
+  // A search in the whole record, in any of the stages.
+  expect(share('"timeout"', 'level == "error"')).toBe(0);
+  expect(share('level == "error"', '"timeout"')).toBe(0);
+});

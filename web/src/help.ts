@@ -15,6 +15,8 @@ const shortcuts = (): [string, [string, string][]][] => [
       ['Ctrl Space', 'Open completion'],
       ['↑ ↓ Enter', 'Move in the completion list, accept'],
       ['Esc', 'Back to the applied filter'],
+      ['N', 'Make the filter a stage'],
+      [keyLabel('Enter'), 'Apply and make it a stage'],
     ],
   ],
   [
@@ -26,6 +28,7 @@ const shortcuts = (): [string, [string, string][]][] => [
       ['Home End', 'First, last record'],
       ['G', 'Go to a record or percentage'],
       ['Backspace', 'Back to the parent list'],
+      ['T', 'The tree of stages'],
     ],
   ],
   [
@@ -78,10 +81,12 @@ export interface Actions {
   goTo(): void;
 }
 
-/** What `help.ts` gets besides `openFiles` and `goTo`, for the keys `Shift S` and `I`. */
+/** What `help.ts` gets besides `openFiles` and `goTo`, for the keys `Shift S`, `I`, `N` and `T`. */
 export interface HelpActions {
   openSessions(): void;
   openIndexes(): void;
+  nextStage(): void;
+  focusStages(): void;
 }
 
 function focusFilter(): void {
@@ -105,6 +110,10 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     if (event.key === 'i' || event.key === 'I') return session.active ? actions.openIndexes : null;
     if (event.key === '/') return session.active ? focusFilter : null;
     if (event.key === 'g' || event.key === 'G') return session.active ? actions.goTo : null;
+    if (event.key === 'n' || event.key === 'N') return session.active ? actions.nextStage : null;
+    if (event.key === 't' || event.key === 'T') {
+      return session.place?.stages.length ? actions.focusStages : null;
+    }
     const isZoomed = (session.place?.path.length ?? 0) > 0;
     return event.key === 'Backspace' && isZoomed ? () => session.up() : null;
   }

@@ -6,7 +6,9 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
 import type { ErrorCode, ExportAnswer, ViewCount } from '../src/protocol/index.ts';
+import { labelOf } from '../src/stages.ts';
 import { failure, until } from './backend.ts';
+import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -459,4 +461,32 @@ describe('the end of a stopped export', () => {
     expect([dialogs().length, toast()]).toEqual([0, null]);
     expect(link).not.toHaveBeenCalled();
   });
+});
+
+it('the export says in which stage it is', async () => {
+  const { session, backend, dialog, click } = await exporting();
+  noteChains(backend);
+  const stages = [
+    { id: 1, name: 'some', text: 'n > 3' },
+    { id: 2, parent: 1, text: 'n > 9', rest: true },
+  ];
+  const way = `All records › ${stages.map((one) => labelOf(stages, one)).join(' › ')}`;
+  /** Applies a filter, opens the dialog, and gives its title and the lines at the top. */
+  const says = async (filter: string) => {
+    await session.setFilter(filter);
+    await until(() => session.place?.count?.done === true, 'the count');
+    $('bulk-edit').click();
+    const lines = [...dialog().querySelectorAll('p.where-line')];
+    const said = lines.map((line) => [line.classList.contains('stage-line'), line.textContent]);
+    const title = dialog().getAttribute('aria-label');
+    await click('Cancel');
+    return [title, ...said];
+  };
+  const TITLE = 'Export matching records';
+  await click('Cancel');
+  expect(await says('n >= 5')).toEqual([TITLE, [false, 'Where n >= 5']]);
+
+  await putOnStage(session, stages, 2);
+  expect(await says('')).toEqual([TITLE, [true, `In ${way}`]]);
+  expect(await says('n >= 5')).toEqual([TITLE, [true, `In ${way}`], [false, 'Where n >= 5']]);
 });

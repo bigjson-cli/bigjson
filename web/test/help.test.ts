@@ -3,7 +3,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $, h } from '../src/dom.ts';
+import type { TabPlace } from '../src/files.ts';
 import { closePages, openPage, press } from './panels-page.ts';
+
+/** The tree in the sidebar is there only as far as the key goes. */
+const focusTree = vi.hoisted(() => vi.fn());
+vi.mock('../src/stagespanel.ts', () => ({ mountStagesPanel: () => ({ focus: focusTree }) }));
 
 const [, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 
@@ -34,6 +39,9 @@ it('the shortcuts dialog lists what works', async () => {
       ['↑ ↓ Enter', 'Move in the completion list, accept'],
       ['Esc', 'Back to the applied filter'],
       ['Shift click', 'Add a condition with "and"'],
+      ['N', 'Make the filter a stage'],
+      ['Ctrl Enter', 'Apply and make it a stage'],
+      ['T', 'The tree of stages'],
       ['↑ ↓', 'Previous, next line'],
       ['Space', 'Page down (Shift: up)'],
       ['PgUp PgDn', 'Page up, down'],
@@ -51,7 +59,7 @@ it('the shortcuts dialog lists what works', async () => {
       ['→ ←', 'Into the card of a field and back'],
     ]),
   );
-  expect(keys).toHaveLength(23);
+  expect(keys).toHaveLength(26);
   const all = help()?.textContent ?? '';
   for (const later of ['Save', 'Undo', 'Redo', 'Edit']) {
     expect(all).not.toContain(later);
@@ -150,4 +158,41 @@ it('the keys of sessions and indexes', async () => {
   await session.close(session.files[0] as never);
   expect(key('i')).toBe(false);
   expect(key('S', { shiftKey: true })).toBe(true);
+});
+
+it('the keys of stages', async () => {
+  const { session } = await openPage({ samples: [orders] });
+  const next = vi.spyOn(session.stages, 'next').mockResolvedValue(true);
+  focusTree.mockClear();
+  const key = (name: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
+    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const calls = () => [next.mock.calls.length, focusTree.mock.calls.length];
+
+  // Without a tree there is nothing to go to.
+  expect(key('t')).toBe(false);
+  expect(key('n')).toBe(true);
+  expect(key('N', { shiftKey: true })).toBe(true);
+  expect(calls()).toEqual([2, 0]);
+  (session.place as TabPlace).stages = [{ id: 1, text: 'a == 1' }];
+  expect(key('t')).toBe(true);
+  expect(key('T', { shiftKey: true })).toBe(true);
+  expect(calls()).toEqual([2, 2]);
+
+  const field = h('input');
+  document.body.append(field);
+  $('show-help').click();
+  for (const name of ['n', 't']) expect(key(name)).toBe(false);
+  closeAll();
+  for (const name of ['n', 't']) {
+    expect(key(name, {}, field)).toBe(false);
+    for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      expect(key(name, more)).toBe(false);
+    }
+  }
+  await session.close(session.files[0] as never);
+  for (const name of ['n', 't']) expect(key(name)).toBe(false);
+  expect(calls()).toEqual([2, 2]);
 });
