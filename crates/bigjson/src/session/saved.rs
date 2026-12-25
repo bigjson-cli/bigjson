@@ -25,13 +25,13 @@ use super::tab::{Kind, Tab};
 use crate::browse::{remove_copy, shown_path};
 use crate::failure::Failure;
 use crate::files::indexes::FieldFolders;
-use crate::files::{File, Files, lock};
+use crate::files::{File, Files, Histories, lock};
 use crate::folders::{is_real_folder, name_file};
 use crate::pipe::Notices;
 use crate::prefs;
 use crate::protocol::{
-    ContainerPath, Empty, ErrorCode, FileId, Held, HistoryEntry, MendHow, MissingFile, MissingWhy,
-    OpenSession, PrefsSet, SessionMend, SessionPlace, SessionSave, SessionView, Stage,
+    ContainerPath, Empty, ErrorCode, FileId, Held, MendHow, MissingFile, MissingWhy, OpenSession,
+    PrefsSet, SessionMend, SessionPlace, SessionSave, SessionView, Stage,
 };
 use crate::saved_sessions::{FileKey, FilePlace, Locked, NamedContainer, SavedFile, State};
 use crate::server::in_short;
@@ -534,19 +534,25 @@ impl Current {
         self.is_untold.swap(false, Ordering::AcqRel)
     }
 
-    pub fn history(&self) -> Vec<HistoryEntry> {
-        self.locked.state().history
+    /// Both of one moment.
+    pub fn histories(&self) -> Histories {
+        let state = self.locked.state();
+        Histories {
+            filters: state.history,
+            queries: state.queries,
+        }
     }
 
-    /// Does a `prefs.set` that is about the history. Gives any other one back.
+    /// Does a `prefs.set` that is about a history. Gives any other one back.
     ///
     /// # Errors
     ///
-    /// `filter`, as [`Store::set`](crate::prefs::Store::set).
+    /// `filter` and `query`, as [`Store::set`](crate::prefs::Store::set).
     pub fn change_history(&self, change: PrefsSet) -> Result<Option<PrefsSet>, Failure> {
         let mut result = Ok(None);
-        self.locked
-            .change(|state| result = prefs::change_history(&mut state.history, change));
+        self.locked.change(|state| {
+            result = prefs::change_history(&mut state.history, &mut state.queries, change);
+        });
         if matches!(result, Ok(None)) {
             self.is_due_in(SESSION_WRITE_DELAY);
         }

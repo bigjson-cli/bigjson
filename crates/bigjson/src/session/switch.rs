@@ -15,8 +15,9 @@ use crate::failure::Failure;
 use crate::files::indexes::field_bytes_in;
 use crate::files::{Files, Histories, lock};
 use crate::pipe::Notices;
+use crate::prefs::starred as marked;
 use crate::protocol::{
-    Empty, ErrorCode, HistoryEntry, OpenSession, SessionCreate, SessionDelete, SessionDuplicate,
+    Empty, ErrorCode, OpenSession, SessionCreate, SessionDelete, SessionDuplicate,
     SessionDuplicateAnswer, SessionFiles, SessionId, SessionInfo, SessionList, SessionListAnswer,
     SessionOpen, SessionOpenAnswer, SessionRename, SessionState,
 };
@@ -169,11 +170,13 @@ fn is_open(id: &SessionId, files: &Files) -> bool {
     files.saved().is_some_and(|open| open.id() == id)
 }
 
-/// The filters with a star, with which a new session starts.
-fn starred(app: &App) -> Vec<HistoryEntry> {
-    let mut history = prefs(app).history;
-    history.retain(|entry| entry.starred);
-    history
+/// The filters and the queries with a star, with which a new session starts.
+fn starred(app: &App) -> Histories {
+    let prefs = prefs(app);
+    Histories {
+        filters: marked(prefs.history),
+        queries: marked(prefs.queries),
+    }
 }
 
 impl Context {
@@ -324,8 +327,10 @@ fn create_empty(
         sessions.check_free(name)?;
         return Err(reason);
     }
+    let Histories { filters, queries } = starred(app);
     let state = State {
-        history: starred(app),
+        history: filters,
+        queries,
         ..State::default()
     };
     let next = sessions.current(sessions.saved.create(name, state)?, &app.hooks);
@@ -347,11 +352,7 @@ fn create_from_open(
     answer: &dyn Fn(Option<OpenSession>),
 ) -> Result<(), Failure> {
     let (files, sessions) = (&app.files, &app.sessions);
-    let histories = Histories {
-        filters: starred(app),
-        // There is no history of queries yet.
-        queries: Vec::new(),
-    };
+    let histories = starred(app);
     // It has its name from the start, so nobody else can take it.
     let next = sessions.current(sessions.saved.create(name, State::default())?, &app.hooks);
     let id = next.locked().id().clone();

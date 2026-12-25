@@ -1,4 +1,4 @@
-//! Preferences, the filter history and recent files.
+//! Preferences, the histories of filters and queries, and recent files.
 
 mod support;
 
@@ -678,46 +678,246 @@ fn the_history_goes_into_the_session() {
     assert_eq!(history(&mut server.tab()), ["b", "a*"]);
 }
 
-/// Until there is one. As a preference like the others it would lie in the settings of the
-/// user for ever.
+fn use_query(store: &Store, text: &str) {
+    assert_eq!(store.set(PrefsSet::QueryUse(text.to_owned())), Ok(()));
+}
+
+fn star_query(store: &Store, text: &str) {
+    assert_eq!(store.set(PrefsSet::QueryStar(marked(text))), Ok(()));
+}
+
+fn marked(text: &str) -> HistoryEntry {
+    HistoryEntry {
+        text: text.to_owned(),
+        starred: true,
+    }
+}
+
+/// As [`history`], of the queries.
+fn queries(folder: &Path, store: &Store) -> Vec<(String, bool)> {
+    let queries = store.prefs().queries;
+    assert!(open(folder).prefs().queries == queries);
+    queries
+        .into_iter()
+        .map(|entry| (entry.text, entry.starred))
+        .collect()
+}
+
 #[test]
-fn a_history_of_queries_is_refused_for_now() {
-    let not_yet = "This version of bigjson cannot do this yet.";
+fn queries_have_a_history_of_their_own() {
     let folder = folder();
     let store = open(folder.path());
-    let entry = HistoryEntry {
-        text: "$".to_owned(),
-        starred: true,
+    for text in ["a", "b", "both"] {
+        use_filter(&store, text);
+    }
+    for text in ["both", "c", "d", "c"] {
+        use_query(&store, text);
+    }
+    star_query(&store, "both");
+    let filters = || history(folder.path(), &store);
+    let queries = || queries(folder.path(), &store);
+    assert_eq!(filters(), listed(&["both", "b", "a"]));
+    assert_eq!(queries(), listed(&["c", "d", "both*"]));
+    let stored = content(folder.path());
+    assert_eq!(
+        stored["queries"][2],
+        json!({ "text": "both", "starred": true })
+    );
+    // No change is stored as a value of its own.
+    let keys = stored.as_object().expect("an object").keys();
+    assert_eq!(keys.collect::<Vec<_>>(), ["history", "queries"]);
+
+    // A used one keeps its star, and a star is for one list alone.
+    use_query(&store, "both");
+    star_filter(&store, "a");
+    assert_eq!(filters(), listed(&["both", "b", "a*"]));
+    assert_eq!(queries(), listed(&["both*", "c", "d"]));
+    assert_eq!(store.set(PrefsSet::QueryClear(Empty {})), Ok(()));
+    assert_eq!(filters(), listed(&["both", "b", "a*"]));
+    assert_eq!(queries(), listed(&["both*"]));
+    assert_eq!(store.set(PrefsSet::HistoryClear(Empty {})), Ok(()));
+    assert_eq!(filters(), listed(&["a*"]));
+    assert_eq!(queries(), listed(&["both*"]));
+
+    // A star for one that is not there writes nothing, also when a filter has the text.
+    fs::remove_file(file(folder.path())).expect("the file is there");
+    star_query(&store, "a");
+    star_filter(&store, "both");
+    assert!(!file(folder.path()).exists());
+}
+
+/// A query of exactly 256 KiB, the longest that is allowed.
+fn long_query(number: usize) -> String {
+    let mut text = number.to_string();
+    text.push_str(&"x".repeat(256 * 1024 - text.len()));
+    text
+}
+
+#[test]
+fn the_history_of_queries_has_its_limits() {
+    let folder = folder();
+    let store = open(folder.path());
+    let starred = [0, 100, 150];
+    for number in 0..204 {
+        use_query(&store, &number.to_string());
+        if starred.contains(&number) {
+            star_query(&store, &number.to_string());
+        }
+    }
+    // Of the 201 without a star, the oldest one is gone.
+    let numbers = (0..204).rev().filter(|number| *number != 1);
+    let expected: Vec<_> = numbers
+        .map(|number| (number.to_string(), starred.contains(&number)))
+        .collect();
+    assert_eq!(expected.len(), 203);
+    assert_eq!(queries(folder.path(), &store), expected);
+
+    // 2 MiB are eight of the longest ones, the starred one among them.
+    let folder = self::folder();
+    let store = open(folder.path());
+    use_query(&store, &long_query(0));
+    star_query(&store, &long_query(0));
+    for number in 1..8 {
+        use_query(&store, &long_query(number));
+    }
+    let numbers = |store: &Store| -> Vec<(usize, bool)> {
+        let queries = store.prefs().queries;
+        let numbers = beginnings(&queries).into_iter();
+        numbers
+            .map(|(text, starred)| (text.parse().expect("a number"), starred))
+            .collect()
     };
-    for change in [
-        PrefsSet::QueryUse("$.map(r => r)".to_owned()),
-        PrefsSet::QueryUse(" ".to_owned()),
-        PrefsSet::QueryStar(entry),
-        PrefsSet::QueryClear(Empty {}),
-    ] {
-        let failure = store.set(change).expect_err("it is refused");
-        assert_eq!(failure.code, ErrorCode::Internal);
-        assert_eq!(failure.message, not_yet);
+    let with = |numbers: &[usize]| -> Vec<(usize, bool)> {
+        numbers
+            .iter()
+            .map(|number| (*number, *number == 0))
+            .collect()
+    };
+    assert_eq!(numbers(&store), with(&[7, 6, 5, 4, 3, 2, 1, 0]));
+    use_query(&store, "8");
+    assert_eq!(numbers(&store), with(&[8, 7, 6, 5, 4, 3, 2, 0]));
+
+    // Full of stars, it takes no more, and says so.
+    assert_eq!(store.set(PrefsSet::QueryClear(Empty {})), Ok(()));
+    for number in 1..8 {
+        use_query(&store, &long_query(number));
+        star_query(&store, &long_query(number));
+    }
+    let before = store.prefs();
+    assert_eq!(before.queries.len(), 8);
+    let refusal = store.set(PrefsSet::QueryUse("a".to_owned()));
+    let refusal = refusal.expect_err("there is no room");
+    assert_eq!(refusal.code, ErrorCode::Query);
+    assert_eq!(
+        refusal.message,
+        "The query history is full. Remove a starred query first."
+    );
+    assert!(store.prefs() == before);
+    assert!(open(folder.path()).prefs() == before);
+    // One of them needs no more room, and the filters have their own.
+    use_query(&store, &long_query(2));
+    assert_eq!(numbers(&store)[0], (2, true));
+    use_filter(&store, "a");
+}
+
+#[test]
+fn a_query_that_is_too_long_is_refused() {
+    let folder = folder();
+    let store = open(folder.path());
+    let longest = long_query(1);
+    use_query(&store, &longest);
+    let too_long = store.set(PrefsSet::QueryUse(format!("{longest}x")));
+    let failure = too_long.expect_err("it is too long");
+    assert_eq!(failure.code, ErrorCode::Query);
+    assert_eq!(failure.message, "This query is too long");
+    assert!(queries(folder.path(), &store) == [(longest, false)]);
+}
+
+/// A program of before knows no `queries`: for it they are as `later` is for this one.
+#[test]
+fn an_older_program_keeps_the_queries() {
+    let folder = folder();
+    let stored = json!({
+        "queries": [{ "text": "$.map(r => r.id)", "starred": true }],
+        "later": { "a": [1] },
+    });
+    fs::write(file(folder.path()), stored.to_string()).expect("a file");
+    let store = open(folder.path());
+    assert_eq!(
+        queries(folder.path(), &store),
+        listed(&["$.map(r => r.id)*"])
+    );
+    assert_eq!(store.set(PrefsSet::Theme(Theme::Dark)), Ok(()));
+    let mut expected = stored;
+    expected["theme"] = "dark".into();
+    assert_eq!(content(folder.path()), expected);
+}
+
+/// Each of these characters takes six bytes in JSON.
+#[test]
+fn the_settings_fit_a_message() {
+    let place = Place::new();
+    let config = place.folders().config;
+    let store = open(&config);
+    let text = |number: u8, length: usize| {
+        let mut text = "\u{1}".repeat(length - 1);
+        text.push(char::from(b'a' + number));
+        text
+    };
+    for number in 0..4 {
+        use_filter(&store, &text(number, 1024 * 1024));
+    }
+    for number in 0..8 {
+        use_query(&store, &text(number, 256 * 1024));
+    }
+    let prefs = store.prefs();
+    assert_eq!((prefs.history.len(), prefs.queries.len()), (4, 8));
+    let answer = serde_json::to_string(&prefs).expect("JSON").len() as u64;
+    assert!(answer > 35 * 1024 * 1024, "{answer}");
+    assert!(answer < MESSAGE_MAX_BYTES, "{answer}");
+    // So a page gets them.
+    let server = place.start(&[]);
+    let answer = server.tab().ask("prefs.get", json!({}));
+    assert_eq!(answer["history"].as_array().map(Vec::len), Some(4));
+    assert_eq!(answer["queries"].as_array().map(Vec::len), Some(8));
+}
+
+#[test]
+fn what_is_no_query_is_not_kept() {
+    let folder = folder();
+    let store = open(folder.path());
+    for text in ["", " \t\n", "$", " $ ", "// all\n$"] {
+        use_query(&store, text);
     }
     assert_eq!(store.prefs(), defaults());
     assert!(!file(folder.path()).exists());
+    // One that is wrong is kept, as a filter is.
+    use_query(&store, "$.");
+    assert_eq!(queries(folder.path(), &store), listed(&["$."]));
+}
 
-    for args in [&[][..], &["--session", "s"]] {
-        let server = Place::new().start(args);
-        let mut tab = server.tab();
-        let own = |place: &Place| fs::read(file(&place.folders().config)).ok();
-        for (key, value) in [
-            ("queryUse", json!("$.map(r => r)")),
-            ("queryStar", json!({ "text": "$", "starred": true })),
-            ("queryClear", json!({})),
-        ] {
-            let request = tab.send("prefs.set", json!({ "key": key, "value": value }));
-            let error = tab.answer(request);
-            assert_eq!(error["code"], "internal", "{key}: {error}");
-            assert_eq!(error["message"], not_yet);
-        }
-        assert_eq!(tab.ask("prefs.get", json!({}))["queries"], json!([]));
-        drop(tab);
-        assert_eq!(own(&server.stop()), None, "{args:?}");
+#[test]
+fn steps_on_both_lists_are_done_again() {
+    let folder = folder();
+    let config = folder.path().join("config");
+    let first = open_blocked(&config);
+    use_filter_unstored(&first, "a");
+    for change in [
+        PrefsSet::QueryClear(Empty {}),
+        PrefsSet::QueryUse("q".to_owned()),
+        PrefsSet::QueryUse("a".to_owned()),
+        PrefsSet::QueryStar(marked("a")),
+    ] {
+        assert!(first.set(change).is_err());
     }
+    fs::remove_file(&config).expect("the file is there");
+
+    let second = open(&config);
+    use_filter(&second, "b");
+    use_query(&second, "x");
+    use_query(&second, "y");
+    star_query(&second, "y");
+    assert_eq!(first.set(PrefsSet::Wrap(true)), Ok(()));
+    assert_eq!(history(&config, &first), listed(&["a", "b"]));
+    assert_eq!(queries(&config, &first), listed(&["a*", "q", "y*"]));
 }

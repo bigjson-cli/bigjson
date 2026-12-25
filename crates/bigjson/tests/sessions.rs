@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, replace_unnoticed, wait_until};
 use support::session::{
-    forge, hello_that, indexed, missing, names_in, only, open, place_in, save, state, state_in,
-    state_of, wait_gone,
+    forge, hello_that, id_of, indexed, missing, names_in, only, open, place_in, save, state,
+    state_in, state_of, wait_gone,
 };
 use support::tab::{Tab, window};
 
@@ -1662,4 +1662,184 @@ fn what_is_not_remembered_is_told() {
     }
     drop(tab);
     assert_eq!(names_in(&state(&server.stop())), [""; 0]);
+}
+
+fn set(tab: &mut Tab, key: &str, value: impl Into<Value>) {
+    tab.ask("prefs.set", json!({ "key": key, "value": value.into() }));
+}
+
+fn star_query(tab: &mut Tab, text: &str) {
+    set(tab, "queryStar", json!({ "text": text, "starred": true }));
+}
+
+/// A history of `prefs.get` or of a state: the texts, with a `*` behind those with a star.
+fn texts_in(history: &Value) -> Vec<String> {
+    let entries = history.as_array().expect("a list").iter();
+    let text = |entry: &Value| {
+        let mark = if entry["starred"] == true { "*" } else { "" };
+        format!("{}{mark}", entry["text"].as_str().expect("text"))
+    };
+    entries.map(text).collect()
+}
+
+fn queries(tab: &mut Tab) -> Vec<String> {
+    texts_in(&tab.ask("prefs.get", json!({}))["queries"])
+}
+
+/// The filters and the queries in the state of the open session that has this name.
+fn stored(server: &Server, id: &Value) -> [Vec<String>; 2] {
+    let folder = server
+        .place
+        .folders()
+        .sessions
+        .join(id.as_str().expect("an id"));
+    let state = state_in(&folder);
+    ["history", "queries"].map(|key| texts_in(&state[key]))
+}
+
+#[test]
+fn a_new_session_starts_with_starred_queries() {
+    let place = Place::new();
+    let path = place.write("a.json", "[1]");
+    // The user has some.
+    let server = place.start(&[]);
+    let mut tab = server.tab();
+    set(&mut tab, "historyUse", "f == 1");
+    set(
+        &mut tab,
+        "historyStar",
+        json!({ "text": "f == 1", "starred": true }),
+    );
+    for text in ["$.map(r => r.a)", "$.map(r => r.b)"] {
+        set(&mut tab, "queryUse", text);
+    }
+    star_query(&mut tab, "$.map(r => r.a)");
+    assert_eq!(queries(&mut tab), ["$.map(r => r.b)", "$.map(r => r.a)*"]);
+    drop(tab);
+
+    let server = server.stop().start(&["--session", "s"]);
+    let mut tab = server.tab();
+    assert_eq!(queries(&mut tab), ["$.map(r => r.a)*"]);
+    let first = id_of(&mut tab, "s");
+    let own = [
+        vec!["f == 1*".to_owned()],
+        vec!["$.map(r => r.a)*".to_owned()],
+    ];
+    assert_eq!(stored(&server, &first), own);
+
+    // From here on it is the open session that gives them.
+    tab.open(&path);
+    for text in ["$.map(r => r.c)", "$.map(r => r.d)"] {
+        set(&mut tab, "queryUse", text);
+    }
+    star_query(&mut tab, "$.map(r => r.c)");
+    let starred = ["$.map(r => r.c)*", "$.map(r => r.a)*"];
+    for (name, files) in [("t", "current"), ("u", "none")] {
+        set(&mut tab, "queryUse", "$.map(r => r.e)");
+        assert_eq!(queries(&mut tab).len(), if name == "t" { 4 } else { 3 });
+        tab.ask("session.create", json!({ "name": name, "files": files }));
+        assert_eq!(queries(&mut tab), starred, "{files}");
+        let id = id_of(&mut tab, name);
+        let [filters, queries] = stored(&server, &id);
+        assert_eq!(filters, ["f == 1*"], "{files}");
+        assert_eq!(queries, starred, "{files}");
+    }
+}
+
+#[test]
+fn the_history_of_queries_is_that_of_the_session() {
+    let place = Place::new();
+    let server = place.start(&[]);
+    let mut tab = server.tab();
+    set(&mut tab, "queryUse", "$.map(r => r.own)");
+    let own = server.place.folders().config.join("bigjson.json");
+    let before = fs::read(&own).expect("the settings");
+    let open = |tab: &mut Tab, id: &Value| {
+        tab.ask("session.open", json!({ "session": id }));
+    };
+
+    // Two sessions, each with a star of its own.
+    for name in ["a", "b"] {
+        open(&mut tab, &Value::Null);
+        tab.ask("session.create", json!({ "name": name, "files": "none" }));
+        assert_eq!(queries(&mut tab), [""; 0]);
+        for text in ["both", name, "old"] {
+            set(&mut tab, "queryUse", text);
+        }
+        star_query(&mut tab, name);
+        // Neither of these is a query that it has.
+        star_query(&mut tab, "$.map(r => r.own)");
+        set(&mut tab, "queryUse", " ");
+    }
+    let long = "x".repeat(256 * 1024 + 1);
+    let refused = json!({ "key": "queryUse", "value": long });
+    assert_eq!(tab.refused("prefs.set", refused), "query");
+    let [a, b] = ["a", "b"].map(|name| id_of(&mut tab, name));
+    assert_eq!(queries(&mut tab), ["old", "b*", "both"]);
+    set(&mut tab, "queryClear", json!({}));
+    assert_eq!(queries(&mut tab), ["b*"]);
+    open(&mut tab, &a);
+    assert_eq!(queries(&mut tab), ["old", "a*", "both"]);
+    open(&mut tab, &Value::Null);
+    assert_eq!(queries(&mut tab), ["$.map(r => r.own)"]);
+    assert_eq!(fs::read(&own).expect("the settings"), before);
+    assert_eq!(stored(&server, &b)[1], ["b*"]);
+
+    // They are there in the next run.
+    drop(tab);
+    let server = server.stop().start(&["--session", "a"]);
+    assert_eq!(queries(&mut server.tab()), ["old", "a*", "both"]);
+}
+
+/// A place with the query that its container was exported with last.
+fn exported(file: &str, container: &Value, query: &str) -> Value {
+    let mut place = place_in(file, container, 0.0);
+    place["query"] = query.into();
+    place
+}
+
+#[test]
+fn a_duplicate_has_the_queries() {
+    let place = Place::new();
+    let path = place.write("a.json", "[1]");
+    let server = place.start(&["--session", "s", "a.json"]);
+    let mut tab = server.tab();
+    set(&mut tab, "queryUse", "$.map(r => r.a)");
+    set(&mut tab, "queryUse", "$.map(r => r.b)");
+    star_query(&mut tab, "$.map(r => r.a)");
+    let last = exported(&path, &json!([]), "$.map(r => r.b)");
+    save(&mut tab, &path, &[last]);
+    let id = id_of(&mut tab, "s");
+    let copy = tab.ask("session.duplicate", json!({ "session": id, "name": "t" }));
+    tab.ask("session.open", json!({ "session": copy["id"] }));
+    assert_eq!(queries(&mut tab), ["$.map(r => r.b)", "$.map(r => r.a)*"]);
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["session"]["name"], "t");
+    assert_eq!(view_of(&hello)["places"][0]["query"], "$.map(r => r.b)");
+}
+
+#[test]
+fn a_place_keeps_its_last_query() {
+    let place = Place::new();
+    let path = place.write("a.json", "{\"a\":[1],\"b\":[2]}");
+    let server = place.start(&["--session", "s", "a.json"]);
+    let mut tab = server.tab();
+    let places = |query: &str| {
+        let with = exported(&path, &json!(["a"]), query);
+        [with, place_in(&path, &json!(["b"]), 0.5)]
+    };
+    save(&mut tab, &path, &places("$.map(r => r)"));
+    save(&mut tab, &path, &places("$.filter(r => r > 0)"));
+    drop(tab);
+    let server = server.stop().start(&["--session", "s"]);
+    let hello = server.greeted_tab().1;
+    let found = view_of(&hello)["places"].as_array().expect("a list");
+    let query = |name: &str| {
+        let of_list = found
+            .iter()
+            .find(|place| place["container"] == json!([name]));
+        of_list.expect("the place").get("query")
+    };
+    assert_eq!(query("a"), Some(&json!("$.filter(r => r > 0)")));
+    assert_eq!(query("b"), None);
 }
