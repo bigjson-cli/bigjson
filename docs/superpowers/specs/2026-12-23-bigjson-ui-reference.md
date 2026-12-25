@@ -6,7 +6,7 @@ This document describes the preview as built. It is for the people who port it t
 
 Run: `node design/mockup/serve.mjs`, then open `http://localhost:4173`. Tests: `npm test` in `design/mockup` (222 tests pass).
 
-Contents: 1 Layout · 2 Tokens · 3 Controls · 4 Data view · 5 Filter bar · 6 Schema check · 7 Editing · 8 Files · 9 Status bar · 10 Keyboard · 11 Wording · 12 Simulation · 13 Accessibility · 14 Modules · 15 Sessions · 16 Indexes · 17 Storage · 18 Keyboard, narrow windows, wording and roles of 15 to 17.
+Contents: 1 Layout · 2 Tokens · 3 Controls · 4 Data view · 5 Filter bar · 6 Schema check · 7 Editing · 8 Files · 9 Status bar · 10 Keyboard · 11 Wording · 12 Simulation · 13 Accessibility · 14 Modules · 15 Sessions · 16 Indexes · 17 Storage · 18 Keyboard, narrow windows, wording and roles of 15 to 17 · 19 Export with a query.
 
 ---
 
@@ -639,7 +639,7 @@ The four change dialogs share this layout: `Where FILTER`; the fields; an error 
 - Adding shows the toast `Added to pending changes`.
 - Effect: applies to records matching the filter as earlier changes left them, skipping deleted records. Set creates a missing member when its owner exists. Remove deletes object members only, not array positions. Rename replaces an existing member of the new name.
 
-**Export** dialog `Export matching records`: `Where FILTER`; `Write to` (default folder + file name without extension + `.filtered.jsonl`); `Format` (`JSONL, one record per line`, `JSON array`; changes the extension); `N records to export` (not live); `Cancel`, `Export` → toast `Preview only: no file was written`.
+**Export** dialog `Export matching records`: `Where FILTER`; `Write to` (default folder + file name without extension + `.filtered.jsonl`); `Format` (`JSONL, one record per line`, `JSON array`; changes the extension); `N records to export` (not live); `Cancel`, `Export` → toast `Preview only: no file was written`. **[product]** The dialog has a query, four formats and a preview, and opens for every list: section 19.
 
 ### Toasts
 
@@ -1172,3 +1172,107 @@ They stand in the shortcuts dialog under `General`, after `Open files`. Every ot
 | Errors in the dialogs | `role="alert"` |
 
 **What the demo server shows.** Three sessions, kept in memory: `api errors` with the samples `events` and `users`, `march import` with `orders`, and `old audit`, which is open elsewhere. Indexes are built in the steps of the option `indexing`, and never change a result. Sizes are made up, and stable.
+
+---
+
+## 19. Export with a query **[product]**
+
+The dialog that the button `Export…` opens. What a query is and what the formats are: [design document](2026-12-23-bigjson-design.md), section 11a.
+
+```text
++ Export matching records ---------------------------------------- x +
+|  Where level == "error"                                            |
+|                                                                    |
+|  Query                         [ Start from the fields ] [ clock ] |
+|  +--------------------------------------------------------------+  |
+|  | $.map(r => ({                                                |  |
+|  |   time: r.ts,                                                |  |
+|  |   who: { id: r.user.id }                                     |  |
+|  | }))                                                          |  |
+|  +--------------------------------------------------------------+  |
+|  Unknown name "x". (line 2, column 9)                              |
+|                                                                    |
+|  Format [ CSV, a table with commas  v ]                            |
+|  Values that are not there [ Leave them out  v ] [           ]     |
+|  [ ] Write texts as they are     [ ] For Excel                     |
+|                                                                    |
+|  Preview                                                           |
+|  +--------------------------------------------------------------+  |
+|  | time,who.id                                                  |  |
+|  | 2026-12-15T08:30:00Z,u-1                                     |  |
+|  +--------------------------------------------------------------+  |
+|  The first 20 outputs of 34 records                                |
+|  1,204 records to export                                           |
+|                                                                    |
+|  Write to [ ~/logs/events.filtered.csv                          ]  |
+|                              [ Cancel ] [ Download ] [ Export ]    |
++--------------------------------------------------------------------+
+```
+
+### The button and the title
+
+- **The button `Export…`** is there for every list, also without a filter. This holds in place of the condition in section 3, which stays for the other entries of `Bulk edit`. With a filter that matches nothing it is disabled, as today. The title is `Export matching records` with a filter and `Export records` without; the line `Where …` is then `All records`. In a stage ([design document](2026-12-23-bigjson-design.md), section 8b) the line `In <chain>` stands above it, and the line `Where …` is left out while the filter bar is empty.
+
+### The query
+
+- **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.map(r => ({id: r.id}))`. It starts with the draft of this container, else with the query of its last export. Colours, errors and the completion list are those of the filter bar (section 5); the language is that of the [Queries reference](2026-12-25-bigjson-queries-reference.md). An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
+- **`Start from the fields`** is enabled as soon as the profile of the container on the screen knows a field of the record itself. A click asks the server for the query: `query.analyze` with an empty text. The empty text is asked for only here and when `Ctrl Space` is pressed in an empty field, which shows its offers. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: nothing is put in then. When the answer has no such completion, the field says `These records have too many fields for this, or too long names. Write a query with those that you want.`
+- **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here.`
+
+### Format, name and settings
+
+- **Format:** `JSONL, one record per line` · `JSON array` · `CSV, a table with commas` · `TSV, a table with tabs`. It changes the ending of `Write to`. An ending that the user has typed and that is none of `.jsonl` `.ndjson` `.json` `.csv` `.tsv` stays.
+- **The name** of the new file and of a download is that of the file without its last ending, then `.filtered` when the view has a filter and `.export` when it has none, then the ending of the format: `events.filtered.csv`, `events.export.jsonl`. So an export never has the name of the file that it was made from.
+- **Values that are not there:** `Leave them out` · `Write null` · `Write this value`, which shows an input for JSON, with the message `The value must be JSON: text needs double quotes`. Shown only with a query or for a table.
+- **`Write texts as they are`**, with the note `Texts that begin with = + - @ can run as formulas in a spreadsheet`, and **`For Excel`** are shown only for tables.
+
+| | `Values that are not there` | `Write texts as they are`, `For Excel` |
+|---|---|---|
+| JSONL or JSON, no query | hidden | hidden |
+| JSONL or JSON, a query | shown | hidden |
+| CSV or TSV, with and without a query | shown | shown |
+
+### The preview
+
+- **Preview.** 300 ms after the last change, and not while the query has an error: the last good one stays then, dimmed. Below it `The first N outputs of M records`, or `All N outputs of M records` when `end` is `all`; `None of the first 1,000 records gives an output`; when `end` is `time`, `N outputs so far, still looking for matching records`, and the preview is asked for again when the count of the view has moved, at most once in 2 seconds; with left out ones ` · 3 broken left out · 1 not finished`. For a table without a query the columns are those of the profile as it is at that moment; the preview is asked for again when the profile changes. It is text in a `<pre>`, with `white-space: pre`, at most 10 lines high, and scrolls both ways.
+
+| `end` in the answer | Line below the preview |
+|---|---|
+| `limit` | `The first 20 outputs of 34 records` |
+| `all` | `All 7 outputs of 7 records` |
+| `limit`, no output | `None of the first 1,000 records gives an output` |
+| `time` | `3 outputs so far, still looking for matching records` |
+| any, with records left out | behind it ` · 3 broken left out · 1 not finished` |
+
+### Notes, amount and the end
+
+- **Notes.** With `whole`: `This query needs whole records and is slower`. For a table without a query: `The columns are the fields of the records. Start from the fields to choose them.`, and when the sample is not whole ` A field that only few records have can be missing.`
+- **Amount.** `N records to export`, as before; with a query `N records go into the query`. Broken ones: `N broken records are left out` for JSON, for tables and with a query.
+- **At the end:** `Exported 1,204 records to PATH, 3 broken records left out, 1 not finished: the first is record 17`.
+
+### Keyboard, narrow windows, wording, roles
+
+| Key | Where | Action | Dialog |
+|---|---|---|---|
+| `Ctrl Enter` / `⌘Enter` | the export dialog | `Export`, or `Download` with `--read-only`; nothing while the button is disabled | yes |
+| `Enter` | query field | A new line; with the completion list open: accept | **no** |
+| `Tab` | query field | Accept a completion; else to the next control | yes, as for the filter |
+| `Ctrl Space`; `↓` on the last line | query field | Open completion | **no** |
+| `Esc` | query field | Close completion; else close the dialog. The draft stays | **no** |
+
+"Dialog" says whether the shortcuts dialog lists the key, as in section 10. All of the dialog can be used without a pointer.
+
+**Narrow windows.** At 480px and less the two selects stand below their labels; the field and the preview keep their height; the dialog scrolls.
+
+**Words of the dialog**: `Export…` · `Export matching records` · `Export records` · `Where ` · `All records` · `Query` · `Optional: what to make of each record, such as $.map(r => ({id: r.id}))` · `Start from the fields` · `These records have too many fields for this, or too long names. Write a query with those that you want.` · `Clear history` · `Queries you use appear here.` · `Format` · `JSONL, one record per line` · `JSON array` · `CSV, a table with commas` · `TSV, a table with tabs` · `Values that are not there` · `Leave them out` · `Write null` · `Write this value` · `The value must be JSON: text needs double quotes` · `Write texts as they are` · `Texts that begin with = + - @ can run as formulas in a spreadsheet` · `For Excel` · `Preview` · `Write to` · `Cancel` · `Download` · `Export`. An error of the query is `MESSAGE (line N, column N)`, always with both numbers; the messages are in the Queries reference, section 11.
+
+**Roles**
+
+| Element | Roles and attributes |
+|---|---|
+| Query field | `textarea` with `role="combobox"`, `aria-multiline="true"`, label `Query`; the coloured copy is `aria-hidden` |
+| Error of the query | `role="alert"` |
+| Preview | `role="region"`, label `Preview`; it can be focused |
+| Line below the preview | `role="status"` |
+
+**What the demo server shows.** It runs queries itself, by the same reference and the same cases as the program. The preview and the numbers are those of the samples. An export writes no file, as before; it answers with the numbers of outputs, of broken records and of those that were not finished. The queries that were used are kept in memory, by the rules of the filters.
