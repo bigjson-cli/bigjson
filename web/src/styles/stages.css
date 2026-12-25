@@ -1,1 +1,157 @@
-/* The chain of stages above the filter bar, and the tree in the sidebar. Package 2z-f. */
+/* The chain of stages above the filter bar, and the tree in the sidebar. Package 2z-f.
+   Colours come from tokens.css. */
+
+/* --------------------------------------------------------------- the chain */
+.stage-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  min-width: 0;
+  margin-bottom: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.chain-parts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  /* Room for the outline of a focused part. */
+  padding: 2px;
+}
+/* While it is measured whether all of them fit. */
+.chain-parts.full > * {
+  flex: none;
+}
+.chain-part {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+}
+.chain-part:hover {
+  background: var(--bg-hover);
+}
+.chain-part[aria-current="true"] {
+  background: var(--bg-active);
+  font-weight: 600;
+}
+.chain-part .label {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chain-part .count {
+  flex: none;
+  color: var(--text-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.chain-more,
+.chain-sep {
+  flex: none;
+}
+.chain-sep {
+  color: var(--text-muted);
+}
+.chain-editing {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+}
+
+/* ---------------------------------------------------------------- the tree */
+.stages-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 35%;
+  min-height: 0;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+/* The line above the fields is enough between the two. */
+.stages-panel + .fields-head {
+  margin-top: 4px;
+}
+.stage-tree {
+  min-height: 0;
+  margin: 0;
+  padding: 0 0 4px;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+.stage {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding-right: 4px;
+  font-size: 12px;
+}
+.stage:hover {
+  background: var(--bg-hover);
+}
+.stage[aria-current="true"] {
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 0 var(--accent);
+  font-weight: 600;
+}
+.stage:focus-visible {
+  outline-offset: -2px;
+}
+.stage .twist {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 100%;
+  color: var(--text-muted);
+}
+.stage .twist .i {
+  width: 12px;
+  height: 12px;
+}
+.stage[aria-expanded="true"] .twist .i {
+  transform: rotate(90deg);
+}
+.stage .twist.none {
+  visibility: hidden;
+}
+.stage .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stage .count {
+  flex: none;
+  color: var(--text-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+/* Invisible, not gone: the row keeps its width. */
+.stage .more {
+  width: 22px;
+  height: 22px;
+  opacity: 0;
+}
+.stage:hover .more,
+.stage:focus-within .more {
+  opacity: 1;
+}
+/* Without a pointer that can hover, it must be seen. */
+@media (hover: none) {
+  .stage .more {
+    opacity: 1;
+  }
+}

@@ -102,6 +102,8 @@ it('enter applies', async () => {
 it('Ctrl Enter can be caught before the bar', async () => {
   const { session } = await page();
   const enter = vi.spyOn(session, 'enterFilter').mockResolvedValue(true);
+  // The bar of the stages takes the key too, and would apply the text on its way to a stage.
+  vi.spyOn(session.stages, 'next').mockResolvedValue(true);
   const caught = vi.fn((event: Event) => {
     if (!(event as KeyboardEvent).ctrlKey) return;
     event.preventDefault();

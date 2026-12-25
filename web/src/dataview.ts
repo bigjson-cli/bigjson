@@ -11,6 +11,8 @@ import { numberText, renderLine } from './render.ts';
 import { Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
+import { shownText } from './stagebar.ts';
+import { labelOf } from './stages.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** Stands for a record in a container that has none, only an error row. */
@@ -21,6 +23,8 @@ const KEPT_RECORDS = 1_000;
 const KEPT_LINES = 200_000;
 /** So many records are kept in any case. It is more than fit on a screen. */
 const KEPT_ALWAYS = 100;
+/** So much of the label of a stage stands on a button. */
+const LABEL_SHOWN = 60;
 
 /** How far a container is indexed. */
 type Reached = Pick<IndexProgress, 'bytes' | 'records'>;
@@ -375,12 +379,31 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     } else if (place === session.place && scroller.nothing === 'stopped') {
       tellInstead(stoppedText.textContent ?? '', 'Search on', resume);
     } else if (place === session.place && hasNoMatch()) {
-      tellInstead('No record matches the filter', 'Clear the filter', () => session.setFilter(''));
-    } else if (!message.hidden) {
-      const hadFocus = message.contains(document.activeElement);
-      message.hidden = true;
-      if (hadFocus) host.focus();
+      // With an empty bar it is the stage that has nothing, not a filter.
+      if (place?.stage === null || place?.filter?.text !== '') {
+        tellInstead('No record matches the filter', 'Clear the filter', () => session.setFilter(''));
+      } else if (rows?.windows === place.windows && rows?.hasNoMatch) {
+        tellEmptyStage(place);
+      } else {
+        hideMessage(); // its records are not counted yet
+      }
+    } else {
+      hideMessage();
     }
+  }
+
+  function tellEmptyStage({ stages, stage }: Place): void {
+    const above = stages.find(({ id }) => id === stage)?.parent ?? null;
+    const parent = stages.find(({ id }) => id === above);
+    const name = parent ? shownText(labelOf(stages, parent), LABEL_SHOWN) : 'All records';
+    tellInstead('No records are left at this stage', `Back to ${name}`, () => session.stages.show(above));
+  }
+
+  function hideMessage(): void {
+    if (message.hidden) return;
+    const hadFocus = message.contains(document.activeElement);
+    message.hidden = true;
+    if (hadFocus) host.focus();
   }
 
   function tellInstead(text: string, action: string, run: () => void): void {
@@ -441,7 +464,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       scroller.changed(); // the file grew, and now there is a match
     }
   });
-  session.on('frame filter count place', tellState);
+  session.on('frame filter count place stages', tellState);
   session.on('filter place', () => host.classList.toggle('stale', Boolean(session.place?.refused)));
   session.on('place', () => {
     if (session.place) return;
