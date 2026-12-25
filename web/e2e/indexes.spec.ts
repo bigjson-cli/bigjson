@@ -1,8 +1,9 @@
 // Indexes on fields with the real program, on a file that is large enough for them.
-import { appendFileSync, copyFileSync, rmSync } from 'node:fs';
+import { appendFileSync, copyFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { count, dialog, expect, filterBy, matches, openPage, pickSession, saveAs, test } from './page.ts';
-import { large } from './program.ts';
+import { large, type Program } from './program.ts';
 
 const IN_SESSION = ['--session', 'work'];
 /** Two ways to ask the same: the program keeps what it has found for a text. */
@@ -13,6 +14,14 @@ const drawer = (page: Page) => page.locator('#drawer');
 const state = (page: Page, field: string) =>
   drawer(page).locator('.idx-row').filter({ hasText: field }).locator('.idx-state');
 const fromIndex = (page: Page) => page.locator('#st-from-index');
+
+/** The files with the values of indexed fields, in all sessions, and when each was written. */
+function indexFiles(program: Program): string[] {
+  const sessions = join(program.data, 'sessions');
+  const names = readdirSync(sessions, { recursive: true, encoding: 'utf8' });
+  const files = names.filter((name) => name.endsWith('.data')).sort();
+  return files.map((name) => `${name} ${statSync(join(sessions, name)).mtimeMs}`);
+}
 
 /** The records of the file on the screen are all found. */
 const indexed = (page: Page) =>
@@ -56,6 +65,8 @@ test('keeps an index over a new start', async ({ page, run }) => {
   await expect(fromIndex(page)).toHaveText('· index');
   const before = await matches(page);
   await first.stop();
+  const files = indexFiles(first);
+  expect(files.length).toBeGreaterThan(0);
 
   const second = await run({ args: IN_SESSION });
   await openPage(page, second);
@@ -65,6 +76,8 @@ test('keeps an index over a new start', async ({ page, run }) => {
   await page.locator('#viewport').focus();
   await page.keyboard.press('i');
   await expect(state(page, 'level')).toHaveText(/^ready · /);
+  // This file is small enough to be indexed anew before anybody looks. It was not.
+  expect(indexFiles(second)).toEqual(files);
 });
 
 test('follows a growing file with an index', async ({ page, run }, testInfo) => {
