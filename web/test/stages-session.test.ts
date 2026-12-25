@@ -864,6 +864,19 @@ describe('a stage that was deleted is left, whatever becomes of the view above',
     expect(backend.count('view.open')).toBe(asked); // not again and again
   });
 
+  it('a view that "Show in context" has asked for does not come', async () => {
+    const shown = await onSecond();
+    const { session, place, backend, change, counted } = shown;
+    const context = session.showInContext(shown.line(0));
+    await change(remove(2));
+    const wrong = session.setFilter('n >');
+    backend.release();
+    await Promise.all([context, wrong]);
+    await until(() => place.count?.matched === 500, 'the stage above');
+    await counted();
+    expect(place).toMatchObject({ stage: 1, isBroken: false, draft: 'n >' });
+  });
+
   it('what is typed on the way to another stage stays', async () => {
     const { session, stages, place, backend, change } = await onSecond();
     const went = stages.show(null);
@@ -1073,10 +1086,16 @@ it('next stage opens a view when the records are old ones', async () => {
   await change(edit(1, 'n > 899'));
   backend.reply = () => undefined;
   expect(place).toMatchObject({ stage: 1, isDraft: false, filter: { text: 'n > 5' } });
-  expect(await stages.next()).toBe(true);
+  backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
+  const before = backend.count('stages.change');
+  const made = stages.next();
+  await until(() => backend.count('stages.change') > before, 'the request');
+  session.draftFilter('n < 950'); // stays
+  backend.release();
+  expect(await made).toBe(true);
   await counted();
   expect(chain()).toEqual([link('n > 899'), link('n > 5')]);
-  expect(place).toMatchObject({ stage: 2, count: { matched: 100 } });
+  expect(place).toMatchObject({ stage: 2, draft: 'n < 950', count: { matched: 100 } });
 });
 
 it('a filter that is left behind becomes no stage', async () => {
@@ -1254,6 +1273,31 @@ it('a stage that this tab has deleted itself, and never heard of it', async () =
   // Another tab has deleted another one.
   const theirs = await deletes([add(ODD), add('n > 100'), add('n > 200')], 2, 1, remove(2));
   expect(theirs.notices).toEqual([lost, 'The stage n > 100 was deleted in another tab']);
+});
+
+it('a deletion that never reached the server is forgotten', async () => {
+  const { stages, place, backend, change, notices } = await show([add(ODD), add('n > 100', 1)]);
+  await stages.show(2);
+  /** Loses the connection, and waits for the next one. */
+  const lose = async (meanwhile?: StageChange) => {
+    const asked = backend.count('stages.get');
+    backend.lose();
+    if (meanwhile) await change(meanwhile);
+    backend.reply = () => undefined;
+    await until(() => backend.count('stages.get') > asked, 'the next connection');
+    await until(() => place.windows !== null && !place.opening, 'the view');
+    await settle();
+  };
+  backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
+  const deleted = stages.remove(2);
+  await lose();
+  await deleted;
+  expect(place).toMatchObject({ stage: 2, stages: [{ id: 1 }, { id: 2 }] });
+  notices.length = 0;
+  // Now it was another tab.
+  await lose(remove(2));
+  expect(place.stage).toBe(1);
+  expect(notices).toEqual(['The stage n > 100 was deleted in another tab']);
 });
 
 it('a long label is cut in the message', async () => {

@@ -165,8 +165,6 @@ export class Stages {
   readonly #outdated = new WeakSet<Windows>();
   /** The newest view that was asked for here and has not come yet, for each place. */
   readonly #openings = new WeakMap<TabPlace, symbol>();
-  /** Who waits to replace the old records of a place. */
-  readonly #replacing = new WeakMap<TabPlace, symbol>();
   /** Stages that this tab has asked to delete, as long as it has not heard what became of that. */
   readonly #removing = new WeakMap<TabPlace, Set<StageId>>();
   /** How often each file has changed on the disk, … */
@@ -292,11 +290,7 @@ export class Stages {
    * the right ones; when just that has failed, "Try again" stands in their place.
    */
   async #replaceOld(place: TabPlace, isUntried: boolean): Promise<void> {
-    const request = Symbol('replace');
-    this.#replacing.set(place, request);
     while (place.opening) await new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN));
-    if (this.#replacing.get(place) !== request) return;
-    this.#replacing.delete(place);
     // Without a connection all views are gone, and are opened again when it is back.
     const { client } = this.#host;
     if (!place.windows || this.#hasRecords(place) || client.state !== 'open' || !this.#isOpen(place)) return;
