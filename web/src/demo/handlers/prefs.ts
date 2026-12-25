@@ -54,6 +54,9 @@ export default {
   }),
 
   'prefs.set': (change, { server }) => {
+    if (change.key === 'queryUse' || change.key === 'queryStar' || change.key === 'queryClear') {
+      throw new Refusal('internal', 'This version of bigjson cannot do this yet.');
+    }
     const { prefs } = server;
     const kept = server.sessions.current ?? prefs;
     const history = historyAfter(kept.history, change);
@@ -62,7 +65,8 @@ export default {
       return {};
     }
     const { key, value } = change;
-    if (key === ('history' as string) || !Object.hasOwn(prefs, key))
+    // The histories change in steps.
+    if (['history', 'queries'].includes(key) || !Object.hasOwn(prefs, key))
       throw new Refusal('bad_request', `There is no preference \`${key}\`.`);
     Object.assign(prefs, { [key]: value });
     return {};
