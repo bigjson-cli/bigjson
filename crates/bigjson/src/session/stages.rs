@@ -393,6 +393,7 @@ mod tests {
     struct Place {
         files: Files,
         current: Arc<Current>,
+        sessions: SavedSessions,
         folder: TempDir,
         /// The last: the others need it until they end.
         runtime: Runtime,
@@ -425,9 +426,43 @@ mod tests {
             Self {
                 files,
                 current,
+                sessions,
                 folder,
                 runtime,
             }
+        }
+
+        /// The state of the session has these places from now on.
+        fn has_places(&self, places: &[SessionPlace]) {
+            let state = |state: &mut State| state.view.places = places.to_vec();
+            self.current.locked().change(state);
+        }
+
+        /// Begins some work and does something else as soon as that waits for a thread that
+        /// looks for lists. Then the work goes on to its end.
+        fn while_it_looks<T>(&self, work: impl Future<Output = T>, meanwhile: impl FnOnce()) -> T {
+            let records = &self.files.work().records;
+            let count = u32::try_from(records.available_permits()).expect("a few");
+            let held = Arc::clone(records).try_acquire_many_owned(count);
+            let held = held.expect("nobody looks");
+            let mut work = std::pin::pin!(work);
+            self.runtime.block_on(async {
+                let is_ended = work.as_mut().now_or_never().is_some();
+                assert!(!is_ended, "it looked for nothing");
+            });
+            {
+                let _entered = self.runtime.enter();
+                meanwhile();
+            }
+            drop(held);
+            self.runtime
+                .block_on(async { timeout(PATIENCE, work).await.expect("not in time") })
+        }
+
+        /// The tree of a list as the hub has it. `None`: nobody knows one.
+        fn tree_of(&self, file: &File, list: &ContainerPath) -> Option<Vec<Stage>> {
+            let hub = self.files.hub();
+            hub.trees.get(file.id(), list).map(<[_]>::to_vec)
         }
 
         /// Writes a document and opens it.
@@ -501,6 +536,12 @@ mod tests {
 
     fn itself() -> ContainerPath {
         ContainerPath(Vec::new())
+    }
+
+    /// Waits until a file is read to its end, so that it is known which lists it has.
+    fn wait_for_the_index(file: &File) {
+        let itself = file.track(&itself(), &Cancel::new()).expect("it is open");
+        wait_until("the index", || itself.job().container().progress().done);
     }
 
     #[test]
@@ -696,6 +737,134 @@ mod tests {
         });
         assert_eq!(place.files.hub().trees.get(file.id(), &itself()), None);
         assert_eq!(tab.load().unsent_bytes, 0);
+    }
+
+    /// Only "there is no such list" takes a tree away.
+    #[test]
+    fn a_list_that_cannot_be_read_now_keeps_its_tree() {
+        let place = Place::new();
+        let text = r#"{"orders":[1,2]}"#;
+        let file = place.open("a.json", text);
+        wait_for_the_index(&file);
+        let list = orders(text);
+        place.has_places(&[place_in(&file, list.clone(), &[stage(3)])]);
+        let files = &place.files;
+        read_state(files, std::slice::from_ref(&file));
+        let look = |cancel: &Cancel| {
+            let looked = look_for_lists(files, files.work(), cancel, &file, None);
+            place.runtime.block_on(looked).expect("the file is open");
+            files.hub().trees.unproven(file.id())
+        };
+        let stopped = Cancel::new();
+        stopped.cancel();
+        // Nothing was found out, so it is looked for again.
+        assert_eq!(look(&stopped), std::slice::from_ref(&list));
+        assert_eq!(place.tree_of(&file, &list), Some(vec![stage(3)]));
+        assert_eq!(look(&Cancel::new()), []);
+        assert_eq!(place.tree_of(&file, &list), Some(vec![stage(3)]));
+    }
+
+    /// The file of before had no such list, and the one of now has stages in it.
+    #[test]
+    fn a_look_at_the_file_of_before_says_nothing() {
+        let place = Place::new();
+        let new = r#"{"more":true,"orders":[1,2]}"#;
+        let file = place.open("a.json", r#"{"orders":[1,2]}"#);
+        wait_for_the_index(&file);
+        let list = orders(new);
+        place.has_places(&[place_in(&file, list.clone(), &[stage(3)])]);
+        let files = &place.files;
+        read_state(files, std::slice::from_ref(&file));
+        let cancel = Cancel::new();
+        let look = look_for_lists(files, files.work(), &cancel, &file, None);
+        let looked = place.while_it_looks(look, || {
+            fs::write(file.path(), new).expect("a file");
+            files.reload(file.id(), None).expect("it is read again");
+            files.hub().trees.put(file.id(), &list, vec![stage(5)]);
+        });
+        looked.expect("the trees are looked at");
+        assert_eq!(place.tree_of(&file, &list), Some(vec![stage(5)]));
+    }
+
+    /// Saves places that only a tab knows.
+    async fn save_from(place: &Place, file: &Arc<File>, places: &[SessionPlace]) {
+        let open = HashMap::from([(shown_path(file.path()), Arc::clone(file))]);
+        let view = SessionView {
+            active: None,
+            places: places.to_vec(),
+        };
+        let work = place.files.work();
+        before_save(&place.files, work, &Cancel::new(), &open, &view).await;
+    }
+
+    #[test]
+    fn a_tree_of_a_tab_is_not_taken_for_a_closed_file() {
+        let place = Place::new();
+        let file = place.open("a.json", "[1]");
+        let places = [place_in(&file, itself(), &[stage(3)])];
+        place.while_it_looks(save_from(&place, &file, &places), || {
+            place.files.close(file.id()).expect("it is open");
+        });
+        assert_eq!(place.tree_of(&file, &itself()), None);
+        assert_eq!(place.files.hub().trees.lists_of(file.id()), 0);
+    }
+
+    /// The hub holds that no parent stands behind its children, whoever sends a tree.
+    #[test]
+    fn a_tree_of_a_tab_is_made_sound() {
+        let place = Place::new();
+        let file = place.open("a.json", "[1]");
+        let below = |parent: u32, id| Stage {
+            parent: Some(StageId(parent)),
+            ..stage(id)
+        };
+        let blank = Stage {
+            text: " ".to_owned(),
+            ..stage(6)
+        };
+        let strange = [
+            below(2, 1),
+            stage(2),
+            stage(2),
+            below(2, 4),
+            blank,
+            stage(0),
+        ];
+        let places = [place_in(&file, itself(), &strange)];
+        let saved = save_from(&place, &file, &places);
+        place.runtime.block_on(saved);
+        let sound = vec![stage(2), below(2, 4)];
+        assert_eq!(place.tree_of(&file, &itself()), Some(sound));
+    }
+
+    /// `Save as session…` keeps the files open: they belong to another session then.
+    #[test]
+    fn a_state_of_another_session_is_not_taken() {
+        let place = Place::new();
+        let file = place.open("a.json", "[1]");
+        place.has_places(&[place_in(&file, itself(), &[stage(3)])]);
+        let next = place.sessions.create("b", State::default());
+        let (notices, _) = tokio::sync::mpsc::unbounded_channel();
+        let next = next.expect("a session");
+        let next = Arc::new(Current::new(next, None, None, &Hooks::default(), notices));
+        std::thread::scope(|scope| {
+            let turn = place.current.trees_turn();
+            let read = scope.spawn(|| read_state(&place.files, std::slice::from_ref(&file)));
+            wait_until("somebody who waits", || {
+                read.is_finished() || place.current.waits() > 0
+            });
+            let _entered = place.runtime.enter();
+            place.files.restore(&next);
+            drop(turn);
+            read.join().expect("no panic");
+        });
+        let is_new = place
+            .files
+            .current()
+            .is_some_and(|it| Arc::ptr_eq(&it, &next));
+        assert!(is_new, "the other session is not open");
+        assert_eq!(place.tree_of(&file, &itself()), None);
+        assert!(!place.files.hub().trees.is_state_read(file.id()));
     }
 
     /// The add of a page that is behind: its list has moved while the filter was compiled.

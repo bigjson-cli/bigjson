@@ -1162,3 +1162,65 @@ fn trees_of_a_state_stay_until_the_index_has_ended() {
     assert_eq!(texts(&get(&mut tab, file, &orders)), ["a == 1"]);
     assert_eq!(kept(&mut tab, &path), [(orders, true), (top(), false)]);
 }
+
+/// A list is as little there for its stages as it is for a view, and no page shows stages
+/// without a view of their list.
+#[test]
+fn a_list_that_the_index_has_not_reached() {
+    let place = Place::new();
+    let path = place.write("p/x.json", TWO_LISTS);
+    let sessions = place.path("p/sessions");
+    let folder = sessions.to_str().expect("a path").to_owned();
+    let orders = member(TWO_LISTS, "orders");
+    let mut state = state_of("one", &["./x.json"]);
+    let stages = json!([{ "id": 1, "text": "a == 1" }]);
+    let places = [with_tree("./x.json", &orders, &stages, 1)];
+    state["view"] = json!({ "active": "./x.json", "places": places });
+    forge(&sessions, "one-12345678", &state);
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let args = ["--session-dir", &*folder, "--session", "one"];
+    let server = place.start_with(&args, hooks);
+    let _open = OpenAtEnd(gate.clone());
+    let (mut tab, hello) = server.greeted_tab();
+    let file = &hello["files"][0];
+    let open = json!({ "file": file["id"], "container": orders, "spec": null });
+    let steps = [
+        json!({ "kind": "add", "text": "b == 1", "parent": 1 }),
+        json!({ "kind": "edit", "stage": 1, "text": "a == 2" }),
+        json!({ "kind": "rename", "stage": 1, "name": "errors" }),
+    ];
+    let as_a_view = refused(&mut tab, "view.open", open.clone());
+    assert_eq!(as_a_view["code"], "container_gone");
+    for step_of in &steps {
+        let error = refused(
+            &mut tab,
+            "stages.change",
+            step(file, &orders, step_of.clone()),
+        );
+        assert_eq!(error["code"], as_a_view["code"], "{step_of}");
+        assert_eq!(error["message"], as_a_view["message"], "{step_of}");
+    }
+    // What the state has stays, and is told.
+    assert_eq!(texts(&get(&mut tab, file, &orders)), ["a == 1"]);
+    save(&mut tab, &path, &[place_in(&path, &top(), 0.0)]);
+    assert_eq!(
+        kept(&mut tab, &path),
+        [(top(), false), (orders.clone(), true)]
+    );
+
+    gate.open();
+    tab.indexed(file);
+    tab.ask("view.open", open);
+    for step_of in steps {
+        change(&mut tab, file, &orders, step_of);
+    }
+    let tree = json!([
+        { "id": 1, "name": "errors", "text": "a == 2" },
+        { "id": 2, "parent": 1, "text": "b == 1" },
+    ]);
+    assert_eq!(get(&mut tab, file, &orders), tree);
+}
