@@ -5,6 +5,7 @@
 thread_local! {
     static DONE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MOST: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+    static LIMITS: std::cell::Cell<Option<Limits>> = const { std::cell::Cell::new(None) };
 }
 
 /// Tells of steps in a loop: tokens, brackets, fields, or characters of names.
@@ -27,4 +28,24 @@ pub(super) fn steps_of(most: usize, run: impl FnOnce()) -> usize {
     run();
     MOST.set(usize::MAX);
     DONE.get()
+}
+
+/// The steps, the letters of names and the depth.
+type Limits = (usize, usize, usize);
+
+/// The limits that a test sets for what is known of a value.
+pub(super) fn limits() -> Option<Limits> {
+    #[cfg(test)]
+    return LIMITS.get();
+    #[cfg(not(test))]
+    None
+}
+
+/// Runs something with other limits.
+#[cfg(test)]
+pub(super) fn with_limits<T>(limits: Limits, run: impl FnOnce() -> T) -> T {
+    LIMITS.set(Some(limits));
+    let result = run();
+    LIMITS.set(None);
+    result
 }

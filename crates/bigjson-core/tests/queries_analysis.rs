@@ -1196,13 +1196,10 @@ fn a_long_text_fits_the_stack() {
         (
             "objects without an end",
             filled("$", ".map(r=>({b:r.b}))", ".map(r=>r.b."),
-            Some("map(f)"),
+            // Nobody has followed it to its start, so nothing is said of it.
+            None,
         ),
-        (
-            "functions",
-            filled("$.map(r=>", "r.map(r=>", "r."),
-            Some("map(f)"),
-        ),
+        ("functions", filled("$.map(r=>", "r.map(r=>", "r."), None),
         (
             "functions with other names",
             filled("$.map(r=>", "r.map(q=>", "r."),
@@ -1478,6 +1475,7 @@ fn patterns_are_as_the_reader_has_them() {
             tested(&[&many(16)[..], &["/(/"]].concat()),
             tested(&[&long]),
             tested(&[&longer]),
+            tested(&[&long, "/é𝒳😀-ab/", "/é+b/smxi", "/€{2}/x", "/x/", "/é/i"]),
             tested(&["/(/", &longer]),
             // Behind a pattern stands what the text says of the place.
             "$.map(r => [/é+/.test(r.a), x])".to_owned(),

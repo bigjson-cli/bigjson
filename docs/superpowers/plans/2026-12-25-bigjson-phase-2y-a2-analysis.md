@@ -82,3 +82,19 @@ Files: those of task 2, `src/query/analysis/{work,tests}.rs`.
 | `a_text_that_is_too_long_is_not_read` | 400,000 bytes, 256 KiB of white space and more | the error alone |
 
 Commit: `fix: bound the work of an analysis and offer nothing where nothing fits`
+
+## Task 4: what the second review found
+
+- **A spent budget or depth** makes offers fewer and never wrong: what is not found out to its end is `Unsure`, which is not the same as nothing known. No member, no method and no value is offered from it.
+- **Two accounts:** steps, which grow with the tokens and the number of fields, and letters of names, which cost little.
+- **A profile** is no longer hashed by its whole names, and names that lack a letter of the typed part are passed over fast. So nothing is kept between calls and `analyze` stays as it is.
+- **Cheap patterns** are comments, with the characters outside ASCII in them.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_spent_budget_offers_nothing_wrong` | a member that a later one hides, behind doubled spreads and behind 199 steps | the right member or nothing |
+| `fewer_offers_are_no_other_ones` (proptest) | random chains of steps, with little budget and depth | each offer is one of those with all of the budget, with the same detail |
+| `the_work_grows_with_the_text`, `the_work_grows_with_the_names` | a long member that is asked for often; names in many functions with names of 4 KB in the profile | steps in proportion to the text and the number of fields |
+| `no_other_letter_is_ascii_in_lower_case` | every character | `İ` and the Kelvin sign alone |
+
+Commit: `fix: offer nothing wrong when the budget of an analysis is spent`

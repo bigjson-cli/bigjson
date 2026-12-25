@@ -5,6 +5,8 @@
 
 use std::cell::OnceCell;
 
+use memchr::memchr2;
+
 use super::super::hint::{FUNCTIONS, FunctionKind, METHODS, MethodKind, is_group, kinds};
 use super::super::lexer::Lexical;
 use super::super::tree::Method;
@@ -495,7 +497,11 @@ impl<'a> Offers<'a> {
             if self.fit(name).is_none() {
                 continue;
             }
-            let detail = self.describe(&self.finder.known_from(source, 1));
+            let known = self.finder.known_from(source, 1);
+            if known == Known::Unsure {
+                continue;
+            }
+            let detail = self.describe(&known);
             if dot.is_none() {
                 let insert = format!("{}]", self.as_text(name));
                 self.offer(CompletionKind::Field, name, || {
@@ -522,7 +528,7 @@ impl<'a> Offers<'a> {
     /// The type of a value, and how many records have it when the profile tells that.
     fn describe(&self, known: &Known) -> String {
         match known {
-            Known::Nothing => String::new(),
+            Known::Nothing | Known::Unsure => String::new(),
             Known::Object(_) => "obj".to_owned(),
             Known::List(_) => "arr".to_owned(),
             Known::Field(node) => {
@@ -778,6 +784,22 @@ impl Needle {
 
     /// Whether a part of a word begins with it that is not the first one.
     fn is_held(&self, word: &str) -> bool {
+        // A profile can have 40 MB of names. The many that lack a letter of the typed part are
+        // passed over at the speed of the memory.
+        let some = [
+            self.letters.last(),
+            self.letters.get(self.letters.len() / 2),
+        ];
+        if some
+            .into_iter()
+            .flatten()
+            .any(|letter| lacks(word, *letter))
+        {
+            return false;
+        }
+        if word.is_ascii() {
+            return self.is_held_in_ascii(word.as_bytes());
+        }
         // It is shorter than the word. A letter has at most four times the bytes in lower case.
         if self.letters.is_empty() || self.letters.len() > 4 * word.len() {
             return false;
@@ -810,11 +832,63 @@ impl Needle {
         }
         false
     }
+
+    /// The same for nearly all names, without a list of their parts.
+    fn is_held_in_ascii(&self, word: &[u8]) -> bool {
+        let length = self.letters.len();
+        if length == 0 || length >= word.len() {
+            return false;
+        }
+        let mut same = 0;
+        for (at, byte) in word.iter().enumerate() {
+            count(1);
+            let letter = char::from(byte.to_ascii_lowercase());
+            while same > 0 && self.letters[same] != letter {
+                same = self.again[same - 1];
+            }
+            same += usize::from(self.letters[same] == letter);
+            if same == length {
+                // Where it begins, and what stands before that.
+                let start = at + 1 - length;
+                let before = start.checked_sub(1).map(|before| word[before]);
+                let is_part = before.is_some_and(|before| {
+                    matches!(before, b'_' | b'-')
+                        || before.is_ascii_lowercase() && word[start].is_ascii_uppercase()
+                });
+                if is_part {
+                    return true;
+                }
+                same = self.again[same - 1];
+            }
+        }
+        false
+    }
+}
+
+/// Whether a word surely lacks a letter, which is in lower case. `false` says nothing.
+fn lacks(word: &str, letter: char) -> bool {
+    match u8::try_from(letter) {
+        // `K` for Kelvin and `İ` have these in lower case, and are not ASCII.
+        Ok(b'k' | b'i') if !word.is_ascii() => false,
+        Ok(byte) if byte.is_ascii() => {
+            memchr2(byte, byte.to_ascii_uppercase(), word.as_bytes()).is_none()
+        }
+        _ => word.is_ascii(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_other_letter_is_ascii_in_lower_case() {
+        let others = ('\u{80}'..=char::MAX).filter(|letter| {
+            let mut lower = letter.to_lowercase();
+            lower.any(|letter| letter.is_ascii())
+        });
+        assert_eq!(others.collect::<String>(), "\u{130}\u{212a}");
+    }
 
     #[test]
     fn a_word_fits_at_its_parts() {
@@ -836,6 +910,16 @@ mod tests {
             ("xa_a_ab", "a_ab", Some(Fit::Holds)),
             ("aa-aab", "aab", Some(Fit::Holds)),
             ("x_aaab", "aab", None),
+            ("a_KEY", "key", Some(Fit::Holds)),
+            ("aKEY-é", "key", Some(Fit::Holds)),
+            ("aKEY", "ey", None),
+            ("a_b", "é", None),
+            // The Kelvin sign is a `k` in lower case.
+            ("a_\u{212a}b", "kb", Some(Fit::Holds)),
+            ("a_kb", "\u{212a}b", Some(Fit::Holds)),
+            ("é_b\u{212a}", "bk", Some(Fit::Holds)),
+            ("é_b\u{212a}", "bx", None),
+            ("é_B", "b", Some(Fit::Holds)),
             // Two letters in lower case.
             ("a_İb", "i̇b", Some(Fit::Holds)),
         ] {

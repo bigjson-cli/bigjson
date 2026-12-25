@@ -445,18 +445,17 @@ impl<'a> Structure<'a> {
         Some((arrow + 1, (*self.ends.get(arrow)?)?))
     }
 
-    /// Where the part of a list, an object or a call ends that begins at a token: at the
-    /// next comma that stands directly in it, or at `end`.
-    pub(super) fn end_of_part(&self, first: usize, end: usize) -> usize {
-        let mut at = first;
-        while at < end {
+    /// Where the part of an object ends that begins at a token: at the next comma that stands
+    /// directly in it, or at `end`. And how many tokens were looked at: what stands in inner
+    /// brackets is passed over.
+    pub(super) fn end_of_part(&self, first: usize, end: usize) -> (usize, usize) {
+        let (mut at, mut steps) = (first, 0);
+        while at < end && self.symbol(at) != Some(",") {
             count(1);
-            if self.symbol(at) == Some(",") {
-                return at;
-            }
+            steps += 1;
             at = self.partner(at).filter(|close| *close > at).unwrap_or(at) + 1;
         }
-        end
+        (at.min(end), steps)
     }
 }
 

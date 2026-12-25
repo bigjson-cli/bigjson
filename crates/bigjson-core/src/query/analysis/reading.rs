@@ -21,7 +21,7 @@ const REMEMBERED_MAX: usize = 256;
 /// The bytes of all of them together, with their messages.
 const REMEMBERED_MAX_BYTES: usize = 1024 * 1024;
 
-/// The flags that a pattern can have, the cheap ones first.
+/// The flags that a pattern can have.
 const FLAGS: &str = "smxi";
 
 /// What was read of a text.
@@ -163,38 +163,42 @@ fn check(literal: &str, source: &str, flags: &str) -> Option<String> {
     message
 }
 
-/// The text with a cheap pattern in place of each known one. Every character keeps its
-/// length in UTF-8 and in UTF-16, so all places stay.
+/// The text with a cheap pattern in place of each known one. Each has the length of the real
+/// one in UTF-8 and in UTF-16, so all places stay.
 fn lightened(text: &str, patterns: &[Known]) -> String {
     let mut light = String::with_capacity(text.len());
     let mut at = 0;
     for pattern in patterns {
         light.push_str(&text[at..=pattern.start]);
         let source = &text[pattern.start + 1..pattern.flags - 1];
-        // What is wrong with a pattern is a sign or a flag, and both are ASCII.
-        let mut is_bad = pattern.message.is_some();
-        light.extend(source.chars().map(|character| {
-            if !character.is_ascii() {
-                character
-            } else if std::mem::take(&mut is_bad) {
-                '('
-            } else {
-                'a'
-            }
-        }));
-        light.push('/');
+        let flags = &text[pattern.flags..pattern.end];
+        let others = source.chars().filter(|character| !character.is_ascii());
+        let count = source.chars().filter(char::is_ascii).count();
         if pattern.message.is_some() {
-            // They can be what is wrong.
-            light.push_str(&text[pattern.flags..pattern.end]);
+            // What is wrong with it is a sign, which is ASCII, or a flag.
+            light.push_str(if count > 0 { "(" } else { "" });
+            light.extend(others);
+            light.extend(std::iter::repeat_n('a', count.saturating_sub(1)));
+            light.push('/');
+            light.push_str(flags);
         } else {
-            // A sound pattern has each at most once.
-            light.push_str(&FLAGS[..pattern.end - pattern.flags]);
+            // Only the length of the whole counts, so it needs no flags.
+            let count = count + flags.len();
+            // A comment is the cheapest pattern.
+            let start = if count >= COMMENT.len() { COMMENT } else { "" };
+            light.push_str(start);
+            light.extend(others);
+            light.extend(std::iter::repeat_n('a', count - start.len()));
+            light.push('/');
         }
         at = pattern.end;
     }
     light.push_str(&text[at..]);
     light
 }
+
+/// Makes a comment of all that stands behind it in a pattern.
+const COMMENT: &str = "(?x)#";
 
 #[cfg(test)]
 thread_local! {
@@ -265,10 +269,12 @@ mod tests {
     #[test]
     fn a_cheap_pattern_stands_for_a_known_one() {
         for (text, expected) in [
-            (r"[/\pL[/]é😀{9}/is, 1]", "[/aaaaaaé😀aaa/sm, 1]"),
-            ("[/a/, /é(b/i, /c(/]", "[/a/, /é(a/i, /c(/]"),
+            (r"[/\pL[/]é😀{9}/is, 1]", "[/(?x)#é😀aaaaaa/, 1]"),
+            ("[/a/, /é(b/i, /c(/]", "[/a/, /(éa/i, /c(/]"),
             ("[/é/g]", "[/é/g]"),
-            ("`${/a+/xims}`", "`${/aa/smxi}`"),
+            ("[/é/ii]", "[/é/ii]"),
+            ("[/éb+/i]", "[/éaaa/]"),
+            ("`${/a+/xims}`", "`${/(?x)#a/}`"),
         ] {
             assert_eq!(lightened(text, &check_patterns(text)), expected);
         }
