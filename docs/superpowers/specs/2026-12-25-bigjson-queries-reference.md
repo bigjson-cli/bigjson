@@ -384,7 +384,7 @@ The record is `{"n": [3, 1, 2], "t": ["a", "b", "a"], "s": "Ab, cd", "p": " x ",
 |---|---|
 | `Number(x)` | a number as it is. A text, without white space around it, that has the format `numeric` of Conditions: that number, as calculated. `true` is 1, `false` is 0. Anything else, also `""` and `null`: not there |
 | `String(x)` | a text as it is; a number as written; `"true"`, `"false"`, `"null"`; a list or an object as its JSON; not there stays not there |
-| `` `…${x}…` `` | each `x` as by `String`. When one of them is not there, the whole text is not there; `${r.a ?? ""}` prevents that |
+| `` `…${x}…` `` | each `x` as by `String`. The parts are worked out from the left, and the first one that is not there ends it: the whole text is not there, and the parts behind it are not worked out; `${r.a ?? ""}` prevents that |
 | `Object.keys(o)`, `Object.values(o)`, `Object.entries(o)` | for an object, lists in the order of its members; an entry is `[name, value]`. For anything else, a list too: not there |
 | `Object.fromEntries(l)` | the object of a list of entries, each a list that begins with a text. A later name replaces an earlier one. Not there when `l` is no list or one entry is something else |
 | `JSON.parse(s)` | the value of a text that is valid JSON; numbers keep their digits. Otherwise not there |
@@ -449,7 +449,7 @@ A query is run on one record at a time, and no step sees another record.
 
 ## 11. Errors
 
-`X` is a token as typed, a text with its quotes; a template in a wrong place stands there, and is marked, with its first run of characters and the backquotes beside it: `` `x `` for `` `x${1}` ``, `` `x` `` for `` `x` ``. Its `${` and `}` are tokens for what stands inside. The quotes of a message stand around that: `Unexpected ""a""`. One error at a time, in the order of the Conditions reference, 12: the problem of a token whose place begins leftmost; otherwise the first place that does not fit; and after that, for a table, the columns. Tokens that cannot be read are those of the first six rows below, a character that starts no token (`#`, `@`, `\`, a control character), and the seventeenth pattern; every other message comes from the reader of the grammar. Of several problems the one that begins leftmost is the error. A text, a template, a pattern or a comment that is never closed, and a text that a line break ends, begins with its first character, so it goes before everything that is wrong inside of it: `` `a${r.b` `` without its `}` is an outer template that is not closed, and `"a\qb` without its quote a missing quote. To find the end of a template the reading goes on behind what cannot be read: behind the character, the escape or the closed literal, and at the line break that ends a text. What is never closed takes the rest of the text with it. Of one pattern there is one message, the first of these: it is the seventeenth; a flag; a repeated flag; what comes first in the pattern itself, read from the left, where a bracket that is not closed is seen at the end only. A `\` before a digit is a back-reference, also in `[…]`. "End" is the length of the text without the white space and the comments at its end.
+`X` is a token as typed, a text with its quotes; a template in a wrong place stands there, and is marked, with its first run of characters and the backquotes beside it: `` `x `` for `` `x${1}` ``, `` `x` `` for `` `x` ``. Its `${` and `}` are tokens for what stands inside. The quotes of a message stand around that: `Unexpected ""a""`. One error at a time, in the order of the Conditions reference, 12: the problem of a token whose place begins leftmost; otherwise the first place that does not fit; and after that, for a table, the columns. Tokens that cannot be read are those of the first six rows below, a character that starts no token (`#`, `@`, `\`, a control character), and the seventeenth pattern; every other message comes from the reader of the grammar. Of several problems the one that begins leftmost is the error. A text, a template, a pattern or a comment that is never closed, and a text that a line break ends, begins with its first character, so it goes before everything that is wrong inside of it: `` `a${r.b` `` without its `}` is an outer template that is not closed, and `"a\qb` without its quote a missing quote. To find the end of a template the reading goes on behind what cannot be read: behind the character, the escape or the closed literal, and at the line break that ends a text. What is never closed takes the rest of the text with it. Of one pattern there is one message, the first of these: it is the seventeenth; a flag; a repeated flag; what comes first in the pattern itself, read from the left, where a bracket that is not closed is seen at the end only. A `\` before a digit is a back-reference, also in `[…]`; one by a name, `\k<a>`, is a pattern that is not valid. "End" is the length of the text without the white space and the comments at its end.
 
 | Message | When | Span |
 |---|---|---|
@@ -459,11 +459,11 @@ A query is run on one record at a time, and no step sees another record.
 | the messages of the Conditions reference, 14.5 | a pattern | the literal |
 | `"01" is not a number. Write it as JSON does: 1, 0.5, 1e3` | also `.5`, `0x10`, `1_000`, `10n`: the number as far as it can be read, and the run of letters, digits, `_` and `.` that touches it | all of it |
 | `"1e400" is too large for a number` | | the number |
-| `Unexpected "X"` | a character that starts no token; one of `; ** & \| ^ ~ << >>` anywhere in a function, in place of `Missing …` and `Expected a value …`; where a member of an object must begin, a token that begins none: `{5: 1}`, `{a: 1, , b: 2}`; and a token where none fits and no other message does | it |
+| `Unexpected "X"` | a character that starts no token; one of `; ** & \| ^ ~ << >>` anywhere in a function and behind the name of a step, in place of `Missing …` and `Expected a value …`; where a member of an object must begin, a token that begins none: `{5: 1}`, `{a: 1, , b: 2}`; and a token where none fits and no other message does | it |
 | `Expected a query such as $.map(r => r.id)` | the first token is not `$` | it |
 | `"X" is no step. The steps are filter, map and flatMap, and each works on one record by itself` | `$.sort(…)`, `$.reduce(…)`, `$.length` | the word |
 | `Expected .filter(…), .map(…) or .flatMap(…)` | something other than a `.` directly behind `$`; something other than a word behind the `.` of a step | the token, or end |
-| `Expected a function such as r => r.id` | the argument of a step or of a method that takes a function is none, or there is none. Whatever stands there, this message goes before that of the token itself: `.map(function…`, `.map(Math.pow)`, `.map(;)`; the next row is the only other one | its first token, or the `)`, or end |
+| `Expected a function such as r => r.id` | the argument of a step or of a method that takes a function is none, or there is none. Whatever stands there, this message goes before that of the token itself: `.map(function…`, `.map(Math.pow)`, `.map(Number.max)`, `.map(Number + 1)`, `.map(;)`; the next row is the only other one | its first token, or the `)`, or end |
 | `Write a function here, such as x => Number(x)` | the name of a function alone: `.map(Number)`, `.map(Math.floor)`, before `)`, `,` or the end of the text | the name |
 | `A function takes plain names, such as r => r.id` | `() =>`, `({a}) =>`, `([a]) =>`, `(a = 1) =>`, `(a,) =>`, `a$b =>`, `$x =>` | the first token that does not fit |
 | `"in" cannot be a name` | a word that section 3 keeps, and that is none of a statement, as a name of a function | the word |
@@ -474,7 +474,7 @@ A query is run on one record at a time, and no step sees another record.
 | `Expected a value after "X"` | nothing, or a token that begins no value, where one must stand: `r.a +`, `[1, , 2]`, `Math.max(...r.l)` | the token found there, or end |
 | `Expected a name after "."` | behind `.` or `?.` of a value, not of a step; the message has the `.` for both | the `.` or `?.` |
 | `Missing "X"` | a bracket, `:` or `(` that must come. In `{…}` a word is short for `a: a` only before `,` or `}` and when it can be a name, otherwise the `:` is missing: `{r.a}`, `{null}`, `{a$b}`. The name of a function in a value needs its `(`: `r => Number`. When the text ends inside of an object where a member or a `,` could come, the `}` is missing; directly behind a word that begins a member it is the `:`: `({a`. Only objects have this rule: when the text ends behind `[`, behind the `(` of a call, or behind a `,` there, a value is expected | the token found there, or end |
-| `Unknown name "X".` + hint | `x.id`, `a$b`. Also: with a `-` that touches it and the member before it, so not in `r.a -b`, ` Write r["user-agent"] for a name with a hyphen` stands in place of the hint. In front stands the path as it is typed, from its first token to the one before the last `.` or `?.`: `r.items[0]["user-agent"]`, and `r["user-agent"]` for `r?.user-agent`. In the brackets stands the whole run from that member on: letters, digits, `_`, `$`, and each `-` between two of them: `x-forwarded-for` | the word |
+| `Unknown name "X".` + hint | `x.id`, `a$b`. Also: with a `-` that touches it and the member before it, so not in `r.a -b`, ` Write r["user-agent"] for a name with a hyphen` stands in place of the hint. In front stands the path as it is typed, from its first token up to the last `.` or `?.`, with its parentheses, and with the blanks and comments in it: `(r)["a-b"]`, `r ["a-b"]` for `r .a-b`, `r.items[0]["user-agent"]`, and `r["user-agent"]` for `r?.user-agent`. In the brackets stands the whole run from that member on: letters, digits, `_`, `$`, and each `-` between two of them: `x-forwarded-for` | the word |
 | `Unknown method "X".` + hint | `x.foo(…)` | the word |
 | `Unknown function "X".` + hint | `foo(…)`, `Math.pow(…)`, `Object.assign(…)`, `Number.isInteger(…)`: `X` with what stands before the dot. Also without a `(`: `Math.PI`, `String.raw`, and `Math` alone | the words |
 | `"slice" is written slice(from, to)` | a wrong number of arguments, by the table "Signatures"; a step is a method here, `$.map(f, 1)` | the word, with what stands before its dot in a function |
@@ -482,7 +482,7 @@ A query is run on one record at a time, and no step sees another record.
 | `A regular expression can stand only in /…/.test(text)` | | the literal |
 | `Put ( ) around one of the comparisons` | `a < b < c` | the second operator |
 | `Put ( ) around "??" or around "X"` | `a ?? b \|\| c`; before a `??` the `X` is the operator nearest to it: `&&` in `a \|\| b && c ?? d` | the second operator |
-| `Nothing can be set in a query. Use == to compare` | `=`, `+=`, `++` and the like, wherever they stand in a function but among its names | the operator |
+| `Nothing can be set in a query. Use == to compare` | `=`, `+=`, `++` and the like, wherever they stand in a function but among its names, and behind the name of a step: `$.map = r` | the operator |
 | `"X" is not part of this language: a query has no statements` | `const let var if else for while do return function class switch throw try new delete await async yield` where a value or a name is expected | the word |
 | `Use is(x, "string") in place of typeof` | `typeof`, `instanceof`, also behind a value | the word |
 | `The names in an object are fixed. Use Object.fromEntries for others` | `{[x]: 1}` | the `[` |
@@ -499,7 +499,7 @@ A query is run on one record at a time, and no step sees another record.
 ### 11.1 The order inside of a function
 
 - The arguments of a call are read before they are counted, so an error inside of them comes first: `r.s.at(x, 1)` is `Unknown name "x"`. The arguments of a step are read and counted as those of a method.
-- A word before a `(` is the name of a function, also when it is a name that holds there: `r(1)` is `Unknown function "r"`. `in`, `true`, `false`, `null` and `undefined` are none, `typeof` and the words of statements keep their own messages, so `null(1)` is `Missing ")"`. `Math.` without a word is `Unknown function "Math"`. Only `Number String JSON Object Array Math` stand before a dot in the name of a function: `Date.parse(…)` is `Unknown name "Date"`.
+- A word before a `(` is the name of a function, also when it is a name that holds there: `r(1)` is `Unknown function "r"`. `in`, `true`, `false`, `null` and `undefined` are none, `typeof` and the words of statements keep their own messages, so `null(1)` is `Missing ")"`. `Math.` without a word is `Unknown function "Math"`. Only `Number String JSON Object Array Math is` stand before a dot in the name of a function; a name with one of them that is not known is an unknown function with or without its `(`: `Number.max`, `is.a`. But `Date.parse(…)` is `Unknown name "Date"`.
 - The type of `is` is looked at after the arguments were read and counted: `is(r.a, string)` is `Unknown name "string"`, and `is(r.a, "strin", 1)` a wrong number.
 - In `{…}` a `$` or a word that begins with `$` gives its own message before `,` or `}`, and is otherwise a word whose `:` is missing. For a word of a statement the `:` is missing in any case: `{delete}`.
 - `Nothing can be set in a query …` goes before `Unexpected …`, `Missing …` and `Expected a value …`: `{= 1}`, `{a = 1}`.
@@ -613,7 +613,7 @@ A limit that a record breaks ends the work on that record only. The next one is 
 
 ### 14.1 What a step of work is
 
-One for each part of the query that is worked out, each time it is: a literal, a name, an access, an operator, a call, a list, an object. One for each item or member that a method, a function, `...`, `==` or `in` goes over. One for each KiB begun of a text or of JSON that is read through: decoding, comparing, searching, changing the case. One for each 32 bytes begun of a text that is made. A search with a regular expression counts by the units of `Watch` in `src/cond/watch.rs`; the demo counts one for each KiB. The program and the demo server need not agree on the exact number, so no case comes closer to the limit than a factor of 3.
+One for each part of the query that is worked out, each time it is: a literal, a name, an access, an operator, a call, a list, an object. One for each item or member that a method, a function, `...`, `==` or `in` goes over; `some`, `every`, `find` and `includes` end at the item that decides, and those behind it cost nothing. One for each KiB begun of a text or of JSON that is read through: decoding, comparing, searching, changing the case. One for each 32 bytes begun of a text that is made. A search with a regular expression counts by the units of `Watch` in `src/cond/watch.rs`; the demo counts one for each KiB. The program and the demo server need not agree on the exact number, so no case comes closer to the limit than a factor of 3.
 
 ### 14.2 Memory
 
@@ -723,14 +723,14 @@ A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `
 
 | What the case gives | `js: true` | `js: false` | Total |
 |---|---|---|---|
-| `expect`, JSONL | 284 | 283 | 567 |
+| `expect`, JSONL | 285 | 298 | 583 |
 | `expect`, JSON | 0 | 9 | 9 |
 | `expect`, CSV | 0 | 60 | 60 |
 | `expect`, TSV | 0 | 8 | 8 |
-| `error` | 0 | 273 | 273 |
-| Total | 284 | 633 | 917 |
+| `error` | 0 | 291 | 291 |
+| Total | 285 | 666 | 951 |
 
-8 cases have broken records, and 8 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
+8 cases have broken records, and 9 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
 
 ### 17.2 The generated outputs
 
