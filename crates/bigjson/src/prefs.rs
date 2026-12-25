@@ -500,6 +500,12 @@ impl State {
     }
 }
 
+/// The entries with a star, with which a new session starts.
+pub(crate) fn starred(mut history: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
+    history.retain(|entry| entry.starred);
+    history
+}
+
 /// Drops the oldest entries without a star, until neither they are too many nor
 /// all texts together too long.
 fn drop_oldest(history: &mut Vec<HistoryEntry>, list: List) {

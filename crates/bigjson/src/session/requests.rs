@@ -28,7 +28,7 @@ use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
 use crate::files::convert::record_offset;
-use crate::files::{Ended, File, Hub, ReadAgain, Track, View};
+use crate::files::{Ended, File, Histories, Hub, ReadAgain, Track, View};
 use crate::protocol::{
     ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
     FileReload, FsLocate, HelloAnswer, Limits, Prefs, PrefsSet, ProfileGet, ViewClose, ViewHint,
@@ -526,14 +526,18 @@ impl Context {
     }
 }
 
-/// While a session is open, its history takes the place of the user's own.
+/// While a session is open, its histories take the place of the user's own.
 pub(super) fn prefs(app: &App) -> Prefs {
     let own = app.store.prefs();
     match app.files.current() {
-        Some(current) => Prefs {
-            history: current.history(),
-            ..own
-        },
+        Some(current) => {
+            let Histories { filters, queries } = current.histories();
+            Prefs {
+                history: filters,
+                queries,
+                ..own
+            }
+        }
         None => own,
     }
 }

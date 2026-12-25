@@ -25,13 +25,13 @@ use super::tab::{Kind, Tab};
 use crate::browse::{remove_copy, shown_path};
 use crate::failure::Failure;
 use crate::files::indexes::FieldFolders;
-use crate::files::{File, Files, lock};
+use crate::files::{File, Files, Histories, lock};
 use crate::folders::{is_real_folder, name_file};
 use crate::pipe::Notices;
 use crate::prefs;
 use crate::protocol::{
-    ContainerPath, Empty, ErrorCode, FileId, Held, HistoryEntry, MendHow, MissingFile, MissingWhy,
-    OpenSession, PrefsSet, SessionMend, SessionPlace, SessionSave, SessionView, Stage,
+    ContainerPath, Empty, ErrorCode, FileId, Held, MendHow, MissingFile, MissingWhy, OpenSession,
+    PrefsSet, SessionMend, SessionPlace, SessionSave, SessionView, Stage,
 };
 use crate::saved_sessions::{FileKey, FilePlace, Locked, NamedContainer, SavedFile, State};
 use crate::server::in_short;
@@ -534,8 +534,13 @@ impl Current {
         self.is_untold.swap(false, Ordering::AcqRel)
     }
 
-    pub fn history(&self) -> Vec<HistoryEntry> {
-        self.locked.state().history
+    /// Both of one moment.
+    pub fn histories(&self) -> Histories {
+        let state = self.locked.state();
+        Histories {
+            filters: state.history,
+            queries: state.queries,
+        }
     }
 
     /// Does a `prefs.set` that is about a history. Gives any other one back.
