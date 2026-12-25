@@ -21,6 +21,8 @@ import { fileOf } from './view.ts';
 const { env } = process;
 const RUNS = Number(env.BIGJSON_STAGE_RUNS ?? 800);
 const ONLY = env.BIGJSON_STAGE_SEED === undefined ? null : Number(env.BIGJSON_STAGE_SEED);
+/** These steps are no answer to the question what is to stand in the bar. */
+const KEEPS_BAR = /^(elsewhere|rename|count|the next|reload|lose|other|try|write)/;
 /** So many runs wait for their timers together. */
 const TOGETHER = 100;
 
@@ -32,6 +34,15 @@ const file = (name: string): SampleFile => ({
 const FILES = [file('one.jsonl'), file('two.jsonl')];
 /** The last two are typing errors. */
 const TEXTS = ['odd == true', 'n > 5', 'n > 11', 'n < 20', 'not odd', '"1"', 'n >', '(n'];
+
+/** Two of these are too much for a chain: 100 regular expressions, and 1 MiB for all stages. */
+const LARGE = [
+  new Array(60).fill('/1/').join(' or '),
+  new Array(45).fill('/[0-9]/').join(' or '),
+  `n >= 0 or "${'x'.repeat(600_000)}"`,
+];
+/** How a text stands in the list of steps. */
+const short = (text: string) => (text.length > 40 ? `${text.slice(0, 12)}… (${text.length})` : text);
 
 /** The numbers of the records that a condition finds. */
 const found = (condition: Condition | null): string =>
@@ -76,6 +87,8 @@ class Run {
   #hasFailed = false;
   /** Texts that nobody else types. */
   #typed = 100;
+  /** What the user has typed last, until he does something else with the bar. */
+  #bar: { place: TabPlace; text: string } | null = null;
   /** Requests of a connection that is lost get no answer. */
   #from = 0;
   #seed: number;
@@ -102,6 +115,10 @@ class Run {
       if (re !== undefined && 'view' in message && typeof message.view === 'object') {
         this.#chains.set(message.view.id, chainKey(this.#specs.get(re) ?? null));
       }
+      // A typing error is no failure of a view: the bar tells it.
+      const isTypo =
+        'span' in message && !('link' in message) && !String(message.message).includes('more than');
+      if (op === 'view.open' && 'ev' in message && !isTypo) this.#hasFailed = true;
       if (op === 'view.open') this.views.push(message);
       else if (op?.startsWith('stages.') || ('ev' in message && message.ev === 'stages.updated'))
         this.trees.push(message);
@@ -210,10 +227,17 @@ class Run {
     }
   }
 
+  /** The bar holds what the user has typed last, also when that is nothing. */
+  checkBar(): void {
+    if (this.#bar) expect(this.#bar.place.draft, 'the bar').toBe(this.#bar.text);
+  }
+
   /** What must hold when nothing is on its way. */
   async check(): Promise<void> {
     await this.settled();
+    await this.checkRest();
     this.checkStage();
+    this.checkBar();
     const { place } = this;
     expect(place.opening, 'no view is being opened').toBeNull();
     expect(this.#running, 'every action has ended').toBe(0);
@@ -236,6 +260,7 @@ class Run {
     expect(isRight || place.isBroken, 'old records say what they are').toBe(true);
     expect(isRight && isFault, 'right records are no fault').toBe(false);
     if (place.isBroken) {
+      expect(this.#hasFailed, 'a view has failed').toBe(true);
       expect(place.count, 'an old count').toMatchObject({ matched: 0, cancelled: true });
       return;
     }
@@ -252,9 +277,31 @@ class Run {
     }
     for (const { id } of place.stages) {
       const count = this.session.stages.countOf(place, id);
-      const numbers = found(conditionOf('', chainOf(place.stages, id)));
-      if (count !== null) expect(count, `the count of ${id}`).toBe(sizeOf(numbers));
+      if (count === null) continue;
+      expect(count, `the count of ${id}`).toBe(sizeOf(found(conditionOf('', chainOf(place.stages, id)))));
     }
+  }
+
+  newText(): string {
+    this.#typed += 1;
+    return `n < ${this.#typed}`;
+  }
+
+  /** The user types, and nothing is applied. */
+  write(text: string): void {
+    // An input leaves line ends out, and says nothing when its text is the same.
+    if (text === this.place.draft.replaceAll('\n', '')) return;
+    this.steps.push(`(${text})`);
+    this.session.draftFilter(text);
+    this.#bar = { place: this.place, text };
+  }
+
+  /** Once all is in, the page asks for nothing by itself. */
+  async checkRest(): Promise<void> {
+    const count = () => this.backend.count('view.open') + this.backend.count('stages.get');
+    const before = count();
+    await new Promise((resolve) => setTimeout(resolve, 45)); // the page looks 20 ms apart
+    expect(count(), 'no more requests').toBe(before);
   }
 
   /** Types while an action waits for its answers. The text must stand in the bar at the end. */
@@ -263,24 +310,33 @@ class Run {
     await this.settled();
     this.steps.push(name);
     this.run(run().catch(() => {}));
+    await turn(); // nobody types in the same turn as the click
     if (this.random(2) === 0) {
       await this.quiet();
       await this.give(this.random(2) === 0 ? this.views : this.trees);
     }
-    this.#typed += 1;
-    const text = `n < ${this.#typed}`;
-    this.steps.push(`type ${text}`);
-    this.session.draftFilter(text);
+    if (this.random(3) === 0) this.write(this.newText());
+    this.write(this.random(4) === 0 ? '' : this.newText());
+    // Another tab, while the view is on its way.
+    const id = this.one(this.tree())?.id;
+    if (id !== undefined && this.random(2) === 0) {
+      const text = this.one(TEXTS);
+      const isEdit = this.random(3) > 0;
+      this.steps.push(isEdit ? `elsewhere: edit ${id} ${text}` : `elsewhere: remove ${id}`);
+      await this.change(isEdit ? { kind: 'edit', stage: id, text } : { kind: 'delete', stage: id });
+      await this.quiet();
+    }
     await this.giveAll();
     await this.settled();
-    expect(this.place.draft, 'what was typed').toBe(text);
+    this.checkBar();
   }
 
   /** One step. Its name goes into the message when a check fails. */
   async step(): Promise<void> {
     const { session, place } = this;
     const { stages } = session;
-    const text = this.one(TEXTS);
+    const text = this.random(12) === 0 ? this.one(LARGE) : this.one(TEXTS);
+    const label = short(text);
     const id = this.one(this.tree())?.id ?? 1;
     const known = this.one(place.stages)?.id ?? null;
     const steps: [string, () => unknown][] = [
@@ -288,9 +344,9 @@ class Run {
       ['show top', () => this.run(stages.show(null))],
       [`rest ${known}`, () => known !== null && this.run(stages.showRest(known))],
       ['next', () => this.run(stages.next())],
-      [`type ${text}, next`, () => this.typeAndNext(text)],
-      [`filter ${text}`, () => this.run(session.setFilter(text))],
-      [`enter ${text}`, () => this.run(session.enterFilter(text))],
+      [`type ${label}, next`, () => this.typeAndNext(text)],
+      [`filter ${label}`, () => this.run(session.setFilter(text))],
+      [`enter ${label}`, () => this.run(session.enterFilter(text))],
       ['clear', () => this.run(session.setFilter(''))],
       [`edit ${known}`, () => known !== null && this.run(stages.edit(known))],
       [`remove ${known}`, () => known !== null && this.run(stages.remove(known))],
@@ -298,6 +354,10 @@ class Run {
       [`rename ${known}`, () => known !== null && this.run(stages.rename(known, 'x').catch(() => {}))],
       ['Esc', () => session.callBackFilter()],
       ['Esc', () => session.callBackFilter()],
+      ...(['write', 'write', 'write nothing'] as const).map((name): [string, () => unknown] => [
+        name,
+        () => this.write(name === 'write' ? this.newText() : ''),
+      ]),
       ['try again', () => session.tryAgain()],
       ['count', () => this.counting.next()],
       ['count', () => this.counting.next()],
@@ -316,9 +376,9 @@ class Run {
         () => this.change({ kind: 'delete', stage: place.stage ?? id }),
       ],
       [`elsewhere: remove ${id}`, () => this.change({ kind: 'delete', stage: id })],
-      [`elsewhere: edit ${id} ${text}`, () => this.change({ kind: 'edit', stage: id, text })],
-      [`elsewhere: add ${text}`, () => this.change({ kind: 'add', parent: id, text })],
-      [`elsewhere: rename ${id}`, () => this.change({ kind: 'rename', stage: id, name: text })],
+      [`elsewhere: edit ${id} ${label}`, () => this.change({ kind: 'edit', stage: id, text })],
+      [`elsewhere: add ${label}`, () => this.change({ kind: 'add', parent: id, text })],
+      [`elsewhere: rename ${id}`, () => this.change({ kind: 'rename', stage: id, name: label })],
       ...(this.random(4) === 0
         ? ([
             ['reload', () => this.run(session.reload(place.file))],
@@ -330,6 +390,7 @@ class Run {
     ];
     const [name, run] = this.one(steps);
     this.steps.push(name);
+    if (!KEEPS_BAR.test(name)) this.#bar = null;
     await run();
     await this.quiet();
     this.checkStage();
