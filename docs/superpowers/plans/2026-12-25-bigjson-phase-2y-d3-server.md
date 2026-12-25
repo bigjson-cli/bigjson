@@ -42,7 +42,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 
 ## Task 1: one way to export
 
-Commit: `refactor: share the export between callers`, `feat: export with a query`.
+Commit: `feat: export with a query, show its beginning and analyse it`, for all four tasks. The parts that they share in `src/server/work.rs` and `src/files/profiles.rs` are of use only together, and each commit has to pass `clippy`.
 
 The table of the phase plan, in `tests/export.rs`, with these additions:
 
@@ -51,6 +51,9 @@ The table of the phase plan, in `tests/export.rs`, with these additions:
 | `a_stage_is_exported_as_any_view` (added) | a view in a stage, in a rest with broken lines, both with and without a text in the bar | the bytes and the numbers of the records of the stage |
 | `an_index_that_fails_ends_a_query_export` (added) | a document, the index fails at a gate while the export runs | `read_failed`, no file |
 | `few_queries_wait_for_an_export` (added) | six exports with a query, two at a gate | four are read; one that waits before that can be stopped |
+| `an_export_that_waits_counts_nothing` (added) | a filter whose count was stopped, its export waits for a place, another count runs | no chunk is read for the first one |
+| `an_index_on_a_field_answers_for_an_export` (added) | a filter on an indexed field | the outputs; only the last chunk is read |
+| `a_file_that_changes_while_a_query_is_exported` (added) | the file grows, gets shorter, with a filter and without | the records from before; `changed`, no file |
 | `the_better_profile_is_waited_for` (added, `src/files/profiles.rs`) | a provisional profile, a failure, a file that is closed | the final one; the reason; `not_open` |
 
 ## Task 2: refusals
@@ -59,15 +62,17 @@ Commit with task 1. `tests/queries.rs`: the table of the phase plan, and `a_long
 
 ## Task 3: the preview
 
-Commit: `feat: show the beginning of an export`. `tests/queries.rs`: the table of the phase plan, and:
+`tests/queries.rs`: the table of the phase plan, and:
 
 | Test | Input | Result |
 |---|---|---|
 | `a_preview_tells_why_it_ends` (added) | 1,000 records that give nothing; 1,001; 20 outputs; a long output; no record | `all`, `limit`, `limit`, `limit` with `…`, `all` |
 | `a_heavy_record_does_not_hold_a_preview` (added) | a record that works for long, the clock is turned | `time`, with what came before it |
 | `a_preview_in_a_stage` (added) | a stage and a rest | the beginning of their exports |
+| `few_previews_run_at_once` (added) | six tabs | four at work; all answer when the time is up |
+| `an_index_that_fails_ends_a_preview` (added) | a document whose index fails | `read_failed` |
 | `a_preview_ends_with_its_view` (added) | `view.close`, the file closed, the tab gone | `not_open`; nothing works any more |
 
 ## Task 4: the analysis
 
-Commit: `feat: analyse queries`. `tests/queries.rs`: `a_query_is_analysed`, `an_analysis_of_a_query_leaves_the_filter_bar_alone`, and in `src/session/query.rs` `a_long_analysis_is_cut` and `a_text_that_is_too_long_takes_no_place` (added).
+`tests/queries.rs`: `a_query_is_analysed`, `an_analysis_of_a_query_leaves_the_filter_bar_alone`, and in `src/session/query.rs` `a_long_analysis_is_cut` and `a_text_that_is_too_long_takes_no_place`, `a_query_and_a_filter_are_typed_apart` and `an_analysis_waits_for_room_in_the_tab` (added).
