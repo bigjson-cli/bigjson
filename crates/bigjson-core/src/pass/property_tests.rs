@@ -21,7 +21,7 @@ use crate::scan::{decode_string, validate};
 
 /// The conditions of the cases file that compile, and some about the record
 /// itself.
-fn conditions() -> Vec<String> {
+pub(crate) fn conditions() -> Vec<String> {
     let cases = include_str!("../../tests/conditions/cases.json");
     let cases: Vec<Value> = serde_json::from_str(cases).expect("it is a JSON array");
     let own = [
@@ -73,12 +73,12 @@ fn record() -> impl Strategy<Value = Vec<u8>> {
 }
 
 #[derive(Clone, Debug)]
-struct File {
-    bytes: Vec<u8>,
-    is_document: bool,
+pub(crate) struct File {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) is_document: bool,
 }
 
-fn lines_file() -> impl Strategy<Value = File> {
+pub(crate) fn lines_file() -> impl Strategy<Value = File> {
     let lines = prop::collection::vec((record(), any::<bool>()), 0..200);
     (lines, any::<bool>()).prop_map(|(lines, ends)| {
         let mut bytes = Vec::new();
@@ -96,7 +96,7 @@ fn lines_file() -> impl Strategy<Value = File> {
     })
 }
 
-fn document_file() -> impl Strategy<Value = File> {
+pub(crate) fn document_file() -> impl Strategy<Value = File> {
     let value = || {
         let case = prop::sample::select(records_of_cases());
         prop_oneof![

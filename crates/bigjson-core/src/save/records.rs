@@ -1,9 +1,9 @@
 //! Writes records one after the other, as lines or as a JSON array.
 
-use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-use super::{Exported, Matching, Output, not_written};
+use super::sink::Sink;
+use super::{Exported, Matching, Output};
 use crate::cancel::Cancel;
 use crate::container::Container;
 use crate::error::Error;
@@ -21,8 +21,6 @@ const _: () = assert!(PIECE_BYTES >= PIECE_MIN_BYTES as u64);
 /// Two records with at most this many bytes between them are read together.
 const GAP_MAX_BYTES: u64 = 16 * KIB;
 
-const BUFFER_BYTES: usize = 256 * 1024;
-
 /// Writes all records of `matches` to `file`, which is empty, and flushes it to
 /// the disk. `target` is only named in errors. Also gives the size of the file.
 pub(super) fn write(
@@ -35,9 +33,7 @@ pub(super) fn write(
 ) -> Result<(Exported, u64), Error> {
     let mut writer = Writer {
         format,
-        out: BufWriter::with_capacity(BUFFER_BYTES, file),
-        length: 0,
-        target,
+        out: Sink::new(file, target),
         done: Exported {
             records: 0,
             skipped: 0,
@@ -88,10 +84,7 @@ fn read_together(texts: &[Span]) -> usize {
 
 struct Writer<'a, W: Output> {
     format: FileKind,
-    out: BufWriter<W>,
-    /// The bytes that were written, those in `out` included.
-    length: u64,
-    target: &'a Path,
+    out: Sink<'a, W>,
     done: Exported,
 }
 
@@ -111,7 +104,7 @@ impl<W: Output> Writer<'_, W> {
     /// the way, and taken back when it is broken. So it is read only once, and
     /// what was checked is what was written.
     fn large(&mut self, bytes: &dyn ReadAt, text: Span, cancel: &Cancel) -> Result<(), Error> {
-        let before = self.length;
+        let before = self.out.length();
         self.begin()?;
         let mut check = (self.format == FileKind::Json).then(|| Check::new(text.start));
         let mut at = text.start;
@@ -126,7 +119,7 @@ impl<W: Output> Writer<'_, W> {
                 && !check.goes_on(&read, at == text.end)
             {
                 self.done.skipped += 1;
-                return self.back_to(before);
+                return self.out.back_to(before);
             }
             self.text(&mut read)?;
         }
@@ -137,15 +130,15 @@ impl<W: Output> Writer<'_, W> {
     fn begin(&mut self) -> Result<(), Error> {
         match self.format {
             FileKind::Jsonl => Ok(()),
-            FileKind::Json if self.done.records == 0 => self.bytes(b"[\n"),
-            FileKind::Json => self.bytes(b",\n"),
+            FileKind::Json if self.done.records == 0 => self.out.write(b"[\n"),
+            FileKind::Json => self.out.write(b",\n"),
         }
     }
 
     fn end(&mut self) -> Result<(), Error> {
         self.done.records += 1;
         match self.format {
-            FileKind::Jsonl => self.bytes(b"\n"),
+            FileKind::Jsonl => self.out.write(b"\n"),
             FileKind::Json => Ok(()),
         }
     }
@@ -160,41 +153,15 @@ impl<W: Output> Writer<'_, W> {
                 from += at + 1;
             }
         }
-        self.bytes(text)
-    }
-
-    fn bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.length += bytes.len() as u64;
-        self.out
-            .write_all(bytes)
-            .map_err(|error| self.failed(error))
-    }
-
-    fn back_to(&mut self, length: u64) -> Result<(), Error> {
-        self.length = length;
-        let cut = self.out.flush();
-        cut.and_then(|()| self.out.get_mut().cut(length))
-            .map_err(|error| self.failed(error))
+        self.out.write(text)
     }
 
     fn finish(mut self, cancel: &Cancel) -> Result<(Exported, u64), Error> {
         if self.format == FileKind::Json {
             let is_empty = self.done.records == 0;
-            self.bytes(if is_empty { b"[]\n" } else { b"\n]\n" })?;
+            self.out.write(if is_empty { b"[]\n" } else { b"\n]\n" })?;
         }
-        let flushed = self.out.flush();
-        flushed.map_err(|error| self.failed(error))?;
-        // To bring all of it to the disk can take long.
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
-        let synced = self.out.get_mut().sync();
-        synced.map_err(|error| self.failed(error))?;
-        Ok((self.done, self.length))
-    }
-
-    fn failed(&self, reason: io::Error) -> Error {
-        not_written(self.target, reason)
+        Ok((self.done, self.out.finish(cancel)?))
     }
 }
 

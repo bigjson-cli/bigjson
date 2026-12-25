@@ -67,7 +67,7 @@ impl Checked {
 /// Up to so many open records of a chunk are found and read one by one. With more of
 /// them the chunk is walked. Measured: up to here a walk is faster only for large
 /// items of a list, and beyond it there is little left to win for lines.
-const PICKED_MAX: u32 = 64;
+pub(crate) const PICKED_MAX: u32 = 64;
 
 /// How much of a record is read before the signal is asked again.
 const PIECE_BYTES: usize = 1 << 20;
@@ -322,17 +322,7 @@ impl Job {
         }
         let is_large = span.len() > TESTED_ALONE_ABOVE_BYTES;
         let alone = is_large.then(|| how.hold_alone()).transpose()?;
-        buffer.resize(span.range().len(), 0);
-        let mut at = span.start;
-        for piece in buffer.chunks_mut(PIECE_BYTES) {
-            if self.cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            if bytes.read_at(at, piece)? < piece.len() {
-                return Err(Error::Changed);
-            }
-            at += piece.len() as u64;
-        }
+        read_record(bytes, span, buffer, &self.cancel)?;
         let said = if self.is_passed_over(Some(buffer))? {
             Ok(Said::No)
         } else {
@@ -347,9 +337,30 @@ impl Job {
     }
 }
 
+/// Fills `buffer` with the text of a record, and with nothing else.
+pub(crate) fn read_record(
+    bytes: &dyn ReadAt,
+    span: Span,
+    buffer: &mut Vec<u8>,
+    cancel: &Cancel,
+) -> Result<(), Error> {
+    buffer.resize(span.range().len(), 0);
+    let mut at = span.start;
+    for piece in buffer.chunks_mut(PIECE_BYTES) {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if bytes.read_at(at, piece)? < piece.len() {
+            return Err(Error::Changed);
+        }
+        at += piece.len() as u64;
+    }
+    Ok(())
+}
+
 impl Answered {
     /// Whether this can be about the records of a chunk with this span.
-    fn is_sound(&self, span: Span) -> bool {
+    pub(crate) fn is_sound(&self, span: Span) -> bool {
         let words = in_memory(self.records.div_ceil(64));
         let used = self.records % 64;
         let behind = if used == 0 { 0 } else { u64::MAX << used };
@@ -373,7 +384,7 @@ impl Answered {
 
     /// A record that was read starts at `start`. When the answer says something else,
     /// it is about other records.
-    fn check_start(&self, position: u32, start: u64) -> Result<(), Error> {
+    pub(crate) fn check_start(&self, position: u32, start: u64) -> Result<(), Error> {
         match self.starts.get(in_memory(position)) {
             Some(&said) if said != start => Err(Error::Fault),
             _ => Ok(()),
@@ -382,7 +393,7 @@ impl Answered {
 }
 
 /// The positions of the bits that are set.
-fn ones(words: &[u64]) -> impl Iterator<Item = u32> {
+pub(crate) fn ones(words: &[u64]) -> impl Iterator<Item = u32> {
     words.iter().zip(0_u32..).flat_map(|(&word, at)| {
         let next = |&left: &u64| Some(left & left.wrapping_sub(1));
         std::iter::successors(Some(word), next)
@@ -391,7 +402,7 @@ fn ones(words: &[u64]) -> impl Iterator<Item = u32> {
     })
 }
 
-fn has_bit(words: &[u64], position: u32) -> bool {
+pub(crate) fn has_bit(words: &[u64], position: u32) -> bool {
     let word = words.get(in_memory(position / 64));
     word.is_some_and(|word| word & (1 << (position % 64)) != 0)
 }

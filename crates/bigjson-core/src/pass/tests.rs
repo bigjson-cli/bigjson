@@ -283,6 +283,7 @@ fn passes_take_turns() {
     let passes = Passes::new();
     let one = Spy::new("one", lines(numbered(10, |_| true)), Gate::open());
     let other = Arc::new(Spy {
+        before: Box::new(|| ()),
         name: "other",
         walks: Arc::clone(&one.walks),
         gate: Gate::open(),
@@ -306,6 +307,7 @@ fn searches_take_turns() {
     let passes = Passes::new();
     let one = Spy::new("one", lines(numbered(10, |_| false)), Gate::shut());
     let other = Arc::new(Spy {
+        before: Box::new(|| ()),
         name: "other",
         walks: Arc::clone(&one.walks),
         gate: Gate::open(),
@@ -1746,6 +1748,7 @@ fn an_export_goes_on_while_searches_keep_coming() {
     let export = Spy::new("export", lines(numbered(400, |_| false)), Gate::shut());
     let beside = |text| {
         Arc::new(Spy {
+            before: Box::new(|| ()),
             name: "search",
             walks: Arc::clone(&export.walks),
             gate: Gate::open(),
@@ -1804,6 +1807,7 @@ fn a_search_that_goes_on_makes_up_for_nothing() {
     let passes = Passes::new();
     let one = Spy::new("one", lines(numbered(40, |n| n == 0)), Gate::open());
     let other = Arc::new(Spy {
+        before: Box::new(|| ()),
         name: "other",
         walks: Arc::clone(&one.walks),
         gate: Gate::shut(),
@@ -2036,6 +2040,7 @@ fn what_panics_at_its_end_ends_no_thread() {
 fn two_files() -> (Arc<Spy<crate::jsonl::Lines>>, Arc<Spy<crate::jsonl::Lines>>) {
     let one = Spy::new("one", lines(numbered(100, |n| n == 392)), Gate::open());
     let other = Arc::new(Spy {
+        before: Box::new(|| ()),
         name: "other",
         walks: Arc::clone(&one.walks),
         gate: Gate::shut(),
@@ -2088,6 +2093,7 @@ fn a_search_that_begins_while_an_export_waits_gets_no_start() {
     let (whole, other) = two_files();
     let text = numbered(100, |_| false);
     let one = Arc::new(Spy {
+        before: Box::new(|| ()),
         name: "one",
         walks: Arc::clone(&whole.walks),
         gate: Gate::open(),

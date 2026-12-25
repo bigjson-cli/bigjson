@@ -15,11 +15,11 @@ mod chunk;
 mod density;
 mod matches;
 #[cfg(test)]
-mod property_tests;
+pub(crate) mod property_tests;
 mod search;
 mod state;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +36,7 @@ use crate::error::Error;
 use crate::limits::KEPT_RESULTS_MAX_BYTES;
 use crate::truth::Truth;
 
+pub(crate) use self::chunk::{PICKED_MAX, has_bit, ones, read_record};
 pub use self::search::{InOrder, Search};
 
 /// Nobody tells a pass that the index of its container has moved, so a thread
@@ -396,7 +397,7 @@ fn tell(news: Vec<News>) {
 
 /// Runs something of the caller. A panic in it, or in what it drops, does not end
 /// the thread.
-fn guarded<T>(action: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn guarded<T>(action: impl FnOnce() -> T) -> Option<T> {
     match catch_unwind(AssertUnwindSafe(action)) {
         Ok(result) => Some(result),
         Err(carried) => {

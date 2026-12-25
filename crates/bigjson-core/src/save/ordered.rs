@@ -1,19 +1,34 @@
 //! Outputs of records in the order of the file, which several threads make at once: into
 //! a file, into a stream, and the first of them as a text (design spec, section 11a).
 //!
-//! Only the types are there so far: nothing here exports yet.
+//! The threads take the chunks of the container in the order of the file and make their
+//! outputs ([`work`]). The thread that called writes: the bytes of the first chunk that
+//! is not finished go out as they come, and those of the others wait for their turn
+//! ([`desk`]).
 
+mod desk;
+#[cfg(test)]
+mod tests;
+mod work;
+
+use std::fs::File;
 use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread;
 
-use super::{Exported, Matching};
+use self::desk::{Desk, Next};
+use self::work::Work;
+use super::sink::{Sink, Stream};
+use super::{Exported, Matching, Output, Told, into_file};
 use crate::cancel::Cancel;
+use crate::cond::STACK_BYTES;
 use crate::container::Container;
 use crate::error::Error;
 use crate::kind::FileKind;
 use crate::pass::{Candidate, Filtered, RecordTest};
+use crate::span::Span;
 use crate::table::Frame;
 
 /// Makes the bytes of an export from its records, on several threads at once.
@@ -134,9 +149,156 @@ pub struct Counted {
 /// # Errors
 ///
 /// As [`export`](super::export); those of the choice and of the maker; [`Error::Fault`]
-/// when one of them panics.
-pub fn export_made(_work: Ordered<'_>, _to: To<'_>, _cancel: &Cancel) -> Result<Counted, Error> {
-    Err(Error::Fault)
+/// when one of them panics. When the pass in [`Choice::Matching`] has failed and the
+/// container has no more chunks to give, its error.
+pub fn export_made(work: Ordered<'_>, to: To<'_>, cancel: &Cancel) -> Result<Counted, Error> {
+    made_through(|file| file, work, to, cancel)
+}
+
+/// [`export_made`] with a disk that a test can choose.
+pub(super) fn made_through<O: Output>(
+    disk: impl FnOnce(File) -> O,
+    work: Ordered<'_>,
+    to: To<'_>,
+    cancel: &Cancel,
+) -> Result<Counted, Error> {
+    let Ordered {
+        container,
+        choice,
+        maker,
+        frame,
+        threads,
+        progress,
+        before_finish,
+    } = work;
+    let extent = container.extent().span;
+    let desk = Desk::new(threads.get(), cancel);
+    let filter_needs_number = match choice {
+        Choice::Every => false,
+        Choice::Matching { test, .. } => test.needs_number(),
+    };
+    let work = Work {
+        container: &**container,
+        choice,
+        maker,
+        needs_number: maker.needs_number() || filter_needs_number,
+        end: extent.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+    };
+    match to {
+        To::File { path, overwrite } => into_file(
+            |file| {
+                let sink = Sink::new(disk(file), path);
+                run(&work, threads, frame, extent, progress, sink, cancel)
+            },
+            path,
+            overwrite,
+            before_finish,
+            cancel,
+        ),
+        To::Stream(stream) => {
+            let sink = Sink::new(Stream(stream), Stream::name());
+            let done = run(&work, threads, frame, extent, progress, sink, cancel);
+            done.map(|(done, _)| done)
+        }
+    }
+}
+
+/// Runs the threads and writes what they make. When it returns, also with a panic, all
+/// of them have ended. Also gives the size of what was written.
+fn run<W: Output>(
+    work: &Work<'_>,
+    threads: NonZeroUsize,
+    frame: &Frame,
+    extent: Span,
+    progress: &mut dyn FnMut(f64),
+    mut sink: Sink<'_, W>,
+    cancel: &Cancel,
+) -> Result<(Counted, u64), Error> {
+    let mut told = Told::new(extent, progress);
+    let done = thread::scope(|scope| {
+        // The scope waits for the threads, so they must hear of the end before.
+        let _end = EndsThreads(work.desk);
+        let threads = (0..threads.get()).filter(|_| {
+            let thread = thread::Builder::new().stack_size(STACK_BYTES);
+            thread.spawn_scoped(scope, || work.run()).is_ok()
+        });
+        // The system may give fewer threads, and the export needs one.
+        if threads.count() == 0 {
+            return Err(Error::Fault);
+        }
+        write(work.desk, frame, &mut told, &mut sink)
+    })?;
+    let size = sink.finish(cancel)?;
+    told.all();
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    Ok((done, size))
+}
+
+struct EndsThreads<'a>(&'a Desk<'a>);
+
+impl Drop for EndsThreads<'_> {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+/// Writes the outputs of all chunks, one chunk after the other.
+fn write<W: Output>(
+    desk: &Desk<'_>,
+    frame: &Frame,
+    told: &mut Told<'_>,
+    sink: &mut Sink<'_, W>,
+) -> Result<Counted, Error> {
+    let mut counted = Counted {
+        outputs: 0,
+        skipped: 0,
+        failed: 0,
+        first_failed: None,
+    };
+    // The records of all chunks that are written.
+    let mut records = 0;
+    let mut has_begun = false;
+    loop {
+        let next = match desk.next()? {
+            Some(next) => next,
+            None => {
+                // Who reads a stream need not wait for the next outputs, too.
+                sink.hand_on()?;
+                desk.wait_for_next()?
+            }
+        };
+        match next {
+            Next::Write(piece) => {
+                let mut bytes = &piece.bytes[..];
+                if !has_begun {
+                    has_begun = true;
+                    sink.write(&frame.head)?;
+                    // A maker that does not begin with it has another frame.
+                    bytes = bytes.strip_prefix(frame.lead).ok_or(Error::Fault)?;
+                }
+                sink.write(bytes)?;
+                told.at(piece.reached);
+            }
+            Next::Chunk(done) => {
+                counted.outputs += done.outputs;
+                counted.skipped += done.skipped;
+                counted.failed += done.failed;
+                if let Some(position) = done.first_failed {
+                    let number = records + u64::from(position) + 1;
+                    counted.first_failed.get_or_insert(number);
+                }
+                records += u64::from(done.records);
+                told.at(done.reached);
+            }
+            Next::End => break,
+        }
+    }
+    sink.write(if has_begun { frame.tail } else { &frame.empty })?;
+    Ok(counted)
 }
 
 /// [`export`](super::export), also to a stream. The bytes are the same. `progress` as in

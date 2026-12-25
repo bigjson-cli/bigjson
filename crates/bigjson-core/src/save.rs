@@ -9,9 +9,11 @@ use crate::cancel::Cancel;
 use crate::container::{Container, Record};
 use crate::error::Error;
 use crate::kind::FileKind;
+use crate::span::Span;
 
 mod ordered;
 mod records;
+mod sink;
 mod target;
 
 use target::Target;
@@ -93,21 +95,90 @@ fn export_through<O: Output>(
     overwrite: bool,
     cancel: &Cancel,
 ) -> Result<Exported, Error> {
+    into_file(
+        |file| records::write(container, matches, format, disk(file), path, cancel),
+        path,
+        overwrite,
+        &mut || Ok(()),
+        cancel,
+    )
+}
+
+/// Makes a new file at `path`. `write` fills it, closes it and gives its size, and after
+/// that `before_finish` can still refuse it its name.
+fn into_file<T>(
+    write: impl FnOnce(File) -> Result<(T, u64), Error>,
+    path: &Path,
+    overwrite: bool,
+    before_finish: &mut dyn FnMut() -> Result<(), Error>,
+    cancel: &Cancel,
+) -> Result<T, Error> {
     let target = Target::look_at(path, overwrite)?;
     let (file, temporary) = target.begin()?;
     // The file is closed when this returns, also after an error. Only then can
     // Windows delete it or give it another name.
-    let (done, size) = records::write(container, matches, format, disk(file), path, cancel)?;
-    if cancel.is_cancelled() {
-        return Err(Error::Cancelled);
-    }
+    let (done, size) = write(file)?;
+    let goes_on = || {
+        if cancel.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    goes_on()?;
+    before_finish()?;
+    goes_on()?;
     target.finish(temporary, size)?;
     Ok(done)
 }
 
-/// A new file that is written from its start to its end. A trait, so that a test
-/// can have a disk that is full.
+/// Tells how far an export is. What it tells goes up.
+struct Told<'a> {
+    start: u64,
+    bytes: u64,
+    last: f64,
+    progress: &'a mut dyn FnMut(f64),
+}
+
+impl<'a> Told<'a> {
+    /// For an export of the records in `span`.
+    fn new(span: Span, progress: &'a mut dyn FnMut(f64)) -> Self {
+        Self {
+            start: span.start,
+            bytes: span.len(),
+            last: 0.0,
+            progress,
+        }
+    }
+
+    /// All records up to this offset are written.
+    fn at(&mut self, offset: u64) {
+        let bytes = offset.saturating_sub(self.start);
+        if self.bytes > 0 {
+            // File sizes are below 2^53, so this is exact.
+            self.tell((bytes as f64 / self.bytes as f64).min(1.0));
+        }
+    }
+
+    fn all(&mut self) {
+        self.tell(1.0);
+    }
+
+    fn tell(&mut self, part: f64) {
+        if part > self.last {
+            self.last = part;
+            (self.progress)(part);
+        }
+    }
+}
+
+/// A new file that is written from its start to its end, or a stream. A trait, so that a
+/// test can have a disk that is full.
 trait Output: Write {
+    /// Whether what was written can be taken back. A stream cannot do that.
+    fn can_cut(&self) -> bool {
+        true
+    }
     /// Drops everything behind the first `length` bytes and goes on there.
     fn cut(&mut self, length: u64) -> io::Result<()>;
     /// Returns when everything is on the disk.

@@ -1,0 +1,289 @@
+//! The ordered export over the real containers, with chunks and reads of a few bytes:
+//! their borders fall into records, strings, escapes and characters.
+
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+use proptest::prelude::*;
+
+use super::{Choice, Counted, Made, Maker, Ordered, To, export_made};
+use crate::cancel::Cancel;
+use crate::container::{Container, Direction, End, Place, Query};
+use crate::doc::Containers;
+use crate::doc::value::Sizes;
+use crate::error::Error;
+use crate::jsonl::Lines;
+use crate::pass::property_tests::{File, conditions, document_file, lines_file};
+use crate::pass::test_support::*;
+use crate::pass::{Candidate, Passes, RecordTest};
+use crate::scan::{decode_string, validate};
+use crate::table::Frame;
+
+/// Two outputs for each record, or none for some. It counts its calls.
+struct Twice<F> {
+    before: F,
+    calls: AtomicUsize,
+    needs_number: bool,
+}
+
+impl<F: Fn(usize) + Send + Sync> Maker for Twice<F> {
+    fn needs_number(&self) -> bool {
+        self.needs_number
+    }
+
+    fn make(
+        &self,
+        record: &Candidate<'_>,
+        out: &mut Vec<u8>,
+        _cancel: &Cancel,
+    ) -> Result<Made, Error> {
+        (self.before)(self.calls.fetch_add(1, Ordering::SeqCst));
+        let text = record.text.expect("it is small");
+        let number = record.number.filter(|_| self.needs_number);
+        assert_eq!(number.is_some(), self.needs_number);
+        for output in 0..2 {
+            out.extend(format!(";{output}{number:?}{:?}", record.key).as_bytes());
+            out.extend(text);
+        }
+        Ok(match text.len() % 5 {
+            1 => Made::Failed,
+            _ if validate(text).is_err() => Made::Broken,
+            _ => Made::Outputs(2),
+        })
+    }
+}
+
+fn frame() -> Frame {
+    Frame {
+        head: b"<".to_vec(),
+        lead: b";",
+        tail: b">",
+        empty: b"nothing".to_vec(),
+    }
+}
+
+/// What a plain loop makes of the records that begin before `end`.
+fn plain(
+    container: &dyn Container,
+    bytes: &[u8],
+    end: u64,
+    test: Option<&dyn RecordTest>,
+    needs_number: bool,
+) -> (Counted, Vec<u8>) {
+    let maker = Twice {
+        before: |_| (),
+        calls: AtomicUsize::new(0),
+        needs_number,
+    };
+    let query = Query {
+        from: Place::Number(1),
+        direction: Direction::Forward,
+        count: usize::MAX,
+        inclusive: true,
+    };
+    let found = container.records(&query, &Cancel::new()).expect("it reads");
+    assert_eq!(found.end, End::End);
+    let mut done = Counted {
+        outputs: 0,
+        skipped: 0,
+        failed: 0,
+        first_failed: None,
+    };
+    let mut all = Vec::new();
+    for (record, number) in found.records.into_iter().zip(1..) {
+        if record.start >= end {
+            break;
+        }
+        let span = record.text().expect("it has an end");
+        let key = record.key.map(|key| decode_string(&bytes[key.range()]));
+        let candidate = Candidate {
+            text: Some(&bytes[span.range()]),
+            bytes: span.len(),
+            number: Some(number),
+            key: key.as_deref(),
+        };
+        let matches = |test: &dyn RecordTest| {
+            let verdict = test.test(&candidate, &Cancel::new());
+            verdict.expect("it ends").truth.is_true()
+        };
+        if !test.is_none_or(matches) {
+            continue;
+        }
+        let mut out = Vec::new();
+        let made = maker.make(&candidate, &mut out, &Cancel::new());
+        match made.expect("it ends") {
+            Made::Outputs(count) => {
+                done.outputs += count;
+                all.extend(out);
+            }
+            Made::Broken => done.skipped += 1,
+            Made::Failed => {
+                done.failed += 1;
+                done.first_failed.get_or_insert(number);
+            }
+        }
+    }
+    let Some(first) = all.strip_prefix(b";") else {
+        return (done, b"nothing".to_vec());
+    };
+    (done, [b"<", first, b">"].concat())
+}
+
+fn export(
+    container: &Arc<dyn Container>,
+    choice: Choice<'_>,
+    maker: &dyn Maker,
+    threads: usize,
+) -> (Counted, Vec<u8>) {
+    let mut bytes = Vec::new();
+    let work = Ordered {
+        container,
+        choice,
+        maker,
+        frame: &frame(),
+        threads: NonZeroUsize::new(threads).expect("a thread"),
+        progress: &mut |_| (),
+        before_finish: &mut || panic!("a stream gets no name"),
+    };
+    let done = export_made(work, To::Stream(&mut bytes), &Cancel::new());
+    (done.expect("it is written"), bytes)
+}
+
+/// Who indexes the container.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Indexed {
+    Before,
+    Beside,
+    /// Only for lines: the export indexes what it walks over.
+    OnTheWay,
+}
+
+proptest! {
+    #[test]
+    fn small_chunks_give_the_same_bytes(
+        file in prop_oneof![lines_file(), document_file()],
+        condition in prop::sample::select(conditions()),
+        chunk_bytes in 1..200_u64,
+        read_bytes in 1..150_u64,
+        threads in 1..=4_usize,
+        needs_number in any::<bool>(),
+        indexed in prop::sample::select(vec![
+            Indexed::Before, Indexed::Beside, Indexed::OnTheWay,
+        ]),
+        // Whether a pass works beside the export.
+        has_pass in any::<bool>(),
+        // From which size a file of lines grows, and at which record.
+        grows in prop::option::of((any::<prop::sample::Index>(), 0..20_usize)),
+    ) {
+        let File { bytes, is_document } = file;
+        let mut size = bytes.len();
+        let (container, lines) = if is_document {
+            let sizes = Sizes { chunk_bytes, read_bytes };
+            let root = Containers::with_sizes(sizes).document(Arc::new(bytes.clone()), 0);
+            (root.expect("it opens"), None)
+        } else {
+            size = grows.map_or(size, |(from, _)| from.index(size + 1));
+            let source = Arc::new(bytes[..size].to_vec());
+            let lines = Arc::new(Lines::with_chunks(source, 0, chunk_bytes, read_bytes));
+            (dynamic(&lines), Some(lines))
+        };
+        if indexed == Indexed::Before {
+            container.index(&Cancel::new()).expect("it reads");
+        }
+        let test = ByCondition::of(&condition);
+        let grows_at = grows.map(|(_, call)| call);
+        let before = |call| {
+            if let Some(lines) = &lines && Some(call) == grows_at {
+                grow(lines, bytes.clone());
+            }
+        };
+        let maker = Twice { before, calls: AtomicUsize::new(0), needs_number };
+        // The records that are there when it begins.
+        let end = size as u64;
+        let old = (!is_document).then(|| {
+            let old = Lines::new(Arc::new(bytes[..size].to_vec()), 0, None);
+            old.index(&Cancel::new()).expect("it reads");
+            old
+        });
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        let filtered = has_pass.then(|| {
+            passes.open(&container, &condition, Arc::clone(&test), 0, 0, no_news())
+        });
+        let choice = Choice::Matching { test: &*test, known: filtered.as_ref() };
+        let found = thread::scope(|scope| {
+            if indexed == Indexed::Beside || (is_document && indexed == Indexed::OnTheWay) {
+                scope.spawn(|| container.index(&Cancel::new()).expect("it reads"));
+            }
+            // The file grows under one of the two.
+            let matching = export(&container, choice, &maker, threads);
+            [(Some(&*test), matching), (None, export(&container, Choice::Every, &maker, threads))]
+        });
+        container.index(&Cancel::new()).expect("it reads");
+        for (test, found) in found {
+            // The last old line is as it was, or as it is.
+            let now = container.extent().span.end;
+            let expected = plain(&*container, &bytes, end, test, needs_number);
+            let grown = plain(&*container, &bytes, now, test, needs_number);
+            let old = old.as_ref().map(|old| plain(old, &bytes, end, test, needs_number));
+            let is_right = found == expected || Some(&found) == old.as_ref()
+                // The second export can begin when the file has grown.
+                || (test.is_none() && found == grown);
+            prop_assert!(is_right, "{:?}\n{:?}\n{:?}", found, expected, old);
+        }
+    }
+}
+
+/// Writes each record as it is.
+struct AsLines;
+
+impl Maker for AsLines {
+    fn needs_number(&self) -> bool {
+        false
+    }
+
+    fn make(
+        &self,
+        record: &Candidate<'_>,
+        out: &mut Vec<u8>,
+        _cancel: &Cancel,
+    ) -> Result<Made, Error> {
+        out.push(b';');
+        out.extend(record.text.expect("it is small"));
+        Ok(Made::Outputs(1))
+    }
+}
+
+/// The last line had no line end when it matched, and has one when it is read.
+#[test]
+fn a_line_that_goes_on_is_tested_again() {
+    // So many matches that the chunk is walked, or so few that they are picked.
+    for lines_before in [200, 2] {
+        let mut text = b"]\n".repeat(lines_before);
+        text.extend(b"[3");
+        let inner = Arc::new(Lines::new(Arc::new(text.clone()), 0, None));
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        let test = ByCondition::of("not $valid");
+        let filtered = open(&passes, &inner, "not $valid", Arc::clone(&test));
+        let matched = wait_until_done(&filtered).matched;
+        assert_eq!(matched, lines_before as u64 + 1);
+
+        // It grows when the pass has answered and before the chunk is read.
+        text.extend(b"]\n");
+        let grown = Arc::clone(&inner);
+        let file: Arc<dyn Container> = Arc::new(Spy {
+            before: Box::new(move || grow(&grown, text.clone())),
+            ..Spy::with("file", inner, Gate::open())
+        });
+        let choice = Choice::Matching {
+            test: &*test,
+            known: Some(&filtered),
+        };
+        let (done, bytes) = export(&file, choice, &AsLines, 1);
+        assert_eq!(done.outputs, lines_before as u64);
+        assert!(!bytes.contains(&b'3'));
+    }
+}
