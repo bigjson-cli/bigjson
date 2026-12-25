@@ -1,5 +1,7 @@
 //! What the editor needs to know about a query, and the first query for a container.
 
+mod first;
+
 use super::{Completion, QueryError, Token};
 use crate::kind::ContainerKind;
 use crate::profile::Profile;
@@ -48,6 +50,6 @@ pub fn analyze(
 ///
 /// No field is known, there are too many, or the text would be longer than
 /// [`QUERY_MAX_BYTES`](crate::limits::QUERY_MAX_BYTES). Without a span.
-pub fn from_fields(_profile: &Profile) -> Result<String, QueryError> {
-    Err(QueryError::not_yet())
+pub fn from_fields(profile: &Profile) -> Result<String, QueryError> {
+    first::from_fields(profile)
 }
