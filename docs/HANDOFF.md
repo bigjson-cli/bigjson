@@ -1,6 +1,6 @@
 # bigjson: hand-off
 
-Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 5 of phase 2x is `136978520545398eca06d05508c20af4cc53bbb4` (plus this file).
+Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 6, the last of phase 2x, is `df2c5a1b58576c19c6d08395326f0831c02fed55` (plus this file and five lines of the spec).
 
 ## Where things stand
 
@@ -10,7 +10,7 @@ Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 5 of 
 | 1 Viewer | merged |
 | 2 Filter | merged (last follow-up: pull request 50). No acceptance report yet. |
 | 2h Load files (`--from-file`, `--from-dir`, `--from-pipe`, close and find files in the page) | merged (pull requests 48, 52) |
-| 2x Sessions and field indexes | design and plan merged (pull request 51); waves 1 to 3 merged (`s`: pull requests 54, 55; `c`, `w`, `a`, `b`: 57 to 60; `f`, `g`, `e1`, `d`: 62 to 65; `e2`: 67; repair 1: 69; `h`: 70). Wave 6, the last, is next. |
+| 2x Sessions and field indexes | design and plan merged (pull request 51); waves 1 to 3 merged (`s`: pull requests 54, 55; `c`, `w`, `a`, `b`: 57 to 60; `f`, `g`, `e1`, `d`: 62 to 65; `e2`: 67; repair 1: 69; `h`: 70; `j`: 72). Phase 2x is built; what is left waits for the owner. |
 | 3 Editing, 4 Schema check, 5 Hardening | not planned, not started |
 
 Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md` (with the Conditions reference and the UI reference beside it).
@@ -18,7 +18,14 @@ Plans: `docs/superpowers/plans/` (phase 2: `2026-12-23-bigjson-phase-2-filter.md
 
 ## In flight
 
-The owner gave the word to go on with phase 2x. Wave 5 (`h`) is merged and its session archived. Checks on its head merged with `main` (Linux, Chromium only): fmt and clippy clean, 1,496 Rust tests, in `web/` check, typecheck, build, 1,505 tests, 13 contract tests, 58 end-to-end tests. Wave 6 is package `j` alone, on Opus, from this `main`.
+**Phase 2x is built and merged.** All eleven packages and one repair are in `main`, every session is archived. Checks on the last head, which is `main` (Linux, Chromium only): fmt and clippy clean, 1,498 Rust tests, in `web/` check, typecheck, build, 1,514 tests, 18 contract tests, 73 end-to-end tests. Each row of the plan's "Acceptance" has a result in the task list of `j` (`docs/superpowers/plans/2026-12-24-bigjson-phase-2x-j-joining.md`).
+
+**Waits for the owner:**
+- Firefox and WebKit: they are not on the machines of the cloud sessions. On a Mac: Xcode's command line tools, rustup, Node 22.12 or later, about 10 GB free; in the root `rustup toolchain install`; in `web/` `npm ci`, `npx playwright install chromium firefox webkit`, `npm run build`; in the root `cargo build --release -p bigjson -p xtask`; in `web/` `ulimit -n 2048`, then `npm run e2e -- --trace off --project=firefox`, the same with `webkit` and with `chromium`. `BIGJSON_CHROMIUM` is not set there. Nothing of this was tried on a Mac; one test uses `Alt+Tab` in WebKit on macOS, by reading only.
+- Nothing ran on Windows or macOS, and nothing with a screen reader.
+- After Rebuild the filter on the screen is counted while the indexes are still being built, and not again when they are ready (2.4 s against 0.1 s on 2 GiB); a filter counted before its index existed shows no `· index`. Forgetting a kept result when an index becomes ready would cure both; it is a decision on the server's order of work.
+- A code of its own (such as `unsaved`) in place of the words " cannot be saved: " in a `busy` message; `session.updated` when a file is read again, so that every tab drops the note about a changed file.
+- The points under "Decided by the coordinator" below.
 
 **The repair between the waves.** A test of the library sometimes never ended (`fields::tests::a_file_that_grows_during_the_walk`). The fault was in the test only; the program cannot reach it (pull request 69).
 
@@ -31,7 +38,7 @@ Left open by the last reviews (not blocking, not started):
 
 ## What comes next (not started)
 
-Phase 2x by its plan: 11 packages in 6 waves. Next: wave 6. What the waves leave for the later packages: `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-notes-from-wave-2.md` and `…-notes-from-wave-3.md` `…-notes-from-wave-4.md` and `…-notes-from-wave-5.md` beside it.
+Phase 2x by its plan: 11 packages in 6 waves. All waves are merged. What the waves leave for the later packages: `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-notes-from-wave-2.md` and `…-notes-from-wave-3.md` `…-notes-from-wave-4.md` and `…-notes-from-wave-5.md` beside it.
 
 | Wave | Packages |
 |---|---|
@@ -40,7 +47,7 @@ Phase 2x by its plan: 11 packages in 6 waves. Next: wave 6. What the waves leave
 | 3 | `d` field indexes on disk, `e1` sessions from the command line, `f` session pages, `g` index pages (merged) |
 | 4 | `e2` switching, sessions from open files, storage (merged) |
 | 5 | `h` field indexes in the server (merged) |
-| 6 | `j` joining |
+| 6 | `j` joining (merged) |
 
 Then: the phase 2 acceptance report, and phases 3, 4, 5, each planned (plan into `docs/` through a pull request) and then built.
 
