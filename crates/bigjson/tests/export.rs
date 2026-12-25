@@ -1138,12 +1138,15 @@ fn an_index_that_fails_ends_a_query_export() {
     let (server, mut tab, file) = opened("a.json", "[1,2,3]", hooks);
     let _opened = OpenAtEnd(gate.clone());
     let out = server.path("out");
-    for view in [tab.view(&file), tab.filter(&file, ". > 1")] {
+    let (all, some) = (tab.view(&file), tab.filter(&file, ". > 1"));
+    // One without a query hears it from the pass.
+    for (view, query) in [
+        (&all, "$.map(r => r)"),
+        (&some, "$.map(r => r)"),
+        (&some, "$"),
+    ] {
         gate.close();
-        let id = tab.send(
-            "export",
-            with(to(&view, "jsonl", "out/a.jsonl"), "$.map(r => r)"),
-        );
+        let id = tab.send("export", with(to(view, "jsonl", "out/a.jsonl"), query));
         wait_until("the export", || unfinished(&out) == 1);
         gate.open();
         let error = tab.answer(id);

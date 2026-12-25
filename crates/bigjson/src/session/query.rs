@@ -730,19 +730,20 @@ mod tests {
             let filler = Failure::new(ErrorCode::Internal, "x".repeat(8 << 20));
             opened.tab.push_failure(None, &filler);
             let mut analysis = pin!(opened.analyze(1, "$".to_owned()));
-            tokio::select! {
-                _ = &mut analysis => panic!("there is no room"),
-                // Its thread has worked, and so there is an answer.
-                () = async {
-                    while opened.work.busy() == 0 {
-                        tokio::task::yield_now().await;
-                    }
-                    while opened.work.busy() > 0 {
-                        tokio::task::yield_now().await;
-                    }
-                } => {}
-            }
             assert!((&mut analysis).now_or_never().is_none());
+            // Its thread has worked, and so there is an answer, when both threads have come
+            // to later jobs.
+            let both = Arc::new(std::sync::Barrier::new(2));
+            let later = || {
+                let both = Arc::clone(&both);
+                opened.work.read(move || {
+                    both.wait();
+                })
+            };
+            let ended = timeout(PATIENCE, async { tokio::join!(later(), later()) }).await;
+            assert_eq!(ended.expect("in time"), (Ok(()), Ok(())));
+            assert!((&mut analysis).now_or_never().is_none());
+            assert!(opened.tab.load().unsent_bytes < (8 << 20) + 1_000);
             let bytes = opened.message().await.len();
             opened.tab.sent(bytes);
             let done = timeout(PATIENCE, analysis).await;
