@@ -203,7 +203,7 @@ Spec 8b leaves these open. The owner has confirmed those that he was asked about
 
 16. **The trees live in the server**, in the hub, also with a session. Otherwise they would not outlive a page that is loaded again, and a second tab could not follow. So there are three requests and an event that spec 8b does not name: `stages.get`, `stages.change`, `stages.text`, `stages.updated`. Changes are steps (`add`, `edit`, `rename`, `delete`), as for the filter history, so two tabs do not overwrite each other. They work with `--read-only`.
 17. **What a second tab sees:** the same tree at once, and its own stage on its own screen. When another tab deletes the stage on the screen, the nearest one above it that is still there is shown, with a word. When another tab edits a stage of its chain, its records are read again at the same place.
-18. **What `session.save` carries:** what spec 8b lists. The structure (parents, names, texts) is taken from the hub when it has the tree; of the message only the places count then. So a tab that is behind cannot bring a deleted stage back. A tree in a list that this tab does not name stays in the session as long as the hub has it, or has never been asked for it. A tree that the hub knows to be empty is gone from the state too.
+18. **What `session.save` carries:** what spec 8b lists. The structure (parents, names, texts) is taken from the hub when it has the tree; of the message only the places count then. So a tab that is behind cannot bring a deleted stage back. A tree in a list that this tab does not name stays in the session as long as the hub has it, or has never been asked for it. A tree that the hub knows to be empty is gone from the state too. **A save adds nothing to what the message names**: a file that it does not name keeps all its places, their filters, stages and anchors, and the one that it shows first. A tree for which neither the message nor the state has a place gets one behind the other places of its file.
 19. **The format of the state file stays `format: 1`.** `stages` and `stage` are two more optional fields of a place. **An older state** without them has no tree. **An older bigjson** keeps fields that it does not know and writes them back, so it shows all records where a stage was. Two limits: a list that is not on its screen and that nobody has moved there is not sent by its page, so that place goes, and its tree with it; and it changes `filter` and `anchor` but leaves `stage`, so the new bigjson then reads that filter as one inside the stage.
 20. **A tree from the disk is checked.** Out go: a stage with id 0 or an id that is there already; one whose parent does not stand before it; one deeper than 20; what comes after 500 stages or 1 MiB; one that doubles another (11); one with a blank text; and everything below such a stage. A bad name is left out, its stage stays. `stage` that leads nowhere is left out. A regular expression is not compiled here; one that is wrong shows when its view is opened.
 21. **More than 20 lists of a file, or a state above 64 MiB:** places without a tree are dropped before places with one. When a tree has to go, the page says it once for each file as long as the session is open: "The session has no room for the stages of N lists in `<file>`. They stay until bigjson ends."
@@ -602,7 +602,7 @@ Changes of messages that exist:
 --- crates/bigjson/src/protocol/sessions.rs
 @@
  use super::events::ErrorCode;
-+use super::stages::StageId;
++use super::stages::{Stage, StageId};
 
 @@
      pub fraction: f64,
@@ -637,6 +637,28 @@ Changes of messages that exist:
 +    /// 0 for a stage that was never shown.
 +    pub fraction: f64,
  }
+@@
+ }
++
++impl From<SessionStage> for Stage {
++    fn from(stage: SessionStage) -> Self {
++        let SessionStage {
++            id,
++            parent,
++            name,
++            text,
++            rest,
++            ..
++        } = stage;
++        Self {
++            id,
++            parent,
++            name,
++            text,
++            rest,
++        }
++    }
++}
 --- crates/bigjson/src/protocol/events.rs
 @@
  use super::sessions::SessionUpdated;
@@ -785,11 +807,26 @@ The hooks:
 ```diff
 --- crates/bigjson/src/files.rs
 @@
+             let _step = self.in_one_step();
++            let session = read.session.as_ref();
++            // Until the state has the lists where they are now, too.
++            let _turn = session.map(|it| it.trees_turn());
++            // The state can be large: not under the hub. It has the path of the old state
++            // of the file.
++            let old = shown_path(&self.get(file.id)?.path);
++            let known = session.map(|it| it.trees_of(&old)).unwrap_or_default();
+             let mut hub = self.hub();
+@@
              let gone = hub.replace_file(Arc::clone(file))?;
 +            if read.is_other_kind {
 +                hub.trees.clear(file.id);
 +            } else {
++                for (list, tree) in known {
++                    // One that no page has asked for yet moves, too.
++                    hub.trees.begin(file.id, &list, tree);
++                }
 +                hub.trees.follow(file.id, |path| read.moved.of(path));
++                hub.trees.is_all_known(file.id);
 +            }
              self.forget_copies_of_others(&hub);
 --- crates/bigjson/src/files/hub.rs
@@ -947,9 +984,26 @@ The hooks:
      }))
 --- crates/bigjson/src/session/saved.rs
 @@
+ use crate::protocol::{
+-    Empty, ErrorCode, Held, HistoryEntry, MendHow, MissingFile, MissingWhy, OpenSession, PrefsSet,
+-    SessionMend, SessionPlace, SessionSave, SessionView,
++    ContainerPath, Empty, ErrorCode, FileId, Held, HistoryEntry, MendHow, MissingFile, MissingWhy,
++    OpenSession, PrefsSet, SessionMend, SessionPlace, SessionSave, SessionView, Stage,
+ };
+@@
  use crate::server::testing::{Clock, Gate, Hooks};
 +use crate::stages::KnownTrees;
 
+@@
+     fields: OnceLock<Arc<FieldFolders>>,
++    /// Held while trees of stages and the state are brought together, so that no file is
++    /// read again in between. Taken before the hub.
++    trees_turn: Mutex<()>,
+     /// The number of the newest view.
+@@
+             fields: OnceLock::new(),
++            trees_turn: Mutex::default(),
+             newest_view: Mutex::new(0),
 @@
          mut open: HashSet<String>,
 +        mut known: KnownTrees,
@@ -975,13 +1029,47 @@ The hooks:
 +                let is_named = || named.contains(&(place.file.clone(), place.container.clone()));
 +                !shown.contains(&place.file) || (!place.stages.is_empty() && !is_named())
 +            }));
++            // One that the session does not have, or that is closed by now, gets none.
++            known.add_missing(&mut places);
++            places.retain(|place| files.contains_key(&place.file));
              state.view.places = places;
+@@
+
++    /// As long as this is held, no file of the session is read again, and nobody takes trees
++    /// of stages from the state or puts some there. The caller does not hold the hub.
++    pub fn trees_turn(&self) -> impl Drop + '_ {
++        lock(&self.trees_turn)
++    }
++
++    /// The trees that the state has for a file, as the pages know its path.
++    pub fn trees_of(&self, path: &str) -> Vec<(ContainerPath, Vec<Stage>)> {
++        let places = self.open_session().view.places.into_iter();
++        let places = places.filter(|place| place.file == path && !place.stages.is_empty());
++        places
++            .map(|place| {
++                (
++                    place.container,
++                    place.stages.into_iter().map(Stage::from).collect(),
++                )
++            })
++            .collect()
++    }
++
+     /// As long as this is held, nothing is written, and no file is put where the state
+@@
+
++fn ids_of(open: &HashMap<String, Arc<File>>) -> HashMap<String, FileId> {
++    let open = open.iter();
++    open.map(|(path, file)| (path.clone(), file.id())).collect()
++}
++
+ /// `session.save`. `context.number` says which view is the newest: two tasks can end in
 @@
      }
 -    let view = request.view;
 -    let open: HashMap<String, Arc<File>> = {
 +    let mut view = request.view;
-+    let (open, trees): (HashMap<String, Arc<File>>, _) = {
++    let (open, lists): (HashMap<String, Arc<File>>, Vec<_>) = {
          let hub = files.hub();
          let open = hub.files().iter();
 -        open.map(|file| (shown_path(file.path()), Arc::clone(file)))
@@ -989,14 +1077,49 @@ The hooks:
 +        let open: HashMap<_, _> = open
 +            .map(|file| (shown_path(file.path()), Arc::clone(file)))
 +            .collect();
-+        let ids = open.iter().map(|(path, file)| (path.clone(), file.id()));
-+        let trees = hub.trees.fill(&mut view, &ids.collect());
-+        (open, trees)
++        // Only for the names: the trees are looked at again below.
++        let trees = hub.trees.fill(&mut view, &ids_of(&open));
++        (open, trees.lists().cloned().collect())
      };
+     // Those that are known need not be looked for.
+-    let wanted: Vec<(Arc<File>, &SessionPlace)> = {
++    let wanted: Vec<(Arc<File>, ContainerPath)> = {
+         let known = current.locked.state().named;
+         let places = view.places.iter();
+-        let inside = places.filter(|place| !place.container.0.is_empty());
++        let places = places.map(|place| (place.file.clone(), place.container.clone()));
++        let all: HashSet<_> = places.chain(lists).collect();
++        let inside = all.into_iter().filter(|(_, list)| !list.0.is_empty());
+         inside
+-            .filter_map(|place| Some((Arc::clone(open.get(&place.file)?), place)))
+-            .filter(|(file, place)| {
++            .filter_map(|(file, list)| Some((Arc::clone(open.get(&file)?), list)))
++            .filter(|(file, list)| {
+                 let key = file.key();
+                 let is_known = |named: &NamedContainer| {
+-                    Some(&named.file) == key.as_ref() && named.container == place.container
++                    Some(&named.file) == key.as_ref() && named.container == *list
+                 };
 @@
-     // The state can be large, and is copied for a change.
+     } else {
+-        let wanted: Vec<_> = wanted
+-            .into_iter()
+-            .map(|(file, place)| (file, place.container.clone()))
+-            .collect();
+         let _turn = context.tab.turn(Kind::Record).await;
+@@
+     };
+-    let open = open.into_keys().collect();
+-    // The state can be large, and is copied for a change.
 -    current.show(context.number, view, open, names);
-+    current.show(context.number, view, open, trees, names);
++    {
++        // The names can have taken long, and a file can have been read again meanwhile.
++        let _turn = current.trees_turn();
++        let trees = files.hub().trees.fill(&mut view, &ids_of(&open));
++        let open = open.into_keys().collect();
++        // The state can be large, and is copied for a change. Not under the hub.
++        current.show(context.number, view, open, trees, names);
++    }
      context.answer(&Empty {});
 --- crates/bigjson/src/saved_sessions/content.rs
 @@
@@ -1057,7 +1180,7 @@ What the code above does not do yet, and s1 adds with a test for each:
 - `cut` and `fitted` count the trees that they drop, for the sentence of decision 21, but only when a state is written and not when one is read.
 - Without a session `read_for` gives `Moved::nothing()`, which says that every list is where it was. It compares the identities of the old and the new file (`source::compare`) and says `Since::Changed` when it is neither the same nor grown, so that `follow` drops the trees of lists inside.
 
-`stages.rs`, by s1 with stubs for `begin`, `change`, `fill`, `put_into` and `make_sound`, whose bodies are b's. The hub owns it as `Hub::trees`, so everything in it happens under the lock of the hub, and nothing in it reads a file or compiles a text:
+`stages.rs`, by s1 with stubs for `begin`, `change`, `fill`, `put_into` and `make_sound`, whose bodies are b's. `Current::trees_turn` is held by whoever takes trees from the state or brings both together: `put_back` until the state is moved too, `save` from its last look at the hub until the end of `show`, and `stages.get` and `stages.change` while they read the state and `begin`. It is taken before the hub. The hub owns it as `Hub::trees`, so everything in it happens under the lock of the hub, and nothing in it reads a file or compiles a text:
 
 ```rust
 //! The trees of stages (design spec, section 8b): what may be in one, and the trees of
@@ -1170,8 +1293,13 @@ impl Trees {
         }
     }
 
-    /// Puts the trees that are here into what a tab wants to keep in the session, and
-    /// gives them all. Of the stages of the tab only the places count.
+    /// Every tree of this file is known here now: what is not has none.
+    pub fn is_all_known(&mut self, file: FileId) {
+        self.files.entry(file).or_default().is_all_known = true;
+    }
+
+    /// Puts the trees that are here into the places that a tab names, and gives them all.
+    /// Of the stages of the tab only the places count. No place is added.
     pub fn fill(&self, _view: &mut SessionView, _open: &HashMap<String, FileId>) -> KnownTrees {
         KnownTrees::default()
     }
@@ -1181,6 +1309,44 @@ impl KnownTrees {
     /// Gives a place the tree from here, with the anchors that it has. A place whose tree
     /// is not known here stays as it is.
     pub fn put_into(&self, _place: &mut SessionPlace) {}
+
+    /// The lists that have stages, with the path of their file.
+    pub fn lists(&self) -> impl Iterator<Item = &(String, ContainerPath)> {
+        let trees = self.trees.iter();
+        trees
+            .filter(|(_, tree)| !tree.is_empty())
+            .map(|(list, _)| list)
+    }
+
+    /// Adds a place for each tree that has none, behind the other places of its file. The
+    /// first place of a file is the one that it shows: without any, that is the file itself.
+    pub fn add_missing(&self, places: &mut Vec<SessionPlace>) {
+        let mut there: HashSet<_> = places
+            .iter()
+            .map(|place| (place.file.clone(), place.container.clone()))
+            .collect();
+        let mut files: HashSet<_> = there.iter().map(|(file, _)| file.clone()).collect();
+        for list in self.lists() {
+            let itself = (list.0.clone(), ContainerPath(Vec::new()));
+            let first = files.insert(list.0.clone()).then_some(&itself);
+            for (file, container) in first.into_iter().chain([list]) {
+                if !there.insert((file.clone(), container.clone())) {
+                    continue;
+                }
+                let mut place = SessionPlace {
+                    file: file.clone(),
+                    container: container.clone(),
+                    filter: None,
+                    anchor: None,
+                    fraction: 0.0,
+                    stages: Vec::new(),
+                    stage: None,
+                };
+                self.put_into(&mut place);
+                places.push(place);
+            }
+        }
+    }
 
     /// The session has another path for these files: from the one here to that one.
     pub fn rename(&mut self, names: &HashMap<String, String>) {
@@ -1849,8 +2015,12 @@ export class DemoStages {
   /** Throws a `Refusal`. */
   change(file: DemoFile, container: ContainerPath, change: StageChange): StagesAnswer;
   forget(file: FileId): void;
-  /** As `Trees::fill` in the program. */
+  /** As `Trees::fill` in the program: only in the places that `view` names. */
   fill(view: SessionView): SessionView;
+  /** As `KnownTrees::put_into`, for a place of the state that stays. */
+  putInto(place: SessionPlace): SessionPlace;
+  /** As `KnownTrees::add_missing`. */
+  addMissing(places: readonly SessionPlace[]): SessionPlace[];
 }
 /** The condition of `view.open`. `null`: all records. Throws a `Refusal`, with `link`. */
 export function conditionOf(text: string, within: readonly StageFilter[]): Condition | null;
@@ -1858,7 +2028,7 @@ export function conditionOf(text: string, within: readonly StageFilter[]): Condi
 export function joinedText(within: readonly StageFilter[]): string;
 ```
 
-s2 makes `DemoServer.stages`, calls `forget` in `closeFile` and `fill` in `DemoSessions.save`, lets `filterOf` in `handlers/view.ts` call `conditionOf`, gives `Refusal` and `report` a `link`, and gives `demo/limits.ts` the four numbers with their rows in `limits.test.ts`. `FieldIndexes.forFilter` takes the texts of the whole chain in place of one, so that a stage with an empty bar names its fields. Until w, `conditionOf` compiles `text` and refuses a `within` with `internal`.
+s2 makes `DemoServer.stages`, calls `forget` in `closeFile`, lets `DemoSessions.save` do the same three steps as `show` in the program (`fill`, `putInto` for the old places that stay, `addMissing`), lets `filterOf` in `handlers/view.ts` call `conditionOf`, gives `Refusal` and `report` a `link`, and gives `demo/limits.ts` the four numbers with their rows in `limits.test.ts`. `FieldIndexes.forFilter` takes the texts of the whole chain in place of one, so that a stage with an empty bar names its fields. Until w, `conditionOf` compiles `text` and refuses a `within` with `internal`.
 
 ```diff
 --- web/src/demo/fieldindexes.ts
@@ -1966,6 +2136,9 @@ New `tests/stages.rs`, which goes to b: `stages_are_refused_for_now`: the three 
 | `a_changed_file_drops_the_records_of_stages` (tests of `files/restore.rs`) | a state with a place and two stages with anchors; the file has changed; it has only grown | no anchor in place or stages, every `fraction` stays; all stay |
 | `the_other_kind_takes_the_stages_out_of_the_state` (same) | `remember_again` with the other kind | the place has neither `stages` nor `stage` |
 | `lists_inside_are_not_followed_without_a_session` (same) | a changed document; the same one read again | `follow` drops the inner tree; keeps it |
+| `a_save_adds_no_place_to_the_message` (tests of `session/saved.rs`) | the state has X with its first place at the top, `users` without a tree, and `orders` with a tree, a filter, a `stage` and anchors; `show` without X; with only the top of X | nothing of X has changed; `orders` is as it was, and `users` has gone, as before this phase |
+| `a_tree_without_a_place_gets_one` (same) | the hub has a tree in a list of which neither the message nor the state has a place; X has places, and none | behind them; behind a place for the file itself |
+| `a_reload_and_a_save_take_turns` (same, with a gate between the hub and the state) | `save` begins while `put_back` is at the gate | it waits, and saves the new paths |
 | `the_newest_tree_is_enough` (tests of `session/tab.rs`) | three `stages.updated` of one container and one of another in line | two are sent, the newest of each |
 | `a_dropped_tree_is_told_once` (tests of `session/saved.rs`) | 21 lists with trees, saved three times | one sentence; the first 20 stay |
 
@@ -1975,7 +2148,9 @@ New `tests/stages.rs`, which goes to b: `stages_are_refused_for_now`: the three 
 
 **Pitfalls**
 
-- `Trees::follow` and `clear` run in `put_back` under the lock that replaces the file. `remember_again` runs after it; between the two a `stages.get` finds the hub right already.
+- `follow` alone does not know a tree that only the state has, of a list that nobody has opened since the start. So `put_back` reads the trees of the file from the state before it takes the hub, lets the hub `begin` those that it does not know, then `follow`, then `is_all_known`: after a reload the hub alone says which trees a file has.
+- `remember_again` moves the places in the state after the hub is free again. In between, the state still has the old paths: that is what `trees_turn` is for. `in_one_step` does not help, because it is shared.
+- `save` waits for the names of the lists. What it took from the hub before is old by then: it looks again, under `trees_turn`.
 - A tree that is gone leaves an empty one behind, or `begin` would take the old one from the state.
 - `show` renames files that are open elsewhere than the session has them. `KnownTrees` is renamed with them.
 - The chain is not joined as text anywhere in the server. A log line never holds a filter.
@@ -2162,7 +2337,7 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 **Files:** those of the map. Must not touch: `session/saved.rs`, `saved_sessions/`, `files/`, `session/requests.rs`, `tests/requests.rs`. The test that s1 left in `tests/stages.rs` goes.
 
-**Interfaces.** Consumes: `Trees` and its callers, `Work::compile`, `joined_text`, `Hub::tell_all_but`, `Current::open_session`, and the callers of `Trees::{follow, clear, fill}` and `KnownTrees`, which s1 has made. Produces: the three requests, for j.
+**Interfaces.** Consumes: `Trees` and its callers, `Work::compile`, `joined_text`, `Hub::tell_all_but`, `Current::{open_session, trees_of, trees_turn}`, and the callers of `Trees::{follow, clear, fill}` and `KnownTrees`, which s1 has made. Produces: the three requests, for j.
 
 **Steps**
 
@@ -2184,7 +2359,7 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 - [ ] Commit `feat: keep trees of stages`
 
-*Task 2: the requests* (`tests/stages.rs`, a server in the test process). `change` parses the text of `add` and `edit` with `Work::compile` and drops the result; then, under the lock of the hub: is the file still open, `Trees::change`, answer, and `tell_all_but` when `Changed::is_changed`. `get` and `change` first let `Trees::begin` take the tree of the open session, if nobody has asked yet; the state is read before the lock is taken. `text` runs on the threads that compile, and compiles what it made.
+*Task 2: the requests* (`tests/stages.rs`, a server in the test process). `change` parses the text of `add` and `edit` with `Work::compile` and drops the result; then, under the lock of the hub: is the file still open, `Trees::change`, answer, and `tell_all_but` when `Changed::is_changed`. `get` and `change` first let `Trees::begin` take the tree of the open session, if nobody has asked yet; the state is read before the lock is taken, both under `trees_turn`. `text` runs on the threads that compile, and compiles what it made.
 
 | Test | Input | Result |
 |---|---|---|
@@ -2201,18 +2376,20 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 - [ ] Commit `feat: change stages in steps that all tabs hear of`
 
-*Task 3: the session.* `Trees::fill`: for each place whose container is known here, the tree from here with the places of the message, and `stage` only when it is in it. Trees of open files in lists that the message does not name are added with `fraction: 0`. It gives all known trees, the empty ones included, for `show`: an old place that stays gets the tree from here through `KnownTrees::put_into`, and one whose tree is empty by then stays only when its file is not in the message at all.
+*Task 3: the session.* `Trees::fill` changes only places that the message names: where the container is known here, the tree is that from here, with the places of the message, and `stage` only when it is in it. It adds no place. It gives all known trees, the empty ones included. `show` works out from the message alone which files and lists are named, gives the old places that stay the tree from here through `KnownTrees::put_into`, which keeps their `filter`, `anchor` and the anchors of their stages, and only then calls `add_missing`. An old place whose tree is empty by then stays only when its file is not in the message at all.
 
 | Test | Input | Result |
 |---|---|---|
 | `a_tree_comes_back` | save a view with a tree, a shown stage and places; leave; open | the same view in the answer; `stages.get` gives it without places |
 | `a_tab_that_is_behind_brings_nothing_back` | tab A deletes; tab B, held at a gate, saves the old tree | the stage stays deleted, its place is gone |
-| `a_tree_of_another_tab_stays` | tab A has a tree in `orders`; tab B never looked there and saves | it is in the state |
+| `a_tree_of_another_tab_stays` | tab A has a tree in `orders` of X, with a filter, a shown stage and places in two stages, and has looked at `users` of X; tab B saves once without X, and once with only the top of X | after the first save nothing of X has changed: its first place, `users`, and all of `orders`; after the second one `orders` still has its filter, `stage`, anchor and the anchors of its stages; a new start opens X where the message or A left it, not in `orders` |
 | `a_tree_survives_a_kill` | 50 stages, wait for the state on the disk, end without closing | all there |
 | `a_new_session_takes_the_trees` | `session.create` with `current`; `session.duplicate` | in both |
 | `the_last_stage_stays_deleted` | a tree saved; the last stage deleted; the place is at the top and unmoved, so the page does not send it; save; `stages.get`; a new start | no tree, each time |
 | `a_tree_goes_with_a_list_that_is_gone` | the container is gone after a reload, then a save | not in the state |
 | `a_reload_keeps_the_tree` | **a live reload** of a changed document: `data.orders` has moved, `data.users` is gone, with a tree in each and in the file itself; with a session | the tree at the new path, in `stages.get` and in the state; the old path has none; the second is gone; that of the file stays; no anchor is left |
+| `a_reload_moves_a_tree_that_nobody_has_opened` | the tree is only in the state; a live reload moves its list; then a late `session.save` names the old path with the old tree, and `stages.get` asks for both paths | one tree, at the new path, in the hub and in the state |
+| `a_reload_during_a_save` | `save` waits for names at a gate; a reload moves the list; the same with the other kind | the tree at the new path; none |
 | `a_reload_without_a_session` | the same without one | only that of the file stays |
 | `a_changed_file_keeps_its_tree` | **a new start** with the same change between two runs | as the live reload with a session |
 | `a_state_of_somebody_else_is_checked` | a state with the seal of somebody else and a strange tree | opened by the rules of 14a; a sound tree |
@@ -2278,6 +2455,7 @@ Rows of 26px, indented 14px for each level up to 6 levels: arrow, label, count a
 | `a count is filled when it is known` | `…`, then the number |
 | `a long chain keeps its ends` | 20 stages in 400px: the top, `…` with a menu of the others, the last two |
 | `next stage is off with an empty bar` | off; on while something is typed |
+| `next stage is off while a stage is edited` | the button is off; `Ctrl Enter` and `N` do nothing: no request is sent, and the text stays in the bar |
 | `ctrl enter makes a stage` | one stage; `Enter` alone makes none; nothing while the completion list is open but what `Enter` does there |
 | `an edit is announced` | the line; gone after `Esc` and after `Enter` |
 | `the focus is not lost` | the pressed part is drawn anew: the focus is on its successor |
