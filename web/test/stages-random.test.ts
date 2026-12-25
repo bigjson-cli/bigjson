@@ -303,12 +303,20 @@ class Run {
     this.#bar = { place: this.place, text };
   }
 
-  /** Once all is in, the page asks for nothing by itself. */
+  /**
+   * Once all is in, the page asks for nothing by itself, but for the right records in place of
+   * old ones: also in a list that is not on the screen, and once more after a failure.
+   */
   async checkRest(): Promise<void> {
     const count = () => this.backend.count('view.open') + this.backend.count('stages.get');
-    const before = count();
-    await new Promise((resolve) => setTimeout(resolve, 45)); // the page looks 20 ms apart
-    expect(count(), 'no more requests').toBe(before);
+    for (let round = 0; ; round++) {
+      const before = count();
+      await new Promise((resolve) => setTimeout(resolve, 45)); // the page looks 20 ms apart
+      if (count() === before) return;
+      expect(round, 'requests that nobody has asked for').toBeLessThan(2);
+      await this.giveAll();
+      await this.settled();
+    }
   }
 
   /** Types while an action waits for its answers. The text must stand in the bar at the end. */
