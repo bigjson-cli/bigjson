@@ -37,10 +37,10 @@ interface Parts {
   more: HTMLButtonElement;
 }
 
-/** A menu or a dialog about a stage: it does not outlive what it is about. */
+/** A menu or a dialog about a row: it does not outlive what it is about. */
 interface About {
   place: Place;
-  stage: StageId;
+  stage: Shown;
   chain: string;
   /** Called while the stage is there. */
   look(): void;
@@ -183,7 +183,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     const { place, stage, chain } = about;
     const isThere =
       place === session.place &&
-      place.stages.some(({ id }) => id === stage) &&
+      (stage === null ? place.stages.length > 0 : place.stages.some(({ id }) => id === stage)) &&
       JSON.stringify(chainOf(place.stages, stage)) === chain;
     if (isThere) about.look();
     else {
@@ -293,6 +293,11 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     void session.stages.show(stage);
   }
 
+  function showRest(id: StageId): void {
+    leaveSidebar();
+    void session.stages.showRest(id);
+  }
+
   async function edit(id: StageId): Promise<void> {
     leaveSidebar();
     const from = document.activeElement;
@@ -386,7 +391,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       items.push(
         { label: 'Rename…', run: () => rename(stage) },
         { label: 'Edit the filter', run: () => void edit(stage) },
-        { label: 'The rest', run: () => void session.stages.showRest(stage) },
+        { label: 'The rest', run: () => showRest(stage) },
         '-',
         // At once: the browser allows a write to the clipboard only inside the click.
         { label: 'Copy as one filter', run: () => void session.stages.copyAsFilter(stage) },
@@ -395,8 +400,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       );
     }
     const popover: Popover = openMenu(anchor, items, { align: 'right', label: 'More' });
-    if (stage === null) return;
-    popover.el.querySelector('.item:last-child')?.classList.add('danger');
+    if (stage !== null) popover.el.querySelector('.item:last-child')?.classList.add('danger');
     const chain = JSON.stringify(chainOf(place.stages, stage));
     about = { place, stage, chain, look: () => {}, close: () => popover.close() };
   }

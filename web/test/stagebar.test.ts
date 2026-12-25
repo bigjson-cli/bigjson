@@ -129,6 +129,26 @@ describe('the chain', () => {
     expect(labels()).toEqual(['All records', 'n >= 0', 'n >= 1', 'n >= 2']);
   });
 
+  it('the menu closes when its button is drawn anew', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.id === 'stage-chain' ? 300 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.querySelectorAll('button').length * 100;
+    });
+    const { make, parts, session } = await show();
+    for (let n = 0; n < 4; n++) await make(`n >= ${n}`);
+    const items = () => document.querySelectorAll('.popover [role="menuitem"]').length;
+    parts()[1]?.focus();
+    parts()[1]?.click();
+    expect(items()).toBe(2);
+    // The last part gets another label: all are drawn anew.
+    await session.stages.rename(4, 'last one');
+    await settle();
+    expect(items()).toBe(0);
+    expect(document.activeElement).toBe(parts()[1]);
+  });
+
   it('the focus is not lost', async () => {
     const { make, parts, chain, session } = await show();
     await make('odd == true');
@@ -230,6 +250,25 @@ describe('next stage', () => {
     // `Enter` there takes the completion, and no stage is made.
     expect(input.value).not.toBe(before);
     expect([place.stages, sent('stages.change')]).toEqual([[], 0]);
+  });
+
+  it('no list of completions comes after the stage is made', async () => {
+    const { key, type, input, backend, place } = await show();
+    // The list is answered before the stage, while its text still stands in the bar.
+    backend.reply = ({ op }) => (op === 'analyze' || op === 'stages.change' ? 'hold' : undefined);
+    input.focus();
+    type('odd == tr');
+    input.setSelectionRange(9, 9);
+    await until(() => backend.count('analyze') > 0, 'the question');
+    type('odd == true');
+    // In the name of the field, where there is something to offer.
+    input.setSelectionRange(2, 2);
+    await settle();
+    key('Enter', { ctrlKey: true });
+    backend.release();
+    await settle();
+    expect(place.stages.length).toBe(1);
+    expect(input.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('a filter that does not parse makes no stage', async () => {

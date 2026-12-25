@@ -325,6 +325,18 @@ describe('renaming', () => {
   });
 });
 
+describe('a question about another chain', () => {
+  it('closes when the filter above the stage is changed elsewhere', async () => {
+    const { row, key, dialog, change } = await show();
+    row('n > 10').focus();
+    await key('F2');
+    await change({ kind: 'rename', stage: 2, name: 'pay' });
+    expect(dialog()).not.toBeNull();
+    await change({ kind: 'edit', stage: 2, text: 'service != "auth"' });
+    expect(dialog()).toBeNull();
+  });
+});
+
 describe('deleting', () => {
   it('deleting asks when there is something below', async () => {
     const { row, key, dialog, place, change } = await show();
@@ -427,6 +439,30 @@ describe('the sidebar', () => {
     await key('Escape');
     expect(isShut()).toBe(true);
     expect(document.activeElement).toBe($('viewport'));
+  });
+
+  it('in a narrow window the rest closes it too', async () => {
+    setWidth(600);
+    const { key, item, place } = await show();
+    await key('t');
+    await key('End');
+    await key('ContextMenu');
+    item('The rest').click();
+    await settle();
+    expect($('main').classList.contains('no-side')).toBe(true);
+    expect(place.stage).toBe(6);
+    expect(document.activeElement).toBe($('viewport'));
+  });
+
+  it('a menu of All records closes with the tree', async () => {
+    const { key, change, items, tree } = await show([{ kind: 'add', text: 'n > 1' }]);
+    await key('t');
+    await key('ContextMenu');
+    expect(items().length).toBe(1);
+    await change({ kind: 'delete', stage: 1 });
+    expect(items()).toEqual([]);
+    expect(document.activeElement).toBe($('viewport'));
+    expect(tree.childElementCount).toBe(0);
   });
 
   it('Esc in the tree does nothing in a wide window', async () => {

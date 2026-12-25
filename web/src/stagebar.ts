@@ -130,13 +130,7 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     const made = JSON.stringify([currentStage(), parts.map(({ count: _, ...one }) => one)]);
     nav.hidden = parts.length === 0;
     // A menu of parts that are others now, or of another place, does not stay.
-    if (menu) {
-      const middle = JSON.stringify(parts.slice(1, -2));
-      if (middle !== menu.made) {
-        menu.popover.close();
-        menu = null;
-      }
-    }
+    if (menu && JSON.stringify(parts.slice(1, -2)) !== menu.made) closeMenu();
     if (made === drawn && !isResized) {
       writeCounts(parts);
       // The count of a part can make it wider.
@@ -149,7 +143,14 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
 
   const isTooWide = () => nav.scrollWidth > nav.clientWidth;
 
+  /** It gives the focus back to its button. */
+  function closeMenu(): void {
+    menu?.popover.close();
+    menu = null;
+  }
+
   function redraw(parts: readonly Part[]): void {
+    closeMenu(); // its button is drawn anew
     const focused = document.activeElement;
     const had = focused instanceof HTMLElement && list.contains(focused) ? focused.dataset.stage : null;
     list.classList.add('full');
@@ -198,6 +199,8 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
       if (input.getAttribute('aria-expanded') === 'true') return;
       event.preventDefault();
       event.stopPropagation();
+      // As after `Enter`: no list of completions is to come for this text.
+      input.dispatchEvent(new FocusEvent('blur'));
       void session.stages.next();
     },
     { capture: true },
