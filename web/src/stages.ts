@@ -128,6 +128,7 @@ export function labelOf(stages: readonly Stage[], stage: Stage, isInTree = false
 }
 
 const STAGE_GONE = 'This stage is no longer there';
+const EDITED_ELSEWHERE = 'The filter of this stage was changed in another tab';
 const FILE_CHANGED = 'The stages of this list are gone: the file has changed.';
 /** So much of a label stands in a message. */
 const LABEL_MAX = 60;
@@ -138,6 +139,9 @@ const isIn = (stages: readonly Stage[], shown: Shown): boolean =>
   shown === null || stages.some(({ id }) => id === shown);
 const isSameChain = (one: readonly Stage[], other: readonly Stage[], shown: Shown): boolean =>
   JSON.stringify(chainOf(one, shown)) === JSON.stringify(chainOf(other, shown));
+/** The stage above one that is gone, or the next one up that is still there. */
+const nearest = (before: readonly Stage[], stages: readonly Stage[], gone: Shown): Shown =>
+  wayTo(before, gone).findLast(({ id }) => isIn(stages, id))?.id ?? null;
 const short = (label: string): string =>
   label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX).trimEnd()}…` : label;
 
@@ -157,6 +161,8 @@ export class Stages {
   #way: symbol | null = null;
   /** Views that were opened with another chain than that of the tree. */
   readonly #outdated = new WeakSet<Windows>();
+  /** For a place whose stage is gone: the one above, while its view is being opened. */
+  readonly #landing = new WeakMap<TabPlace, Shown>();
   /** How often each file has changed on the disk, … */
   readonly #changes = new Map<FileId, number>();
   /** … and how often it had when the counts of a place were noted. */
@@ -175,6 +181,7 @@ export class Stages {
   async load(place: TabPlace): Promise<void> {
     if (place.areStagesKnown) return;
     place.areStagesKnown = true;
+    this.#land(place); // the view that it waited for does not come any more
     // The file was read again, or may have been.
     place.stageCounts.clear();
     try {
@@ -202,23 +209,54 @@ export class Stages {
     for (const id of place.left.keys()) if (!isIn(stages, id)) place.left.delete(id);
     if (place.windows && !isSameChain(before, stages, place.stage)) this.#outdated.add(place.windows);
 
+    this.#editedElsewhere(place, before, from);
+    /** Where the user is: the stage on the screen, or the one above it that is being opened. */
+    const at = isIn(before, place.stage) ? place.stage : (this.#landing.get(place) ?? null);
     const { opening } = place;
+    /** Another stage is on its way: its text is for the bar there, and nobody stays here. */
+    const isLeaving = opening !== null && opening.stage !== at;
     /** The stage that is shown, or will be. */
-    const shown = opening ? opening.stage : place.stage;
+    const shown = opening ? opening.stage : at;
     const isThere = isIn(stages, shown);
+    let typed = isLeaving ? opening.text : '';
+    if (!isLeaving && at !== place.stage) typed = place.draft;
+    else if (!isLeaving && !isThere && from !== 'here') typed = typedIn(place, before);
+    if (!isThere && from !== 'here') this.#tellGone(place, before, shown, from);
+    if (!isIn(stages, place.stage)) {
+      this.#landing.set(place, isIn(stages, at) ? at : nearest(before, stages, at));
+      if (isLeaving || !place.windows) {
+        this.#land(place);
+      } else if (place.filter) {
+        // The rows and their place stay until the view of the stage above is there. The filter
+        // goes at once: so `Esc` has nothing to call back.
+        place.filter = { ...place.filter, text: '' };
+        place.editing = null;
+        place.refused = null;
+      }
+      if (!isLeaving) place.draft = typed;
+    }
+    this.#host.changed(place);
     if (isThere && isSameChain(before, stages, shown)) {
-      this.#host.changed(place);
+      // Should the view that is on its way fail, the old one is known to be an old one.
+      if (isLeaving) this.#markOld(place);
       return;
     }
-    const above = wayTo(before, shown).findLast(({ id }) => isIn(stages, id));
-    const next = isThere ? shown : (above?.id ?? null);
-    let typed = '';
-    if (opening && opening.stage !== place.stage) typed = opening.text;
-    else if (!isThere && from !== 'here') typed = typedIn(place, before);
-    if (!isThere && place.editing === shown) place.editing = null;
-    if (!isThere && from !== 'here') this.#tellGone(place, before, shown, from);
-    this.#host.changed(place);
-    await this.#follow(place, next, typed);
+    await this.#follow(place, isThere ? shown : nearest(before, stages, shown), typed);
+  }
+
+  /**
+   * A place must not stay on a stage that is gone: that has an empty chain, so a filter would
+   * look through all records. This puts it on the one above, whatever became of its view.
+   */
+  #land(place: TabPlace): void {
+    if (isIn(place.stages, place.stage)) return;
+    const stage = this.#landing.get(place) ?? null;
+    const { stage: gone, draft, refused } = place;
+    place.goTo(isIn(place.stages, stage) ? stage : null);
+    place.left.delete(gone);
+    place.filter = place.stage === null ? null : { text: '', highlights: [], unindexed: [] };
+    // What was typed since is for this stage.
+    Object.assign(place, { draft, refused });
   }
 
   /** Shows the stage that a new tree leaves. `typed` was meant for the bar, and is not applied. */
@@ -227,15 +265,39 @@ export class Stages {
     if (stage === place.stage && this.#hasRecords(place)) {
       place.opening = null;
     } else if (!windows && !opening && !failed) {
-      // It is opened when somebody looks at it.
-      if (stage === place.stage) return;
-      place.goTo(stage);
-      place.filter = stage === null ? null : { text: '', highlights: [], unindexed: [] };
+      return; // it is opened when somebody looks at it
     } else if (!(await this.#host.open(place, stage))) {
+      this.#land(place);
+      if (!place.opening) this.#markOld(place);
+      this.#host.changed(place);
       return;
     }
     if (typed && place.stage === stage && place.draft === '') place.draft = typed;
     this.#host.changed(place);
+  }
+
+  /**
+   * A view of another chain counts as one that was stopped: then "Search on", the next
+   * `Enter` and coming back to the list open the right one.
+   */
+  #markOld(place: TabPlace): void {
+    if (!place.windows || this.#hasRecords(place)) return;
+    place.stopCount();
+    if (place.count) place.count = { ...place.count, cancelled: true };
+  }
+
+  /** Another tab has changed the filter that is edited here. That change must not get lost without a word. */
+  #editedElsewhere(place: TabPlace, before: readonly Stage[], from: Origin): void {
+    const { editing, stages } = place;
+    const old = before.find(({ id }) => id === editing);
+    const now = stages.find(({ id }) => id === editing);
+    if (from === 'here' || !old || !now || old.text === now.text) return;
+    // What the user has typed stays; the filter as it was makes room.
+    if (place.draft.trim() === old.text) {
+      place.draft = now.text;
+      place.refused = null;
+    }
+    if (place === this.#host.place) this.#host.tell(EDITED_ELSEWHERE);
   }
 
   #tellGone(place: TabPlace, before: readonly Stage[], shown: Shown, from: Origin): void {
@@ -270,7 +332,7 @@ export class Stages {
       this.#tellError(error);
       return false;
     }
-    if (stage === undefined || !this.#isOn(way, place) || !isIn(place.stages, stage)) return true;
+    if (stage === undefined || !this.#isOn(way, place)) return true;
     // Somewhere else, or with another filter: the stage is there, and the user stays.
     if (place.stage !== parent || place.filter?.text !== text) return true;
     if (place.opening || !this.#hasRecords(place)) {
@@ -317,7 +379,7 @@ export class Stages {
         this.#tellError(error);
       }
     }
-    if (rest === undefined || !this.#isOn(way, place) || !isIn(place.stages, rest)) return;
+    if (rest === undefined || !this.#isOn(way, place)) return;
     await this.#goTo(place, rest);
   }
 
@@ -428,17 +490,21 @@ export class Stages {
 
   /** Shows a stage with an empty bar. `false`: it is not there, or another view was asked for. */
   async #goTo(place: TabPlace, stage: Shown): Promise<boolean> {
-    if (stage !== place.stage) return this.#host.open(place, stage);
+    if (stage !== place.stage) {
+      if (await this.#host.open(place, stage)) return true;
+      if (!place.opening) this.#markOld(place);
+      return false;
+    }
     if (place.editing !== null) this.stopEditing();
-    // A way to another stage ends here.
-    if (place.windows && place.opening && place.opening.stage !== stage) {
+    // A way to another stage ends here, also when there is no view yet.
+    if (place.opening && place.opening.stage !== stage) {
       place.opening = null;
       this.#host.changed(place);
     }
     const isEmpty = !place.filter?.text && place.draft === '';
     if (!isEmpty && !(await this.#host.enterFilter(''))) return false;
     // `enterFilter` has opened a view when it had to, and with the chain of now.
-    if (this.#hasRecords(place)) return true;
+    if (this.#hasRecords(place)) return place.stage === stage;
     return this.#host.open(place, stage);
   }
 
@@ -473,6 +539,8 @@ export class Stages {
   /** The place has a new count, with its stage and filter. Called before anybody is told. */
   counted(place: TabPlace): void {
     this.#forgetOldCounts(place);
+    // One that was on its way when the view was found to be an old one.
+    if (place.count?.done && !place.opening) this.#markOld(place);
     const matched = this.#countOnScreen(place);
     if (matched !== null && place.stage !== null) place.stageCounts.set(place.stage, matched);
   }
@@ -488,7 +556,7 @@ export class Stages {
   /** The records of the stage on the screen, when its view has counted all of them. */
   #countOnScreen(place: Place): number | null {
     const { filter, count, path, found } = place;
-    if (filter?.text !== '' || !count?.done || count.cancelled || !this.#hasRecords(place)) return null;
+    if (filter?.text !== '' || !count?.done || !this.#hasRecords(place)) return null;
     // A file that has grown has more records than were counted. A list inside does not grow.
     return path.length > 0 || count.total === found ? count.matched : null;
   }
