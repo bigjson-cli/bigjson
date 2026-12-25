@@ -69,3 +69,38 @@ it('a file that nobody has looked at is left out', () => {
   two.place = two.placeAt([], 2);
   expect(viewOf([one, two], null).places.map(({ container }) => container)).toEqual([[], ['0']]);
 });
+
+it('a query goes with its place', () => {
+  const tab = file(1, 'one.json');
+  look(tab, ['0']);
+  tab.place.query = '$.map(r => r.a)';
+  // Nothing but a query.
+  tab.place = tab.placeAt(['1'], 2);
+  tab.place.query = '$.map(r => r.b)';
+  tab.place.queryDraft = '$.map(r => r.b.c)';
+  // Nothing but a draft, which stays in the tab.
+  tab.place = tab.placeAt(['2'], 2);
+  tab.place.queryDraft = 'only typed';
+  tab.place = tab.placeAt([], 2);
+
+  const view = viewOf([tab], tab);
+  expect(view.places).toEqual([
+    { file: '/one.json', container: [], fraction: 0 },
+    { file: '/one.json', container: ['1'], query: '$.map(r => r.b)', fraction: 0 },
+    {
+      ...{ file: '/one.json', container: ['0'], query: '$.map(r => r.a)', fraction: 0.25 },
+      anchor: { id: '7', line: 1, px: 2.5 },
+    },
+  ]);
+  expect(JSON.stringify(view)).not.toMatch(/typed|r\.b\.c/);
+
+  const after = file(9, 'one.json');
+  expect(after.restore(placesFor(view, '/one.json'), 2)).toBe(true);
+  const queries = after.places.map(({ path, query, queryDraft }) => [path, query, queryDraft]);
+  expect(queries).toEqual([
+    [['0'], '$.map(r => r.a)', ''],
+    [['1'], '$.map(r => r.b)', ''],
+    [[], null, ''],
+  ]);
+  expect(viewOf([after], after)).toEqual(view);
+});

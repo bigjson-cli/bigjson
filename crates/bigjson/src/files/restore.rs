@@ -1423,6 +1423,7 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
+    use crate::files::Histories;
     use crate::folders::Folders;
     use crate::saved_sessions::SavedSessions;
     use crate::server::testing::{Clock, Gate, Hooks, runtime};
@@ -1689,8 +1690,9 @@ mod tests {
         let next = second_session(&folder, &hooks);
         std::thread::scope(|scope| {
             let _open = OpenAtEnd(gate.clone());
-            let making = scope
-                .spawn(|| files.make_from_open(&next, Vec::new(), false, &Cancel::new(), |_| ()));
+            let making = scope.spawn(|| {
+                files.make_from_open(&next, Histories::default(), false, &Cancel::new(), |_| ())
+            });
             // The files are handed over, and their indexes are not.
             wait_until("the new session", || gate.waiting() == 1);
             assert!(

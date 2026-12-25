@@ -479,6 +479,7 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
+    use crate::files::Histories;
     use crate::folders::{Folders, lock_file, name_file};
     use crate::saved_sessions::{self, SavedSessions};
     use crate::server::testing::{Gate, Hooks, runtime};
@@ -801,7 +802,8 @@ mod tests {
                 assert!(Instant::now() < until, "the input does not open");
                 std::thread::sleep(Duration::from_millis(1));
             }
-            let made = files.make_from_open(&two, Vec::new(), true, &Cancel::new(), |_| ());
+            let made =
+                files.make_from_open(&two, Histories::default(), true, &Cancel::new(), |_| ());
             made.expect("it is made");
         });
         files.stop();

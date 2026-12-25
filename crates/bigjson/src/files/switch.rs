@@ -38,6 +38,13 @@ const INDEX_END_MAX: Duration = Duration::from_secs(2);
 /// Files whose indexes are handed over at the same time.
 const KEEPERS: usize = 8;
 
+/// What a new session starts with.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Histories {
+    pub filters: Vec<HistoryEntry>,
+    pub queries: Vec<HistoryEntry>,
+}
+
 /// The files of one session are closed, and those of the next are not open yet. Dropped,
 /// also after a panic, it ends that.
 struct Between<'a>(&'a Files);
@@ -247,8 +254,8 @@ impl Files {
     }
 
     /// Makes `next`, which is new and empty, from the open files, and from those that the
-    /// open session misses. No file is closed. `history` gives the filters that it starts
-    /// with, and `answer` is called when it is open, before the pages are told. Blocks.
+    /// open session misses. No file is closed. `histories` are the filters and the
+    /// queries that it starts with, and `answer` is called when it is open, before the pages are told. Blocks.
     ///
     /// # Errors
     ///
@@ -259,7 +266,7 @@ impl Files {
     pub(crate) fn make_from_open(
         &self,
         next: &Arc<Current>,
-        history: Vec<HistoryEntry>,
+        histories: Histories,
         force: bool,
         cancel: &Cancel,
         answer: impl FnOnce(Option<OpenSession>),
@@ -273,7 +280,7 @@ impl Files {
         if !force {
             self.save_to_leave()?;
         }
-        let mut making = Making::new(history);
+        let mut making = Making::new(histories);
         let mut answer = Some(answer);
         loop {
             let plan = making.plan(self, next, &self.hub())?;
@@ -444,7 +451,7 @@ struct Taken {
 
 /// A session that is being made from the open files.
 struct Making {
-    history: Vec<HistoryEntry>,
+    histories: Histories,
     /// The keys of its files, by where they are open, or in the session before.
     keys: HashMap<PathBuf, FileKey>,
     /// The copies in it, by what they were made from.
@@ -480,9 +487,9 @@ struct Plan {
 }
 
 impl Making {
-    fn new(history: Vec<HistoryEntry>) -> Self {
+    fn new(histories: Histories) -> Self {
         Self {
-            history,
+            histories,
             keys: HashMap::new(),
             copies: HashMap::new(),
         }
@@ -495,7 +502,8 @@ impl Making {
                 name: state.name.clone(),
                 files: plan.files.clone(),
                 view: plan.view.clone(),
-                history: self.history.clone(),
+                history: self.histories.filters.clone(),
+                queries: self.histories.queries.clone(),
                 named: plan.named.clone(),
             };
         });
@@ -682,5 +690,68 @@ impl Making {
         };
         self.copies.insert(path.to_owned(), copied);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::browse::Access;
+    use crate::folders::Folders;
+    use crate::saved_sessions::SavedSessions;
+    use crate::server::testing::{Hooks, runtime};
+    use crate::server::work::Work;
+
+    #[test]
+    fn a_new_session_can_start_with_queries() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let sessions = SavedSessions::new(&folders, None).expect("a folder");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let next = {
+            let locked = sessions.create("b", State::default());
+            let (notices, _) = tokio::sync::mpsc::unbounded_channel();
+            let locked = locked.expect("a session");
+            Arc::new(Current::new(locked, None, None, &hooks, notices))
+        };
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("a file");
+        let files = Files::new(folders, access, true, Work::new(), hooks);
+        files.open(&path, None).expect("it opens");
+
+        let entry = |text: &str| HistoryEntry {
+            text: text.to_owned(),
+            starred: true,
+        };
+        let histories = Histories {
+            filters: vec![entry("a == 1")],
+            queries: vec![entry("$.map(r => r.a)"), entry("$.map(r => r.b)")],
+        };
+        let made = files.make_from_open(&next, histories, false, &Cancel::new(), |_| ());
+        made.expect("it is made");
+        let state = next.locked().state();
+        assert_eq!(state.history, [entry("a == 1")]);
+        assert_eq!(
+            state.queries,
+            [entry("$.map(r => r.a)"), entry("$.map(r => r.b)")]
+        );
+        let folder = sessions.folder().join(&next.locked().id().0);
+        let written = std::fs::read_to_string(folder.join("session.jsonl")).expect("the state");
+        let line = written.lines().next().expect("a line");
+        let written: serde_json::Value = serde_json::from_str(line).expect("JSON");
+        assert_eq!(
+            (&written["history"], &written["queries"]),
+            (&json!(state.history), &json!(state.queries))
+        );
+        assert_eq!(written["files"].as_array().map(Vec::len), Some(1));
+        files.stop();
     }
 }

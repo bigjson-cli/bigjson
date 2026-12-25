@@ -34,7 +34,7 @@ const SEAL_LINE_BYTES: usize = r#"{"seal":""}"#.len() + 64 + 2;
 
 /// The most values that a state holds: texts, numbers, lists and objects. Each takes
 /// room in memory, however short it is in the file. 500 files with 20 places and 20
-/// entries of `named` each, and 200 filters, have about 193,000 when the containers lie
+/// entries of `named` each, 200 filters and 200 queries, have about 193,000 when the containers lie
 /// 2 steps deep, and about 433,000 with 10 steps.
 pub(super) const VALUES_MAX: usize = 500_000;
 
@@ -166,7 +166,9 @@ struct Line {
     view: ViewEntry,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     named: Vec<NamedEntry>,
-    history: Vec<FilterEntry>,
+    history: Vec<HistoryLine>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    queries: Vec<HistoryLine>,
     #[serde(flatten)]
     unknown: Others,
 }
@@ -241,6 +243,8 @@ struct PlaceEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     filter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    query: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     anchor: Option<SessionAnchor>,
     fraction: f64,
     #[serde(flatten)]
@@ -257,8 +261,9 @@ struct NamedEntry {
     unknown: Others,
 }
 
+/// A filter or a query.
 #[derive(Serialize)]
-struct FilterEntry {
+struct HistoryLine {
     text: String,
     starred: bool,
     #[serde(flatten)]
@@ -361,13 +366,8 @@ impl Content {
             Some(view) => view_of(Entry::read(view.get())?, context, &mut unknown)?,
             None => SessionView::default(),
         };
-        let mut history = Vec::new();
-        for mut entry in line.list("history")? {
-            let text: String = entry.need("text")?;
-            let starred = entry.need("starred")?;
-            unknown.keep(&["filter", &text], entry.others());
-            history.push(HistoryEntry { text, starred });
-        }
+        let history = history_of(line, "history", FILTER, &mut unknown)?;
+        let queries = history_of(line, "queries", QUERY, &mut unknown)?;
         let mut named = Vec::new();
         for mut entry in line.list("named")? {
             let file = key_of(&mut entry, "file")?;
@@ -387,6 +387,7 @@ impl Content {
             files,
             view,
             history,
+            queries,
             named,
         };
         cut(&mut state);
@@ -446,22 +447,15 @@ impl Content {
                     unknown: unknown.of(&["named", &named.file.0, &text_of(&named.container)]),
                 })
                 .collect(),
-            history: state
-                .history
-                .iter()
-                .map(|entry| FilterEntry {
-                    text: entry.text.clone(),
-                    starred: entry.starred,
-                    unknown: unknown.of(&["filter", &entry.text]),
-                })
-                .collect(),
+            history: history_lines(&state.history, FILTER, unknown),
+            queries: history_lines(&state.queries, QUERY, unknown),
             unknown: unknown.of(&["state"]),
         })
     }
 
     /// What there is room for. Until the whole file has at most `max` bytes, the oldest
-    /// filters without a star are dropped, then the oldest places, then the files that
-    /// were added last. This one stays as it is.
+    /// filters and queries without a star are dropped, then the oldest places, then the
+    /// files that were added last. This one stays as it is.
     ///
     /// # Errors
     ///
@@ -470,7 +464,8 @@ impl Content {
         let max = usize::try_from(max).unwrap_or(usize::MAX);
         let mut refused = Vec::new();
         let mut content = self.clone();
-        let entries = |state: &State| state.history.len() + state.view.places.len();
+        let entries =
+            |state: &State| state.history.len() + state.queries.len() + state.view.places.len();
         let mut rounds = 0;
         loop {
             rounds += 1;
@@ -485,7 +480,8 @@ impl Content {
                 let dropped = entries(&self.state) - entries(&content.state);
                 if dropped > 0 {
                     tracing::warn!(
-                        "The session {} is full. Dropped its {dropped} oldest filters and places",
+                        "The session {} is full. Dropped its {dropped} oldest filters, \
+                         queries and places",
                         self.state.name
                     );
                 }
@@ -503,14 +499,18 @@ impl Content {
             };
             let state = &mut content.state;
             let before = entries(state) + state.named.len();
+            // The filters first: a query is longer to write again.
             drop_oldest(&mut state.history, &mut over, |entry| !entry.starred);
+            drop_oldest(&mut state.queries, &mut over, |entry| !entry.starred);
             drop_oldest(&mut state.view.places, &mut over, |_| true);
             drop_names(state, context);
             if entries(state) + state.named.len() < before {
                 continue;
             }
             if state.files.is_empty() {
-                return Err(not_saved(&"its filters with a star take too much room"));
+                return Err(not_saved(
+                    &"its filters and queries with a star take too much room",
+                ));
             }
             while !over.is_none()
                 && let Some(file) = state.files.pop()
@@ -585,6 +585,36 @@ fn copy_name(name: String) -> Result<String, String> {
     } else {
         Err("the name of a copy is not one of bigjson".to_owned())
     }
+}
+
+/// The kinds of entries in a history, to tell their unknown fields apart: a filter and a
+/// query can have the same text.
+const FILTER: &str = "filter";
+const QUERY: &str = "query";
+
+fn history_of(
+    line: &mut Entry,
+    list: &str,
+    kind: &str,
+    unknown: &mut Unknown,
+) -> Result<Vec<HistoryEntry>, String> {
+    let mut history = Vec::new();
+    for mut entry in line.list(list)? {
+        let text: String = entry.need("text")?;
+        let starred = entry.need("starred")?;
+        unknown.keep(&[kind, &text], entry.others());
+        history.push(HistoryEntry { text, starred });
+    }
+    Ok(history)
+}
+
+fn history_lines(history: &[HistoryEntry], kind: &str, unknown: &Unknown) -> Vec<HistoryLine> {
+    let lines = history.iter().map(|entry| HistoryLine {
+        text: entry.text.clone(),
+        starred: entry.starred,
+        unknown: unknown.of(&[kind, &entry.text]),
+    });
+    lines.collect()
 }
 
 /// To tell containers apart.
@@ -695,7 +725,7 @@ fn view_of(
         places.push(SessionPlace {
             file: context.file_of(file)?,
             filter: place.take("filter")?,
-            query: None,
+            query: place.take("query")?,
             anchor: place.take("anchor")?,
             fraction: place.need("fraction")?,
             container,
@@ -721,6 +751,7 @@ fn place_entry(place: &SessionPlace, context: Context, unknown: &Unknown) -> Pla
         file,
         container: place.container.clone(),
         filter: place.filter.clone(),
+        query: place.query.clone(),
         anchor: place.anchor.clone(),
         fraction: place.fraction,
     }

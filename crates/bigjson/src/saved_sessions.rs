@@ -984,8 +984,10 @@ pub(crate) struct State {
     pub name: String,
     pub files: Vec<SavedFile>,
     pub view: SessionView,
-    /// Newest first.
+    /// The filters, newest first.
     pub history: Vec<HistoryEntry>,
+    /// The queries, newest first.
+    pub queries: Vec<HistoryEntry>,
     /// The containers in `view` and in `indexed` that are reached by names alone, so
     /// that they are found again when the file has changed.
     pub named: Vec<NamedContainer>,
