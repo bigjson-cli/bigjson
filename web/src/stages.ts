@@ -69,24 +69,61 @@ export interface StageRow {
   hasChildren: boolean;
 }
 
+const isRest = ({ rest }: Stage) => rest ?? false;
+/** Two stages with one key have the same parent and the same filter. */
+const filterKey = ({ parent, text }: Stage) => `${parent ?? 0} ${text}`;
+
 /** Each stage before those below it. A rest comes directly after its counterpart. */
-export function rowsOf(_stages: readonly Stage[]): StageRow[] {
-  return [];
+export function rowsOf(stages: readonly Stage[]): StageRow[] {
+  /** What lies directly in each stage. A stage and its rest are together, where the first of them is. */
+  const inside = new Map<Shown, Map<string, Stage[]>>();
+  for (const stage of stages) {
+    const parent = stage.parent ?? null;
+    let pairs = inside.get(parent);
+    if (!pairs) {
+      pairs = new Map();
+      inside.set(parent, pairs);
+    }
+    const pair = pairs.get(filterKey(stage));
+    if (!pair) pairs.set(filterKey(stage), [stage]);
+    else if (isRest(stage)) pair.push(stage);
+    else pair.unshift(stage);
+  }
+  const rows: StageRow[] = [];
+  const add = (parent: Shown, level: number) => {
+    for (const stage of [...(inside.get(parent)?.values() ?? [])].flat()) {
+      rows.push({ stage, level, hasChildren: inside.has(stage.id) });
+      add(stage.id, level + 1);
+    }
+  };
+  add(null, 1);
+  return rows;
 }
 
 /** The stage of which this is the rest, or the rest of this stage. */
-export function counterpartOf(_stages: readonly Stage[], _stage: Stage): Stage | null {
-  return null;
+export function counterpartOf(stages: readonly Stage[], stage: Stage): Stage | null {
+  const key = filterKey(stage);
+  return stages.find((other) => isRest(other) !== isRest(stage) && filterKey(other) === key) ?? null;
 }
 
 /** All stages below one. */
-export function belowOf(_stages: readonly Stage[], _id: StageId): Stage[] {
-  return [];
+export function belowOf(stages: readonly Stage[], id: StageId): Stage[] {
+  // A parent stands before its children.
+  const all = new Set([id]);
+  return stages.filter((stage) => {
+    if (stage.parent === undefined || !all.has(stage.parent)) return false;
+    all.add(stage.id);
+    return true;
+  });
 }
 
 /** Its name, or its filter, or `the rest of …`. In the tree, `the rest` below its counterpart. */
-export function labelOf(_stages: readonly Stage[], _stage: Stage, _isInTree = false): string {
-  return '';
+export function labelOf(stages: readonly Stage[], stage: Stage, isInTree = false): string {
+  if (stage.name !== undefined) return stage.name;
+  if (!isRest(stage)) return stage.text;
+  const counterpart = counterpartOf(stages, stage);
+  if (counterpart && isInTree) return 'the rest';
+  return `the rest of ${counterpart?.name ?? stage.text}`;
 }
 
 /** What the page can do with stages. None of these rejects: what fails is told. */
