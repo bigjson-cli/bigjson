@@ -4,8 +4,9 @@
 /* --------------------------------------------------------------- the chain */
 .stage-chain {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  column-gap: 8px;
   min-width: 0;
   margin-bottom: 6px;
   overflow: hidden;
