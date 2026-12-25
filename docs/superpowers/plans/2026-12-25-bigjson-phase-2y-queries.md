@@ -63,11 +63,11 @@ The spec names the packages s, a, b, c, d, e, f and j. Five of them are too larg
 | **d1** Outputs in the order of the file | core: `src/save.rs`, `src/save/`, `src/pass.rs`, `src/pass/`, `tests/usage_save.rs`, `tests/usage_pass.rs`, new `tests/usage_ordered.rs`, `benches/export.rs` | s2 | Opus: threads share the work, and nothing may be lost, doubled or out of order | `claude/p2y-d1-ordered` |
 | **d2** History and sessions | `crates/bigjson/`: `src/prefs.rs`, `src/session/{saved,switch}.rs`, `src/server.rs`, `tests/{prefs,sessions}.rs`; one function in `src/session/requests.rs` | s2, 2z seams | Opus: two lists, two owners, and changes that wait for a write | `claude/p2y-d2-history` |
 | **f1a** The language in the demo server | `web/`: new `src/demo/queries/{lexer,parser,number,values,run,table}.ts`, `src/demo/query.ts` (`hint` only), new `test/demo-queries.test.ts` | s1, s2, s3 | Opus: it is the second implementation of the language | `claude/p2y-f1a-demo-language` |
-| **f1b** Requests in the demo server | `web/`: new `src/demo/queries/analysis.ts`, `src/demo/{server,sessions}.ts`, `src/demo/handlers/{export,prefs}.ts`, new `src/demo/handlers/query.ts`, new `test/demo-query-requests.test.ts`, `test/demo-{filter,panels,sessions}.test.ts` | f1a, 2z seams | Opus | `claude/p2y-f1b-demo-requests` |
+| **f1b** Requests in the demo server | `web/`: new `src/demo/queries/analysis.ts`, `src/demo/{server,sessions}.ts`, `src/demo/handlers/{cancel,export,prefs}.ts`, new `src/demo/handlers/query.ts`, new `test/demo-query-requests.test.ts`, `test/demo-{filter,panels,sessions}.test.ts` | f1a, 2z seams | Opus | `claude/p2y-f1b-demo-requests` |
 | **f2** Query field | `web/`: new `src/queryfield.ts`, `src/completion.ts`, `src/session.ts`, new `src/styles/export.css` and its line in `index.html` and `demo.html`, and their tests | s2, 2z seams | Opus: answers come in any order while somebody types | `claude/p2y-f2-query-field` |
 | **a2** Analysis for the editor | core: `src/query/analysis.rs`, new `src/query/analysis/`, new `tests/queries_analysis.rs` | a1 | Opus | `claude/p2y-a2-analysis` |
 | **b** Running a query | core: `src/query.rs`, `src/query/{run,value,outputs}.rs`, new `src/query/run/`, new `tests/{queries,queries_property}.rs`, `benches/query.rs` | a1, c, d1 | Opus: exact numbers, limits and speed meet here | `claude/p2y-b-running` |
-| **f3** Export dialog | `web/`: `src/bulk.ts`, `src/paths.ts`, `src/help.ts`, `src/styles/export.css`, `test/{bulk,paths}.test.ts` | f1b, f2 | Sonnet: page work against a finished demo server | `claude/p2y-f3-dialog` |
+| **f3** Export dialog | `web/`: `src/bulk.ts`, `src/paths.ts`, `src/help.ts`, `src/styles/export.css`, `test/{bulk,paths}.test.ts`, one line of `contract/contract.test.ts` | f1b, f2 | Sonnet: page work against a finished demo server | `claude/p2y-f3-dialog` |
 | **d3** Queries in the server | `crates/bigjson/`: `src/export.rs`, `src/session/{export,filter,requests,analyze}.rs`, `src/session/query.rs`, `src/files/profiles.rs`, `src/server/{work,testing}.rs`, `tests/{export,requests}.rs`, new `tests/queries.rs` | a2, b, c, d1, d2, 2z seams | Opus: views, passes, exports and cancelling meet here | `claude/p2y-d3-server` |
 | **e1** Words of the command | `crates/bigjson/`: `src/cli.rs`, `src/main.rs`, `tests/cli.rs` | s2 | Opus | `claude/p2y-e1-words` |
 | **e2** `bigjson export` | `crates/bigjson/`: `src/main.rs`, `src/lib.rs`, `src/server.rs` and `src/server/program.rs` (what they hand out), new `src/export/command.rs`, `src/export.rs` (one `mod` line), `src/pipe.rs`, new `tests/export_command.rs` | d3, e1 | Opus: signals, pipes and exit codes on three systems | `claude/p2y-e2-command` |
@@ -140,6 +140,7 @@ phase 2x on main
 | `web/src/completion.ts` | s2 (listed lines) | | f2 | | |
 | `web/src/demo/{server.ts,handlers/export.ts}` | s2 (listed lines) | | f1b | | |
 | `web/test/bulk.test.ts` | s2 (listed lines) | | | f3 | |
+| `web/contract/contract.test.ts` | | | | f3 (one line), then j in wave 6 | |
 
 **Beside phase 2z.** Phase 2z (stages, spec section 8b) is built at the same time. Its two seams packages start from a `main` that has s2 of this phase (see "The order with phase 2z"). So s2 makes every edit that this phase needs in a file of types, numbers or stored state, and no later package touches `cond`, `limits.rs`, `error.rs`, `src/protocol/`, `src/saved_sessions/`, `files.ts`, `savestate.ts`, a `limits.ts` or core `Cargo.toml` (s2 puts both `[[bench]]` in, with stubs, so d1 and b need not). These files are left. The seams of 2z change them before the 2y package named here starts; after that no package of 2z does, but for the last row. The plan of 2z has the same table from its side, with what its seams leave in each file:
 
@@ -163,6 +164,7 @@ phase 2x on main
 
 **Between two waves**
 
+- **For the coordinator, in wave 1:** s1 and s3 both add `web/test/queries/engine.ts`. Before the second of the two is merged, compare `git rev-parse <branch>:web/test/queries/engine.ts` of both branches: the two must be equal. A fix to this file goes into both.
 - The coordinator merges the pull requests of a wave with a merge commit, each after its review.
 - The owner wants no test runs on GitHub: the workflows are off. So after the last merge of a wave the coordinator, or a session that it starts for this, runs all checks of "Global Constraints" on `main`, once, and the next wave waits for the result.
 - If a check fails, the fault lies between two packages. The coordinator starts a repair session with a branch of its own, `claude/p2y-repair-<n>`, and the next wave waits for it.
@@ -493,7 +495,7 @@ The hint is that of the Conditions reference, 12.3. The known words, in this ord
 - **The mark for Excel** is the three bytes `EF BB BF` before the first line, for both.
 - A table without a row is its line of names.
 
-**Without a query.** The table gets the query that is made from the field profile: `$.map(r => ({a: r.a, b: r.b}))`, with every field of the record itself, in the order of the profile, and none that lies inside another one. A name that is no word is written `"user-agent": r["user-agent"]`. The query stands on one line up to three fields, and otherwise has one field on each line, indented by two blanks. Because the profile is a sample, a field that only few records have can be missing; the page and the command line say so when the sample does not hold every record. When the profile knows no field: `The fields of these records are not known. Write a query that ends in {…} with fixed names.` With more than 1,000: `These records have more than 1,000 fields. Write a query with those that you want.` Both have the code `query` and no span. **D18.**
+**Without a query.** The table gets the query that is made from the field profile: `$.map(r => ({a: r.a, b: r.b}))`, with every field of the record itself, in the order of the profile, and none that lies inside another one. A name that is no word is written `"user-agent": r["user-agent"]`. The query stands on one line up to three fields, and otherwise has one field on each line, indented by two blanks. Because the profile is a sample, a field that only few records have can be missing; the page and the command line say so when the sample does not hold every record. When the profile knows no field: `The fields of these records are not known. Write a query that ends in {…} with fixed names.` With more than 1,000: `These records have more than 1,000 fields. Write a query with those that you want.` When the query would be longer than `QUERY_MAX_BYTES`, because the names are long: `The names of these fields are too long for one query. Write a query with those that you want.` All three have the code `query` and no span. **D18.**
 
 ### L12. JSONL, JSON and the limits
 
@@ -811,7 +813,8 @@ pub fn analyze(
 ///
 /// # Errors
 ///
-/// No field is known, or there are too many. Without a span.
+/// No field is known, there are too many, or the text would be longer than
+/// `QUERY_MAX_BYTES`. Without a span.
 pub fn from_fields(profile: &Profile) -> Result<String, QueryError>;           // a2
 ```
 
@@ -1545,7 +1548,7 @@ export declare function analyzeQuery(
 
 - **The button `Export…`** is there for every list, also without a filter. **D22.** With a filter that matches nothing it is disabled, as today. The title is `Export matching records` with a filter and `Export records` without; the line `Where …` is then `All records`. In a stage (spec section 8b) the line `In <chain>` stands there too: see f3.
 - **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.map(r => ({id: r.id}))`. It starts with the draft of this container, else with the query of its last export. Colours, errors and the completion list are those of the filter bar. An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
-- **`Start from the fields`** is enabled as soon as the profile of the container on the screen (`Place.profile`) knows a field of the record itself. A click asks for the query: `analyzeQuery('', 0, format)`. The empty text is asked for only here and when `Ctrl Space` is pressed in an empty field, which shows its offers. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: the answer is `null` then, and nothing is put in. When the answer has no such completion, the field says `These records have too many fields for this. Write a query with those that you want.`
+- **`Start from the fields`** is enabled as soon as the profile of the container on the screen (`Place.profile`) knows a field of the record itself. A click asks for the query: `analyzeQuery('', 0, format)`. The empty text is asked for only here and when `Ctrl Space` is pressed in an empty field, which shows its offers. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: the answer is `null` then, and nothing is put in. When the answer has no such completion, the field says `These records have too many fields for this, or too long names. Write a query with those that you want.`
 - **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here.`
 - **Format:** `JSONL, one record per line` · `JSON array` · `CSV, a table with commas` · `TSV, a table with tabs`. It changes the ending of `Write to`.
 - **The name** of the new file and of a download is that of the file without its last ending, then `.filtered` when the view has a filter and `.export` when it has none, then the ending of the format: `events.filtered.csv`, `events.export.jsonl`. So an export never has the name of the file that it was made from.
@@ -2084,7 +2087,7 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 
 **Read first:** Queries reference, 12, 14 and 15; "Completion" in package a2 of this plan; "The demo server in phase 2y" in "Seams"; `web/src/demo/{server,sessions}.ts`, `web/src/demo/handlers/{analyze,export,prefs}.ts`; f1a's report.
 
-**Files** (all in `web/`): new `src/demo/queries/analysis.ts`, new `src/demo/handlers/query.ts`, `src/demo/handlers/{export,prefs}.ts`, `src/demo/{server,sessions}.ts`, new `test/demo-query-requests.test.ts`, `test/demo-{filter,panels,sessions}.test.ts`. Must not touch: f1a's files, `test/demo-stages.test.ts` and `src/demo/{stages.ts,handlers/view.ts,handlers/stages.ts}`, which belong to phase 2z, and everything outside of `src/demo/`.
+**Files** (all in `web/`): new `src/demo/queries/analysis.ts`, new `src/demo/handlers/query.ts`, `src/demo/handlers/{cancel,export,prefs}.ts` (in `cancel.ts` only `export.preview` in the list of what can be stopped), `src/demo/{server,sessions}.ts`, new `test/demo-query-requests.test.ts`, `test/demo-{filter,panels,sessions}.test.ts`. Must not touch: f1a's files, `test/demo-stages.test.ts` and `src/demo/{stages.ts,handlers/view.ts,handlers/stages.ts}`, which belong to phase 2z, and everything outside of `src/demo/`.
 
 **Interfaces**
 
@@ -2097,6 +2100,7 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 
 | Test | Input | Result |
 |---|---|---|
+| `a preview can be stopped` | `cancel` while a preview runs; after its answer | `cancelled`; no error |
 | `a preview is the beginning of the export` | the three samples, all four formats | the same bytes; at most 20 outputs, 1,000 records |
 | `an export counts its outputs` | a `flatMap`, a filter, the two broken lines | `records`, `skipped`, `failed` |
 | `a query that does not parse is refused` | `export`, `export.preview` | `query` with the span |
@@ -2220,7 +2224,7 @@ What is known of `x`: the name of the first step is the record of the profile; `
 | `a_long_text_fits_the_stack` | the longest text of `a+a+…`, of `r.a.a…`, and 256 KiB of `(` | an answer, on a thread with `STACK_BYTES` |
 | `an_unfinished_text_has_colours` | each case of the cases file, cut at every place | tokens in order, never a panic |
 | `the_error_is_that_of_the_reader` | all cases, with and without a table | as `compile` and `columns`; `None` for a blank text |
-| `a_query_from_the_fields` | profiles with 1, 3 and 4 fields, `user-agent`, `__proto__`, a name with quotes and a line break, `items[].price`, `user.id`; none; 1,001 | the texts of L11; each compiles and gives the columns; the two errors |
+| `a_query_from_the_fields` | profiles with 1, 3 and 4 fields, `user-agent`, `__proto__`, a name with quotes and a line break, `items[].price`, `user.id`; none; 1,001; 1,000 with names of 200 bytes | the texts of L11; each compiles and gives the columns; the three errors |
 | `whole_records` | `r => r`, `{...r}`, `Object.keys(r)`, `r[x]`, `r == 1`, `{...r.a}`, `"a" in r` | `false`, `true` four times, `false`, `true` |
 
 - [ ] Commits: `feat: make a query from the fields`, `feat: analyse a query for the editor`
@@ -2312,7 +2316,7 @@ What is known of `x`: the name of the first step is the record of the profile; `
 
 **Read first:** UI reference, 1, 3, 5, 7 ("Bulk edit") and 19; `web/src/bulk.ts` with its tests; `web/src/layers.ts` and `web/src/filterbar.ts` (read only); the demo with `npm run dev`.
 
-**Files** (all in `web/`): those of the map. In `src/help.ts` one line for `Ctrl Enter`. Must not touch: `src/queryfield.ts`, `src/completion.ts`, `src/session.ts`, `src/demo/`.
+**Files** (all in `web/`): those of the map. In `src/help.ts` one line for `Ctrl Enter`. In `contract/contract.test.ts` one call, in `a download has the name that the page suggests`: `suggestedName(name)` becomes `suggestedName(name, 'jsonl', true)`, or `npm run typecheck` fails; the rest of that file is j's. Must not touch: `src/queryfield.ts`, `src/completion.ts`, `src/session.ts`, `src/demo/`.
 
 **Interfaces**
 
@@ -2512,6 +2516,7 @@ impl Files {
 - `Files::new` watches files and starts profiles. The hook `no_watcher` shows how to go without; a profile is only needed for a table without a query.
 - A filter that is given as `--filter ""` is none, and `Chain::of` says so.
 - `CompiledFilter::new` wants a `List`, the place that a view shows, with the number of its tab. Here there is no tab: make one with the tab 0, the file and the container. It only tells whose room is given back first.
+- Drop the `Filter` as soon as `Taken::matching` has returned. `Taken` stops the count of its own hold only; the hold of the `Filter` from `Filter::open` still counts, and the pass would then test each chunk beside the export, so that much work is done twice.
 - `Taken::write` calls `progress` for every format, also without a query, and `before_finish`, which has nothing to refuse here: step 5 has looked at the target.
 
 **Done when** all checks pass, on Linux, and `cargo clippy` for Windows and macOS targets if they are installed. By hand: `bigjson export` of 2 GiB into `| head -1`, `| wc -l` and `--out`.
@@ -2685,7 +2690,7 @@ Each sentence of 11a, in its order.
 | 11a, "In the page" | In place of "The query used last for a file is remembered": "The query exported last from a list is remembered with that list, as its filter is; a query for `orders` says nothing about the rest of its file." (D20) |
 | 4 | Core: the modules `query` (reads, analyses and runs a query) and `table` (the bytes of a format). Program: the module `export`, which the page and the command line share |
 | 11 | A name for the new file: without a filter `events.export.jsonl`, with one `events.filtered.jsonl`, each with the ending of its format. The same for a download |
-| 11a, "Formats" | "The `'` is put before texts and before the names in the first line, in CSV and TSV; never before a number, and never before the text that the user gives for values that are not there." A table without a query takes the fields of the record itself from the sample; above 1,000 it is refused; page and command say that a rare field can be missing |
+| 11a, "Formats" | "The `'` is put before texts and before the names in the first line, in CSV and TSV; never before a number, and never before the text that the user gives for values that are not there." A table without a query takes the fields of the record itself from the sample; above 1,000, or when the query would be longer than 256 KiB, it is refused; page and command say that a rare field can be missing |
 | 11a, "On the command line" | Two options: `--no-guard`, "Do not put a `'` before texts that begin with `=`, `+`, `-` or `@`", and `--excel`, "Begin a table with the mark that Excel needs". Ctrl+C ends with code 1 and leaves no file. `-` is copied to the disk to its end first, and the copy is deleted when the command ends |
 | 12, Requests | `export.preview`: `guard?` too, and in the answer `end: "all" \| "limit" \| "time"`. `missing?` is `"omit"` or `{"value": TEXT}`, where TEXT is JSON as text, so that a number keeps its digits. `records` in the answer to `export` counts outputs. `prefs.get`: `queries`, as `history`. `prefs.set`: `queryUse`, `queryStar`, `queryClear`. `session.save`: `query?` in a place |
 | 12, Details | "A newer `query.analyze` ends the older one of its tab, and so does a newer `export.preview`. `cancel` works for `export.preview`. A preview answers after 2 seconds with what is there, and `end` is `time` then." `span` comes with the code `query` too |
