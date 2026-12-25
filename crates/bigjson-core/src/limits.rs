@@ -408,6 +408,9 @@ pub const QUERY_FIELDS_MAX: usize = 1_000;
 /// Most columns of a table (Queries reference, "Tables").
 pub const QUERY_COLUMNS_MAX: usize = 10_000;
 
+/// Longest names of all columns of a table together (Queries reference, "Tables").
+pub const QUERY_COLUMN_NAMES_MAX_BYTES: u64 = 4 * MIB;
+
 /// Records of a view that a preview looks at (spec section 11a, "Protocol").
 pub const PREVIEW_RECORDS_MAX: u64 = 1_000;
 

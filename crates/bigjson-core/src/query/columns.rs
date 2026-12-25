@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::tree::{Each, Expr, Item, LinkKind, Member, Method, Node, Step, StepKind, Tree};
 use super::{Query, QueryError};
-use crate::limits::QUERY_COLUMNS_MAX;
+use crate::limits::{QUERY_COLUMN_NAMES_MAX_BYTES, QUERY_COLUMNS_MAX};
 
 /// A column of a table: the names that lead to its value in an output.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -32,7 +32,8 @@ impl Query {
     ///
     /// # Errors
     ///
-    /// The text tells none, or two with one name, or more than [`QUERY_COLUMNS_MAX`].
+    /// The text tells none, or two with one name, or more than [`QUERY_COLUMNS_MAX`], or
+    /// their names have more than [`QUERY_COLUMN_NAMES_MAX_BYTES`] together.
     pub fn columns(&self) -> Result<Vec<TableColumn>, QueryError> {
         let fail = |message: String| QueryError {
             message,
@@ -41,12 +42,12 @@ impl Query {
         let fields = fields_of(self.tree.deciding_step()).ok_or_else(|| {
             fail("A table needs a query that ends in {…} with fixed names.".to_owned())
         })?;
+        let mut room = Room::default();
         let mut names = HashSet::new();
         let mut columns = Vec::new();
         walk(&fields, &mut Vec::new(), &mut |path| {
-            if columns.len() == QUERY_COLUMNS_MAX {
-                return Err(fail("A table can have at most 10,000 columns".to_owned()));
-            }
+            room.take(path)
+                .map_err(|message| fail(message.to_owned()))?;
             let column = TableColumn::new(path);
             let name = column.name();
             if names.contains(&name) {
@@ -82,8 +83,8 @@ fn fields_of(step: &Step) -> Option<Vec<Field<'_>>> {
 }
 
 /// The columns that the body of a function gives when it is a fixed object, which has at
-/// least one. The first [`QUERY_COLUMNS_MAX`] when there are more. For the list of a
-/// `flatMap` see [`shape_of_items`].
+/// least one. Only the first ones when there are more than a table can have. For the list of
+/// a `flatMap` see [`shape_of_items`].
 #[allow(dead_code, reason = "the completion needs it")]
 pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>> {
     members(node).map(|fields| first_columns(&fields))
@@ -95,15 +96,38 @@ pub(super) fn shape_of_items(node: &Node) -> Option<Vec<TableColumn>> {
     members_of_items(node).map(|fields| first_columns(&fields))
 }
 
+/// What the columns of a table have taken of its limits.
+#[derive(Default)]
+struct Room {
+    columns: usize,
+    /// Of their names, with the dots in them.
+    bytes: u64,
+}
+
+impl Room {
+    /// Counts a column before anything is made for it. The error is its message.
+    fn take(&mut self, path: &[&str]) -> Result<(), &'static str> {
+        self.columns += 1;
+        if self.columns > QUERY_COLUMNS_MAX {
+            return Err("A table can have at most 10,000 columns");
+        }
+        let names: usize = path.iter().map(|name| name.len()).sum();
+        self.bytes += (names + path.len() - 1) as u64;
+        if self.bytes > QUERY_COLUMN_NAMES_MAX_BYTES {
+            return Err("The names of these columns are too long");
+        }
+        Ok(())
+    }
+}
+
 fn first_columns(fields: &[Field<'_>]) -> Vec<TableColumn> {
+    let mut room = Room::default();
     let mut columns = Vec::new();
     // The error only ends the walk.
     let _ = walk(fields, &mut Vec::new(), &mut |path| {
-        if columns.len() == QUERY_COLUMNS_MAX {
-            return Err(());
-        }
+        room.take(path)?;
         columns.push(TableColumn::new(path));
-        Ok(())
+        Ok::<_, &str>(())
     });
     columns
 }
@@ -181,8 +205,7 @@ fn members<'a>(node: &'a Node) -> Option<Vec<Field<'a>>> {
 }
 
 /// Shows the way to each column, in their order, until `see` fails. A way is no more than
-/// names of the query until it is kept: 40,000 columns under 190 objects would need more than
-/// 400 MiB for the texts.
+/// names of the query until it is kept: together they can be gigabytes long.
 fn walk<'a, E>(
     fields: &[Field<'a>],
     path: &mut Vec<&'a str>,
@@ -374,6 +397,50 @@ mod tests {
         let none = "A table needs a query that ends in {…} with fixed names.";
         let text = format!("$.flatMap(r=>[{{{more}}},{{a:1}}])");
         assert_eq!(error(&text), (none.to_owned(), Some((2, 9))));
+    }
+
+    #[test]
+    fn the_names_of_a_table_have_a_limit() {
+        assert_eq!(QUERY_COLUMN_NAMES_MAX_BYTES, 4 * 1024 * 1024);
+        // 64 columns with names of 64 KiB each, the dot included: 4 MiB. The limit counts
+        // bytes, and an `é` has two.
+        let object = format!("{}k", "é".repeat(32_766));
+        let names: Vec<_> = (0..64).map(|at| format!("c{at:02}")).collect();
+        let object = &object[..object.len() - 1];
+        assert_eq!(object.len() + 1 + names[0].len(), 65_536);
+        let text = |before: &str, names: &[String], after: &str| {
+            let members: Vec<_> = names.iter().map(|name| format!("{name}:1")).collect();
+            format!(
+                "$.map(r=>({{{before}{object}:{{{}}}{after}}}))",
+                members.join(",")
+            )
+        };
+        let columns = |text: &str| {
+            let query = compile(text).unwrap_or_else(|error| panic!("{error:?}"));
+            query
+                .columns()
+                .map(|columns| columns.len())
+                .map_err(|error| {
+                    let span = error.span.expect("it has a place");
+                    (error.message, span.start, span.end)
+                })
+        };
+        let too_long = Err(("The names of these columns are too long".to_owned(), 2, 5));
+        assert_eq!(columns(&text("", &names, "")), Ok(64));
+        // One byte more, in a name of its own and in the last one.
+        assert_eq!(columns(&text("", &names, ",a:1")), too_long);
+        let mut longer = names.clone();
+        longer[63].push('x');
+        assert_eq!(columns(&text("", &longer, "")), too_long);
+        // What the walk meets first, here and for the number of columns.
+        let doubled = "\"a.b\":1,a:{b:2}";
+        let twice = Err(("Two columns have the name \"a.b\"".to_owned(), 2, 5));
+        assert_eq!(columns(&text(&format!("{doubled},"), &names, "")), twice);
+        assert_eq!(columns(&text("", &names, &format!(",{doubled}"))), too_long);
+        let many: String = (0..10_001).map(|at| format!("d{at}:1,")).collect();
+        let too_many = Err(("A table can have at most 10,000 columns".to_owned(), 2, 5));
+        assert_eq!(columns(&text(&many, &names, "")), too_many);
+        assert_eq!(columns(&text("", &names, &format!(",{many}"))), too_long);
     }
 
     #[test]
