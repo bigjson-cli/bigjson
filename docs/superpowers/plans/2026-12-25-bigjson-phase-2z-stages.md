@@ -10,7 +10,7 @@
 
 ## What was tried before this plan was written
 
-The seams were built in a scratch copy of `main` (`d88fb4d`), which is thrown away.
+The seams were built in a scratch copy of `main` (`d88fb4d`), which is thrown away. After the first review they were changed there and checked again.
 
 | What | Result |
 |---|---|
@@ -18,7 +18,8 @@ The seams were built in a scratch copy of `main` (`d88fb4d`), which is thrown aw
 | `cargo protocol-types`, then `tsc` for `web/src` and `web/test`, with all TypeScript code under "Seams" | no error |
 | 2,000 random chains of 1 to 4 links, each on 9 texts (valid, broken, not UTF-8, empty) and one record that is too large: the chain against its links one by one, and against its copy as one text | no difference |
 | A chain with a rest **on the columns of a field index** | compiled, **not run**: package a proves it |
-| The page hooks | typechecked, **not run**: s and w test them |
+| Trees that follow a file that was read again, the hooks in `restore.rs`, `tab.rs` and `saved.rs` | clippy clean, **not run**: s1 and b test them |
+| The page hooks | typechecked, **not run**: s2 and w test them |
 | Any existing test suite | not run |
 
 What this showed, and what the plan rests on: **`not (…)` is not the rest.** On a broken record `not (level == "error")` is unknown, so the record is in neither. No text with one more operator turns "unknown" into "true", because every operator of the language keeps unknown at least as unknown. So a rest is a node of the tree, and "Copy as one filter" has to spell out the broken and the too large records.
@@ -26,11 +27,11 @@ What this showed, and what the plan rests on: **`not (…)` is not the rest.** O
 ## Global Constraints
 
 - Product and command: `bigjson`. Crates: `bigjson-core` (a library with no network and no async code) and `bigjson` (the program). Nothing under `design/` is changed.
-- The design spec is the authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`, above all its section 8b. Where this plan and the spec disagree, stop and report it. No package changes the design spec or the Conditions reference. Only package j adds a section to the UI reference, because spec section 19 gives it that.
+- The design spec is the authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`, above all its section 8b. Where this plan and the spec disagree, stop and report it. No package changes the design spec or the Conditions reference. Only package j adds a section to the UI reference, its section 20, because spec section 19 of the design spec gives it that.
 - `docs/HANDOFF.md`, "Rules of the owner", binds every session.
 - Rust: edition 2024, toolchain 1.96.0 as pinned. `unsafe` code is forbidden by the workspace lints.
 - No new crate and no new npm package. `Cargo.lock` and `web/package-lock.json` do not change.
-- Every number that the spec fixes is a constant in `crates/bigjson-core/src/limits.rs`. Package s puts all numbers of this phase there; no other package of 2z changes that file.
+- Every number that the spec fixes is a constant in `crates/bigjson-core/src/limits.rs`. Package s1 puts all numbers of this phase there; no other package of 2z changes that file.
 - Before every commit that touches Rust, these pass: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 - Before every commit that touches `web/`, these pass, run in `web/`: `npm run check`, `npm run typecheck`, `npm test`, `npm run build`.
 - The files under `web/src/protocol/` are generated with `cargo protocol-types` and are never edited by hand.
@@ -63,57 +64,90 @@ What this showed, and what the plan rests on: **`not (…)` is not the rest.** O
 
 | Package | Files it owns | Needs on `main` | Model | Branch |
 |---|---|---|---|---|
-| **s** Seams, and every edit in a shared file | every file named under "Beside phase 2y" for s, new `crates/bigjson-core/src/cond/chain.rs`, new `crates/bigjson/src/{protocol/stages,session/chain}.rs`, and the new stubs `cond/chain/text.rs`, `benches/stages.rs`, `crates/bigjson/src/stages.rs`, `src/session/stages.rs`, `web/src/{stages,stagebar,stagespanel}.ts`, `web/src/demo/stages.ts`, `web/src/demo/handlers/stages.ts`, `web/src/styles/stages.css` | package s of 2y | Opus: all others build on it, and it touches the core of the page | `claude/p2z-s-seams` |
-| **a** A chain as one condition | core: `src/cond/chain.rs`, `src/cond/chain/`, new `tests/{usage_stages,stages_property}.rs`, `benches/stages.rs` | s | Opus: a wrong rest loses records without a sign | `claude/p2z-a-chain` |
-| **w** Tab state and demo server | `web/`: `src/stages.ts`, `src/demo/stages.ts`, `src/demo/handlers/stages.ts`, new `test/{stages,stages-session,demo-stages}.test.ts` | s | Opus: answers, events and views cross in every order | `claude/p2z-w-tab-state` |
-| **b** Stages in the server and in the session | `crates/bigjson/`: `src/stages.rs`, new `src/stages/tests.rs`, `src/session/stages.rs`, `tests/stages.rs` | a | Opus: a state file can come from anybody, and tabs meet here | `claude/p2z-b-server` |
+| **s1** Seams in Rust | core and `crates/bigjson/`: every file that "Beside phase 2y" names for s1; new `cond/chain.rs`, `cond/chain/tests.rs`, `src/{protocol/stages,session/chain}.rs`, `src/stages/tests.rs`, `tests/chains.rs`; new stubs `cond/chain/text.rs`, `benches/stages.rs`, `src/stages.rs`, `src/session/stages.rs`, `tests/stages.rs`; the generated `web/src/protocol/` | s2 of 2y | Opus: all others build on it, and lost trees are lost work | `claude/p2z-s1-seams` |
+| **s2** Seams in the page | `web/`: every file that "Beside phase 2y" names for s2; new stubs `src/{stages,stagebar,stagespanel}.ts`, `src/demo/stages.ts`, `src/demo/handlers/stages.ts`, `src/styles/stages.css` | s1 | Opus: it touches the core of the page | `claude/p2z-s2-page-seams` |
+| **a** A chain as one condition | core: `src/cond/chain.rs`, `src/cond/chain/`, new `tests/{usage_stages,stages_property}.rs`, `benches/stages.rs` | s1 | Opus: a wrong rest loses records without a sign | `claude/p2z-a-chain` |
+| **w** Tab state and demo server | `web/`: `src/stages.ts`, `src/demo/stages.ts`, `src/demo/handlers/stages.ts`, new `test/{stages,stages-session,demo-stages}.test.ts` | s2 | Opus: answers, events and views cross in every order | `claude/p2z-w-tab-state` |
+| **b** Stages in the server and in the session | `crates/bigjson/`: `src/stages.rs`, `src/stages/tests.rs`, `src/session/stages.rs`, `tests/stages.rs` | a | Opus: a state file can come from anybody, and tabs meet here | `claude/p2z-b-server` |
 | **f** The chain, Next stage and the tree | `web/`: `src/stagebar.ts`, `src/stagespanel.ts`, `src/styles/stages.css`, `src/dataview.ts`, `src/rowactions.ts`, new `test/{stagebar,stagespanel}.test.ts`, `test/{states,rowactions}.test.ts` | w | Sonnet: plain page work against the demo server | `claude/p2z-f-page` |
-| **j** Joining | new `web/contract/stages.test.ts`, new `web/e2e/stages.spec.ts`, `web/e2e/keys.spec.ts`, `README.md`, the UI reference (one new section) | b, f | Opus: its faults lie between threads, tabs and two programs | `claude/p2z-j-joining` |
+| **j** Joining | new `web/contract/stages.test.ts`, new `web/e2e/stages.spec.ts`, `README.md`, the UI reference (a new section 20) | b, f | Opus: its faults lie between threads, tabs and two programs | `claude/p2z-j-joining` |
 | **q** Queries on a stage | new `web/e2e/stages-queries.spec.ts` | j, and package j of **2y** | Opus | `claude/p2z-q-queries` |
 
-"Core" is `crates/bigjson-core/`. `q` is split off from j: it is the only package that needs both phases, so nothing else waits for it.
+"Core" is `crates/bigjson-core/`. The package s of the spec is split into s1 and s2, because it changes about 50 files. `q` is split off from j: it is the only package that needs both phases, so nothing else waits for it.
 
 ```text
-2y s (seams) merged
+2y s1 and s2 merged   (2y a1 and c may run from here on)
       |  WAVE 1
-      +--> s  seams, all shared files
-                 |  WAVE 2  (beside the packages of 2y from here on)
-                 +--> a  chain as one condition ----+
-                 +--> w  tab state, demo server --+ |
-                 |  WAVE 3                        | |
-                 +--> b  server and session  (a) <--+
-                 +--> f  chain, tree, keys   (w) <+
-                 |  WAVE 4
-                 +--> j  joining, acceptance
-                 |  WAVE 5, when 2y is joined too
-                 +--> q  a query on a stage
+      +--> s1  seams in Rust
+      |  WAVE 2
+      +--> s2  seams in the page       (s1)
+      +--> a   chain as one condition  (s1)
+      |        when s2 is merged, the other packages of 2y start from that main
+      |  WAVE 3
+      +--> b   server and session      (a)
+      +--> w   tab state, demo server  (s2)
+      |  WAVE 4
+      +--> f   chain, tree, keys       (w)
+      |  WAVE 5
+      +--> j   joining, acceptance     (b, f)
+      |  WAVE 6, when j of 2y is merged too
+      +--> q   a query on a stage
 ```
 
-**Between two waves** the coordinator merges the pull requests, each after its review, and has all checks of "Global Constraints" run once on `main`. If one fails, a repair session gets the branch `claude/p2z-repair-<n>`. No release is made from `main` while a package is missing: after s, `stages.*` answers `internal`, "This version of bigjson cannot do this yet."
+**Between two waves** the coordinator merges the pull requests, each after its review, and has all checks of "Global Constraints" run once on `main`. If one fails, a repair session gets the branch `claude/p2z-repair-<n>`. No release is made from `main` while a package is missing: after s1, `stages.*` answers `internal`, "This version of bigjson cannot do this yet."
 
 ## Beside phase 2y
 
-Phase 2y is built at the same time. **Order:** 2y s, then 2z s, then everything else side by side. So 2z s may edit any file: no package of 2y but its seams is there yet. **After 2z s, no package of 2z changes a file that a package of 2y may change.** Later 2z packages own new files, except those marked in the last row.
+Made from the 2y plan as it is on `claude/2y-plan` at `d072acb`.
 
-The 2y plan was not on its branch when this one was written. The table is made from spec sections 11a and 19. **Before 2z s starts, the coordinator compares the column "2y" with the map of the 2y plan**; a file that 2y owns and that a later 2z package changes is moved to 2z s.
+**Order.** 2y s1 and s2 are merged. Then 2z s1 and s2. Only then do the 2y packages d1, d2, d3, e, f1, f2 and f3 start, each from that `main`; 2y a1 and c touch no shared file and may start earlier. So 2z s1 and s2 may edit any file, and nobody is at work in it. **After them no package of 2z changes a file that a package of 2y changes**, but for the two rows of the j packages.
 
-| Shared file | What 2z s puts there | 2y, expected |
+| Shared file | 2z | What 2z does there | 2y |
+|---|---|---|---|
+| core `src/limits.rs` | s1 | four constants | s2 (before) |
+| core `src/cond.rs`, `src/cond/{tree,eval,lexer}.rs` | s1 | the node `Rest`; `mod chain` | s2 (before): it hands out what queries need. No later package of 2y touches `cond` |
+| core `src/cond/{program,facts}.rs`, `src/cond/columns/{plan,decide,sets}.rs` | s1 | the node `Rest` | nobody |
+| core `Cargo.toml` | s1 | `[[bench]]` for `stages` | d1, b |
+| core `src/pass.rs`, `src/pass/`, `src/scan/`, `src/save.rs`, `src/error.rs` | nobody | nothing | d1; s2 |
+| `src/protocol.rs`, `src/protocol/`, `tests/protocol/`, `tests/typescript/usage.ts`, `web/src/protocol/`, `src/failure.rs` | s1 | the messages, `link` | s2 (before) |
+| `src/lib.rs` | s1 | `mod stages` | s2 (before), e |
+| `src/prefs.rs` | s1 | one test beside `FILTER_MAX_BYTES` | s2 (before), d2 |
+| `src/server/work.rs` | s1 | `compile_chain` | d3 |
+| `src/files.rs` | s1 | `put_back`, `read_for` | s2 (before) |
+| `src/files/{conditions,hub,track,restore}.rs`, `src/session/tab.rs` | s1 | a chain is guessed; the trees in the hub, and what follows a file that was read again; the topic of the event | nobody |
+| `src/session.rs`, `src/session/requests.rs` | s1 | two `mod` lines; `open_view`, three lines of the table | s2 (before), d2, d3 |
+| `src/session/filter.rs` | s1 | `CompiledFilter::new` takes a `Chain` | **d3, e: see below** |
+| `src/session/saved.rs` | s1 | `show` and `save` | d2 (`change_history`) |
+| `src/saved_sessions/content.rs`, `src/saved_sessions/tests/state.rs` | s1 | `stages` and `stage` of a place | s2 (before) |
+| `web/src/{files,savestate,limits}.ts`, `web/src/demo/limits.ts`, their tests | s2 | the state of a place; the numbers | s2 (before) |
+| `web/src/session.ts`, `web/test/{filter-session,saved-session}.test.ts` | s2 | the hooks under "Seams" | f2 |
+| `web/src/client.ts`, `web/src/{filterbar,statusbar,indexpanel}.ts` | s2 | `link`; the four places that read `filter.text` | nobody |
+| `web/src/bulk.ts`, `web/test/bulk.test.ts` | s2 | one line: see below | f3 |
+| `web/src/layout.ts`, `web/index.html`, `web/demo.html`, `web/test/layout.test.ts` | s2 | the elements; one style sheet | f2, f3 |
+| `web/src/help.ts`, `web/src/panels.ts`, `web/test/help.test.ts` | s2 | the keys, mounting | f3 (`help.ts`) |
+| `web/src/demo/{server,sessions,fieldindexes,handler}.ts`, `web/src/demo/handlers/view.ts` | s2 | `stages`, `within` | f1 (all of `src/demo/`; it leaves `demo/stages.ts` and `handlers/stages.ts` to 2z w) |
+| `web/e2e/keys.spec.ts` | s2 | the three keys in `LISTED`, because the dialog shows them. Their steps stand in `stages.spec.ts` | j |
+| UI reference | j | a new section 20 | s1 (before): section 19 |
+| `README.md` | j | a part on stages | j. **One after the other**: the second starts from a `main` that has the first |
+
+**For 2y d3 and e.** After 2z s1, `CompiledFilter::new(files, work, chain, list)` takes a `Chain` and not a text. For a plain text, such as `--filter`:
+
+```rust
+let chain = Chain::of(text, Vec::new())?;   // `None`: the text is blank, so there is no filter
+```
+
+`Chain` and `CompiledFilter` are both `pub(crate)`. A view of a stage needs nothing: `export` gets its `Filter` from the view.
+
+**For 2y f3.** What 2z s2 leaves in `openExport` in `bulk.ts`, and what the new dialog keeps:
+
+| The view | Title | Lines at the top |
 |---|---|---|
-| core `src/limits.rs` | four constants | s |
-| core `src/error.rs` | **nothing**: a refused stage is an error of the server | s |
-| core `src/cond.rs`, `src/cond/{tree,program,eval,facts,lexer}.rs`, `src/cond/columns/{plan,decide,sets}.rs` | the node `Rest`; `mod chain` | b, if a query picks its fields together with the filter |
-| core `Cargo.toml` | `[[bench]]` for `stages` | b or d |
-| core `src/pass.rs`, `src/pass/`, `src/scan/`, `src/save.rs` | **nothing** | b, c, d |
-| `src/protocol.rs`, `src/protocol/{views,sessions,events,requests}.rs`, `tests/protocol/`, `tests/typescript/usage.ts`, `web/src/protocol/` | the messages | s |
-| `src/failure.rs` | `Failure::link` | s |
-| `src/server/work.rs`, `src/files/conditions.rs`, `src/files/hub.rs`, `src/files/track.rs` | a chain is compiled and guessed; the trees in the hub | d, e |
-| `src/lib.rs`, `src/prefs.rs` (one test), `src/session.rs`, `src/session/{requests,filter,saved,tab}.rs` | dispatch, `Chain`, keeping trees | d |
-| `src/saved_sessions/content.rs` | `stages` and `stage` of a place | whoever keeps the queries of a session |
-| `web/src/{session,files,savestate,client,limits}.ts` | the hooks under "Seams" | s or f |
-| `web/src/{layout,panels,help}.ts`, `web/{index,demo}.html` | places for the chain and the tree, mounting, keys | f |
-| `web/src/{filterbar,statusbar,bulk}.ts` | the text of an applied filter can be empty now | f (`bulk`) |
-| `web/src/demo/{server,sessions,limits}.ts`, `web/src/demo/handlers/view.ts`, `web/test/limits.test.ts` | the trees of the demo server, `within` | f |
-| `web/e2e/keys.spec.ts`, `README.md`, UI reference | not s: **2z j and 2y j** both change them. The two are merged one after the other; the second starts from a `main` that has the first, and gives its section of the UI reference the next free number | j |
+| all records (`place.filter === null`) | `Export records` (f3) | `All records` (f3) |
+| a filter, no stage | `Export matching records` | `Where <filter>` |
+| a stage, empty bar | `Export matching records` | `In <chain>` |
+| a stage and a filter | `Export matching records` | `In <chain>`, then `Where <filter>` |
+
+`<chain>` is `['All records', ...wayTo(place.stages, place.stage).map((one) => labelOf(place.stages, one))].join(' › ')`, in `p.where-line.stage-line`. Whether a view is filtered is asked with `place.filter !== null`; whether there is a `Where` line with `place.filter.text !== ''`. The test `the export says in which stage it is` (`bulk.test.ts`, by 2z s2) stays.
 
 **The one functional link:** an export and a query name a `view`, and the view of a stage has only the records of that stage. So `$` is the stage without a line of code in either phase. Package **q** proves it after both phases have joined.
 
@@ -150,18 +184,18 @@ Spec 8b leaves these open. Each stands unless the owner says otherwise.
 
 3. **Records too large to test** that are in a rest are matches there and do not count as "too large to test". Below that rest, a filter that reads a field does not get them, and there they count.
 4. **Marked texts** are those of the bar's filter, or with an empty bar those of the last stage of the chain, also when that is a rest.
-5. **Limits of a chain.** The limits of one filter hold for all links together: 100 regular expressions, and 1 MiB for the stages (and 1 MiB for the bar, as before). The filters and names of one tree take at most 1 MiB together.
-6. **"Copy as one filter"** puts each link in parentheses and joins them with `and`. A rest is written as `(not (C) or $valid == false or $bytes > 67108864)`. Where some tests of `C` can be answered for a broken record, those two parts get `and not (C')`, `C'` being `C` without the tests that cannot be answered: see package a. One exception: a member whose *name* is above 16 MiB is not read at all, and the copied text does not find it. A copy that is longer than a filter may be, or too deep, is refused.
+5. **Limits of a chain.** The limits of one filter hold for all links together: 100 regular expressions (an edit can push a stage *below* over it: that one then does not open, and the message names the link), and 1 MiB for the stages (and 1 MiB for the bar, as before). The filters and names of one tree take at most 1 MiB together.
+6. **"Copy as one filter"** puts each link in parentheses, also where none are needed, and joins them with `and`. A rest is written as `(not (C) or $valid == false or $bytes > 67108864)`. Where some tests of `C` can be answered for a broken record, those two parts get `and not (C')`, `C'` being `C` without the tests that cannot be answered: see "A chain as one text" under "Seams". One exception: a member whose *name* is above 16 MiB is not read at all, and the copied text does not find it. A copy that is longer than a filter may be, or too deep, is refused.
 7. **Field indexes** answer a chain as they answer one filter. `unindexed` names the fields of the whole chain. A rest is answered from an index too: broken records are sure matches of it when its condition reads a field.
 8. **Profile and suggestions** in a stage are those of the container: the field list, the shares and the suggested conditions do not change from stage to stage. A click on one applies it in the bar, so within the stage.
 9. **Kept results.** A filter that becomes a stage keeps the name of its pass, so nothing is counted twice. Beyond the current and two earlier results of a container, going back counts again (spec 21).
 
 **The tree**
 
-10. **Ids** are whole numbers from 1, given by the server, unique in one tree, one above the highest there. In every list of stages a parent stands before its children; the rest of the order is that in which they were made.
+10. **Ids** are whole numbers from 1, given by the server, unique in one tree. The hub keeps the highest that it has ever given in a tree, so none is given twice while the file is open: the pages know places and counts by it. In every list of stages a parent stands before its children; the rest of the order is that in which they were made.
 11. **No stage twice.** A parent has at most one child with the same text and the same `rest`. "Next stage" with a filter that is there already, and "The rest" when it is open already, lead to that one.
-12. **A stage and its rest have one filter.** Editing either changes both. Deleting one leaves the other.
-13. **Edit** shows the stage, puts its filter into the bar and marks it as edited. `Enter` changes the stage, then its records are read again; `Esc` ends it with the bar empty and nothing changed. The server parses the text before it changes anything: a filter that does not parse is refused under the bar, as always. An empty text is refused.
+12. **A stage and its rest have one filter.** Editing either changes both, and so everything below both. Deleting one leaves the other.
+13. **Edit** shows the stage, puts its filter into the bar and marks it as edited. Only `Enter` in the bar changes the stage, then its records are read again; `Esc` and the `×` of the bar end it with the bar empty and nothing changed. A click on a condition elsewhere (history, cheat sheet, suggestion, field card, "Filter by this") puts it into the bar in place of what stands there, or with Shift adds it with `and`, and applies nothing. "Next stage" is off meanwhile. The server parses the text before it changes anything: a filter that does not parse is refused under the bar, as always. An empty text is refused.
 14. **Names** have 1 to 64 characters without control characters, and need not be unique. An empty one takes the name away.
 15. **What is shown without a name:** the filter; for a rest, `the rest` when it stands below its counterpart in the tree, otherwise, and in the chain, `the rest of <name or filter of the counterpart>`.
 
@@ -169,12 +203,20 @@ Spec 8b leaves these open. Each stands unless the owner says otherwise.
 
 16. **The trees live in the server**, in the hub, also with a session. Otherwise they would not outlive a page that is loaded again, and a second tab could not follow. So there are three requests and an event that spec 8b does not name: `stages.get`, `stages.change`, `stages.text`, `stages.updated`. Changes are steps (`add`, `edit`, `rename`, `delete`), as for the filter history, so two tabs do not overwrite each other. They work with `--read-only`.
 17. **What a second tab sees:** the same tree at once, and its own stage on its own screen. When another tab deletes the stage on the screen, the nearest one above it that is still there is shown, with a word. When another tab edits a stage of its chain, its records are read again at the same place.
-18. **What `session.save` carries:** what spec 8b lists. The structure (parents, names, texts) is taken from the hub when it has the tree; of the message only the places count then. So a tab that is behind cannot bring a deleted stage back. A tree in a list that this tab has never shown stays in the session.
-19. **The format of the state file stays `format: 1`.** `stages` and `stage` are two more optional fields of a place. **An older state** without them has no tree. **An older bigjson** keeps fields that it does not know and writes them back, so it shows all records where a stage was, and loses no tree as long as it keeps the place.
+18. **What `session.save` carries:** what spec 8b lists. The structure (parents, names, texts) is taken from the hub when it has the tree; of the message only the places count then. So a tab that is behind cannot bring a deleted stage back. A tree in a list that this tab does not name stays in the session as long as the hub has it, or has never been asked for it. A tree that the hub knows to be empty is gone from the state too.
+19. **The format of the state file stays `format: 1`.** `stages` and `stage` are two more optional fields of a place. **An older state** without them has no tree. **An older bigjson** keeps fields that it does not know and writes them back, so it shows all records where a stage was. Two limits: a list that is not on its screen and that nobody has moved there is not sent by its page, so that place goes, and its tree with it; and it changes `filter` and `anchor` but leaves `stage`, so the new bigjson then reads that filter as one inside the stage.
 20. **A tree from the disk is checked.** Out go: a stage with id 0 or an id that is there already; one whose parent does not stand before it; one deeper than 20; what comes after 500 stages or 1 MiB; one that doubles another (11); one with a blank text; and everything below such a stage. A bad name is left out, its stage stays. `stage` that leads nowhere is left out. A regular expression is not compiled here; one that is wrong shows when its view is opened.
-21. **More than 20 lists of a file, or a state above 64 MiB:** places without a tree are dropped before places with one.
+21. **More than 20 lists of a file, or a state above 64 MiB:** places without a tree are dropped before places with one. When a tree has to go, the page says it once for each file as long as the session is open: "The session has no room for the stages of N lists in `<file>`. They stay until bigjson ends."
 22. **"All records"** has no place of its own in the state file. While the page is open its place is remembered; after a new start it begins at the top, unless it was on the screen.
-23. **Closing a file** drops its trees, as does reopening it as the other kind. "Reload", "Rebuild" and growth keep them.
+23. **Closing a file** drops its trees, as does reopening it as the other kind; neither comes back from the state of the session. "Rebuild" and growth keep them. **"Reload" of a file that has changed:**
+
+    | The tree of | With a session | Without a session |
+    |---|---|---|
+    | the file's own container | stays | stays |
+    | a list inside | goes with its list, when the session knows the names that lead there and finds it by them (spec 14a, "Opening a session"); otherwise it goes | goes: nothing names the list, and at its old place there can be another one |
+    | a list inside, when the file turns out to be the same or has only grown | stays | stays |
+
+    The places in all stages lose their record then and keep their share of the bytes, as the place itself does. The page says "The stages of this list are gone: the file has changed." when it showed one.
 
 **The page**
 
@@ -187,9 +229,9 @@ Spec 8b leaves these open. Each stands unless the owner says otherwise.
 
 ## Seams
 
-Everything here is on `main` after package s. Rust code is written from the scratch copy that compiled. The blocks marked `diff` show edits in files that exist; line numbers are left out, because 2y s changes these files first.
+Everything here is on `main` after s1 and s2. Rust code is written from the scratch copy that compiled. The blocks marked `diff` show edits in files that exist; line numbers are left out, because 2y s2 changes these files first.
 
-### Limits (`limits.rs`, written by s)
+### Limits (`limits.rs`, written by s1)
 
 ```rust
 // ---------------------------------------------------------- stages, section 8b
@@ -208,7 +250,7 @@ pub const STAGE_TEXTS_MAX_BYTES: u64 = MIB;
 pub const STAGE_NAME_MAX_CHARS: usize = SESSION_NAME_MAX_CHARS;
 ```
 
-### Core: a chain (`cond/chain.rs`, written whole by s; `joined_text` by a)
+### Core: a chain (`cond/chain.rs`, written whole by s1; `joined_text` by a)
 
 ```rust
 //! Several conditions as one: the stages of design spec, section 8b.
@@ -334,7 +376,29 @@ mod tests;
 pub fn joined_text(links: &[Link<'_>]) -> Result<String, ChainError>;
 ```
 
-### Core: the node `Rest` (files of `cond` that exist, written whole by s)
+**A chain as one text.** The core (a) and the demo server (w) build the same text, byte for byte. A chain of one link that is no rest is its own text, trimmed. Otherwise each link is `(text)` or its rest, trimmed, with exactly these parentheses, joined with ` and `. The rest of `C`:
+
+1. Split `C` into its **tests**, the smallest parts between `and`, `or`, `not` and the parentheses around them (Conditions reference, section 11), each with whether an odd number of `not` stands before it. On the tokens: at depth 0 of `(` and `[` split at `and` and `or`, take off leading `not`s, and go into a part whose first parenthesis closes at its end. `(a) == 5` is a test, `(a == 1) != (b == 1)` too.
+2. A test is **answered on a broken record** when no path stands in it, and **on a too large one** when `$line`, `$bytes` or `$key` stands in it and neither a path, `$valid`, `$raw` nor a text search does (`Uses` in `program.rs`).
+3. Start with `(not (C)`. For broken records with the words `$valid == false`, then for too large ones with `$bytes > 67108864` (from `TESTED_RECORD_MAX_BYTES`):
+   - all tests answered: nothing, `not (C)` is right already;
+   - none answered: ` or <words>`;
+   - some: ` or <words> and not (C')`. `C'` is `C` with each test that is not answered replaced by `$bytes < 0`, or by `$bytes >= 0` when an odd number of `not` stands before it: both are known of every record, and neither helps to make `C'` true. The rest of the text of `C` stays as it is written.
+4. End with `)`.
+
+The cases, which a and w both run (`a_chain_as_text`). The chain is `service == "pay"` and then the rest of …; the text is `(service == "pay") and ` and …:
+
+| The rest of | Text |
+|---|---|
+| `level == "error"` | `(not (level == "error") or $valid == false or $bytes > 67108864)` |
+| `"timeout"` | `(not ("timeout") or $bytes > 67108864)` |
+| `$line > 5` | `(not ($line > 5))` |
+| `level == "error" or "panic"` | `(not (level == "error" or "panic") or $valid == false and not ($bytes < 0 or "panic") or $bytes > 67108864)` |
+| `not (a or "x") and b` | `(not (not (a or "x") and b) or $valid == false and not (not ($bytes >= 0 or "x") and $bytes < 0) or $bytes > 67108864)` |
+
+And without a rest: ` a == 1 ` alone gives `a == 1`; `a` and `b or c` give `(a) and (b or c)`.
+
+### Core: the node `Rest` (files of `cond` that exist, written whole by s1)
 
 ```diff
 --- crates/bigjson-core/src/cond/tree.rs
@@ -393,7 +457,7 @@ pub fn joined_text(links: &[Link<'_>]) -> Result<String, ChainError>;
 
 `Needs` needs no change: a node that it does not know says nothing, so a rest never lets a record be skipped, and the other links still do. The pass needs no change either.
 
-### Protocol (written by s)
+### Protocol (written by s1)
 
 New `protocol/stages.rs`:
 
@@ -634,7 +698,7 @@ Rules of the messages:
 - **`stages.change`** answers the asking tab with the whole tree. `stages.updated` goes to **all other tabs** that have been greeted, under the same lock, so all tabs see the changes in one order. An `add` that found the stage there already sends no event.
 - All three work with `--read-only` and without a session. `stages.text` needs no open file.
 
-### Server (written by s, except the stubs)
+### Server (written by s1, except the stubs)
 
 `session/chain.rs`, whole:
 
@@ -719,6 +783,15 @@ New in `server/work.rs`: `Work::compile_chain(&self, chain: Chain) -> Result<Con
 The hooks:
 
 ```diff
+--- crates/bigjson/src/files.rs
+@@
+             let gone = hub.replace_file(Arc::clone(file))?;
++            if read.is_other_kind {
++                hub.trees.clear(file.id);
++            } else {
++                hub.trees.follow(file.id, |path| read.moved.of(path));
++            }
+             self.forget_copies_of_others(&hub);
 --- crates/bigjson/src/files/hub.rs
 @@
  use crate::session::tab::{Event, Load, Tab};
@@ -730,18 +803,34 @@ The hooks:
 +    pub trees: Trees,
      last_file: u64,
 @@
-         let old = std::mem::replace(old, new);
-+        // A list of the other kind has other records: no stage of it is right.
-+        if old.kind != self.file(old.id)?.kind {
-+            self.trees.forget(old.id);
-+        }
-         Ok(self.end_file(old, true))
-@@
          file.close();
 +        if !is_read_again {
 +            self.trees.forget(file.id);
 +        }
          for tab in &self.tabs {
+--- crates/bigjson/src/files/restore.rs
+@@
+
+-    fn of(&self, container: &ContainerPath) -> Option<ContainerPath> {
++    pub(super) fn of(&self, container: &ContainerPath) -> Option<ContainerPath> {
+         if container.0.is_empty() {
+@@
+             move_places(state, &path, &path, &seat.key, moved);
++            if *is_other_kind {
++                // The stages are about the records of before.
++                let places = state.view.places.iter_mut();
++                for place in places.filter(|place| place.file == path) {
++                    place.stages.clear();
++                    place.stage = None;
++                }
++            }
+             for known in state.files.iter_mut().filter(|it| it.key == seat.key) {
+@@
+             place.anchor = None;
++            for stage in &mut place.stages {
++                stage.anchor = None;
++            }
+         }
 --- crates/bigjson/src/files/conditions.rs
 @@
  use crate::protocol::{ContainerPath, ErrorCode, FileId};
@@ -768,14 +857,13 @@ The hooks:
 -use crate::prefs::check_length;
  use crate::protocol::{ErrorCode, ErrorReport, Highlight, ServerEvent, ViewCount, ViewId};
 @@
-     text.chars().all(is_space)
- }
 
 +/// A text without the blanks around it.
 +pub(super) fn trimmed(text: &str) -> &str {
 +    text.trim_matches(is_space)
 +}
 +
+ /// The byte-order mark is a blank there, and "next line" is not.
 @@
          work: &Work,
 -        text: String,
@@ -837,29 +925,64 @@ The hooks:
 +                }
 +            },
          };
+--- crates/bigjson/src/session/tab.rs
+@@
+     },
++    /// The tree of stages of a container, by the text of its path. Each event has all of it.
++    Stages {
++        file: FileId,
++        container: String,
++    },
+     Files,
+@@
+             },
++            ServerEvent::StagesUpdated(tree) => Topic::Stages {
++                file: tree.file,
++                container: container(&tree.container),
++            },
+             ServerEvent::FilesUpdated(_) => Topic::Files,
+@@
+         span: failure.span,
++        link: failure.link,
+     }))
 --- crates/bigjson/src/session/saved.rs
 @@
+ use crate::server::testing::{Clock, Gate, Hooks};
++use crate::stages::KnownTrees;
+
+@@
+         mut open: HashSet<String>,
++        mut known: KnownTrees,
+         names: Vec<NamedContainer>,
+@@
+             rename(&mut view, &elsewhere);
++            known.rename(&elsewhere);
+             open.extend(elsewhere.into_values());
+@@
              let shown: HashSet<String> = places.iter().map(|place| place.file.clone()).collect();
-+            let view_places = places.iter();
-+            let view_places = view_places.map(|it| (it.file.clone(), it.container.clone()));
-+            let view_places: HashSet<_> = view_places.collect();
++            let named = places.iter();
++            let named = named.map(|it| (it.file.clone(), it.container.clone()));
++            let named: HashSet<_> = named.collect();
++            // A tab does not name a list that only another tab has shown, and a tree is
++            // work of the user. Whether there still is one, the hub knows best.
              let old = std::mem::take(&mut state.view.places);
 -            places.extend(old.into_iter().filter(|place| !shown.contains(&place.file)));
-+            // A tab does not name a list that only another tab has shown, and a tree is
-+            // work of the user.
-+            let is_named = |place: &SessionPlace| {
-+                view_places.contains(&(place.file.clone(), place.container.clone()))
-+            };
-+            places.extend(old.into_iter().filter(|place| {
-+                !shown.contains(&place.file) || (!place.stages.is_empty() && !is_named(place))
++            let old = old.into_iter().map(|mut place| {
++                known.put_into(&mut place);
++                place
++            });
++            places.extend(old.filter(|place| {
++                let is_named = || named.contains(&(place.file.clone(), place.container.clone()));
++                !shown.contains(&place.file) || (!place.stages.is_empty() && !is_named())
 +            }));
              state.view.places = places;
 @@
      }
 -    let view = request.view;
+-    let open: HashMap<String, Arc<File>> = {
 +    let mut view = request.view;
-     let open: HashMap<String, Arc<File>> = {
-@@
++    let (open, trees): (HashMap<String, Arc<File>>, _) = {
+         let hub = files.hub();
          let open = hub.files().iter();
 -        open.map(|file| (shown_path(file.path()), Arc::clone(file)))
 -            .collect()
@@ -867,9 +990,14 @@ The hooks:
 +            .map(|file| (shown_path(file.path()), Arc::clone(file)))
 +            .collect();
 +        let ids = open.iter().map(|(path, file)| (path.clone(), file.id()));
-+        hub.trees.fill(&mut view, &ids.collect());
-+        open
++        let trees = hub.trees.fill(&mut view, &ids.collect());
++        (open, trees)
      };
+@@
+     // The state can be large, and is copied for a change.
+-    current.show(context.number, view, open, names);
++    current.show(context.number, view, open, trees, names);
+     context.answer(&Empty {});
 --- crates/bigjson/src/saved_sessions/content.rs
 @@
  use crate::protocol::{
@@ -923,75 +1051,160 @@ The hooks:
          *count += 1;
 ```
 
-The first place of a file is the one that it shows, and always stays, also when it has no tree and 20 others have one. The code above does not do that yet: s adds it with its test.
+What the code above does not do yet, and s1 adds with a test for each:
 
-`stages.rs`, a stub by s, the bodies by b. The hub owns it as `Hub::trees`, so everything in it happens under the lock of the hub, and nothing in it reads a file or compiles a text:
+- The first place of a file is the one that it shows, and always stays, also when it has no tree and 20 others have one.
+- `cut` and `fitted` count the trees that they drop, for the sentence of decision 21, but only when a state is written and not when one is read.
+- Without a session `read_for` gives `Moved::nothing()`, which says that every list is where it was. It compares the identities of the old and the new file (`source::compare`) and says `Since::Changed` when it is neither the same nor grown, so that `follow` drops the trees of lists inside.
+
+`stages.rs`, by s1 with stubs for `begin`, `change`, `fill`, `put_into` and `make_sound`, whose bodies are b's. The hub owns it as `Hub::trees`, so everything in it happens under the lock of the hub, and nothing in it reads a file or compiles a text:
 
 ```rust
 //! The trees of stages (design spec, section 8b): what may be in one, and the trees of
 //! all open files. They live in the hub, because all tabs share them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::failure::Failure;
 use crate::protocol::{
     ContainerPath, ErrorCode, FileId, SessionPlace, SessionView, Stage, StageChange, StageId,
 };
 
+/// The tree of a container.
+#[derive(Clone, Default)]
+pub(crate) struct StageTree {
+    stages: Vec<Stage>,
+    /// The highest id that was ever given in it. No id is given twice, because the pages
+    /// know places and counts by it.
+    last: u32,
+}
+
 /// The trees of the open files.
 #[derive(Default)]
 pub(crate) struct Trees {
-    files: HashMap<FileId, HashMap<ContainerPath, Vec<Stage>>>,
+    files: HashMap<FileId, FileTrees>,
+}
+
+#[derive(Default)]
+struct FileTrees {
+    /// Also those that are empty now.
+    trees: HashMap<ContainerPath, StageTree>,
+    /// What is not in `trees` has none, whatever a session says: its lists are others now.
+    is_all_known: bool,
+}
+
+/// What became of a change.
+pub(crate) struct Changed {
+    /// After `add`: the stage that was added, or was there already.
+    pub stage: Option<StageId>,
+    /// `false`: the tree is as before, so nobody has to hear of it.
+    pub is_changed: bool,
+}
+
+/// The trees of the open files at one moment, by the path of the file as it is shown.
+#[derive(Default)]
+pub(crate) struct KnownTrees {
+    trees: HashMap<(String, ContainerPath), Vec<Stage>>,
+    /// Files of which every tree is in `trees`.
+    whole: HashSet<String>,
 }
 
 impl Trees {
     /// `None`: nobody has asked for it yet, so a session can still know one.
     pub fn get(&self, file: FileId, container: &ContainerPath) -> Option<&[Stage]> {
-        Some(self.files.get(&file)?.get(container)?)
+        let file = self.files.get(&file)?;
+        let tree = file.trees.get(container).map(|tree| &tree.stages[..]);
+        tree.or(file.is_all_known.then_some(&[]))
     }
 
-    /// Takes the tree that the open session knows, unless there is one already.
-    pub fn begin(&mut self, file: FileId, container: &ContainerPath, known: Vec<Stage>) {
-        let trees = self.files.entry(file).or_default();
-        trees.entry(container.clone()).or_insert(known);
-    }
+    /// Takes the tree that the open session knows, unless one is known here.
+    pub fn begin(&mut self, _file: FileId, _container: &ContainerPath, _known: Vec<Stage>) {}
 
     /// Does one step. A failed one changes nothing.
     ///
     /// # Errors
     ///
-    /// `stage_refused`.
+    /// `stage_refused`, and `bad_name`.
     pub fn change(
         &mut self,
         _file: FileId,
         _container: &ContainerPath,
         _change: StageChange,
-    ) -> Result<Option<StageId>, Failure> {
+    ) -> Result<Changed, Failure> {
         Err(Failure::new(
             ErrorCode::Internal,
             "This version of bigjson cannot do this yet.",
         ))
     }
 
-    /// The file is closed, or is of another kind now.
+    /// The file is closed.
     pub fn forget(&mut self, file: FileId) {
         self.files.remove(&file);
     }
 
-    /// Puts the trees that are here into what a tab wants to keep in the session. Of the
-    /// stages of the tab only the places count.
-    pub fn fill(&self, _view: &mut SessionView, _open: &HashMap<String, FileId>) {}
+    /// The file was read again as the other kind: it has no stages, and none come back
+    /// from the session or from a tab that has not heard of it yet.
+    pub fn clear(&mut self, file: FileId) {
+        let trees = FileTrees {
+            trees: HashMap::new(),
+            is_all_known: true,
+        };
+        self.files.insert(file, trees);
+    }
+
+    /// The file was read again: `to` says where a container is now, `None` when it is
+    /// gone. Its tree goes along, or goes. At the old path there is an empty one then.
+    pub fn follow(&mut self, file: FileId, to: impl Fn(&ContainerPath) -> Option<ContainerPath>) {
+        let Some(file) = self.files.get_mut(&file) else {
+            return;
+        };
+        let old = std::mem::take(&mut file.trees);
+        let paths: Vec<_> = old.keys().cloned().collect();
+        for (path, tree) in old {
+            if let Some(path) = to(&path) {
+                file.trees.insert(path, tree);
+            }
+        }
+        for path in paths {
+            file.trees.entry(path).or_default();
+        }
+    }
+
+    /// Puts the trees that are here into what a tab wants to keep in the session, and
+    /// gives them all. Of the stages of the tab only the places count.
+    pub fn fill(&self, _view: &mut SessionView, _open: &HashMap<String, FileId>) -> KnownTrees {
+        KnownTrees::default()
+    }
+}
+
+impl KnownTrees {
+    /// Gives a place the tree from here, with the anchors that it has. A place whose tree
+    /// is not known here stays as it is.
+    pub fn put_into(&self, _place: &mut SessionPlace) {}
+
+    /// The session has another path for these files: from the one here to that one.
+    pub fn rename(&mut self, names: &HashMap<String, String>) {
+        let trees = std::mem::take(&mut self.trees).into_iter();
+        let new = |path: String| names.get(&path).cloned().unwrap_or(path);
+        self.trees = trees
+            .map(|((file, at), tree)| ((new(file), at), tree))
+            .collect();
+        self.whole = std::mem::take(&mut self.whole)
+            .into_iter()
+            .map(new)
+            .collect();
+    }
 }
 
 /// Takes out of a place what no tree can have: see the rules under "Decided in the plan".
 pub(crate) fn make_sound(_place: &mut SessionPlace) {}
 ```
 
-`session/stages.rs`, a stub by s: `get`, `change` and `text`, each `pub(super) async fn(&Context, …) -> Result<(), Failure>`, already called from `Context::work`.
+`session/stages.rs`, a stub by s1: `get`, `change` and `text`, each `pub(super) async fn(&Context, …) -> Result<(), Failure>`, already called from `Context::work`.
 
-### TypeScript (written by s; the bodies of `stages.ts` by w)
+### TypeScript (written by s2; the bodies of `stages.ts` by w)
 
-`web/src/stages.ts`. `wayTo` and `chainOf` are done by s, because opening a view needs them; the rest are stubs with these signatures:
+`web/src/stages.ts`. `wayTo`, `chainOf` and `conditionsOf` are done by s2, because opening a view needs them; the rest are stubs with these signatures:
 
 ```ts
 // The stages of a container: the tree as the server has it, and what the user can do
@@ -1018,8 +1231,8 @@ export interface StageHost {
   placeOf(file: FileId, container: ContainerPath): TabPlace | null;
   /** Opens the view of a stage at the place where it was left. `false`: the old view stays. */
   open(place: TabPlace, stage: Shown): Promise<boolean>;
-  /** `Session.setFilter`. */
-  setFilter(text: string): Promise<boolean>;
+  /** `Session.enterFilter`. */
+  enterFilter(text: string): Promise<boolean>;
   /** Tells `stages`, and what else hangs on them. */
   changed(place: TabPlace): void;
   /** The user did something here: only then the tab saves what it shows. */
@@ -1044,6 +1257,10 @@ export function wayTo(stages: readonly Stage[], shown: Shown): Stage[] {
 /** `within` of a view that shows this stage. */
 export const chainOf = (stages: readonly Stage[], shown: Shown): StageFilter[] =>
   wayTo(stages, shown).map(({ text, rest }) => ({ text, ...(rest && { rest }) }));
+
+/** All conditions of the view on the screen as they were written, one below the other: to look for the names of fields in. */
+export const conditionsOf = ({ stages, stage, filter }: Place): string =>
+  [...wayTo(stages, stage).map(({ text }) => text), filter?.text ?? ''].join('\n');
 
 /** A row of the tree. */
 export interface StageRow {
@@ -1127,7 +1344,16 @@ export class Stages {
 
 **`place.filter` changes its meaning.** It is `null` only when all records of the container are shown. On a stage with an empty bar it is there with `text: ''` and the marks of the stage. So `Boolean(place.filter)` still means "this view has a condition", as the count, the export, the marks and a fault of the pass use it, and `place.filter?.text ?? ''` still is what is applied in the bar.
 
-`files.ts`, `savestate.ts` and `client.ts`:
+The code that reads `filter.text` and has to change:
+
+| Where | What s2 does |
+|---|---|
+| `filterbar.ts`, `paint` | `×` is hidden when the bar is empty and `filter.text` is, too: on a stage alone there is nothing to clear |
+| `statusbar.ts`, `showFromIndex` | the names of the indexes come from `conditionsOf(place)`, all conditions of the chain |
+| `statusbar.ts`, `showHint` | the key under which an index was offered has the chain in it, so each stage can offer its own |
+| `indexpanel.ts`, `showNames` | the fields of `conditionsOf(place)` come first |
+
+`files.ts`, `savestate.ts`, `client.ts` and those above:
 
 ```diff
 --- web/src/files.ts
@@ -1266,9 +1492,84 @@ export class Stages {
 -        this.#fail(message.re, new RequestError(message.code, message.message, message.span));
 +        this.#fail(message.re, new RequestError(message.code, message.message, message.span, message.link));
          return;
+--- web/src/filterbar.ts
+@@
+  */
+-export async function applyFilter(session: Session, text: string, add = false): Promise<void> {
++/** `enter`: the key in the bar, which alone changes a stage that is edited. */
++export async function applyFilter(
++  session: Session,
++  text: string,
++  how: boolean | 'enter' = false,
++): Promise<void> {
+   const { place } = session;
+@@
+   applications.set(session, (applications.get(session) ?? 0) + 1);
+-  const applying = add ? session.useCondition(text, true) : session.setFilter(text);
++  const applying = how === 'enter' ? session.enterFilter(text) : session.useCondition(text, how);
+   const { draft } = place; // the text that is applied
+@@
+     input.classList.toggle('plain', isPlain);
+-    clearButton.hidden = !text && !session.place?.filter;
++    clearButton.hidden = !text && !session.place?.filter?.text;
+     if (isPlain) {
+@@
+       isImpatient = true;
+-      void applyFilter(session, input.value);
++      void applyFilter(session, input.value, 'enter');
+       showError();
+--- web/src/statusbar.ts
+@@
+ import type { GoTarget, Session } from './session.ts';
++import { chainOf, conditionsOf } from './stages.ts';
+
+@@
+     const built = session.indexes?.fields.filter(({ share }) => share > 0) ?? [];
+-    const text = session.place?.filter?.text ?? '';
++    const text = session.place ? conditionsOf(session.place) : '';
+     const named = built.map(({ path }) => path).filter((path) => mentions(text, path));
+@@
+       // A filter belongs to a container of a file.
+-      const filter = JSON.stringify([active.info.path, place.path, place.filter.text]);
++      const filter = JSON.stringify([
++        active.info.path,
++        place.path,
++        chainOf(place.stages, place.stage),
++        place.filter.text,
++      ]);
+       if ((offered.get(filter) ?? facts.view) !== facts.view) fields = [];
+--- web/src/indexpanel.ts
+@@
+ import type { Session } from './session.ts';
++import { conditionsOf } from './stages.ts';
+
+@@
+     const all = profile?.fields.map(({ path }) => path) ?? [];
+-    const filter = place?.filter?.text ?? '';
++    const filter = place ? conditionsOf(place) : '';
+     const free = notIndexed(indexes, all);
+--- web/src/bulk.ts
+@@
+ import type { Session } from './session.ts';
++import { labelOf, wayTo } from './stages.ts';
+
+@@
+   const filter = place.filter?.text ?? '';
++  /** The way to the stage: `All records › errors › pay`. */
++  const stage = [
++    'All records',
++    ...wayTo(place.stages, place.stage).map((one) => labelOf(place.stages, one)),
++  ].join(' › ');
+   const { windows } = place;
+@@
+     {},
+-    h('p.where-line', {}, 'Where ', h('code', {}, filter)),
++    place.stage !== null ? h('p.where-line.stage-line', {}, 'In ', h('strong', {}, stage)) : null,
++    filter ? h('p.where-line', {}, 'Where ', h('code', {}, filter)) : null,
+     session.readOnly ? null : field('Write to', path),
 ```
 
-`session.ts`:
+`session.ts`. Only `Enter` in the bar calls `enterFilter`; every click goes through `setFilter`, which never touches a stage that is edited:
 
 ```diff
 --- web/src/session.ts
@@ -1323,7 +1624,7 @@ export class Stages {
 +      },
 +      placeOf: (file, container) => this.#fileOf(file)?.knownPlace(container) ?? null,
 +      open: (place, stage) => this.#open(place, '', { stage }),
-+      setFilter: (text) => this.setFilter(text),
++      enterFilter: (text) => this.enterFilter(text),
 +      changed: (place) => {
 +        if (place !== this.#place) return;
 +        this.#act(() => {
@@ -1410,12 +1711,43 @@ export class Stages {
 +          place.filter = place.stage === null ? null : { text: '', highlights: [], unindexed: [] };
          }
 @@
-     const isWhole = place.windows !== null && !place.isBroken && !place.count?.cancelled;
--    if (isWhole && wanted === (place.filter?.text ?? '')) {
+     if (!place) return false;
 +    if (place.editing !== null) {
-+      if (!(await this.stages.applyEdit(place, wanted))) return false;
-+    } else if (isWhole && wanted === (place.filter?.text ?? '')) {
-       place.opening = null; // a view that is on its way is not wanted any more
++      // A click somewhere is no answer to the question what the stage is to be.
++      if (text.trim()) this.draftFilter(text);
++      else this.stages.stopEditing();
++      return false;
++    }
+     this.draftFilter(text);
+@@
+     }
+-    if (wanted) {
+-      this.#changeHistory({ key: 'historyUse', value: wanted }).catch((error) => {
+-        // The filter counts for this tab, also when it cannot be stored. Only that the
+-        // user has to make room is told, and once: not again with every filter.
+-        const { code, message } = asError(error);
+-        if (code !== 'filter' || this.#isHistoryFull) return;
+-        this.#isHistoryFull = true;
+-        this.tell(message);
+-      });
+-    }
++    if (wanted) this.#remember(wanted);
+     return true;
+@@
+
++  /** Puts an applied filter into the history. */
++  #remember(text: string): void {
++    this.#changeHistory({ key: 'historyUse', value: text }).catch((error) => {
++      // The filter counts for this tab, also when it cannot be stored. Only that the
++      // user has to make room is told, and once: not again with every filter.
++      const { code, message } = asError(error);
++      if (code !== 'filter' || this.#isHistoryFull) return;
++      this.#isHistoryFull = true;
++      this.tell(message);
++    });
++  }
++
+   /** The newest filter of a place was not applied, and neither the filter nor the server is the reason. */
 @@
      const place = this.#place;
 +    if (place && place.editing !== null) {
@@ -1423,6 +1755,31 @@ export class Stages {
 +      return;
 +    }
      const applying = place?.opening?.text;
+@@
+
+-  /** `setFilter`, or with `add` the applied filter `and` this text (see `combine`). */
++  /** `Enter` in the bar: `setFilter`, or the new filter of the stage that is edited. */
++  async enterFilter(text: string): Promise<boolean> {
++    const place = this.#place;
++    if (!place || place.editing === null) return this.setFilter(text);
++    this.draftFilter(text);
++    place.refused = null;
++    const wanted = text.trim();
++    if (!(await this.stages.applyEdit(place, wanted))) return false;
++    this.#remember(wanted);
++    return true;
++  }
++
++  /**
++   * `setFilter`, or with `add` the applied filter `and` this text (see `combine`). While a
++   * stage is edited: what stands in the bar `and` this text, and nothing is applied.
++   */
+   useCondition(text: string, add: boolean): Promise<boolean> {
+-    return this.setFilter(add ? combine(this.place?.filter?.text ?? '', text) : text);
++    const { place } = this;
++    const before = place?.editing != null ? place.draft : (place?.filter?.text ?? '');
++    return this.setFilter(add ? combine(before, text) : text);
+   }
 @@
      this.#wishes.delete(place);
 -    await this.#open(place, '', line);
@@ -1452,7 +1809,7 @@ export class Stages {
 
 `copyText` with a promise tells the reason of the promise when that is what failed, and "The browser did not allow copying" only when the browser refused. In the code above it does not tell them apart yet.
 
-**Elements** (`layout.ts`, by s). Above `.filter-row`, inside `.filterbar`:
+**Elements** (`layout.ts`, by s2). Above `.filter-row`, inside `.filterbar`:
 
 ```html
 <nav class="stage-chain" id="stage-chain" aria-label="Stages" hidden></nav>
@@ -1467,7 +1824,7 @@ In `.filter-row`, before `#bulk-edit`: `<button class="btn" id="next-stage" type
 </section>
 ```
 
-**Mounting and keys** (`panels.ts`, `help.ts`, by s; the stubs do nothing until f):
+**Mounting and keys** (`panels.ts`, `help.ts`, by s2; the stubs do nothing until f):
 
 ```ts
 // stagebar.ts
@@ -1480,7 +1837,7 @@ export function mountStagesPanel(session: Session): { focus(): void };
 
 `HelpActions` gets `nextStage(): void` (key `N`, only with an open file) and `focusStages(): void` (key `T`, only when the tree is not empty). The dialog of the shortcuts gets, under "Filter": `N` "Make the filter a stage", `⌘Enter` / `Ctrl Enter` "Apply and make it a stage"; under "Move": `T` "The tree of stages". `Ctrl Enter` is caught on `#query-box` in the capturing phase, so `filterbar.ts` does not see it.
 
-### The demo server (hooks by s, bodies by w)
+### The demo server (hooks by s2, bodies by w)
 
 ```ts
 // demo/stages.ts
@@ -1501,23 +1858,50 @@ export function conditionOf(text: string, within: readonly StageFilter[]): Condi
 export function joinedText(within: readonly StageFilter[]): string;
 ```
 
-s makes `DemoServer.stages`, calls `forget` in `closeFile` and `fill` in `DemoSessions.save`, lets `filterOf` in `handlers/view.ts` call `conditionOf`, gives `Refusal` and `report` a `link`, and gives `demo/limits.ts` the four numbers with their rows in `limits.test.ts`. Until w, `conditionOf` compiles `text` and refuses a `within` with `internal`.
+s2 makes `DemoServer.stages`, calls `forget` in `closeFile` and `fill` in `DemoSessions.save`, lets `filterOf` in `handlers/view.ts` call `conditionOf`, gives `Refusal` and `report` a `link`, and gives `demo/limits.ts` the four numbers with their rows in `limits.test.ts`. `FieldIndexes.forFilter` takes the texts of the whole chain in place of one, so that a stage with an empty bar names its fields. Until w, `conditionOf` compiles `text` and refuses a `within` with `internal`.
+
+```diff
+--- web/src/demo/fieldindexes.ts
+@@
+   /** What indexes have to do with a filter. */
+-  forFilter(text: string, file: DemoFile, path: ContainerPath, container: Container) {
+-    const { fields, isWhole } = fieldsOf(text);
++  forFilter(texts: readonly string[], file: DemoFile, path: ContainerPath, container: Container) {
++    const all = texts.map(fieldsOf);
++    // Each field once, those of the first stage first.
++    const fields = all
++      .flatMap(({ fields }) => fields)
++      .filter((one, at, every) => every.findIndex((other) => pathText(other) === pathText(one)) === at);
++    const isWhole = all.some(({ isWhole }) => isWhole);
+     const known = this.#at(file, path)?.fields ?? [];
+--- web/src/demo/handlers/view.ts
+@@
+       filter && spec?.mode === 'filter'
+-        ? server.fields.forFilter(spec.text, file, path, container)
++        ? server.fields.forFilter(
++            [...(spec.within ?? []), spec].map(({ text }) => text).filter((text) => !isBlank(text)),
++            file,
++            path,
++            container,
++          )
+         : { unindexed: [], fromIndex: 0 };
+```
 
 ---
 
-## Package s: Seams
+## Package s1: Seams in Rust
 
-**Goal:** every signature and message of "Seams" exists and is tested for its form; a view with `within` works in the program; and every file that 2y may touch as well is done with.
+**Goal:** every Rust signature and message of "Seams" exists and is tested for its form; a view with `within` works in the program; a tree is neither lost nor comes back when it should not; and every shared Rust file is done with.
 
-**Read first:** "Seams", "Beside phase 2y", "Decided in the plan"; spec 8b; the 2y plan's own seams, which are on `main`.
+**Read first:** "Seams", "Beside phase 2y", "Decided in the plan"; spec 8b, 14a; the 2y plan's "Seams"; `files/{hub,restore}.rs`, `session/saved.rs`.
 
-**Files:** those of "Beside phase 2y" and the new ones of the map. Must not touch: `docs/superpowers/specs/`, `src/pass.rs`, `src/scan/`, `src/save.rs`, `web/e2e/`.
+**Files:** those that "Beside phase 2y" gives to s1, and the new ones of the map. In `web/` only the generated types, and what `npm run typecheck` asks for. Must not touch: `docs/superpowers/specs/`, `src/pass.rs`, `src/scan/`, `src/save.rs`.
 
-**Interfaces.** Consumes: `main` with package s of 2y. Produces: all of "Seams".
+**Interfaces.** Consumes: `main` with s1 and s2 of 2y. Produces: all Rust parts of "Seams", and `web/src/protocol/`.
 
 **Steps**
 
-- [ ] The task list: `2026-12-25-bigjson-phase-2z-s-seams.md`. In it: the real list of files that 2y's packages own, and which row of "Beside phase 2y" changes by it.
+- [ ] The task list: `2026-12-25-bigjson-phase-2z-s1-seams.md`
 
 *Task 1: the messages.* New `tests/protocol/stages.rs` (one `mod` line in `main.rs`), examples in the tables of all requests and events, `tests/typescript/usage.ts`.
 
@@ -1555,7 +1939,7 @@ s makes `DemoServer.stages`, calls `forget` in `closeFile` and `fill` in `DemoSe
 
 - [ ] Tests, code, commit `feat: compile a chain of conditions`
 
-*Task 4: the program opens a chain.* `session/chain.rs` and the hooks. New `crates/bigjson/tests/chains.rs`, which stays with s:
+*Task 4: the program opens a chain.* `session/chain.rs` and the hooks. New `crates/bigjson/tests/chains.rs`, which stays with s1:
 
 | Test | Input | Result |
 |---|---|---|
@@ -1569,34 +1953,83 @@ s makes `DemoServer.stages`, calls `forget` in `closeFile` and `fill` in `DemoSe
 | `places_with_a_tree_stay` (same file) | 25 places, 3 with trees at the end; a state that is too large | the first place, the 3, and the newest others; places without a tree go first |
 | `an_older_bigjson_keeps_the_tree` (same file) | a place with a field `stages2` that nobody knows | it is there after writing: what `stages` was for phase 2x |
 
-New `tests/stages.rs`, which goes to b: `stages_are_refused_for_now`: the three `stages.*` give `internal`. It stands apart from `tests/requests.rs`, because 2y changes that file.
+New `tests/stages.rs`, which goes to b: `stages_are_refused_for_now`: the three `stages.*` give `internal`. It stands apart from `tests/requests.rs`, which 2y changes.
 
 - [ ] Tests, code, commits `feat: open a view on a chain of stages`, `feat: keep trees of stages in the state of a session`
 
-*Task 5: the page.* The hooks, elements, stubs, keys, styles in both HTML files (after `filter.css`), demo hooks. `bulk.ts`: with a stage, the line "Where" is preceded by "In `<chain>`", the labels joined with ` › `, and "Where" goes when the bar is empty.
+*Task 5: trees follow their file.* `Trees::{clear, follow}`, `put_back`, `move_places`, `remember_again`, `show`, the topic. `Trees::begin` and `change` are stubs, so the tests put trees in through a function that is there only for tests; those that need the whole way are b's.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_tree_goes_with_its_list` (`src/stages/tests.rs`, goes to b) | `follow`: one list moves, one moves to where another was, one is gone, one stays | each tree at its new path; an empty one at the old path; the highest id goes along |
+| `a_file_of_the_other_kind_has_no_tree` (same file) | `clear`, then `get` for any container | known, and empty |
+| `a_changed_file_drops_the_records_of_stages` (tests of `files/restore.rs`) | a state with a place and two stages with anchors; the file has changed; it has only grown | no anchor in place or stages, every `fraction` stays; all stay |
+| `the_other_kind_takes_the_stages_out_of_the_state` (same) | `remember_again` with the other kind | the place has neither `stages` nor `stage` |
+| `lists_inside_are_not_followed_without_a_session` (same) | a changed document; the same one read again | `follow` drops the inner tree; keeps it |
+| `the_newest_tree_is_enough` (tests of `session/tab.rs`) | three `stages.updated` of one container and one of another in line | two are sent, the newest of each |
+| `a_dropped_tree_is_told_once` (tests of `session/saved.rs`) | 21 lists with trees, saved three times | one sentence; the first 20 stay |
+
+- [ ] Tests, code, commit `feat: let trees of stages follow a file that is read again`
+
+**Decisions left to the package:** the order of the requests and events in their tables.
+
+**Pitfalls**
+
+- `Trees::follow` and `clear` run in `put_back` under the lock that replaces the file. `remember_again` runs after it; between the two a `stages.get` finds the hub right already.
+- A tree that is gone leaves an empty one behind, or `begin` would take the old one from the state.
+- `show` renames files that are open elsewhere than the session has them. `KnownTrees` is renamed with them.
+- The chain is not joined as text anywhere in the server. A log line never holds a filter.
+
+**Done when** all checks pass, `protocol_typescript` included, and the four checks in `web/`.
+
+**Model:** Opus. **Needs:** s1 and s2 of 2y. **Branch:** `claude/p2z-s1-seams`.
+
+## Package s2: Seams in the page
+
+**Goal:** a place of the page has a stage and a tree, every hook is there, and every shared file of `web/` is done with. Nothing of it can be seen but a button that is off.
+
+**Read first:** "Seams", TypeScript and the demo server; "Beside phase 2y"; "Decided in the plan" 13, 22, 24 to 28; `web/src/{session,files,savestate,filterbar}.ts` with their tests.
+
+**Files:** those that "Beside phase 2y" gives to s2, and the new stubs of the map. Must not touch: `crates/`, `web/src/protocol/`.
+
+**Interfaces.** Consumes: the generated types. Produces: all TypeScript parts of "Seams", for w and f, and what 2y f1, f2 and f3 find.
+
+**Steps**
+
+- [ ] The task list: `2026-12-25-bigjson-phase-2z-s2-page-seams.md`
+
+*Task 1: the state of a place.* `files.ts`, `savestate.ts`, `client.ts`, `session.ts`, and the four places that read `filter.text`.
+
+*Task 2: the page around it.* Elements, stubs, mounting, keys, `stages.css` in both HTML files after `filter.css`, `LISTED` in `keys.spec.ts`, the line in `bulk.ts`, the demo hooks.
 
 | Test (`web/test/`) | Input | Result |
 |---|---|---|
 | `a stage without a filter in the bar is a condition` (`filter-session`) | a place put on a stage by hand | the request has `within` and `text: ''`; `filter.text` is `''`; the count and the export are there |
 | `a place comes back with its stages` (`saved-session`) | a session whose place has a tree and a `stage` | the first `view.open` has the chain; `left` has the places |
 | `what is saved has the tree` (`savestate`) | a place with two stages, the second shown | the anchor of the shown one is that of the place |
-| `a tree is not dropped for a place` (`savestate`) | 25 places, 3 with trees | as in task 4 |
+| `a tree is not dropped for a place` (`savestate`) | 25 places, 3 with trees | as `places_with_a_tree_stay` of s1 |
 | `a wrong stage does not empty the bar` (`filter-session`) | `view.open` fails with `link: 0` | the draft stays, `refused` is `null`, the message is told |
 | `leaving a stage remembers its place` (`files.test`) | `goTo` there and back | anchor and fraction of each |
+| `only Enter changes a stage that is edited` (`filter-session`) | `place.editing` set by hand; `applyFilter` from a list, with Shift, `useCondition`, `setFilter('')`, then `Enter` | the draft is the text; the draft `and` the text; `stopEditing`; no request until `Enter`, which calls `applyEdit` once |
+| `a click still filters` (`filter-session`) | the same without an edit | as before this package |
+| `nothing is cleared where nothing stands` (`filterbar`) | a stage with an empty bar | no `×` |
+| `the indexes of a chain are named` (`statusbar`, `indexpanel`) | stages on `level` and `service`, an empty bar, both indexed; then `service` not indexed | both in the tooltip; `Index service` on this stage, and again on another one; `service` first in the list |
+| `the export says in which stage it is` (`bulk`) | the four views of the table under "Beside phase 2y" | its lines |
+| `the demo names the fields of a chain` (`demo-indexing`) | `forFilter` with two texts | `unindexed` of both, each field once |
 
 - [ ] Tests, code, commits `feat: give each place its stages`, `feat: make room for the stages in the page`
 
-**Decisions left to the package:** the order of the requests and events in their tables; how `Ctrl Enter` and the keys are tested before f.
+**Decisions left to the package:** how `Ctrl Enter` and the keys are tested before f.
 
 **Pitfalls**
 
-- `#show` asks for the tree while the view is being opened. When the tree that comes differs from that of the session state, `Stages.take` opens the view again; s only calls it.
-- `Hub::replace_file` compares the kinds before it lets go of the old file.
-- The chain is not joined as text anywhere in the server. A log line never holds a filter.
+- `#show` asks for the tree while the view is being opened. When the tree that comes differs from that of the session state, `Stages.take` opens the view again; s2 only calls it.
+- `useCondition` is called without `applyFilter` by "Filter by this". So the rule for an edited stage stands in `setFilter` and not in `applyFilter`.
+- `limits.test.ts` counts the limits.
 
-**Done when** all checks pass, `npm run typecheck` with the TypeScript test of the protocol included. In the report: the table "Beside phase 2y" as it really is.
+**Done when** the four checks in `web/` pass, and `cargo test -p bigjson --test protocol_typescript`.
 
-**Model:** Opus. **Needs:** 2y s. **Branch:** `claude/p2z-s-seams`.
+**Model:** Opus. **Needs:** s1. **Branch:** `claude/p2z-s2-page-seams`.
 
 ## Package a: A chain as one condition
 
@@ -1604,7 +2037,7 @@ New `tests/stages.rs`, which goes to b: `stages_are_refused_for_now`: the three 
 
 **Read first:** Conditions reference, sections 9, 11, 14.2, 14.6; spec 8a "How a filter uses it"; `cond/chain.rs`; `cond/columns/property_tests.rs` and `cond/property_tests.rs` for their generators.
 
-**Files:** those of the map. `chain.rs` comes from s: only `mod` lines are added to it. Must not touch: any other file of `cond`. A fault there is reported, and the coordinator gives it to a repair.
+**Files:** those of the map; `chain.rs` comes from s1, and only `mod` lines are added to it. Must not touch: any other file of `cond`. A fault there is reported, and the coordinator gives it to a repair.
 
 **Interfaces.** Consumes: `Link`, `compile_chain`, `Tree::Rest`. Produces: `joined_text`, for b.
 
@@ -1612,24 +2045,11 @@ New `tests/stages.rs`, which goes to b: `stages_are_refused_for_now`: the three 
 
 - [ ] The task list: `2026-12-25-bigjson-phase-2z-a-chain.md`
 
-*Task 1: the text of a chain.* One link that is no rest is its own text, trimmed. Otherwise each link is `(text)` or its rest, joined with ` and `. The rest of `C`:
-
-1. Split `C` into its **tests**, the smallest parts between `and`, `or`, `not` and the parentheses around them (Conditions reference, section 11), each with whether an odd number of `not` stands before it. On the tokens: at depth 0 of `(` and `[` split at `and` and `or`, take off leading `not`s, and go into a part whose first parenthesis closes at its end. `(a) == 5` is a test, `(a == 1) != (b == 1)` too.
-2. A test is **answered on a broken record** when no path stands in it, and **on a too large one** when `$line`, `$bytes` or `$key` stands in it and neither a path, `$valid`, `$raw` nor a text search does (`Uses` in `program.rs`).
-3. Start with `(not (C)`. For broken records with the words `$valid == false`, then for too large ones with `$bytes > 67108864` (from `TESTED_RECORD_MAX_BYTES`):
-   - all tests answered: nothing, `not (C)` is right already;
-   - none answered: ` or <words>`;
-   - some: ` or <words> and not (C')`. `C'` is `C` with each test that is not answered replaced by `$bytes < 0`, or by `$bytes >= 0` when an odd number of `not` stands before it: both are known of every record, and neither helps to make `C'` true.
-4. End with `)`.
+*Task 1: the text of a chain*, as "A chain as one text" under "Seams" says.
 
 | Test (`src/cond/chain/tests.rs`) | Input | Result |
 |---|---|---|
-| `a_chain_as_text` | `service == "pay"` and then a rest of … | `(service == "pay") and ` and … |
-| | `level == "error"` | `(not (level == "error") or $valid == false or $bytes > 67108864)` |
-| | `"timeout"` | `(not ("timeout") or $bytes > 67108864)` |
-| | `$line > 5` | `(not ($line > 5))` |
-| | `level == "error" or "panic"` | `(not (level == "error" or "panic") or $valid == false and not ($bytes < 0 or "panic") or $bytes > 67108864)` |
-| | `not (a or "x") and b` | `(not (not (a or "x") and b) or $valid == false and not (not ($bytes >= 0 or "x") and $bytes < 0) or $bytes > 67108864)` |
+| `a_chain_as_text` | the table of cases under "Seams" | as there |
 | `one_link_is_its_own_text` | ` a == 1 ` | `a == 1` |
 | `parts_are_found` | a field named `."and"`, `a.or`, a text with ` and ` in it, a pattern with `(`, `a not in [1, 2]`, `not not a`, `((a))`, `any(a, b and c)` | the tests, and nothing inside `any` |
 | `the_text_can_be_too_much_for_one_filter` | a rest nested 199 deep; one with 60 patterns and a text search | a text that `compile` refuses; no panic |
@@ -1665,13 +2085,13 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 **Done when** all checks pass and both property tests have run once with 100,000 cases.
 
-**Model:** Opus. **Needs:** s. **Branch:** `claude/p2z-a-chain`.
+**Model:** Opus. **Needs:** s1. **Branch:** `claude/p2z-a-chain`.
 
 ## Package w: Tab state and demo server
 
 **Goal:** everything that can be done with stages can be done through `session.stages`, in every order of answers and events, and the demo server answers like the program.
 
-**Read first:** `web/src/{session,files,savestate}.ts` after s; "Decided in the plan" 10 to 18, 22 to 29; `web/test/{filter-session,saved-session}.test.ts`.
+**Read first:** `web/src/{session,files,savestate}.ts` after s2; "Decided in the plan" 10 to 18, 22 to 29; `web/test/{filter-session,saved-session}.test.ts`.
 
 **Files:** those of the map. Must not touch: `session.ts`, `files.ts`, `savestate.ts`, `demo/server.ts`. When a hook is wrong or missing, stop and report it.
 
@@ -1691,7 +2111,7 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 - [ ] Commit `feat: order and name the stages of a tree`
 
-*Task 2: the demo server* (`test/demo-stages.test.ts`): `DemoStages`, `conditionOf`, `joinedText`, the three handlers. A chain is a condition whose `test` asks the links in order. The rules of the tree are those of package b, task 1: the same table of tests runs here.
+*Task 2: the demo server* (`test/demo-stages.test.ts`): `DemoStages`, `conditionOf`, `joinedText`, the three handlers. A chain is a condition whose `test` asks the links in order. `joinedText` follows "A chain as one text" under "Seams", and `a chain as text` runs the same table of cases as package a. The rules of the tree are those of package b, task 1: the same table of tests runs here.
 
 - [ ] Commit `feat: let the demo server keep stages`
 
@@ -1707,8 +2127,12 @@ Before the report break these by hand, one after the other, and see a test fail 
 | `the rest is made once` | `showRest` twice | one `add`; then only `view.open` |
 | `edit puts the filter into the bar` | `edit`, `Enter` with another text | `stages.change`, then `view.open` with the new chain; the stages below have it too |
 | `a wrong edit changes nothing` | a text that does not parse; an empty one; that of a stage beside it | `refused` with its place, twice without one; the tree as before |
-| `Esc ends an edit` | `callBackFilter` while editing | the bar is empty, the stage as it was |
+| `Esc ends an edit` | `callBackFilter` while editing; `×` | the bar is empty, the stage as it was, both times |
+| `a click while editing changes no stage` | edit, then a filter of the history, with Shift a suggestion, "Filter by this"; then `Enter` | only the draft changes, without a request; one `edit` at the end |
+| `an edit can be too much for a stage below` | 60 patterns, below it 40; the first gets one more; show the second | the edit is taken; the second does not open, with `link` and the sentence, and the stage of before stays on the screen |
+| `a reload takes the tree along or away` | `stages.get` answers with an empty tree after a reload, while a stage was on the screen | the top is shown; "The stages of this list are gone: the file has changed." |
 | `deleting what is on the screen goes up` | the shown stage is below the deleted one | the parent of the deleted one, at its place |
+| `an id means one stage` | add, add, delete the second, add | the third has a new id, no place and no count |
 | `another tab changes the tree` | two tabs: add, rename, edit above, delete above | the second one has the tree; opens its view again only for the edit; goes up with a notice for the delete |
 | `an answer and an event cross` | an event of another tab between the request and its answer | both tabs end with the tree of the server |
 | `counts are forgotten` | growth, reload, an edit above | `countOf` is `null`, except that of the stage on the screen after its next count |
@@ -1728,7 +2152,7 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 **Done when** all checks of `web/` pass.
 
-**Model:** Opus. **Needs:** s. **Branch:** `claude/p2z-w-tab-state`.
+**Model:** Opus. **Needs:** s2. **Branch:** `claude/p2z-w-tab-state`.
 
 ## Package b: Stages in the server and in the session
 
@@ -1736,9 +2160,9 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 **Read first:** spec 8b "What is kept", 14a "What is trusted"; "Decided in the plan" 10 to 23; `files/hub.rs`, `session/saved.rs`, `session/analyze.rs`, `saved_sessions/content.rs`.
 
-**Files:** those of the map. Must not touch: `session/saved.rs`, `saved_sessions/`, `files/`, `session/requests.rs`, `tests/requests.rs`. The test that s left in `tests/stages.rs` goes.
+**Files:** those of the map. Must not touch: `session/saved.rs`, `saved_sessions/`, `files/`, `session/requests.rs`, `tests/requests.rs`. The test that s1 left in `tests/stages.rs` goes.
 
-**Interfaces.** Consumes: `Trees` and its callers, `Work::compile`, `joined_text`, `Hub::tell_all_but`, `Current::open_session`. Produces: the three requests, for j.
+**Interfaces.** Consumes: `Trees` and its callers, `Work::compile`, `joined_text`, `Hub::tell_all_but`, `Current::open_session`, and the callers of `Trees::{follow, clear, fill}` and `KnownTrees`, which s1 has made. Produces: the three requests, for j.
 
 **Steps**
 
@@ -1748,7 +2172,7 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 | Test | Input | Result |
 |---|---|---|
-| `a_stage_gets_the_next_id` | add, add, delete the first, add | 1, 2, 3; the parent before its children |
+| `a_stage_gets_an_id_of_its_own` | add, add, delete the second, add; delete all, add; `begin` with ids up to 7, add | 1, 2, 3; 4; 8; the parent before its children |
 | `a_stage_is_there_once` | the same text with blanks around it, twice; with `rest` | the same id; another one |
 | `a_stage_and_its_rest_have_one_filter` | edit either | both texts; a stage beside them with that text refuses it, and nothing has changed |
 | `deleting_takes_all_below` | a chain of three, delete the second; the counterpart | one stays; the counterpart stays |
@@ -1760,23 +2184,24 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 - [ ] Commit `feat: keep trees of stages`
 
-*Task 2: the requests* (`tests/stages.rs`, a server in the test process). `change` parses the text of `add` and `edit` with `Work::compile` and drops the result; then, under the lock of the hub: is the file still open, `Trees::change`, answer, `tell_all_but`. `get` and `change` first let `Trees::begin` take the tree of the open session, if nobody has asked yet; the state is read before the lock is taken. `text` runs on the threads that compile, and compiles what it made.
+*Task 2: the requests* (`tests/stages.rs`, a server in the test process). `change` parses the text of `add` and `edit` with `Work::compile` and drops the result; then, under the lock of the hub: is the file still open, `Trees::change`, answer, and `tell_all_but` when `Changed::is_changed`. `get` and `change` first let `Trees::begin` take the tree of the open session, if nobody has asked yet; the state is read before the lock is taken. `text` runs on the threads that compile, and compiles what it made.
 
 | Test | Input | Result |
 |---|---|---|
 | `a_second_tab_hears_of_a_change` | two tabs, the four changes | the answer for one, `stages.updated` for the other, in the same order |
+| `a_stage_that_is_there_is_no_news` | the same `add` from two tabs | the same id in both answers; one event |
 | `two_tabs_at_once` | 50 adds from each of two tabs | 100 stages with ids 1 to 100; both end with the same tree |
 | `a_wrong_filter_becomes_no_stage` | `a ==`; `/(?=b)/`; blank | `filter`, `regex`, `filter`; no event |
 | `trees_belong_to_a_container` | two lists of a document, two files | each its own |
 | `a_page_that_is_loaded_again_finds_the_tree` | the only tab goes, a new one comes, no session | the tree |
-| `a_closed_file_has_no_tree` | close and open; reload; reload as the other kind | empty; the tree; empty |
+| `a_closed_file_has_no_tree` | close and open; reload; reload as the other kind; all three with a session that has saved the tree, and without | empty; the tree; empty; the same with and without |
 | `a_change_to_a_closed_file` | close while the text is compiled (a gate) | `not_open` |
 | `a_chain_as_one_text` | three stages with a rest; a chain whose copy is too long | the text of `joined_text`, and a view with it has the same count; `filter` |
 | `read_only_has_stages` | `--read-only` | all three answer |
 
 - [ ] Commit `feat: change stages in steps that all tabs hear of`
 
-*Task 3: the session.* `Trees::fill`: for each place whose container has a tree here, the tree from here with the places of the message, and `stage` only when it is in it. Trees of open files in lists that the message does not name are added with `fraction: 0`.
+*Task 3: the session.* `Trees::fill`: for each place whose container is known here, the tree from here with the places of the message, and `stage` only when it is in it. Trees of open files in lists that the message does not name are added with `fraction: 0`. It gives all known trees, the empty ones included, for `show`: an old place that stays gets the tree from here through `KnownTrees::put_into`, and one whose tree is empty by then stays only when its file is not in the message at all.
 
 | Test | Input | Result |
 |---|---|---|
@@ -1785,7 +2210,11 @@ Before the report break these by hand, one after the other, and see a test fail 
 | `a_tree_of_another_tab_stays` | tab A has a tree in `orders`; tab B never looked there and saves | it is in the state |
 | `a_tree_survives_a_kill` | 50 stages, wait for the state on the disk, end without closing | all there |
 | `a_new_session_takes_the_trees` | `session.create` with `current`; `session.duplicate` | in both |
-| `a_changed_file_keeps_its_tree` | a list of a document that moved; one that is gone | with its list; gone with it |
+| `the_last_stage_stays_deleted` | a tree saved; the last stage deleted; the place is at the top and unmoved, so the page does not send it; save; `stages.get`; a new start | no tree, each time |
+| `a_tree_goes_with_a_list_that_is_gone` | the container is gone after a reload, then a save | not in the state |
+| `a_reload_keeps_the_tree` | **a live reload** of a changed document: `data.orders` has moved, `data.users` is gone, with a tree in each and in the file itself; with a session | the tree at the new path, in `stages.get` and in the state; the old path has none; the second is gone; that of the file stays; no anchor is left |
+| `a_reload_without_a_session` | the same without one | only that of the file stays |
+| `a_changed_file_keeps_its_tree` | **a new start** with the same change between two runs | as the live reload with a session |
 | `a_state_of_somebody_else_is_checked` | a state with the seal of somebody else and a strange tree | opened by the rules of 14a; a sound tree |
 
 - [ ] Commit `feat: keep the stages in the session`
@@ -1808,7 +2237,7 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 **Read first:** spec 8b "In the page"; "Decided in the plan" 13 to 15, 24 to 29; the UI reference, sections 1 to 3, 10 and 13; `web/src/{layers,sidebar,statusbar}.ts` for the style.
 
-**Files:** those of the map. `filterbar.ts` and `sidebar.ts`, which spec section 19 names for this package, need no change: s has made the room for both parts in `layout.ts`.
+**Files:** those of the map. `filterbar.ts` and `sidebar.ts`, which spec section 19 names for this package, need no change: s2 has made the room for both parts in `layout.ts`.
 
 **Interfaces.** Consumes: `session.stages`, the topics `stages`, `filter`, `count` and `place`, `openMenu`, `openDialog`. Produces: `mountStageBar`, `mountStagesPanel`.
 
@@ -1819,7 +2248,7 @@ All records 2,000,000 › errors 41,200 › pay 3,900 › timeout 212
 [ filter bar                                                  ] [Next stage] [Export…]
 ```
 
-A `nav` with buttons; the last one has `aria-current="true"`. Each has label and count (`formatCount`, `…` when unknown), and as its tooltip the whole filter. A label is cut with an ellipsis at 180px. When there is no room, the middle parts go into one button `…` with a menu; the top and the last two stay. While a stage is edited, `Editing <label> · Enter changes it, Esc leaves it` stands behind the chain (`role="status"`). `Next stage` has the tooltip `Make this filter a stage (N)`, and is off when the bar is blank.
+A `nav` with buttons; the last one has `aria-current="true"`. Each has label and count (`formatCount`, `…` when unknown), and as its tooltip the whole filter. A label is cut with an ellipsis at 180px. When there is no room, the middle parts go into one button `…` with a menu; the top and the last two stay. While a stage is edited, `Editing <label> · Enter changes it, Esc leaves it` stands behind the chain (`role="status"`). `Next stage` has the tooltip `Make this filter a stage (N)`, and is off when the bar is blank and while a stage is edited.
 
 **The tree**
 
@@ -1918,11 +2347,11 @@ Rows of 26px, indented 14px for each level up to 6 levels: arrow, label, count a
 | `names and filters are text` | HTML in a name | text; no violation of the policy |
 | `fits a narrow window` | 380 px | nothing overlaps |
 
-`keys.spec.ts`: the three new keys.
+`the keys of stages` in the same file: `N`, `T` and `Ctrl Enter` do what the dialog of the shortcuts says. `keys.spec.ts` is not touched.
 
 - [ ] Commit `test: run stages in the real page`
 
-*Task 3: documents.* README: what stages are good for, what "the rest" is and why it is not `not (…)`, that a tree lives in a session. The UI reference: a new section with "The chain", "The tree", "Texts" and the keys from package f, as built.
+*Task 3: documents.* README: what stages are good for, what "the rest" is and why it is not `not (…)`, that a tree lives in a session. The UI reference: a new section 20 (19 is that of the export dialog) with "The chain", "The tree", "Texts" and the keys from package f, as built.
 
 - [ ] Commit `docs: describe the stages`
 
@@ -1962,34 +2391,34 @@ Rows of 26px, indented 14px for each level up to 6 levels: arrow, label, count a
 
 | Section 8b | Package and task |
 |---|---|
-| **What a stage is.** "A stage has a parent, a filter …, and a name if the user gives one. Without a name it is shown by its filter." | s 1; b 1; w 1; f 2 |
-| "Its records are those of its parent that match its filter. The top of each tree is the container itself …" | s 3, 4; a 2 |
-| "The rest … broken ones included." "… until nothing is left." | s 2; a 1, 2; w 3; j 2 |
+| **What a stage is.** "A stage has a parent, a filter …, and a name if the user gives one. Without a name it is shown by its filter." | s1 1; b 1; w 1; f 2 |
+| "Its records are those of its parent that match its filter. The top of each tree is the container itself …" | s1 3, 4; a 2 |
+| "The rest … broken ones included." "… until nothing is left." | s1 2; a 1, 2; w 3; j 2 |
 | "The stages of one container form a tree. Each container of each file has its own tree." | b 1, 2 |
-| "a chain is at most 20 stages deep, and a tree has at most 500 stages" | s 2, 4; b 1 |
-| **How it is answered.** "a stage keeps no list of its records … the conditions of the chain joined" | s 2, 3, 4 |
-| "So windows, the count, the marks on the scrollbar, export, growth of the file and field indexes work as for one filter" | s 4; a 2; j 2 |
-| "a stage is right again by itself after the file has changed" | s 4; b 3 |
-| "A pass tests a record against the chain from the top and stops at the first stage that drops it." | s 3; a 3; decision 1 |
-| "The text that is marked in the rows is that of the stage's own filter." | s 3; decision 4 |
+| "a chain is at most 20 stages deep, and a tree has at most 500 stages" | s1 2, 4; b 1 |
+| **How it is answered.** "a stage keeps no list of its records … the conditions of the chain joined" | s1 2, 3, 4 |
+| "So windows, the count, the marks on the scrollbar, export, growth of the file and field indexes work as for one filter" | s1 4; a 2; j 2 |
+| "a stage is right again by itself after the file has changed" | s1 4; b 3 |
+| "A pass tests a record against the chain from the top and stops at the first stage that drops it." | s1 3; a 3; decision 1 |
+| "The text that is marked in the rows is that of the stage's own filter." | s1 3; decision 4 |
 | "A filter that does not parse cannot become a stage." | b 2; w 3 |
 | "A stage whose parent is changed or deleted follows …" | b 1; w 3 |
 | "Kept results of earlier stages … are not in this version" | "Not in this phase" |
 | **In the page.** "The chain stands above the filter bar … clicked and reached by keyboard; the last is where the user is" | f 1 |
-| "Next stage (a button …, and a key) … empties the filter bar. … With an empty filter bar the button is off." | w 3; f 1; s 5 (keys) |
-| "Going back … as it was left, with its place. The filter bar holds nothing" | s 5; w 3 |
+| "Next stage (a button …, and a key) … empties the filter bar. … With an empty filter bar the button is off." | w 3; f 1; s2 2 (keys) |
+| "Going back … as it was left, with its place. The filter bar holds nothing" | s2 1; w 3 |
 | "Edit … puts its filter back into the bar; applying it changes the stage and all below it." | b 1; w 3; f 1 |
 | "Another branch." | b 1; w 3 |
 | "The tree is a panel in the sidebar … It is a tree for assistive technology, used with the arrow keys." | f 2 |
 | "show, rename, edit, 'The rest', delete (… after a question when there are any), 'Copy as one filter'" | w 3; f 2; a 1; b 2 |
 | "A count … shows '…' and is filled when the stage is shown; stages that are not shown are not counted" | w 3; f 1 |
 | "When a stage is empty …" | f 3 |
-| "The status bar, the count and the export are those of the stage on the screen." | s 4, 5; j 2 |
+| "The status bar, the count and the export are those of the stage on the screen." | s1 4, 5; s2 1; j 2 |
 | "A query … starts from its records: `$` is the stage." | q |
-| **What is kept.** "In a session: the trees of every container that the session remembers …" | s 4, 5; b 3; j 2 |
+| **What is kept.** "In a session: the trees of every container that the session remembers …" | s1 4, 5; s2 1; b 3; j 2 |
 | "Without a session … as long as bigjson runs and the file is open." | b 2; j 2 |
 | "On another file … not in this version. 'Copy as one filter' …" | a 1; b 2; w 3 |
-| **Protocol.** `within?`; `stages` and `stage?` of a place | s 1, 4, 5 |
+| **Protocol.** `within?`; `stages` and `stage?` of a place | s1 1, 4; s2 1 |
 
 ## Not in this phase
 
@@ -2008,9 +2437,8 @@ Rows of 26px, indented 14px for each level up to 6 levels: arrow, label, count a
 
 Nothing here stops the work; the coordinator settles them with a pull request on the spec.
 
-1. Section 8b, "Protocol", says "The rows are in section 12". They are not: `spec` of `view.open` and `session.save` stand there as in phase 2x, and `stages.*`, `stages.updated`, `link` of `error` and `stage_refused` (also for section 17) are new with this plan.
-2. Section 19: the heading of phase 3 is gone. Its text ("At its end the user can make every edit of section 10 …") follows directly on the acceptance of phase 2z.
-3. Section 8b says "the condition must not" hold for a rest. This plan reads that as "is not true", which is what "broken ones included" asks for; it is not the `not` of the language.
+1. Section 8b, "Protocol", says "The rows are in section 12". They are not there yet. The coordinator adds them, and `stage_refused` in section 17; the exact rows went with the report of this plan.
+2. Section 8b says "the condition must not" hold for a rest. This plan reads that as "is not true", which is what "broken ones included" asks for; it is not the `not` of the language.
 
 ## Questions for the owner
 
@@ -2019,9 +2447,13 @@ This plan goes on with the proposed answers.
 | # | Question | Proposed answer | If you say no |
 |---|---|---|---|
 | 1 | In a stage, the field list and the suggested conditions stay those of the whole list. Right? | Yes: a sample of a stage would have to search for its records first | A profile that samples matches: about one package more |
-| 2 | "The rest" also holds records above 64 MiB, which no filter can read. Right? | Yes: otherwise a stage and its rest are not the whole parent, and such a record would never be seen | One line in s, one in a |
-| 3 | A stage and its rest share one filter: editing one changes the other. Right? | Yes, or they would no longer make up the parent | b and w get simpler |
-| 4 | May the keys `N` (Next stage), `T` (the tree) and `⌘Enter` / `Ctrl Enter` in the filter bar be taken? | Yes | Rows in s and f |
+| 2 | "The rest" also holds records above 64 MiB, which no filter can read. Right? | Yes: otherwise a stage and its rest are not the whole parent, and such a record would never be seen | One line in s1, two in a and w |
+| 3 | A stage and its rest share one filter: editing one changes the other, and with it everything below both. Right? | Yes, or they would no longer make up the parent | b and w get simpler |
+| 4 | May the keys `N` (Next stage), `T` (the tree) and `⌘Enter` / `Ctrl Enter` in the filter bar be taken? | Yes | Rows in s2 and f |
 | 5 | When a file grows, the counts of stages that are not on the screen go back to `…`. Or should the old number stay, marked as old? | `…`: a wrong number is worse than none | One rule in w |
 | 6 | Deleting a stage without others below it asks nothing. Right? | Yes: its filter is in the history | One line in f |
 | 7 | Without a session the trees are gone when bigjson ends. Should the page say so once, when the first stage is made? | No | One text in f |
+| 8 | "Copy as one filter" writes a rest longer than `not (…)`: `(not (level == "error") or $valid == false or $bytes > 67108864)`, or broken and too large records would be lost. Right? | Yes: the copy has the same records | The copy is `not (…)`, and the page says that it leaves those records out |
+| 9 | "Show in context" on a stage with an empty bar shows the record in the stage above. Right? | Yes, one step up each time | It is not offered there, or it goes to all records: f |
+| 10 | At most 100 regular expressions in a whole chain, as in one filter? | Yes: each takes memory in every thread | 100 for each stage, with the limit for memory alone: s1, and "Copy as one filter" is refused more often |
+| 11 | When a session is too large, or a file has more than 20 lists with stages, whole trees are left out of the session. A tree is the user's work, so should the page say it? | Yes, once for each file: "The session has no room for the stages of N lists in `<file>`. They stay until bigjson ends." | Only a line in the log |
