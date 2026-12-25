@@ -76,13 +76,13 @@ What this showed, and what the plan rests on: **`not (…)` is not the rest.** O
 "Core" is `crates/bigjson-core/`. The package s of the spec is split into s1 and s2, because it changes about 50 files. `q` is split off from j: it is the only package that needs both phases, so nothing else waits for it.
 
 ```text
-2y s1 and s2 merged   (2y a1 and c may run from here on)
+2y s1, s2, s3 merged   (2y a1, c, d1, e1, f1a run from here on, then a2 and b)
       |  WAVE 1
       +--> s1  seams in Rust
       |  WAVE 2
       +--> s2  seams in the page       (s1)
       +--> a   chain as one condition  (s1)
-      |        when s2 is merged, the other packages of 2y start from that main
+      |        when s2 is merged, 2y d2, f1b, f2, d3, f3, e2 and j start from that main
       |  WAVE 3
       +--> b   server and session      (a)
       +--> w   tab state, demo server  (s2)
@@ -98,39 +98,47 @@ What this showed, and what the plan rests on: **`not (…)` is not the rest.** O
 
 ## Beside phase 2y
 
-Made from the 2y plan as it is on `claude/2y-plan` at `d072acb`.
+Made from the 2y plan as it is on `claude/2y-plan` at `7376c58`; its own table "Beside phase 2z" says the same from the other side.
 
-**Order.** 2y s1 and s2 are merged. Then 2z s1 and s2. Only then do the 2y packages d1, d2, d3, e, f1, f2 and f3 start, each from that `main`; 2y a1 and c touch no shared file and may start earlier. So 2z s1 and s2 may edit any file, and nobody is at work in it. **After them no package of 2z changes a file that a package of 2y changes**, but for the two rows of the j packages.
+**Order.**
+
+1. 2y s1, s2 and s3 are merged. (2z s1 needs only s2 of them.)
+2. 2z s1 and s2 are built and merged. Meanwhile 2y a1, c, d1, e1 and f1a run, and a2 and b as soon as they can: they own core `src/{query,table,save,pass}*` with their tests and benches, `src/cli.rs`, `src/main.rs` and `tests/cli.rs`, and in the demo `queries/{lexer,parser,number,values,run,table}.ts` and the function `hint` in `query.ts`. **2z s1 and s2 change none of these.**
+3. 2y d2, f1b, f2, d3, f3, e2 and j start from a `main` that has 2z s1 and s2.
+
+So in every file of this table nobody else is at work when 2z s1 or s2 changes it. **After them no package of 2z changes a file that a package of 2y changes**, but for the two rows of the j packages.
 
 | Shared file | 2z | What 2z does there | 2y |
 |---|---|---|---|
 | core `src/limits.rs` | s1 | four constants | s2 (before) |
 | core `src/cond.rs`, `src/cond/{tree,eval,lexer}.rs` | s1 | the node `Rest`; `mod chain` | s2 (before): it hands out what queries need. No later package of 2y touches `cond` |
 | core `src/cond/{program,facts}.rs`, `src/cond/columns/{plan,decide,sets}.rs` | s1 | the node `Rest` | nobody |
-| core `Cargo.toml` | s1 | `[[bench]]` for `stages` | d1, b |
-| core `src/pass.rs`, `src/pass/`, `src/scan/`, `src/save.rs`, `src/error.rs` | nobody | nothing | d1; s2 |
+| core `Cargo.toml` | s1 | `[[bench]]` for `stages` | s2 (before): both of its own |
+| core `src/pass.rs`, `src/pass/`, `src/scan/`, `src/save.rs`, `src/error.rs`, `src/files/switch.rs`, `src/main.rs`, `src/cli.rs` | nobody | nothing | s2, d1, b, e1, e2 |
 | `src/protocol.rs`, `src/protocol/`, `tests/protocol/`, `tests/typescript/usage.ts`, `web/src/protocol/`, `src/failure.rs` | s1 | the messages, `link` | s2 (before) |
-| `src/lib.rs` | s1 | `mod stages` | s2 (before), e |
+| `src/lib.rs` | s1 | `mod stages` | s2 (before), e2 |
 | `src/prefs.rs` | s1 | one test beside `FILTER_MAX_BYTES` | s2 (before), d2 |
 | `src/server/work.rs` | s1 | `compile_chain` | d3 |
 | `src/files.rs` | s1 | `put_back`, `read_for` | s2 (before) |
 | `src/files/{conditions,hub,track,restore}.rs`, `src/session/tab.rs` | s1 | a chain is guessed; the trees in the hub, and what follows a file that was read again; the topic of the event | nobody |
 | `src/session.rs`, `src/session/requests.rs` | s1 | two `mod` lines; `open_view`, three lines of the table | s2 (before), d2, d3 |
-| `src/session/filter.rs` | s1 | `CompiledFilter::new` takes a `Chain` | **d3, e: see below** |
+| `src/session/filter.rs` | s1 | `CompiledFilter::new` takes a `Chain` | **d3, e2: see below** |
 | `src/session/saved.rs` | s1 | `show` and `save` | d2 (`change_history`) |
 | `src/saved_sessions/content.rs`, `src/saved_sessions/tests/state.rs` | s1 | `stages` and `stage` of a place | s2 (before) |
 | `web/src/{files,savestate,limits}.ts`, `web/src/demo/limits.ts`, their tests | s2 | the state of a place; the numbers | s2 (before) |
 | `web/src/session.ts`, `web/test/{filter-session,saved-session}.test.ts` | s2 | the hooks under "Seams" | f2 |
 | `web/src/client.ts`, `web/src/{filterbar,statusbar,indexpanel}.ts` | s2 | `link`; the four places that read `filter.text` | nobody |
-| `web/src/bulk.ts`, `web/test/bulk.test.ts` | s2 | one line: see below | f3 |
-| `web/src/layout.ts`, `web/index.html`, `web/demo.html`, `web/test/layout.test.ts` | s2 | the elements; one style sheet | f2, f3 |
+| `web/src/bulk.ts`, `web/test/bulk.test.ts` | s2 | two lines: see below | s2 (before, the test), f3 |
+| `web/src/layout.ts` | s2 | the elements | nobody |
+| `web/index.html`, `web/demo.html`, `web/test/layout.test.ts` | s2 | one style sheet | f2 |
 | `web/src/help.ts`, `web/src/panels.ts`, `web/test/help.test.ts` | s2 | the keys, mounting | f3 (`help.ts`) |
-| `web/src/demo/{server,sessions,fieldindexes,handler}.ts`, `web/src/demo/handlers/view.ts` | s2 | `stages`, `within` | f1 (all of `src/demo/`; it leaves `demo/stages.ts` and `handlers/stages.ts` to 2z w) |
-| `web/e2e/keys.spec.ts` | s2 | the three keys in `LISTED`, because the dialog shows them. Their steps stand in `stages.spec.ts` | j |
+| `web/src/demo/{server,sessions}.ts` | s2 | `stages` | s2 (before, `server.ts`), f1b |
+| `web/src/demo/{fieldindexes,handler}.ts`, `web/src/demo/handlers/view.ts`, `web/test/demo-indexing.test.ts` | s2 | `within`, `link`, the texts of a chain | nobody. `demo/stages.ts` and `demo/handlers/stages.ts` belong to 2z alone |
+| `web/e2e/keys.spec.ts` | s2 | the three keys in `LISTED`, because the dialog shows them. Their steps stand in `stages.spec.ts` | j: a test for `Ctrl Enter` in the dialog |
 | UI reference | j | a new section 20 | s1 (before): section 19 |
 | `README.md` | j | a part on stages | j. **One after the other**: the second starts from a `main` that has the first |
 
-**For 2y d3 and e.** After 2z s1, `CompiledFilter::new(files, work, chain, list)` takes a `Chain` and not a text. For a plain text, such as `--filter`:
+**For 2y d3 and e2.** After 2z s1, `CompiledFilter::new(files, work, chain, list)` takes a `Chain` and not a text. For a plain text, such as `--filter`:
 
 ```rust
 let chain = Chain::of(text, Vec::new())?;   // `None`: the text is blank, so there is no filter
@@ -2067,7 +2075,7 @@ s2 makes `DemoServer.stages`, calls `forget` in `closeFile`, lets `DemoSessions.
 
 **Files:** those that "Beside phase 2y" gives to s1, and the new ones of the map. In `web/` only the generated types, and what `npm run typecheck` asks for. Must not touch: `docs/superpowers/specs/`, `src/pass.rs`, `src/scan/`, `src/save.rs`.
 
-**Interfaces.** Consumes: `main` with s1 and s2 of 2y. Produces: all Rust parts of "Seams", and `web/src/protocol/`.
+**Interfaces.** Consumes: `main` with s2 of 2y. Produces: all Rust parts of "Seams", and `web/src/protocol/`.
 
 **Steps**
 
@@ -2157,7 +2165,7 @@ New `tests/stages.rs`, which goes to b: `stages_are_refused_for_now`: the three 
 
 **Done when** all checks pass, `protocol_typescript` included, and the four checks in `web/`.
 
-**Model:** Opus. **Needs:** s1 and s2 of 2y. **Branch:** `claude/p2z-s1-seams`.
+**Model:** Opus. **Needs:** s2 of 2y. **Branch:** `claude/p2z-s1-seams`.
 
 ## Package s2: Seams in the page
 
@@ -2167,7 +2175,7 @@ New `tests/stages.rs`, which goes to b: `stages_are_refused_for_now`: the three 
 
 **Files:** those that "Beside phase 2y" gives to s2, and the new stubs of the map. Must not touch: `crates/`, `web/src/protocol/`.
 
-**Interfaces.** Consumes: the generated types. Produces: all TypeScript parts of "Seams", for w and f, and what 2y f1, f2 and f3 find.
+**Interfaces.** Consumes: the generated types. Produces: all TypeScript parts of "Seams", for w and f, and what 2y f1b, f2 and f3 find.
 
 **Steps**
 
