@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { TabFile } from '../src/files.ts';
 import type { OpenFile, Stage } from '../src/protocol/index.ts';
-import { placesFor, viewOf } from '../src/savestate.ts';
+import { placesFor, SESSION_VIEW_MAX_BYTES, viewOf } from '../src/savestate.ts';
 
 const file = (id: number, name: string): TabFile => {
   const info: OpenFile = {
@@ -179,4 +179,26 @@ it('a stage that is not in the tree is not on the screen', () => {
     expect(tab.place.filter?.text).toBe('filter' in more ? 'a == 1' : undefined);
     expect(viewOf([tab], tab).places[0]).not.toHaveProperty('stage');
   }
+});
+
+it('a save fits into a message', () => {
+  // Each of these blanks takes six bytes in JSON.
+  const text = `a ==${'\v'.repeat(1024 * 1024 - 100)}1`;
+  const names = ['one.json', 'two.json', 'three.json'];
+  const [one, two, three] = names.map((name, at) => {
+    const tab = file(at + 1, name);
+    for (let n = 0; n < 4; n++) {
+      look(tab, [String(n)]);
+      Object.assign(tab.place, { stages: [{ id: 1, text }], stage: 1 });
+    }
+    return tab;
+  }) as [TabFile, TabFile, TabFile];
+  const view = viewOf([one, two, three], two);
+  const bytes = new TextEncoder().encode(JSON.stringify(view)).length;
+  expect(bytes).toBeGreaterThan(SESSION_VIEW_MAX_BYTES - 7 * 1024 * 1024);
+  expect(bytes).toBeLessThan(SESSION_VIEW_MAX_BYTES + 1_000);
+  // The file on the screen is there with all of its lists; of each other one, those in front.
+  const named = view.places.map(({ file, container }) => `${file} ${container[0]}`);
+  const two_ = ['/two.json 3', '/two.json 2', '/two.json 1', '/two.json 0'];
+  expect(named).toEqual(['/one.json 3', ...two_]);
 });

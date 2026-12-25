@@ -4,6 +4,12 @@ import type { Anchor, FileTab, Place, TabPlace } from './files.ts';
 import { SESSION_PLACES_MAX } from './limits.ts';
 import type { SessionPlace, SessionStage, SessionView, Stage } from './protocol/index.ts';
 
+/**
+ * The most that the places of a view take in a message. The server holds the view of a session
+ * to the same number: `VIEW_MAX_BYTES` in `crates/bigjson/src/saved_sessions/content.rs`.
+ */
+export const SESSION_VIEW_MAX_BYTES = 32 * 1024 * 1024;
+
 /** Whether a place is another one than that of a container nobody has looked at. */
 const isMoved = ({ anchor, filter, query, fraction, stages }: Place) =>
   anchor !== null || filter !== null || query !== null || fraction !== 0 || stages.length > 0;
@@ -46,9 +52,28 @@ function placesOf({ info, place: shown, places }: FileTab): SessionPlace[] {
   return stay.map((place) => saved(place, info.path));
 }
 
-/** What `session.save` sends: from what the tab knows of its files. */
+const encoder = new TextEncoder();
+
+/**
+ * What `session.save` sends: from what the tab knows of its files. When that is more than a
+ * message takes, places are left out, those of the file on the screen last. The server keeps the
+ * trees of lists that are not named.
+ */
 export function viewOf(files: readonly FileTab[], active: FileTab | null): SessionView {
-  return { active: active?.info.path ?? null, places: files.flatMap(placesOf) };
+  let room = SESSION_VIEW_MAX_BYTES;
+  const placesWithRoom = (file: FileTab): SessionPlace[] => {
+    const places = placesOf(file);
+    for (const [at, place] of places.entries()) {
+      // With its comma.
+      const bytes = encoder.encode(JSON.stringify(place)).length + 1;
+      if (bytes > room) return places.slice(0, at);
+      room -= bytes;
+    }
+    return places;
+  };
+  const ofActive = active && placesWithRoom(active);
+  const places = files.flatMap((file) => (file === active ? (ofActive ?? []) : placesWithRoom(file)));
+  return { active: active?.info.path ?? null, places };
 }
 
 /** The places of each view by their file. A session can have thousands of files. */
