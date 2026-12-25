@@ -391,6 +391,10 @@ pub const QUERY_MAX_DEPTH: usize = 200;
 /// "Limits").
 pub const QUERY_PATTERNS_MAX: usize = 16;
 
+/// Longest regular expression in a query, between its slashes (Queries reference,
+/// "Limits"). The limit for the compiled one does not bound what is built before it.
+pub const QUERY_PATTERN_MAX_BYTES: u64 = 8 * KIB;
+
 /// Most steps of work on one record (spec section 11a; Queries reference, "Limits").
 pub const QUERY_MAX_STEPS: u64 = 10_000_000;
 
@@ -404,6 +408,12 @@ pub const QUERY_VALUE_MAX_DEPTH: usize = 1_000;
 /// Most fields in a query that is made from the field profile (spec section 11a,
 /// "Formats").
 pub const QUERY_FIELDS_MAX: usize = 1_000;
+
+/// Most columns of a table (Queries reference, "Tables").
+pub const QUERY_COLUMNS_MAX: usize = 10_000;
+
+/// Longest names of all columns of a table together (Queries reference, "Tables").
+pub const QUERY_COLUMN_NAMES_MAX_BYTES: u64 = 4 * MIB;
 
 /// Records of a view that a preview looks at (spec section 11a, "Protocol").
 pub const PREVIEW_RECORDS_MAX: u64 = 1_000;
