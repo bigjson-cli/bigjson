@@ -11,6 +11,7 @@ import {
   generateCases,
   generateFile,
   generateRecords,
+  partsOf,
   SEED,
 } from './queries/generate.ts';
 
@@ -20,61 +21,19 @@ const cases = generateCases(SEED, 400, records);
 /** For the tests that make queries, in milliseconds. */
 const LONG = 120_000;
 
-const LITERAL =
-  /\/(?![*/ ])(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*(?=\.test\()|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g;
-
-/** The text of a query without what stands in its literals. */
-function blanked(query: string): string {
-  return query.replace(LITERAL, (literal) => (literal.startsWith('/') ? '/ /' : '""'));
-}
-
-/** How each part of the language looks in a blanked text. */
-const PARTS: Record<string, RegExp> = {
-  '+': / \+ /,
-  '-': / - /,
-  '*': / \* /,
-  '/': / \/ /,
-  '%': / % /,
-  'unary -': /(?<!\de)-(?=[^\s])/,
-  '==': / == /,
-  '===': / === /,
-  '!=': / != /,
-  '!==': / !== /,
-  '<': / < /,
-  '<=': / <= /,
-  '>': / > /,
-  '>=': / >= /,
-  in: / in /,
-  '!': /!(?!=)/,
-  '&&': / && /,
-  '||': / \|\| /,
-  '? :': / \? .* : /s,
-  '??': / \?\? /,
-  '?.': /\?\./,
-  '["a"]': /[\w\])]\[""\]/,
-  '[0]': /[\w\])]\[-?\w+\]/,
-  '...': /\.\.\./,
-  template: /`[^`]*\$\{/,
-  '/re/.test': /\/ \/\.test\(/,
-  length: /\.length\b/,
-  '(x, i) =>': /\((?!acc)\w+, \w+\) =>/,
-  'reduce(f)': /\.reduce\(/,
-  ...Object.fromEntries(
-    [
-      ...['map', 'filter', 'flatMap', 'some', 'every', 'find', 'reduce', 'includes', 'at', 'slice', 'concat'],
-      ...['join', 'startsWith', 'endsWith', 'toLowerCase', 'toUpperCase', 'trim', 'split', 'replaceAll'],
-      'padStart',
-      // Not the step of the same name, which stands at the beginning or behind a `)` and a line.
-    ].map((name) => [`x.${name}()`, new RegExp(`=>.*\\.${name}\\(`, 's')]),
-  ),
-  ...Object.fromEntries(
-    [
-      ...['Object.keys', 'Object.values', 'Object.entries', 'Object.fromEntries', 'JSON.parse'],
-      ...['JSON.stringify', 'Array.isArray', 'Math.floor', 'Math.ceil', 'Math.round', 'Math.trunc'],
-      ...['Math.abs', 'Math.min', 'Math.max', 'Number', 'String'],
-    ].map((name) => [`${name}()`, new RegExp(`(?<![\\w.])${name.replace('.', '\\.')}\\(`)]),
-  ),
-};
+/** The operators, methods and functions of L5 to L8, by the names of `partsOf`. */
+const PARTS = [
+  ...['+', '-', '*', '/', '%', '-x', 'text +', '==', '===', '!=', '!==', '<', '<=', '>', '>='],
+  ...['text <', 'text <=', 'text >', 'text >=', 'in', '!', '&&', '||', '? :', '??', '?.', '["a"]'],
+  ...['list[0]', 'text[0]', 'list.length', 'text.length', 'template', '[...x]', '{...x}', '{x}'],
+  ...['x.map', 'x.filter', 'x.flatMap', 'x.some', 'x.every', 'x.find', 'reduce(f)', 'reduce(f, start)'],
+  ...['(x, i) =>', '(a, x, i) =>', 'list.includes', 'list.at', 'list.slice', 'list.concat', 'list.join'],
+  ...['text.includes', 'text.at', 'text.slice', 'text.startsWith', 'text.endsWith', 'text.toLowerCase'],
+  ...['text.toUpperCase', 'text.trim', 'text.split', 'text.replaceAll', 'text.padStart', '/re/.test'],
+  ...['Object.keys', 'Object.values', 'Object.entries', 'Object.fromEntries', 'JSON.parse'],
+  ...['JSON.stringify', 'Array.isArray', 'Math.floor', 'Math.ceil', 'Math.round', 'Math.trunc'],
+  ...['Math.abs', 'Math.min', 'Math.max', 'Number', 'String'],
+];
 
 /** All names and values inside a value, itself too. */
 function* inside(value: unknown): Generator<unknown> {
@@ -89,12 +48,11 @@ function* inside(value: unknown): Generator<unknown> {
 
 describe('the generator', () => {
   it('the generator uses every part of the language', () => {
-    const texts = cases.map(({ query }) => blanked(query));
-    const rare = Object.entries(PARTS)
-      .map(([part, look]) => [part, texts.filter((text) => look.test(text)).length] as const)
-      .filter(([, count]) => count < 5);
-    expect(rare).toEqual([]);
-    expect(texts.filter((text) => /\bis\(|\$(line|key|bytes)\b/.test(text))).toEqual([]);
+    // What was worked out, and not what the text looks like: `.filter(` is also a step.
+    const used = cases.map(({ query }) => partsOf(query, records));
+    const rare = PARTS.map((part) => [part, used.filter((parts) => parts.has(part)).length] as const);
+    expect(rare.filter(([, count]) => count < 5)).toEqual([]);
+    // `is`, `$line`, `$key` and `$bytes` are nothing that the check knows: it refuses them.
     expect(cases).toHaveLength(400);
     expect(new Set(cases.map(({ query }) => query)).size).toBe(400);
   });
@@ -240,6 +198,8 @@ describe('the check', () => {
     ['doubled names stay', '$.map(r => r)', '{"a":1,"a":2}'],
     ['half a surrogate pair', '$.map(r => r)', '{"a":"\\ud800"}'],
     ['half a surrogate pair', '$.map(r => "\\ud800")', '{}'],
+    ['a character, in a template', '$.map(r => `\\u{1f600}`.length)', '{}'],
+    ['half a surrogate pair, in a template', '$.map(r => `\\ud83d`)', '{}'],
     ['$ in replaceAll', '$.map(r => r.a.replaceAll("a", "$&"))', '{"a":"a"}'],
     ['reduce of an empty list', '$.map(r => r.a.reduce((a, x) => a))', '{"a":[]}'],
     ['escapes in texts', '$.map(r => "\\q")', '{}'],
@@ -250,6 +210,7 @@ describe('the check', () => {
     ['regular expressions: .', '$.map(r => /^.$/.test(r.a))', '{"a":"\\r"}'],
     ['regular expressions: $ with m', '$.map(r => /a$/m.test(r.a))', '{"a":"a\\rb"}'],
     ['regular expressions: i', '$.map(r => /s/i.test(r.a))', '{"a":"ſ"}'],
+    ['regular expressions: i, in the pattern', '$.map(r => /ſ/i.test(r.a))', '{"a":"s"}'],
     ['regular expressions: look-ahead', '$.map(r => /(?=a)/.test(r.a))', '{"a":"a"}'],
     ['regular expressions: \\1', '$.map(r => /(a)\\1/.test(r.a))', '{"a":"a"}'],
     ['regular expressions: a flag', '$.map(r => /a/g.test(r.a))', '{"a":"a"}'],
@@ -323,10 +284,38 @@ describe('the check', () => {
     '$.map(r => new Object())',
     '$.map(async r => 1)',
     '$.map(r => "a\\\nb")',
+    '($.map(r => 1))',
+    '($).map(r => 1)',
+    '$.map((r => 1))',
+    '$.map((r,) => 1)',
+    '$.map((r /* , */, ) => 1)',
+    '$.map(r => r.a.map((x, i,) => 1))',
+    '$.map(r => (Math).abs(1))',
+    '$.map(r => (Number)(1))',
+    '$.map(r => (/a/).test("a"))',
+    '$.map(r => (r.a.at)(0))',
+    '$.map(r => r.\\u0061)',
+    '$.map(\\u0072 => r)',
+    '$.map(r => ({\\u0061: 1}))',
+    '$.map(r => 1 <!-- 2\n)',
+    '$.map(r => 1\n--> 2\n)',
+    '$.map(r => /a{2,1}/.test("a"))',
     '$.map(r => r.a); 1',
   ])('the check refuses what the grammar does not have: %s', (query) => {
     const record = '{"a":[1,2]}';
     expect(differenceOf(query, [record])).toEqual(expect.any(String));
+  });
+
+  it('the check takes the forms that the grammar has', () => {
+    for (const query of [
+      '$.map((r) => (r.a))',
+      '$.map(r => (1 < 2) == ((2 < 3)),)',
+      '$.map((r /* , */) => r.a.map((x, i) => (x + i) * 2,))',
+      '$.map(r => (r.b?.c)?.d ?? (r.a)[0])',
+      '$.map(r => 1 < 2 == true)',
+    ]) {
+      expect(differenceOf(query, ['{"a":[1,2]}']), query).toBeNull();
+    }
   });
 });
 

@@ -3,6 +3,8 @@
 // language and JavaScript have in common, and what a JavaScript engine makes of them.
 //
 // To write the file anew, in `web/`: node test/queries/generate.ts
+// This needs Node 22.18 or 23.6, or a later one: they run TypeScript without a flag. An older one
+// needs `--experimental-strip-types`. The tests need no such Node.
 //
 // Three parts: the records, a check that says where a query leaves the common ground, and the
 // queries. The check reads each query and works it out on each record as JavaScript does, but
@@ -169,7 +171,7 @@ type Syntax = { start: number; end: number } & (
   | { type: 'SpreadElement'; argument: Syntax }
   | { type: 'MemberExpression'; object: Syntax; property: Syntax; computed: boolean; optional: boolean }
   | { type: 'CallExpression'; callee: Syntax; arguments: Syntax[]; optional: boolean }
-  | { type: 'ChainExpression'; expression: Syntax }
+  | { type: 'ChainExpression' | 'ParenthesizedExpression'; expression: Syntax }
   | { type: 'UnaryExpression'; operator: string; argument: Syntax }
   | { type: 'BinaryExpression' | 'LogicalExpression'; operator: string; left: Syntax; right: Syntax }
   | { type: 'ConditionalExpression'; test: Syntax; consequent: Syntax; alternate: Syntax }
@@ -194,7 +196,7 @@ const KEPT = new Set(
 );
 /** What means the same in a pattern of both. */
 const PATTERN =
-  /^(?:[\w :@#%=,;<>!"'~&\u00a1-\u024f-]|\\[dwsb.*+?^$()[\]{}|\\/-]|[.^$|()*+?]|\(\?:|\{\d+(?:,\d*)?\}|\[\^?(?:[\w .:@,;+*-]|\\[dws.\]\\/-])+\])+$/;
+  /^(?:[\w :@#%=,;<>!"'~&\u00a1-\u024f\u0400-\u045f-]|\\[dwsb.*+?^$()[\]{}|\\/-]|[.^$|()*+?]|\(\?:|\{\d+(?:,\d*)?\}|\[\^?(?:[\w .:@,;+*-]|\\[dws.\]\\/-])+\])+$/;
 const SURROGATE = /[\ud800-\udfff]/;
 
 const isList = (value: unknown): value is unknown[] => Array.isArray(value);
@@ -293,7 +295,13 @@ function parsed(json: string): unknown {
 function pattern(source: string, flags: string): (value: unknown) => boolean {
   if (!/^[ims]*$/.test(flags)) refuse('a flag of a pattern');
   if (!PATTERN.test(source) || /&&|--|~~|\\[1-9]|\(\?[^:]/.test(source)) refuse('a pattern');
-  const expression = new RegExp(source, flags);
+  if (flags.includes('i')) cased(source);
+  let expression: RegExp;
+  try {
+    expression = new RegExp(source, flags);
+  } catch {
+    return refuse('a pattern that is not valid');
+  }
   return (value) => {
     const where = text(value, 'test');
     if (/\\[wb]/.test(source) && /[^\0-\x7f]/.test(where)) refuse('\\w or \\b on letters outside ASCII');
@@ -460,6 +468,9 @@ class Reader {
   #asked(node: Syntax, names: readonly string[], least: number, most: number): Asked {
     if (node.type !== 'ArrowFunctionExpression') return refuse('no function where one must stand');
     if (!node.expression || node.async) refuse('a function with statements');
+    const last = node.params.at(-1);
+    const behind = last ? this.#source.slice(last.end, node.body.start) : '';
+    if (behind.replace(/\/\*.*?\*\/|\/\/.*/gs, '').includes(',')) refuse('a comma behind the last name');
     const own = node.params.map((param) =>
       param.type === 'Identifier' ? param.name : refuse('a function takes plain names'),
     );
@@ -495,6 +506,7 @@ class Reader {
       case 'TemplateLiteral': {
         const parts = node.quasis.map(({ value }) => {
           if (!ESCAPES.test(value.raw)) refuse('an escape');
+          if (SURROGATE.test(value.cooked)) refuse('a character above U+FFFF');
           return value.cooked;
         });
         const inner = node.expressions.map((one) => this.#read(one, names));
@@ -508,6 +520,7 @@ class Reader {
       case 'ObjectExpression':
         return this.#object(node.properties, names);
       case 'ChainExpression':
+      case 'ParenthesizedExpression':
         return this.#read(node.expression, names);
       case 'MemberExpression':
         return this.#member(node, names);
@@ -538,8 +551,7 @@ class Reader {
       case 'BinaryExpression': {
         const level = [EQUALITY, RELATION].find((signs) => signs.includes(node.operator));
         const { left } = node;
-        const isOpen = !this.#source.slice(node.start, left.start).includes('(');
-        if (level && left.type === 'BinaryExpression' && level.includes(left.operator) && isOpen) {
+        if (level && left.type === 'BinaryExpression' && level.includes(left.operator)) {
           refuse('comparisons behind each other');
         }
         return this.#binary(node.operator, this.#read(left, names), this.#read(node.right, names));
@@ -809,21 +821,35 @@ interface Checked {
   used: ReadonlySet<string>;
 }
 
+/** Refuses words with escapes in them, such as `r.\u0061`. */
+function checkWords(node: unknown, source: string): void {
+  if (typeof node !== 'object' || node === null) return;
+  const { type, name: word, start, end } = node as Record<string, unknown>;
+  if (type === 'Identifier' && source.slice(Number(start), Number(end)) !== word)
+    refuse('a word with an escape');
+  for (const inner of Object.values(node)) checkWords(inner, source);
+}
+
 /** Works a query out, and throws a `Difference` where it leaves the common ground. */
 function check(query: string, records: readonly string[]): Checked {
   if (SURROGATE.test(query)) refuse('a character above U+FFFF');
   if (/[^\S \n\t]/.test(query)) refuse('white space that is seldom');
+  if (/<!--|-->/.test(query)) refuse('a comment of HTML');
+  const source = `(${query}\n)`;
   let tree: Syntax;
   try {
-    const program = parseAst(`(${query}\n)`);
-    const [first, ...more] = program.body;
+    // With its parentheses: the language does not allow them everywhere.
+    const [first, ...more] = parseAst(source, { preserveParens: true }).body;
     if (first?.type !== 'ExpressionStatement' || more.length > 0) return refuse('no query');
     tree = first.expression as unknown as Syntax;
   } catch (error) {
     return refuse(`JavaScript cannot read it: ${String(error)}`);
   }
-  const reader = new Reader(`(${query}\n)`);
-  const steps = reader.steps(tree);
+  // The ones around the whole query are those of `source`.
+  if (tree.type !== 'ParenthesizedExpression') return refuse('no query');
+  checkWords(tree, source);
+  const reader = new Reader(source);
+  const steps = reader.steps(tree.expression);
   if (steps.length === 0) refuse('$ alone is no query');
   let values = records.map(recordOf);
   for (const { kind, run } of steps) {
@@ -833,6 +859,12 @@ function check(query: string, records: readonly string[]): Checked {
   }
   const lines = values.map((value) => JSON.stringify(value)).filter((line) => line !== undefined);
   return { outputs: lines.map((line) => `${line}\n`).join(''), used: reader.used };
+}
+
+/** The parts of the language that a query works out on the records, such as `x.filter` for the
+ *  method and not the step. Throws where the query leaves the common ground. */
+export function partsOf(query: string, records: readonly string[]): ReadonlySet<string> {
+  return check(query, records).used;
 }
 
 /** Why a query and records do not have to give the same here and in JavaScript. `null` when they
@@ -852,7 +884,7 @@ export function differenceOf(query: string, records: readonly string[]): string 
 /** Queries of the kind that a user writes. */
 export const byHand: readonly string[] = [
   '$.map(r => r)',
-  '$.map(r => r.id)',
+  '$.map(r => [r.id, r?.note, r.none, r?.rank])',
   '$.map(r => ({time: r.ts, who: r.user.id, city: r.user.city}))',
   '$.filter(r => r.active).map(r => ({id: r.id, name: r.name}))',
   '$.filter(r => r.qty > 5 && !r.deleted).map(r => ({id: r.id, total: r.qty * r.price}))',
@@ -860,7 +892,7 @@ export const byHand: readonly string[] = [
   '$.map(r => ({id: r.id, city: r.extra?.city, level: r.extra?.level}))',
   '$.flatMap(r => r.items)',
   '$.flatMap(r => r.items.map(i => ({order: r.id, sku: i.sku, sum: i.qty * i.price})))',
-  '$.flatMap(r => r.tags)',
+  '$.flatMap(r => r.tags.concat())',
   '$.filter(r => r.tags.includes("urgent")).map(r => r.id)',
   '$.filter(r => r.items.some(i => i.qty > 3)).map(r => ({id: r.id, items: r.items.length}))',
   '$.filter(r => r.scores.every(s => s >= 0)).map(r => ({id: r.id, scores: r.scores}))',
@@ -869,7 +901,7 @@ export const byHand: readonly string[] = [
   '$.map(r => ({...r.user, id: r.id}))',
   '$.map(r => ({id: r.id, keys: Object.keys(r)}))',
   '$.map(r => ({id: r.id, "user-agent": r["user-agent"], größe: r.größe}))',
-  '$.map(r => `${r.name} (${r.user.city})`)',
+  '$.map(r => `${r.name} (${`${r.user.city}, ${r.user.address.floor}`})`)',
   '$.filter(r => /^curl\\/[1-5]/.test(r["user-agent"])).map(r => r["user-agent"])',
   '$.map(r => ({day: r.ts.slice(0, 10), time: r.ts.split("T")[1]}))',
   '$.map(r => r.name.toUpperCase())',
@@ -877,18 +909,18 @@ export const byHand: readonly string[] = [
   '$.map(r => r.note || r.text || "nothing to say")',
   "$.map(r => ({id: r.id, tags: r.tags.join('; ')}))",
   '$.map(r => JSON.parse(r.json))',
-  '$.map(r => ({id: r.id, ...JSON.parse(r.json)}))',
-  '$.map(r => ({id: r.id, user: JSON.stringify(r.user)}))',
+  '$.map(r => ({id: r.id, ...JSON.parse(r.json), user: JSON.stringify(r.user)}))',
   '$.map(r => ({id: r.id, count: Number(r.count)}))',
   '$.map(r => String(r.id).padStart(6, "0"))',
   '$.map(r => ({id: r.id, last: r.scores.at(-1) ?? null, first: r.scores[0] ?? null}))',
   '$.map(r => Object.fromEntries(Object.entries(r.counts).filter(e => e[1] > 0)))',
   '$.flatMap(r => Object.entries(r.counts).map(e => ({id: r.id, state: e[0], count: e[1]})))',
   '$.filter(r => "fail" in r.counts).map(r => ({id: r.id, fail: r.counts.fail}))',
-  '$.map(r => ({id: r.id, price: Math.round(r.price * 100) / 100, rate: r.rate / 10}))',
+  '$.map(r => ({id: r.id, price: Math.round(r.price * 100) / 100, low: Math.min(r.rate), high: Math.max(r.qty)}))',
   '$.map(r => r.items.find(i => i.price > 20)?.sku ?? "nothing dear")',
   '$.map(r => ({id: r.id, prices: r.items.map(i => i.price)}))\n .filter(o => o.prices.length > 1)\n .map(o => ({...o, prices: o.prices.slice(0, 2)}))',
   '$.map(r => r.text.trim().replaceAll("\\n", " / "))',
+  '$.map(r => ({id: r.id, isEnd: /^(?:end|line two)$/m.test(r.text.replaceAll("\\r", ""))}))',
   '// the even ones\n$.filter(r => r.id % 2 === 0) /* and their size */.map(r => [r.id, r.größe, r.big])',
   '$.map(r => ({\n  id: r.id,\n  isLarge: r.größe == "L",\n  tags: r.tags.map((tag, i) => `${i + 1}. ${tag}`),\n}))',
 ];
