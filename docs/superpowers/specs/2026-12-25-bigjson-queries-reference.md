@@ -484,7 +484,7 @@ A query is run on one record at a time, and no step sees another record.
 | `Put ( ) around "??" or around "X"` | `a ?? b \|\| c`; before a `??` the `X` is the operator nearest to it: `&&` in `a \|\| b && c ?? d` | the second operator |
 | `Nothing can be set in a query. Use == to compare` | `=`, `+=`, `++` and the like, wherever they stand in a function but among its names, and behind the name of a step: `$.map = r` | the operator |
 | `"X" is not part of this language: a query has no statements` | `const let var if else for while do return function class switch throw try new delete await async yield` where a value or a name is expected | the word |
-| `Use is(x, "string") in place of typeof` | `typeof`, `instanceof`, also behind a value | the word |
+| `Use is(x, "string") in place of typeof` | `typeof`, `instanceof`, also behind a value and behind the name of a step: `$.map typeof` | the word |
 | `The names in an object are fixed. Use Object.fromEntries for others` | `{[x]: 1}` | the `[` |
 | `Unknown field "$foo". Use $line, $key, $bytes` | also `$valid`, `$raw` | the word |
 | `"$" stands only at the start. Inside a function use its name, such as r` | | the `$` |
@@ -502,7 +502,7 @@ A query is run on one record at a time, and no step sees another record.
 - A word before a `(` is the name of a function, also when it is a name that holds there: `r(1)` is `Unknown function "r"`. `in`, `true`, `false`, `null` and `undefined` are none, `typeof` and the words of statements keep their own messages, so `null(1)` is `Missing ")"`. `Math.` without a word is `Unknown function "Math"`. Only `Number String JSON Object Array Math is` stand before a dot in the name of a function; a name with one of them that is not known is an unknown function with or without its `(`: `Number.max`, `is.a`. But `Date.parse(…)` is `Unknown name "Date"`.
 - The type of `is` is looked at after the arguments were read and counted: `is(r.a, string)` is `Unknown name "string"`, and `is(r.a, "strin", 1)` a wrong number.
 - In `{…}` a `$` or a word that begins with `$` gives its own message before `,` or `}`, and is otherwise a word whose `:` is missing. For a word of a statement the `:` is missing in any case: `{delete}`.
-- `Nothing can be set in a query …` goes before `Unexpected …`, `Missing …` and `Expected a value …`: `{= 1}`, `{a = 1}`.
+- `Nothing can be set in a query …` goes before `Unexpected …`, `Missing …` and `Expected a value …`: `{= 1}`, `{a = 1}`. It does not go before `Expected a name after "."`: `r.= 1` asks for the name, at the dot.
 - The name of a function or a method that is not known comes before its arguments: `foo(x)` is `Unknown function "foo"`.
 - Of the names of a function each one is looked at first, and then how many there are: `(x, x, i) =>` has a name twice.
 - What does not begin a function (section 3) is a value there, and a value is none: `$.map((r) r.a)` is `Expected a function such as r => r.id`.
@@ -603,6 +603,9 @@ For the record `{"a": 1}` and the query `$.map(r => ({a: r.a, b: r.b, c: [r.b]})
 | `QUERY_MAX_BYTES` | 256 KiB | error: too long |
 | `QUERY_MAX_DEPTH` | 200 | error: nested too deeply |
 | `QUERY_PATTERNS_MAX` | 16 | error |
+| `QUERY_PATTERN_MAX_BYTES` | 8 KiB for one pattern as written, in UTF-8, between its slashes | error: `This regular expression is too large`, at the pattern, before anything is said about its flags |
+| `QUERY_COLUMNS_MAX` | 10,000 columns of a table | error: `A table can have at most 10,000 columns`, at the name of the step that decides the columns (section 12) |
+| `QUERY_COLUMN_NAMES_MAX_BYTES` | 4 MiB for the names of all columns of a table together, each joined with its dots, in UTF-8; exactly 4 MiB is allowed | error: `The names of these columns are too long`, at the same place |
 | `QUERY_MAX_STEPS` | 10,000,000 for each record | the record counts in `failed` |
 | `QUERY_OUTPUT_MAX_BYTES` | 64 MiB for all outputs of a record, as they are written, without line ends and `,` between them | the same |
 | `QUERY_VALUE_MAX_DEPTH` | 1,000 levels of made lists and objects around each other | the same |
@@ -610,6 +613,8 @@ For the record `{"a": 1}` and the query `$.map(r => ({a: r.a, b: r.b, c: [r.b]})
 | `PREVIEW_RECORDS_MAX`, `PREVIEW_OUTPUTS_MAX`, `PREVIEW_TEXT_MAX_BYTES` | 1,000 records, 20 outputs, 64 KiB | the preview ends there |
 
 A limit that a record breaks ends the work on that record only. The next one is worked on as if nothing had happened.
+
+The columns of a table are counted in one walk in their order: a name that comes again takes the place of the first one and is one column, and several objects in a `[…]` count once. At one and the same column the number of columns speaks first, then the length of the names, then a doubled name; a doubled name counts in the length until it is reached. Objects in a `[…]` that do not have the same columns are refused before anything is counted. Without a table there are no such errors: the same query is read for JSONL.
 
 ### 14.1 What a step of work is
 
@@ -701,7 +706,7 @@ The program runs patterns with the Rust crate `regex`. The demo server runs in a
 | Case ignored in one part of a pattern and not in another one where it matters: `a(?i)b`. At the start, `(?i)ab`, it is the same in both | allowed | the same message |
 | Properties that the browser does not have, such as `\p{Age=6.0}` and `\p{Hyphen}` | allowed | the same message |
 | Blanks inside of an escape with the flag `x`: `\x{4 1}` | allowed | the same message |
-| `This regular expression is too large` | above the limit of the crate for the compiled pattern | guessed, so a large pattern can be too large in one of the two only |
+| `This regular expression is too large` | a pattern above 8 KiB as written (section 14), and above the limit of the crate for the compiled pattern | guessed, so a large pattern can be too large in one of the two only. Always too large there, though the program takes them: a pattern that the browser cannot hold (40,000 `é`, 30,000 `a*`, 120,000 `a`), `~~` in each other from 8 levels on, and more than about 500 classes in one class |
 | Letters that are new or have changed in Unicode | the version of the crate | the version of the browser |
 | A search that takes long | can be stopped | cannot be stopped, and holds up the page |
 | A search that needs more stack than the browser has | does not occur | the record counts as `failed` |
