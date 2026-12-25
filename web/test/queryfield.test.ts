@@ -481,3 +481,98 @@ it('a field that is disabled shows no list', async () => {
   field.put('$.a');
   expect([area.disabled, field.text]).toEqual([false, '$.a']);
 });
+
+it('nothing corrects what is typed', () => {
+  // Browsers know `autocorrect` as a property that is true or false, and happy-dom does not.
+  Object.defineProperty(HTMLElement.prototype, 'autocorrect', {
+    configurable: true,
+    set(this: HTMLElement, isOn: unknown) {
+      this.setAttribute('autocorrect', isOn ? 'on' : 'off');
+    },
+  });
+  try {
+    const { area } = open();
+    expect(area.getAttribute('autocorrect')).toBe('off');
+    expect(area.getAttribute('autocapitalize') ?? area.autocapitalize).toBe('off');
+    expect(area.getAttribute('spellcheck')).toBe('false');
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype, 'autocorrect');
+  }
+});
+
+const MAP = { label: 'map(', kind: 'method', detail: '', insert: 'map(', from: 2, to: 2 } as const;
+
+it('a list does not outlive its text', async () => {
+  const { type, key, request, isListed } = open();
+  type('$.');
+  (await request(1)).answer({ completions: [MAP] });
+  await until(isListed, 'the list');
+  type('$.m');
+  (await request(2)).answer(null);
+  await until(() => !isListed(), 'the end of the list');
+
+  type('$.');
+  (await request(3)).answer({ completions: [MAP] });
+  await until(isListed, 'the list');
+  type('m'.repeat(20_001));
+  expect(isListed()).toBe(false);
+  expect(key('ArrowUp')).toBe(false);
+});
+
+it('a message goes with its text and its format when no answer comes', async () => {
+  const { field, type, request, message } = open('$.a(', 'csv');
+  const error = { start: 2, end: 3, message: 'A table needs a query' };
+  (await request(1)).answer({ error });
+  await until(() => message() !== '', 'the message');
+  field.setFormat('jsonl');
+  expect(message()).not.toBe(''); // until more is known
+  (await request(2)).answer(null);
+  await until(() => message() === '', 'the end of the message');
+
+  type('$.b(');
+  (await request(3)).answer({ error });
+  await until(() => message() !== '', 'the message');
+  type('$.bc(');
+  expect(message()).not.toBe('');
+  (await request(4)).answer(null);
+  await until(() => message() === '', 'the end of the message');
+});
+
+it('a text that is put into a disabled field goes nowhere else', () => {
+  const { field, area, changed } = open('$.a');
+  const other = h('input', { value: 'name' });
+  document.body.append(other);
+  // As a browser does it: the command is for whatever has the focus.
+  const insert = (_: string, _ui?: boolean, value = '') => {
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) return false;
+    focused.value = value;
+    focused.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    return true;
+  };
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: insert });
+  field.setDisabled(true);
+  other.focus();
+  area.focus = () => {}; // a browser gives no focus to a disabled field
+  field.put('$.b');
+  expect([other.value, field.text]).toEqual(['name', '$.b']);
+  expect(changed).toHaveBeenCalledOnce();
+});
+
+it('an answer after the end changes nothing', async () => {
+  const { field, request, changed, pieces } = open('$.a');
+  const late = await request(1);
+  field.close();
+  late.answer({ tokens: [{ start: 0, end: 1, type: 'meta' }] });
+  await settle();
+  expect(changed).not.toHaveBeenCalled();
+  expect(field.answer).toBeNull();
+  expect(pieces()).toEqual([['$.a', '']]);
+});
+
+it('a field that is closed at once asks for nothing', async () => {
+  const { field, asked } = open('$.a');
+  field.close();
+  await settle();
+  expect(asked).toHaveLength(0);
+});

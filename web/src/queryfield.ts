@@ -65,8 +65,10 @@ export function queryField(options: {
   let { format } = options;
   const area = h('textarea.query-area', {
     ...{ id: 'export-query', placeholder: PLACEHOLDER, wrap: 'off', spellcheck: false },
-    ...{ autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', 'aria-multiline': 'true' },
+    ...{ autocomplete: 'off', autocapitalize: 'off', 'aria-multiline': 'true' },
   });
+  // As a property it is true or false, and any text counts as true.
+  area.setAttribute('autocorrect', 'off');
   area.value = withLineFeeds(options.text);
   const copy = h('pre.query-copy', { 'aria-hidden': 'true' });
   const box = h('div.query-lines', {}, copy, area);
@@ -86,8 +88,8 @@ export function queryField(options: {
   /** The user has left the field: a message is not held back any more. */
   let isImpatient = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** The text that the message under the field is about; `null` while there is none. */
-  let shown: string | null = null;
+  /** What the message under the field is about; `null` while there is none. */
+  let shown: { text: string; format: ExportFormat } | null = null;
   /** `put` runs: the browser may tell of its text in several steps. */
   let isPutting = false;
 
@@ -131,8 +133,9 @@ export function queryField(options: {
     asked = null;
     if (area.value !== of.text || format !== of.format) return; // its own request comes
     if (!answer) {
-      // A message about another text does not stay.
-      if (shown !== null && shown !== text) hideError();
+      completion.close();
+      // A message about another text or format does not stay.
+      if (shown && (shown.text !== text || shown.format !== format)) hideError();
       return;
     }
     const isNew = answerNow() === null;
@@ -204,6 +207,7 @@ export function queryField(options: {
       return;
     }
     const text = area.value;
+    const about = { text, format };
     const show = () => {
       const { message, at } = wrong;
       const place = at && lineAndColumn(text, at.start);
@@ -211,7 +215,7 @@ export function queryField(options: {
       line.textContent = printable(cut(message, SHOWN_MESSAGE)) + where;
       line.hidden = false;
       box.classList.add('invalid');
-      shown = text;
+      shown = about;
     };
     // Half a query is not a mistake while it is still being typed. An error without a
     // length is one at the end, also when a comment follows.
@@ -240,6 +244,7 @@ export function queryField(options: {
 
   /** Another text or format stands there. */
   function renew(): void {
+    if (isPlain()) completion.close(); // no answer will come for it
     clearTimeout(timer); // a message that still waits was about what stood there before
     if (refusal) {
       refusal = null;
@@ -289,7 +294,10 @@ export function queryField(options: {
       const text = withLineFeeds(given);
       if (text === area.value) return;
       isPutting = true;
-      replaceText(area, 0, area.value.length, text);
+      area.focus();
+      // Without the focus, as in a disabled field, the browser would write where it is.
+      if (document.activeElement === area) replaceText(area, 0, area.value.length, text);
+      else area.value = text;
       isPutting = false;
       completion.close(); // it is for who types
       typed();
