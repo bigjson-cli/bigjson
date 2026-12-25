@@ -121,6 +121,16 @@ fn test_a_member_and_an_inserted_record() {
     assert_eq!(condition("$line != 5").test(&inserted), Truth::True);
 }
 
+/// The text of a calculated item is the one that JavaScript writes.
+#[test]
+fn search_in_calculated_items() {
+    let record = line(r#"{"sizes":[1125899906842624.25]}"#);
+    let even = condition(r#"any(sizes[*] + 0, "1125899906842624.2")"#);
+    assert_eq!(even.test(&record), Truth::True);
+    let odd = condition(r#"any(sizes[*] + 0, "1125899906842624.3")"#);
+    assert_eq!(odd.test(&record), Truth::False);
+}
+
 #[test]
 fn say_what_a_condition_reads() {
     let filter = condition(

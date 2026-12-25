@@ -228,10 +228,15 @@ impl Number {
         let sign = if value < 0.0 { "-" } else { "" };
         let shortest = format!("{:e}", value.abs());
         let (digits, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
-        let digits = digits.replace('.', "");
+        let mut digits = digits.replace('.', "");
         let exponent: i32 = exponent.parse().unwrap_or_default();
         let zeros = |count: i32| "0".repeat(usize::try_from(count).unwrap_or_default());
         let length = i32::try_from(digits.len()).unwrap_or(i32::MAX);
+        if is_lower_even(value.abs(), &digits, exponent + 1 - length) {
+            // An odd digit, so there is one below it.
+            let last = digits.pop().and_then(|last| last.to_digit(10));
+            digits.extend(last.and_then(|last| char::from_digit(last - 1, 10)));
+        }
         let number = match exponent {
             21.. | ..-6 => {
                 let (first, others) = digits.split_at(1);
@@ -249,6 +254,44 @@ impl Number {
     }
 }
 
+/// Of two shortest forms that are equally near to a number, Rust writes the upper one,
+/// and JavaScript the one with the even last digit. This says whether that is the lower
+/// one, whose last digit is one less. `digits` times ten to the power of `power` is what
+/// Rust writes for `value`, which is not negative.
+fn is_lower_even(value: f64, digits: &str, power: i32) -> bool {
+    let is_odd = digits.bytes().last().is_some_and(|last| last % 2 == 1);
+    // With a `power` of 0 or more, both forms would be too far away from the value to
+    // be read as it.
+    if !is_odd || power >= 0 {
+        return false;
+    }
+    // The value is an odd integer times two to the power of `twos`.
+    let bits = value.to_bits();
+    let (exponent, fraction) = (bits >> 52, bits & ((1 << 52) - 1));
+    let mantissa = if exponent == 0 {
+        fraction
+    } else {
+        fraction | 1 << 52
+    };
+    let zeros = mantissa.trailing_zeros();
+    let twos = i64::from(zeros) + exponent.max(1).cast_signed() - 1_075;
+    // The middle between both forms is `(2 * digits - 1) * 10^power / 2`. The number in
+    // the parentheses is odd, so few values get beyond this line.
+    if twos != i64::from(power) - 1 {
+        return false;
+    }
+    let odd = u128::from(mantissa >> zeros);
+    let fives = 5_u128.checked_pow(power.unsigned_abs());
+    let middle = fives.and_then(|fives| odd.checked_mul(fives));
+    let Ok(upper) = digits.parse::<u128>() else {
+        return false;
+    };
+    // Below a power of two the doubles are closer together, and the lower form can
+    // belong to the next one.
+    middle == Some(2 * upper - 1)
+        && (fraction != 0 || format!("{}e{power}", upper - 1).parse() == Ok(value))
+}
+
 /// An exponent, cut to what fits. The text holds a sign and digits only.
 fn exponent_of(text: &str) -> i64 {
     text.parse().unwrap_or(if text.starts_with('-') {
@@ -260,6 +303,8 @@ fn exponent_of(text: &str) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn number(text: &str) -> Number {
@@ -389,6 +434,114 @@ mod tests {
             ("1.5e21", "1.5e+21"),
         ] {
             assert_eq!(number(text).to_json(), json, "{text}");
+        }
+    }
+
+    /// What Node writes for them. Many stand in the middle between two forms of the
+    /// same length, where the last digit is even.
+    #[test]
+    fn hard_numbers_are_written_as_node_does() {
+        let hard = [
+            ("1125899906842624.25", "1125899906842624.2"),
+            ("-1125899906842624.75", "-1125899906842624.8"),
+            ("1125899906842623.75", "1125899906842623.8"),
+            ("562949953421312.25", "562949953421312.2"),
+            ("562949953421312.75", "562949953421312.8"),
+            ("1658206780088562.25", "1658206780088562.2"),
+            ("-1052730259603333.25", "-1052730259603333.2"),
+            ("662936471232937.25", "662936471232937.2"),
+            ("2133404967063993.25", "2133404967063993.2"),
+            ("2251799813685247.75", "2251799813685247.8"),
+            ("2251799813685248.5", "2251799813685248.5"),
+            ("4503599627370495.5", "4503599627370495.5"),
+            ("4503599627370497.5", "4503599627370498"),
+            ("9007199254740991.5", "9007199254740992"),
+            ("281474976710656.125", "281474976710656.1"),
+            ("233115890514796.125", "233115890514796.12"),
+            ("233115890514796.375", "233115890514796.38"),
+            ("233115890514796.625", "233115890514796.62"),
+            ("233115890514796.875", "233115890514796.88"),
+            ("-137851346101943.125", "-137851346101943.12"),
+            ("96176592321880.125", "96176592321880.12"),
+            ("167830107814863.125", "167830107814863.12"),
+            ("-201803140662720.625", "-201803140662720.62"),
+            ("140737488355328.0625", "140737488355328.06"),
+            ("-9116612518048.3125", "-9116612518048.312"),
+            ("-11512972635992.0625", "-11512972635992.062"),
+            ("28149755146335.3125", "28149755146335.312"),
+            ("-28380908046544.8125", "-28380908046544.812"),
+            ("28149755146335.4375", "28149755146335.438"),
+            ("83477.633056640625", "83477.63305664062"),
+            ("68787607.064453125", "68787607.06445312"),
+            ("140247805.494140625", "140247805.49414062"),
+            ("568418577.37890625", "568418577.3789062"),
+            ("1034375301.00390625", "1034375301.0039062"),
+            ("1295744300.45703125", "1295744300.4570312"),
+            ("2260465574.12890625", "2260465574.1289062"),
+            ("8642224799.7578125", "8642224799.757812"),
+            ("13475809570.1953125", "13475809570.195312"),
+            ("16711083164.1953125", "16711083164.195312"),
+            ("2.98023223876953125e-8", "2.9802322387695312e-8"),
+            ("5.9604644775390625e-8", "5.960464477539063e-8"),
+            (
+                "5.684341886080801486968994140625e-14",
+                "5.684341886080802e-14",
+            ),
+            ("7.450580596923828125e-9", "7.450580596923828e-9"),
+            ("5e-324", "5e-324"),
+            ("2.2250738585072014e-308", "2.2250738585072014e-308"),
+            ("2.2250738585072011e-308", "2.225073858507201e-308"),
+            ("1.7976931348623157e308", "1.7976931348623157e+308"),
+            ("9.5367431640625e-7", "9.5367431640625e-7"),
+            ("1e23", "1e+23"),
+            ("9.999999999999999e22", "1e+23"),
+            ("5e22", "5e+22"),
+            ("36893488147419103232", "36893488147419103000"),
+            ("-18446744073709551616", "-18446744073709552000"),
+            ("0.3", "0.3"),
+            ("1.3333333333333333", "1.3333333333333333"),
+            ("0.30000000000000004", "0.30000000000000004"),
+        ];
+        let written = hard.map(|(text, _)| (text, number(text).to_json()));
+        assert_eq!(written, hard.map(|(text, json)| (text, json.to_owned())));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(5_000))]
+
+        /// No other form of the same length is nearer, and of two that are equally near
+        /// the even one is taken.
+        #[test]
+        fn the_nearest_of_the_shortest_forms_is_written(
+            mantissa in 1_u64 << 52..1 << 53,
+            dropped in 0_u32..10,
+            fraction in 1_u32..=30,
+            negative: bool,
+        ) {
+            // `whole / 2^fraction`, which has `fraction` decimals at most.
+            let whole = mantissa >> dropped;
+            #[expect(clippy::cast_precision_loss, reason = "it has 53 bits")]
+            let value = whole as f64 / (1_u64 << fraction) as f64;
+            let value = if negative { -value } else { value };
+            let json = number(&format!("{value}")).to_json();
+            prop_assert_eq!(json.parse(), Ok(value));
+            prop_assert_eq!(json.len(), format!("{value}").len());
+
+            // From here on, everything is counted in units of `10^-fraction`.
+            let exact = i128::from(whole) * 5_i128.pow(fraction);
+            let size = json.trim_start_matches('-');
+            let (before, after) = size.split_once('.').unwrap_or((size, ""));
+            let left = fraction - u32::try_from(after.len()).expect("a short text");
+            let digits: i128 = format!("{before}{after}").parse().expect("digits");
+            let distance = |digits: i128| (digits * 10_i128.pow(left) - exact).abs();
+            for other in [digits - 1, digits + 1] {
+                let text = format!("{other}e-{}", after.len());
+                if text.parse() == Ok(value.abs()) {
+                    let is_even = digits % 2 == 0;
+                    let order = distance(digits).cmp(&distance(other));
+                    prop_assert!(order.is_lt() || order.is_eq() && is_even, "{json}, {text}");
+                }
+            }
         }
     }
 }
