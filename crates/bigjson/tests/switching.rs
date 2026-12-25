@@ -10,8 +10,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
-use bigjson::server::testing::{Clock, Gate, Hooks, PassGate};
+use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, indexed_chunks};
 use serde_json::{Value, json};
+use support::indexes::{
+    LOGS_PER_CHUNK, errors_in, field_files, fields, gated, index, listed as listed_indexes, logs,
+    ready,
+};
 use support::program::Program;
 use support::server::{
     OpenAtEnd, OpenPassesAtEnd, Place, Server, is_empty, numbered_lines, wait_until,
@@ -1773,4 +1777,143 @@ fn a_new_session_gets_a_copy_of_what_lies_in_the_cache() {
     let server = place.start(&["--session", "two"]);
     let hello = server.greeted_tab().1;
     assert_eq!(open(&hello), ["events.jsonl"]);
+}
+
+// ------------------------------------------------------------- indexes on fields
+
+/// A tab and the file of the session `a`, which is large enough for indexes. The session
+/// `b` has none.
+fn with_indexes(chunks: u64, hooks: Hooks) -> (Server, Tab, Value) {
+    let place = Place::new();
+    place.write("b.json", "[1]");
+    place.write("a.jsonl", logs(chunks));
+    let place = place.start(&["--session", "b", "b.json"]).stop();
+    let server = place.start_with(&["--session", "a", "a.jsonl"], hooks);
+    let file = indexed(&server)["files"][0].clone();
+    let tab = server.tab();
+    (server, tab, file)
+}
+
+/// The files below a folder that this process has open.
+#[cfg(target_os = "linux")]
+fn open_below(folder: &std::path::Path) -> Vec<PathBuf> {
+    let handles = fs::read_dir("/proc/self/fd")
+        .expect("the handles")
+        .flatten();
+    let files = handles.filter_map(|handle| fs::read_link(handle.path()).ok());
+    files.filter(|path| path.starts_with(folder)).collect()
+}
+
+#[test]
+fn a_switch_ends_the_builds() {
+    const CHUNKS: usize = 10;
+    let (hooks, gate) = gated();
+    let (server, mut tab, file) = with_indexes(CHUNKS as u64, hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let root = json!([]);
+    tab.ask("index.create", fields(&file, &root, &["level"]));
+    let id = file["id"].as_u64().expect("a number");
+    gate.let_through(4);
+    wait_until("four chunks", || {
+        indexed_chunks(server.running(), id, "level") == Some(4)
+    });
+    let session = folder_of(&server.place, "a");
+    let b = id_of(&mut tab, "b");
+    tab.ask("session.open", to(&b));
+    #[cfg(target_os = "linux")]
+    {
+        let session = fs::canonicalize(&session).expect("the folder");
+        // The lock goes last, a moment after the answer.
+        let left = open_below(&session);
+        assert!(left.iter().all(|path| path.ends_with("lock")), "{left:?}");
+        wait_until("the lock", || open_below(&session).is_empty());
+    }
+    let kept = field_files(&session);
+    assert!(!kept.is_empty());
+    assert_eq!(
+        sorted(states(&mut tab)),
+        pairs(&[("a", "free"), ("b", "open")])
+    );
+    let read = gate.read();
+    gate.open();
+    wait_until("the end of the pass", || gate.waiting() == 0);
+    assert_eq!(field_files(&session), kept);
+    assert_eq!(gate.read(), read);
+
+    let a = id_of(&mut tab, "a");
+    tab.ask("session.open", to(&a));
+    let file = tab.ask("hello", json!({}))["files"][0].take();
+    assert!(file["indexes"].as_u64() > Some(0), "{file}");
+    ready(&mut tab, &file, &root);
+    assert_eq!(gate.read() - read, CHUNKS - 1 - 4);
+}
+
+#[test]
+fn a_session_from_a_session_builds_its_fields() {
+    const CHUNKS: usize = 10;
+    let (hooks, gate) = gated();
+    let (server, mut tab, file) = with_indexes(CHUNKS as u64, hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let root = json!([]);
+    gate.open();
+    index(&mut tab, &file, &["level"]);
+    gate.close();
+    let mut read = gate.read();
+    tab.ask("index.create", fields(&file, &root, &["ts"]));
+    let id = file["id"].as_u64().expect("a number");
+    gate.let_through(3);
+    wait_until("three chunks", || {
+        indexed_chunks(server.running(), id, "ts") == Some(3)
+    });
+    // It reads both, and stays open all the time.
+    let text = "level == \"error\" and ts < 2027-01-01";
+    let errors = errors_in(CHUNKS as u64 * LOGS_PER_CHUNK);
+    let before = tab.filter(&file, "level == \"error\"");
+    let during = tab.filter(&file, text);
+    let old = folder_of(&server.place, "a");
+    let session = tab.ask("session.create", from_open("two"))["session"].take();
+    assert_eq!(session["name"], "two");
+    let (before_it, _) = before_the_session(&mut tab);
+    let told = &before_it.last().expect("the list comes first")["files"][0];
+    assert_eq!(told["id"], file["id"]);
+    assert_eq!(told.get("indexes"), None, "those of the other session");
+    // The lock of the old one is given back after its builds have ended.
+    #[cfg(target_os = "linux")]
+    {
+        let old = fs::canonicalize(&old).expect("the folder");
+        wait_until("the lock", || {
+            !open_below(&old).iter().any(|path| path.ends_with("lock"))
+        });
+        assert_eq!(open_below(&old), Vec::<PathBuf>::new());
+    }
+    // It can be used again.
+    let a = json!({ "session": id_of(&mut tab, "a"), "name": "one" });
+    tab.ask("session.rename", a);
+    let kept = field_files(&old);
+    let list = listed_indexes(&mut tab, &file, &root);
+    let both = [("level", "building"), ("ts", "building")];
+    assert_eq!(support::indexes::states(&list), pairs(&both));
+    gate.open();
+    for view in [&before, &during] {
+        assert_eq!(tab.counted(view)["matched"], errors);
+    }
+    ready(&mut tab, &file, &root);
+    read = gate.read() - read;
+    assert!(read >= CHUNKS - 1, "{read}");
+    let view = tab.filter(&file, "level in [\"error\"]");
+    let count = tab.counted(&view);
+    assert_eq!(count["matched"], errors);
+    assert_eq!(count["fromIndex"], 0.9);
+    assert_eq!(field_files(&old), kept);
+    let new = folder_of(&server.place, "two");
+    assert_eq!(field_files(&new).len(), kept.len());
+    let sizes = [&old, &new].map(|folder| {
+        let state = state_in(folder);
+        state["files"][0]["indexed"].clone()
+    });
+    assert_eq!(sizes[0], sizes[1]);
+    assert_eq!(
+        sizes[0],
+        json!([{ "container": [], "fields": ["level", "ts"] }])
+    );
 }

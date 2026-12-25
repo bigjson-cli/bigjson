@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod http;
+pub mod indexes;
 pub mod page;
 pub mod program;
 pub mod server;

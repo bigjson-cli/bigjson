@@ -22,7 +22,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Holder, Kind, Tab};
-use super::{analyze, export, records, saved, storage, switch, windows};
+use super::{analyze, export, indexes, records, saved, storage, switch, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
@@ -227,6 +227,11 @@ impl Context {
             ClientRequest::StorageClear(request) => storage::clear(self, request).await,
             ClientRequest::SessionSave(request) => saved::save(self, request).await,
             ClientRequest::SessionMend(request) => saved::mend(self, request).await,
+            ClientRequest::IndexList(request) => indexes::list(self, request).await,
+            ClientRequest::IndexCreate(request) => indexes::create(self, request).await,
+            ClientRequest::IndexStop(request) => indexes::stop(self, request).await,
+            ClientRequest::IndexDelete(request) => indexes::delete(self, request).await,
+            ClientRequest::IndexRebuild(request) => indexes::rebuild(self, request).await,
             // Done when it was read.
             ClientRequest::Cancel(_) => {
                 self.answer(&Empty {});
@@ -431,6 +436,13 @@ impl Context {
         };
         let (file, track) = self.track(request.file, request.container).await?;
         let files = &self.app.files;
+        if condition.is_some() {
+            // So that the pass has them from its first chunk on.
+            let work = &self.app.work;
+            let (files, file, track) = (files.clone(), Arc::clone(&file), Arc::clone(&track));
+            let open = move || files.open_indexes(&file, track.job().path());
+            work.run(&work.records, open).await?;
+        }
         // Everything that is opened here is also dropped here, without the lock
         // of the hub, when the request has ended meanwhile.
         let filter = match condition {
@@ -546,6 +558,7 @@ pub(super) fn show(hub: &mut Hub, tab: &Tab, call: &Call, view: View) -> (Arc<Vi
     let mut shown = view.track.shown(view.id);
     if let Some(filter) = &view.filter {
         shown.highlights = filter.highlights();
+        shown.unindexed = filter.unindexed();
     }
     let view = Arc::new(view);
     let is_wanted = tab.answer(call, &ViewOpenAnswer { view: shown });

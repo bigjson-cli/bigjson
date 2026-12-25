@@ -8,13 +8,19 @@ use std::io::{Seek, SeekFrom, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
-use bigjson::server::testing::{Gate, Hooks, Load, PassGate, guessed_filter_bytes, load};
+use bigjson::server::testing::{
+    Gate, Hooks, Load, PassGate, guessed_filter_bytes, indexed_chunks, load,
+};
 use bigjson_core::limits::{
     CHUNK_BYTES, DENSITY_PARTS, GIB, MIB, PASS_SPARE_CORES, PROGRESS_EVENTS_PER_SECOND,
     TESTED_RECORD_MAX_BYTES,
 };
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
+use support::indexes::{
+    LOGS_PER_CHUNK, any_size, errors_in, field_files, fields, gated, index, listed, log, logs, of,
+    ready, with_logs,
+};
 use support::server::{
     LINES_PER_CHUNK, OpenAtEnd, OpenPassesAtEnd, Place, Server, chunks_of_lines, numbered_lines,
     replace_unnoticed, saved_file, wait_until,
@@ -1132,4 +1138,292 @@ fn a_line_condition_goes_on_when_a_saved_index_is_thrown_away() {
         count["done"] == true && count["total"] == lines_of(&new)
     });
     assert_eq!(count["matched"], lines_of(&new) - 1);
+}
+
+// ------------------------------------------------------------- indexes on fields
+
+/// Lines of every kind: other types, doubled names, broken lines, values that are too long
+/// to keep, and fields that are missing. Each has 8 KiB, so a chunk has few of them.
+fn all_kinds(chunks: u64) -> String {
+    let count = chunks * LOGS_PER_CHUNK;
+    let line = |n: u64| {
+        let record = match n % 23 {
+            1 => format!("{{\"n\":{n},\"level\":null}}"),
+            2 => format!("{{\"n\":\"{n}\",\"level\":7}}"),
+            3 => format!("{{\"level\":\"error\",\"n\":{n},\"level\":\"info\"}}"),
+            4 => format!("{{\"n\":{n},\"level\":\"err"),
+            5 => format!("{{\"n\":{n}.0,\"level\":[\"error\"]}}"),
+            6 => format!("{{\"n\":{n},\"level\":{{\"name\":\"error\"}}}}"),
+            7 => format!("{{\"n\":{n},\"level\":\"error{}\"}}", "x".repeat(2_000)),
+            8 => format!("[{n}]"),
+            9 => format!("{{\"n\":123456789012345678901234567{n},\"level\":\"\\u0065rror\"}}"),
+            10 => format!("{{\"n\":{n},\"level\":\"Error\",\"ts\":\"2026-12-15\"}}"),
+            11 => String::new(),
+            _ => log(n) + "}",
+        };
+        let blanks = " ".repeat(8 * 1024 - 1 - record.len());
+        format!("{record}{blanks}\n")
+    };
+    (1..=count).map(line).collect()
+}
+
+const CONDITIONS: [&str; 32] = [
+    "level == \"error\"",
+    "level != \"info\"",
+    "level in [\"warn\", \"error\"]",
+    "level = null",
+    "level = 7",
+    "missing(level)",
+    "exists(level)",
+    "level is string",
+    "level startswith \"err\"",
+    "level icontains \"ERR\"",
+    "level matches /^e.*r$/",
+    "level.name == \"error\"",
+    "not (level == \"error\")",
+    "level == \"error\" and n > 1000",
+    "level == \"error\" or n > 1000",
+    "level == \"error\" and user.id == \"u3\"",
+    "level == \"error\" or user.id == \"u3\"",
+    "user.id == \"u14\"",
+    "n > 300",
+    "n >= 100 and n < 200",
+    "n == 123456789012345678901234567009",
+    "n + 1 == 8",
+    "n % 100 == 0",
+    "ts >= 2026-12-15T00:10 and ts < 2026-12-15T00:20",
+    "ts < 2026-12-16",
+    "any(items, price == 9)",
+    "len(items) == 2",
+    "$line < 700 and level == \"warn\"",
+    "$bytes < 40 or level == \"error\"",
+    "$valid == false",
+    "\"error\"",
+    "level == \"error\" and \"u21\"",
+];
+
+/// Everything that a page can learn of a filter.
+fn answers(tab: &mut Tab, file: &Value, text: &str) -> Value {
+    let view = tab.filter(file, text);
+    let mut count = tab.counted(&view);
+    let ends = [
+        (json!({ "fraction": 0 }), 1),
+        (json!({ "fraction": 1 }), -1),
+    ];
+    let windows = ends.map(|(from, dir)| {
+        let id = tab.send("view.window", window(&view, from, dir, 20));
+        tab.whole_window(id).0
+    });
+    let to = json!({
+        "view": view["id"], "format": "jsonl", "path": "out.jsonl", "overwrite": true,
+    });
+    let export = tab.ask("export", to);
+    tab.ask("view.close", json!({ "view": view["id"] }));
+    let told = count.as_object_mut().expect("an object");
+    for changing in ["view", "elapsed", "fromIndex"] {
+        told.remove(changing);
+    }
+    json!({ "count": count, "windows": windows, "exported": export["records"] })
+}
+
+#[test]
+fn an_index_changes_no_answer() {
+    const CHUNKS: u64 = 3;
+    const FIELDS: [&str; 5] = ["level", "n", "ts", "user.id", "items"];
+    let (hooks, gate) = gated();
+    let (server, mut tab, file) = with_logs(&all_kinds(CHUNKS), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let id = file["id"].as_u64().expect("a number");
+    let ask = |tab: &mut Tab| -> Vec<(Value, Vec<u8>)> {
+        let texts = CONDITIONS.iter();
+        let all = texts.map(|text| {
+            let answers = answers(tab, &file, text);
+            let exported = std::fs::read(server.path("out.jsonl")).expect("the export");
+            (answers, exported)
+        });
+        all.collect()
+    };
+    gate.open();
+    let without = ask(&mut tab);
+    gate.close();
+    tab.ask("index.create", fields(&file, &json!([]), &FIELDS));
+    gate.let_through(1);
+    wait_until("half of the index", || {
+        FIELDS
+            .iter()
+            .all(|field| indexed_chunks(server.running(), id, field) == Some(1))
+    });
+    tab.ask("index.stop", of(&file, &json!([])));
+    gate.open();
+    let half = ask(&mut tab);
+    index(&mut tab, &file, &FIELDS);
+    let with = ask(&mut tab);
+    for ((text, without), (half, with)) in
+        CONDITIONS.iter().zip(&without).zip(half.iter().zip(&with))
+    {
+        assert_eq!(half.0, without.0, "half an index: {text}");
+        assert_eq!(with.0, without.0, "a whole one: {text}");
+        assert!(half.1 == without.1 && with.1 == without.1, "{text}");
+    }
+    // The conditions are of some use here.
+    let matched = |(answers, _): &(Value, Vec<u8>)| answers["count"]["matched"].as_u64();
+    let count = CHUNKS * LOGS_PER_CHUNK;
+    let is_hard = |matched: &Option<u64>| (Some(1)..Some(count)).contains(matched);
+    let hard = without.iter().map(matched).filter(is_hard).count();
+    assert!(hard > 25, "{hard}");
+}
+
+#[test]
+fn an_index_reads_nothing() {
+    let (hooks, gate) = gated();
+    let (_server, mut tab, file) = with_logs(&logs(5), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    gate.open();
+    index(&mut tab, &file, &["level"]);
+    let read = gate.read();
+    let view = tab.filter(&file, "level == \"error\"");
+    let count = tab.counted(&view);
+    assert_eq!(count["matched"], errors_in(5 * LOGS_PER_CHUNK));
+    assert_eq!(count["fromIndex"], 0.8);
+    assert_eq!(gate.read() - read, 1);
+    assert_eq!(count["checked"], 5 * LOGS_PER_CHUNK);
+}
+
+#[test]
+fn one_index_serves_while_another_is_built() {
+    const CHUNKS: usize = 40;
+    let (hooks, gate) = gated();
+    let (_server, mut tab, file) = with_logs(&logs(CHUNKS as u64), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    gate.open();
+    index(&mut tab, &file, &["n"]);
+    gate.close();
+    let read = gate.read();
+    tab.ask("index.create", fields(&file, &json!([]), &["ts"]));
+    wait_until("the build", || gate.waiting() == pass_threads());
+    let is_ts = "ts >= 2026-12-15 and ts < 2026-12-16";
+    let view = tab.filter(&file, &format!("n % 1000 == 0 and {is_ts}"));
+    let list = listed(&mut tab, &file, &json!([]));
+    let states = [("n", "ready"), ("ts", "building")];
+    let states = states.map(|(field, state)| (field.to_owned(), state.to_owned()));
+    assert_eq!(support::indexes::states(&list), states);
+    gate.open();
+    let count = tab.counted(&view);
+    assert_eq!(count["matched"], CHUNKS as u64 * LOGS_PER_CHUNK / 1_000);
+    assert!(count["fromIndex"].as_f64() > Some(0.9), "{count}");
+    ready(&mut tab, &file, &json!([]));
+    // The build reads all but the last chunk, and the filter that one alone.
+    assert_eq!(gate.read() - read, CHUNKS);
+}
+
+#[test]
+fn what_could_be_indexed() {
+    let texts = [
+        ("level == \"error\"", json!(["level"])),
+        (
+            "user.id == \"a\" and any(items, price > 1) and items[0].price == 2",
+            json!(["user.id", "items"]),
+        ),
+        ("$line > 3 and $bytes > 1 and \"text\"", json!(null)),
+        (". is object or $line > 1", json!(null)),
+        (
+            "a == 1 or b == 2 or c == 3 or d == 4 or e == 5 or f == 6",
+            json!(["a", "b", "c", "d"]),
+        ),
+    ];
+    let place = Place::new();
+    place.write("a.jsonl", logs(2));
+    place.write("b.json", "{\"few\":[{\"a\":1}]}");
+    let server = place.start_with(&["a.jsonl", "b.json"], any_size(Hooks::default()));
+    let mut tab = server.tab();
+    let hello = tab.ask("hello", json!({}));
+    let file = hello["files"][0].clone();
+    // Also without a session: the page offers to make one.
+    for _ in 0..2 {
+        for (text, unindexed) in &texts {
+            let view = tab.filter(&file, text);
+            assert_eq!(view["unindexed"], *unindexed, "{text}");
+        }
+        let hello = tab.ask("hello", json!({}));
+        if hello.get("session").is_none() {
+            tab.ask("session.create", json!({ "name": "a", "files": "current" }));
+        }
+    }
+    // A list in a line can have none.
+    let view = tab.filter_in(&file, json!(["0", "items"]), "price > 1");
+    assert_eq!(view.get("unindexed"), None);
+
+    index(&mut tab, &file, &["level", "user"]);
+    for (text, unindexed) in [
+        ("level == \"error\"", json!(null)),
+        ("user.id == \"a\" and level.x == 2 and n > 1", json!(["n"])),
+    ] {
+        let view = tab.filter(&file, text);
+        assert_eq!(view["unindexed"], unindexed, "{text}");
+    }
+    // A small file needs none.
+    let server = Place::new().start(&[]);
+    server.write("a.jsonl", numbered_lines(9));
+    let mut tab = server.tab();
+    let file = tab.open("a.jsonl");
+    assert_eq!(tab.filter(&file, "n > 1").get("unindexed"), None);
+}
+
+/// Changes a byte in the middle of the values of the only indexed field.
+fn damage(server: &Server, at: u64) {
+    let files = field_files(&server.place.folders().sessions);
+    let is_values = |(path, _): &&(std::path::PathBuf, u64)| {
+        let name = path.file_name().expect("a name").to_string_lossy();
+        name.ends_with(".data") && !name.starts_with("records")
+    };
+    let (path, _) = files.iter().find(is_values).expect("the values");
+    let mut file = OpenOptions::new().read(true).write(true).open(path);
+    let file = file.as_mut().expect("the file");
+    let mut byte = [0];
+    file.seek(SeekFrom::End(-(at.cast_signed())))
+        .expect("a place");
+    std::io::Read::read_exact(file, &mut byte).expect("a byte");
+    file.seek(SeekFrom::End(-(at.cast_signed())))
+        .expect("a place");
+    file.write_all(&[!byte[0]]).expect("it is written");
+}
+
+#[test]
+fn a_damaged_index_is_repaired() {
+    let (hooks, gate) = gated();
+    let (server, mut tab, file) = with_logs(&logs(6), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    gate.open();
+    index(&mut tab, &file, &["level"]);
+    let id = file["id"].as_u64().expect("a number");
+    let chunks = || indexed_chunks(server.running(), id, "level");
+    assert_eq!(chunks(), Some(5));
+    // The last byte of the last piece.
+    damage(&server, 1);
+    let mut read = gate.read();
+    let errors = errors_in(6 * LOGS_PER_CHUNK);
+    let view = tab.filter(&file, "level == \"error\"");
+    let count = tab.counted(&view);
+    assert_eq!(count["matched"], errors);
+    assert!(count["fromIndex"].as_f64() < Some(0.7), "{count}");
+    // The last chunk and the damaged one, and that once more for the index.
+    wait_until("the repair", || chunks() == Some(5));
+    ready(&mut tab, &file, &json!([]));
+    assert_eq!(gate.read() - read, 3);
+
+    damage(&server, 1);
+    read = gate.read();
+    // Each has a name of its own, so nothing is kept from the one before.
+    for text in [
+        "level == 'error'",
+        "(level == \"error\")",
+        "level = \"error\"",
+    ] {
+        let view = tab.filter(&file, text);
+        assert_eq!(tab.counted(&view)["matched"], errors);
+        assert_eq!(chunks(), Some(4), "it is built again and again");
+    }
+    let list = listed(&mut tab, &file, &json!([]));
+    assert_eq!(list["fields"][0]["state"], "ready");
+    assert_eq!(gate.read() - read, 6);
 }

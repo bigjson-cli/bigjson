@@ -7,17 +7,20 @@ use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{self, Condition, Content, MetaField, Subject};
-use bigjson_core::container::Direction;
+use bigjson_core::container::{Chunk, Container, Direction, Walk};
 use bigjson_core::error::Error;
 use bigjson_core::limits::PROGRESS_EVENTS_PER_SECOND;
-use bigjson_core::pass::{Candidate, Count, Filtered, InOrder, News, RecordTest, Search, Verdict};
+use bigjson_core::pass::{
+    Answered, Candidate, Count, Filtered, InOrder, News, RecordTest, Search, Verdict,
+};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 
 use super::tab::{Event, Tab};
 use crate::failure::Failure;
-use crate::files::conditions::{List, Placed, Room, Slot};
-use crate::files::{Files, InUse, Track, View, lock, not_open};
+use crate::files::conditions::{ChunkEnd, List, Placed, Room, Slot};
+use crate::files::indexes::Reader;
+use crate::files::{Files, InUse, Track, View, is_walking, lock, not_open};
 use crate::prefs::check_length;
 use crate::protocol::{ErrorCode, ErrorReport, Highlight, ServerEvent, ViewCount, ViewId};
 use crate::server::work::Work;
@@ -92,15 +95,29 @@ struct ByCondition {
     /// that is closed.
     condition: Arc<Slot>,
     needs_number: bool,
+    /// What the indexes of the container answer. `None` when it can have none.
+    indexes: Option<Arc<Reader>>,
 }
 
 impl ByCondition {
-    fn new(placed: &Placed) -> Self {
+    fn new(placed: &Placed, indexes: Option<Arc<Reader>>) -> Self {
         let reads = placed.condition().reads();
         Self {
             condition: placed.slot(),
             needs_number: reads.meta.contains(&MetaField::Line),
+            indexes,
         }
+    }
+
+    /// Asks the condition. The thread keeps it until the end of the walk through a chunk.
+    /// Without a walk, when an index has answered, nobody would tell it to let go.
+    fn ask<T>(&self, question: impl FnOnce(&Condition) -> T) -> Option<T> {
+        // Most questions are about one record in a walk, so they cost nothing more.
+        if is_walking() {
+            return self.condition.with(question);
+        }
+        let _end = ChunkEnd;
+        self.condition.with(question)
     }
 }
 
@@ -118,7 +135,7 @@ impl RecordTest for ByCondition {
         };
         let test = |condition: &Condition| condition.test_within(&subject, cancel);
         // Without it nobody waits for the pass any more, which was stopped before.
-        let tested = self.condition.with(test).ok_or(Error::Cancelled)??;
+        let tested = self.ask(test).ok_or(Error::Cancelled)??;
         Ok(Verdict {
             truth: tested.truth,
             valid: tested.valid,
@@ -127,7 +144,21 @@ impl RecordTest for ByCondition {
 
     fn cannot_match(&self, text: &[u8]) -> bool {
         let ask = |condition: &Condition| condition.cannot_match(text);
-        self.condition.with(ask).unwrap_or(false)
+        self.ask(ask).unwrap_or(false)
+    }
+
+    fn whole_chunk(
+        &self,
+        container: &dyn Container,
+        chunk: &Chunk,
+        how: Walk<'_>,
+    ) -> Result<Option<Answered>, Error> {
+        let indexes = self.indexes.as_ref();
+        let Some(reader) = indexes.and_then(|it| it.get(|question| self.ask(question))) else {
+            return Ok(None);
+        };
+        let answer = |condition: &Condition| reader.answer(condition, container, chunk, how.cancel);
+        self.ask(answer).ok_or(Error::Cancelled)?
     }
 
     fn needs_number(&self) -> bool {
@@ -151,6 +182,8 @@ fn highlight(highlight: &cond::Highlight) -> Highlight {
 /// The filter of an open view.
 pub(crate) struct Filter {
     highlights: Vec<Highlight>,
+    /// See [`View::unindexed`](crate::protocol::View::unindexed).
+    unindexed: Vec<String>,
     /// How often the index had failed before the pass was opened.
     failures_before: u64,
     /// The hold on its pass. `None` once the view has ended.
@@ -214,7 +247,8 @@ impl Filter {
             sender.send_replace(());
         });
         let passes = files.passes();
-        let test = Arc::new(ByCondition::new(&condition));
+        let test = Arc::new(ByCondition::new(&condition, files.reader_for(track)));
+        let unindexed = files.unindexed(track, condition.condition().reads());
         let failures_before = track.index_failures();
         let held = Held {
             pass: passes.open(track, &name, test, rev, tell)?,
@@ -223,6 +257,7 @@ impl Filter {
         };
         Ok(Self {
             highlights,
+            unindexed,
             failures_before,
             held: Mutex::new(Some(held)),
             room: Mutex::new(Some(room)),
@@ -233,6 +268,11 @@ impl Filter {
 
     pub(super) fn highlights(&self) -> Vec<Highlight> {
         self.highlights.clone()
+    }
+
+    /// The fields that it reads and that could have an index.
+    pub(super) fn unindexed(&self) -> Vec<String> {
+        self.unindexed.clone()
     }
 
     /// The view has ended. Its pass stops, unless others need it.
@@ -331,7 +371,7 @@ fn is_same(new: &ViewCount, old: &ViewCount) -> bool {
 }
 
 /// How often something is looked at that changes all the time.
-pub(super) struct Looks {
+pub(crate) struct Looks {
     last: Instant,
     interval: Duration,
 }
@@ -353,13 +393,13 @@ impl Looks {
     }
 
     /// Something new has begun.
-    fn begin_again(&mut self) {
+    pub fn begin_again(&mut self) {
         self.interval = FIRST_LOOK;
     }
 }
 
 /// When a tab may be told how far something is.
-pub(super) struct Pace {
+pub(crate) struct Pace {
     /// The last times at which it was told something, the latest one last.
     told_at: VecDeque<Instant>,
 }
@@ -517,6 +557,9 @@ fn look_at_count(files: &Files, tab: &Tab, view: &View, pace: &mut Pace) -> Look
         tell_failure(files, tab, view, filter, count, error);
         return Look::End;
     }
+    if count.done {
+        view.file.look_for_damage(view.track.job().path());
+    }
     tell_count(files, tab, view, filter, count, pace, Instant::now())
 }
 
@@ -598,7 +641,7 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
-    use crate::files::conditions::{ChunkEnd, Conditions};
+    use crate::files::conditions::Conditions;
     use crate::files::{File, PassThreads};
     use crate::folders::Folders;
     use crate::protocol::{ContainerPath, FileId, PathStep};
@@ -618,7 +661,7 @@ mod tests {
         };
         let room = Conditions::default().room(text, text, &list);
         let placed = room.expect("there is room").place(condition);
-        let test = ByCondition::new(&placed);
+        let test = ByCondition::new(&placed, None);
         (placed, test)
     }
 
@@ -1142,6 +1185,56 @@ mod tests {
         assert!(!test.cannot_match(b"{\"a\":\"hay\"}"));
         let verdict = test.test(&with_text, &Cancel::new());
         assert!(matches!(verdict, Err(Error::Cancelled)));
+    }
+
+    /// When an index has answered for a chunk, only a few records are read, without a walk
+    /// through the chunk that would end.
+    #[test]
+    fn a_condition_does_not_stay_with_a_thread() {
+        let (placed, test) = test_of("a == \"needle\"");
+        let text: &[u8] = b"{\"a\":\"needle\"}";
+        let record = Candidate {
+            text: Some(text),
+            bytes: text.len() as u64,
+            number: Some(1),
+            key: None,
+        };
+        assert!(!test.cannot_match(text));
+        let verdict = test.test(&record, &Cancel::new());
+        assert_eq!(verdict.expect("a verdict").truth, Truth::True);
+        // Its last view is closed.
+        drop(placed);
+        let verdict = test.test(&record, &Cancel::new());
+        assert!(matches!(verdict, Err(Error::Cancelled)));
+    }
+
+    /// In a walk, the thread takes the condition once for all records. To take it for each
+    /// of them makes a filter several times slower.
+    #[test]
+    fn a_thread_keeps_a_condition_through_a_walk() {
+        in_runtime(async {
+            let place = Place::new();
+            let path = ContainerPath(Vec::new());
+            let track = place.file.track(&path, &Cancel::new()).expect("the file");
+            let (placed, test) = test_of("a == \"needle\"");
+            let mut placed = Some(placed);
+            let (cancel, alone) = (Cancel::new(), Mutex::new(()));
+            let how = Walk {
+                cancel: &cancel,
+                alone: &alone,
+            };
+            let mut kept = Vec::new();
+            let chunk = track.chunk(0).expect("a chunk");
+            let walked = track.walk(&chunk, how, &mut |_| {
+                kept.push(test.cannot_match(b"{}"));
+                // Nobody else has it from now on.
+                drop(placed.take());
+                Ok(())
+            });
+            assert_eq!(walked.expect("it is read"), 4);
+            assert_eq!(kept, [true; 4]);
+            assert!(!test.cannot_match(b"{}"), "it stays after the walk");
+        });
     }
 
     #[test]

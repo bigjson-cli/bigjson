@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::{File, Track, lock, not_open};
 use crate::failure::Failure;
 use crate::protocol::{
-    ErrorCode, FileId, FilesUpdated, OpenFile, ServerEvent, View as ShownView, ViewId,
+    ContainerPath, ErrorCode, FileId, FilesUpdated, OpenFile, ServerEvent, View as ShownView,
+    ViewId,
 };
 use crate::session::filter::Filter;
 use crate::session::tab::{Event, Load, Tab};
@@ -263,6 +264,29 @@ impl Hub {
                 let mut views = self.views.values();
                 views.any(|view| view.tab == tab.id && std::ptr::eq(&**view.track.job(), track))
             })
+            .for_each(|tab| tab.tell(event));
+    }
+
+    /// Whether a tab shows the container.
+    pub(super) fn has_viewer(&self, file: FileId, path: &ContainerPath) -> bool {
+        self.listening().any(|tab| self.shows(tab.id, file, path))
+    }
+
+    fn shows(&self, tab: u64, file: FileId, path: &ContainerPath) -> bool {
+        let mut views = self.views.values();
+        views.any(|view| view.tab == tab && view.file.id == file && view.track.job().path() == path)
+    }
+
+    /// To the tabs that show the container, and to the one that has asked for something.
+    pub(super) fn tell_viewers_of(
+        &self,
+        event: &Event,
+        file: FileId,
+        path: &ContainerPath,
+        asker: Option<u64>,
+    ) {
+        self.listening()
+            .filter(|tab| asker == Some(tab.id) || self.shows(tab.id, file, path))
             .for_each(|tab| tab.tell(event));
     }
 

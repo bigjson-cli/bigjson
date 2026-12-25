@@ -12,6 +12,7 @@ use super::saved::Current;
 use super::tab::Kind;
 use crate::browse::shown_path;
 use crate::failure::Failure;
+use crate::files::indexes::field_bytes_in;
 use crate::files::{Files, lock};
 use crate::pipe::Notices;
 use crate::protocol::{
@@ -19,7 +20,7 @@ use crate::protocol::{
     SessionDuplicateAnswer, SessionFiles, SessionId, SessionInfo, SessionList, SessionListAnswer,
     SessionOpen, SessionOpenAnswer, SessionRename, SessionState,
 };
-use crate::saved_sessions::{Entry, Locked, SavedSessions, State, checked_name};
+use crate::saved_sessions::{Entry, Locked, SavedSessions, State, checked_name, is_folder_name};
 use crate::server::App;
 use crate::server::testing::Hooks;
 
@@ -254,7 +255,17 @@ pub(super) async fn delete(context: &Context, request: SessionDelete) -> Result<
     let id = request.id;
     let delete = context.in_sessions(move |app| {
         let delete = |saved: &SavedSessions| saved.delete(&id);
-        app.sessions.ask(&id, &app.files, delete)
+        // Its indexes go with it. Nobody has them open here.
+        let session = app.sessions.folder().join(&id.0);
+        let fields = || {
+            if is_folder_name(&id.0) {
+                field_bytes_in(&session)
+            } else {
+                0
+            }
+        };
+        let delete = || app.sessions.ask(&id, &app.files, delete);
+        app.files.fields().deleting(fields, delete)
     });
     delete.await?;
     context.answer(&Empty {});

@@ -9,10 +9,11 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
+use bigjson_core::error::Error;
 use bigjson_core::limits::{SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
 use bigjson_core::saved::IndexFolder;
 use tokio::sync::watch;
@@ -23,6 +24,7 @@ use super::requests::Context;
 use super::tab::Kind;
 use crate::browse::{remove_copy, shown_path};
 use crate::failure::Failure;
+use crate::files::indexes::FieldFolders;
 use crate::files::{File, Files, lock};
 use crate::folders::{is_real_folder, name_file};
 use crate::pipe::Notices;
@@ -55,6 +57,8 @@ pub(crate) struct Current {
     /// The folders of indexes. One for each file, because two that are not clones of
     /// each other know nothing of each other.
     folders: Mutex<HashMap<FileKey, IndexFolder>>,
+    /// The open indexes on fields. Nobody has any before the session is open.
+    fields: OnceLock<Arc<FieldFolders>>,
     /// The number of the newest view.
     newest_view: Mutex<u64>,
     /// Set when the session is let go.
@@ -130,6 +134,7 @@ impl Current {
             changed: Mutex::default(),
             is_untold: AtomicBool::new(false),
             folders: Mutex::default(),
+            fields: OnceLock::new(),
             newest_view: Mutex::new(0),
             stopping: Cancel::new(),
             due: watch::Sender::new(None),
@@ -209,14 +214,44 @@ impl Current {
     /// about another state of it.
     pub fn new_folder_of(&self, key: &FileKey) -> Option<IndexFolder> {
         let old = self.folder_of(key);
-        // After an error, the next call goes on with what is left.
-        let new = old.clear().or_else(|_| old.clear());
-        let new = new.inspect_err(|error| {
+        let new = self.clear(&old).inspect_err(|error| {
             tracing::warn!("Old indexes cannot be deleted: {error}");
         });
         let new = new.ok()?;
         lock(&self.folders).insert(key.clone(), new.clone());
         Some(new)
+    }
+
+    /// Drops all indexes in a folder of this session.
+    fn clear(&self, folder: &IndexFolder) -> Result<IndexFolder, Error> {
+        match self.fields.get() {
+            Some(fields) => fields.clear(folder),
+            // After an error, the next call goes on with what is left.
+            None => folder.clear().or_else(|_| folder.clear()),
+        }
+    }
+
+    /// Deletes the indexes on fields of a file when the session names none of them. Blocks.
+    pub fn delete_unnamed_indexes(&self, key: &FileKey, folder: &IndexFolder) {
+        let state = self.locked.state();
+        let known = state.files.iter().find(|file| file.key == *key);
+        if let (Some(file), Some(fields)) = (known, self.fields.get())
+            && file.indexed.is_empty()
+        {
+            fields.delete_unnamed(folder);
+        }
+    }
+
+    /// Who has indexes on fields open, and gives back their room.
+    pub fn knows_fields(&self, fields: &Arc<FieldFolders>) {
+        let _ = self.fields.set(Arc::clone(fields));
+    }
+
+    /// The folder with the indexes of all files.
+    pub fn indexes(&self) -> PathBuf {
+        // That of a file has the key as its name.
+        let all = self.locked.indexes_of(&FileKey(String::new()));
+        all.path().components().collect()
     }
 
     /// The path of a file of the state. A copy lies nowhere when there is no folder for
@@ -644,7 +679,7 @@ impl Current {
             let folder = self.folder_of(key);
             lock(&self.folders).remove(key);
             // Whoever still builds an index there writes nothing any more.
-            if let Err(error) = folder.clear() {
+            if let Err(error) = self.clear(&folder) {
                 tracing::warn!("Old indexes cannot be deleted: {error}");
             }
             // One in which somebody else has put something stays.
@@ -793,7 +828,7 @@ pub(crate) fn no_locks(name: &str) -> String {
     )
 }
 
-fn no_session() -> Failure {
+pub(crate) fn no_session() -> Failure {
     Failure::new(
         ErrorCode::NoSession,
         "No session is open. Save the open files as a session first.",

@@ -25,6 +25,7 @@ pub(crate) mod conditions;
 pub(crate) mod convert;
 pub(crate) mod guess;
 mod hub;
+pub(crate) mod indexes;
 mod passes;
 mod profiles;
 mod restore;
@@ -35,7 +36,7 @@ mod watch;
 pub(crate) use hub::{Ended, Hub, View};
 pub(crate) use passes::{InUse, PassThreads};
 pub(crate) use restore::{Added, Moved, no_handles};
-pub(crate) use track::{Track, Waiter};
+pub(crate) use track::{Track, Waiter, is_walking};
 pub(crate) use watch::COLLECT_TIME;
 
 use crate::browse::{Access, CopyFor, copy_into, remove_copy, shown_name, shown_path};
@@ -48,8 +49,9 @@ use crate::server::testing::{Handle as FileHandle, Hooks};
 use crate::server::work::Work;
 use crate::session::saved::{Current, name_beside};
 use conditions::Conditions;
+use indexes::{FieldFolders, FileIndexes};
 use passes::PassLinks;
-use restore::{InSession, Matched, Seat, Since, match_with_folder};
+use restore::{InSession, Matched, Seat, Since, can_be_rebuilt, match_with_folder, not_cleared};
 use track::Pools;
 use watch::{Disk, Watcher};
 
@@ -74,6 +76,8 @@ struct Shared {
     access: Access,
     /// Whether indexes are kept between runs.
     caches: bool,
+    /// The open indexes on fields.
+    fields: Arc<FieldFolders>,
     pools: Pools,
     passes: PassThreads,
     conditions: Conditions,
@@ -175,6 +179,7 @@ pub struct File {
     session: Mutex<Option<InSession>>,
     /// See [`File::is_unkept`].
     is_unkept: AtomicBool,
+    indexes: FileIndexes,
     /// Only in a test that counts them.
     _handle: Option<FileHandle>,
     files: Weak<Shared>,
@@ -209,6 +214,8 @@ pub(crate) struct ReadAgain {
     pub moved: Moved,
     /// The session that was open then.
     pub session: Option<Arc<Current>>,
+    /// It was lines and is a document now, or the other way round.
+    pub is_other_kind: bool,
 }
 
 /// A copy that was made for a file that is being opened. Deleted when it does not open.
@@ -270,6 +277,7 @@ impl Files {
             folders,
             access,
             caches,
+            fields: FieldFolders::new(&hooks),
             pools: Pools::default(),
             passes: PassThreads::new(work.clone()),
             conditions: Conditions::default(),
@@ -479,6 +487,9 @@ impl Files {
         tracing::info!("Opened {:?}", file.path);
         if let Some(current) = current {
             self.remember(current, &file, kind, origin, moved);
+            if is_known {
+                Self::take_wanted(current, &file);
+            }
         }
         if let Some(made) = made {
             made.stays();
@@ -563,6 +574,7 @@ impl Files {
     pub(crate) fn start(&self, file: &Arc<File>) {
         file.is_started.store(true, Ordering::Release);
         self.start_track(&file.root);
+        self.follow_indexes(file);
     }
 
     /// Starts the index and the profile of a container.
@@ -622,16 +634,26 @@ impl Files {
             // the copy goes when the state without it is on the disk.
             self.shared.runtime.spawn_blocking(move || place.end());
         }
-        self.let_go_of_file(gone);
+        self.let_go_for_good(gone);
     }
 
     /// The same for a file that was closed or read again. Its passes are ended by
-    /// hand: a task that is at its end can hold it for a moment longer.
+    /// hand: a task that is at its end can hold it for a moment longer. Its indexes on
+    /// fields wait in [`File::save_ended_indexes`].
     pub(crate) fn let_go_of_file(&self, gone: hub::Gone) {
+        // First: a build has nothing to say of this.
+        gone.file.end_indexes();
         for track in gone.file.tracks() {
             self.passes().forget(&track);
         }
         drop(gone);
+    }
+
+    /// [`let_go_of_file`](Self::let_go_of_file), and nobody needs its indexes on fields.
+    fn let_go_for_good(&self, gone: hub::Gone) {
+        let file = Arc::clone(&gone.file);
+        self.let_go_of_file(gone);
+        file.drop_ended_indexes();
     }
 
     /// Reads the file again under the same id and ends all its views. Blocks.
@@ -679,10 +701,13 @@ impl Files {
             }
             drop(hub);
             Self::remember_again(read, kind);
+            read.session
+                .iter()
+                .for_each(|it| Self::take_wanted(it, file));
             gone
         };
         if gone.file.path == file.path {
-            self.let_go_of_file(gone);
+            self.let_go_for_good(gone);
         } else {
             self.closed(gone);
         }
@@ -698,6 +723,25 @@ impl Files {
         kind: Option<FileKind>,
         cancel: &Cancel,
     ) -> Result<ReadAgain, Failure> {
+        self.read_again_with(id, kind, false, cancel)
+    }
+
+    /// The same, and all indexes of the file are deleted before.
+    ///
+    /// # Errors
+    ///
+    /// `no_session`, `write_failed`, and those of [`read_again`](Self::read_again).
+    pub(crate) fn read_anew(&self, id: FileId, cancel: &Cancel) -> Result<ReadAgain, Failure> {
+        self.read_again_with(id, None, true, cancel)
+    }
+
+    fn read_again_with(
+        &self,
+        id: FileId,
+        kind: Option<FileKind>,
+        is_rebuild: bool,
+        cancel: &Cancel,
+    ) -> Result<ReadAgain, Failure> {
         loop {
             let (old, session, seat, path) = {
                 // All of one session: the file can be handed over to another one.
@@ -708,7 +752,13 @@ impl Files {
                 (old, self.current(), seat, path)
             };
             let session = session.as_ref();
-            let failure = match self.read_for((session, seat), &old, &path, kind, cancel) {
+            if is_rebuild {
+                can_be_rebuilt(session, seat.as_ref())?;
+            }
+            let how = (kind, is_rebuild);
+            let failure = match self.read_for((session, seat), &old, &path, how, cancel) {
+                // The old indexes are of no use any more, and are still there.
+                Ok(read) if is_rebuild && read.file.index_folder().is_none() => not_cleared(),
                 Ok(read) => return Ok(read),
                 Err(failure) => failure,
             };
@@ -734,7 +784,7 @@ impl Files {
         (session, seat): (Option<&Arc<Current>>, Option<Arc<Seat>>),
         old: &File,
         path: &Path,
-        kind: Option<FileKind>,
+        (kind, is_rebuild): (Option<FileKind>, bool),
         cancel: &Cancel,
     ) -> Result<ReadAgain, Failure> {
         // A link can lie there now, so where it leads is checked again.
@@ -751,7 +801,7 @@ impl Files {
             kind: Some(kind),
             given,
             session: session.cloned().zip(seat),
-            is_anew: kind != old.kind,
+            is_anew: is_rebuild || kind != old.kind,
         };
         let (file, since) = self.read(reading, cancel)?;
         let moved = match session {
@@ -762,6 +812,7 @@ impl Files {
             file,
             moved,
             session: session.cloned(),
+            is_other_kind: kind != old.kind,
         })
     }
 
@@ -890,6 +941,7 @@ impl Files {
         };
         self.shared.passes.stop();
         self.shared.watcher.stop();
+        gone.files().iter().for_each(|file| file.end_indexes());
         if self.shared.is_ending.swap(true, Ordering::AcqRel) {
             // The first call does the rest. It can hang with the disk.
             return Vec::new();
@@ -1034,9 +1086,11 @@ impl Files {
             is_closed: AtomicBool::new(false),
             session: Mutex::new(session),
             is_unkept: AtomicBool::new(is_unkept),
+            indexes: FileIndexes::default(),
             _handle: handle,
             files: Arc::downgrade(&self.shared),
         });
+        file.measure_indexes();
         Ok((file, since))
     }
 }
@@ -1139,6 +1193,15 @@ impl File {
         lock(&self.inside).get(key).and_then(Weak::upgrade)
     }
 
+    /// The container at a path, if somebody holds it.
+    fn held_track(&self, path: &protocol::ContainerPath) -> Option<Arc<Track>> {
+        if path.0.is_empty() {
+            Some(Arc::clone(&self.root))
+        } else {
+            self.held(&track::key(path))
+        }
+    }
+
     /// The number of the latest change state. 0 in phase 1.
     #[must_use]
     pub fn rev(&self) -> u64 {
@@ -1185,7 +1248,7 @@ impl File {
                     let seat = self.seat()?;
                     seat.is_piped.then_some(InputState::Ended)
                 }),
-            indexes: None,
+            indexes: self.index_bytes(),
         }
     }
 }

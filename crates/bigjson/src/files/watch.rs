@@ -311,7 +311,10 @@ impl Files {
             compare(&file.path, source.identity(), to_core(file.kind))
         };
         match state {
-            Ok(DiskState::Same) => lock(&file.disk).told = None,
+            Ok(DiskState::Same) => {
+                lock(&file.disk).told = None;
+                file.go_on_with_indexes();
+            }
             Ok(DiskState::Grown(now)) => self.grow(file, now),
             Ok(DiskState::Changed) => self.tell_disk(file, FileChange::Changed),
             Ok(DiskState::Gone) => self.tell_disk(file, FileChange::Gone),
@@ -323,23 +326,31 @@ impl Files {
     fn tell_disk(&self, file: &File, what: FileChange) {
         let source = Arc::clone(&lock(&file.disk).source);
         let can_save_as = source.is_intact().unwrap_or(false);
-        let hub = self.hub();
-        let now = Some((what, can_save_as));
-        let before = std::mem::replace(&mut lock(&file.disk).told, now);
-        if before == now || file.is_closed() {
-            return;
+        {
+            let _hub = self.hub();
+            let now = Some((what, can_save_as));
+            let before = std::mem::replace(&mut lock(&file.disk).told, now);
+            if before == now || file.is_closed() {
+                return;
+            }
         }
         tracing::info!("{:?} is {what:?} on disk", file.path);
-        if let Some(event) = file.disk_event() {
-            hub.tell_all(&event);
-        }
-        drop(hub);
-        // Once for each change that is told, and not at each look: a filter that
-        // is opened later works on what the open handle reads.
+        // Once for each change that is told, and not at each look: a filter that is opened
+        // later works on what the open handle reads. Before it is told, so that a page that
+        // opens one when it hears of the change keeps it.
         if what == FileChange::Changed {
+            file.pause_indexes();
             for track in file.tracks() {
                 self.passes().forget(&track);
             }
+        }
+        let hub = self.hub();
+        if file.is_closed() {
+            return;
+        }
+        // Only one thread looks at the file, so this is still the change of above.
+        if let Some(event) = file.disk_event() {
+            hub.tell_all(&event);
         }
     }
 
@@ -368,6 +379,9 @@ impl Files {
             });
         }
         file.grown.fetch_add(1, Ordering::AcqRel);
+        file.go_on_with_indexes();
+        // One that was too small can have become large enough.
+        file.wake_indexes();
         file.root.job().start_index(self);
     }
 }

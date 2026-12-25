@@ -302,7 +302,10 @@ fn clear_unused(app: &App) -> Result<u64, Failure> {
         // Looked at under the lock: somebody can have used it just before.
         for folder in unused_of(app, &entry, now()) {
             let before = bytes_of(&folder);
-            if let Err(error) = unsealed(&folder).clear() {
+            let fields = || unsealed(&folder).sizes().1;
+            let clear = || unsealed(&folder).clear();
+            // Nobody has them open here.
+            if let Err(error) = app.files.fields().deleting(fields, clear) {
                 tracing::warn!("Unused indexes cannot be deleted: {error}");
             }
             // One in which somebody else has put something stays.
