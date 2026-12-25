@@ -116,7 +116,7 @@ phase 2x on main
       +--> j  *  joining and acceptance
 ```
 
-**The order with phase 2z.** (1) s1, s2 and s3 of 2y are merged. (2) The two seams packages of 2z start from that `main` and are merged; meanwhile a1, c, d1, e1 and f1a of 2y run. They may, because they own only files that the seams of 2z do not change: core `src/query*`, `src/table*`, `src/save*`, `src/pass*`, their tests and benches; `src/cli.rs` and `src/main.rs`; new files of the demo. a2 and b own such files too, and start as soon as what they need is there. (3) d2, d3, e2, f1b, f2, f3 and j start from a `main` that has the seams of 2z. From then on the packages of both phases run side by side.
+**The order with phase 2z.** (1) s1, s2 and s3 of 2y are merged. (2) The two seams packages of 2z start from that `main` and are merged; meanwhile a1, c, d1, e1 and f1a of 2y run. They may, because they own only files that the seams of 2z do not change (for d1, s2 of 2y puts the lines for its benchmark into `Cargo.toml`; for e1 and f1a, their part is split off for this reason): core `src/query*`, `src/table*`, `src/save*`, `src/pass*`, their tests and benches; `src/cli.rs` and `src/main.rs`; new files of the demo. a2 and b own such files too, and start as soon as what they need is there. (3) d2, d3, e2, f1b, f2, f3 and j start from a `main` that has the seams of 2z. From then on the packages of both phases run side by side.
 
 **Handovers.** Two packages of one wave never own the same file, but for `web/test/queries/engine.ts`: s1 and s3 both create it, with the bytes that stand in "Seams". These files change hands between waves:
 
@@ -141,20 +141,20 @@ phase 2x on main
 | `web/src/demo/{server.ts,handlers/export.ts}` | s2 (listed lines) | | f1b | | |
 | `web/test/bulk.test.ts` | s2 (listed lines) | | | f3 | |
 
-**Beside phase 2z.** Phase 2z (stages, spec section 8b) is built at the same time. Its two seams packages start from a `main` that has s2 of this phase (see "The order with phase 2z"). So s2 makes every edit that this phase needs in a file of types, numbers or stored state, and no later package touches `cond`, `limits.rs`, `error.rs`, `src/protocol/`, `src/saved_sessions/`, `files.ts`, `savestate.ts`, a `limits.ts` or core `Cargo.toml` (s2 puts both `[[bench]]` in, with stubs, so d1 and b need not). These files are left. The seams of 2z change them before the 2y package named here starts; after that no package of 2z does, but for the last row:
+**Beside phase 2z.** Phase 2z (stages, spec section 8b) is built at the same time. Its two seams packages start from a `main` that has s2 of this phase (see "The order with phase 2z"). So s2 makes every edit that this phase needs in a file of types, numbers or stored state, and no later package touches `cond`, `limits.rs`, `error.rs`, `src/protocol/`, `src/saved_sessions/`, `files.ts`, `savestate.ts`, a `limits.ts` or core `Cargo.toml` (s2 puts both `[[bench]]` in, with stubs, so d1 and b need not). These files are left. The seams of 2z change them before the 2y package named here starts; after that no package of 2z does, but for the last row. The plan of 2z has the same table from its side, with what its seams leave in each file:
 
 | File | 2y | What 2y changes there | What stages may change |
 |---|---|---|---|
 | core `src/pass.rs`, `src/pass/` | d1 | One question, `Filtered::tested`, and its test; no line of `Job::run` | The test of a chain, if it is not a `RecordTest` alone |
-| `src/session/filter.rs` | d3 | An open filter keeps the name, the test and the revision of its pass, for `Taken` | `CompiledFilter::new` takes a `Chain` in place of a text: `Chain::of(text, vec![])` is a filter alone |
+| `src/session/filter.rs` | d3 | An open filter keeps the name, the test and the revision of its pass, for `Taken` | `CompiledFilter::new(files, work, chain, list)` takes a `Chain` in place of a text: `Chain::of(text, Vec::new())?` is a filter alone |
 | `src/session/requests.rs` | d2, d3 | `prefs`; two lines in the table of requests, two in the list of those that can be stopped | `open_view` with `within` |
 | `src/session/saved.rs`, `src/session/switch.rs`, `src/server.rs` | d2 | The history of queries: `change_history`, and the starred ones for a new session | `show`, which takes over the places |
 | `src/session/{analyze,export}.rs`, `src/files/profiles.rs`, `src/server/{work,testing}.rs` | d3 | The three requests; `final_profile`; a slot for typed queries | Nothing known |
 | `web/src/session.ts` | f2 | The calls of `SessionAdditions`, beside those that are there | `#open`, `setFilter`, and what a place shows |
-| `web/src/demo/server.ts`, `web/src/demo/sessions.ts`, `web/src/demo/handlers/prefs.ts` | f1b | `queries` in the settings and in a session | `within` in `handlers/view.ts`, the trees of a session |
+| `web/src/demo/server.ts`, `web/src/demo/sessions.ts`, `web/src/demo/handlers/prefs.ts` | f1b | `queries` in the settings and in a session | `within` in `handlers/view.ts`, the trees of a session; `demo/stages.ts` and `demo/handlers/stages.ts` belong to 2z alone |
 | `web/src/completion.ts` | f2 | It takes a `textarea` too; nothing changes for the filter bar | Nothing known |
 | `web/src/layout.ts`, `web/index.html`, `web/demo.html`, `web/src/help.ts` | f2, f3 | One label, one style sheet, one line for a key | The chain, the panel, new keys |
-| `web/src/bulk.ts` | f3 | The whole dialog | A line `In CHAIN` before `Where`, which goes when the filter bar is empty: `place.filter.text` can be `''` while the view is filtered. See the note in f3 |
+| `web/src/bulk.ts` | f3 | The whole dialog | A line `In <chain>` before `Where <filter>`: see the table in f3 |
 | `web/contract/`, `web/e2e/`, `README.md`, UI reference | j; s1 for section 19 | New files; `keys.spec.ts` for `Ctrl Enter`; the README | 2z has spec files of its own, also for its keys. The README, and the numbers of sections in the UI reference, are merged one after the other |
 
 `filterbar.ts`, `sidebar.ts`, `statusbar.ts` and `suggestbar.ts` are not touched by 2y. When two packages of the two phases meet in one file, the one that is merged second takes `main` into its branch before its review; the coordinator says so in the brief.
@@ -1535,7 +1535,7 @@ export declare function analyzeQuery(
 +--------------------------------------------------------------------+
 ```
 
-- **The button `Export…`** is there for every list, also without a filter. **D22.** With a filter that matches nothing it is disabled, as today. The title is `Export matching records` with a filter and `Export records` without; the line `Where …` is then `All records`.
+- **The button `Export…`** is there for every list, also without a filter. **D22.** With a filter that matches nothing it is disabled, as today. The title is `Export matching records` with a filter and `Export records` without; the line `Where …` is then `All records`. In a stage (spec section 8b) the line `In <chain>` stands there too: see f3.
 - **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.map(r => ({id: r.id}))`. It starts with the draft of this container, else with the query of its last export. Colours, errors and the completion list are those of the filter bar. An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
 - **`Start from the fields`** is enabled as soon as the profile of the container on the screen (`Place.profile`) knows a field of the record itself. A click asks for the query: `analyzeQuery('', 0, format)`, the only time that the empty text is asked for. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: the answer is `null` then, and nothing is put in. When the answer has no such completion, the field says `These records have too many fields for this. Write a query with those that you want.`
 - **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here.`
@@ -2104,7 +2104,7 @@ pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>>;
 
 - The names of a download are those of "The export dialog": `.filtered` or `.export`, then the ending of the format.
 - `events` has two broken lines: they stay in an export of JSONL without a query, and go in every other one.
-- The view of a stage (phase 2z) is a view with a filter and an empty bar. Ask the view, not the text.
+- The view of a stage (phase 2z) is a view with a filter and an empty bar. Ask the view, not the text. After the seams of 2z, `FieldIndexes.forFilter` takes a list of texts, those of the whole chain.
 
 **Done when** the four checks in `web/` pass.
 
@@ -2310,7 +2310,16 @@ What is known of `x`: the name of the first step is the record of the profile; `
 - Consumes: `queryField`, `Session.{exportMatches, previewExport, analyzeQuery, queries, starQuery, clearQueries, draftQuery}`, `Place.{queryDraft, query, profile, count}`.
 - Produces: `suggestedName` as in "Seams", in `src/paths.ts`.
 
-> **Note for the coordinator, to be filled in before this package starts.** The seams of phase 2z change `src/bulk.ts` first: a line `In CHAIN` stands before `Where …`, and `Where …` is not shown when the filter bar is empty. Copy here from the merged seams of 2z: the name of what tells the chain, the exact wording, and which test covers it. This package keeps that line and its test as they are. Until then this much holds: a list is *filtered* when its **view** has a filter, not when `place.filter.text` has a text, because the view of a stage is filtered with an empty bar.
+**What the seams of phase 2z leave in `openExport`, and what the new dialog keeps:**
+
+| The view | Title | Lines at the top |
+|---|---|---|
+| all records (`place.filter === null`) | `Export records` | `All records` |
+| a filter, no stage | `Export matching records` | `Where <filter>` |
+| a stage, empty bar | `Export matching records` | `In <chain>` |
+| a stage and a filter | `Export matching records` | `In <chain>`, then `Where <filter>` |
+
+The line `In <chain>` is `p.where-line.stage-line`, and its text comes from `wayTo` and `labelOf` of 2z's `stages.ts`. Whether a view is filtered is asked with `place.filter !== null`, and whether there is a line `Where` with `place.filter.text !== ''`. The test `the export says in which stage it is` in `bulk.test.ts` stays as it is.
 
 **First step:** the task list, `2026-12-25-bigjson-phase-2y-f3-dialog.md`.
 
@@ -2421,7 +2430,7 @@ impl Files {
 
 **Pitfalls**
 
-- After the seams of phase 2z, `CompiledFilter::new` takes a `Chain` in place of a text. A view has its chain already; a new one is `Chain::of(text, vec![])?`, which is `None` for a blank text.
+- After the seams of phase 2z, `CompiledFilter::new` takes a `Chain` in place of a text. `CompiledFilter::new(files, work, chain, list)`: a view has its filter already, also that of a stage; a new one is `Chain::of(text, Vec::new())?`, which is `None` for a blank text.
 - Nothing in a `Filter` holds the `Files`: they hold the hub, the hub the view, and the view the filter, and nothing would ever be let go. That is why `matching` gets them as a parameter.
 - A `Filter` gives its hold away when the view ends. `Taken::matching` keeps an `InUse` and the `Placed` condition: the `Slot` alone does not hold it. A query of 16 large patterns is up to 160 MiB: it is compiled once for an export and dropped with it.
 - `ByCondition` lets go of its condition at the end of a chunk (`ChunkEnd`, `is_walking`), which the track counts for its own walks. The threads of `export_made` walk through the `Track` as well: check that it holds for them.
@@ -2443,7 +2452,7 @@ impl Files {
 
 **Interfaces**
 
-- Consumes: `Command`, `ExportOptions` (e1); `Settings`, `Plan`, `Taken`, `Files::final_profile` (d3); `CompiledFilter`, `Filter::open`, with `Chain::of(text, vec![])?` of phase 2z; `Containers::find`; `cond::field_path`; `query::line_and_column`.
+- Consumes: `Command`, `ExportOptions` (e1); `Settings`, `Plan`, `Taken`, `Files::final_profile` (d3); `CompiledFilter`, `Filter::open`, with `Chain::of(text, Vec::new())?` of phase 2z; `Containers::find`; `cond::field_path`; `query::line_and_column`.
 - Produces: `pub fn run_export(options: ExportOptions) -> ExitCode` in `src/export/command.rs`, handed on by `lib.rs`. From `src/server/program.rs` it uses `printable`, `complain`, `Interrupts` and the panic hook, which get `pub(crate)` and nothing else.
 
 **What it does, in this order.**
@@ -2625,7 +2634,7 @@ Each sentence of 11a, in its order.
 
 ## Decided in the plan
 
-11a is silent on these points. Each stands until the owner says otherwise; the packages build it so.
+11a is silent on these points. The owner has agreed to them (see "Decided by the owner on 2026-12-25"); the packages build it so.
 
 | # | Point | Decided | Why |
 |---|---|---|---|
@@ -2660,11 +2669,11 @@ Each sentence of 11a, in its order.
 | D29 | History of queries | A list of its own, 200 without a star, 2 MiB of text together | Both histories must fit in one message of 40 MiB |
 | D30 | Memory of many threads | Only one record at a time may go beyond 64 MiB of made values | Otherwise 16 threads could need 16 GiB for one query that somebody has written badly; no usual query is slowed down by it |
 
-**What the spec should still say.** 11a and the rows in section 12 leave gaps, but nothing in this plan contradicts them, with one exception (the first row), so the spec was not changed. When the owner agrees with this plan, the coordinator should add:
+**What the spec should still say.** 11a and the rows in section 12 leave gaps, but nothing in this plan contradicts them, with one exception (the first row), so the spec was not changed. The owner has agreed; the coordinator adds:
 
 | Section | What is missing, in words that can be taken over |
 |---|---|
-| 11a, "In the page" | In place of "The query used last for a file is remembered": "The query exported last from a list is remembered with that list, as its filter is; a query for `orders` says nothing about the rest of its file." (D20, question 14) |
+| 11a, "In the page" | In place of "The query used last for a file is remembered": "The query exported last from a list is remembered with that list, as its filter is; a query for `orders` says nothing about the rest of its file." (D20) |
 | 4 | Core: the modules `query` (reads, analyses and runs a query) and `table` (the bytes of a format). Program: the module `export`, which the page and the command line share |
 | 11 | A name for the new file: without a filter `events.export.jsonl`, with one `events.filtered.jsonl`, each with the ending of its format. The same for a download |
 | 11a, "Formats" | "The `'` is put before texts and before the names in the first line, in CSV and TSV; never before a number, and never before the text that the user gives for values that are not there." A table without a query takes the fields of the record itself from the sample; above 1,000 it is refused; page and command say that a rare field can be missing |
@@ -2693,24 +2702,25 @@ Each sentence of 11a, in its order.
 | Fuzzing the reader of queries | Phase 5, with that of conditions. The property tests of a1 stand in until then |
 | The npm packages, a release | With the owner |
 
-## Questions for the owner
+## Decided by the owner on 2026-12-25
 
-This plan goes on with the proposed answers. Another answer changes only the packages named.
+The questions that this plan and its review left open, as the coordinator passed on the answers.
 
-| # | Question | Proposed answer | If you say no |
-|---|---|---|---|
-| 1 | In `a \|\| b`, `a && b`, `!a` and `c ? a : b`, the values `0`, `""`, `null`, `false` and "not there" count as no, as in JavaScript. Only functions that decide (`filter`, `some`, `every`, `find`) want `true`. Right? (D9, D10) | Yes: otherwise `r.name \|\| "unknown"` would silently give `false` | One table in the reference; b, f1a |
-| 2 | `==` compares lists and objects by their content, and two values that are not there are equal. In the filter bar two missing fields are not equal. May the two languages differ here? (D8) | Yes: `===` of JavaScript says so for `undefined` | One rule; b, f1a |
-| 3 | `length`, positions and `slice` count characters as people see them in most cases: `"😀".length` is 1, not 2 as in JavaScript. Right? (D6) | Yes, as `len` in the filter bar | b, f1a |
-| 4 | A `null` in a table is an empty cell, like an empty text and a missing value. Or should it be the word `null`? (D15) | Empty | One line in c and f1a |
-| 5 | The `'` against formulas is also put before column names and in TSV files, but not before the text that you give yourself for missing values: with `"-"` there, each empty cell is `-` and not `'-`. Right? (D16) | Yes | c, f1a |
-| 6 | A table without a query takes the fields of the record itself from the sample; a field that few records have can be missing, and bigjson says so. Or should it read the whole file first to find every field? (D18) | From the sample: a second read of 100 GB for a first try is too much | A pass over all names before the export: d1, d3, e2; about half a package |
-| 7 | `bigjson export` gets two options that your text does not name: `--no-guard` and `--excel`, for the two switches of the dialog. (D21) | Yes | Two options less in e1 and e2; the command then cannot write every file that the page can |
-| 8 | `Export…` is offered for every list, also without a filter. (D22) | Yes | f3 |
-| 9 | Ctrl+C during `bigjson export` ends with code 1 and leaves no file. (The server ends with 0.) | Yes: a script must see that the export is not complete | One line in e2 |
-| 10 | `bigjson export -` first copies all of standard input to the disk. An endless pipe therefore gives nothing. (D25) | Yes for this version | Reading lines as they come needs a container of its own for pipes: about one package |
-| 11 | At most 10,000,000 steps for one record, 256 KiB for a query, 16 regular expressions in it. (D5, D19) | Yes | Numbers in s2 |
-| 12 | Left out of the first version: `{[x]: 1}`, `([k, v]) => …`, `Math.max(...list)`, patterns in `split` and `replaceAll`. The errors say what to write in their place. (D4) | Yes | Each is a day's work in a1, b and f1a |
-| 13 | Your text says that the fields of the query are picked "in the same go as the filter of the bar". The plan reads each record once from the disk, but looks through its bytes twice when it matches: once for the filter, once for the query. (D23) | Yes: records that do not match cost nothing more, and the evaluator of the filter stays as it is. On 10 GB a filter alone takes about 6 seconds with 4 threads (measured earlier). So joining the two could save up to about 6 seconds when every record matches, about 0.6 when one in ten does, and nothing without a filter. This is an estimate; b measures it | The two are joined into one walk: `cond` and b, about one package |
-| 14 | Your text says that the last query is remembered "for a file". The plan remembers it for each list, as the filter: a query for `orders` does not fit the other lists of its file. A file of lines has one list, so there it is the same. (D20) | Yes, for each list | s2, d2, f2: one place in the stored state |
-| 15 | In `` `${r.first} ${r.last}` `` with one name missing, the whole text is missing, and so the field is left out or its cell is empty. JavaScript would write `Ann undefined`. Or should the missing part be nothing, `Ann `? (D12) | The whole text is missing: a half text looks right and is wrong. `${r.last ?? ""}` gives the other one | One rule; b, f1a |
+| # | Question | Answer |
+|---|---|---|
+| 1 | In `a \|\| b`, `a && b`, `!a` and `c ? a : b`, the values `0`, `""`, `null`, `false` and "not there" count as no, as in JavaScript. Only functions that decide (`filter`, `some`, `every`, `find`) want `true`. Right? (D9, D10) | Yes: otherwise `r.name \|\| "unknown"` would silently give `false` |
+| 2 | `==` compares lists and objects by their content, and two values that are not there are equal. In the filter bar two missing fields are not equal. May the two languages differ here? (D8) | Yes: `===` of JavaScript says so for `undefined` |
+| 3 | `length`, positions and `slice` count characters as people see them in most cases: `"😀".length` is 1, not 2 as in JavaScript. Right? (D6) | Yes, as `len` in the filter bar |
+| 4 | A `null` in a table is an empty cell, like an empty text and a missing value. Or should it be the word `null`? (D15) | Empty |
+| 5 | The `'` against formulas is also put before column names and in TSV files. Right? (D16) | Yes |
+| 6 | A table without a query takes the fields of the record itself from the sample; a field that few records have can be missing, and bigjson says so. Or should it read the whole file first to find every field? (D18) | From the sample: a second read of 100 GB for a first try is too much |
+| 7 | `bigjson export` gets two options that your text does not name: `--no-guard` and `--excel`, for the two switches of the dialog. (D21) | Yes |
+| 8 | `Export…` is offered for every list, also without a filter. (D22) | Yes |
+| 9 | Ctrl+C during `bigjson export` ends with code 1 and leaves no file. (The server ends with 0.) | Yes: a script must see that the export is not complete |
+| 10 | `bigjson export -` first copies all of standard input to the disk. An endless pipe therefore gives nothing. (D25) | Yes for this version |
+| 11 | At most 10,000,000 steps for one record, 256 KiB for a query, 16 regular expressions in it. (D5, D19) | Yes |
+| 12 | Left out of the first version: `{[x]: 1}`, `([k, v]) => …`, `Math.max(...list)`, patterns in `split` and `replaceAll`. The errors say what to write in their place. (D4) | Yes |
+| 13 | Your text says that the fields of the query are picked "in the same go as the filter of the bar". The plan reads each record once from the disk, but looks through its bytes twice when it matches: once for the filter, once for the query. (D23) | Yes: a matching record may be looked through twice in memory. Records that do not match cost nothing more, and the evaluator of the filter stays as it is. It is measured against acceptance point 3 (b, j). An estimate: a filter alone takes about 6 seconds for 10 GB with 4 threads, so the second look costs at most about that when every record matches, and a tenth of it when one in ten does |
+| 14 | Your text says that the last query is remembered "for a file". The plan remembers it for each list, as the filter: a query for `orders` does not fit the other lists of its file. A file of lines has one list, so there it is the same. (D20) | Yes, for each list |
+| 15 | In `` `${r.first} ${r.last}` `` with one name missing, the whole text is missing, and so the field is left out or its cell is empty. JavaScript would write `Ann undefined`. Or should the missing part be nothing, `Ann `? (D12) | The whole text is missing: a half text looks right and is wrong. `${r.last ?? ""}` gives the other one |
+| 16 | With `"-"` as the text for missing values, is an empty cell `-` or, by the rule against formulas, `'-`? (D16) | `-`: the text that the user gives is never changed |
