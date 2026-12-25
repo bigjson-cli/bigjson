@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use super::got::parts_of;
+use super::got::steps_to_write;
 use crate::cancel::Cancel;
 use crate::cond::Watch;
 use crate::limits::{CHUNK_BYTES, KIB, MIB, QUERY_MAX_STEPS};
@@ -47,11 +47,30 @@ struct State {
     waiting: usize,
 }
 
+/// What records may cost. A test has its own.
+pub(in crate::query) struct Limits {
+    /// The steps for one record.
+    steps: u64,
+    /// What one record may go over without a byte written.
+    idle: u64,
+    pub(super) heavy: Heavy,
+}
+
 /// One for the whole program: its exports share the memory, too.
-pub(super) static HEAVY: Heavy = Heavy::new();
+pub(in crate::query) static LIMITS: Limits = Limits::new(QUERY_MAX_STEPS, IDLE_MAX);
+
+impl Limits {
+    pub(in crate::query) const fn new(steps: u64, idle: u64) -> Self {
+        Self {
+            steps,
+            idle,
+            heavy: Heavy::new(),
+        }
+    }
+}
 
 impl Heavy {
-    pub(super) const fn new() -> Self {
+    const fn new() -> Self {
         Self {
             state: Mutex::new(State {
                 is_taken: false,
@@ -113,18 +132,18 @@ pub(in crate::query) struct Work<'c> {
     made: Cell<u64>,
     /// What may still be gone over without a byte written: see [`json_text_within`].
     idle: Cell<u64>,
-    heavy: &'c Heavy,
+    limits: &'c Limits,
     taken: RefCell<Option<Taken<'c>>>,
 }
 
 impl<'c> Work<'c> {
-    pub(super) fn new(cancel: &'c Cancel, heavy: &'c Heavy) -> Self {
+    pub(super) fn new(cancel: &'c Cancel, limits: &'c Limits) -> Self {
         Self {
-            watch: Watch::limited(cancel, QUERY_MAX_STEPS),
+            watch: Watch::limited(cancel, limits.steps),
             counted: Cell::new(0),
             made: Cell::new(0),
-            idle: Cell::new(IDLE_MAX),
-            heavy,
+            idle: Cell::new(limits.idle),
+            limits,
             taken: RefCell::new(None),
         }
     }
@@ -199,7 +218,7 @@ impl<'c> Work<'c> {
         let made = self.made.get().saturating_add(bytes);
         self.made.set(made);
         if made > HEAVY_ABOVE_BYTES && self.taken.borrow().is_none() {
-            *self.taken.borrow_mut() = Some(self.heavy.take(self.cancel())?);
+            *self.taken.borrow_mut() = Some(self.limits.heavy.take(self.cancel())?);
         }
         Ok(())
     }
@@ -217,9 +236,9 @@ impl<'c> Work<'c> {
     pub(super) fn json(&self, value: &Value<'_>) -> Res<Option<String>> {
         // Writing has no signal and no steps of its own. Made values share their parts, so a
         // small one can have a text without end.
-        self.spend(parts_of(value))?;
+        self.spend(steps_to_write(value))?;
         self.check()?;
-        let left = QUERY_MAX_STEPS.saturating_sub(self.counted.get());
+        let left = self.limits.steps.saturating_sub(self.counted.get());
         let most = usize::try_from(left.saturating_mul(TEXT_STEP_BYTES)).unwrap_or(usize::MAX);
         // Its size is only known when it is there. A text that makes the record heavy waits
         // with these bytes in its hands, once.

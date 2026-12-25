@@ -313,6 +313,7 @@ pub(super) fn member<'e, 'a>(got: Got<'e, 'a>, name: &str, work: &Work<'_>) -> R
         Value::Object(members) => {
             // Comparing names is quick, but there can be a million of them.
             work.spend_each(members.len() / 64)?;
+            compares_name(name, members, work)?;
             got.take(
                 |object| match object {
                     Value::Object(members) => {
@@ -361,11 +362,42 @@ fn length(value: &Value<'_>, work: &Work<'_>) -> Res<Option<usize>> {
     Ok(Some(text.chars().count()))
 }
 
+/// Counts what it takes to look for a name among those of a made object. Only names of the
+/// same length are read.
+fn compares_name(name: &str, members: &[(Cow<'_, str>, Value<'_>)], work: &Work<'_>) -> Res<()> {
+    if name.len().saturating_mul(members.len()) < KIB as usize {
+        return Ok(());
+    }
+    let alike = members
+        .iter()
+        .filter(|(other, _)| other.len() == name.len());
+    work.read(name.len().saturating_mul(alike.count()))
+}
+
+/// Counts what it takes to compare each name with so many others.
+fn compares_names<V>(names: &[(Cow<'_, str>, V)], others: usize, work: &Work<'_>) -> Res<()> {
+    let bytes: usize = names.iter().map(|(name, _)| name.len()).sum();
+    work.read(bytes.saturating_mul(others))
+}
+
+/// How many others a name is compared with when so many are sorted.
+fn others_in_sorting(count: usize) -> usize {
+    count.max(1).ilog2() as usize + 1
+}
+
+/// Sorts what has names of its own by them.
+pub(super) fn sort_by_name<V>(named: &mut [(Cow<'_, str>, V)], work: &Work<'_>) -> Res<()> {
+    compares_names(named, others_in_sorting(named.len()), work)?;
+    named.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(())
+}
+
 /// Whether an object has a member with a name. `false` for any other value.
 pub(super) fn has_member(value: &Value<'_>, name: &str, work: &Work<'_>) -> Res<bool> {
     match value {
         Value::Object(members) => {
             work.spend_each(members.len())?;
+            compares_name(name, members, work)?;
             Ok(members.iter().any(|(other, _)| other == name))
         }
         Value::Json(ValueKind::Object, raw) => {
@@ -419,15 +451,20 @@ pub(super) fn members<'a>(value: &Value<'a>, work: &Work<'_>) -> Res<Option<Memb
                 };
                 found.push((name, value_of(raw, &child)));
             }
-            Ok(Some(each_once(found)))
+            each_once(found, work).map(Some)
         }
         _ => Ok(None),
     }
 }
 
 /// Keeps each name at its first place, with its last value.
-pub(super) fn each_once(mut members: Members<'_>) -> Members<'_> {
+pub(super) fn each_once<'a>(mut members: Members<'a>, work: &Work<'_>) -> Res<Members<'a>> {
+    if members.len() < 2 {
+        return Ok(members);
+    }
     if members.len() <= FEW_NAMES {
+        // Each one with half of the others.
+        compares_names(&members, members.len().div_ceil(2), work)?;
         let mut at = 1;
         while at < members.len() {
             let first = members[..at]
@@ -441,8 +478,9 @@ pub(super) fn each_once(mut members: Members<'_>) -> Members<'_> {
                 None => at += 1,
             }
         }
-        return members;
+        return Ok(members);
     }
+    compares_names(&members, others_in_sorting(members.len()), work)?;
     let mut order: Vec<usize> = (0..members.len()).collect();
     order.sort_unstable_by(|&a, &b| members[a].0.cmp(&members[b].0).then(a.cmp(&b)));
     let mut is_gone = vec![false; members.len()];
@@ -461,12 +499,14 @@ pub(super) fn each_once(mut members: Members<'_>) -> Members<'_> {
         let mut is_gone = is_gone.into_iter();
         members.retain(|_| !is_gone.next().unwrap_or_default());
     }
-    members
+    Ok(members)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cancel::Cancel;
+    use crate::query::run::LIMITS;
 
     #[test]
     fn a_name_keeps_its_first_place_and_its_last_value() {
@@ -478,7 +518,8 @@ mod tests {
                 .enumerate()
                 .map(|(at, name)| (Cow::Owned(name), Value::Number(Number::count(at as u64))))
                 .collect();
-            let once = each_once(members);
+            let cancel = Cancel::new();
+            let once = each_once(members, &Work::new(&cancel, &LIMITS)).expect("it is little work");
             let mut found = once.iter().map(|(name, value)| match value {
                 Value::Number(number) => (name.to_string(), number.to_json()),
                 _ => panic!("{name} has lost its value"),

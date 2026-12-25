@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::cond::STACK_BYTES;
-use crate::limits::{MIB, TESTED_RECORD_MAX_BYTES};
+use crate::limits::{MIB, QUERY_MAX_STEPS, TESTED_RECORD_MAX_BYTES};
 use crate::path::PathStep;
 use crate::query::{Outputs, compile};
 use crate::save::{Made, Maker};
-use crate::table::{Form, Format, Missing, json_text};
+use crate::table::{Form, Format, IDLE_MAX, Missing, json_text};
 
 /// How long a test waits before it fails.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -581,7 +581,7 @@ fn one_heavy_record_at_a_time() {
     let small_query = read(&format!("$.map(r => \"x\".padStart({}).length)", 60 * MIB_));
     // With the signal, and without it.
     for is_stopped in [true, false] {
-        let (heavy, cancel) = (Heavy::new(), Cancel::new());
+        let (limits, cancel) = (Limits::new(QUERY_MAX_STEPS, IDLE_MAX), Cancel::new());
         let (gate, inside) = (Gate::default(), AtomicUsize::new(0));
         let (at_gate, reached) = mpsc::channel();
         let run = |query: &Query, each: &mut dyn FnMut()| {
@@ -589,7 +589,7 @@ fn one_heavy_record_at_a_time() {
                 each();
                 Ok(())
             };
-            query.run_beside(&heavy, &record(b"1"), &cancel, &mut each)
+            query.run_with(&limits, &record(b"1"), &cancel, &mut each)
         };
         thread::scope(|scope| {
             let _opens = Opens(&gate);
@@ -612,7 +612,10 @@ fn one_heavy_record_at_a_time() {
                     })
                 })
                 .collect();
-            assert!(heavy.wait_for_waiting(3, PATIENCE), "the others wait");
+            assert!(
+                limits.heavy.wait_for_waiting(3, PATIENCE),
+                "the others wait"
+            );
             // Who needs less goes on.
             assert!(matches!(run(&small_query, &mut || ()), Ok(Ran::Done)));
             assert_eq!(inside.load(Ordering::SeqCst), 0);
@@ -634,7 +637,7 @@ fn one_heavy_record_at_a_time() {
         let expected = if is_stopped { 0 } else { 3 };
         assert_eq!(inside.load(Ordering::SeqCst), expected);
         // It was given back.
-        let ran = heavy_query.run_beside(&heavy, &record(b"1"), &Cancel::new(), &mut |_, _| Ok(()));
+        let ran = heavy_query.run_with(&limits, &record(b"1"), &Cancel::new(), &mut |_, _| Ok(()));
         assert!(matches!(ran, Ok(Ran::Done)));
     }
 }
@@ -698,4 +701,265 @@ fn deep_values_fit_the_stack() {
         let (ran, outputs) = run(&query, "1");
         assert_eq!((ran, outputs.len()), (Ran::Done, 1), "{open}");
     }
+}
+
+// ------------------------------------------------------- what is counted
+
+/// How a run ends within so many steps, and its number of outputs.
+fn within(steps: u64, query: &Query, text: &str) -> (Ran, usize) {
+    let mut count = 0;
+    let ran = query.run_with(
+        &Limits::new(steps, IDLE_MAX),
+        &record(text.as_bytes()),
+        &Cancel::new(),
+        &mut |_, _| {
+            count += 1;
+            Ok(())
+        },
+    );
+    (ran.expect("nothing stops it"), count)
+}
+
+/// Whether a query comes to its end, but not within fewer steps than these.
+fn takes_at_least(steps: u64, query: &str, text: &str) -> bool {
+    on_a_thread(|| {
+        let query = read(query);
+        let ran = [steps - 1, QUERY_MAX_STEPS].map(|steps| within(steps, &query, text).0);
+        ran == [Ran::Failed, Ran::Done]
+    })
+}
+
+/// The fewest steps in which a query comes to its end.
+fn cost(query: &str, text: &str) -> u64 {
+    on_a_thread(|| {
+        let query = read(query);
+        let (mut below, mut enough) = (0, QUERY_MAX_STEPS);
+        assert_eq!(within(enough, &query, text).0, Ran::Done);
+        while enough - below > 1 {
+            let steps = below.midpoint(enough);
+            match within(steps, &query, text).0 {
+                Ran::Done => enough = steps,
+                _ => below = steps,
+            }
+        }
+        enough
+    })
+}
+
+#[test]
+fn a_test_without_steps_is_no_answer() {
+    // Each of these matches, so with too few steps the record has failed. It is never
+    // left out without a word.
+    let text = r#"{"s": "aaaa", "t": "aaaa", "o": {"a": [1, 2]}, "p": {"a": [1, 2]}, "l": [1, 2]}"#;
+    for body in [
+        "/a{3}/.test(r.s)",
+        "r.s == r.t",
+        "r.o == r.p",
+        "r.s <= r.t",
+        "r.s != 1",
+        "is(r.s, \"string\")",
+        "is(r.l, \"unique\")",
+        "is(r.l.map(x => x), \"unique\")",
+        "r.l.includes(2)",
+        "\"a\" in r.o",
+    ] {
+        let query = format!("$.filter(r => {body})");
+        let enough = cost(&query, text);
+        assert!(enough < 200, "{body}: {enough}");
+        let query = read(&query);
+        for steps in 0..enough {
+            assert_eq!(
+                within(steps, &query, text),
+                (Ran::Failed, 0),
+                "{body}: {steps}"
+            );
+        }
+        assert_eq!(within(enough, &query, text), (Ran::Done, 1), "{body}");
+    }
+}
+
+#[test]
+fn long_names_cost_what_long_texts_do() {
+    // Two names of 128 KiB that differ at their end. In the objects they are parts of the
+    // record, which cost nothing to hand on, and the texts were made before. So nothing but the
+    // comparing is counted for them.
+    let long = "x".repeat(MIB_ / 8 - 1);
+    let text =
+        format!("{{\"s\": \"{long}a\", \"t\": \"{long}b\", \"l\": [1,2,3,4,5,6,7,8,9,10,11]}}");
+    let many = "Object.fromEntries([[r.s, 1]].concat(\
+                r.l.map(x => [String(x), 1]), r.l.map(x => [\"a\" + x, 1])))"
+        .replace("\"a\" + x", "\"a\" + String(x)");
+    let made = format!(
+        "$.map(r => ({{l: r.l, s: r.s + \"\", t: r.t + \"\", js: r.s, jt: r.t, \
+         a: Object.fromEntries([[r.s, 1]]), b: Object.fromEntries([[r.t, 1]]), \
+         c: Object.fromEntries([[r.s, 1]]), many: {many}, more: {many}}}))"
+    );
+    for (body, kib) in [
+        ("p.a == p.b", 256),
+        ("p.a == p.c", 256),
+        ("p.s in p.a", 128),
+        ("p.t in p.a", 128),
+        ("p.a[p.t]", 128),
+        ("({...p.a, ...p.b})", 256),
+        // Reading the two texts costs as much.
+        ("Object.fromEntries([[p.js, 1], [p.jt, 1]])", 2 * 256),
+        // With more names than are compared one with the other.
+        ("({...p.many, ...p.many})", 6 * 256),
+        ("p.many == p.more", 5 * 256),
+    ] {
+        let query = |rounds: &str| {
+            format!("{made}.map(p => p.l{rounds}.map(x => {{ BODY }}).length)")
+                .replace("{ BODY }", body)
+        };
+        let rounds = cost(&query(""), &text) - cost(&query(".slice(0, 1)"), &text);
+        assert!(rounds >= 10 * kib, "{body}: {rounds} steps for ten rounds");
+    }
+}
+
+#[test]
+fn members_that_are_not_there_are_gone_over_too() {
+    let deep = |value: &str, rounds: &str| {
+        format!(
+            "$.map(r => [[Object.fromEntries(r.l.map((x, i) => [String(i), {value}])), \
+             \" \".padStart(997).split(\"\").reduce((a, x) => [a], 0)]]\
+             .map(p => r.l{rounds}.map(x => [[[[p[0]]]]].length).length))"
+        )
+    };
+    let text = numbers(1_000);
+    let per_round = |value: &str| {
+        let rounds = cost(&deep(value, ".slice(0, 11)"), &text);
+        (rounds - cost(&deep(value, ".slice(0, 1)"), &text)) / 10
+    };
+    assert!(per_round("1") >= 1_000);
+    assert!(per_round("undefined") >= 1_000);
+    // The same for the text of such an object.
+    let written = |rounds: &str| {
+        format!(
+            "$.map(r => [Object.fromEntries(r.l.map((x, i) => [String(i), undefined]))]\
+             .map(o => r.l{rounds}.map(x => String(o)).length))"
+        )
+    };
+    let rounds = cost(&written(".slice(0, 11)"), &text) - cost(&written(".slice(0, 1)"), &text);
+    assert!(rounds >= 10_000, "{rounds}");
+}
+
+#[test]
+fn the_whole_length_of_a_text_is_counted() {
+    let kib = 1024;
+    let long = "x".repeat(12 * MIB_);
+    let text = format!("{{\"a\": \"{long}\", \"b\": \"{long}\"}}");
+    // Picking reads both once, and comparing does it again.
+    let picked = 24 * kib;
+    for body in ["r.a == r.b", "r.a <= r.b", "[r.a] == [r.b]"] {
+        let query = format!("$.map(r => {body})");
+        assert!(takes_at_least(picked + 24 * kib, &query, &text), "{body}");
+    }
+    let query = "$.map(r => is(r.a, \"email\"))";
+    assert!(takes_at_least(picked + 12 * kib, query, &text));
+    // A text with an escape is made anew: read once more, and 32 bytes for a step.
+    let text = format!("{{\"a\": \"\\n{}\"}}", "x".repeat(MIB_));
+    assert!(takes_at_least(35 * kib, "$.map(r => r.a.length)", &text));
+    // One letter of two bytes becomes three of them.
+    let text = format!("{{\"a\": \"{}\"}}", "\u{390}".repeat(16 * 1024));
+    let more =
+        cost("$.map(r => r.a.toUpperCase())", &text) - cost("$.map(r => r.a.toLowerCase())", &text);
+    assert_eq!(more, 2 * kib);
+}
+
+#[test]
+fn no_record_pays_for_the_first_search() {
+    let query = read("$.map(r => /a/.test(r.a))");
+    assert_eq!(within(100, &query, "{\"a\": \"a\"}"), (Ran::Done, 1));
+}
+
+#[test]
+fn getting_ready_can_be_stopped() {
+    let query = read("$.map(r => /a/.test(r.a))");
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let ran = query.run(&record(b"{}"), &mut |_| Ok(()), &cancel);
+    assert!(matches!(ran, Err(Error::Cancelled)), "{ran:?}");
+    assert!(query.prepared.get().is_none(), "it was not made to its end");
+    // Another export of the same query is not harmed.
+    let ran = query.run(&record(b"{}"), &mut |_| Ok(()), &Cancel::new());
+    assert!(matches!(ran, Ok(Ran::Done)), "{ran:?}");
+}
+
+#[test]
+fn outputs_and_texts_share_what_is_gone_over() {
+    // Ten blanks in each value.
+    let text = "{\"a\": [          1], \"l\": [1, 2, 3, 4]}";
+    for query in [
+        "$.flatMap(r => r.l.map(x => r.a))",
+        "$.map(r => r.l.map(x => String(r.a)).length)",
+        "$.flatMap(r => [r.a, r.a, String(r.a), String(r.a)])",
+    ] {
+        let form = Form::new(Format::Jsonl, Missing::Omit, Vec::new());
+        let maker = Outputs::new(Arc::new(read(query)), form);
+        let make = |idle| {
+            let limits = Limits::new(QUERY_MAX_STEPS, idle);
+            let made = maker.make_within(
+                &limits,
+                &record(text.as_bytes()),
+                &mut Vec::new(),
+                &Cancel::new(),
+            );
+            made.expect("nothing stops it")
+        };
+        assert_eq!(make(39), Made::Failed, "{query}");
+        assert!(matches!(make(40), Made::Outputs(_)), "{query}");
+    }
+}
+
+// ----------------------------------------------------------- small rules
+
+#[test]
+fn made_objects_are_equal_by_name() {
+    let text = r#"{"a": 1, "b": 2}"#;
+    for (body, result) in [
+        ("({a: 1}) == ({b: 1})", "false"),
+        ("({a: 1}) == ({a: 1})", "true"),
+        ("({a: 1, b: 2}) == ({b: 2, a: 1})", "true"),
+        ("({a: 1, b: 2}) == ({a: 1, c: 2})", "false"),
+        ("({...r}) == ({b: r.b, a: r.a})", "true"),
+        ("({a: r.x}) == ({b: r.x})", "false"),
+    ] {
+        gives(&format!("$.map(r => {body})"), text, &[result]);
+    }
+}
+
+#[test]
+fn the_last_of_two_members_counts_everywhere() {
+    let text = r#"{"o": {"a": 1, "b": 2, "\u0061": 3}, "t": "{\"a\": 1, \"a\": 3}"}"#;
+    for query in [
+        "$.map(r => r.o.a)",
+        "$.map(r => r.o).map(o => o.a)",
+        "$.map(r => [r.o][0][\"a\"])",
+        "$.map(r => JSON.parse(r.t).a)",
+        "$.map(r => ({...r.o}).a)",
+    ] {
+        gives(query, text, &["3"]);
+    }
+}
+
+#[test]
+fn numbers_beyond_a_double() {
+    let text = r#"{"big": -1e400, "small": 1e-400, "t": "-1e400"}"#;
+    for body in [
+        "r.big - 1",
+        "-r.big",
+        "r.big * 2",
+        "Math.min(r.big, 1)",
+        "Math.floor(r.big)",
+        "Math.abs(r.big)",
+        "Number(r.t)",
+    ] {
+        gives(&format!("$.map(r => {body})"), text, &["undefined"]);
+    }
+    gives("$.map(r => Math.max(r.big, 1))", text, &["1"]);
+    gives(
+        "$.map(r => [r.big, !r.small, r.small || 5, r.small ? 1 : 2])",
+        text,
+        &["[-1e400,true,5,2]"],
+    );
 }

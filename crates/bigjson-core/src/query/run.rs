@@ -21,7 +21,6 @@ use self::eval::Run;
 use self::got::{Got, Held};
 use self::places::{Places, plain_objects};
 use self::read::{add_items, is_list, is_true};
-use self::work::{HEAVY, Heavy};
 use super::tree::{Expr, Node, StepKind, Tree};
 use super::{Query, Value};
 use crate::cancel::Cancel;
@@ -31,7 +30,7 @@ use crate::pass::Candidate;
 use crate::scan::Picker;
 
 pub(super) use self::got::parts_of;
-pub(super) use self::work::{Res, Stop, Work};
+pub(super) use self::work::{LIMITS, Limits, Res, Stop, Work};
 
 /// How the run on a record has ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,26 +54,35 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
-    fn new(tree: &Tree) -> Self {
+    fn new(tree: &Tree, cancel: &Cancel) -> Res<Self> {
         for step in &tree.steps {
-            warm_up(&step.function.body);
+            warm_up(&step.function.body, cancel)?;
         }
         let places = Places::of(tree);
-        Self {
+        Ok(Self {
             picker: Picker::new(&places.paths),
             places,
             plain_objects: plain_objects(tree),
-        }
+        })
     }
 }
 
 /// The first search of a pattern costs more than the others. No record has to pay for it.
-fn warm_up(node: &Node) {
+/// The largest pattern takes about a tenth of a second, so the signal is asked before each.
+fn warm_up(node: &Node, cancel: &Cancel) -> Res<()> {
     if let Expr::Matches(pattern, _) = &node.expr {
-        let cancel = Cancel::new();
-        pattern.search.is_match("", &Watch::new(&cancel));
+        if cancel.is_cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        pattern.search.is_match("", &Watch::new(cancel));
     }
-    node.each_child(&mut warm_up);
+    let mut ended = Ok(());
+    node.each_child(&mut |child| {
+        if ended.is_ok() {
+            ended = warm_up(child, cancel);
+        }
+    });
+    ended
 }
 
 impl Query {
@@ -94,7 +102,7 @@ impl Query {
         cancel: &Cancel,
     ) -> Result<Ran, Error> {
         let mut refused = None;
-        let ran = self.run_with(record, cancel, &mut |output, _| {
+        let ran = self.run_with(&LIMITS, record, cancel, &mut |output, _| {
             each(output).map_err(|error| {
                 refused = Some(error);
                 Stop::Refused
@@ -106,20 +114,11 @@ impl Query {
         }
     }
 
-    /// The same for somebody who can end it, and who gets the work of the record too.
+    /// The same within other limits, for somebody who can end it, and who gets the work of
+    /// the record too.
     pub(super) fn run_with(
         &self,
-        record: &Candidate<'_>,
-        cancel: &Cancel,
-        each: &mut dyn FnMut(&Value<'_>, &Work<'_>) -> Res<()>,
-    ) -> Result<Ran, Error> {
-        self.run_beside(&HEAVY, record, cancel, each)
-    }
-
-    /// The same with the lock for heavy records.
-    fn run_beside(
-        &self,
-        heavy: &Heavy,
+        limits: &Limits,
         record: &Candidate<'_>,
         cancel: &Cancel,
         each: &mut dyn FnMut(&Value<'_>, &Work<'_>) -> Res<()>,
@@ -127,7 +126,15 @@ impl Query {
         let Some(text) = record.text else {
             return Ok(Ran::Failed);
         };
-        let prepared = self.prepared.get_or_init(|| Prepared::new(&self.tree));
+        let prepared = match self.prepared.get() {
+            Some(prepared) => prepared,
+            None => {
+                // Several threads can come here at once. They share the work for the patterns,
+                // and the rest is little.
+                let made = Prepared::new(&self.tree, cancel).map_err(|_| Error::Cancelled)?;
+                self.prepared.get_or_init(|| made)
+            }
+        };
         let paths = prepared.places.paths.len();
         let mut few = [None; FEW];
         let mut many;
@@ -137,7 +144,7 @@ impl Query {
             many = vec![None; paths];
             &mut many[..]
         };
-        let work = Work::new(cancel, heavy);
+        let work = Work::new(cancel, limits);
         let picked = prepared.picker.pick_within(text, found, cancel);
         if picked.ok_or(Error::Cancelled)?.is_err() {
             return Ok(Ran::Broken);

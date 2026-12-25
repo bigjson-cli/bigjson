@@ -157,7 +157,9 @@ impl Measure {
             Value::List(items) => items.iter().for_each(|item| self.add(item, &mut size)),
             Value::Object(members) => {
                 for (_, value) in members.iter() {
-                    if !matches!(value, Value::Missing) {
+                    if matches!(value, Value::Missing) {
+                        self.seen += 1;
+                    } else {
                         self.add(value, &mut size);
                     }
                 }
@@ -190,6 +192,13 @@ fn levels_of(value: &Value<'_>, work: &Work<'_>) -> Res<usize> {
 /// it is written. Each takes at least two bytes.
 pub(in crate::query) fn parts_of(value: &Value<'_>) -> u64 {
     Measure::default().size(value).parts
+}
+
+/// The steps for going over a value to write it: its parts, and members that are not there.
+pub(super) fn steps_to_write(value: &Value<'_>) -> u64 {
+    let mut measure = Measure::default();
+    let parts = measure.size(value).parts;
+    parts.max(measure.seen)
 }
 
 /// The names that hold at a place of the text, from the inside.
@@ -229,14 +238,14 @@ impl<'f, 'e, 'a> Names<'f, 'e, 'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::work::Heavy;
     use super::*;
     use crate::cancel::Cancel;
+    use crate::query::run::LIMITS;
 
     #[test]
     fn levels_count_a_shared_part_once() {
-        let (cancel, heavy) = (Cancel::new(), Heavy::new());
-        let work = Work::new(&cancel, &heavy);
+        let cancel = Cancel::new();
+        let work = Work::new(&cancel, &LIMITS);
         let list = |items| Value::List(Rc::new(items));
         let shared = (0..60).fold(list(vec![]), |inner, _| list(vec![inner.clone(), inner]));
         assert_eq!(levels_of(&shared, &work), Ok(61));

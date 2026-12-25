@@ -226,6 +226,6 @@ fn from_entries<'e, 'a>(got: &Got<'e, 'a>, work: &Work<'_>) -> Res<Got<'e, 'a>> 
     if !is_right {
         return Ok(Got::missing());
     }
-    let made = Value::Object(Rc::new(each_once(made)));
+    let made = Value::Object(Rc::new(each_once(made, work)?));
     Got::made(made, inside.saturating_sub(1), work)
 }

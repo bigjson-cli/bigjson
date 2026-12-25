@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::Query;
-use super::run::{Ran, Stop, parts_of};
+use super::run::{LIMITS, Limits, Ran, Stop, parts_of};
 use crate::cancel::Cancel;
 use crate::error::Error;
 use crate::limits::QUERY_OUTPUT_MAX_BYTES;
@@ -43,6 +43,48 @@ impl Outputs {
             form,
         }
     }
+
+    /// Makes the outputs of a record within these limits.
+    pub(super) fn make_within(
+        &self,
+        limits: &Limits,
+        record: &Candidate<'_>,
+        out: &mut Vec<u8>,
+        cancel: &Cancel,
+    ) -> Result<Made, Error> {
+        let start = out.len();
+        let mut left = usize::try_from(QUERY_OUTPUT_MAX_BYTES).unwrap_or(usize::MAX);
+        let mut count = 0;
+        let ran = self
+            .query
+            .run_with(limits, record, cancel, &mut |output, work| {
+                // Writing has no signal of its own.
+                work.check()?;
+                // What cannot fit is not begun: it can take seconds to find that out. A cell can
+                // be empty, so this says nothing about a row.
+                if self.counts_parts && parts_of(output).saturating_mul(2) > left as u64 {
+                    return Err(Stop::Failed);
+                }
+                let before = out.len();
+                match work.with_idle(|idle| self.form.write_within(output, out, left, idle)) {
+                    Written::Yes => {
+                        left -= out.len() - before - self.around;
+                        count += 1;
+                        Ok(())
+                    }
+                    Written::LeftOut => Ok(()),
+                    Written::TooLarge => Err(Stop::Failed),
+                }
+            });
+        let made = match ran {
+            Ok(Ran::Done) => return Ok(Made::Outputs(count)),
+            Ok(Ran::Broken) => Ok(Made::Broken),
+            Ok(Ran::Failed) => Ok(Made::Failed),
+            Err(error) => Err(error),
+        };
+        out.truncate(start);
+        made
+    }
 }
 
 impl Maker for Outputs {
@@ -56,35 +98,6 @@ impl Maker for Outputs {
         out: &mut Vec<u8>,
         cancel: &Cancel,
     ) -> Result<Made, Error> {
-        let start = out.len();
-        let mut left = usize::try_from(QUERY_OUTPUT_MAX_BYTES).unwrap_or(usize::MAX);
-        let mut count = 0;
-        let ran = self.query.run_with(record, cancel, &mut |output, work| {
-            // Writing has no signal of its own.
-            work.check()?;
-            // What cannot fit is not begun: it can take seconds to find that out. A cell can
-            // be empty, so this says nothing about a row.
-            if self.counts_parts && parts_of(output).saturating_mul(2) > left as u64 {
-                return Err(Stop::Failed);
-            }
-            let before = out.len();
-            match work.with_idle(|idle| self.form.write_within(output, out, left, idle)) {
-                Written::Yes => {
-                    left -= out.len() - before - self.around;
-                    count += 1;
-                    Ok(())
-                }
-                Written::LeftOut => Ok(()),
-                Written::TooLarge => Err(Stop::Failed),
-            }
-        });
-        let made = match ran {
-            Ok(Ran::Done) => return Ok(Made::Outputs(count)),
-            Ok(Ran::Broken) => Ok(Made::Broken),
-            Ok(Ran::Failed) => Ok(Made::Failed),
-            Err(error) => Err(error),
-        };
-        out.truncate(start);
-        made
+        self.make_within(&LIMITS, record, out, cancel)
     }
 }

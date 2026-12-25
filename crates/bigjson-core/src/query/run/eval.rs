@@ -268,7 +268,7 @@ impl<'a> Run<'_, 'a> {
             }
         }
         if self.plain_objects.binary_search(&start).is_err() {
-            made = each_once(made);
+            made = each_once(made, self.work)?;
         }
         Got::made(Value::Object(Rc::new(made)), inside, self.work)
     }

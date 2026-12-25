@@ -9,7 +9,9 @@ use std::rc::Rc;
 
 use super::eval::{Run, Scope};
 use super::got::{Got, Held};
-use super::read::{from_number, has_member, is_list, is_object, kids, members, number, text};
+use super::read::{
+    from_number, has_member, is_list, is_object, kids, members, number, sort_by_name, text,
+};
 use super::work::{Res, Work};
 use crate::cond::{self, Arithmetic, Kind, Number, Val};
 use crate::kind::ValueKind;
@@ -216,8 +218,8 @@ fn equal_so_far<'v, 'a>(
         if a.len() != b.len() {
             return Ok(false);
         }
-        a.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-        b.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        sort_by_name(&mut a, work)?;
+        sort_by_name(&mut b, work)?;
         for ((name, a), (other, b)) in a.into_iter().zip(b) {
             if name != other {
                 return Ok(false);
