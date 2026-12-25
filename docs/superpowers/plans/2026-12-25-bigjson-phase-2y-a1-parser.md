@@ -25,6 +25,8 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - `/a/.test` without a `(` is `Missing "("`; a pattern before anything else is `A regular expression can stand only in /…/.test(text)`.
 - `...x` in a list of a table is no fixed list, whatever `x` is: rule 4 of section 12.1 does not name it.
 
+Tasks 3 and 4 are committed in the other order: the error cases ask for the columns of tables, so they pass only when both are there.
+
 ## Task 1: tokens
 
 Files: `src/query/lexer.rs`.

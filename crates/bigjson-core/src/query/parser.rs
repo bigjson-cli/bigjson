@@ -1994,6 +1994,173 @@ mod tests {
         "/a/.test(",
     ];
 
+    // ---------------------------------------------------------- errors
+
+    /// What the cases leave out. The place is that of the first `«…»`, which is taken out of
+    /// the text; `«»` at the end is the end of the text.
+    #[test]
+    fn errors_that_no_case_shows() {
+        let steps = "Expected .filter(…), .map(…) or .flatMap(…)";
+        let no_function = "Expected a function such as r => r.id";
+        let plain_names = "A function takes plain names, such as r => r.id";
+        let only =
+            "A function can stand only in map, filter, flatMap, some, every, find and reduce";
+        let set = "Nothing can be set in a query. Use == to compare";
+        let kind_of = "Use is(x, \"string\") in place of typeof";
+        let pattern = "A regular expression can stand only in /…/.test(text)";
+        let no_statements = |word: &str| {
+            format!("\"{word}\" is not part of this language: a query has no statements")
+        };
+        let hyphen = |name: &str, path: &str| {
+            format!("Unknown name \"{name}\". Write {path} for a name with a hyphen")
+        };
+        for (text, message) in [
+            // Steps.
+            (
+                "«$line».map(r => r)",
+                "Expected a query such as $.map(r => r.id)",
+            ),
+            ("$«?.»map(r => r)", steps),
+            ("$.«(»r => r)", steps),
+            (
+                "$.«$»(r => r)",
+                "\"$\" is no step. The steps are filter, map and flatMap, and each works on one record by itself",
+            ),
+            (
+                "$.map(r => r)«?.»map(r => r)",
+                "Unexpected \"?.\" after the end of the query",
+            ),
+            (
+                "$.map(r => r) «=» 1",
+                "Unexpected \"=\" after the end of the query",
+            ),
+            ("$.map«;»", "Missing \"(\""),
+            ("$.map(«»", no_function),
+            // Functions.
+            (
+                "$.map(«function» (r) { return r })",
+                &no_statements("function"),
+            ),
+            (
+                "$.map(r => r.l.map(«async» x => x))",
+                &no_statements("async"),
+            ),
+            ("$.map(«Number»(1))", no_function),
+            ("$.map(«Math».pow)", no_function),
+            ("$.map(«...»f)", no_function),
+            ("$.map(«typeof» r)", no_function),
+            (
+                "$.map(«is»)",
+                "Write a function here, such as x => Number(x)",
+            ),
+            (
+                "$.map(r => r.l.reduce(«Math.max», 0))",
+                "Write a function here, such as x => Number(x)",
+            ),
+            ("$.map(r => r.l.map(«=» 1))", set),
+            ("$.map(«$» => 1)", plain_names),
+            ("$.map((r, «)» => 1)", plain_names),
+            ("$.map(r => r.l.map((x«;» i) => 1))", plain_names),
+            ("$.map(r => r.l.map((x«=»1) => x))", plain_names),
+            ("$.map((r, «if») => 1)", &no_statements("if")),
+            (
+                "$.map(r => r.l.reduce((«a, b, c, d») => a))",
+                "This function takes two or three names: the result so far, the item and its position",
+            ),
+            ("$.map(r => «()» => 1)", only),
+            ("$.map(r => 1 + «x» => x)", only),
+            (
+                "$.map(r => «{»a} => 1)",
+                "Put ( ) around the object: r => ({ … })",
+            ),
+            ("$.map(r => Number(«x» => x))", only),
+            // Operators.
+            (
+                "$.map(r => 1 < 2 «in» r)",
+                "Put ( ) around one of the comparisons",
+            ),
+            (
+                "$.map(r => r || r && r «??» r)",
+                "Put ( ) around \"??\" or around \"&&\"",
+            ),
+            ("$.map(r => r.a -«»", "Expected a value after \"-\""),
+            ("$.map(r => «in» r)", "Expected a value after \"=>\""),
+            ("$.map(r => r.a «--» r.b)", set),
+            ("$.map(r => «=» 1)", set),
+            ("$.map(r => r ? 1 «=» 2)", set),
+            ("$.map(r => r.«=» 1)", set),
+            ("$.map(r => [1 «|» 2])", "Unexpected \"|\""),
+            ("$.map(r => r.a + «;»)", "Unexpected \";\""),
+            ("$.map(r => (r.a «typeof»))", kind_of),
+            ("$.map(r => `${r «instanceof» Array}`)", kind_of),
+            ("$.map(r => r.a «if» r.b)", "Missing \")\""),
+            ("$.map(r => r.a ? «:» 1)", "Expected a value after \"?\""),
+            // Members and methods.
+            ("$.map(r => r«?.»(1))", "Expected a name after \".\""),
+            ("$.map(r => r«.»[0])", "Expected a name after \".\""),
+            ("$.map(r => r[«»", "Expected a value after \"[\""),
+            ("$.map(r => r[0«)»)", "Missing \"]\""),
+            // Texts and patterns.
+            ("$.map(r => `${r«:»1}`)", "Missing \"}\""),
+            ("$.map(r => «/a/i»)", pattern),
+            ("$.map(r => «/a/»?.test(r))", pattern),
+            ("$.map(r => «/a/».exec(r))", pattern),
+            ("$.map(r => /a/.test«)»", "Missing \"(\""),
+            (
+                "$.map(r => /a/.«test»(r, 1))",
+                "\"test\" is written /…/.test(s)",
+            ),
+            // Lists and objects.
+            ("$.map(r => [...«]»)", "Expected a value after \"...\""),
+            ("$.map(r => [«»", "Expected a value after \"[\""),
+            ("$.map(r => ({a: «}»))", "Expected a value after \":\""),
+            ("$.map(r => ({a «=» 1}))", set),
+            ("$.map(r => ({«=» 1}))", set),
+            ("$.map(r => ({a«(»b) {}}))", "Missing \":\""),
+            ("$.map(r => ({«x»}))", "Unknown name \"x\"."),
+            ("$.map(r => ({$foo«}»))", "Missing \":\""),
+            ("$.map(r => ({\"$line\"«}»))", "Missing \":\""),
+            ("$.map(r => ({let«,» r}))", "Missing \":\""),
+            ("$.map(r => ({a: 1«»", "Missing \"}\""),
+            ("$.map(r => ({«/a/»: 1}))", "Unexpected \"/a/\""),
+            // Words.
+            ("$.map(r => «r»(1))", "Unknown function \"r\"."),
+            (
+                "$.map(r => «$foo»(1))",
+                "Unknown field \"$foo\". Use $line, $key, $bytes",
+            ),
+            ("$.map(r => Number«.»a)", "Missing \"(\""),
+            ("$.map(r => «Math»?.floor(1))", "Unknown function \"Math\"."),
+            (
+                "$.map(r => is(r, «`string`»))",
+                "\"is\" needs a type in quotes, such as \"string\"",
+            ),
+            ("$.map(r => is(«x» => 1, 2, 3))", only),
+            ("$.map(r => («{a}») => 1)", only),
+            ("$.map(r => r.trim()«(»1))", "Missing \")\""),
+            // Names with a hyphen.
+            (
+                "$.map(r => r.x-«request»-id-2 + 1)",
+                &hyphen("request", "r[\"x-request-id-2\"]"),
+            ),
+            ("$.map(r => r.l[0]?.a-«b»)", &hyphen("b", "r.l[0][\"a-b\"]")),
+            (
+                "$.map(r => (r.a)\n .b-«c» -d)",
+                &hyphen("c", "(r.a)[\"b-c\"]"),
+            ),
+            ("$.map(r => r.trim()-«b»)", "Unknown name \"b\"."),
+            ("$.map(r => r-«b»)", "Unknown name \"b\"."),
+            ("$.map(r => r.a- «b»)", "Unknown name \"b\"."),
+        ] {
+            let (before, rest) = text.split_once('«').expect("a place");
+            let (inside, after) = rest.split_once('»').expect("its end");
+            let start = before.encode_utf16().count();
+            let place = Some((start, start + inside.encode_utf16().count()));
+            let query = format!("{before}{inside}{after}");
+            assert_eq!(error(&query), (message.to_owned(), place), "{query}");
+        }
+    }
+
     #[test]
     fn the_sound_queries_are_sound() {
         for query in QUERIES {
