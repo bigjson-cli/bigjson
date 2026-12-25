@@ -6,6 +6,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, type DemoSession, Stepper } from '../src/demo/server.ts';
 import type { FileTab, TabPlace } from '../src/files.ts';
 import type { ContainerPath, SessionStage, SessionView, ViewSpec } from '../src/protocol/index.ts';
+import { placesFor, viewOf } from '../src/savestate.ts';
 import { Session } from '../src/session.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { noteChains } from './chains.ts';
@@ -545,6 +546,88 @@ describe.each([
     expect(session.saved?.changed).toEqual([NUMBERS]);
     await session.createSession('mine', 'current');
     expect(session.saved?.changed).toBeUndefined();
+  });
+
+  it('a place keeps its query', async () => {
+    const shown = await show({}, (backend) => {
+      backend.reply = ({ op }) =>
+        op === 'export' ? { records: 1, skipped: 0, failed: 0, download: 'x' } : undefined;
+    });
+    const { session, backend, file } = shown;
+    const { signal } = new AbortController();
+    const { sent, pass } = await clock(backend);
+    // What was only typed stays in the tab.
+    session.draftQuery('$.map(r => r.n');
+    await pass(20_000);
+    expect(session.place).toMatchObject({ queryDraft: '$.map(r => r.n', query: null });
+    expect(sent.flatMap(({ view }) => view.places).filter((place) => 'query' in place)).toEqual([]);
+    sent.length = 0;
+
+    const query = '$.map(r => r.n)';
+    session.draftQuery(query);
+    const exported = session.exportMatches({ format: 'jsonl', query }, signal);
+    await pass(100);
+    await exported;
+    await pass(20_000);
+    expect(sent).toHaveLength(1);
+    const inList = (places: SessionView['places']) => places.filter(({ query }) => query !== undefined);
+    expect(inList(sent[0]?.view.places ?? [])).toMatchObject([{ file: DOCUMENT, container: listA, query }]);
+
+    session.zoomTo([]);
+    await pass(100);
+    expect(session.place).toMatchObject({ path: [], queryDraft: '', query: null });
+    session.draftQuery('$.map(r => r)');
+    session.zoomTo(listA);
+    await pass(100);
+    expect(session.place).toMatchObject({ queryDraft: query, query });
+    const view = viewOf(session.files, file(DOCUMENT));
+    expect(inList(placesFor(view, DOCUMENT))).toMatchObject([{ container: listA, query }]);
+
+    // The next export went without one, and the session forgets it.
+    await pass(20_000);
+    sent.length = 0;
+    const again = session.exportMatches({ format: 'jsonl' }, signal);
+    await pass(100);
+    await again;
+    expect(session.place).toMatchObject({ queryDraft: query, query: null });
+    await pass(20_000);
+    expect(sent).toHaveLength(1);
+    expect(inList(sent[0]?.view.places ?? [])).toEqual([]);
+  });
+
+  it('queries follow the session', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    const id = await shown.idOf('empty');
+    let prefs: object = failure('internal');
+    backend.reply = ({ op }) => (op === 'prefs.get' ? prefs : undefined);
+    const answer = (text: string) => ({ history: [], queries: [{ text, starred: false }] });
+    prefs = answer('$.map(r => r.work)');
+    expect(await session.queries()).toMatchObject([{ text: '$.map(r => r.work)' }]);
+    prefs = failure('internal');
+    const told = vi.fn();
+    session.on('history', told);
+    await session.openSession(id);
+    expect(told).toHaveBeenCalled();
+    expect(await session.queries()).toEqual([]); // not those of the session before
+    prefs = answer('$.map(r => r.empty)');
+    expect(await session.queries()).toMatchObject([{ text: '$.map(r => r.empty)' }]);
+  });
+
+  it('a query does not go into the history of another session', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    const id = await shown.idOf('empty');
+    backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
+    const { signal } = new AbortController();
+    const exported = session.exportMatches({ format: 'jsonl', query: '$.map(r => r.n)' }, signal);
+    await session.openSession(id, true);
+    expect(session.saved?.name).toBe('empty');
+    const answer = { records: 1, skipped: 0, failed: 0, download: 'x' };
+    backend.push({ re: backend.requests('export')[0]?.id, ...answer });
+    expect(await exported).toMatchObject(answer);
+    await settle();
+    expect(backend.requests('prefs.set')).toEqual([]);
   });
 
   it('a view says of which session it is', async () => {

@@ -7,8 +7,16 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
 import type { LineKind, LineRef, Place } from '../src/files.ts';
 import { keyOf } from '../src/folds.ts';
-import type { OpenFile, Prefs, ProfileGetAnswer, RecordId, ValuePath } from '../src/protocol/index.ts';
-import { type GoTarget, Session } from '../src/session.ts';
+import type {
+  HistoryEntry,
+  OpenFile,
+  Prefs,
+  ProfileGetAnswer,
+  RecordId,
+  RequestMessage,
+  ValuePath,
+} from '../src/protocol/index.ts';
+import { type ExportSettings, type GoTarget, Session } from '../src/session.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
 
@@ -609,6 +617,203 @@ describe('copying', () => {
       await session.copyText(Promise.resolve('x'));
     }
     expect(notices).toEqual(['Copied', tooLong, byBrowser, tooLong, byBrowser]);
+  });
+});
+
+describe('exports with queries', () => {
+  const QUERY = '$.map(r => r.a)';
+  const WRITTEN = { records: 2, skipped: 0, failed: 0, download: 'x' };
+  const never = new AbortController().signal;
+  const without = ({ id: _, op: __, ...fields }: RequestMessage) => fields;
+
+  /** Each request to do with queries is answered by hand. */
+  async function page(answers: Record<string, object | 'hold'> = {}) {
+    const all: Record<string, object | 'hold'> = { export: WRITTEN, 'prefs.set': {}, ...answers };
+    const shown = await start({ samples: [events] }, (backend) => {
+      backend.reply = ({ op }) => all[op];
+    });
+    const { backend, session } = shown;
+    const view = session.place?.windows?.view.id;
+    const used = () => backend.requests('prefs.set').map(({ id: _, op: __, ...change }) => change);
+    return { ...shown, answers: all, view, used };
+  }
+
+  it('an export sends its settings', async () => {
+    const { session, backend, view } = await page();
+    const settings: ExportSettings[] = [
+      { format: 'jsonl' },
+      { format: 'json', query: QUERY },
+      { format: 'jsonl', query: QUERY, missing: 'omit' },
+      { format: 'csv', query: QUERY, missing: { value: '1.0' }, guard: false, excel: true },
+    ];
+    for (const one of settings) await session.exportMatches(one, never);
+    await session.exportMatches({ format: 'tsv', path: '/tmp/a.tsv', overwrite: true }, never);
+    await session.exportMatches({ format: 'csv', guard: true, excel: false }, never);
+    expect(backend.requests('export').map(without)).toEqual([
+      ...settings.map((one) => ({ view, ...one })),
+      { view, format: 'tsv', path: '/tmp/a.tsv', overwrite: true },
+      { view, format: 'csv' },
+    ]);
+  });
+
+  it('a query that was used goes into the history', async () => {
+    const { session, backend, answers, used, notices } = await page();
+    const told = vi.fn();
+    session.on('history', told);
+    await session.exportMatches({ format: 'jsonl', query: QUERY }, never);
+    await settle();
+    expect(used()).toEqual([{ key: 'queryUse', value: QUERY }]);
+    expect(told).toHaveBeenCalledOnce();
+
+    answers.export = failure('query');
+    const refused = session.exportMatches({ format: 'jsonl', query: '$.map(r => x)' }, never);
+    await expect(refused).rejects.toMatchObject({ code: 'query' });
+    answers.export = 'hold';
+    const stop = new AbortController();
+    const stopped = session.exportMatches({ format: 'jsonl', query: '$.map(r => r.b)' }, stop.signal);
+    stop.abort();
+    expect(backend.requests('cancel')).toHaveLength(1);
+    const { id: re } = backend.requests('export').at(-1) as RequestMessage;
+    backend.push({ ...failure('cancelled'), re });
+    await expect(stopped).rejects.toMatchObject({ code: 'cancelled' });
+    // What the reference calls no query.
+    answers.export = WRITTEN;
+    await session.exportMatches({ format: 'jsonl' }, never);
+    for (const none of [
+      '',
+      ' \n\t',
+      '$',
+      ' $ ',
+      '// all of them\n$ /* as they are */',
+      '/* $.map(r => r) */',
+    ]) {
+      await session.exportMatches({ format: 'jsonl', query: none }, never);
+      expect(session.place?.query, none).toBeNull();
+    }
+    await settle();
+    expect(used()).toHaveLength(1);
+    expect(notices).toEqual([]);
+    await session.exportMatches({ format: 'jsonl', query: `// $\n${QUERY}` }, never);
+    expect(session.place?.query).toBe(`// $\n${QUERY}`);
+  });
+
+  it('an export whose place is gone leaves no query', async () => {
+    const { session, backend, used } = await page({ export: 'hold' });
+    const place = session.place;
+    const exported = session.exportMatches({ format: 'jsonl', query: QUERY }, never);
+    await session.close(session.active as NonNullable<typeof session.active>);
+    expect(session.place).toBeNull();
+    backend.push({ re: backend.requests('export')[0]?.id, ...WRITTEN });
+    expect(await exported).toMatchObject(WRITTEN);
+    await settle();
+    expect(place?.query).toBeNull();
+    expect(used()).toEqual([]);
+  });
+
+  it('a newer preview stops the older one', async () => {
+    const { session, backend, answers, view } = await page({ 'export.preview': 'hold' });
+    const older = session.previewExport({ format: 'jsonl', query: '$.map(r => r)' });
+    const newer = session.previewExport({
+      ...{ format: 'csv', query: QUERY, missing: { value: 'null' }, guard: true, excel: true },
+    });
+    expect(await older).toBeNull();
+    const [first, second] = backend.requests('export.preview');
+    expect(backend.requests('cancel').map(({ target }) => target)).toEqual([first?.id]);
+    // The mark for Excel is no part of a preview.
+    expect(without(second as RequestMessage)).toEqual({
+      ...{ view, format: 'csv', query: QUERY, missing: { value: 'null' } },
+    });
+    const answer = { text: 'a\r\n', outputs: 0, looked: 0, skipped: 0, failed: 0, end: 'all' };
+    backend.push({ re: first?.id, ...answer, text: 'old' });
+    backend.push({ re: second?.id, ...answer });
+    expect(await newer).toMatchObject(answer);
+
+    // One that has its answer is not stopped.
+    answers['export.preview'] = failure('query');
+    await expect(session.previewExport({ format: 'jsonl', query: '$.x' })).rejects.toBeInstanceOf(
+      RequestError,
+    );
+    expect(backend.count('cancel')).toBe(1);
+    const failed = session.previewExport({ format: 'jsonl', guard: false });
+    await expect(failed).rejects.toMatchObject({ code: 'query' });
+    expect(without(backend.requests('export.preview').at(-1) as RequestMessage)).toEqual({
+      ...{ view, format: 'jsonl', guard: false },
+    });
+    await session.close(session.active as NonNullable<typeof session.active>);
+    await expect(session.previewExport({ format: 'jsonl' })).rejects.toMatchObject({ code: 'not_open' });
+  });
+
+  it('the analysis of a query is not that of the filter', async () => {
+    const empty = { tokens: [], error: null, completions: [] };
+    const { session, backend, answers } = await page({ analyze: 'hold', 'query.analyze': 'hold' });
+    const filter = session.analyze('n', 1);
+    const older = session.analyzeQuery('$', 1, 'jsonl');
+    const newer = session.analyzeQuery('$.', 2, 'csv');
+    backend.push({ re: backend.requests('analyze')[0]?.id, ...empty });
+    expect(await filter).toMatchObject(empty);
+    const [first, second] = backend.requests('query.analyze');
+    const place = { file: session.active?.info.id, container: [] };
+    expect(without(second as RequestMessage)).toEqual({ ...place, text: '$.', cursor: 2, format: 'csv' });
+    for (const { id: re } of [first, second] as RequestMessage[]) {
+      backend.push({ re, ...empty, whole: false, columns: [String(re)] });
+    }
+    expect(await older).toBeNull();
+    expect(await newer).toMatchObject({ columns: [String(second?.id)] });
+    answers['query.analyze'] = failure('internal');
+    expect(await session.analyzeQuery('$', 1, 'jsonl')).toBeNull();
+    expect(session.notice).toBeNull();
+  });
+
+  it('the queries are asked for each time', async () => {
+    const { session, answers, used, notices } = await page();
+    const queries: HistoryEntry[] = [{ text: QUERY, starred: true }];
+    const prefs = { theme: null, wrap: false, colours: true, depth: 2, stripFolded: false };
+    answers['prefs.get'] = { ...prefs, history: [{ text: 'n > 1', starred: false }], queries };
+    expect(await session.queries()).toEqual(queries);
+    answers['prefs.get'] = failure('internal');
+    expect(await session.queries()).toEqual(queries); // what is known
+    expect(await session.history()).toEqual([{ text: 'n > 1', starred: false }]);
+
+    const told = vi.fn();
+    session.on('history', told);
+    await session.starQuery(QUERY, false);
+    await session.clearQueries();
+    expect(used()).toEqual([
+      { key: 'queryStar', value: { text: QUERY, starred: false } },
+      { key: 'queryClear', value: {} },
+    ]);
+    expect(told).toHaveBeenCalledTimes(2);
+    answers['prefs.set'] = failure('query', 'The query history is full.');
+    await session.starQuery(QUERY, true);
+    expect(notices).toEqual(['The query history is full.']);
+  });
+
+  it('a full history of queries is told once', async () => {
+    const FULL = 'The query history is full. Remove a starred query first.';
+    const { session, answers, notices } = await page({ 'prefs.set': failure('query', FULL) });
+    for (const query of [QUERY, '$.map(r => r.b)']) {
+      expect(await session.exportMatches({ format: 'jsonl', query }, never)).toMatchObject(WRITTEN);
+      await settle();
+    }
+    expect(notices).toEqual([FULL]);
+    // That of the filters is another one.
+    answers['prefs.set'] = failure('filter', 'The filter history is full.');
+    await session.setFilter('level == "error"');
+    await settle();
+    expect(notices).toEqual([FULL, 'The filter history is full.']);
+    answers['prefs.set'] = {};
+    await session.clearQueries();
+    answers['prefs.set'] = failure('query', FULL);
+    await session.exportMatches({ format: 'jsonl', query: QUERY }, never);
+    await settle();
+    expect(notices).toHaveLength(3);
+    // Any other failure is no news for the user.
+    answers['prefs.set'] = {};
+    await session.clearQueries();
+    answers['prefs.set'] = failure('internal');
+    await session.exportMatches({ format: 'jsonl', query: QUERY }, never);
+    await settle();
+    expect(notices).toHaveLength(3);
   });
 });
 
