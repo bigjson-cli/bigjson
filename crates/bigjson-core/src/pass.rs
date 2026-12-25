@@ -470,11 +470,15 @@ impl Filtered {
 
     /// What the pass has found out about a chunk. `None` when it has not tested it, when
     /// the chunk has other records by now, and when a record in it was too large to test:
-    /// nobody knows then which one.
+    /// nobody knows then which one. Also `None` when the pass has failed.
     #[must_use]
-    pub fn tested(&self, _chunk: &Chunk) -> Option<TestedChunk> {
-        // It never says so yet. Whoever asks then tests the records.
-        None
+    pub fn tested(&self, chunk: &Chunk) -> Option<TestedChunk> {
+        let (records, matches) = self.with(|pass| pass.tested(chunk, &*self.container))?;
+        // There can be a million of them, so the lock is free again.
+        Some(TestedChunk {
+            records,
+            matches: matches.from(0).collect(),
+        })
     }
 
     /// Looks for matching records from the record on that starts at or after
