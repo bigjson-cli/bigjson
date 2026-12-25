@@ -4,7 +4,7 @@
 //! The reader calls itself only for the levels that
 //! [`QUERY_MAX_DEPTH`] counts. A chain is read with a loop, however long it is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::hint::{
     Called, FUNCTIONS, FunctionKind, META, METHODS, MethodKind, hint, is_group, is_kept,
@@ -369,12 +369,13 @@ impl<'a> Parser<'a> {
     /// The names of a function, up to its `=>`.
     fn function_names(&mut self, takes: Takes) -> Parsed<()> {
         let outside = self.names.len();
+        let mut known = HashSet::new();
         let (first, last);
         if self.functions.contains_key(&self.at) {
             self.at += 1;
             first = self.at;
             loop {
-                self.function_name(outside)?;
+                self.function_name(&mut known)?;
                 if self.is(")") {
                     break;
                 }
@@ -386,7 +387,7 @@ impl<'a> Parser<'a> {
             self.at += 1;
         } else if self.word_at(self.at).is_some() && self.symbol_at(self.at + 1) == Some("=>") {
             first = self.at;
-            self.function_name(outside)?;
+            self.function_name(&mut known)?;
             last = first;
         } else {
             return self.no_function();
@@ -408,7 +409,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn function_name(&mut self, outside: usize) -> Parsed<()> {
+    fn function_name(&mut self, known: &mut HashSet<&'a str>) -> Parsed<()> {
         let word = self.word_at(self.at);
         let Some(word) = word.filter(|word| !word.contains('$')) else {
             return self.fail(PLAIN_NAMES);
@@ -419,7 +420,7 @@ impl<'a> Parser<'a> {
         if is_kept(word) {
             return self.fail(format!("\"{word}\" cannot be a name"));
         }
-        if self.names[outside..].contains(&word) {
+        if !known.insert(word) {
             return self.fail(format!("This function has the name \"{word}\" twice"));
         }
         self.names.push(word);
@@ -1758,62 +1759,83 @@ mod tests {
 
     #[test]
     fn every_method_and_function_is_read() {
-        let check =
-            |name: &str, signature: &str, before: &str, first: &str, least: usize, most: usize| {
-                let text = |count: usize| {
-                    let mut arguments = vec![first];
-                    arguments.resize(count, "1");
-                    format!("$.map(r => {before}{name}({}))", arguments.join(", "))
-                };
-                let largest = most.min(5);
-                for count in [least, largest] {
-                    let read = Writer::new(false).tree(&tree(&text(count)));
-                    assert!(read.contains(&format!("{name}(")), "{read}");
-                }
-                // A comma may stand behind the last one.
-                if largest > 0 {
-                    tree(&text(largest).replace("))", ",))"));
-                }
-                let start = "$.map(r => ".len() + before.len();
-                let place = Some((start, start + name.len()));
-                let expected = (format!("\"{name}\" is written {signature}"), place);
-                if least > 0 && !first.contains("=>") {
-                    assert_eq!(error(&text(0)), expected);
-                }
-                if most < usize::MAX {
-                    assert_eq!(error(&text(most + 1)), expected);
-                }
-            };
-        for method in METHODS {
-            let first = match method.what {
-                MethodKind::Each(_) => "x => x",
-                MethodKind::Reduce => "(a, x) => a",
-                MethodKind::Plain(_) => "r",
-            };
-            check(
-                method.name,
-                method.signature,
-                "r.",
-                first,
-                method.least,
-                method.most,
-            );
+        /// The name of what stands in the tree, as `Debug` writes it.
+        fn found(tree: &Tree) -> String {
+            match &tree.steps[0].function.body.expr {
+                Expr::Call(call, _) => format!("{call:?}"),
+                Expr::Chain(_, links) => match &links[0].kind {
+                    LinkKind::Method(method, _) => format!("{method:?}"),
+                    LinkKind::Each(each, _) => format!("{each:?}"),
+                    LinkKind::Reduce(..) => "Reduce".to_owned(),
+                    _ => panic!("no method"),
+                },
+                _ => panic!("no call"),
+            }
         }
-        for function in FUNCTIONS {
-            if matches!(function.what, FunctionKind::Call(_)) {
-                check(
-                    function.name,
-                    function.signature,
-                    "",
-                    "r",
-                    function.least,
-                    function.most,
+        fn check<T>(called: &Called<T>, before: &str, first: &str) {
+            let (name, least, most) = (called.name, called.least, called.most);
+            // With the names that the writer gives.
+            let text = |count: usize| {
+                let mut arguments = vec![first];
+                arguments.resize(count, "1");
+                format!("$.map(n0 => {before}{name}({}))", arguments.join(", "))
+            };
+            for count in least..=most.min(5) {
+                let tree = tree(&text(count));
+                assert_eq!(Writer::new(false).tree(&tree), text(count));
+                let known = found(&tree);
+                assert!(
+                    known.eq_ignore_ascii_case(&name.replace('.', "")),
+                    "{name}: {known}"
                 );
+            }
+            // A comma may stand behind the last one.
+            if most > 0 {
+                tree(&text(most.min(5)).replace("))", ",))"));
+            }
+            let start = "$.map(n0 => ".len() + before.len();
+            let place = Some((start, start + name.len()));
+            let expected = (format!("\"{name}\" is written {}", called.signature), place);
+            if least > 0 && !first.contains("=>") {
+                assert_eq!(error(&text(0)), expected);
+            }
+            if most < usize::MAX {
+                assert_eq!(error(&text(most + 1)), expected);
+            }
+        }
+        for method in &METHODS {
+            let first = match method.what {
+                MethodKind::Each(_) => "n1 => n1",
+                MethodKind::Reduce => "(n1, n2) => n1",
+                MethodKind::Plain(_) => "n0",
+            };
+            check(method, "n0.", first);
+        }
+        for function in &FUNCTIONS {
+            if matches!(function.what, FunctionKind::Call(_)) {
+                check(function, "", "n0");
             }
         }
         for kind in kinds() {
-            tree(&format!("$.map(r => is(r, '{kind}'))"));
+            let text = format!("$.map(n0 => is(n0, \"{kind}\"))");
+            assert_eq!(Writer::new(false).tree(&tree(&text)), text);
         }
+    }
+
+    /// Each name is looked for among those before it, and there can be tens of thousands.
+    #[test]
+    fn a_function_with_many_names_is_read_fast() {
+        let names: Vec<_> = (0..38_000).map(|at| format!("a{at:x}Z")).collect();
+        let all = names.join(",");
+        with_a_stack(move || {
+            let place = Some((7, 7 + all.len()));
+            let one = "This function takes one name".to_owned();
+            assert_eq!(error(&format!("$.map(({all})=>1)")), (one, place));
+            // A name that comes twice goes before their number.
+            let twice = "This function has the name \"a0Z\" twice".to_owned();
+            let place = Some((8 + all.len(), 11 + all.len()));
+            assert_eq!(error(&format!("$.map(({all},a0Z)=>1)")), (twice, place));
+        });
     }
 
     // ---------------------------------------------------------- limits

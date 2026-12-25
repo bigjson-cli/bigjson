@@ -175,6 +175,6 @@ fn the_columns_of_the_cases() {
                 case["query"]
             );
         }
-        assert!(count > 0, "some cases tell their columns");
+        assert_eq!(count, 21);
     });
 }

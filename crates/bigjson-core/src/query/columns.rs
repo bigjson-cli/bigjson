@@ -179,29 +179,51 @@ struct Field<'a> {
 }
 
 /// The members of a fixed object, each name once: at its first place, with its last value.
-fn members<'a>(node: &'a Node) -> Option<Vec<Field<'a>>> {
-    let Expr::Object(all) = &node.expr else {
-        return None;
-    };
-    let mut fields = Vec::new();
-    let mut places = HashMap::new();
-    let mut put = |field: Field<'a>| match places.entry(field.name) {
-        Entry::Occupied(place) => fields[*place.get()] = field,
-        Entry::Vacant(place) => {
-            place.insert(fields.len());
-            fields.push(field);
+fn members(node: &Node) -> Option<Vec<Field<'_>>> {
+    let mut members = Members::default();
+    members.put_all(node)?;
+    Some(members.fields)
+}
+
+#[derive(Default)]
+struct Members<'a> {
+    fields: Vec<Field<'a>>,
+    /// Where each name stands in them.
+    places: HashMap<&'a str, usize>,
+}
+
+impl<'a> Members<'a> {
+    /// Puts in the members of an object, and those of its spreads at once: to gather them
+    /// for each spread alone would copy them once for each level. `None` when the object is
+    /// not fixed.
+    fn put_all(&mut self, node: &'a Node) -> Option<()> {
+        let Expr::Object(all) = &node.expr else {
+            return None;
+        };
+        if all.is_empty() {
+            return None;
         }
-    };
-    for member in all {
-        match member {
-            Member::Named(name, value) => put(Field {
-                name,
-                members: members(value).unwrap_or_default(),
-            }),
-            Member::Spread(value) => members(value)?.into_iter().for_each(&mut put),
+        for member in all {
+            match member {
+                Member::Named(name, value) => self.put(Field {
+                    name,
+                    members: members(value).unwrap_or_default(),
+                }),
+                Member::Spread(value) => self.put_all(value)?,
+            }
+        }
+        Some(())
+    }
+
+    fn put(&mut self, field: Field<'a>) {
+        match self.places.entry(field.name) {
+            Entry::Occupied(place) => self.fields[*place.get()] = field,
+            Entry::Vacant(place) => {
+                place.insert(self.fields.len());
+                self.fields.push(field);
+            }
         }
     }
-    (!fields.is_empty()).then_some(fields)
 }
 
 /// Shows the way to each column, in their order, until `see` fails. A way is no more than
@@ -441,6 +463,49 @@ mod tests {
         let too_many = Err(("A table can have at most 10,000 columns".to_owned(), 2, 5));
         assert_eq!(columns(&text(&many, &names, "")), too_many);
         assert_eq!(columns(&text("", &names, &format!(",{many}"))), too_long);
+    }
+
+    /// Nothing is made for a column before it is counted: the ways of these are 1.7 GB long.
+    #[test]
+    fn long_ways_are_not_built() {
+        let object = "k".repeat(900);
+        let members: String = (0..10_000).map(|at| format!("c{at}:1,")).collect();
+        let (open, close) = (format!("{{{object}:").repeat(190), "}".repeat(190));
+        for (before, after, place) in [
+            ("$.map(r=>(", "))", (2, 5)),
+            ("$.flatMap(r=>[", "])", (2, 9)),
+        ] {
+            let text = format!("{before}{open}{{{members}}}{close}{after}");
+            let query = compile(&text).unwrap_or_else(|error| panic!("{error:?}"));
+            let error = query.columns().expect_err("it is refused");
+            assert_eq!(error.message, "The names of these columns are too long");
+            assert_eq!(error.span.map(|span| (span.start, span.end)), Some(place));
+            let body = &query.tree.steps[0].function.body;
+            let columns = shape(body).or_else(|| shape_of_items(body));
+            let columns = columns.expect("it is a fixed object or list");
+            // As many as fit: each name has 190 times 901 bytes and its own two.
+            assert_eq!(columns.len(), 24);
+        }
+    }
+
+    /// Each member is put into the outermost object once, however deep it stands.
+    #[test]
+    fn spreads_in_spreads_are_one_object() {
+        let spreads = |inside: &str| {
+            format!(
+                "$.map(r=>({}{inside}{}))",
+                "{z:1,...".repeat(190),
+                "}".repeat(190)
+            )
+        };
+        let query = compile(&spreads("{a:1,z:{b:1},c:1}")).expect("it is read");
+        let columns = query.columns().expect("it has columns");
+        let names: Vec<_> = columns.iter().map(TableColumn::name).collect();
+        assert_eq!(names, ["z.b", "a", "c"]);
+        for inside in ["{}", "r", "{a:1,...r}"] {
+            let query = compile(&spreads(inside)).expect("it is read");
+            assert!(query.columns().is_err(), "{inside}");
+        }
     }
 
     #[test]

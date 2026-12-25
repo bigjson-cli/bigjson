@@ -7,7 +7,7 @@ use regex::Regex;
 use super::hint::is_keyword;
 use super::{Number, QueryError, TextSpan};
 use crate::cond::Pattern;
-use crate::limits::QUERY_PATTERNS_MAX;
+use crate::limits::{QUERY_PATTERN_MAX_BYTES, QUERY_PATTERNS_MAX};
 
 /// A piece of the text, in bytes.
 #[derive(Clone, Debug)]
@@ -39,6 +39,10 @@ pub(super) enum Lexical {
         closes: bool,
     },
     Pattern(Pattern),
+    /// A pattern that was not compiled, so nobody knows whether it can be read: in the text
+    /// before a cursor, and behind a bad pattern. What the parser gets has none of them but
+    /// behind the mistake that it tells.
+    PatternLeft,
     /// One of [`SYMBOLS`], or the `${` of a template. The `}` that ends that one is a
     /// symbol like any other.
     Symbol(&'static str),
@@ -139,7 +143,7 @@ pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
 
 /// The same for the text before a cursor, for the completion. A template that is not closed
 /// is left cut into its parts, and patterns are not compiled, because that costs much more
-/// than all the rest: each of them is a bad token without a message.
+/// than all the rest: each of them is a [`Lexical::PatternLeft`].
 #[allow(dead_code, reason = "the completion needs it")]
 pub(super) fn tokens_before(text: &str) -> Vec<Lexeme> {
     let mut lexer = Lexer::new(text, false);
@@ -172,6 +176,7 @@ struct Lexer<'a> {
     at: usize,
     tokens: Vec<Lexeme>,
     open: Vec<Open>,
+    /// Whether patterns are compiled. No more behind the first one that is bad.
     compiles: bool,
     /// How many patterns there were.
     patterns: usize,
@@ -230,7 +235,9 @@ impl<'a> Lexer<'a> {
         let ends_a_value = match &kind {
             Lexical::Comment => None,
             Lexical::Word => Some(self.is_behind_a_dot || !is_keyword(&self.text[start..self.at])),
-            Lexical::Number(_) | Lexical::Text(_) | Lexical::Pattern(_) => Some(true),
+            Lexical::Number(_) | Lexical::Text(_) | Lexical::Pattern(_) | Lexical::PatternLeft => {
+                Some(true)
+            }
             Lexical::Characters { closes, .. } => Some(*closes),
             Lexical::Symbol(symbol) => Some(matches!(*symbol, ")" | "]" | "}")),
             Lexical::Bad(bad) => Some(bad.is_value),
@@ -396,15 +403,26 @@ impl<'a> Lexer<'a> {
         let length = body + flags.take_while(u8::is_ascii_alphabetic).count();
         self.patterns += 1;
         if !self.compiles {
-            self.push_bad(length, "");
-        } else if self.patterns > QUERY_PATTERNS_MAX {
-            let message =
-                format!("This query has more than {QUERY_PATTERNS_MAX} regular expressions");
-            self.push_bad(length, message);
+            self.push(length, Lexical::PatternLeft);
+            return;
+        }
+        let read = if self.patterns > QUERY_PATTERNS_MAX {
+            Err(format!(
+                "This query has more than {QUERY_PATTERNS_MAX} regular expressions"
+            ))
+        } else if (body - 2) as u64 > QUERY_PATTERN_MAX_BYTES {
+            // To read such a one can take more than a gigabyte.
+            Err("This regular expression is too large".to_owned())
         } else {
-            match Pattern::new(&rest[1..body - 1], &rest[body..length]) {
-                Ok(pattern) => self.push(length, Lexical::Pattern(pattern)),
-                Err(message) => self.push_bad(length, message),
+            Pattern::new(&rest[1..body - 1], &rest[body..length])
+        };
+        match read {
+            Ok(pattern) => self.push(length, Lexical::Pattern(pattern)),
+            Err(message) => {
+                self.push_bad(length, message);
+                // The error of the text is this one or stands before it: nobody needs the
+                // others.
+                self.compiles = false;
             }
         }
     }
@@ -639,6 +657,7 @@ mod tests {
                 format!("characters:{}{text}{}", ends(*opens), ends(*closes))
             }
             Lexical::Pattern(_) => format!("pattern:{source}"),
+            Lexical::PatternLeft => format!("left:{source}"),
             Lexical::Symbol(symbol) => {
                 assert_eq!(*symbol, source);
                 format!("symbol:{source}")
@@ -924,6 +943,41 @@ mod tests {
     }
 
     #[test]
+    fn a_pattern_has_a_limit() {
+        assert_eq!(QUERY_PATTERN_MAX_BYTES, 8 * 1024);
+        // Bytes: an `é` has two.
+        let longest = format!("/{}/i", "é".repeat(4_096));
+        assert!(Mistake::first(&tokens(&longest)).is_none());
+        let too_large = "This regular expression is too large".to_owned();
+        for pattern in [
+            format!("/{}a/i", "é".repeat(4_096)),
+            // Not looked at, so nothing else that is wrong is told.
+            format!("/{}(/g", "a".repeat(8_192)),
+            format!("/{}/", "\\W1".repeat(80_000)),
+        ] {
+            let expected = (too_large.clone(), 2, 2 + pattern.len());
+            assert_eq!(mistake(&format!("( {pattern}.test(r)")), expected);
+        }
+    }
+
+    /// Only the first mistake is told, and to compile a pattern takes long.
+    #[test]
+    fn no_pattern_is_compiled_behind_a_bad_one() {
+        let text = "/a/, /(/, /b/, /(/g, `${/c/}`, /d/";
+        assert_eq!(
+            all(text, &tokens(text)),
+            "pattern:/a/ symbol:, bad:/(/|/(/|This regular expression is not valid symbol:, \
+             left:/b/ symbol:, left:/(/g symbol:, characters:` symbol:${ left:/c/ symbol:} \
+             characters:` symbol:, left:/d/"
+        );
+        // Another mistake stops nothing: there the rest still gets its colours.
+        assert_eq!(
+            all("# /a/", &tokens("# /a/")),
+            "bad:#|#|Unexpected \"#\" pattern:/a/"
+        );
+    }
+
+    #[test]
     fn the_text_before_the_cursor() {
         let all = |text: &str| all(text, &tokens_before(text));
         assert_eq!(
@@ -937,7 +991,7 @@ mod tests {
         assert_eq!(all("`a"), "characters:`a");
         assert_eq!(all("`"), "characters:`");
         // Not compiled: that this one is wrong is not seen.
-        assert_eq!(all("/(/."), "bad:/(/|/(/| symbol:.");
+        assert_eq!(all("/(/."), "left:/(/ symbol:.");
         for text in ["r[\"us", "'us", "/us", "// us", "/* us"] {
             let last = tokens_before(text).pop().expect("there is one");
             let is_open = matches!(&last.kind, Lexical::Bad(bad) if bad.is_open);
