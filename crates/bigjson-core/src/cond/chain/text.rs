@@ -59,7 +59,7 @@ struct Part {
 /// The rest of a condition. `uses` is what its tests hold, in their order.
 fn rest(text: &str, uses: &[Uses]) -> String {
     let parts = parts_of(text);
-    debug_assert_eq!(parts.len(), uses.len(), "{text}");
+    debug_assert_eq!(parts.len(), uses.len());
     let mut written = format!("(not ({text})");
     let mut add = |records: &str, is_answered: fn(&Uses) -> bool| {
         let open = uses.iter().filter(|uses| !is_answered(uses)).count();
