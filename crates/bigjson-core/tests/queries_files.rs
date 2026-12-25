@@ -136,14 +136,14 @@ fn the_number_of_query_cases_is_that_of_the_reference() {
             .or_insert(0) += 1;
     }
     let expected = [
-        ("csv", false, 59),
-        ("error", false, 175),
+        ("csv", false, 60),
+        ("error", false, 291),
         ("json", false, 9),
-        ("jsonl", false, 275),
-        ("jsonl", true, 275),
+        ("jsonl", false, 298),
+        ("jsonl", true, 285),
         ("tsv", false, 8),
     ];
     let expected = expected.map(|(kind, js, count)| ((kind.to_owned(), js), count));
     assert_eq!(counts, BTreeMap::from(expected));
-    assert_eq!(counts.values().sum::<i32>(), 801);
+    assert_eq!(counts.values().sum::<i32>(), 951);
 }

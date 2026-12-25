@@ -5,7 +5,7 @@
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::column::{Column, Records, Summary};
-use bigjson_core::cond::{Condition, Plan};
+use bigjson_core::cond::{ChainError, Condition, Plan};
 use bigjson_core::container::{Chunk, Container, Walk};
 use bigjson_core::doc::Containers;
 use bigjson_core::error::Error;
@@ -25,6 +25,7 @@ fn what_threads_share_can_be_shared() {
     fn shared<T: Send + Sync + 'static + ?Sized>() {}
     shared::<AsIs>();
     shared::<Cancel>();
+    shared::<ChainError>();
     shared::<Chunk>();
     shared::<Column>();
     shared::<Condition>();

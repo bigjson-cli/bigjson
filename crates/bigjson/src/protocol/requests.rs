@@ -27,6 +27,7 @@ use super::sessions::{
     SessionCreate, SessionDelete, SessionDuplicate, SessionDuplicateAnswer, SessionList,
     SessionListAnswer, SessionMend, SessionOpen, SessionOpenAnswer, SessionRename, SessionSave,
 };
+use super::stages::{StagesAnswer, StagesChange, StagesGet, StagesText, StagesTextAnswer};
 use super::views::{
     RecordGet, RecordGetAnswer, ViewClose, ViewHint, ViewOpen, ViewOpenAnswer, ViewWindow,
     ViewWindowAnswer,
@@ -124,6 +125,9 @@ requests! {
     IndexRebuild "index.rebuild" => Empty;
     IndexStop "index.stop" => Empty;
     IndexDelete "index.delete" => Empty;
+    StagesGet "stages.get" => StagesAnswer;
+    StagesChange "stages.change" => StagesAnswer;
+    StagesText "stages.text" => StagesTextAnswer;
     StorageGet "storage.get" => StorageGetAnswer;
     StorageClear "storage.clear" => StorageClearAnswer;
     ChangeAdd "change.add" => ChangeAddAnswer;

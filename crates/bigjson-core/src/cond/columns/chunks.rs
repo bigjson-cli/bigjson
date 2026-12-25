@@ -14,12 +14,12 @@ use crate::truth::Truth;
 
 /// What a [`ChunkColumns`] was asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Asked {
+pub(in crate::cond) enum Asked {
     Summary(usize),
     Column(usize),
 }
 
-pub(super) struct TestChunk {
+pub(in crate::cond) struct TestChunk {
     texts: Vec<Vec<u8>>,
     /// These were too large to read.
     unread: Vec<bool>,
@@ -27,18 +27,22 @@ pub(super) struct TestChunk {
     /// The number of the first record.
     number: u64,
     /// Whether the columns know it.
-    pub(super) knows_number: bool,
-    pub(super) fields: Vec<FieldPath>,
+    pub(in crate::cond) knows_number: bool,
+    pub(in crate::cond) fields: Vec<FieldPath>,
     /// `None`: the index of the field does not have the chunk.
-    pub(super) columns: Vec<Option<(Summary, Column)>>,
+    pub(in crate::cond) columns: Vec<Option<(Summary, Column)>>,
     asked: RefCell<Vec<Asked>>,
     /// Set at the first question.
-    pub(super) stops: Option<Cancel>,
+    pub(in crate::cond) stops: Option<Cancel>,
 }
 
 impl TestChunk {
     /// The record at each place of `unread` was not read.
-    pub(super) fn new(texts: Vec<Vec<u8>>, unread: &[usize], fields: Vec<FieldPath>) -> Self {
+    pub(in crate::cond) fn new(
+        texts: Vec<Vec<u8>>,
+        unread: &[usize],
+        fields: Vec<FieldPath>,
+    ) -> Self {
         let picked = |field: &FieldPath| -> Vec<_> {
             let step = |step: &FieldStep| match step {
                 FieldStep::Key(name) => PathStep::Key(name.clone()),
@@ -86,7 +90,7 @@ impl TestChunk {
     }
 
     /// Records from their texts, and fields separated by spaces.
-    pub(super) fn of(texts: &[&str], fields: &str) -> Self {
+    pub(in crate::cond) fn of(texts: &[&str], fields: &str) -> Self {
         let texts = texts.iter().map(|text| text.as_bytes().to_vec()).collect();
         let fields = fields.split(' ').map(field_path);
         Self::new(
@@ -97,7 +101,7 @@ impl TestChunk {
     }
 
     /// Records with one field `x`, from the JSON of its values.
-    pub(super) fn of_values(values: &[&str]) -> Self {
+    pub(in crate::cond) fn of_values(values: &[&str]) -> Self {
         let texts: Vec<_> = values
             .iter()
             .map(|value| format!("{{\"x\":{value}}}"))
@@ -106,7 +110,7 @@ impl TestChunk {
     }
 
     /// Puts what was read from the bytes of each part in its place.
-    pub(super) fn read_again(&mut self) {
+    pub(in crate::cond) fn read_again(&mut self) {
         let records = Records::read(0, &self.records.to_bytes());
         self.records = records.expect("they are sound");
         for (summary, column) in self.columns.iter_mut().flatten() {
@@ -117,22 +121,22 @@ impl TestChunk {
     }
 
     /// How many different values each field has.
-    pub(super) fn different_values(&self) -> Vec<usize> {
+    pub(in crate::cond) fn different_values(&self) -> Vec<usize> {
         let columns = self.columns.iter().flatten();
         columns.map(|(_, column)| column.texts().len()).collect()
     }
 
-    pub(super) fn len(&self) -> usize {
+    pub(in crate::cond) fn len(&self) -> usize {
         self.texts.len()
     }
 
     /// What it was asked for since the last time.
-    pub(super) fn asked(&self) -> Vec<Asked> {
+    pub(in crate::cond) fn asked(&self) -> Vec<Asked> {
         self.asked.take()
     }
 
     /// The result of the full test of a record.
-    pub(super) fn truth(&self, condition: &Condition, at: usize) -> Truth {
+    pub(in crate::cond) fn truth(&self, condition: &Condition, at: usize) -> Truth {
         let text = &self.texts[at];
         let subject = Subject {
             content: if self.unread[at] {
@@ -150,13 +154,17 @@ impl TestChunk {
     }
 
     /// What the columns say, when an index serves the condition.
-    pub(super) fn decide(&self, condition: &Condition) -> Option<Result<Decided, Error>> {
+    pub(in crate::cond) fn decide(&self, condition: &Condition) -> Option<Result<Decided, Error>> {
         let plan = condition.plan(&self.fields)?;
         Some(condition.on_columns(&plan, self, &Cancel::new()))
     }
 
     /// The first record for which the columns say what the full test does not.
-    pub(super) fn first_mistake(&self, condition: &Condition, decided: &Decided) -> Option<String> {
+    pub(in crate::cond) fn first_mistake(
+        &self,
+        condition: &Condition,
+        decided: &Decided,
+    ) -> Option<String> {
         let words = self.len().div_ceil(64);
         if (decided.matches.len(), decided.open.len()) != (words, words) {
             return Some("the sets have another size".to_owned());

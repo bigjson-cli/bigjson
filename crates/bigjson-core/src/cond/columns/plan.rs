@@ -20,6 +20,7 @@ pub(super) enum Part {
     Any(Vec<Part>),
     All(Vec<Part>),
     Not(Box<Part>),
+    Rest(Box<Part>),
     Test(Reads),
 }
 
@@ -98,6 +99,7 @@ impl Planner<'_> {
             Logic::Any(parts) => Part::Any(parts.iter().map(|part| self.logic(part)).collect()),
             Logic::All(parts) => Part::All(parts.iter().map(|part| self.logic(part)).collect()),
             Logic::Not(inner) => Part::Not(Box::new(self.logic(inner))),
+            Logic::Rest(inner) => Part::Rest(Box::new(self.logic(inner))),
             Logic::Test(test) => Part::Test(self.test(test)),
         }
     }
@@ -132,7 +134,7 @@ impl Reads {
                     self.logic(part, in_item);
                 }
             }
-            Logic::Not(inner) => self.logic(inner, in_item),
+            Logic::Not(inner) | Logic::Rest(inner) => self.logic(inner, in_item),
             Logic::Test(test) => self.test(&test.kind, in_item),
         }
     }

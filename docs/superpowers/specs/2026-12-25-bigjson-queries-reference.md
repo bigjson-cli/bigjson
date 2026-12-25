@@ -45,24 +45,24 @@ The record of these examples is
 
 - A query is UTF-8 text of at most 256 KiB. Positions count UTF-16 units from 0, as in Conditions. For the user a place is a line and a column, both from 1; a line ends with `\n`, and the `\r` before it belongs to the line. Every message is shown as `MESSAGE (line 2, column 14)`, in the page and in the terminal, also for a text of one line.
 - White space is that of Conditions (`\s` of JavaScript). It separates tokens and means nothing else; a line break too.
-- Comments: `// …` to the end of the line, and `/* … */`.
-- The longest symbol wins. `/` divides when the token before it ends a value (a name, a literal, `)`, `]`, `}`), and otherwise starts a regular expression, as in the Conditions reference, 14.1.
+- Comments: `// …` to the end of the line, and `/* … */`. Outside of a text, a template and a pattern `//` always starts a comment, so there is no empty pattern.
+- The longest symbol wins. `/` divides when the token before it ends a value (a name, `$` and a `$` name, a literal, `)`, `]`, `}`; not `in`, `typeof`, `instanceof` and a word of a statement, unless a `.` stands before it), and otherwise starts a regular expression, as in the Conditions reference, 14.1.
 
 ### 2.1 Tokens
 
 | Token | Form |
 |---|---|
 | word | `[\p{L}_$][\p{L}\p{N}_$]*` after a `.` or as a name in `{…}`; elsewhere without `$`. A `$` inside of a word never ends it: `a$b` is one token, and no name |
-| `$` | the start of the query, once |
-| `$` name | `$line`, `$key`, `$bytes` |
-| number | `(0\|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`. The minus is an operator. No `01`, `.5`, `5.`, `0x10`, `1_000`, `10n`. One that is too large for a double is an error |
-| text | `"…"` or `'…'` without a line break inside, which is `\n` alone or behind `\r`; a `\r` by itself is a character; escapes `\n \r \t \b \f \v \0 \\ \' \" \` \/ \$ \xHH \uHHHH \u{H…}`. Any other escape is an error, unlike JavaScript, and so is one above `\u{10FFFF}`. Half a surrogate pair is U+FFFD |
-| template | `` `…${x}…` ``, the same escapes, line breaks allowed (`\r\n` counts as `\n`), templates inside `${…}` allowed |
-| regular expression | `/pattern/flags`, by the Conditions reference, 14.5 |
+| `$` | the start of the query, once. Behind a `.` and before a `:` in `{…}` it is a word: `r.$`, `{$: 1}` |
+| `$` name | `$line`, `$key`, `$bytes`. A `$` with letters, digits, `_` or `$` behind it is one token, also `$foo` and `$$`. It is a name only behind a `.`, and in `{…}` before a `:` |
+| number | `(0\|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`. The minus is an operator. No `01`, `.5`, `5.`, `0x10`, `1_000`, `10n`. One that is too large for a double is an error. A letter, a digit, `_` or `.` that touches its end belongs to the token, with all that follow it, and makes it wrong: `1.a`, `1.5.2`, `1e+5x`; without digits behind the `e` the number ends before it, so `1e+` has the wrong number `1e`; `1 .a` is a member of 1 |
+| text | `"…"` or `'…'` without a line break inside, which is `\n` alone or behind `\r`; a `\r` by itself is a character; escapes `\n \r \t \b \f \v \0 \\ \' \" \` \/ \$ \xHH \uHHHH \u{H…}`. Any other escape is an error, unlike JavaScript, and so is one above `\u{10FFFF}`. Half a surrogate pair is U+FFFD. Two halves directly behind each other in one text are one character, in whatever form they are written: `\u{D83D}\u{DE00}` is `😀`. Halves in two texts, or on two sides of a `${…}`, are not joined |
+| template | `` `…${x}…` ``, the same escapes, line breaks allowed (`\r\n` counts as `\n`, a `\r` by itself stays), templates inside `${…}` allowed. A `\` before a line break is an unknown escape |
+| regular expression | `/pattern/flags`, by the Conditions reference, 2.6 and 14.5: it ends at the first `/` without a `\` before it and outside of `[…]`, it may hold a line break, and the flags are the ASCII letters that touch its end |
 | symbols | `. ?. ( ) [ ] { } , : ? ?? => ... + - * / % ! == != === !== < <= > >= && \|\|` |
 | symbols that fit nowhere | `; = += -= *= /= %= ** ++ -- & \| ^ ~ << >>`. They are tokens, and the reader of the grammar refuses them (section 11) |
 
-A `.` with a digit behind it is a `.` when the token before it ends a value, and else the start of a wrong number: `r.items.0` is `r.items`, `.`, `0`, and `.5` alone is an error. `?.` is always one symbol.
+A `.` with a digit behind it is a `.` when the token before it ends a value, and else the start of a wrong number: `r.items.0` is `r.items`, `.`, `0`, and `.5` alone is an error. What follows the digit belongs to it: in `r.items.0.sku` the token behind the `.` is `0.sku`, which is no number. `?.` is always one symbol.
 
 | Text | What it is |
 |---|---|
@@ -119,7 +119,7 @@ argument   = value | arrow ;
 primary    = NUMBER | TEXT | "true" | "false" | "null" | "undefined"
            | NAME | "$line" | "$key" | "$bytes"
            | list | object | template | call
-           | REGEX , "." , "test" , "(" , value , ")"
+           | REGEX , "." , "test" , "(" , value , [ "," ] , ")"
            | "(" , value , ")" ;
 list       = "[" , [ item , { "," , item } , [ "," ] ] , "]" ;
 item       = value | "..." , value ;
@@ -151,12 +151,14 @@ Precedence, tightest first:
 Rules that the grammar does not show:
 
 - **Names.** The function of a step takes exactly one name. That of `map filter flatMap some every find` takes one or two: the item, and its position from 0. That of `reduce` takes two or three: the result so far, the item, its position. A name holds inside its arrow only; an inner one hides an outer one of the same name. These words cannot be names: `true false null undefined in is Number String JSON Object Array Math typeof instanceof`, and the words of statements in section 11.
+- **What begins an arrow:** a word, `$` or a `$` name directly before `=>`, or a `(` when a `=>` stands behind the bracket that closes it. A closing bracket closes the last open one when it is of its kind, and is passed over otherwise: `(r}) =>` begins an arrow, `({a}{) =>` does not. `5 => 1` and `"a" => 1` begin none, and neither does a word behind a `.`: `r.a => 5`. This holds wherever a value can begin, also behind a `-`. There is no comma behind the last name.
 - **An arrow stands only** as the function of a step, as the first argument of `map filter flatMap some every find`, and as that of `reduce`. A `{` directly behind `=>` is an error that tells to write `({ … })`.
 - **`??` beside `&&` or `||`** needs parentheses, as in JavaScript.
 - **Comparisons** of one level cannot be chained: `a < b < c` and `a == b == c` are errors. `a < b == c` is allowed.
-- **A regular expression** stands only before `.test(…)`.
+- **A regular expression** stands only before `.test(…)`, with a `.` and with its call.
+- **The name of a function** with a dot, such as `Math.max`, is written with `.` and not with `?.`. Blanks around the dot change nothing, and the messages leave them out.
 - **No names in `[ ]` in an object** (`{[x]: 1}`): `Object.fromEntries` makes such objects. No destructuring, no default values, no spread in a call.
-- At most 200 levels of nesting, counted so: one level for each `( )` around a value, `[ ]` of a list or an access, `{ }`, `${ }`, `!`, unary `-`, and `? :`; and one for a call of a function, a method or a step, with its brackets, its arguments and its arrow together. The step itself is the first level. The token that goes too deep is the opening bracket, the `!`, the `-` or the `?`. A chain is no nesting, however long it is: `a + a + a`, `a && b && c`, `a ?? b ?? c`, `r.a.b.c`, `x.trim().trim()`, and steps behind each other. At most 16 regular expressions.
+- At most 200 levels of nesting, counted so: one level for each `( )` around a value, `[ ]` of a list or an access, `{ }`, `${ }`, `!`, unary `-`, and `? :`, for what stands behind its `?` and behind its `:`, so each `? :` behind the `:` of another one goes one level deeper; and one for a call of a function, a method or a step, with its brackets, its arguments and its arrow together. The step itself is the first level. The token that goes too deep is the opening bracket, the `!`, the `-` or the `?`. A chain is no nesting, however long it is: `a + a + a`, `a && b && c`, `a ?? b ?? c`, `r.a.b.c`, `x.trim().trim()`, and steps behind each other. At most 16 regular expressions.
 
 | Query | What it shows |
 |---|---|
@@ -179,7 +181,8 @@ Rules that the grammar does not show:
 
 ### 4.1 Values that are handed on
 
-- **A value of the record that is only handed on stays as it is written**: digits, escapes, the order of members, a name that occurs twice. White space outside of texts is left out. **Half a surrogate pair** in a text of the record (`"\ud800"`) is handed on as it is written; whatever looks inside the text (a method, an operator, a cell, a name, a template) finds U+FFFD there, as in Conditions. That is about the text itself: a list or an object that holds it is written with the same bytes, also in a cell and in a template. Being handed on means: through names, members, items, `?? && || ? :`, a list or an object around it, `...`, what a function of `map`, `flatMap` or `reduce` gives, `find`, `at`, `slice` of a list, `filter`, `concat`, `Object.values`, `Object.entries`, `Object.fromEntries`, `JSON.parse`, `Number` of a number, and a cell or a line of the output. **The JSON of such a value** in `JSON.stringify`, `String`, a template, `join` and a cell is the same bytes: `JSON.stringify(r)` keeps `1.0`, `"\u0041"` and a doubled name. Only what is made is written anew: a calculated number, a made text, a name in a made object.
+- **A value of the record that is only handed on stays as it is written**: digits, escapes, the order of members, a name that occurs twice. White space outside of texts is left out. **Half a surrogate pair** in a text of the record (`"\ud800"`) is handed on as it is written; whatever looks inside the text (a method, an operator, a cell, a name, a template) finds U+FFFD there, as in Conditions. That is about the text itself: a list or an object that holds it is written with the same bytes, also in a cell and in a template. Being handed on means: through names, members, items, `?? && || ? :`, a list or an object around it, `...`, what a function of `map`, `flatMap` or `reduce` gives, `find`, `at`, `slice` of a list, `filter`, `concat`, `Object.values`, `Object.entries`, `Object.fromEntries`, `JSON.parse`, `Number` of a number, and a cell or a line of the output. **The JSON of such a value** in `JSON.stringify`, `String`, a template, `join` and a cell is the same bytes: `JSON.stringify(r)` keeps `1.0`, `"\u0041"` and a doubled name. Only what is made is written anew: a calculated number, a made text, a name in a made object. A text that a function or a method makes of another one is made, and so is the character `v[i]` of a text, also when nothing in it has changed: for `"\u0041"` in the file `String(r.s)`, `r.s.trim()`, `r.s.slice(0)` and `r.s.padStart(1)` all give `"A"`.
+- **Names are no values.** `Object.keys`, `Object.entries` and `Object.fromEntries` make new texts of them: `"\u0061"` becomes `"a"`. The values beside them are handed on.
 - **A name that occurs twice** in an object of the file: `r.a` gives the last one. `Object.keys`, `values`, `entries` and `...r` have each name once, at its first place, with its last value, as `JSON.parse` of JavaScript does.
 
 ### 4.2 Made values
@@ -213,7 +216,7 @@ The record is `{"a": 1.0, "s": "\u0041", "o": {"x": 1, "y": 2, "x": 3}}`.
 - **Overflow and rounding:** when both sides are exact integers and the exact result is one too, that is the result. In every other case both sides become doubles and so does the result; a calculated double without fractional part in the range is an exact integer again. So `9223372036854775807 + 1` is `9223372036854775808` exactly, and `18446744073709551615 + 1` is `18446744073709552000`. Nothing wraps around.
 - A division or a remainder by zero, and a result that is infinite or no number, is not there. There is no `NaN`, no `Infinity` and no `-0`; a `-0` of the file is handed on as written and equals 0. A number of the file that is too large for a double, such as `1e400`, is handed on as written and compared as infinite; a calculation, `Number` of a text or a function of `Math` whose result would be infinite gives not there: `Number("1e400")`, `Math.floor(r.a)`, `Math.max(r.a, 1)`, while `Math.min(r.a, 1)` is 1.
 - `%` has the sign of the left side.
-- **How a calculated number is written:** as `JSON.stringify` of JavaScript does, but an exact integer with all its digits. A number in the text of the query counts as calculated: `1.0` there is written `1`. What it is, is still decided on its digits, in the query, in the text of `Number` and in that of `JSON.parse` alike: `9007199254740992.5` is a double and no whole number, so `is(9007199254740992.5, "integer")` is `false`, although it is written `9007199254740992`.
+- **How a calculated number is written:** as `JSON.stringify` of JavaScript does, but an exact integer with all its digits. A number in the text of the query counts as calculated: `1.0` there is written `1`. What it is, is still decided on its digits, in the query, in the text of `Number` and in that of `JSON.parse` alike: `9007199254740992.5` is a double and no whole number, so `is(9007199254740992.5, "integer")` is `false`, although it is written `9007199254740992`. What an operator or a function of `Math` gives is calculated, and whole when its double is: `is(Math.max(9007199254740992.5, 1), "integer")` is `true`.
 
 The record is `{"n": 5, "big": 9223372036854775807, "s": "a", "h": 1e400}`.
 
@@ -381,15 +384,15 @@ The record is `{"n": [3, 1, 2], "t": ["a", "b", "a"], "s": "Ab, cd", "p": " x ",
 |---|---|
 | `Number(x)` | a number as it is. A text, without white space around it, that has the format `numeric` of Conditions: that number, as calculated. `true` is 1, `false` is 0. Anything else, also `""` and `null`: not there |
 | `String(x)` | a text as it is; a number as written; `"true"`, `"false"`, `"null"`; a list or an object as its JSON; not there stays not there |
-| `` `…${x}…` `` | each `x` as by `String`. When one of them is not there, the whole text is not there; `${r.a ?? ""}` prevents that |
+| `` `…${x}…` `` | each `x` as by `String`. The parts are worked out from the left, and the first one that is not there ends it: the whole text is not there, and the parts behind it are not worked out; `${r.a ?? ""}` prevents that |
 | `Object.keys(o)`, `Object.values(o)`, `Object.entries(o)` | for an object, lists in the order of its members; an entry is `[name, value]`. For anything else, a list too: not there |
 | `Object.fromEntries(l)` | the object of a list of entries, each a list that begins with a text. A later name replaces an earlier one. Not there when `l` is no list or one entry is something else |
 | `JSON.parse(s)` | the value of a text that is valid JSON; numbers keep their digits. Otherwise not there |
 | `JSON.stringify(x)` | compact JSON. In an object a member that is not there is left out, in a list it is `null`, as in JavaScript; the setting of the export plays no part. Not there for a value that is not there. One argument only |
 | `Array.isArray(x)` | `true` or `false` |
 | `Math.floor ceil round trunc abs` | of one number. `round` goes up at a half: `Math.round(-2.5)` is `-2`. An exact integer stays exact |
-| `Math.min`, `Math.max` | of one or more numbers; not there when one is no number. The result is written as a calculated number |
-| `is(x, "kind")` | `true` when `x` is of that kind (Conditions reference, 6). The kind is a text in the query, one of `string number integer boolean null array object email uuid date-time date ipv4 url json int numeric empty unique`, in lower case. `false` for a value that is not there. A made list or object is judged as `JSON.stringify` would write it: `is({a: undefined}, "empty")` is `true`, `is([undefined, null], "unique")` is `false` |
+| `Math.min`, `Math.max` | of one or more numbers; not there when one is no number. Of several that are equal the first one counts. The result is written as a calculated number |
+| `is(x, "kind")` | `true` when `x` is of that kind (Conditions reference, 6). The kind is exactly one text in the query, without parentheses and not calculated, one of `string number integer boolean null array object email uuid date-time date ipv4 url json int numeric empty unique`, in lower case. `false` for a value that is not there. A made list or object is judged as `JSON.stringify` would write it: `is({a: undefined}, "empty")` is `true`, `is([undefined, null], "unique")` is `false` |
 | `/re/.test(s)` | whether the pattern is found in the text `s`; `false` for anything else |
 | `$line`, `$bytes`, `$key` | as in the Conditions reference, 8 and 14.4, of the record that is being worked on, in every step |
 
@@ -431,8 +434,8 @@ A query is run on one record at a time, and no step sees another record.
 
 - `$` gives the records. `.filter(f)` hands on the value for which `f` is `true`, `.map(f)` the result of `f`, `.flatMap(f)` each item of a result that is a list, and any other result itself.
 - A value that is not there goes through the steps like any other. Only at the end it matters: under "Leave it out" an output that is not there is no output, otherwise it is the chosen value.
-- A record that is not one valid JSON value never enters the query; it counts in `skipped`. A record above 64 MiB counts in `failed`, and so does one that breaks a limit of section 14: then none of its outputs is written.
-- An empty text, a text of white space and comments only, and `$` alone are no query: the records are written as they are, white space included, but in JSONL each line feed inside of a record becomes a blank, and the export is one of section 11 of the [design document](2026-12-23-bigjson-design.md), or, for a table, one with the query of section 12.
+- A record that is not one valid JSON value never enters the query; it counts in `skipped`. A record above 64 MiB counts in `failed`, also when only its beginning is known, so that nobody can say whether it is valid, and so does one that breaks a limit of section 14: then none of its outputs is written.
+- An empty text, a text of white space and comments only, and `$` alone, with white space and comments around it or without, are no query, as long as they have at most 256 KiB; a longer text is the error `This query is too long`, whatever it holds. Without a query the records are written as they are, white space included, but in JSONL each line feed inside of a record becomes a blank, and the export is one of section 11 of the [design document](2026-12-23-bigjson-design.md), or, for a table, one with the query of section 12.
 
 | Query | On `{"a": 1}` | On `{"b": [1, 2]}` |
 |---|---|---|
@@ -446,40 +449,40 @@ A query is run on one record at a time, and no step sees another record.
 
 ## 11. Errors
 
-One error at a time, in the order of the Conditions reference, 12: the first token that cannot be read; otherwise the first place that does not fit; and after that, for a table, the columns. Tokens that cannot be read are those of the first six rows below, a character that starts no token (`#`, `@`, `\`, a control character), and the seventeenth pattern; every other message comes from the reader of the grammar. Of several literals that are never closed, the leftmost one is the error: in `` `a${r.b` `` without its `}` that is the outer template. "End" is the length of the text without the white space and the comments at its end. `X` is a token as typed.
+`X` is a token as typed, a text with its quotes; a template in a wrong place stands there, and is marked, with its first run of characters and the backquotes beside it: `` `x `` for `` `x${1}` ``, `` `x` `` for `` `x` ``. Its `${` and `}` are tokens for what stands inside. The quotes of a message stand around that: `Unexpected ""a""`. One error at a time, in the order of the Conditions reference, 12: the problem of a token whose place begins leftmost; otherwise the first place that does not fit; and after that, for a table, the columns. Tokens that cannot be read are those of the first six rows below, a character that starts no token (`#`, `@`, `\`, a control character), and the seventeenth pattern; every other message comes from the reader of the grammar. Of several problems the one that begins leftmost is the error. A text, a template, a pattern or a comment that is never closed, and a text that a line break ends, begins with its first character, so it goes before everything that is wrong inside of it: `` `a${r.b` `` without its `}` is an outer template that is not closed, and `"a\qb` without its quote a missing quote. To find the end of a template the reading goes on behind what cannot be read: behind the character, the escape or the closed literal, and at the line break that ends a text. What is never closed takes the rest of the text with it. Of one pattern there is one message, the first of these: it is the seventeenth; a flag; a repeated flag; what comes first in the pattern itself, read from the left, where a bracket that is not closed is seen at the end only. A `\` before a digit is a back-reference, also in `[…]`; one by a name, `\k<a>`, is a pattern that is not valid. "End" is the length of the text without the white space and the comments at its end.
 
 | Message | When | Span |
 |---|---|---|
 | `Missing closing quote` · ``Missing closing "`"`` · `Missing closing "/"` · `Missing closing "*/"` | | from its start to the end of the whole text |
 | `A text in quotes ends with its line. Write \n, or use backquotes` | a line break in `"…"`, also behind a `\` | the text up to the line break, without the `\r` of `\r\n` |
-| `This text has an escape that is not known` | `"\q"`, `"\x4"`, `"\u12"`, `"\u{110000}"` | the `\` and the character behind it; a closed `\u{H…}` as a whole |
+| `This text has an escape that is not known` | `"\q"`, `"\x4"`, `"\u12"`, `"\u{110000}"` | the `\` and the character behind it, which is the `\r` before a `\r\n`; a closed `\u{H…}` with at least one digit as a whole |
 | the messages of the Conditions reference, 14.5 | a pattern | the literal |
-| `"01" is not a number. Write it as JSON does: 1, 0.5, 1e3` | also `.5`, `0x10`, `1_000`, `10n`: the run of letters, digits, `_` and `.` | the run |
+| `"01" is not a number. Write it as JSON does: 1, 0.5, 1e3` | also `.5`, `0x10`, `1_000`, `10n`: the number as far as it can be read, and the run of letters, digits, `_` and `.` that touches it | all of it |
 | `"1e400" is too large for a number` | | the number |
-| `Unexpected "X"` | a character that starts no token; one of `; ** & \| ^ ~ << >>` anywhere in a function, in place of `Missing …` and `Expected a value …`; where a member of an object must begin, a token that begins none: `{5: 1}`, `{a: 1, , b: 2}`; and a token where none fits and no other message does | it |
+| `Unexpected "X"` | a character that starts no token; one of `; ** & \| ^ ~ << >>` anywhere in a function and behind the name of a step, in place of `Missing …` and `Expected a value …`; where a member of an object must begin, a token that begins none: `{5: 1}`, `{a: 1, , b: 2}`; and a token where none fits and no other message does | it |
 | `Expected a query such as $.map(r => r.id)` | the first token is not `$` | it |
 | `"X" is no step. The steps are filter, map and flatMap, and each works on one record by itself` | `$.sort(…)`, `$.reduce(…)`, `$.length` | the word |
 | `Expected .filter(…), .map(…) or .flatMap(…)` | something other than a `.` directly behind `$`; something other than a word behind the `.` of a step | the token, or end |
-| `Expected a function such as r => r.id` | the argument of a step or of a method that takes a function is none, or there is none | its first token, or the `)` |
-| `Write a function here, such as x => Number(x)` | the name of a function alone: `.map(Number)`, `.map(Math.floor)` | the name |
-| `A function takes plain names, such as r => r.id` | `() =>`, `({a}) =>`, `([a]) =>`, `(a = 1) =>`, `a$b =>` | the first token that does not fit |
+| `Expected a function such as r => r.id` | the argument of a step or of a method that takes a function is none, or there is none. Whatever stands there, this message goes before that of the token itself: `.map(function…`, `.map(Math.pow)`, `.map(Number.max)`, `.map(Number + 1)`, `.map(;)`; the next row is the only other one | its first token, or the `)`, or end |
+| `Write a function here, such as x => Number(x)` | the name of a function alone: `.map(Number)`, `.map(Math.floor)`, before `)`, `,` or the end of the text | the name |
+| `A function takes plain names, such as r => r.id` | `() =>`, `({a}) =>`, `([a]) =>`, `(a = 1) =>`, `(a,) =>`, `a$b =>`, `$x =>` | the first token that does not fit |
 | `"in" cannot be a name` | a word that section 3 keeps, and that is none of a statement, as a name of a function | the word |
 | `This function has the name "x" twice` | `(x, x) =>` | the second one |
 | `This function takes one name` · `… one or two names: the item and its position` · `… two or three names: the result so far, the item and its position` | too many or too few names | the names, from the first to the last, without the `( )` around them |
 | `Put ( ) around the object: r => ({ … })` | `{` behind `=>` | the `{` |
-| `A function can stand only in map, filter, flatMap, some, every, find and reduce` | an arrow elsewhere | the arrow's names, in the same way |
+| `A function can stand only in map, filter, flatMap, some, every, find and reduce` | an arrow elsewhere. It goes before what is wrong with its names | what stands for the arrow's names, in the same way; for `()` the `)` |
 | `Expected a value after "X"` | nothing, or a token that begins no value, where one must stand: `r.a +`, `[1, , 2]`, `Math.max(...r.l)` | the token found there, or end |
 | `Expected a name after "."` | behind `.` or `?.` of a value, not of a step; the message has the `.` for both | the `.` or `?.` |
-| `Missing "X"` | a bracket, `:` or `(` that must come. In `{…}` a word is short for `a: a` only before `,` or `}` and when it can be a name, otherwise the `:` is missing: `{r.a}`, `{null}`. The name of a function in a value needs its `(`: `r => Number`. When the text ends inside of an object where a member or a `,` could come, the `}` is missing; directly behind a word that begins a member it is the `:`: `({a` | the token found there, or end |
-| `Unknown name "X".` + hint | `x.id`, `a$b`. Also: with a `-` that touches it and the member before it, so not in `r.a -b`, ` Write r["user-agent"] for a name with a hyphen`, with the actual path, stands in place of the hint | the word |
+| `Missing "X"` | a bracket, `:` or `(` that must come. In `{…}` a word is short for `a: a` only before `,` or `}` and when it can be a name, otherwise the `:` is missing: `{r.a}`, `{null}`, `{a$b}`. The name of a function in a value needs its `(`: `r => Number`. When the text ends inside of an object where a member or a `,` could come, the `}` is missing; directly behind a word that begins a member it is the `:`: `({a`. Only objects have this rule: when the text ends behind `[`, behind the `(` of a call, or behind a `,` there, a value is expected | the token found there, or end |
+| `Unknown name "X".` + hint | `x.id`, `a$b`. Also: with a `-` that touches it and the member before it, so not in `r.a -b`, ` Write r["user-agent"] for a name with a hyphen` stands in place of the hint. In front stands the path as it is typed, from its first token up to the last `.` or `?.`, with its parentheses, and with the blanks and comments in it: `(r)["a-b"]`, `r ["a-b"]` for `r .a-b`, `r.items[0]["user-agent"]`, and `r["user-agent"]` for `r?.user-agent`. In the brackets stands the whole run from that member on: letters, digits, `_`, `$`, and each `-` between two of them: `x-forwarded-for` | the word |
 | `Unknown method "X".` + hint | `x.foo(…)` | the word |
-| `Unknown function "X".` + hint | `foo(…)`, `Math.pow(…)`, `Object.assign(…)`: `X` with what stands before the dot. Also without a `(`: `Math.PI`, and `Math` alone | the words |
+| `Unknown function "X".` + hint | `foo(…)`, `Math.pow(…)`, `Object.assign(…)`, `Number.isInteger(…)`: `X` with what stands before the dot. Also without a `(`: `Math.PI`, `String.raw`, and `Math` alone | the words |
 | `"slice" is written slice(from, to)` | a wrong number of arguments, by the table "Signatures"; a step is a method here, `$.map(f, 1)` | the word, with what stands before its dot in a function |
-| `"is" needs a type in quotes, such as "string"` · `Unknown type "X".` + hint | `is(r.a, r.b)` · `is(r.a, "strin")`: here `X` is the text without its quotes | the second argument |
+| `"is" needs a type in quotes, such as "string"` · `Unknown type "X".` + hint | `is(r.a, r.b)` · `is(r.a, "strin")`: here `X` is the text without its quotes | the second argument, whole |
 | `A regular expression can stand only in /…/.test(text)` | | the literal |
 | `Put ( ) around one of the comparisons` | `a < b < c` | the second operator |
-| `Put ( ) around "??" or around "X"` | `a ?? b \|\| c` | the second operator |
-| `Nothing can be set in a query. Use == to compare` | `=`, `+=`, `++` and the like, wherever they stand in a function but among its names | the operator |
+| `Put ( ) around "??" or around "X"` | `a ?? b \|\| c`; before a `??` the `X` is the operator nearest to it: `&&` in `a \|\| b && c ?? d` | the second operator |
+| `Nothing can be set in a query. Use == to compare` | `=`, `+=`, `++` and the like, wherever they stand in a function but among its names, and behind the name of a step: `$.map = r` | the operator |
 | `"X" is not part of this language: a query has no statements` | `const let var if else for while do return function class switch throw try new delete await async yield` where a value or a name is expected | the word |
 | `Use is(x, "string") in place of typeof` | `typeof`, `instanceof`, also behind a value | the word |
 | `The names in an object are fixed. Use Object.fromEntries for others` | `{[x]: 1}` | the `[` |
@@ -496,13 +499,17 @@ One error at a time, in the order of the Conditions reference, 12: the first tok
 ### 11.1 The order inside of a function
 
 - The arguments of a call are read before they are counted, so an error inside of them comes first: `r.s.at(x, 1)` is `Unknown name "x"`. The arguments of a step are read and counted as those of a method.
+- A word before a `(` is the name of a function, also when it is a name that holds there: `r(1)` is `Unknown function "r"`. `in`, `true`, `false`, `null` and `undefined` are none, `typeof` and the words of statements keep their own messages, so `null(1)` is `Missing ")"`. `Math.` without a word is `Unknown function "Math"`. Only `Number String JSON Object Array Math is` stand before a dot in the name of a function; a name with one of them that is not known is an unknown function with or without its `(`: `Number.max`, `is.a`. But `Date.parse(…)` is `Unknown name "Date"`.
+- The type of `is` is looked at after the arguments were read and counted: `is(r.a, string)` is `Unknown name "string"`, and `is(r.a, "strin", 1)` a wrong number.
+- In `{…}` a `$` or a word that begins with `$` gives its own message before `,` or `}`, and is otherwise a word whose `:` is missing. For a word of a statement the `:` is missing in any case: `{delete}`.
+- `Nothing can be set in a query …` goes before `Unexpected …`, `Missing …` and `Expected a value …`: `{= 1}`, `{a = 1}`.
 - The name of a function or a method that is not known comes before its arguments: `foo(x)` is `Unknown function "foo"`.
 - Of the names of a function each one is looked at first, and then how many there are: `(x, x, i) =>` has a name twice.
-- A `(` starts the names of a function when a `=>` stands behind the bracket that closes it. Otherwise it is a value: `$.map((r) r.a)` is `Expected a function such as r => r.id`.
+- What does not begin a function (section 3) is a value there, and a value is none: `$.map((r) r.a)` is `Expected a function such as r => r.id`.
 
 ### 11.2 The hint
 
-The hint is that of the Conditions reference, 12.3. The known words, in this order: for names the names that hold there, the inner ones first; for methods `map filter flatMap some every find reduce includes at slice concat join startsWith endsWith toLowerCase toUpperCase trim split replaceAll padStart`; for functions `Number String Object.keys Object.values Object.entries Object.fromEntries JSON.parse JSON.stringify Array.isArray Math.floor Math.ceil Math.round Math.trunc Math.abs Math.min Math.max is`; for types the list in section 9. Case counts for all of them, but the distance is taken in lower case.
+The hint is that of the Conditions reference, 12.3. The known words, in this order: for names the names that hold there: those of the innermost function in their order, `x` before `i` in `(x, i) =>`, then those of the function around it, and so on; for methods `map filter flatMap some every find reduce includes at slice concat join startsWith endsWith toLowerCase toUpperCase trim split replaceAll padStart`; for functions `Number String Object.keys Object.values Object.entries Object.fromEntries JSON.parse JSON.stringify Array.isArray Math.floor Math.ceil Math.round Math.trunc Math.abs Math.min Math.max is`; for types the list in section 9. Case counts for all of them, but the distance is taken in lower case, and so is the comparison of the beginnings.
 
 ### 11.3 Examples
 
@@ -526,7 +533,7 @@ The text tells them by this rule, and by nothing else:
 1. The steps are looked at from the end. `filter` steps are passed over: they hand on what they get. The last other step decides. Without one there are no columns.
 2. For `map(f)`: the body of `f` must be a *fixed object*. For `flatMap(f)`: a fixed object or a *fixed list*.
 3. A fixed object is `{…}`, with any parentheses around it, that has at least one member. Its members give the columns in their order. A member whose value is itself a fixed object gives the columns of that one, each with the name in front: `who.id`. Any other member gives one column. `...x` is allowed only when `x` is a fixed object; its columns come at that place. A name that comes twice keeps its first place and takes its last value, as the object does.
-4. A fixed list is, with any parentheses around it, `[…]` with at least one item, or one of `l.map(f)` and `l.flatMap(f)` with a fixed object, or for `flatMap` also a fixed list, as the body of `f`; and `l.filter(f)` and `l.slice(…)` of a fixed list. Where several objects stand side by side in `[…]`, all of them must give the same columns in the same order.
+4. A fixed list is, with any parentheses around it, `[…]` with at least one item, or one of `l.map(f)` and `l.flatMap(f)` with a fixed object, or for `flatMap` also a fixed list, as the body of `f`; and `l.filter(f)` and `l.slice(…)` of a fixed list. `?.` is as `.` here too, and every item must be a fixed object: with a `...` or any other value among them the list is none. Where several objects stand side by side in `[…]`, all of them must give the same columns in the same order, compared by the names that lead to a value and not by the joined name: `{"a.b": 1}` and `{a: {b: 1}}` differ.
 5. Two columns that would have the same name, such as `{"a.b": 1, a: {b: 2}}`, are an error.
 
 `c ? {…} : {…}` and `x ?? {…}` give no columns: the choice belongs inside the object.
@@ -579,7 +586,7 @@ The table gets the query that is made from the field profile: `$.map(r => ({a: r
 | Write `null` | `null` | `null` | empty |
 | Write this value | the value | the value | the value |
 
-The value is written compact, with its own digits. A whole output that is not there: section 10, and section 12.2.
+The value is written compact, with its own digits. A text that is not one JSON value is refused before the export begins, with the code `bad_request` and the message `The value must be JSON: text needs double quotes`; the dialog says the same and does not send it. A query that cannot be read goes first. A whole output that is not there: section 10, and section 12.2.
 
 For the record `{"a": 1}` and the query `$.map(r => ({a: r.a, b: r.b, c: [r.b]}))`:
 
@@ -606,7 +613,7 @@ A limit that a record breaks ends the work on that record only. The next one is 
 
 ### 14.1 What a step of work is
 
-One for each part of the query that is worked out, each time it is: a literal, a name, an access, an operator, a call, a list, an object. One for each item or member that a method, a function, `...`, `==` or `in` goes over. One for each KiB begun of a text or of JSON that is read through: decoding, comparing, searching, changing the case. One for each 32 bytes begun of a text that is made. A search with a regular expression counts by the units of `Watch` in `src/cond/watch.rs`; the demo counts one for each KiB. The program and the demo server need not agree on the exact number, so no case comes closer to the limit than a factor of 3.
+One for each part of the query that is worked out, each time it is: a literal, a name, an access, an operator, a call, a list, an object. One for each item or member that a method, a function, `...`, `==` or `in` goes over; `some`, `every`, `find` and `includes` end at the item that decides, and those behind it cost nothing. One for each KiB begun of a text or of JSON that is read through: decoding, comparing, searching, changing the case. One for each 32 bytes begun of a text that is made. A search with a regular expression counts by the units of `Watch` in `src/cond/watch.rs`; the demo counts one for each KiB. The program and the demo server need not agree on the exact number, so no case comes closer to the limit than a factor of 3. `JSON.parse`, `Number` of a text and the formats of `is` cost more steps in the demo, so a record that does very much of these can fail there and not in the program.
 
 ### 14.2 Memory
 
@@ -679,10 +686,27 @@ Where this table is silent, a query gives what JavaScript gives, when `$` is the
 | 22 | Half a surrogate pair | U+FFFD as soon as somebody looks inside | stays |
 | 23 | `$` in `replaceAll` | has no meaning | `$&` and others |
 | 24 | `reduce` of an empty list without `start` | not there | an error |
-| 25 | Escapes in texts | an unknown one is an error | the character itself |
+| 25 | Escapes in texts; a `\r` by itself in a template | an unknown one is an error; it stays | the character itself; a line feed |
 | 26 | Regular expressions | Conditions reference, 14.5 | its own syntax |
 
 Besides, the language has parts that JavaScript does not know: `$line`, `$key`, `$bytes` and `is`; and JavaScript has much that this language refuses when the query is read (section 11). An export also writes tables, has a setting for values that are not there, and leaves out broken records.
+
+### 16.1 Patterns in the demo
+
+The program runs patterns with the Rust crate `regex`. The demo server runs in a browser: it reads a pattern by the rules of the crate, refuses what the crate refuses, and writes it anew for the engine of the browser. Every case of section 17 passes there too. What stays different:
+
+| About | In the program | In the demo |
+|---|---|---|
+| `(?-u)`, `(?R)` | allowed | `This regular expression is not valid` |
+| Case ignored in one part of a pattern and not in another one where it matters: `a(?i)b`. At the start, `(?i)ab`, it is the same in both | allowed | the same message |
+| Properties that the browser does not have, such as `\p{Age=6.0}` and `\p{Hyphen}` | allowed | the same message |
+| Blanks inside of an escape with the flag `x`: `\x{4 1}` | allowed | the same message |
+| `This regular expression is too large` | above the limit of the crate for the compiled pattern | guessed, so a large pattern can be too large in one of the two only |
+| Letters that are new or have changed in Unicode | the version of the crate | the version of the browser |
+| A search that takes long | can be stopped | cannot be stopped, and holds up the page |
+| A search that needs more stack than the browser has | does not occur | the record counts as `failed` |
+
+The demo needs a browser that knows the flag `v` of regular expressions: Chrome 112, Firefox 116, Safari 17 or a later one. No case uses a form of this table, and none may: a case holds for both.
 
 ## 17. Test cases
 
@@ -710,20 +734,20 @@ Besides, the language has parts that JavaScript does not know: `$line`, `$key`, 
 {"query": "$.map(r => r.a", "records": [], "error": {"message": "Missing \")\"", "start": 14, "end": 14}, "note": "the end of the text", "js": false}
 ```
 
-A case whose `query` is no query (`$`, blank, a comment only) is an export without one: whoever runs the cases asks `is_all` first and takes that way.
+A case whose `query` is no query (`$`, blank, a comment only) is an export without one: whoever runs the cases asks `is_all` first and takes that way. For a text above 256 KiB `is_all` says no, and reading it gives the error.
 
 A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `$key`, `$bytes` and no `is`. Node runs it by `vm.runInNewContext('(' + query + '\n)', {$: records})` with the parsed records as an array, and writes each result with `JSON.stringify`, leaving out `undefined`.
 
 | What the case gives | `js: true` | `js: false` | Total |
 |---|---|---|---|
-| `expect`, JSONL | 275 | 275 | 550 |
+| `expect`, JSONL | 285 | 298 | 583 |
 | `expect`, JSON | 0 | 9 | 9 |
-| `expect`, CSV | 0 | 59 | 59 |
+| `expect`, CSV | 0 | 60 | 60 |
 | `expect`, TSV | 0 | 8 | 8 |
-| `error` | 0 | 175 | 175 |
-| Total | 275 | 526 | 801 |
+| `error` | 0 | 291 | 291 |
+| Total | 285 | 666 | 951 |
 
-8 cases have broken records, and 8 have a record that breaks a limit. The last case is a text above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
+8 cases have broken records, and 9 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
 
 ### 17.2 The generated outputs
 

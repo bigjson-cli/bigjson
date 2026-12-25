@@ -42,6 +42,8 @@ pub(super) enum Logic<P> {
     Any(Vec<Logic<P>>),
     All(Vec<Logic<P>>),
     Not(Box<Logic<P>>),
+    /// See [`Tree::Rest`].
+    Rest(Box<Logic<P>>),
     Test(Box<Test<P>>),
 }
 
@@ -176,6 +178,7 @@ impl<O: Outside> Builder<O> {
             Tree::Or(parts) => Logic::Any(parts.iter().map(|part| self.logic(part)).collect()),
             Tree::And(parts) => Logic::All(parts.iter().map(|part| self.logic(part)).collect()),
             Tree::Not(inner) => Logic::Not(Box::new(self.logic(inner))),
+            Tree::Rest(inner) => Logic::Rest(Box::new(self.logic(inner))),
             Tree::Group(inner) => self.logic(inner),
             other => Logic::Test(Box::new(self.test(other))),
         }

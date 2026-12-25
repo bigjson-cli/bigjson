@@ -56,7 +56,7 @@ re: number, } & T;
  * From the name of a request to the type of its answer. Only for
  * TypeScript: no value of this type is ever made.
  */
-export type Answers = { hello: HelloAnswer, "prefs.get": Prefs, "prefs.set": Empty, "fs.list": FsListAnswer, "fs.complete": FsCompleteAnswer, "fs.recent": FsRecentAnswer, "fs.locate": FsLocateAnswer, "file.open": FileAnswer, "file.close": Empty, "file.reload": FileAnswer, "view.open": ViewOpenAnswer, "view.window": ViewWindowAnswer, "view.hint": Empty, "view.close": Empty, "record.get": RecordGetAnswer, "profile.get": ProfileGetAnswer, analyze: AnalyzeAnswer, export: ExportAnswer, "query.analyze": QueryAnalyzeAnswer, "export.preview": ExportPreviewAnswer, cancel: Empty, "session.list": SessionListAnswer, "session.open": SessionOpenAnswer, "session.create": SessionOpenAnswer, "session.rename": Empty, "session.duplicate": SessionDuplicateAnswer, "session.delete": Empty, "session.save": Empty, "session.mend": Empty, "index.list": ContainerIndexes, "index.create": Empty, "index.rebuild": Empty, "index.stop": Empty, "index.delete": Empty, "storage.get": StorageGetAnswer, "storage.clear": StorageClearAnswer, "change.add": ChangeAddAnswer, "change.undo": Empty, "change.redo": Empty, "change.discard": Empty, "change.revert": Empty, "change.list": ChangeListAnswer, "changes.export": ChangesExportAnswer, "bulk.preview": BulkPreviewAnswer, save: SaveAnswer, "save.as": FileAnswer, "schema.infer": SchemaInferAnswer, };
+export type Answers = { hello: HelloAnswer, "prefs.get": Prefs, "prefs.set": Empty, "fs.list": FsListAnswer, "fs.complete": FsCompleteAnswer, "fs.recent": FsRecentAnswer, "fs.locate": FsLocateAnswer, "file.open": FileAnswer, "file.close": Empty, "file.reload": FileAnswer, "view.open": ViewOpenAnswer, "view.window": ViewWindowAnswer, "view.hint": Empty, "view.close": Empty, "record.get": RecordGetAnswer, "profile.get": ProfileGetAnswer, analyze: AnalyzeAnswer, export: ExportAnswer, "query.analyze": QueryAnalyzeAnswer, "export.preview": ExportPreviewAnswer, cancel: Empty, "session.list": SessionListAnswer, "session.open": SessionOpenAnswer, "session.create": SessionOpenAnswer, "session.rename": Empty, "session.duplicate": SessionDuplicateAnswer, "session.delete": Empty, "session.save": Empty, "session.mend": Empty, "index.list": ContainerIndexes, "index.create": Empty, "index.rebuild": Empty, "index.stop": Empty, "index.delete": Empty, "stages.get": StagesAnswer, "stages.change": StagesAnswer, "stages.text": StagesTextAnswer, "storage.get": StorageGetAnswer, "storage.clear": StorageClearAnswer, "change.add": ChangeAddAnswer, "change.undo": Empty, "change.redo": Empty, "change.discard": Empty, "change.revert": Empty, "change.list": ChangeListAnswer, "changes.export": ChangesExportAnswer, "bulk.preview": BulkPreviewAnswer, save: SaveAnswer, "save.as": FileAnswer, "schema.infer": SchemaInferAnswer, };
 
 /**
  * What a bulk change does to each record. `path` is path text as in
@@ -247,7 +247,7 @@ redoable: boolean, };
 /**
  * A request: its name in `op`, and its fields beside it.
  */
-export type ClientRequest = { "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "query.analyze" } & QueryAnalyze | { "op": "export.preview" } & ExportPreview | { "op": "cancel" } & Cancel | { "op": "session.list" } & SessionList | { "op": "session.open" } & SessionOpen | { "op": "session.create" } & SessionCreate | { "op": "session.rename" } & SessionRename | { "op": "session.duplicate" } & SessionDuplicate | { "op": "session.delete" } & SessionDelete | { "op": "session.save" } & SessionSave | { "op": "session.mend" } & SessionMend | { "op": "index.list" } & IndexList | { "op": "index.create" } & IndexCreate | { "op": "index.rebuild" } & IndexRebuild | { "op": "index.stop" } & IndexStop | { "op": "index.delete" } & IndexDelete | { "op": "storage.get" } & StorageGet | { "op": "storage.clear" } & StorageClear | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer;
+export type ClientRequest = { "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "query.analyze" } & QueryAnalyze | { "op": "export.preview" } & ExportPreview | { "op": "cancel" } & Cancel | { "op": "session.list" } & SessionList | { "op": "session.open" } & SessionOpen | { "op": "session.create" } & SessionCreate | { "op": "session.rename" } & SessionRename | { "op": "session.duplicate" } & SessionDuplicate | { "op": "session.delete" } & SessionDelete | { "op": "session.save" } & SessionSave | { "op": "session.mend" } & SessionMend | { "op": "index.list" } & IndexList | { "op": "index.create" } & IndexCreate | { "op": "index.rebuild" } & IndexRebuild | { "op": "index.stop" } & IndexStop | { "op": "index.delete" } & IndexDelete | { "op": "stages.get" } & StagesGet | { "op": "stages.change" } & StagesChange | { "op": "stages.text" } & StagesText | { "op": "storage.get" } & StorageGet | { "op": "storage.clear" } & StorageClear | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer;
 
 /**
  * An offer of the completion list.
@@ -358,8 +358,9 @@ export type Empty = Record<symbol, never>;
  * - `busy`: something runs that the request would stop, or the session is open.
  * - `bad_name`: a session cannot have this name.
  * - `index_refused`: an index cannot be made or kept.
+ * - `stage_refused`: a stage cannot be added or changed, or is no longer there.
  */
-export type ErrorCode = "not_found" | "no_permission" | "is_folder" | "encoding" | "bad_id" | "container_gone" | "filter" | "regex" | "query" | "schema" | "schema_ref" | "counting" | "too_large" | "changed" | "no_space" | "cannot_replace" | "locked" | "write_failed" | "exists" | "upload" | "internal" | "outside_root" | "read_only" | "saving" | "bad_request" | "not_open" | "read_failed" | "cancelled" | "session_busy" | "session_damaged" | "no_session" | "busy" | "bad_name" | "index_refused";
+export type ErrorCode = "not_found" | "no_permission" | "is_folder" | "encoding" | "bad_id" | "container_gone" | "filter" | "regex" | "query" | "schema" | "schema_ref" | "counting" | "too_large" | "changed" | "no_space" | "cannot_replace" | "locked" | "write_failed" | "exists" | "upload" | "internal" | "outside_root" | "read_only" | "saving" | "bad_request" | "not_open" | "read_failed" | "cancelled" | "session_busy" | "session_damaged" | "no_session" | "busy" | "bad_name" | "index_refused" | "stage_refused";
 
 /**
  * `error`: a request failed, or something went wrong by itself. Phase 1.
@@ -377,7 +378,12 @@ message: string, view?: ViewId, file?: FileId,
  * What to underline in the text of a filter or a query. Only with the codes
  * `filter`, `regex` and `query`.
  */
-span?: TextRange, };
+span?: TextRange, 
+/**
+ * The place in `within` of the filter that is wrong, from 0; `span` counts in its
+ * text. Absent: it is `text`, or no stage is concerned.
+ */
+link?: number, };
 
 /**
  * `export`: writes the records that match the view's spec, or what a query makes of
@@ -1309,7 +1315,7 @@ export type RequestMessage = {
 /**
  * Chosen by the page, different for each request of a connection.
  */
-id: number, } & ({ "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "query.analyze" } & QueryAnalyze | { "op": "export.preview" } & ExportPreview | { "op": "cancel" } & Cancel | { "op": "session.list" } & SessionList | { "op": "session.open" } & SessionOpen | { "op": "session.create" } & SessionCreate | { "op": "session.rename" } & SessionRename | { "op": "session.duplicate" } & SessionDuplicate | { "op": "session.delete" } & SessionDelete | { "op": "session.save" } & SessionSave | { "op": "session.mend" } & SessionMend | { "op": "index.list" } & IndexList | { "op": "index.create" } & IndexCreate | { "op": "index.rebuild" } & IndexRebuild | { "op": "index.stop" } & IndexStop | { "op": "index.delete" } & IndexDelete | { "op": "storage.get" } & StorageGet | { "op": "storage.clear" } & StorageClear | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer);
+id: number, } & ({ "op": "hello" } & Hello | { "op": "prefs.get" } & PrefsGet | { "op": "prefs.set" } & PrefsSet | { "op": "fs.list" } & FsList | { "op": "fs.complete" } & FsComplete | { "op": "fs.recent" } & FsRecent | { "op": "fs.locate" } & FsLocate | { "op": "file.open" } & FileOpen | { "op": "file.close" } & FileClose | { "op": "file.reload" } & FileReload | { "op": "view.open" } & ViewOpen | { "op": "view.window" } & ViewWindow | { "op": "view.hint" } & ViewHint | { "op": "view.close" } & ViewClose | { "op": "record.get" } & RecordGet | { "op": "profile.get" } & ProfileGet | { "op": "analyze" } & Analyze | { "op": "export" } & Export | { "op": "query.analyze" } & QueryAnalyze | { "op": "export.preview" } & ExportPreview | { "op": "cancel" } & Cancel | { "op": "session.list" } & SessionList | { "op": "session.open" } & SessionOpen | { "op": "session.create" } & SessionCreate | { "op": "session.rename" } & SessionRename | { "op": "session.duplicate" } & SessionDuplicate | { "op": "session.delete" } & SessionDelete | { "op": "session.save" } & SessionSave | { "op": "session.mend" } & SessionMend | { "op": "index.list" } & IndexList | { "op": "index.create" } & IndexCreate | { "op": "index.rebuild" } & IndexRebuild | { "op": "index.stop" } & IndexStop | { "op": "index.delete" } & IndexDelete | { "op": "stages.get" } & StagesGet | { "op": "stages.change" } & StagesChange | { "op": "stages.text" } & StagesText | { "op": "storage.get" } & StorageGet | { "op": "storage.clear" } & StorageClear | { "op": "change.add" } & ChangeAdd | { "op": "change.undo" } & ChangeUndo | { "op": "change.redo" } & ChangeRedo | { "op": "change.discard" } & ChangeDiscard | { "op": "change.revert" } & ChangeRevert | { "op": "change.list" } & ChangeList | { "op": "changes.export" } & ChangesExport | { "op": "bulk.preview" } & BulkPreview | { "op": "save" } & Save | { "op": "save.as" } & SaveAs | { "op": "schema.infer" } & SchemaInfer);
 
 /**
  * `save`: writes the pending changes into the file. Phase 3.
@@ -1373,7 +1379,7 @@ export type SchemaShow = "violations" | "matches";
  * `view.records` and `error` can have a `re` too, so a reader looks for `ev`
  * first. Only a message without `ev` is an answer.
  */
-export type ServerEvent = { "ev": "index.progress" } & IndexProgress | { "ev": "profile.ready" } & ProfileReady | { "ev": "view.count" } & ViewCount | { "ev": "view.records" } & ViewRecords | { "ev": "changes.updated" } & ChangesUpdated | { "ev": "files.updated" } & FilesUpdated | { "ev": "file.changed" } & FileChanged | { "ev": "save.progress" } & SaveProgress | { "ev": "session.updated" } & SessionUpdated | { "ev": "index.updated" } & ContainerIndexes | { "ev": "error" } & ErrorReport;
+export type ServerEvent = { "ev": "index.progress" } & IndexProgress | { "ev": "profile.ready" } & ProfileReady | { "ev": "view.count" } & ViewCount | { "ev": "view.records" } & ViewRecords | { "ev": "changes.updated" } & ChangesUpdated | { "ev": "files.updated" } & FilesUpdated | { "ev": "file.changed" } & FileChanged | { "ev": "save.progress" } & SaveProgress | { "ev": "session.updated" } & SessionUpdated | { "ev": "index.updated" } & ContainerIndexes | { "ev": "stages.updated" } & StagesUpdated | { "ev": "error" } & ErrorReport;
 
 /**
  * The top line: a record, a line in it from 0, and the pixels above the edge.
@@ -1512,7 +1518,16 @@ anchor?: SessionAnchor,
 /**
  * The same place as a share of the bytes, for when the record is gone.
  */
-fraction: number, };
+fraction: number, 
+/**
+ * Its tree. Absent when there is none.
+ */
+stages?: Array<SessionStage>, 
+/**
+ * The stage on the screen: `filter`, `anchor` and `fraction` are about it. Absent:
+ * all records.
+ */
+stage?: StageId, };
 
 /**
  * `session.rename`.
@@ -1528,6 +1543,15 @@ export type SessionSave = {
  * done: the tab has not heard yet of a switch. Absent: the open one.
  */
 session?: SessionId, view: SessionView, };
+
+/**
+ * A stage with the place at which it was left. The other fields are those of `Stage`.
+ */
+export type SessionStage = { id: StageId, parent?: StageId, name?: string, text: string, rest?: boolean, anchor?: SessionAnchor, 
+/**
+ * 0 for a stage that was never shown.
+ */
+fraction: number, };
 
 /**
  * - `free`: it can be opened.
@@ -1561,6 +1585,86 @@ active: string | null,
  * first. The first one of a file is the one that it shows.
  */
 places: Array<SessionPlace>, };
+
+/**
+ * A stage. In a list of stages a parent stands before its children.
+ */
+export type Stage = { id: StageId, 
+/**
+ * Absent: it lies directly in the container.
+ */
+parent?: StageId, 
+/**
+ * Absent when the user gave none.
+ */
+name?: string, text: string, 
+/**
+ * As in `StageFilter`.
+ */
+rest?: boolean, };
+
+/**
+ * - `add`: a new stage. When the parent has one with the same `text` and `rest`
+ *   already, nothing changes, and the answer names that one.
+ * - `edit`: another filter for a stage, and for its rest, or for the stage whose rest
+ *   it is.
+ * - `rename`: without `name` it is shown by its filter again.
+ * - `delete`: the stage and all below it.
+ */
+export type StageChange = { "kind": "add", parent?: StageId, text: string, rest?: boolean, } | { "kind": "edit", stage: StageId, text: string, } | { "kind": "rename", stage: StageId, name?: string, } | { "kind": "delete", stage: StageId, };
+
+/**
+ * The filter of a stage, as a link of a chain.
+ */
+export type StageFilter = { text: string, 
+/**
+ * The records for which `text` is not true, broken ones included. Absent means no.
+ */
+rest?: boolean, };
+
+/**
+ * The number of a stage in the tree of its container, from 1, given by the server.
+ */
+export type StageId = number;
+
+/**
+ * The answer to `stages.get` and `stages.change`: the whole tree as it is now.
+ */
+export type StagesAnswer = { 
+/**
+ * The stage that was added, or was there already. Only after `add`.
+ */
+stage?: StageId, stages: Array<Stage>, };
+
+/**
+ * `stages.change`: one step on the tree of a container, so that two tabs do not
+ * overwrite each other's.
+ */
+export type StagesChange = { file: FileId, container: ContainerPath, change: StageChange, };
+
+/**
+ * `stages.get`: the tree of a container.
+ */
+export type StagesGet = { file: FileId, container: ContainerPath, };
+
+/**
+ * `stages.text`: a chain as one condition with the same records.
+ */
+export type StagesText = { 
+/**
+ * From the top.
+ */
+within: Array<StageFilter>, };
+
+/**
+ * The answer to `stages.text`.
+ */
+export type StagesTextAnswer = { text: string, };
+
+/**
+ * `stages.updated`: another tab has changed the tree of a container.
+ */
+export type StagesUpdated = { file: FileId, container: ContainerPath, stages: Array<Stage>, };
 
 /**
  * `storage.clear`.
@@ -1947,7 +2051,12 @@ syntaxError?: DocumentError, };
  *   `schema`. Phase 4. `kind` narrows them to one kind of violation, written as
  *   in `kinds` of a record.
  */
-export type ViewSpec = { "mode": "filter", text: string, } | { "mode": "schema", schema: string, show: SchemaShow, kind?: string, };
+export type ViewSpec = { "mode": "filter", text: string, 
+/**
+ * The chain of stages above `text`, from the top: only their records are
+ * tested. `text` may be empty then. Absent: all records are.
+ */
+within?: Array<StageFilter>, } | { "mode": "schema", schema: string, show: SchemaShow, kind?: string, };
 
 /**
  * `view.window`: the next visible records from a place. Phase 1.

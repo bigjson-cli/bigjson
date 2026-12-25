@@ -17,6 +17,12 @@ import type {
   RequestMessage,
   ServerEvent,
   SessionId,
+  SessionStage,
+  Stage,
+  StageChange,
+  StageFilter,
+  StageId,
+  StagesAnswer,
   TextRange,
   ViewCount,
   ViewWindowAnswer,
@@ -54,6 +60,12 @@ send({ id: 16, op: 'prefs.set', key: 'queryClear', value: {} });
 
 send({ id: 13, op: 'session.open', session: null });
 
+send({ id: 17, op: 'stages.change', file: 1, container: [], change: { kind: 'delete', stage: 1 } });
+
+// @ts-expect-error a stage is deleted by its id
+send({ id: 1, op: 'stages.change', file: 1, container: [], change: { kind: 'delete' } });
+// @ts-expect-error there is no such change
+send({ id: 1, op: 'stages.change', file: 1, container: [], change: { kind: 'move', stage: 1 } });
 // @ts-expect-error `view` is missing
 send({ id: 1, op: 'view.close' });
 // @ts-expect-error `file` belongs to another request
@@ -215,10 +227,37 @@ export async function indexes(): Promise<void> {
   void [line, why, list.records.builtAt, most, storage.sessions[0]?.recordIndexes, freed];
 }
 
+export async function stages(): Promise<void> {
+  const within: StageFilter[] = [{ text: 'a = 1' }, { text: 'b = 1', rest: true }];
+  await call('view.open', { file: 1, container: [], spec: { mode: 'filter', text: '', within } });
+
+  const tree: Stage[] = (await call('stages.get', { file: 1, container: [] })).stages;
+  // Absent where there is nothing to say.
+  const facts: [StageId | undefined, string | undefined, boolean] = [tree[0]?.parent, tree[0]?.name, tree[0]?.rest ?? false];
+  const changes: StageChange[] = [
+    { kind: 'add', text: 'a = 1' },
+    { kind: 'add', parent: 1, text: 'a = 1', rest: true },
+    { kind: 'edit', stage: 1, text: 'b = 1' },
+    { kind: 'rename', stage: 1, name: 'errors' },
+    { kind: 'rename', stage: 1 },
+  ];
+  const answers: StagesAnswer[] = [];
+  for (const change of changes) answers.push(await call('stages.change', { file: 1, container: [], change }));
+  const added: StageId | undefined = answers[0]?.stage;
+  const text: string = (await call('stages.text', { within })).text;
+
+  const kept: SessionStage[] = [{ id: 1, text: 'a = 1', anchor: { id: '0', line: 0, px: 0 }, fraction: 0 }];
+  const place = { file: '/data/a.jsonl', container: [], fraction: 0, stages: kept, stage: 1 };
+  await call('session.save', { view: { active: null, places: [place] } });
+
+  void [facts, added, text];
+}
+
 // ---- Events, and telling them from answers.
 
 on('session.updated', (event) => event.session?.name);
 on('index.updated', (event) => event.fields.map((field) => field.state));
+on('stages.updated', (event) => event.stages.map((stage) => stage.id));
 on('view.count', (event) => {
   const count: ViewCount = event;
   const fromIndex: number = event.fromIndex ?? 0;
@@ -234,7 +273,8 @@ on('index.progress', (event) => {
 });
 on('error', (event) => {
   const span: TextRange | undefined = event.span;
-  void [span?.start, span?.end, event.code === 'query'];
+  const link: number | undefined = event.link;
+  void [span?.start, span?.end, link, event.code === 'query', event.code === 'stage_refused'];
 });
 // @ts-expect-error there is no such event
 on('view.explode', () => {});

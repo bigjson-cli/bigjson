@@ -49,6 +49,9 @@ const EVENTS: &[&str] = &[
         "records": {"state": "building", "share": 0.5, "bytes": 0, "builtAt": null},
         "fields": [{"path": "level", "state": "ready", "share": 1.0, "bytes": 9, "builtAt": 3}],
         "refused": "session"}"#,
+    r#"{"ev": "stages.updated", "file": 1, "container": ["0"], "stages": [
+        {"id": 1, "text": "a"}, {"id": 2, "parent": 1, "name": "n", "text": "b", "rest": true}]}"#,
+    r#"{"ev": "stages.updated", "file": 1, "container": [], "stages": []}"#,
     r#"{"ev": "error", "code": "internal", "message": "Something went wrong."}"#,
     r#"{"ev": "error", "re": 7, "code": "not_found", "message": "No file at `/a`", "view": 3,
         "file": 1}"#,
@@ -68,6 +71,7 @@ fn name(event: &ServerEvent) -> &'static str {
         ServerEvent::SaveProgress(_) => "save.progress",
         ServerEvent::SessionUpdated(_) => "session.updated",
         ServerEvent::IndexUpdated(_) => "index.updated",
+        ServerEvent::StagesUpdated(_) => "stages.updated",
         ServerEvent::Error(_) => "error",
     }
 }
@@ -92,6 +96,7 @@ fn every_event_survives_a_round_trip() {
             "save.progress",
             "session.updated",
             "index.updated",
+            "stages.updated",
             "error",
         ]
     );
@@ -105,7 +110,7 @@ fn the_error_codes_are_those_of_the_spec() {
         "changed", "no_space", "cannot_replace", "locked", "write_failed", "exists", "upload",
         "internal", "outside_root", "read_only", "saving", "bad_request", "not_open", "read_failed",
         "cancelled", "session_busy", "session_damaged", "no_session", "busy", "bad_name",
-        "index_refused"]"#;
+        "index_refused", "stage_refused"]"#;
     round_trip::<Vec<ErrorCode>>(codes);
 }
 
@@ -118,6 +123,7 @@ fn the_new_codes_are_written_as_in_the_spec() {
         (ErrorCode::Busy, "busy"),
         (ErrorCode::BadName, "bad_name"),
         (ErrorCode::IndexRefused, "index_refused"),
+        (ErrorCode::StageRefused, "stage_refused"),
     ] {
         assert_eq!(serde_json::to_value(code).expect("it can be written"), text);
         assert_eq!(round_trip::<ErrorCode>(&format!("{text:?}")), code);
