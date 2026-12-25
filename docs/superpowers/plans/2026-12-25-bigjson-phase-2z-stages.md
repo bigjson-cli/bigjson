@@ -1005,7 +1005,8 @@ The hooks:
 @@
      fields: OnceLock<Arc<FieldFolders>>,
 +    /// Held while trees of stages and the state are brought together, so that no file is
-+    /// read again in between. Taken before the hub.
++    /// read again in between. Taken after `Files::in_one_step` and before the hub, never
++    /// the other way round.
 +    trees_turn: Mutex<()>,
      /// The number of the newest view.
 @@
@@ -1044,7 +1045,8 @@ The hooks:
 @@
 
 +    /// As long as this is held, no file of the session is read again, and nobody takes trees
-+    /// of stages from the state or puts some there. The caller does not hold the hub.
++    /// of stages from the state or puts some there. The caller does not hold the hub, and
++    /// does not call `Files::in_one_step` as long as it holds this.
 +    pub fn trees_turn(&self) -> impl Drop + '_ {
 +        lock(&self.trees_turn)
 +    }
@@ -1123,8 +1125,17 @@ The hooks:
 +    {
 +        // The names can have taken long, and a file can have been read again meanwhile.
 +        let _turn = current.trees_turn();
-+        let trees = files.hub().trees.fill(&mut view, &ids_of(&open));
-+        let open = open.into_keys().collect();
++        let (open, trees) = {
++            let hub = files.hub();
++            // One that was closed meanwhile, and maybe opened again, is another file: what
++            // the message says is about the one of before.
++            let (open, gone): (HashMap<_, _>, HashMap<_, _>) = open
++                .into_iter()
++                .partition(|(_, file)| hub.file(file.id()).is_ok());
++            view.places.retain(|place| !gone.contains_key(&place.file));
++            let trees = hub.trees.fill(&mut view, &ids_of(&open));
++            (open.into_keys().collect(), trees)
++        };
 +        // The state can be large, and is copied for a change. Not under the hub.
 +        current.show(context.number, view, open, trees, names);
 +    }
@@ -1188,7 +1199,7 @@ What the code above does not do yet, and s1 adds with a test for each:
 - `cut` and `fitted` count the trees that they drop, for the sentence of decision 21, but only when a state is written and not when one is read.
 - Without a session `read_for` gives `Moved::nothing()`, which says that every list is where it was. It compares the identities of the old and the new file (`source::compare`) and says `Since::Changed` when it is neither the same nor grown, so that `follow` drops the trees of lists inside.
 
-`stages.rs`, by s1 with stubs for `begin`, `change`, `fill`, `put_into` and `make_sound`, whose bodies are b's. `Current::trees_turn` is held by whoever takes trees from the state or brings both together: `put_back` until the state is moved too, `save` from its last look at the hub until the end of `show`, and `stages.get` and `stages.change` while they read the state and `begin`. It is taken before the hub. The hub owns it as `Hub::trees`, so everything in it happens under the lock of the hub, and nothing in it reads a file or compiles a text:
+`stages.rs`, by s1 with stubs for `begin`, `change`, `fill`, `put_into` and `make_sound`, whose bodies are b's. `Current::trees_turn` is held by whoever takes trees from the state or brings both together: `put_back` until the state is moved too, `save` from its last look at the hub until the end of `show`, and `stages.get` and `stages.change` while they read the state and `begin`. The order of the locks is `Files::in_one_step` (shared), `trees_turn`, the hub, the state, never the other way round. The hub owns it as `Hub::trees`, so everything in it happens under the lock of the hub, and nothing in it reads a file or compiles a text:
 
 ```rust
 //! The trees of stages (design spec, section 8b): what may be in one, and the trees of
@@ -2147,6 +2158,7 @@ New `tests/stages.rs`, which goes to b: `stages_are_refused_for_now`: the three 
 | `a_save_adds_no_place_to_the_message` (tests of `session/saved.rs`) | the state has X with its first place at the top, `users` without a tree, and `orders` with a tree, a filter, a `stage` and anchors; `show` without X; with only the top of X | nothing of X has changed; `orders` is as it was, and `users` has gone, as before this phase |
 | `a_tree_without_a_place_gets_one` (same) | the hub has a tree in a list of which neither the message nor the state has a place; X has places, and none | behind them; behind a place for the file itself |
 | `a_reload_and_a_save_take_turns` (same, with a gate between the hub and the state) | `save` begins while `put_back` is at the gate | it waits, and saves the new paths |
+| `a_file_that_was_opened_again_is_another_one` (same) | `save` waits for names at a gate; X is closed and opened again; the message has places and a tree of X | nothing of the message about X is in the state, and the hub has no tree for it |
 | `the_newest_tree_is_enough` (tests of `session/tab.rs`) | three `stages.updated` of one container and one of another in line | two are sent, the newest of each |
 | `a_dropped_tree_is_told_once` (tests of `session/saved.rs`) | 21 lists with trees, saved three times | one sentence; the first 20 stay |
 
@@ -2408,6 +2420,7 @@ Before the report break these by hand, one after the other, and see a test fail 
 
 **Pitfalls**
 
+- Whoever holds `trees_turn` does not call `Files::in_one_step`: with a switch of the session waiting for its turn, `stages.get` and `put_back` would wait for each other for ever.
 - The state of a session is copied when it is asked for, and it can have 64 MiB: never under the lock of the hub.
 - A text that is compiled only to check it can take much memory. `analyze` has the same limit of threads: use the same path.
 - Never write a filter or a name into the log.
