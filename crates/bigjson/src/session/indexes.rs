@@ -66,7 +66,10 @@ pub(super) async fn create(context: &Context, request: IndexCreate) -> Result<()
     let files = context.app.files.clone();
     let work = &context.app.work;
     let name = move || files.name_indexed(&file, track.job().path());
-    work.run(&work.records, name).await
+    // The page has its answer, so an error would be a second one. A panic is told by the
+    // thread itself.
+    let _ = work.run(&work.records, name).await;
+    Ok(())
 }
 
 /// `index.stop`.
