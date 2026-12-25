@@ -38,6 +38,7 @@ const LISTED = [
   '→ ←',
   /click$/,
   /O$/,
+  /Enter$/,
   'Shift S',
   'I',
   '?',
