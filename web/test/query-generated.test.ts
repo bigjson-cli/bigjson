@@ -1,8 +1,18 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the texts are queries
 // The generated outputs (Queries reference, "The cases"): queries, and what a JavaScript
 // engine makes of them. Both implementations of the language are compared with them.
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { byHand, differenceOf, generateCases, generateRecords, SEED } from './queries/generate.ts';
+import {
+  byHand,
+  differenceOf,
+  GENERATED,
+  generateCases,
+  generateFile,
+  generateRecords,
+  SEED,
+} from './queries/generate.ts';
 
 const records = generateRecords(SEED);
 const cases = generateCases(SEED, 400, records);
@@ -65,6 +75,17 @@ const PARTS: Record<string, RegExp> = {
     ].map((name) => [`${name}()`, new RegExp(`(?<![\\w.])${name.replace('.', '\\.')}\\(`)]),
   ),
 };
+
+/** All names and values inside a value, itself too. */
+function* inside(value: unknown): Generator<unknown> {
+  yield value;
+  if (typeof value === 'object' && value !== null) {
+    for (const [name, member] of Object.entries(value)) {
+      if (!Array.isArray(value)) yield name;
+      yield* inside(member);
+    }
+  }
+}
 
 describe('the generator', () => {
   it('the generator uses every part of the language', () => {
@@ -307,4 +328,63 @@ describe('the check', () => {
     const record = '{"a":[1,2]}';
     expect(differenceOf(query, [record])).toEqual(expect.any(String));
   });
+});
+
+describe('the file', () => {
+  const file = readFileSync(GENERATED, 'utf8');
+
+  it(
+    'the generated outputs are those of the engine',
+    () => {
+      // Not `toBe`: the difference of two such texts takes a minute to print.
+      expect(file === generateFile(), 'run `node test/queries/generate.ts` in web/').toBe(true);
+      const read = JSON.parse(file) as unknown;
+      expect(read).toEqual({ records, cases });
+      // One record and one case on each line.
+      expect(file.split('\n')).toHaveLength(40 + 400 + 5);
+    },
+    LONG,
+  );
+
+  it(
+    'no generated output rests on a difference',
+    () => {
+      const read = JSON.parse(file) as { records: string[]; cases: { query: string; expect: string }[] };
+      expect(file).not.toMatch(/[\ud800-\udfff]|\\ud[89a-f]/i);
+      const wrong: unknown[] = [];
+      const look = (text: string, query: string | null) => {
+        // The same text again: so no number is written otherwise, and no name stands there twice.
+        if (JSON.stringify(JSON.parse(text)) !== text) wrong.push([query, text]);
+        for (const value of inside(JSON.parse(text))) {
+          if (typeof value === 'number' && Math.abs(value) >= 2 ** 53) wrong.push([query, value]);
+        }
+      };
+      for (const text of read.records) look(text, null);
+      for (const { query, expect: lines } of read.cases) {
+        expect(lines === '' || lines.endsWith('\n')).toBe(true);
+        for (const line of lines.split('\n').slice(0, -1)) look(line, query);
+        // `JSON.stringify` writes `null` for what is no number. So the values are looked at
+        // before it, those that the query itself gives to it included.
+        const seen: unknown[] = [];
+        const stringify = (value: unknown) => {
+          seen.push(value);
+          return JSON.stringify(value);
+        };
+        const outputs: unknown = runInNewContext(
+          `(${query}\n)`,
+          {
+            $: read.records.map((text): unknown => JSON.parse(text)),
+            JSON: { parse: JSON.parse, stringify },
+          },
+          { timeout: 10_000 },
+        );
+        seen.push(outputs);
+        for (const value of inside(seen)) {
+          if (typeof value === 'number' && !Number.isFinite(value)) wrong.push([query, value]);
+        }
+      }
+      expect(wrong).toEqual([]);
+    },
+    LONG,
+  );
 });
