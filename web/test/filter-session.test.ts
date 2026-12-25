@@ -5,7 +5,10 @@ import { startApp } from '../src/app.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { FileTab, Place } from '../src/files.ts';
+import { applyFilter } from '../src/filterbar.ts';
+import type { Stage } from '../src/protocol/index.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
+import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
 
@@ -1142,4 +1145,144 @@ it('Esc before the first view has arrived leaves the records', async () => {
   await until(() => shown.rows().length > 0, 'the rows');
   expect(shown.numbers()[0]).toBe('1');
   expect(session.place?.filter).toBeNull();
+});
+
+describe('on a stage', () => {
+  const STAGES: Stage[] = [
+    { id: 1, text: 'odd == true' },
+    { id: 2, parent: 1, text: 'n > 90', rest: true },
+  ];
+  /** On the second stage, the odd numbers up to 90, with an empty bar. */
+  async function onStage() {
+    const shown = await show([numbered(100)]);
+    const chains = noteChains(shown.backend);
+    const place = await putOnStage(shown.session, STAGES, 2);
+    return { ...shown, chains, place };
+  }
+
+  it('a stage without a filter in the bar is a condition', async () => {
+    const { session, chains, place, counted, numbers } = await onStage();
+    const within = [{ text: 'odd == true' }, { text: 'n > 90', rest: true }];
+    expect(chains).toEqual([{ mode: 'filter', text: '', within }]);
+    expect(place).toMatchObject({
+      ...{ stage: 2, draft: '', isDraft: false, filter: { text: '' } },
+      count: { matched: 45, checked: 100 },
+    });
+    await until(() => numbers().join().startsWith('2,4,6'), 'the rows');
+    const { signal } = new AbortController();
+    expect(await session.exportMatches({ format: 'jsonl' }, signal)).toMatchObject({ records: 45 });
+
+    expect(await session.setFilter(' n < 5 ')).toBe(true);
+    await counted();
+    expect(chains.at(-1)).toEqual({ mode: 'filter', text: 'n < 5', within });
+    expect(place).toMatchObject({ stage: 2, filter: { text: 'n < 5' }, count: { matched: 2 } });
+    // Without its filter it is the stage again, and not all records.
+    expect(await session.setFilter('')).toBe(true);
+    await counted();
+    expect(place).toMatchObject({ stage: 2, filter: { text: '' }, count: { matched: 45 } });
+    // There is nothing more to clear.
+    expect(await session.setFilter('')).toBe(true);
+    expect(chains).toHaveLength(3);
+  });
+
+  it('a wrong stage does not empty the bar', async () => {
+    const { session, backend, place, numbers } = await onStage();
+    const message = 'Expected a value after "=="';
+    const wrong = { ...failure('filter', message), span: { start: 1, end: 2 }, link: 0 };
+    backend.reply = ({ op }) => (op === 'view.open' ? wrong : undefined);
+    const { windows } = place;
+    await until(() => numbers()[0] === '2', 'the rows');
+    await applyFilter(session, 'n < 5');
+    expect(place).toMatchObject({ windows, draft: 'n < 5', refused: null, filter: { text: '' } });
+    expect(session.notice).toBe(message);
+
+    // Nor when there is no view to stay with: the text was right.
+    backend.reply = () => undefined;
+    noteChains(backend);
+    await session.setFilter('n < 5');
+    backend.reply = ({ op }) => (op === 'view.open' ? wrong : undefined);
+    await session.reload(session.active as FileTab);
+    await until(() => place.failed !== null, 'the failure');
+    expect(place).toMatchObject({
+      ...{ stage: 2, draft: 'n < 5', isDraft: false, refused: null, filter: { text: 'n < 5' } },
+      failed: { code: 'filter', message, link: 0 },
+    });
+  });
+
+  it('a filter that no longer opens leaves the stage', async () => {
+    const { session, backend, place, chains, counted } = await onStage();
+    await session.setFilter('n < 5');
+    const { reply } = backend;
+    backend.reply = (message) =>
+      message.op === 'view.open' && message.spec?.mode === 'filter' && message.spec.text === 'n < 5'
+        ? failure('filter', 'No.')
+        : reply(message);
+    await session.reload(session.active as FileTab);
+    await counted();
+    expect(place).toMatchObject({
+      stage: 2,
+      draft: 'n < 5',
+      refused: { message: 'No.' },
+      filter: { text: '' },
+    });
+    expect(chains.at(-1)).toMatchObject({ text: '', within: [{}, {}] });
+  });
+
+  it('only Enter changes a stage that is edited', async () => {
+    const { session, place, chains, history } = await onStage();
+    const applyEdit = vi.spyOn(session.stages, 'applyEdit').mockResolvedValue(true);
+    const stopEditing = vi.spyOn(session.stages, 'stopEditing').mockImplementation(() => {});
+    const { windows } = place;
+    Object.assign(place, { editing: 2, draft: 'n > 90' });
+    chains.length = 0;
+
+    await applyFilter(session, 'n == 1 or n == 2');
+    expect(place).toMatchObject({ editing: 2, draft: 'n == 1 or n == 2', refused: null });
+    await applyFilter(session, 'odd', true);
+    expect(place.draft).toBe('(n == 1 or n == 2) and odd');
+    // "Filter by this" goes past the bar.
+    expect(await session.useCondition('n > 3', false)).toBe(false);
+    expect(place.draft).toBe('n > 3');
+    expect(await session.useCondition('odd', true)).toBe(false);
+    expect(place.draft).toBe('n > 3 and odd');
+    expect(stopEditing).not.toHaveBeenCalled();
+
+    expect(await session.setFilter('  ')).toBe(false);
+    expect(stopEditing).toHaveBeenCalledTimes(1);
+    session.callBackFilter();
+    expect(stopEditing).toHaveBeenCalledTimes(2);
+    expect(applyEdit).not.toHaveBeenCalled();
+    expect(await history()).not.toContain('n > 7');
+
+    await applyFilter(session, ' n > 7 ', 'enter');
+    expect(applyEdit).toHaveBeenCalledExactlyOnceWith(place, 'n > 7');
+    expect(place.draft).toBe(' n > 7 ');
+    await settle();
+    expect((await history())[0]).toBe('n > 7');
+    // What was refused does not go into the history.
+    applyEdit.mockResolvedValue(false);
+    await applyFilter(session, 'n > 8', 'enter');
+    await settle();
+    expect((await history())[0]).toBe('n > 7');
+    expect(chains).toEqual([]);
+    expect(place).toMatchObject({ windows, filter: { text: '' }, stage: 2 });
+  });
+
+  it('a click still filters', async () => {
+    const { session, place, chains } = await onStage();
+    const applyEdit = vi.spyOn(session.stages, 'applyEdit');
+    const applied = () => [place.filter?.text, place.isDraft];
+    await applyFilter(session, 'n > 3');
+    expect(applied()).toEqual(['n > 3', false]);
+    await applyFilter(session, 'n < 50', true);
+    expect(applied()).toEqual(['n > 3 and n < 50', false]);
+    await applyFilter(session, 'n > 5', 'enter');
+    expect(applied()).toEqual(['n > 5', false]);
+    expect(await session.useCondition('n > 6', false)).toBe(true);
+    expect(applied()).toEqual(['n > 6', false]);
+    expect(chains.map((spec) => spec && 'text' in spec && spec.text)).toEqual([
+      ...['', 'n > 3', 'n > 3 and n < 50', 'n > 5', 'n > 6'],
+    ]);
+    expect(applyEdit).not.toHaveBeenCalled();
+  });
 });

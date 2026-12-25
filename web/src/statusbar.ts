@@ -6,6 +6,7 @@ import { closePopover, openPopover, togglePopover } from './layers.ts';
 import { isGivenUp } from './marks.ts';
 import type { ViewCount } from './protocol/index.ts';
 import type { GoTarget, Session } from './session.ts';
+import { chainOf, conditionsOf } from './stages.ts';
 
 /** A count that took longer than this is slow. In milliseconds. */
 const SLOW_COUNT = 1_000;
@@ -142,7 +143,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     if (!helped) return;
     // What is built of an index answers, also of one that is not ready.
     const built = session.indexes?.fields.filter(({ share }) => share > 0) ?? [];
-    const text = session.place?.filter?.text ?? '';
+    const text = session.place ? conditionsOf(session.place) : '';
     const named = built.map(({ path }) => path).filter((path) => mentions(text, path));
     const which = named.length === 1 ? 'index' : 'indexes';
     fromIndex.title =
@@ -168,7 +169,12 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     const { active, place } = session;
     if (fields.length > 0 && facts && active && place?.filter) {
       // A filter belongs to a container of a file.
-      const filter = JSON.stringify([active.info.path, place.path, place.filter.text]);
+      const filter = JSON.stringify([
+        active.info.path,
+        place.path,
+        chainOf(place.stages, place.stage),
+        place.filter.text,
+      ]);
       if ((offered.get(filter) ?? facts.view) !== facts.view) fields = [];
       else offered.set(filter, facts.view);
     }

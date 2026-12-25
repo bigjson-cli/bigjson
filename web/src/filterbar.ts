@@ -50,11 +50,16 @@ export function showNotices(session: Session, show: (message: string) => void): 
 }
 
 /**
- * Applies a condition, or with `add` joins it to the applied filter. A refusal
- * that is about no place in the text is kept here, so that the bar can show it.
- * The session tells such a reason as a notice: see `showNotices`.
+ * Applies a condition, or with `true` joins it to the applied filter. `enter`: the key in
+ * the bar, which alone changes a stage that is edited. A refusal that is about no place in
+ * the text is kept here, so that the bar can show it. The session tells such a reason as a
+ * notice: see `showNotices`.
  */
-export async function applyFilter(session: Session, text: string, add = false): Promise<void> {
+export async function applyFilter(
+  session: Session,
+  text: string,
+  how: boolean | 'enter' = false,
+): Promise<void> {
   const { place } = session;
   if (!place) return;
   if (failures.delete(place)) session.emit('filter');
@@ -68,7 +73,9 @@ export async function applyFilter(session: Session, text: string, add = false): 
     });
   });
   applications.set(session, (applications.get(session) ?? 0) + 1);
-  const applying = add ? session.useCondition(text, true) : session.setFilter(text);
+  let applying: Promise<boolean>;
+  if (how === 'enter') applying = session.enterFilter(text);
+  else applying = how ? session.useCondition(text, true) : session.setFilter(text);
   const { draft } = place; // the text that is applied
   const isApplied = await applying;
   applications.set(session, (applications.get(session) ?? 1) - 1);
@@ -189,7 +196,7 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
     const text = input.value;
     const isPlain = text.length > COLOURED_LENGTH;
     input.classList.toggle('plain', isPlain);
-    clearButton.hidden = !text && !session.place?.filter;
+    clearButton.hidden = !text && !session.place?.filter?.text;
     if (isPlain) {
       mirror.replaceChildren();
       return;
@@ -302,7 +309,7 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
       event.preventDefault();
       completion.close();
       isImpatient = true;
-      void applyFilter(session, input.value);
+      void applyFilter(session, input.value, 'enter');
       showError();
     } else if (event.key === 'Escape') {
       event.preventDefault();

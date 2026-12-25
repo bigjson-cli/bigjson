@@ -12,9 +12,12 @@ import type {
   ProfileGetAnswer,
   RecordId,
   SessionPlace,
+  Stage,
+  StageId,
   ValuePath,
   ViewCount,
 } from './protocol/index.ts';
+import type { Left, Shown } from './stages.ts';
 import type { Windows } from './windows.ts';
 
 export type LineKind =
@@ -55,9 +58,9 @@ export interface Crumb {
   path: ContainerPath;
 }
 
-/** The filter of the view on screen. */
+/** The condition of the view on screen: the text of the bar, and the stage below which it is. */
 export interface AppliedFilter {
-  /** Trimmed. */
+  /** What was applied in the bar, trimmed. Empty: only the stage counts. */
   readonly text: string;
   readonly highlights: readonly Highlight[];
   /** Fields that it reads and that could be indexed, but are not. */
@@ -95,8 +98,14 @@ export interface Place {
   profile: ProfileGetAnswer | null;
   /** The indexes of the container. `null` until they are known. */
   readonly indexes: ContainerIndexes | null;
-  /** `null`: all records are shown. */
+  /** `null`: all records of the container are shown. */
   readonly filter: AppliedFilter | null;
+  /** The tree of the container. Empty: there is none, or it is not known yet. */
+  readonly stages: readonly Stage[];
+  /** The stage on the screen. `null`: the top. */
+  readonly stage: Shown;
+  /** The stage whose filter stands in the bar. It is `stage` then. */
+  readonly editing: StageId | null;
   /** What stands in the input. It stays with the container, as the anchor does. */
   readonly draft: string;
   /** What stands in the query field of the export. It stays with the container. */
@@ -144,6 +153,17 @@ export class TabPlace implements Place {
   indexes: ContainerIndexes | null = null;
   found = 0;
   filter: AppliedFilter | null = null;
+  stages: readonly Stage[] = [];
+  stage: Shown = null;
+  editing: StageId | null = null;
+  /** The server was asked for the tree. It ends with the view: from then on it can be another one. */
+  areStagesKnown = false;
+  /** Counts the changes that this tab has made to the tree, so that they are saved. */
+  stageChanges = 0;
+  /** Where each stage, and the top, was left. That of the stage on the screen is old. */
+  readonly left = new Map<Shown, Left>();
+  /** The records of stages that were counted to the end. */
+  readonly stageCounts = new Map<StageId, number>();
   draft = '';
   queryDraft = '';
   query: string | null = null;
@@ -209,6 +229,13 @@ export class TabPlace implements Place {
   #forgetCount(): void {
     this.count = null;
     this.isBroken = false;
+  }
+
+  /** Goes to another stage. The view that shows it is there already. */
+  goTo(stage: Shown): void {
+    this.left.set(this.stage, { anchor: this.anchor, fraction: this.fraction });
+    const { anchor, fraction } = this.left.get(stage) ?? { anchor: null, fraction: 0 };
+    Object.assign(this, { stage, anchor, fraction, editing: null, current: null, draft: '', refused: null });
   }
 
   /** Lets go of the view. The place itself stays, with its filter. */
@@ -339,10 +366,16 @@ export class TabFile implements FileTab {
     this.restored = restored;
     this.#startAgain(depth);
     // The newest one comes last, and the file shows it.
-    for (const { container, filter, query, anchor, fraction } of places.toReversed()) {
+    for (const { container, filter, query, anchor, fraction, stages = [], stage } of places.toReversed()) {
       const place = this.placeAt(container, depth);
       this.place = place;
-      place.filter = filter ? { text: filter, highlights: [], unindexed: [] } : null;
+      place.stages = stages.map(({ anchor: _, fraction: __, ...one }) => one);
+      place.stage = stage ?? null;
+      for (const one of stages) {
+        place.left.set(one.id, { anchor: one.anchor ?? null, fraction: one.fraction });
+      }
+      const isFiltered = Boolean(filter) || place.stage !== null;
+      place.filter = isFiltered ? { text: filter ?? '', highlights: [], unindexed: [] } : null;
       place.draft = filter ?? '';
       place.query = query ?? null;
       place.anchor = anchor ? { ...anchor } : null;

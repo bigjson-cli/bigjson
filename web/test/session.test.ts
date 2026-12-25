@@ -2,7 +2,7 @@
 // Files, places and actions of the page, on the demo server.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startApp } from '../src/app.ts';
-import type { Client } from '../src/client.ts';
+import { type Client, RequestError } from '../src/client.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
 import type { LineKind, LineRef, Place } from '../src/files.ts';
@@ -588,6 +588,27 @@ describe('copying', () => {
     await session.copyText('x');
     const byBrowser = 'The browser did not allow copying';
     expect(notices).toEqual([refused, byBrowser, byBrowser, byBrowser]);
+  });
+
+  it('a copy tells why there is none', async () => {
+    const { session, notices } = await copying();
+    const state = clipboard();
+    let give = (_text: string) => {};
+    const copied = session.copyText(new Promise((resolve) => (give = resolve)));
+    // Inside the click, although the text is still to come.
+    expect(state).toEqual({ text: null, calls: ['write'] });
+    give('a == 1');
+    await copied;
+    expect(state.text).toBe('a == 1');
+    const tooLong = 'This chain is too long for one filter';
+    const byBrowser = 'The browser did not allow copying';
+    for (const takesPromise of [true, false]) {
+      clipboard({ takesPromise });
+      await session.copyText(Promise.reject(new RequestError('filter', tooLong)));
+      clipboard({ takesPromise, refuses: true });
+      await session.copyText(Promise.resolve('x'));
+    }
+    expect(notices).toEqual(['Copied', tooLong, byBrowser, tooLong, byBrowser]);
   });
 });
 

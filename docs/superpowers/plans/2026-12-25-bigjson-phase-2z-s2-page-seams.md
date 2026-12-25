@@ -25,11 +25,12 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 
 - `savestate.ts`: `isMoved` and `saved` have `query` on `main`. It stays.
 - `files.ts`: `restore` reads `query` of a place and sets `place.query`. It stays.
+- `filterbar.ts`: a plain click calls `setFilter` directly, as on `main`, and not `useCondition(text, false)`, which does the same: `sidebar.test.ts`, which this package does not own, looks at that call.
 - `demo/server.ts`: the preferences have `queries`. Nothing to do with this package.
 
 ## Task 1: the state of a place
 
-Files: `src/{files,savestate,client,session,filterbar,statusbar,indexpanel}.ts`, new `src/stages.ts`; new `test/chains.ts`; `test/{filter-session,saved-session,savestate,files,filterbar,statusbar,indexpanel,client}.test.ts`.
+Files: `src/{files,savestate,client,session,filterbar,statusbar,indexpanel}.ts`, new `src/stages.ts`; new `test/{chains,stage-hooks.test}.ts`; `test/{filter-session,saved-session,savestate,files,filterbar,statusbar,indexpanel,client,session}.test.ts`.
 
 | Test | Input | Result |
 |---|---|---|
@@ -44,17 +45,19 @@ Files: `src/{files,savestate,client,session,filterbar,statusbar,indexpanel}.ts`,
 | `nothing is cleared where nothing stands` (`filterbar`) | a stage with an empty bar | no `×` |
 | `the indexes of a chain are named` (`statusbar`, `indexpanel`) | stages on `level` and `service`, an empty bar, both indexed; then `service` not | both in the tooltip; `Index service` on this stage and again on another; `service` first in the list |
 | `a refusal names its link` (`client`, added) | an `error` with `link: 0` | `RequestError.link` is 0 |
-| `a stage opens at its own place` (`filter-session`, added) | the host opens another stage, the same one, and one that fails | the bar is empty and the place that of the stage; the bar and the place stay; all as before |
-| `show in context goes to the stage above` (`filter-session`, added) | with a filter in the bar; with an empty bar | the same stage; its parent; then all records |
-| `the tree is asked for when the view is gone` (`filter-session`, added) | a reload, a lost connection | `load` with a place that does not know its tree |
-| `a tree of another tab reaches its place` (`filter-session`, added) | `stages.updated` for a known container and for others | `take` once |
+| `a stage opens at its own place`, `a stage whose record is gone opens at its share`, `what is typed while a stage is being opened stays` (`stage-hooks`, added) | the host opens another stage, the same one, and one that fails | the bar is empty and the place that of the stage; the bar and the place stay; all as before |
+| `show in context goes to the stage above` (`stage-hooks`, added) | with a filter in the bar; with an empty bar | the same stage; its parent; then all records |
+| `the tree is asked for when the view is gone` (`stage-hooks`, added) | a reload, a lost connection | `load` with a place that does not know its tree |
+| `a tree of another tab reaches its place` (`stage-hooks`, added) | `stages.updated` for a known container and for others | `take` once |
+| `a change of the tree is told and noticed`, `a lost connection does not speak of a filter where none stood` (`stage-hooks`, added) | `changed`, `moved`, `tell` of the host; an empty text on a stage | the topics; a file that is moved; no word of a filter |
+| `a filter that no longer opens leaves the stage` (`filter-session`, added) | the filter in the bar is refused after a reload | the stage without it |
 | `a copy tells why there is none` (`session`, added) | a promise that fails; a browser that refuses | the reason; "The browser did not allow copying" |
 
 Commit: `feat: give each place its stages`
 
 ## Task 2: the page around it
 
-Files: `src/{layout,help,panels,bulk}.ts`, new `src/{stagebar,stagespanel}.ts`, `src/styles/stages.css`, `index.html`, `demo.html`; `src/demo/{server,sessions,fieldindexes,handler,limits}.ts`, `src/demo/handlers/view.ts`, new `src/demo/stages.ts`, `src/demo/handlers/stages.ts`; `test/{layout,help,bulk,limits,demo-indexing,filterbar}.test.ts`, new `test/stage-hooks.test.ts`; `e2e/keys.spec.ts` (`LISTED`).
+Files: `src/{layout,help,panels,bulk}.ts`, new `src/{stagebar,stagespanel}.ts`, `src/styles/stages.css`, `index.html`, `demo.html`; `src/demo/{server,sessions,fieldindexes,handler,limits}.ts`, `src/demo/handlers/view.ts`, new `src/demo/stages.ts`, `src/demo/handlers/stages.ts`; `test/{layout,help,bulk,limits,demo-indexing,filterbar,stage-hooks}.test.ts`; `e2e/keys.spec.ts` (`LISTED`).
 
 | Test | Input | Result |
 |---|---|---|
