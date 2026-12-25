@@ -25,6 +25,14 @@ fn of(file: &Value, container: &Value) -> Value {
     json!({ "file": file["id"], "container": container })
 }
 
+/// Opens a file and waits until it is read to its end: before that, a list in it can be one
+/// that is not there yet.
+fn opened(tab: &mut Tab, path: &str) -> Value {
+    let file = tab.open(path);
+    tab.indexed(&file);
+    file
+}
+
 fn get(tab: &mut Tab, file: &Value, container: &Value) -> Value {
     let mut answer = tab.ask("stages.get", of(file, container));
     assert_eq!(answer.get("stage"), None, "{answer}");
@@ -251,7 +259,7 @@ fn trees_belong_to_a_container() {
     let document = r#"{"orders":[1],"users":[2]}"#;
     let files = ["a.json", "b.json"].map(|name| {
         let path = server.write(name, document);
-        tab.open(&path)
+        opened(&mut tab, &path)
     });
     let lists = [top(), json!(["1"]), json!(["14"])];
     let mut all = Vec::new();
@@ -318,12 +326,12 @@ fn a_closed_file_has_no_tree() {
         let trees =
             |tab: &mut Tab, file: &Value| [top(), inside.clone()].map(|at| get(tab, file, &at));
 
-        let file = tab.open(&path);
+        let file = opened(&mut tab, &path);
         made(&mut tab, &file);
         tab.ask("file.close", json!({ "file": file["id"] }));
         let code = tab.refused("stages.get", of(&file, &top()));
         assert_eq!(code, "not_open");
-        let file = tab.open(&path);
+        let file = opened(&mut tab, &path);
         assert_eq!(trees(&mut tab, &file), [told[1].clone(), told[1].clone()]);
 
         made(&mut tab, &file);
@@ -831,7 +839,7 @@ fn a_reload_without_a_session() {
     let server = Place::new().start_with(&[], hooks());
     let path = server.write("a.json", BEFORE);
     let mut tab = server.tab();
-    let file = tab.open(&path);
+    let file = opened(&mut tab, &path);
     let lists = [top(), in_data(BEFORE, "orders"), in_data(BEFORE, "users")];
     for list in &lists {
         make_tree(&mut tab, &file, list);
@@ -931,13 +939,12 @@ fn a_list_that_is_not_there_has_no_stages() {
     for list in none.iter().chain([&json!(["1", "deeper"]), &json!(["x"])]) {
         assert_eq!(get(&mut tab, file, list), json!([]));
         let as_a_view = tab.refused("view.open", open(list));
-        for change in [
-            json!({ "kind": "add", "text": "a == 1" }),
-            json!({ "kind": "delete", "stage": 1 }),
-        ] {
-            let code = tab.refused("stages.change", step(file, list, change));
-            assert_eq!((&*code, &*as_a_view), ("container_gone", "container_gone"));
-        }
+        let add = json!({ "kind": "add", "text": "a == 1" });
+        let code = tab.refused("stages.change", step(file, list, add));
+        assert_eq!((&*code, &*as_a_view), ("container_gone", "container_gone"));
+        let delete = json!({ "kind": "delete", "stage": 1 });
+        let code = tab.refused("stages.change", step(file, list, delete));
+        assert_eq!(code, "stage_refused");
     }
     let users = member(text, "users");
     add(&mut tab, file, &users, None, "a == 1");
@@ -964,4 +971,194 @@ fn a_tree_that_no_page_names_is_saved() {
     let server = server.stop().start_with(&SESSION, hooks());
     let (mut tab, hello) = server.greeted_tab();
     assert_eq!(get(&mut tab, &hello["files"][0], &orders), tree);
+}
+
+const TWO_LISTS: &str = r#"{"orders":[1,2],"users":[3]}"#;
+
+/// Trees of one stage in lists that `TWO_LISTS` does not have, as a page or a state has them.
+fn of_no_list(path: &str, from: u64, count: u64) -> Vec<Value> {
+    let place = |number: u64| {
+        let stages = json!([{ "id": 1, "text": "n == 1" }]);
+        with_tree(path, &json!([number.to_string()]), &stages, 1)
+    };
+    (from..from + count).map(place).collect()
+}
+
+/// The lists of the places of a file, each with whether it has stages.
+fn kept(tab: &mut Tab, path: &str) -> Vec<(Value, bool)> {
+    let places = places_of(tab, path).into_iter();
+    let kept = places.map(|place| (place["container"].clone(), place.get("stages").is_some()));
+    kept.collect()
+}
+
+#[test]
+fn a_save_brings_no_tree_of_a_list_that_is_not_there() {
+    let (_server, mut tab, files) = with_session(&[("x.json", TWO_LISTS)]);
+    let (file, path) = (&files[0], path_of(&files[0]));
+    let [orders, users] = ["orders", "users"].map(|name| member(TWO_LISTS, name));
+    let real = [&top(), &orders, &users].map(|list| place_in(path, list, 0.25));
+    add(&mut tab, file, &users, None, "a == 1");
+    for round in 0..8 {
+        let wrong = of_no_list(path, 1_000 + round * 18, 18);
+        save(&mut tab, path, &wrong);
+        assert_eq!(get(&mut tab, file, &orders), json!([]));
+        for place in &wrong {
+            assert_eq!(get(&mut tab, file, &place["container"]), json!([]));
+        }
+        let kept = kept(&mut tab, path);
+        assert!(
+            kept.iter()
+                .all(|(list, has_tree)| *has_tree == (*list == users)),
+            "{kept:?}"
+        );
+    }
+    save(&mut tab, path, &real);
+    let expected = [(top(), false), (orders.clone(), false), (users, true)];
+    assert_eq!(kept(&mut tab, path), expected);
+    assert_eq!(add(&mut tab, file, &orders, None, "a == 1"), 1);
+}
+
+#[test]
+fn a_late_save_of_a_file_that_is_another_one() {
+    let (server, mut one, files) = with_session(&[("x.json", TWO_LISTS)]);
+    let mut two = server.tab();
+    let path = path_of(&files[0]);
+    let orders = member(TWO_LISTS, "orders");
+    let tree = make_tree(&mut one, &files[0], &orders);
+    let old = [
+        place_in(path, &top(), 0.25),
+        with_tree(path, &orders, &tree, 2),
+    ];
+    save(&mut one, path, &old);
+    one.ask("file.close", json!({ "file": files[0]["id"] }));
+    server.write("x.json", r#"{"n":1,"users":[3]}"#);
+    let file = opened(&mut one, path);
+    assert_eq!(get(&mut one, &file, &orders), json!([]));
+    save(&mut two, path, &old);
+    assert_eq!(get(&mut one, &file, &orders), json!([]));
+    assert_eq!(kept(&mut one, path), [(top(), false), (orders, false)]);
+}
+
+/// Every way on which a tree gets into the hub or into a session.
+#[test]
+fn no_way_brings_a_tree_of_a_list_that_is_not_there() {
+    let place = Place::new();
+    let path = place.write("p/x.json", TWO_LISTS);
+    let sessions = place.path("p/sessions");
+    let folder = sessions.to_str().expect("a path").to_owned();
+    let [orders, users] = ["orders", "users"].map(|name| member(TWO_LISTS, name));
+    let real = [&top(), &orders, &users].map(|list| place_in(&path, list, 0.25));
+    let gone = json!(["1000"]);
+    let expected = [
+        (top(), false),
+        (orders.clone(), true),
+        (users.clone(), false),
+    ];
+
+    // A state from the disk, with as many places as there can be.
+    let mut state = state_of("one", &["./x.json"]);
+    let stages = json!([{ "id": 1, "text": "a == 1" }]);
+    let mut places = vec![with_tree("./x.json", &orders, &stages, 1)];
+    places.extend(of_no_list("./x.json", 1_000, 19));
+    state["view"] = json!({ "active": "./x.json", "places": places });
+    forge(&sessions, "one-12345678", &state);
+    let args = ["--session-dir", &*folder, "--session", "one"];
+    let server = place.start_with(&args, hooks());
+    let file = indexed(&server)["files"][0].take();
+    let mut tab = server.tab();
+    assert_eq!(get(&mut tab, &file, &gone), json!([]));
+    assert_eq!(texts(&get(&mut tab, &file, &orders)), ["a == 1"]);
+    // Nobody has asked for the other ones.
+    save(&mut tab, &path, &real);
+    assert_eq!(kept(&mut tab, &path), expected);
+
+    let there_is_none = |tab: &mut Tab, way: &str| {
+        let file = tab.ask("hello", json!({}))["files"][0].take();
+        for list in [&gone, &json!(["1001"]), &json!(["2000"])] {
+            assert_eq!(get(tab, &file, list), json!([]), "{way}");
+        }
+        assert_eq!(texts(&get(tab, &file, &orders)), ["a == 1"], "{way}");
+        assert_eq!(kept(tab, &path), expected, "{way}");
+    };
+    // A request.
+    let change = json!({ "kind": "add", "text": "a == 1" });
+    tab.refused("stages.change", step(&file, &gone, change));
+    save(&mut tab, &path, &real);
+    there_is_none(&mut tab, "a request");
+    // A tab, with a tree that nobody knows, and one that has gone.
+    let wrong = [of_no_list(&path, 1_000, 2), of_no_list(&path, 2_000, 1)].concat();
+    save(&mut tab, &path, &wrong);
+    save(&mut tab, &path, &real);
+    there_is_none(&mut tab, "a save");
+    // The file read again, before and after such a save.
+    save(&mut tab, &path, &wrong);
+    reload(&mut tab, &file);
+    save(&mut tab, &path, &wrong);
+    save(&mut tab, &path, &real);
+    there_is_none(&mut tab, "a reload");
+    // Another session from the open files, a copy of it, and that one opened.
+    save(&mut tab, &path, &wrong);
+    tab.ask(
+        "session.create",
+        json!({ "name": "two", "files": "current" }),
+    );
+    save(&mut tab, &path, &real);
+    there_is_none(&mut tab, "a new session");
+    let two = id_of(&mut tab, "two");
+    tab.ask(
+        "session.duplicate",
+        json!({ "session": two, "name": "three" }),
+    );
+    let three = id_of(&mut tab, "three");
+    tab.ask("session.open", json!({ "session": three }));
+    indexed(&server);
+    there_is_none(&mut tab, "another session");
+}
+
+/// As long as the index runs, nobody knows which lists a document has.
+#[test]
+fn trees_of_a_state_stay_until_the_index_has_ended() {
+    let place = Place::new();
+    let path = place.write("p/x.json", TWO_LISTS);
+    let sessions = place.path("p/sessions");
+    let folder = sessions.to_str().expect("a path").to_owned();
+    let orders = member(TWO_LISTS, "orders");
+    let mut state = state_of("one", &["./x.json"]);
+    let stages = json!([{ "id": 1, "text": "a == 1" }]);
+    let mut places = vec![with_tree("./x.json", &orders, &stages, 1)];
+    places.extend(of_no_list("./x.json", 1_000, 2));
+    state["view"] = json!({ "active": "./x.json", "places": places });
+    forge(&sessions, "one-12345678", &state);
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let args = ["--session-dir", &*folder, "--session", "one"];
+    let server = place.start_with(&args, hooks);
+    let _open = OpenAtEnd(gate.clone());
+    let (mut tab, hello) = server.greeted_tab();
+    let file = &hello["files"][0];
+    let real = [place_in(&path, &orders, 0.25), place_in(&path, &top(), 0.0)];
+    save(&mut tab, &path, &real);
+    for (list, text) in [
+        (&orders, "a == 1"),
+        (&json!(["1000"]), "n == 1"),
+        (&json!(["1001"]), "n == 1"),
+    ] {
+        assert_eq!(texts(&get(&mut tab, file, list)), [text]);
+    }
+    // One that is not there can be deleted all the same.
+    change(
+        &mut tab,
+        file,
+        &json!(["1000"]),
+        json!({ "kind": "delete", "stage": 1 }),
+    );
+    gate.open();
+    tab.indexed(file);
+    save(&mut tab, &path, &real);
+    assert_eq!(get(&mut tab, file, &json!(["1001"])), json!([]));
+    assert_eq!(texts(&get(&mut tab, file, &orders)), ["a == 1"]);
+    assert_eq!(kept(&mut tab, &path), [(orders, true), (top(), false)]);
 }

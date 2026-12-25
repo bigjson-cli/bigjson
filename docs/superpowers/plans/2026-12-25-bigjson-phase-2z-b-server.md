@@ -11,7 +11,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 ## Decisions left to the package
 
 - **The form of a tree in memory:** a list of `Stage` in the order in which they were made, behind an `Arc`. `Trees::fill` runs under the lock of the hub at every save, and gives all trees of all open files: so it copies pointers and no filters. A change copies the list only when a save still has it.
-- **Where `begin` runs:** in `stages.get` and in `stages.change`, because a page that has just come back can change a tree before it asks for it. The state of the session is copied for that, so it is read once for a file, and then all trees of the file are taken at once. A save that brings a tree which the hub does not know has the state read once more: decision 18 of the phase plan keeps such a tree.
+- **Where `begin` runs:** in `stages.get` and in `stages.change`, because a page that has just come back can change a tree before it asks for it. The state of the session is copied for that, so it is read once for a file, and then all trees of the file are taken at once. From then on the hub knows all trees of the file, and `session.save` reads the state of its files first, too.
 
 ## Decisions of this package
 
@@ -26,6 +26,8 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - **Tests that hold a request in its middle** stand in `src/session/stages.rs`: the gates of `Current` and the threads that compile are out of reach for `tests/stages.rs`.
 
 - **Only lists that the file has can have stages.** `stages.change` looks for the list as `view.open` does, with the same errors: `container_gone`, also while a document is not read so far. When the file was read again meanwhile, it looks once more in the new one. `stages.get` answers with no stages for any other list, and keeps nothing.
+- **Every other way for a tree** goes through the same checks. One that only the message of a `session.save` has is taken when the file has the list, and is left out when it has not, or when the index has not come that far: a page has its trees from the server, so there is hardly ever one. Those of a state are taken at once, at most 20 for a file, because nobody can say that a list is not there as long as the index runs. When it is complete, the next `session.save` looks for all of their lists, and `stages.get` for the one that it is about; a tree without a list goes. When the index fails, they stay.
+- **Stages can be deleted without a look at the file**, so that nobody is left with some that cannot be reached.
 - **At most 100 lists of a file have stages at once**, and of at most 10,000 the hub knows which ids were given. The sentences, with `stage_refused`: "A file has at most 100 lists with stages. Delete the stages of some first." and "This file cannot have stages in more lists. Close it and open it again." Both numbers stand in `src/stages.rs`, because no other package than s1 changes `limits.rs`.
 - **All three requests take a turn of their tab**, as records do: so a tab that reads nothing gets no more answers.
 
@@ -69,7 +71,7 @@ Commit: `feat: keep the stages in the session`
 
 | Test | Input | Result |
 |---|---|---|
-| `a_list_that_is_not_there_has_no_stages` | `get`, `add` and `delete` for 27 lists that the file does not have; then a save | no stages; `container_gone` as for `view.open`; the real places stay |
+| `a_list_that_is_not_there_has_no_stages` | `get`, `add` and `delete` for 27 lists that the file does not have; then a save | no stages; `container_gone` as for `view.open`, for a delete `stage_refused`; the real places stay |
 | `a_reload_during_a_change` | the list has moved since a page has named it | `container_gone`, and nothing at the old path |
 | `a_file_has_so_many_trees` | 101 lists with stages; 10,001 lists | the two sentences |
 | `what_is_refused_leaves_no_list_behind` | each change on an empty hub; a file that is read again five times | no entry |
@@ -80,6 +82,18 @@ Commit: `feat: keep the stages in the session`
 | `a_tree_that_no_page_names_is_saved` | a tree in `orders`, a save that names only the top | it has a place, and comes back |
 
 Commit: `fix: keep stages only for lists that a file has`
+
+After the second review:
+
+| Test | Input | Result |
+|---|---|---|
+| `a_save_brings_no_tree_of_a_list_that_is_not_there` | 8 saves with 18 trees each of such lists | the hub and the session have none; the real places stay, and get stages |
+| `a_late_save_of_a_file_that_is_another_one` | a tab closes the file, and opens it with another content; the save of another tab comes after that | no stage |
+| `no_way_brings_a_tree_of_a_list_that_is_not_there` | a state from the disk, a request, a save, a reload, a new session, a copy of one | only the tree of the real list, each time |
+| `trees_of_a_state_stay_until_the_index_has_ended` | a gate holds the index | they are there and can be deleted; then those without a list go |
+| `the_limits_hold_for_every_tree_that_comes`, `a_list_is_proven_once` | the rules in `src/stages.rs` | 100 trees, 10,000 lists; what has gone does not come back |
+
+Commit: `fix: let no save bring stages of a list that is not there`
 
 ## Measured
 

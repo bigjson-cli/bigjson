@@ -1,7 +1,6 @@
 //! The trees of stages (design spec, section 8b): what may be in one, and the trees of
 //! all open files. They live in the hub, because all tabs share them.
 
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -17,7 +16,7 @@ use crate::protocol::{
 
 /// Most lists of a file that have stages at the same time. A session keeps at most 20 of
 /// them, and each can have 1 MiB of filters.
-const TREES_MAX: usize = 100;
+pub(crate) const TREES_MAX: usize = 100;
 
 /// Most lists of a file of which it is known which ids were given there, also when they have
 /// no stages any more.
@@ -32,6 +31,9 @@ struct StageTree {
     /// The highest id that was ever given in it. No id is given twice, because the pages
     /// know places and counts by it.
     last: u32,
+    /// It comes from the state of a session, and nobody has looked whether the file has such
+    /// a list.
+    is_unproven: bool,
 }
 
 /// The trees of the open files.
@@ -46,9 +48,10 @@ struct FileTrees {
     trees: HashMap<ContainerPath, StageTree>,
     /// What is not in `trees` has none, whatever a session says: its lists are others now.
     is_all_known: bool,
-    /// The trees that the state of the session has are here, so it need not be read for the
-    /// other lists. It is set back when a save brings one that is not known here.
-    is_state_read: Cell<bool>,
+    /// Every tree that the state of the session has is here, so it need not be read again,
+    /// and what a place of it says more counts no longer. A tab can still bring one that is
+    /// known nowhere else.
+    is_state_read: bool,
 }
 
 /// What became of a change.
@@ -74,6 +77,7 @@ impl StageTree {
         Self {
             stages: Arc::new(stages),
             last: last.unwrap_or_default(),
+            is_unproven: false,
         }
     }
 
@@ -262,32 +266,95 @@ fn checked_name(name: &str) -> Result<String, Failure> {
     Err(Failure::new(ErrorCode::BadName, message))
 }
 
+impl FileTrees {
+    /// What is not in `trees` has none.
+    fn is_whole(&self) -> bool {
+        self.is_all_known || self.is_state_read
+    }
+
+    fn may_begin(&self, container: &ContainerPath) -> bool {
+        !self.is_all_known && !self.trees.contains_key(container)
+    }
+
+    /// Whether a list without stages can get some.
+    fn has_room_for(&self, container: &ContainerPath) -> Result<(), Failure> {
+        let trees = self.trees.values();
+        if trees.filter(|tree| !tree.stages.is_empty()).count() >= TREES_MAX {
+            return Err(refused(format!(
+                "A file has at most {TREES_MAX} lists with stages. Delete the stages of some first."
+            )));
+        }
+        if self.trees.len() >= LISTS_MAX && !self.trees.contains_key(container) {
+            return Err(refused(
+                "This file cannot have stages in more lists. Close it and open it again.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Trees {
-    /// `None`: nobody has asked for it yet, so a session can still know one.
+    /// `None`: a session can still know one.
     pub fn get(&self, file: FileId, container: &ContainerPath) -> Option<&[Stage]> {
         let file = self.files.get(&file)?;
         let tree = file.trees.get(container).map(|tree| &tree.stages[..]);
-        tree.or(file.is_all_known.then_some(&[]))
+        tree.or(file.is_whole().then_some(&[]))
     }
 
     /// Takes the tree that the open session knows, unless one is known here. The state of a
-    /// session has only sound ones.
+    /// session has only sound ones, but it can name lists that the file does not have: see
+    /// [`unproven`](Self::unproven).
     pub fn begin(&mut self, file: FileId, container: &ContainerPath, known: Vec<Stage>) {
+        let mut tree = StageTree::of(known);
+        tree.is_unproven = !container.0.is_empty();
+        self.begin_with(file, container, tree);
+    }
+
+    /// Takes a sound tree that only a tab knows. The file has such a list.
+    pub fn take(&mut self, file: FileId, container: &ContainerPath, tree: Vec<Stage>) {
+        self.begin_with(file, container, StageTree::of(tree));
+    }
+
+    /// One for which there is no room is left out.
+    fn begin_with(&mut self, file: FileId, container: &ContainerPath, tree: StageTree) {
         let file = self.files.entry(file).or_default();
-        if !file.is_all_known && !file.trees.contains_key(container) {
-            file.trees.insert(container.clone(), StageTree::of(known));
+        if file.may_begin(container) && file.has_room_for(container).is_ok() {
+            file.trees.insert(container.clone(), tree);
         }
     }
 
-    /// Whether the state of the session has nothing more to say of this list.
-    pub fn is_known(&self, file: FileId, container: &ContainerPath) -> bool {
-        let is_read = |file: &FileTrees| file.is_state_read.get();
-        self.get(file, container).is_some() || self.files.get(&file).is_some_and(is_read)
+    /// Whether a tree of a tab is one that nobody knows here.
+    pub fn is_new(&self, file: FileId, container: &ContainerPath) -> bool {
+        let file = self.files.get(&file);
+        file.is_none_or(|file| file.may_begin(container))
     }
 
-    /// `begin` was called for every tree that the state has for this file.
-    pub fn is_state_read(&mut self, file: FileId) {
-        self.files.entry(file).or_default().is_state_read.set(true);
+    /// Whether `begin` was called for every tree that the state of the session has for this
+    /// file, or none of them counts any more.
+    pub fn is_state_read(&self, file: FileId) -> bool {
+        self.files.get(&file).is_some_and(FileTrees::is_whole)
+    }
+
+    pub fn state_is_read(&mut self, file: FileId) {
+        self.files.entry(file).or_default().is_state_read = true;
+    }
+
+    /// The lists with stages of which nobody knows whether the file has them.
+    pub fn unproven(&self, file: FileId) -> Vec<ContainerPath> {
+        let trees = self.files.get(&file).into_iter().flat_map(|it| &it.trees);
+        let lists = trees.filter(|(_, tree)| tree.is_unproven && !tree.stages.is_empty());
+        lists.map(|(list, _)| list.clone()).collect()
+    }
+
+    /// Somebody has looked for a list. The tree of one that is not there goes.
+    pub fn prove(&mut self, file: FileId, container: &ContainerPath, is_there: bool) {
+        let file = self.files.get_mut(&file);
+        if let Some(tree) = file.and_then(|file| file.trees.get_mut(container)) {
+            tree.is_unproven = false;
+            if !is_there {
+                tree.stages = Arc::default();
+            }
+        }
     }
 
     /// Does one step. A failed one changes nothing. Nobody looks here whether the file has
@@ -307,19 +374,11 @@ impl Trees {
         let old = known.and_then(|trees| trees.get(container));
         // It shares its stages with the old one until it changes them.
         let mut tree = old.cloned().unwrap_or_default();
-        if tree.stages.is_empty() && matches!(change, StageChange::Add { .. }) {
-            let trees = || known.into_iter().flat_map(HashMap::values);
-            if trees().filter(|tree| !tree.stages.is_empty()).count() >= TREES_MAX {
-                return Err(refused(format!(
-                    "A file has at most {TREES_MAX} lists with stages. Delete the stages of \
-                     some first."
-                )));
-            }
-            if old.is_none() && trees().count() >= LISTS_MAX {
-                return Err(refused(
-                    "This file cannot have stages in more lists. Close it and open it again.",
-                ));
-            }
+        if tree.stages.is_empty()
+            && matches!(change, StageChange::Add { .. })
+            && let Some(file) = self.files.get(&file)
+        {
+            file.has_room_for(container)?;
         }
         let changed = tree.change(change)?;
         // Only what has worked leaves something behind.
@@ -397,19 +456,11 @@ impl Trees {
                 let list = (path.clone(), container.clone());
                 (list, Arc::clone(&tree.stages))
             }));
-            if file.is_all_known {
+            if file.is_whole() {
                 known.whole.insert(path.clone());
             }
         }
         for place in &mut view.places {
-            // The state gets a tree that is not known here: it has to be asked again.
-            if !place.stages.is_empty()
-                && let Some(id) = open.get(&place.file)
-                && self.get(*id, &place.container).is_none()
-                && let Some(file) = self.files.get(id)
-            {
-                file.is_state_read.set(false);
-            }
             known.put_into(place);
         }
         known

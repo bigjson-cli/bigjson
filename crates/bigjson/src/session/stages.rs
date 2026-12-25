@@ -3,8 +3,10 @@
 //! A tree is changed under the lock of the hub, and the answer and the event are put in line
 //! under the same one: so all tabs see the changes in one order.
 
+use std::collections::HashMap;
 use std::sync::{Arc, MutexGuard};
 
+use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{self, ChainError, Link, joined_text};
 
 use super::chain::Chain;
@@ -15,11 +17,16 @@ use crate::failure::Failure;
 use crate::files::{File, Files, Hub};
 use crate::prefs::FILTER_MAX_BYTES;
 use crate::protocol::{
-    ContainerPath, ErrorCode, ServerEvent, StageChange, StageFilter, StagesAnswer, StagesChange,
-    StagesGet, StagesText, StagesTextAnswer, StagesUpdated,
+    ContainerPath, ErrorCode, ServerEvent, SessionView, Stage, StageChange, StageFilter,
+    StagesAnswer, StagesChange, StagesGet, StagesText, StagesTextAnswer, StagesUpdated,
 };
-use crate::server::work::Work;
-use crate::stages::filter_of;
+use crate::server::work::{Work, internal};
+use crate::stages::{TREES_MAX, filter_of, make_sound};
+
+/// How often a request looks again because the file was read again, or another session was
+/// opened, while it was at work. Nobody does that so often, and a fault must not go on for
+/// ever.
+const TRIES_MAX: usize = 10;
 
 /// `stages.get`.
 pub(super) async fn get(context: &Context, request: StagesGet) -> Result<(), Failure> {
@@ -36,14 +43,18 @@ async fn tell_tree(
     let StagesGet { file, container } = request;
     // The answer can be large, and the tab may read none.
     let _turn = tab.turn(Kind::Record).await;
-    loop {
-        if let Some(hub) = hub_with_tree(files, &files.get(*file)?, container)? {
+    for _ in 0..TRIES_MAX {
+        let of = files.get(*file)?;
+        read_state(files, std::slice::from_ref(&of));
+        look_for_lists(files, files.work(), &call.cancel, &of, Some(container)).await?;
+        if let Some(hub) = hub_of(files, &of)? {
             let stages = hub.trees.get(*file, container).unwrap_or_default().to_vec();
             let stage = None;
             tab.answer(call, &StagesAnswer { stage, stages });
             return Ok(());
         }
     }
+    Err(internal())
 }
 
 /// `stages.change`.
@@ -68,9 +79,15 @@ async fn change_tree(
         drop(work.compile(text.clone()).await?);
     }
     let _turn = tab.turn(Kind::Record).await;
-    loop {
+    for _ in 0..TRIES_MAX {
         let file = files.get(request.file)?;
-        let there = is_there(files, work, call, &file, &request.container).await;
+        read_state(files, std::slice::from_ref(&file));
+        // Stages that are there can always be deleted.
+        let there = if matches!(request.change, StageChange::Delete { .. }) {
+            Ok(())
+        } else {
+            is_there(files, work, call, &file, &request.container).await
+        };
         // What the file of before says is of no use when it was read again meanwhile.
         let is_same = Arc::ptr_eq(&file, &files.get(request.file)?);
         if is_same {
@@ -80,6 +97,7 @@ async fn change_tree(
             }
         }
     }
+    Err(internal())
 }
 
 /// Whether the file has this list.
@@ -122,7 +140,7 @@ fn change_in(
         container,
         change,
     } = request;
-    let Some(mut hub) = hub_with_tree(files, file, container)? else {
+    let Some(mut hub) = hub_of(files, file)? else {
         return Ok(false);
     };
     let changed = hub.trees.change(*id, container, change.clone())?;
@@ -143,49 +161,154 @@ fn change_in(
     Ok(true)
 }
 
-/// Locks the hub, which knows the tree of the container by then, if there is one: also that
-/// of the open session. `None`: the file was read again, or the session is another one.
+/// Locks the hub, which knows the trees of this file by then. `None`: the file was read
+/// again, or another session is open, whose state was not read.
 ///
 /// # Errors
 ///
 /// `not_open`.
-fn hub_with_tree<'a>(
-    files: &'a Files,
-    file: &Arc<File>,
-    container: &ContainerPath,
-) -> Result<Option<MutexGuard<'a, Hub>>, Failure> {
-    let id = file.id();
-    {
-        let hub = files.hub();
-        if !Arc::ptr_eq(&hub.file(id)?, file) {
-            return Ok(None);
-        }
-        if hub.trees.is_known(id, container) {
-            return Ok(Some(hub));
-        }
-    }
+fn hub_of<'a>(files: &'a Files, file: &Arc<File>) -> Result<Option<MutexGuard<'a, Hub>>, Failure> {
+    let hub = files.hub();
+    let is_same = Arc::ptr_eq(&hub.file(file.id())?, file);
+    let is_read = files.current().is_none() || hub.trees.is_state_read(file.id());
+    Ok((is_same && is_read).then_some(hub))
+}
+
+/// Gives the hub all trees that the state of the open session has for these files. The state
+/// is read once for a file: from then on the hub knows better.
+fn read_state(files: &Files, wanted: &[Arc<File>]) {
     let Some(session) = files.current() else {
-        let hub = files.hub();
-        let is_same = Arc::ptr_eq(&hub.file(id)?, file);
-        return Ok(is_same.then_some(hub));
+        return;
     };
+    let is_unread = {
+        let hub = files.hub();
+        let mut wanted = wanted.iter();
+        wanted.any(|file| !hub.trees.is_state_read(file.id()))
+    };
+    if !is_unread {
+        return;
+    }
     // Until the hub has them: a file that is read again in between would have its lists at
     // other paths, and a save could bring others.
     let _turn = session.trees_turn();
-    // The state can be large: not under the hub, and once for all lists of the file.
-    let known = session.trees_of(&shown_path(file.path()));
+    // The state can be large: not under the hub.
+    let mut trees: HashMap<String, Vec<_>> = HashMap::new();
+    for place in session.open_session().view.places {
+        if !place.stages.is_empty() {
+            let stages = place.stages.into_iter().map(Stage::from).collect();
+            let of_file = trees.entry(place.file).or_default();
+            of_file.push((place.container, stages));
+        }
+    }
     let mut hub = files.hub();
-    // It can have been closed meanwhile: then nothing may stay behind.
-    let is_same = Arc::ptr_eq(&hub.file(id)?, file);
-    let is_open = files.current().is_some_and(|it| Arc::ptr_eq(&it, &session));
-    if !is_same || !is_open {
-        return Ok(None);
+    if !files.current().is_some_and(|it| Arc::ptr_eq(&it, &session)) {
+        return;
     }
-    for (list, tree) in known {
-        hub.trees.begin(id, &list, tree);
+    for file in wanted {
+        let id = file.id();
+        // One that was closed or read again meanwhile is another one.
+        let is_same = hub.file(id).is_ok_and(|now| Arc::ptr_eq(&now, file));
+        if !is_same || hub.trees.is_state_read(id) {
+            continue;
+        }
+        for (list, tree) in trees.remove(&shown_path(file.path())).unwrap_or_default() {
+            hub.trees.begin(id, &list, tree);
+        }
+        hub.trees.state_is_read(id);
     }
-    hub.trees.is_state_read(id);
-    Ok(Some(hub))
+}
+
+/// Looks for the lists of trees that came from a state, or for one of them, and takes out
+/// the trees of those that the file does not have. As long as the index runs, nobody can say
+/// that a list is not there: until then they stay.
+async fn look_for_lists(
+    files: &Files,
+    work: &Work,
+    cancel: &Cancel,
+    file: &Arc<File>,
+    only: Option<&ContainerPath>,
+) -> Result<(), Failure> {
+    let itself = file.track(&ContainerPath(Vec::new()), cancel)?;
+    if !itself.job().container().progress().done {
+        return Ok(());
+    }
+    let mut lists = files.hub().trees.unproven(file.id());
+    lists.retain(|list| only.is_none_or(|only| only == list));
+    if lists.is_empty() {
+        return Ok(());
+    }
+    let (of, cancel) = (Arc::clone(file), cancel.clone());
+    let look = move || -> Vec<_> {
+        let lists = lists.into_iter().filter_map(|list| {
+            let is_there = match of.track(&list, &cancel) {
+                Ok(_) => true,
+                Err(failure) if failure.code == ErrorCode::ContainerGone => false,
+                // It cannot be read now.
+                Err(_) => return None,
+            };
+            Some((list, is_there))
+        });
+        lists.collect()
+    };
+    let looked = work.run(&work.records, look).await?;
+    let mut hub = files.hub();
+    if hub.file(file.id()).is_ok_and(|now| Arc::ptr_eq(&now, file)) {
+        for (list, is_there) in looked {
+            hub.trees.prove(file.id(), &list, is_there);
+        }
+    }
+    Ok(())
+}
+
+/// Before a `session.save`: the hub gets the trees of the state, without those of lists that
+/// are not there, and those that only this tab knows, when the file has their lists. From
+/// then on it knows all trees of these files, and what else the message says of stages does
+/// not count.
+pub(super) async fn before_save(
+    files: &Files,
+    work: &Work,
+    cancel: &Cancel,
+    open: &HashMap<String, Arc<File>>,
+    view: &SessionView,
+) {
+    let all: Vec<_> = open.values().cloned().collect();
+    read_state(files, &all);
+    for file in &all {
+        // Without it, the trees stay as they are.
+        let _ = look_for_lists(files, work, cancel, file, None).await;
+    }
+    // Hardly ever one: a page has its trees from here.
+    let new: Vec<_> = {
+        let hub = files.hub();
+        let places = view.places.iter().filter(|place| !place.stages.is_empty());
+        let places = places.filter_map(|place| Some((open.get(&place.file)?, place)));
+        let new = places.filter(|(file, place)| hub.trees.is_new(file.id(), &place.container));
+        let new = new.map(|(file, place)| (Arc::clone(file), place.clone()));
+        new.take(TREES_MAX).collect()
+    };
+    if new.is_empty() {
+        return;
+    }
+    let cancel = cancel.clone();
+    let look = move || -> Vec<_> {
+        let there = new.into_iter().filter_map(|(file, mut place)| {
+            file.track(&place.container, &cancel).ok()?;
+            make_sound(&mut place);
+            let stages: Vec<_> = place.stages.into_iter().map(Stage::from).collect();
+            (!stages.is_empty()).then_some((file, place.container, stages))
+        });
+        there.collect()
+    };
+    let there = work.run(&work.records, look).await.unwrap_or_default();
+    let mut hub = files.hub();
+    for (file, list, stages) in there {
+        if hub
+            .file(file.id())
+            .is_ok_and(|now| Arc::ptr_eq(&now, &file))
+        {
+            hub.trees.take(file.id(), &list, stages);
+        }
+    }
 }
 
 /// `stages.text`.
@@ -240,7 +363,6 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use bigjson_core::cancel::Cancel;
     use futures_util::FutureExt;
     use serde_json::{Value, json};
     use tempfile::TempDir;
@@ -250,9 +372,7 @@ mod tests {
     use super::*;
     use crate::browse::Access;
     use crate::folders::Folders;
-    use crate::protocol::{
-        FileKind, PathStep, SessionPlace, SessionSave, SessionStage, SessionView, Stage, StageId,
-    };
+    use crate::protocol::{FileKind, PathStep, SessionPlace, SessionSave, SessionStage, StageId};
     use crate::saved_sessions::{SavedSessions, State};
     use crate::server::testing::{Gate, Hooks, runtime};
     use crate::session::saved::{Asked, Current, Gates, keep_view};
@@ -468,8 +588,10 @@ mod tests {
             let expected = json!([{ "id": 7, "text": "a == 7" }]);
             assert_eq!(asked.join().expect("no panic"), [json!([]), expected]);
         });
-        // Then a page saves a tree that is not known here: decision 18 keeps it.
+        // Then a page saves a tree that nobody knows. It is taken when the file has the list,
+        // and that is known when the document is read so far.
         let users = ContainerPath(vec![PathStep::Key("14".to_owned())]);
+        wait_until("the list", || file.track(&users, &Cancel::new()).is_ok());
         let view = SessionView {
             active: None,
             places: vec![place_in(&file, users.clone(), &[stage(9)])],
@@ -519,6 +641,24 @@ mod tests {
         });
         let expected = json!([{ "id": 3, "text": "a == 3" }]);
         assert_eq!(place.message(&tab)["stages"], expected);
+    }
+
+    /// Another session can have come since the state was read, and the file can be another
+    /// one: with a session and without, one comparison holds for both.
+    #[test]
+    fn the_hub_is_asked_only_when_it_knows() {
+        let place = Place::new();
+        let file = place.open("a.json", "[1]");
+        let files = &place.files;
+        assert!(hub_of(files, &file).expect("it is open").is_none());
+        read_state(files, std::slice::from_ref(&file));
+        assert!(hub_of(files, &file).expect("it is open").is_some());
+        let new = {
+            let _entered = place.runtime.enter();
+            files.reload(file.id(), None).expect("it is read again")
+        };
+        assert!(hub_of(files, &file).expect("it is open").is_none());
+        assert!(hub_of(files, &new).expect("it is open").is_some());
     }
 
     /// It is closed while a tab waits for the state.

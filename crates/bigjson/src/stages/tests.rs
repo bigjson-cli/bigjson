@@ -783,3 +783,62 @@ fn what_is_refused_leaves_no_list_behind() {
         assert_eq!(trees.get(FILE, &list("a")), Some(&[][..]));
     }
 }
+
+/// Trees come from a state and from tabs, too, and not only one by one.
+#[test]
+fn the_limits_hold_for_every_tree_that_comes() {
+    let mut trees = Trees::default();
+    let name = |number: usize| list(&number.to_string());
+    let count = |trees: &Trees| {
+        let trees = trees.files[&FILE].trees.values();
+        trees.filter(|tree| !tree.stages.is_empty()).count()
+    };
+    for number in 0..TREES_MAX + 5 {
+        let tree = vec![stage(1, "a")];
+        if number % 2 == 0 {
+            trees.begin(FILE, &name(number), tree);
+        } else {
+            trees.take(FILE, &name(number), tree);
+        }
+    }
+    assert_eq!(
+        (count(&trees), trees.lists_of(FILE)),
+        (TREES_MAX, TREES_MAX)
+    );
+    // The trees of lists that are not there make room again.
+    for number in 0..TREES_MAX {
+        trees.prove(FILE, &name(number), false);
+    }
+    assert_eq!(count(&trees), 0);
+    for number in 0..LISTS_MAX + 5 {
+        trees.take(FILE, &name(number), vec![stage(1, "a")]);
+        trees.prove(FILE, &name(number), false);
+    }
+    assert_eq!(trees.lists_of(FILE), LISTS_MAX);
+}
+
+#[test]
+fn a_list_is_proven_once() {
+    let mut trees = Trees::default();
+    let itself = ContainerPath(Vec::new());
+    for at in [&itself, &list("a"), &list("gone")] {
+        trees.begin(FILE, at, vec![stage(4, "a")]);
+    }
+    trees.take(FILE, &list("b"), vec![stage(1, "a")]);
+    trees.state_is_read(FILE);
+    let mut unproven = trees.unproven(FILE);
+    unproven.sort_by_key(|list| list.0.len() * 100 + format!("{list:?}").len());
+    assert_eq!(unproven, [list("a"), list("gone")]);
+    trees.prove(FILE, &list("a"), true);
+    trees.prove(FILE, &list("gone"), false);
+    assert_eq!(trees.unproven(FILE), []);
+    assert_eq!(trees.get(FILE, &list("a")).map(<[_]>::len), Some(1));
+    // It does not come back, and gives no id twice.
+    assert!(!trees.is_new(FILE, &list("gone")));
+    trees.take(FILE, &list("gone"), vec![stage(1, "a")]);
+    assert_eq!(trees.get(FILE, &list("gone")), Some(&[][..]));
+    let again = trees
+        .change(FILE, &list("gone"), add(None, "a"))
+        .expect("it is added");
+    assert_eq!(again.stage, Some(StageId(5)));
+}
