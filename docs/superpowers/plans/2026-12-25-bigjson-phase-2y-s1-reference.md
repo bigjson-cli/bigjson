@@ -12,7 +12,7 @@ Checks before each commit: for Rust `cargo fmt --all --check`, `cargo clippy --w
 
 The plan leaves the examples to this package.
 
-- **Examples of the reference** are cases too, wherever they have a result: so they are read a second time like all others, and those that a JavaScript engine shares are run by Node.
+- **Examples of the reference** are cases too for the overview and the design document. The tables of examples in the sections repeat what the cases say, on small records of their own; a throwaway checker, which is not in the repository, compares each with the rules.
 - **How a case names a difference:** its note holds `difference N`, where N is the number of the row in the table of the reference, 16. A test reads the numbers of the rows from the reference itself.
 - **Order of the file:** as the table of the phase plan, "Task 3". The one very long case, a query above 256 KiB, is the last line.
 
@@ -26,7 +26,7 @@ Commit: `docs: add the Queries reference`
 
 ## Task 2: the UI reference
 
-File: `docs/superpowers/specs/2026-12-23-bigjson-ui-reference.md`: section 19 "Export with a query" at the end, the line `Export` in section 7 and the row `Bulk edit` in section 3 point to it, the line "Contents" names it. Section 20 stays free for phase 2z.
+File: `docs/superpowers/specs/2026-12-23-bigjson-ui-reference.md`: section 19 "Export with a query" at the end, the line `Export` in section 7 points to it, the line "Contents" names it. It says itself that it goes before the condition in section 3. Section 20 stays free for phase 2z.
 
 Commit: `docs: describe the export dialog in the UI reference`
 
@@ -46,6 +46,7 @@ The tests are written first and fail without the file.
 |---|---|---|
 | `every case for JavaScript gives its result there` | all with `js: true`, through `runInEngine` | equal; at least 180 cases |
 | `the other cases say why` | each with `js: false` and without `error` that runs in Node | another result there, or its note names a row of the table of differences |
+| `no case for JavaScript names a difference` (added) | each with `js: true` | its note names no row |
 | `every difference has a case` | the rows of the table in the reference, 16 | each is named by at least one note, and no note names a row that is not there |
 
 The numbers of cases are at least those of the table in the phase plan. Each expected result is written from the rules, and then
