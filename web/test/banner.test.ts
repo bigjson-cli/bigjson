@@ -6,7 +6,7 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import type { DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import type { FileTab } from '../src/files.ts';
-import { until } from './backend.ts';
+import { TestBackend, testClient, until } from './backend.ts';
 import { button, closePages, openPage } from './panels-page.ts';
 
 const [events] = SAMPLE_FILES as [SampleFile];
@@ -90,6 +90,25 @@ it('the note about a changed file goes', async () => {
     session: { id: 'used-1', name: 'used', view: { active: null, places: [] }, missing: [], changed: both },
   });
   await until(() => banner('since') !== null, 'the banner');
+});
+
+it('the note about a changed file goes when another tab reads the file again', async () => {
+  for (const isTold of [true, false]) {
+    const { backend, session } = await openPage({ samples: [events, users], sessions: [used()] });
+    const id = session.files[0]?.info.id as number;
+    expect(banner('since')).not.toBeNull();
+    // It has changed once more, or the other tab reloads it all the same.
+    if (isTold) backend.push({ ev: 'file.changed', file: id, what: 'changed', canSaveAs: true });
+    const view = session.place?.windows?.view.id;
+    const other = testClient(new TestBackend(backend.server));
+    await until(() => other.state === 'open', 'the other tab');
+    await other.request('file.reload', { file: id });
+    await until(() => (session.place?.windows?.view.id ?? view) !== view, 'the new view');
+    expect(banner('disk')).toBeNull();
+    expect(banner('since')).toBeNull();
+    other.close();
+    closePages();
+  }
 });
 
 // A half-written last line was completed: no record is new.
