@@ -8,6 +8,7 @@ use super::common::{ContainerPath, FileId, RecordId, ViewId, is_false};
 use super::files::OpenFile;
 use super::indexes::ContainerIndexes;
 use super::sessions::SessionUpdated;
+use super::stages::StagesUpdated;
 use super::views::{DocumentError, ViewRecord, WindowEnd};
 
 /// A message that the server sends by itself: `{"ev": "view.count", …}`.
@@ -37,6 +38,8 @@ pub enum ServerEvent {
     SessionUpdated(SessionUpdated),
     #[serde(rename = "index.updated")]
     IndexUpdated(ContainerIndexes),
+    #[serde(rename = "stages.updated")]
+    StagesUpdated(StagesUpdated),
     #[serde(rename = "error")]
     Error(ErrorReport),
 }
@@ -224,6 +227,11 @@ pub struct ErrorReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub span: Option<TextRange>,
+    /// The place in `within` of the filter that is wrong, from 0; `span` counts in its
+    /// text. Absent: it is `text`, or no stage is concerned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub link: Option<u64>,
 }
 
 /// A part of the text of a filter or a query, in UTF-16 units from 0, as JavaScript counts.
@@ -275,6 +283,7 @@ pub struct TextRange {
 /// - `busy`: something runs that the request would stop, or the session is open.
 /// - `bad_name`: a session cannot have this name.
 /// - `index_refused`: an index cannot be made or kept.
+/// - `stage_refused`: a stage cannot be added or changed, or is no longer there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -312,4 +321,5 @@ pub enum ErrorCode {
     Busy,
     BadName,
     IndexRefused,
+    StageRefused,
 }

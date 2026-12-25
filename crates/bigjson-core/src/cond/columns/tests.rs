@@ -3,13 +3,34 @@ use super::sets::Sets;
 use super::{Plan, field_path};
 use crate::cancel::Cancel;
 use crate::column::Column;
-use crate::cond::{Condition, ConditionError, compile};
+use crate::cond::facts::facts;
+use crate::cond::needs::Needs;
+use crate::cond::outside::Core;
+use crate::cond::program::program;
+use crate::cond::tree::Tree;
+use crate::cond::{Condition, ConditionError, compile, parse};
 use crate::error::Error;
 use crate::path::{FieldPath, FieldStep};
 use crate::truth::Truth;
 
 fn condition(text: &str) -> Condition {
     compile(text).unwrap_or_else(|error| panic!("{text}: {error}"))
+}
+
+/// The rest of a condition, as a stage has it.
+fn rest_of(text: &str) -> Condition {
+    let tree = parse::<Core>(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+    made_of(&Tree::Rest(Box::new(tree)))
+}
+
+fn made_of(tree: &Tree) -> Condition {
+    let (reads, highlights) = facts(tree);
+    Condition {
+        program: program::<Core>(tree),
+        reads,
+        highlights,
+        needs: Needs::new(tree),
+    }
 }
 
 /// The paths of some fields, separated by spaces.
@@ -206,11 +227,14 @@ fn a_path_is_read_as_the_field_list_writes_it() {
 /// The places of the records that match and of those that are open, after a
 /// comparison of both with the full test.
 fn decided(text: &str, chunk: &TestChunk) -> (Vec<usize>, Vec<usize>) {
-    let condition = condition(text);
-    let decided = chunk.decide(&condition);
+    decided_by(&condition(text), text, chunk)
+}
+
+fn decided_by(condition: &Condition, text: &str, chunk: &TestChunk) -> (Vec<usize>, Vec<usize>) {
+    let decided = chunk.decide(condition);
     let decided = decided.unwrap_or_else(|| panic!("{text}: no plan"));
     let decided = decided.unwrap_or_else(|error| panic!("{text}: {error}"));
-    if let Some(mistake) = chunk.first_mistake(&condition, &decided) {
+    if let Some(mistake) = chunk.first_mistake(condition, &decided) {
         panic!("{text}: {mistake}");
     }
     let places = |bits: &[u64]| {
@@ -271,6 +295,53 @@ fn an_unread_record_is_open() {
     ] {
         assert_eq!(decided(text, &chunk), (matches, vec![1]), "{text}");
     }
+}
+
+/// A broken record is a sure match of a rest when the condition reads a field. One that
+/// was not read stays open.
+#[test]
+fn a_rest_is_decided_from_columns() {
+    let texts = [
+        r#"{"level":"a"}"#,
+        r#"{"level":"a"}"#,
+        r#"{"level":"b"}"#,
+        "{",
+        "{}",
+    ];
+    let texts = texts.map(|text| text.as_bytes().to_vec()).to_vec();
+    let chunk = TestChunk::new(texts, &[1], fields("level"));
+    for (text, matches) in [
+        ("level == \"a\"", vec![2, 3, 4]),
+        ("level != \"a\"", vec![0, 3]),
+        ("not (level == \"a\")", vec![0, 3]),
+        ("level == \"gone\"", vec![0, 2, 3, 4]),
+        ("$bytes > 5 and level == \"a\"", vec![2, 3, 4]),
+        ("$valid == false or level == \"a\"", vec![2, 4]),
+    ] {
+        let found = decided_by(&rest_of(text), text, &chunk);
+        assert_eq!(found, (matches, vec![1]), "{text}");
+    }
+    // Only a broken record itself can tell what a search finds in it.
+    let text = "level == \"b\" or \"a\"";
+    let found = decided_by(&rest_of(text), text, &chunk);
+    assert_eq!(found, (vec![], vec![0, 1, 3, 4]));
+}
+
+/// A record without the text of a rest is in it. The links before it still tell.
+#[test]
+fn a_rest_lets_nothing_be_skipped() {
+    let link = |text: &str| parse::<Core>(text).expect("it compiles");
+    let rest = |text: &str| Tree::Rest(Box::new(link(text)));
+    let is_skipped = |tree: &Tree, record: &str| made_of(tree).cannot_match(record.as_bytes());
+    for record in [r#"{"a":"x"}"#, r#"{"a":"z"}"#, "{}", "", "no JSON"] {
+        assert!(!is_skipped(&rest(r#"a == "x""#), record), "{record}");
+    }
+    let chain = Tree::And(vec![link(r#"a == "x""#), rest(r#"b == "y""#)]);
+    assert!(is_skipped(&chain, r#"{"a":"z"}"#));
+    assert!(!is_skipped(&chain, r#"{"a":"x"}"#));
+    let chain = Tree::And(vec![rest(r#"a == "x""#), link(r#"b == "y""#)]);
+    assert!(is_skipped(&chain, r#"{"a":"x"}"#));
+    assert!(!is_skipped(&chain, r#"{"b":"y"}"#));
 }
 
 #[test]
@@ -615,6 +686,8 @@ fn sets_join_as_the_tables_say() {
     for a in 1..8 {
         let not = bits_of(members(a).map(|truth| !truth).collect());
         assert_eq!(set(a).negated(), set(not), "not {a:03b}");
+        let rest = bits_of(members(a).map(|truth| (!truth.is_true()).into()).collect());
+        assert_eq!(set(a).rest(), set(rest), "the rest of {a:03b}");
         for b in 1..8 {
             let pairs = |join: fn(Truth, Truth) -> Truth| {
                 let pairs = members(a).flat_map(|a| members(b).map(move |b| join(a, b)));

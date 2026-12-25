@@ -13,6 +13,7 @@ use crate::protocol::{
 };
 use crate::session::filter::Filter;
 use crate::session::tab::{Event, Load, Tab};
+use crate::stages::Trees;
 
 /// The most views that one tab may have. The page has one for each container
 /// that it has shown, and people do not zoom that often.
@@ -24,6 +25,8 @@ pub(crate) struct Hub {
     files: Vec<Arc<File>>,
     tabs: Vec<Arc<Tab>>,
     views: HashMap<ViewId, Arc<View>>,
+    /// The stages of the containers that some tab has shown.
+    pub trees: Trees,
     last_file: u64,
     last_view: u64,
     last_tab: u64,
@@ -132,6 +135,9 @@ impl Hub {
 
     fn end_file(&mut self, file: Arc<File>, is_read_again: bool) -> Gone {
         file.close();
+        if !is_read_again {
+            self.trees.forget(file.id);
+        }
         for tab in &self.tabs {
             tab.end_file(file.id, is_read_again);
         }

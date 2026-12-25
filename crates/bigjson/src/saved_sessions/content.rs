@@ -24,7 +24,8 @@ use super::{
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::protocol::{
-    ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionPlace, SessionView,
+    ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionPlace, SessionStage,
+    SessionView, StageId,
 };
 
 const FORMAT: u64 = 1;
@@ -57,9 +58,22 @@ pub(super) struct Fitted {
     pub content: Content,
     /// Why files were left out.
     pub refused: Vec<Failure>,
+    pub lost_trees: LostTrees,
     /// How often the whole state was written out for it.
     #[cfg_attr(not(test), expect(dead_code, reason = "a test looks at it"))]
     pub rounds: usize,
+}
+
+/// How many lists of a file had a tree of stages for which there is no room, by the path of
+/// the file.
+pub(super) type LostTrees = BTreeMap<String, usize>;
+
+/// What was taken out of a state.
+#[derive(Default)]
+pub(super) struct LeftOut {
+    /// A sentence for each file.
+    pub files: Vec<Failure>,
+    pub trees: LostTrees,
 }
 
 /// What a state has too much.
@@ -247,6 +261,10 @@ struct PlaceEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     anchor: Option<SessionAnchor>,
     fraction: f64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stages: Vec<SessionStage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage: Option<StageId>,
     #[serde(flatten)]
     unknown: Others,
 }
@@ -390,6 +408,7 @@ impl Content {
             queries,
             named,
         };
+        // What it has too much was never there for this bigjson, so nobody is told.
         cut(&mut state);
         Ok(Self {
             state,
@@ -454,8 +473,9 @@ impl Content {
     }
 
     /// What there is room for. Until the whole file has at most `max` bytes, the oldest
-    /// filters and queries without a star are dropped, then the oldest places, then the
-    /// files that were added last. This one stays as it is.
+    /// filters and queries without a star are dropped, then the oldest places without a tree
+    /// of stages, then the other places, then the files that were added last. This one stays
+    /// as it is.
     ///
     /// # Errors
     ///
@@ -487,6 +507,7 @@ impl Content {
                 }
                 return Ok(Fitted {
                     line,
+                    lost_trees: self.lost_in(&content),
                     content,
                     refused,
                     rounds,
@@ -502,6 +523,13 @@ impl Content {
             // The filters first: a query is longer to write again.
             drop_oldest(&mut state.history, &mut over, |entry| !entry.starred);
             drop_oldest(&mut state.queries, &mut over, |entry| !entry.starred);
+            // A tree is work of the user, and a place alone is not. The list that a file with
+            // a tree shows goes with it, or the file would show another one.
+            let shown = shown_beside_trees(&state.view.places);
+            drop_oldest(&mut state.view.places, &mut over, |place| {
+                place.stages.is_empty()
+                    && !shown.contains(&(place.file.clone(), place.container.clone()))
+            });
             drop_oldest(&mut state.view.places, &mut over, |_| true);
             drop_names(state, context);
             if entries(state) + state.named.len() < before {
@@ -524,6 +552,18 @@ impl Content {
             }
             drop_names(state, context);
         }
+    }
+
+    /// The lists with a tree of stages that `fitted` does not have any more.
+    fn lost_in(&self, fitted: &Self) -> LostTrees {
+        let mut trees = trees_in(&self.state);
+        for (file, left) in trees_in(&fitted.state) {
+            if let Some(count) = trees.get_mut(&file) {
+                *count -= left.min(*count);
+            }
+        }
+        trees.retain(|_, count| *count > 0);
+        trees
     }
 
     /// Gives the files other keys: they are in another session now.
@@ -728,6 +768,8 @@ fn view_of(
             query: place.take("query")?,
             anchor: place.take("anchor")?,
             fraction: place.need("fraction")?,
+            stages: place.take("stages")?.unwrap_or_default(),
+            stage: place.take("stage")?,
             container,
         });
         let container = places.last().map(|place| text_of(&place.container));
@@ -754,6 +796,8 @@ fn place_entry(place: &SessionPlace, context: Context, unknown: &Unknown) -> Pla
         query: place.query.clone(),
         anchor: place.anchor.clone(),
         fraction: place.fraction,
+        stages: place.stages.clone(),
+        stage: place.stage,
     }
 }
 
@@ -766,9 +810,32 @@ fn place_name(file: &FileName) -> String {
     }
 }
 
-/// Takes out of a state what could not be read again, and gives a sentence for each
-/// file that is left out. `name` is the one that the session had before.
-pub(super) fn tidy(state: &mut State, name: &str) -> Vec<Failure> {
+/// How many lists of each file have a tree of stages.
+fn trees_in(state: &State) -> LostTrees {
+    let mut trees = LostTrees::new();
+    let places = state.view.places.iter();
+    for place in places.filter(|place| !place.stages.is_empty()) {
+        *trees.entry(place.file.clone()).or_default() += 1;
+    }
+    trees
+}
+
+/// The first place of each file that has a tree of stages in another one.
+fn shown_beside_trees(places: &[SessionPlace]) -> HashSet<(String, ContainerPath)> {
+    let mut first: HashMap<&str, &ContainerPath> = HashMap::new();
+    let mut shown = HashSet::new();
+    for place in places {
+        let first = *first.entry(&place.file).or_insert(&place.container);
+        if !place.stages.is_empty() && *first != place.container {
+            shown.insert((place.file.clone(), first.clone()));
+        }
+    }
+    shown
+}
+
+/// Takes out of a state what could not be read again, and says what is left out. `name` is
+/// the one that the session had before.
+pub(super) fn tidy(state: &mut State, name: &str) -> LeftOut {
     let mut refused = Vec::new();
     let mut keys = HashSet::new();
     state.files.retain_mut(|file| {
@@ -803,8 +870,11 @@ pub(super) fn tidy(state: &mut State, name: &str) -> Vec<Failure> {
     let view = &mut state.view;
     view.active = view.active.take().filter(|file| is_full(file));
     view.places.retain(|place| is_full(&place.file));
-    cut(state);
-    refused
+    let trees = cut(state);
+    LeftOut {
+        files: refused,
+        trees,
+    }
 }
 
 /// An origin that cannot be written says nothing about the file, so the file stays.
@@ -821,21 +891,45 @@ fn fit_origin(file: &mut SavedFile) {
 
 /// Holds the limits of lists, takes out what belongs to no file, and makes numbers right
 /// that say nothing.
-fn cut(state: &mut State) {
-    let mut places: HashMap<String, usize> = HashMap::new();
+///
+/// The first place of a file is the one that it shows, and always stays. Of the others,
+/// those with a tree come first: a tree is work of the user, and a place alone is not.
+/// Gives the lists whose trees had no room.
+fn cut(state: &mut State) -> LostTrees {
+    const BESIDE_THE_FIRST: usize = SESSION_PLACES_MAX - 1;
+    let mut trees: HashMap<String, usize> = HashMap::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for place in &mut state.view.places {
+        crate::stages::make_sound(place);
+        let is_first = seen.insert(place.file.clone());
+        if !is_first && !place.stages.is_empty() {
+            *trees.entry(place.file.clone()).or_default() += 1;
+        }
+    }
+    let mut lost = LostTrees::new();
+    // How many with a tree, and how many without one, may still follow.
+    let mut left: HashMap<String, [usize; 2]> = HashMap::new();
     state.view.places.retain(|place| {
-        let count = places.entry(place.file.clone()).or_default();
-        *count += 1;
-        *count <= SESSION_PLACES_MAX
+        let Some([with_tree, without]) = left.get_mut(&place.file) else {
+            let trees = trees.get(&place.file).copied().unwrap_or_default();
+            let trees = trees.min(BESIDE_THE_FIRST);
+            left.insert(place.file.clone(), [trees, BESIDE_THE_FIRST - trees]);
+            return true;
+        };
+        let has_tree = !place.stages.is_empty();
+        let left = if has_tree { with_tree } else { without };
+        let stays = *left > 0;
+        *left = left.saturating_sub(1);
+        if !stays && has_tree {
+            *lost.entry(place.file.clone()).or_default() += 1;
+        }
+        stays
     });
     for place in &mut state.view.places {
-        // JSON has no such numbers, and `clamp` keeps them.
-        place.fraction = if place.fraction.is_nan() {
-            0.0
-        } else {
-            place.fraction.clamp(0.0, 1.0)
-        };
-        place.anchor = place.anchor.take().filter(|anchor| anchor.px.is_finite());
+        make_right(&mut place.fraction, &mut place.anchor);
+        for stage in &mut place.stages {
+            make_right(&mut stage.fraction, &mut stage.anchor);
+        }
     }
     for file in &mut state.files {
         // Several entries can be for one container.
@@ -850,6 +944,18 @@ fn cut(state: &mut State) {
     }
     let keys: HashSet<_> = state.files.iter().map(|file| &file.key).collect();
     state.named.retain(|named| keys.contains(&named.file));
+    lost
+}
+
+/// JSON has no number that is not finite.
+fn make_right(fraction: &mut f64, anchor: &mut Option<SessionAnchor>) {
+    // `clamp` keeps it.
+    *fraction = if fraction.is_nan() {
+        0.0
+    } else {
+        fraction.clamp(0.0, 1.0)
+    };
+    *anchor = anchor.take().filter(|anchor| anchor.px.is_finite());
 }
 
 /// Drops the names of containers that are neither in the view nor indexed any more.
@@ -899,6 +1005,22 @@ fn not_remembered(code: ErrorCode, file: &SavedFile, reason: &str) -> Failure {
     Failure::new(
         code,
         format!("The session does not remember {name}: {reason}"),
+    )
+}
+
+/// For lists of this file, given by its path. They stay in the hub.
+pub(super) fn no_room_for_trees(file: &str, lists: usize) -> Failure {
+    let lists = if lists == 1 {
+        "1 list".to_owned()
+    } else {
+        format!("{lists} lists")
+    };
+    Failure::new(
+        ErrorCode::TooLarge,
+        format!(
+            "The session has no room for the stages of {lists} in {file}. They stay until \
+             bigjson ends."
+        ),
     )
 }
 

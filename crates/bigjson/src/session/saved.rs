@@ -21,7 +21,7 @@ use tokio::time::Instant;
 
 use super::message::bad_request;
 use super::requests::Context;
-use super::tab::Kind;
+use super::tab::{Kind, Tab};
 use crate::browse::{remove_copy, shown_path};
 use crate::failure::Failure;
 use crate::files::indexes::FieldFolders;
@@ -30,12 +30,14 @@ use crate::folders::{is_real_folder, name_file};
 use crate::pipe::Notices;
 use crate::prefs;
 use crate::protocol::{
-    Empty, ErrorCode, Held, HistoryEntry, MendHow, MissingFile, MissingWhy, OpenSession, PrefsSet,
-    SessionMend, SessionPlace, SessionSave, SessionView,
+    ContainerPath, Empty, ErrorCode, FileId, Held, HistoryEntry, MendHow, MissingFile, MissingWhy,
+    OpenSession, PrefsSet, SessionMend, SessionPlace, SessionSave, SessionView, Stage,
 };
 use crate::saved_sessions::{FileKey, FilePlace, Locked, NamedContainer, SavedFile, State};
 use crate::server::in_short;
 use crate::server::testing::{Clock, Gate, Hooks};
+use crate::server::work::Work;
+use crate::stages::KnownTrees;
 
 /// The session that is open.
 pub(crate) struct Current {
@@ -59,6 +61,10 @@ pub(crate) struct Current {
     folders: Mutex<HashMap<FileKey, IndexFolder>>,
     /// The open indexes on fields. Nobody has any before the session is open.
     fields: OnceLock<Arc<FieldFolders>>,
+    /// Held while trees of stages and the state are brought together, so that no file is
+    /// read again in between. Taken after `Files::in_one_step` and before the hub, never
+    /// the other way round.
+    trees_turn: Mutex<()>,
     /// The number of the newest view.
     newest_view: Mutex<u64>,
     /// Set when the session is let go.
@@ -79,6 +85,29 @@ pub(crate) struct Current {
     no_deleting: bool,
     has_started: AtomicBool,
     notices: Notices,
+    #[cfg(test)]
+    held: AtMoves,
+}
+
+/// What a test sees of a save and a reload that meet.
+#[cfg(test)]
+#[derive(Default)]
+struct AtMoves {
+    gates: Mutex<Gates>,
+    /// How often somebody had to wait for [`Current::trees_turn`].
+    waits: std::sync::atomic::AtomicUsize,
+}
+
+/// Where a test holds a save or a reload.
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct Gates {
+    /// A `session.save` has seen the files and their trees, and goes on to the names of the
+    /// lists only when this gate is open.
+    pub save: Option<Gate>,
+    /// The hub has the new places of a file that was read again, and the state does not get
+    /// them before this gate is open.
+    pub reload: Option<Gate>,
 }
 
 /// What a file that was taken out of the session leaves behind.
@@ -135,6 +164,7 @@ impl Current {
             is_untold: AtomicBool::new(false),
             folders: Mutex::default(),
             fields: OnceLock::new(),
+            trees_turn: Mutex::default(),
             newest_view: Mutex::new(0),
             stopping: Cancel::new(),
             due: watch::Sender::new(None),
@@ -151,6 +181,8 @@ impl Current {
             no_deleting: hooks.no_deleting,
             has_started: AtomicBool::new(false),
             notices,
+            #[cfg(test)]
+            held: AtMoves::default(),
         }
     }
 
@@ -531,6 +563,7 @@ impl Current {
         number: u64,
         mut view: SessionView,
         mut open: HashSet<String>,
+        mut known: KnownTrees,
         names: Vec<NamedContainer>,
     ) {
         let open_at = lock(&self.open_at).clone();
@@ -541,6 +574,7 @@ impl Current {
                 .filter_map(|file| Some((open_at.get(&file.key)?.clone(), self.shown(file))));
             let elsewhere: HashMap<String, String> = elsewhere.collect();
             rename(&mut view, &elsewhere);
+            known.rename(&elsewhere);
             open.extend(elsewhere.into_values());
         }
         let mut newest = lock(&self.newest_view);
@@ -559,8 +593,23 @@ impl Current {
             let mut places: Vec<SessionPlace> = view.places;
             places.retain(|place| is_known(&place.file));
             let shown: HashSet<String> = places.iter().map(|place| place.file.clone()).collect();
+            let named = places.iter();
+            let named = named.map(|it| (it.file.clone(), it.container.clone()));
+            let named: HashSet<_> = named.collect();
+            // A tab does not name a list that only another tab has shown, and a tree is
+            // work of the user. Whether there still is one, the hub knows best.
             let old = std::mem::take(&mut state.view.places);
-            places.extend(old.into_iter().filter(|place| !shown.contains(&place.file)));
+            let old = old.into_iter().map(|mut place| {
+                known.put_into(&mut place);
+                place
+            });
+            places.extend(old.filter(|place| {
+                let is_named = || named.contains(&(place.file.clone(), place.container.clone()));
+                !shown.contains(&place.file) || (!place.stages.is_empty() && !is_named())
+            }));
+            // One that the session does not have, or that is closed by now, gets none.
+            known.add_missing(&mut places);
+            places.retain(|place| files.contains_key(&place.file));
             state.view.places = places;
             let is_missing = |path: &str| files.contains_key(path) && !open.contains(path);
             let old = state.view.active.take();
@@ -613,6 +662,61 @@ impl Current {
         let (told, failure) = self.write_now();
         self.tell(files, &told);
         failure.map_or(Ok(()), |(failure, _)| Err(failure))
+    }
+
+    /// As long as this is held, no file of the session is read again, and nobody takes trees
+    /// of stages from the state or puts some there. The caller does not hold the hub, and
+    /// does not call `Files::in_one_step` as long as it holds this.
+    pub fn trees_turn(&self) -> impl Drop + '_ {
+        #[cfg(test)]
+        if self.trees_turn.try_lock().is_err() {
+            self.held.waits.fetch_add(1, Ordering::SeqCst);
+        }
+        lock(&self.trees_turn)
+    }
+
+    /// Between the hub and the state, while a file is read again.
+    #[cfg(test)]
+    pub fn has_moved_in_the_hub(&self) {
+        let gate = lock(&self.held.gates).reload.clone();
+        if let Some(gate) = gate {
+            gate.wait(&Cancel::new());
+        }
+    }
+
+    /// Between the two looks of a save at the hub.
+    #[cfg(test)]
+    fn has_seen_the_hub(&self) {
+        let gate = lock(&self.held.gates).save.clone();
+        if let Some(gate) = gate {
+            gate.wait(&Cancel::new());
+        }
+    }
+
+    /// From now on, saves and reloads wait at these.
+    #[cfg(test)]
+    pub fn hold_at(&self, gates: Gates) {
+        *lock(&self.held.gates) = gates;
+    }
+
+    /// How often somebody had to wait for [`trees_turn`](Self::trees_turn).
+    #[cfg(test)]
+    pub fn waits(&self) -> usize {
+        self.held.waits.load(Ordering::SeqCst)
+    }
+
+    /// The trees that the state has for a file, as the pages know its path.
+    pub fn trees_of(&self, path: &str) -> Vec<(ContainerPath, Vec<Stage>)> {
+        let places = self.open_session().view.places.into_iter();
+        let places = places.filter(|place| place.file == path && !place.stages.is_empty());
+        places
+            .map(|place| {
+                (
+                    place.container,
+                    place.stages.into_iter().map(Stage::from).collect(),
+                )
+            })
+            .collect()
     }
 
     /// As long as this is held, nothing is written, and no file is put where the state
@@ -835,37 +939,73 @@ pub(crate) fn no_session() -> Failure {
     )
 }
 
-/// `session.save`. `context.number` says which view is the newest: two tasks can end in
-/// another order than they were begun in.
+fn ids_of(open: &HashMap<String, Arc<File>>) -> HashMap<String, FileId> {
+    let open = open.iter();
+    open.map(|(path, file)| (path.clone(), file.id())).collect()
+}
+
+/// `session.save`.
 pub(super) async fn save(context: &Context, request: SessionSave) -> Result<(), Failure> {
-    let files = &context.app.files;
+    let asked = Asked {
+        files: &context.app.files,
+        work: &context.app.work,
+        tab: &context.tab,
+        cancel: &context.call.cancel,
+        number: context.number,
+    };
+    keep_view(asked, request).await?;
+    context.answer(&Empty {});
+    Ok(())
+}
+
+/// What a `session.save` needs beside its message.
+pub(super) struct Asked<'a> {
+    pub files: &'a Files,
+    pub work: &'a Work,
+    pub tab: &'a Tab,
+    pub cancel: &'a Cancel,
+    /// Which view is the newest: two tasks can end in another order than they were begun
+    /// in.
+    pub number: u64,
+}
+
+/// Puts what a page shows into the state, with the trees of the hub.
+pub(super) async fn keep_view(asked: Asked<'_>, request: SessionSave) -> Result<(), Failure> {
+    let files = asked.files;
     let current = files.current().ok_or_else(no_session)?;
     if request
         .session
         .is_some_and(|session| session != *current.locked().id())
     {
         // The tab has not heard yet that another session is open.
-        context.answer(&Empty {});
         return Ok(());
     }
-    let view = request.view;
-    let open: HashMap<String, Arc<File>> = {
+    let mut view = request.view;
+    let (open, lists): (HashMap<String, Arc<File>>, Vec<_>) = {
         let hub = files.hub();
         let open = hub.files().iter();
-        open.map(|file| (shown_path(file.path()), Arc::clone(file)))
-            .collect()
+        let open: HashMap<_, _> = open
+            .map(|file| (shown_path(file.path()), Arc::clone(file)))
+            .collect();
+        // Only for the names: the trees are looked at again below.
+        let trees = hub.trees.fill(&mut view, &ids_of(&open));
+        (open, trees.lists().cloned().collect())
     };
+    #[cfg(test)]
+    current.has_seen_the_hub();
     // Those that are known need not be looked for.
-    let wanted: Vec<(Arc<File>, &SessionPlace)> = {
+    let wanted: Vec<(Arc<File>, ContainerPath)> = {
         let known = current.locked.state().named;
         let places = view.places.iter();
-        let inside = places.filter(|place| !place.container.0.is_empty());
+        let places = places.map(|place| (place.file.clone(), place.container.clone()));
+        let all: HashSet<_> = places.chain(lists).collect();
+        let inside = all.into_iter().filter(|(_, list)| !list.0.is_empty());
         inside
-            .filter_map(|place| Some((Arc::clone(open.get(&place.file)?), place)))
-            .filter(|(file, place)| {
+            .filter_map(|(file, list)| Some((Arc::clone(open.get(&file)?), list)))
+            .filter(|(file, list)| {
                 let key = file.key();
                 let is_known = |named: &NamedContainer| {
-                    Some(&named.file) == key.as_ref() && named.container == place.container
+                    Some(&named.file) == key.as_ref() && named.container == *list
                 };
                 file.has_names() && !known.iter().any(is_known)
             })
@@ -874,13 +1014,9 @@ pub(super) async fn save(context: &Context, request: SessionSave) -> Result<(), 
     let names = if wanted.is_empty() {
         Vec::new()
     } else {
-        let wanted: Vec<_> = wanted
-            .into_iter()
-            .map(|(file, place)| (file, place.container.clone()))
-            .collect();
-        let _turn = context.tab.turn(Kind::Record).await;
-        let work = &context.app.work;
-        let cancel = context.call.cancel.clone();
+        let _turn = asked.tab.turn(Kind::Record).await;
+        let work = asked.work;
+        let cancel = asked.cancel.clone();
         let names = move || -> Vec<NamedContainer> {
             let named = wanted.into_iter().filter_map(|(file, container)| {
                 Some(NamedContainer {
@@ -894,10 +1030,21 @@ pub(super) async fn save(context: &Context, request: SessionSave) -> Result<(), 
         // Without them, the view is kept all the same.
         work.run(&work.records, names).await.unwrap_or_default()
     };
-    let open = open.into_keys().collect();
-    // The state can be large, and is copied for a change.
-    current.show(context.number, view, open, names);
-    context.answer(&Empty {});
+    // The names can have taken long, and a file can have been read again meanwhile.
+    let _turn = current.trees_turn();
+    let (open, trees) = {
+        let hub = files.hub();
+        // One that was closed meanwhile, and maybe opened again, is another file: what
+        // the message says is about the one of before.
+        let (open, gone): (HashMap<_, _>, HashMap<_, _>) = open
+            .into_iter()
+            .partition(|(_, file)| hub.file(file.id()).is_ok());
+        view.places.retain(|place| !gone.contains_key(&place.file));
+        let trees = hub.trees.fill(&mut view, &ids_of(&open));
+        (open.into_keys().collect(), trees)
+    };
+    // The state can be large, and is copied for a change. Not under the hub.
+    current.show(asked.number, view, open, trees, names);
     Ok(())
 }
 
@@ -953,3 +1100,6 @@ pub(super) async fn mend(context: &Context, request: SessionMend) -> Result<(), 
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

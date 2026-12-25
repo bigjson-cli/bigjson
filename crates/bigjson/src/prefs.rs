@@ -474,6 +474,13 @@ fn list<T: DeserializeOwned>(content: &Content, key: &str) -> Vec<T> {
 mod tests {
     use super::*;
 
+    /// The filters of a tree of stages have room in one filter, so a chain always has.
+    #[test]
+    fn a_tree_fits_into_one_filter() {
+        use bigjson_core::limits::STAGE_TEXTS_MAX_BYTES;
+        const { assert!(STAGE_TEXTS_MAX_BYTES <= FILTER_MAX_BYTES as u64) }
+    }
+
     #[test]
     fn steps_that_wait_for_a_write_have_a_limit() {
         let folder = tempfile::tempdir().expect("a temporary folder");

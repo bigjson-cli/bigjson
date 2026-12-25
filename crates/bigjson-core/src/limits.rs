@@ -418,6 +418,21 @@ pub const PREVIEW_TEXT_MAX_BYTES: u64 = 64 * KIB;
 /// "Preferences").
 pub const QUERY_HISTORY_MAX: usize = FILTER_HISTORY_MAX;
 
+// ---------------------------------------------------------- stages, section 8b
+
+/// Most stages in a chain, from the top to the last one (spec section 8b).
+pub const STAGE_DEPTH_MAX: usize = 20;
+
+/// Most stages in the tree of one container (spec section 8b).
+pub const STAGES_MAX: usize = 500;
+
+/// Most that the filters and names of one tree take together. The spec fixes none; it is
+/// as much as one filter may have, so a chain always fits into one.
+pub const STAGE_TEXTS_MAX_BYTES: u64 = MIB;
+
+/// Longest name of a stage, in characters: as that of a session.
+pub const STAGE_NAME_MAX_CHARS: usize = SESSION_NAME_MAX_CHARS;
+
 // --------------------------------------------------------------- UI, section 15
 
 /// Characters of the one-line text that the UI draws without Wrap (spec
