@@ -1,0 +1,77 @@
+// The query language of the demo server, part 5: the columns of a table, and how an output
+// becomes text (Queries reference, sections 12 and 13).
+import { QueryError } from './lexer.ts';
+import type { Node, Step } from './parser.ts';
+
+// ----------------------------------------------------------------- columns
+
+/** A column of a table: the names that lead to its value in an output. */
+export interface Column {
+  path: readonly string[];
+  /** The name in the first line. */
+  name: string;
+}
+
+/** The names of an object that the text tells. `null`: one column. */
+type Shape = Map<string, Shape | null>;
+
+/** `{…}` with names that the text tells, and at least one. */
+function fixedObject(node: Node): Shape | null {
+  if (node.type !== 'object' || node.members.length === 0) return null;
+  const shape: Shape = new Map();
+  for (const { name, value } of node.members) {
+    const inner = fixedObject(value);
+    if (name !== undefined) {
+      shape.set(name, inner);
+    } else if (inner) {
+      for (const [innerName, of] of inner) shape.set(innerName, of);
+    } else {
+      return null;
+    }
+  }
+  return shape;
+}
+
+/** A list of such objects. */
+function fixedList(node: Node): Shape | null {
+  if (node.type === 'list') {
+    const shapes = node.items.map(({ isSpread, value }) => (isSpread ? null : fixedObject(value)));
+    const [first = null, ...others] = shapes;
+    const isSame = (shape: Shape | null) =>
+      first && shape && JSON.stringify(pathsOf(shape)) === JSON.stringify(pathsOf(first));
+    return others.every(isSame) ? first : null;
+  }
+  if (node.type !== 'chain') return null;
+  // `filter` and `slice` hand on what they get.
+  const last = node.links.findLast(
+    (link) =>
+      !(link.type === 'each' && link.name === 'filter') && !(link.type === 'method' && link.name === 'slice'),
+  );
+  if (!last) return fixedList(node.of);
+  if (last.type !== 'each') return null;
+  if (last.name === 'map') return fixedObject(last.function.body);
+  return last.name === 'flatMap' ? fixedObjects(last.function.body) : null;
+}
+
+const fixedObjects = (node: Node): Shape | null => fixedObject(node) ?? fixedList(node);
+
+const pathsOf = (shape: Shape): string[][] =>
+  [...shape].flatMap(([name, inner]) => (inner ? pathsOf(inner).map((path) => [name, ...path]) : [[name]]));
+
+/** The columns that the text of a query tells. Throws a `QueryError` when it tells none. */
+export function columnsOf(steps: readonly Step[]): Column[] {
+  const last = steps.findLast(({ name }) => name !== 'filter');
+  const { start, end } = last ?? (steps.at(-1) as Step);
+  const body = last?.function.body;
+  const shape = body && (last.name === 'map' ? fixedObject(body) : fixedObjects(body));
+  if (!shape) {
+    throw new QueryError('A table needs a query that ends in {…} with fixed names.', { start, end });
+  }
+  const names = new Set<string>();
+  return pathsOf(shape).map((path) => {
+    const name = path.join('.');
+    if (names.has(name)) throw new QueryError(`Two columns have the name "${name}"`, { start, end });
+    names.add(name);
+    return { path, name };
+  });
+}
