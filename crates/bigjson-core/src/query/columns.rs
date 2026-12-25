@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::tree::{Each, Expr, Item, LinkKind, Member, Method, Node, Step, StepKind, Tree};
 use super::{Query, QueryError};
+use crate::limits::QUERY_COLUMNS_MAX;
 
 /// A column of a table: the names that lead to its value in an output.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -14,6 +15,11 @@ pub struct TableColumn {
 }
 
 impl TableColumn {
+    fn new(path: &[&str]) -> Self {
+        let path = path.iter().map(|&name| name.to_owned()).collect();
+        Self { path }
+    }
+
     /// The name in the first line: the names with a dot between them.
     #[must_use]
     pub fn name(&self) -> String {
@@ -26,23 +32,30 @@ impl Query {
     ///
     /// # Errors
     ///
-    /// The text tells none, or two with one name.
+    /// The text tells none, or two with one name, or more than [`QUERY_COLUMNS_MAX`].
     pub fn columns(&self) -> Result<Vec<TableColumn>, QueryError> {
         let fail = |message: String| QueryError {
             message,
             span: Some(self.deciding),
         };
-        let columns = columns_of(self.tree.deciding_step()).ok_or_else(|| {
+        let fields = fields_of(self.tree.deciding_step()).ok_or_else(|| {
             fail("A table needs a query that ends in {…} with fixed names.".to_owned())
         })?;
-        let mut names = HashSet::with_capacity(columns.len());
-        for column in &columns {
+        let mut names = HashSet::new();
+        let mut columns = Vec::new();
+        walk(&fields, &mut Vec::new(), &mut |path| {
+            if columns.len() == QUERY_COLUMNS_MAX {
+                return Err(fail("A table can have at most 10,000 columns".to_owned()));
+            }
+            let column = TableColumn::new(path);
             let name = column.name();
             if names.contains(&name) {
                 return Err(fail(format!("Two columns have the name \"{name}\"")));
             }
             names.insert(name);
-        }
+            columns.push(column);
+            Ok(())
+        })?;
         Ok(columns)
     }
 }
@@ -59,59 +72,82 @@ impl Tree {
     }
 }
 
-fn columns_of(step: &Step) -> Option<Vec<TableColumn>> {
+fn fields_of(step: &Step) -> Option<Vec<Field<'_>>> {
     let body = &step.function.body;
     match step.kind {
         StepKind::Filter => None,
-        StepKind::Map => shape(body),
-        StepKind::FlatMap => shape(body).or_else(|| shape_of_items(body)),
+        StepKind::Map => members(body),
+        StepKind::FlatMap => members(body).or_else(|| members_of_items(body)),
     }
 }
 
 /// The columns that the body of a function gives when it is a fixed object, which has at
-/// least one. For the list of a `flatMap` see [`shape_of_items`].
+/// least one. The first [`QUERY_COLUMNS_MAX`] when there are more. For the list of a
+/// `flatMap` see [`shape_of_items`].
+#[allow(dead_code, reason = "the completion needs it")]
 pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>> {
-    let mut columns = Vec::new();
-    add(&members(node)?, &mut Vec::new(), &mut columns);
-    Some(columns)
+    members(node).map(|fields| first_columns(&fields))
 }
 
-/// The columns that each item of a fixed list has.
+/// The same for a fixed list: the columns that each of its items has.
+#[allow(dead_code, reason = "the completion needs it")]
 pub(super) fn shape_of_items(node: &Node) -> Option<Vec<TableColumn>> {
+    members_of_items(node).map(|fields| first_columns(&fields))
+}
+
+fn first_columns(fields: &[Field<'_>]) -> Vec<TableColumn> {
+    let mut columns = Vec::new();
+    // The error only ends the walk.
+    let _ = walk(fields, &mut Vec::new(), &mut |path| {
+        if columns.len() == QUERY_COLUMNS_MAX {
+            return Err(());
+        }
+        columns.push(TableColumn::new(path));
+        Ok(())
+    });
+    columns
+}
+
+/// The members that all items of a fixed list have.
+fn members_of_items(node: &Node) -> Option<Vec<Field<'_>>> {
     match &node.expr {
         Expr::List(items) => {
-            let mut columns = None;
+            let mut all = None;
             for item in items {
                 let Item::One(node) = item else {
                     return None;
                 };
-                let found = shape(node)?;
-                if *columns.get_or_insert_with(|| found.clone()) != found {
-                    return None;
+                let found = members(node)?;
+                match &all {
+                    None => all = Some(found),
+                    Some(first) if *first == found => {}
+                    Some(_) => return None,
                 }
             }
-            columns
+            all
         }
         Expr::Chain(first, links) => {
             for link in links.iter().rev() {
                 match &link.kind {
                     // They hand on some of the items.
                     LinkKind::Each(Each::Filter, _) | LinkKind::Method(Method::Slice, _) => {}
-                    LinkKind::Each(Each::Map, function) => return shape(&function.body),
+                    LinkKind::Each(Each::Map, function) => return members(&function.body),
                     LinkKind::Each(Each::FlatMap, function) => {
                         let body = &function.body;
-                        return shape(body).or_else(|| shape_of_items(body));
+                        return members(body).or_else(|| members_of_items(body));
                     }
                     _ => return None,
                 }
             }
-            shape_of_items(first)
+            members_of_items(first)
         }
         _ => None,
     }
 }
 
-/// A member of a fixed object.
+/// A member of a fixed object. Two lists of them are equal when they give the same columns in
+/// the same order.
+#[derive(PartialEq, Eq)]
 struct Field<'a> {
     name: &'a str,
     /// Its own members when it is a fixed object itself. Otherwise it is one column.
@@ -144,16 +180,24 @@ fn members<'a>(node: &'a Node) -> Option<Vec<Field<'a>>> {
     (!fields.is_empty()).then_some(fields)
 }
 
-fn add(fields: &[Field<'_>], path: &mut Vec<String>, columns: &mut Vec<TableColumn>) {
+/// Shows the way to each column, in their order, until `see` fails. A way is no more than
+/// names of the query until it is kept: 40,000 columns under 190 objects would need more than
+/// 400 MiB for the texts.
+fn walk<'a, E>(
+    fields: &[Field<'a>],
+    path: &mut Vec<&'a str>,
+    see: &mut dyn FnMut(&[&'a str]) -> Result<(), E>,
+) -> Result<(), E> {
     for field in fields {
-        path.push(field.name.to_owned());
+        path.push(field.name);
         if field.members.is_empty() {
-            columns.push(TableColumn { path: path.clone() });
+            see(path)?;
         } else {
-            add(&field.members, path, columns);
+            walk(&field.members, path, see)?;
         }
         path.pop();
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -274,6 +318,62 @@ mod tests {
             });
             assert_eq!(found, expected, "{text}");
         }
+    }
+
+    #[test]
+    fn a_table_has_a_limit() {
+        assert_eq!(QUERY_COLUMNS_MAX, 10_000);
+        let members =
+            |count: usize| -> String { (0..count).map(|at| format!("c{at}:1,")).collect() };
+        let error = |text: &str| {
+            let query = compile(text).unwrap_or_else(|error| panic!("{error:?}"));
+            let error = query.columns().expect_err("it is refused");
+            (error.message, error.span.map(|span| (span.start, span.end)))
+        };
+        let too_many = "A table can have at most 10,000 columns".to_owned();
+        let (most, more) = (members(10_000), members(10_001));
+        for (before, after, place) in [
+            ("$.map(r=>({", "}))", (2, 5)),
+            ("$.map(r=>({a:{", "}}))", (2, 5)),
+            ("$.map(r=>({...{", "}}))", (2, 5)),
+            ("$.flatMap(r=>r.l.map(x=>({", "})))", (2, 9)),
+            // The step that decides, and no filter behind it.
+            (
+                "$.map(r => r).map(r => ({",
+                "})).filter(r => true)",
+                (14, 17),
+            ),
+        ] {
+            let query = compile(&format!("{before}{most}{after}")).expect("it is read");
+            assert_eq!(query.columns().expect("they fit").len(), 10_000, "{before}");
+            let text = format!("{before}{more}{after}");
+            assert_eq!(error(&text), (too_many.clone(), Some(place)), "{before}");
+        }
+        // A name that comes again is one column, and so are those of several objects.
+        for text in [
+            format!("$.map(r=>({{{most}{most}}}))"),
+            format!("$.flatMap(r=>[{{{most}}},{{{most}}}])"),
+        ] {
+            let query = compile(&text).expect("it is read");
+            assert_eq!(query.columns().expect("they fit").len(), 10_000);
+        }
+        // What the walk over the columns meets first.
+        let twice = "\"a.b\":1,a:{b:2},";
+        let place = Some((2, 5));
+        let doubled = ("Two columns have the name \"a.b\"".to_owned(), place);
+        assert_eq!(error(&format!("$.map(r=>({{{twice}{more}}}))")), doubled);
+        assert_eq!(
+            error(&format!("$.map(r=>({{{more}{twice}}}))")),
+            (too_many.clone(), place)
+        );
+        // The 10,001st column has a name that is there: there are too many first.
+        let nearly = members(9_999);
+        let last = format!("$.map(r=>({{\"a.b\":1,{nearly}a:{{b:2}}}}))");
+        assert_eq!(error(&last), (too_many, place));
+        // Other columns side by side are none, however many they are.
+        let none = "A table needs a query that ends in {…} with fixed names.";
+        let text = format!("$.flatMap(r=>[{{{more}}},{{a:1}}])");
+        assert_eq!(error(&text), (none.to_owned(), Some((2, 9))));
     }
 
     #[test]

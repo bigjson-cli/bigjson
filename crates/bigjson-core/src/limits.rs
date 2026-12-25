@@ -405,6 +405,9 @@ pub const QUERY_VALUE_MAX_DEPTH: usize = 1_000;
 /// "Formats").
 pub const QUERY_FIELDS_MAX: usize = 1_000;
 
+/// Most columns of a table (Queries reference, "Tables").
+pub const QUERY_COLUMNS_MAX: usize = 10_000;
+
 /// Records of a view that a preview looks at (spec section 11a, "Protocol").
 pub const PREVIEW_RECORDS_MAX: u64 = 1_000;
 
