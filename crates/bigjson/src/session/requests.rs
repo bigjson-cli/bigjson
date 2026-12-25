@@ -22,12 +22,12 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Holder, Kind, Tab};
-use super::{analyze, export, records, saved, windows};
+use super::{analyze, export, records, saved, storage, switch, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
 use crate::files::convert::record_offset;
-use crate::files::{Ended, File, Files, Hub, ReadAgain, Track, View};
+use crate::files::{Ended, File, Hub, ReadAgain, Track, View};
 use crate::protocol::{
     ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
     FileReload, FsLocate, HelloAnswer, Limits, Prefs, PrefsSet, ProfileGet, ViewClose, ViewHint,
@@ -217,6 +217,14 @@ impl Context {
             ClientRequest::ProfileGet(request) => self.profile(request, charge).await,
             ClientRequest::Analyze(request) => analyze::answer(self, request).await,
             ClientRequest::Export(request) => export::answer(self, request).await,
+            ClientRequest::SessionList(request) => switch::list(self, request).await,
+            ClientRequest::SessionOpen(request) => switch::open(self, request).await,
+            ClientRequest::SessionCreate(request) => switch::create(self, request).await,
+            ClientRequest::SessionRename(request) => switch::rename(self, request).await,
+            ClientRequest::SessionDuplicate(request) => switch::duplicate(self, request).await,
+            ClientRequest::SessionDelete(request) => switch::delete(self, request).await,
+            ClientRequest::StorageGet(request) => storage::get(self, request).await,
+            ClientRequest::StorageClear(request) => storage::clear(self, request).await,
             ClientRequest::SessionSave(request) => saved::save(self, request).await,
             ClientRequest::SessionMend(request) => saved::mend(self, request).await,
             // Done when it was read.
@@ -286,7 +294,7 @@ impl Context {
             limits: limits(),
             files: hub.list(),
             open_dialog: app.open_dialog.clone(),
-            session: app.files.current().map(|current| current.open_session()),
+            session: app.files.session_in(&hub),
         });
         self.tab.is_greeted.store(true, Ordering::Release);
         for failure in hub.startup.drain(..) {
@@ -345,14 +353,9 @@ impl Context {
 
     fn close(&self, request: &FileClose) -> Result<(), Failure> {
         let files = &self.app.files;
-        // Before the answer: whoever hears it can rely on it.
-        files.forget(&*files.get(request.file)?);
-        let gone = {
-            let mut hub = files.hub();
-            let gone = hub.remove_file(request.file)?;
+        let gone = files.take_out(request.file, || {
             self.answer(&Empty {});
-            gone
-        };
+        })?;
         files.tell_files_soon();
         files.closed(gone);
         Ok(())
@@ -366,28 +369,23 @@ impl Context {
             // One that is closed need not be read again.
             self.call.end_with(Holder::AnyStateOf(request.file));
         }
-        let app = Arc::clone(&self.app);
-        let cancel = self.call.cancel.clone();
-        let kind = request.kind;
-        let work = &self.app.work;
-        let read = work.run(&work.opens, move || {
-            app.files.read_again(request.file, request.kind, &cancel)
-        });
-        let read: ReadAgain = read.await??;
-        let file = Arc::clone(&read.file);
         let files = &self.app.files;
-        let gone = {
-            let mut hub = files.hub();
-            let gone = hub.replace_file(Arc::clone(&file))?;
-            let file = file.info();
-            self.answer(&FileAnswer { file });
-            hub.tell_files();
-            gone
-        };
-        Files::remember_again(&read, kind);
-        files.let_go_of_file(gone);
-        files.start_again(&file);
-        Ok(())
+        loop {
+            let app = Arc::clone(&self.app);
+            let cancel = self.call.cancel.clone();
+            let work = &self.app.work;
+            let read = work.run(&work.opens, move || {
+                app.files.read_again(request.file, request.kind, &cancel)
+            });
+            let read: ReadAgain = read.await??;
+            let answer = |file: &File| {
+                let file = file.info();
+                self.answer(&FileAnswer { file });
+            };
+            if files.put_back(&read, request.kind, answer)? {
+                return Ok(());
+            }
+        }
     }
 
     // ---------------------------------------------------------------- views
@@ -511,7 +509,7 @@ impl Context {
 }
 
 /// While a session is open, its history takes the place of the user's own.
-fn prefs(app: &App) -> Prefs {
+pub(super) fn prefs(app: &App) -> Prefs {
     let own = app.store.prefs();
     match app.files.current() {
         Some(current) => Prefs {

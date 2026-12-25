@@ -130,3 +130,24 @@ pub fn save(tab: &mut Tab, active: &str, places: &[Value]) {
 pub fn wait_gone(path: &Path) {
     wait_until("the end of a file", || !path.exists());
 }
+
+/// The rows of `session.list`.
+pub fn listed(tab: &mut Tab) -> Vec<Value> {
+    let answer = tab.ask("session.list", json!({}));
+    answer["sessions"].as_array().expect("a list").clone()
+}
+
+/// The names in the list, with their states.
+pub fn states(tab: &mut Tab) -> Vec<(String, String)> {
+    let text = |value: &Value| value.as_str().expect("text").to_owned();
+    let rows = listed(tab).into_iter();
+    rows.map(|row| (text(&row["name"]), text(&row["state"])))
+        .collect()
+}
+
+/// The id of a session, by its name in the list.
+pub fn id_of(tab: &mut Tab, name: &str) -> Value {
+    let rows = listed(tab);
+    let row = rows.iter().find(|row| row["name"] == name);
+    row.unwrap_or_else(|| panic!("no session {name}: {rows:?}"))["id"].clone()
+}

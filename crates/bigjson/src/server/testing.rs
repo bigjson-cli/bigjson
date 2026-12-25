@@ -69,6 +69,17 @@ pub struct Hooks {
     pub disk_gate: Option<Gate>,
     /// No list is looked for by its names before this gate is open.
     pub find_gate: Option<Gate>,
+    /// No copy is copied into a session before this gate is open.
+    pub copy_gate: Option<Gate>,
+    /// No thread that has indexed ends before this gate is open: a disk that hangs.
+    pub index_end_gate: Option<Gate>,
+    /// Standard input is open, and nothing more is read of it before this gate is open.
+    pub piped_gate: Option<Gate>,
+    /// Called when a thread has taken a file of a session, before it opens it, with
+    /// whether the user has looked at the file.
+    pub before_opening: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+    /// How long a session that was let go may still be held here.
+    pub let_go_max: Option<Duration>,
     /// How long lists are looked for.
     pub find_time_max: Option<Duration>,
     /// How long the end waits for the session to be written.
@@ -273,9 +284,14 @@ impl Gate {
 
     /// Returns when the gate is open, or soon after `cancel` is set.
     pub fn wait(&self, cancel: &Cancel) {
+        self.wait_unless(&|| cancel.is_cancelled());
+    }
+
+    /// Returns when the gate is open, or soon after `is_over` says so.
+    pub(crate) fn wait_unless(&self, is_over: &dyn Fn() -> bool) {
         let mut entrance = self.entrance();
         entrance.waiting += 1;
-        while !entrance.is_open && !cancel.is_cancelled() {
+        while !entrance.is_open && !is_over() {
             let waited = self.0.1.wait_timeout(entrance, Duration::from_millis(20));
             entrance = waited.unwrap_or_else(PoisonError::into_inner).0;
         }

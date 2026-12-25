@@ -131,7 +131,9 @@ export async function sessions(): Promise<void> {
   await call('session.rename', { session: 'a-12345678', name: 'b' });
   const copy: SessionId = (await call('session.duplicate', { session: 'a-12345678', name: 'b' })).id;
   await call('session.delete', { session: copy });
+  await call('session.save', { view: { active: null, places: [] } });
   await call('session.save', {
+    session: 'a-12345678',
     view: {
       active: '/data/a.jsonl',
       places: [
@@ -146,10 +148,11 @@ export async function sessions(): Promise<void> {
   const session: OpenSession | undefined = hello.session;
   const missing: MissingFile | undefined = session?.missing[0];
   const isHeld: boolean = missing?.why === 'held' || missing?.why === 'not_found';
+  const changed: string | undefined = session?.changed?.[0];
   // @ts-expect-error there is no such reason
   const isLost: boolean = missing?.why === 'lost';
 
-  void [folder, used, isFree, opened?.folder, made?.view.active, isHeld, isLost];
+  void [folder, used, isFree, opened?.folder, made?.view.active, isHeld, isLost, changed];
 }
 
 export async function indexes(): Promise<void> {

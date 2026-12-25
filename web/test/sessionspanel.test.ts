@@ -9,7 +9,7 @@ import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import { resetLayers } from '../src/layers.ts';
 import type { SessionInfo } from '../src/protocol/index.ts';
-import { lastUsed } from '../src/sessionspanel.ts';
+import { lastUsed, switchTo } from '../src/sessionspanel.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
@@ -403,6 +403,76 @@ describe.each([
     // A copy that the session keeps and that has ended does not stop anything.
     await inputOf('ended', true);
     expect(title()).toBe('An export is running');
+  });
+
+  it('a session that cannot be saved is left only after a question', async () => {
+    const sentence = 'The session api errors cannot be saved: No space. Switch and lose what changed?';
+    const refuse = ({ op, force }: { op: string; force?: boolean }) =>
+      (op === 'session.open' || op === 'session.create') && !force ? failure('busy', sentence) : undefined;
+    const create = (label: string, choice: number) => async () => {
+      await pick(label);
+      dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[choice]?.click();
+      type(input(), 'fresh');
+      enter();
+    };
+    for (const [op, fields, name, ask] of [
+      ['session.open', {}, 'march import', () => pick('march import')],
+      ['session.create', { files: 'none' }, 'fresh', create('New session…', 1)],
+      ['session.create', { files: 'current' }, 'fresh', create('New session…', 0)],
+    ] as const) {
+      closePages();
+      // An export of another tab makes no difference.
+      const { backend } = await open({ ...three(), exporting: true });
+      backend.reply = refuse;
+      await ask();
+      await until(() => title() === 'The session cannot be saved', 'the question');
+      expect(document.querySelectorAll('dialog')).toHaveLength(1);
+      expect([...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].map((p) => p.textContent)).toEqual([
+        sentence,
+      ]);
+      expect(primary().textContent).toBe('Switch anyway');
+      button('Cancel', dialog() as HTMLElement).click();
+      await settle();
+      expect([shownName(), backend.count(op)]).toEqual(['api errors', 1]);
+      await ask();
+      await until(() => title() === 'The session cannot be saved', 'the question again');
+      enter();
+      await until(() => shownName() === name, 'the other session');
+      expect(backend.requests(op).at(-1)).toMatchObject({ ...fields, force: true });
+    }
+    // Leaving it does not say that all is saved.
+    // Neither after another question: it can have become so since then.
+    for (const [exporting, question] of [
+      [false, 'The session cannot be saved'],
+      [true, 'An export is running'],
+    ] as const) {
+      closePages();
+      const page = await open({ ...three(), exporting });
+      if (!exporting) page.backend.reply = refuse;
+      void switchTo(page.session, null);
+      await until(() => title() === question, 'the question');
+      enter();
+      await until(() => toasts() !== '', 'the message');
+      expect(toasts()).toBe('Left api errors.');
+    }
+    // Both reasons at once are one question, with the sentence of the server.
+    closePages();
+    const both = 'An export is running, and the session a cannot be saved: No space. Switch, and lose both?';
+    const page = await open({ ...three(), exporting: true });
+    page.backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
+      op === 'session.open' && !force ? failure('busy', both) : undefined;
+    void switchTo(page.session, null);
+    await until(() => title() === 'The session cannot be saved', 'the question');
+    expect(dialog()?.querySelector('.dialog-body p')?.textContent).toBe(both);
+    // Another tab has opened a session while this dialog was open.
+    closePages();
+    const { backend } = await open();
+    backend.reply = refuse;
+    await create('Save as session…', 0)();
+    await until(() => title() === 'The session cannot be saved', 'the question');
+    enter();
+    await until(() => shownName() === 'fresh', 'the new session');
+    expect(backend.requests('session.create').at(-1)).toMatchObject({ files: 'current', force: true });
   });
 
   it('the new name shows at once, with what is being opened', async () => {

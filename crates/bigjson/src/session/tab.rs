@@ -142,6 +142,10 @@ impl Call {
         *lock(&self.holder) = Some(holder);
     }
 
+    fn is_export(&self) -> bool {
+        matches!(*lock(&self.holder), Some(Holder::File(_)))
+    }
+
     /// Returns when the last message of the request was put in line.
     pub async fn ended(&self) {
         // The sender is in `self`, so this waits for the value only.
@@ -293,6 +297,18 @@ impl Tab {
         if !is_read_again {
             self.end_all_of(Holder::AnyStateOf(file), "file");
         }
+    }
+
+    /// Whether an export runs, or waits for its turn.
+    pub fn has_export(&self) -> bool {
+        let calls = lock(&self.calls);
+        calls.open.values().any(|call| call.is_export())
+    }
+
+    /// Ends the exports as `cancel` does.
+    pub fn stop_exports(&self) {
+        let failure = Failure::new(ErrorCode::Cancelled, "Another session was opened");
+        self.stop_all(&failure, Call::is_export);
     }
 
     fn end_all_of(&self, holder: Holder, what: &str) {

@@ -130,6 +130,11 @@ pub struct SessionDelete {
 /// `session.save`: what this tab shows. The newest one of all tabs counts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SessionSave {
+    /// The session that the tab means. For another one than the open one, nothing is
+    /// done: the tab has not heard yet of a switch. Absent: the open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session: Option<SessionId>,
     pub view: SessionView,
 }
 
@@ -170,6 +175,12 @@ pub struct OpenSession {
     pub view: SessionView,
     /// Its files that are not open, and why.
     pub missing: Vec<MissingFile>,
+    /// The paths of the open files that were another file than the saved state says when
+    /// the session opened them, so that the places in them can differ. Left out when
+    /// there are none, or when nobody can tell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub changed: Vec<String>,
 }
 
 /// What a tab shows. Files are named by their full paths, as in `OpenFile`.

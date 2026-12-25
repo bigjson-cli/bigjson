@@ -32,6 +32,11 @@ pub(crate) struct Hub {
     lists_told: AtomicU64,
     /// The server has stopped: nothing is added any more.
     is_stopped: bool,
+    /// How often all files were closed for another session.
+    switches: u64,
+    /// They are closed, and those of the other session are not open yet. Until then no
+    /// page hears of a part of them.
+    is_switching: bool,
 }
 
 /// A container on the screen of one tab.
@@ -145,8 +150,55 @@ impl Hub {
         }
     }
 
+    /// None while the session changes.
     pub fn list(&self) -> Vec<OpenFile> {
+        if self.is_switching {
+            return Vec::new();
+        }
         self.files.iter().map(|file| file.info()).collect()
+    }
+
+    // ------------------------------------------------------------- switching
+
+    pub fn is_stopped(&self) -> bool {
+        self.is_stopped
+    }
+
+    pub fn is_switching(&self) -> bool {
+        self.is_switching
+    }
+
+    /// Changes whenever all files are closed for another session.
+    pub fn switches(&self) -> u64 {
+        self.switches
+    }
+
+    pub fn has_export(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.has_export())
+    }
+
+    /// Stops the exports and closes all files. Until [`end_switch`](Self::end_switch),
+    /// the pages are told nothing.
+    pub(super) fn begin_switch(&mut self) -> Result<Vec<Gone>, Failure> {
+        if self.is_stopped {
+            return Err(stopped());
+        }
+        // Before the files: an export of a closed file would say that it is not open.
+        for tab in &self.tabs {
+            tab.stop_exports();
+        }
+        self.switches += 1;
+        self.is_switching = true;
+        let files = std::mem::take(&mut self.files);
+        Ok(files
+            .into_iter()
+            .map(|file| self.end_file(file, false))
+            .collect())
+    }
+
+    /// Whether a switch has ended with this.
+    pub(super) fn end_switch(&mut self) -> bool {
+        std::mem::take(&mut self.is_switching)
     }
 
     // ----------------------------------------------------------------- tabs
@@ -226,8 +278,11 @@ impl Hub {
         }
     }
 
-    /// `files.updated`.
+    /// `files.updated`. Nothing during a switch, which tells the list at its end.
     pub fn tell_files(&self) {
+        if self.is_switching {
+            return;
+        }
         self.lists_told.fetch_add(1, Ordering::Relaxed);
         let files = self.list();
         self.tell_all(&Event::new(ServerEvent::FilesUpdated(FilesUpdated {

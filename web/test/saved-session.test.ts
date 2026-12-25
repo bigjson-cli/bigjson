@@ -503,6 +503,41 @@ describe.each([
     expect(tab.backend.count('session.save')).toBe(0);
   });
 
+  it('the files that have changed are known', async () => {
+    const work: DemoSession = { ...WORK, changed: [DOCUMENT], state: 'open' };
+    const { session, backend } = await show({ sessions: [work, EMPTY] });
+    expect(session.saved?.changed).toEqual([DOCUMENT]);
+    const told = vi.fn();
+    session.on('session', told);
+    backend.push({ ev: 'session.updated', session: { ...session.saved, changed: [NUMBERS] } });
+    await until(() => told.mock.calls.length > 0, 'the event');
+    expect(session.saved?.changed).toEqual([NUMBERS]);
+    await session.createSession('mine', 'current');
+    expect(session.saved?.changed).toBeUndefined();
+  });
+
+  it('a view says of which session it is', async () => {
+    const shown = await show({ sessions: [{ ...EMPTY, files: [NUMBERS], state: 'open' }, WORK] });
+    const { session, backend } = shown;
+    const tab = await second(shown);
+    const [before, work] = [await shown.idOf('empty'), await shown.idOf('work')];
+    // This tab does not hear of the switch by the other one, and shows its last view.
+    backend.keepsBack = (message) => 'ev' in message;
+    await tab.session.openSession(work);
+    shown.wheel(100);
+    await settle();
+    hide('hidden');
+    await until(() => backend.count('session.save') === 1, 'the view');
+    await settle();
+    expect(backend.requests('session.save')[0]?.session).toBe(before);
+    expect(backend.server.sessions.opened?.view).toEqual(VIEW);
+    backend.letIn();
+    hide('visible');
+    await until(() => session.saved?.id === work, 'the other session');
+    await session.createSession('mine', 'current');
+    expect(backend.requests('session.save').at(-1)?.session).toBe(session.saved?.id);
+  });
+
   it('an old tab does not write', async () => {
     const shown = await show();
     const { session, backend } = shown;
@@ -723,6 +758,46 @@ describe.each([
     await until(() => session.indexes?.file === file(NUMBERS).info.id, 'the indexes of the other file');
     expect(session.indexes?.fields).toEqual([]);
     await session.deleteIndex(['n']); // nothing is there
+  });
+
+  it('the row of a file that is not on the screen hears of its indexes', async () => {
+    const { session, backend, file } = await show({ indexableFrom: 100 });
+    await until(() => session.indexes !== null, 'the indexes');
+    session.activate(file(NUMBERS));
+    await until(() => session.indexes?.file === file(NUMBERS).info.id, 'the indexes of the other file');
+    const [indexes, index] = [vi.fn(), vi.fn()];
+    session.on('indexes', indexes);
+    session.on('index', index);
+    const at = { file: file(DOCUMENT).info.id, container: listA };
+    const field = { path: 'n', state: 'building', share: 0.4, bytes: 0, builtAt: null };
+    backend.push({ ...session.indexes, ...at, fields: [field], ev: 'index.updated' });
+    expect(index).toHaveBeenCalledTimes(1);
+    expect(indexes).not.toHaveBeenCalled();
+    expect(file(DOCUMENT).place.indexes?.fields).toEqual([field]);
+  });
+
+  it('a place whose view was dropped knows no indexes any more', async () => {
+    const samples = Array.from({ length: 6 }, (_, n) => ({ ...THIRD, name: `f${n}.jsonl` }));
+    const files = samples.map(({ dir, name }) => dir + name);
+    const { session, backend, file } = await show({
+      ...{ samples, indexableFrom: 1 },
+      sessions: [{ name: 'many', files, state: 'open' }],
+    });
+    const [first, ...rest] = files.map(file);
+    await until(() => session.indexes !== null, 'the indexes');
+    // One whose answer comes only after its view was dropped.
+    backend.reply = ({ op }) => (op === 'index.list' ? 'hold' : undefined);
+    for (const next of rest) {
+      session.activate(next);
+      await until(() => Boolean(session.place?.windows), 'the view');
+    }
+    const [second] = rest;
+    expect([first?.place.windows, second?.place.windows]).toEqual([null, null]);
+    expect(first?.place.indexes).toBeNull();
+    backend.release();
+    await until(() => session.indexes !== null, 'the indexes of the last one');
+    await settle();
+    expect(second?.place.indexes).toBeNull();
   });
 
   it('the indexes are asked for again when the session is another one', async () => {

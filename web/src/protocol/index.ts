@@ -985,7 +985,13 @@ view: SessionView,
 /**
  * Its files that are not open, and why.
  */
-missing: Array<MissingFile>, };
+missing: Array<MissingFile>, 
+/**
+ * The paths of the open files that were another file than the saved state says when
+ * the session opened them, so that the places in them can differ. Left out when
+ * there are none, or when nobody can tell.
+ */
+changed?: Array<string>, };
 
 /**
  * A large record in parts.
@@ -1384,7 +1390,12 @@ export type SessionRename = { session: SessionId, name: string, };
 /**
  * `session.save`: what this tab shows. The newest one of all tabs counts.
  */
-export type SessionSave = { view: SessionView, };
+export type SessionSave = { 
+/**
+ * The session that the tab means. For another one than the open one, nothing is
+ * done: the tab has not heard yet of a switch. Absent: the open one.
+ */
+session?: SessionId, view: SessionView, };
 
 /**
  * - `free`: it can be opened.

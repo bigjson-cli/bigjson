@@ -1,19 +1,20 @@
 //! Copies of dropped files (`POST /upload`).
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use bigjson_core::limits::COPY_NAME_MAX_BYTES;
+use bigjson_core::limits::{COPY_NAME_MAX_BYTES, MIB};
 use percent_encoding::percent_decode_str;
 
-use super::Browser;
+use super::{Access, Browser};
 use crate::failure::Failure;
 use crate::folders::{
     LOCK_FILE_EXTENSION, NAME_FILE_EXTENSION, create_private_file, create_private_folder,
     lock_file, name_file, random_name,
 };
 use crate::protocol::ErrorCode;
+use crate::session::saved::name_beside;
 
 /// A longer extension says nothing about the content.
 const EXTENSION_MAX_LETTERS: usize = 16;
@@ -29,10 +30,13 @@ pub struct Upload {
     /// The first failure of `write`. A part is then missing, so the copy can no
     /// longer be finished.
     failed: Option<Failure>,
+    /// The folder of copies of the session that was open at the beginning.
+    session: Option<PathBuf>,
+    access: Access,
 }
 
 impl Browser {
-    /// Starts a copy of a dropped file. `name` is the value of `X-File-Name`,
+    /// Starts a copy of a dropped file, in the open session if there is one. `name` is the value of `X-File-Name`,
     /// still percent-encoded. It is used for display and for the extension
     /// only: the stored name is random.
     ///
@@ -45,14 +49,17 @@ impl Browser {
             Failure::new(ErrorCode::Upload, "The name of the file cannot be read")
         })?;
         let name = last_part(&name);
+        let session = self.access.copies_of_session();
         let (path, file) = self
-            .create_copy(extension(&name))
+            .create_copy(session.as_deref(), extension(&name))
             .map_err(|error| failure(&error))?;
         Ok(Upload {
             path,
             name: name[..name.floor_char_boundary(COPY_NAME_MAX_BYTES)].to_owned(),
             file: Some(file),
             failed: None,
+            session,
+            access: self.access.clone(),
         })
     }
 
@@ -86,8 +93,13 @@ impl Browser {
         begin().inspect_err(|_| remove_copy(&path))
     }
 
-    fn create_copy(&self, extension: Option<String>) -> io::Result<(PathBuf, File)> {
-        let path = new_place(self.copies()?, extension)?;
+    fn create_copy(
+        &self,
+        session: Option<&Path>,
+        extension: Option<String>,
+    ) -> io::Result<(PathBuf, File)> {
+        let copies = session.map_or_else(|| self.copies(), Ok)?;
+        let path = new_place(copies, extension)?;
         let file = create_private_file(&path)?;
         Ok((path, file))
     }
@@ -107,6 +119,87 @@ pub(crate) struct NamedCopy {
     pub lock: Option<File>,
 }
 
+/// What a copy is copied for.
+#[derive(Clone, Copy)]
+pub(crate) enum CopyFor {
+    /// A session that is made from the open files.
+    NewSession,
+    /// The user opens it in a session.
+    OpenFile,
+}
+
+/// Copies a copy into the folder of copies of a session, under a new name, with its name
+/// file and the time of its change. Gives the new path, complete on the disk. It ends soon
+/// after `is_over` says so.
+///
+/// # Errors
+///
+/// `cancelled`, `no_space`, `write_failed`, with a sentence for the `purpose`. Nothing is
+/// left then.
+pub(crate) fn copy_into(
+    from: &Path,
+    copies: &Path,
+    purpose: CopyFor,
+    is_over: &dyn Fn() -> bool,
+) -> Result<PathBuf, Failure> {
+    /// After so many bytes `is_over` is asked. The system copies them by itself if it can.
+    const PART_BYTES: u64 = 16 * MIB;
+    let (no_space, not_copied) = match purpose {
+        CopyFor::NewSession => (
+            "There is not enough space to copy the copies into the session",
+            "The session cannot be saved: a copy cannot be copied",
+        ),
+        CopyFor::OpenFile => (
+            "There is not enough space to copy this file into the session",
+            "This file cannot be copied into the session",
+        ),
+    };
+    let failure = |error: io::Error| match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            Failure::new(ErrorCode::NoSpace, no_space)
+        }
+        _ => Failure::new(ErrorCode::WriteFailed, format!("{not_copied}: {error}")),
+    };
+    let extension = from.extension().and_then(|extension| extension.to_str());
+    let to = new_place(copies, extension.map(str::to_owned)).map_err(failure)?;
+    let copy = || -> io::Result<bool> {
+        let mut old = File::open(from)?;
+        let facts = old.metadata()?;
+        let mut new = create_private_file(&to)?;
+        let mut left = facts.len();
+        while left > 0 {
+            if is_over() {
+                return Ok(false);
+            }
+            let part = left.min(PART_BYTES);
+            if io::copy(&mut (&mut old).take(part), &mut new)? < part {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            left -= part;
+        }
+        // It is a part of what tells whether the file is the same.
+        new.set_modified(facts.modified()?)?;
+        new.sync_all()?;
+        if let Some(name) = name_beside(from) {
+            let mut beside = create_private_file(&name_file(&to))?;
+            beside.write_all(name.as_bytes())?;
+            beside.sync_all()?;
+        }
+        Ok(!is_over())
+    };
+    match copy() {
+        Ok(true) => Ok(to),
+        Ok(false) => {
+            remove_copy(&to);
+            Err(bigjson_core::error::Error::Cancelled.into())
+        }
+        Err(error) => {
+            remove_copy(&to);
+            Err(failure(error))
+        }
+    }
+}
+
 /// Deletes a copy together with the files beside it.
 pub(crate) fn remove_copy(path: &Path) {
     let _ = fs::remove_file(path);
@@ -122,6 +215,7 @@ impl Upload {
     ///
     /// `upload`, with the reason of the system.
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        self.look_at_session();
         if self.failed.is_none()
             && let Some(file) = &mut self.file
         {
@@ -138,12 +232,24 @@ impl Upload {
     /// `upload`, with the reason of the system, also when a `write` failed
     /// before. The copy is then deleted.
     pub fn finish(mut self) -> Result<PathBuf, Failure> {
+        self.look_at_session();
         if let Some(failure) = self.failed.take() {
             return Err(failure);
         }
         let path = self.complete().map_err(|error| failure(&error))?;
         self.file = None;
         Ok(path)
+    }
+
+    /// A copy belongs to the session that is open when it is dropped. The next one could
+    /// not keep it.
+    fn look_at_session(&mut self) {
+        if self.failed.is_none() && self.access.copies_of_session() != self.session {
+            self.failed = Some(Failure::new(
+                ErrorCode::Upload,
+                "Another session was opened during the copy. Drop the file again.",
+            ));
+        }
     }
 
     fn complete(&self) -> io::Result<PathBuf> {
