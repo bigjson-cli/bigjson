@@ -1,11 +1,23 @@
 // A file is not to be trusted: whatever it holds is shown as text.
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, filterBy, matches, openPage, query, record, rows, test } from './page.ts';
+import {
+  dialog,
+  expect,
+  filterBy,
+  matches,
+  openPage,
+  pickSession,
+  query,
+  record,
+  rows,
+  sessionButton,
+  test,
+} from './page.ts';
 import { generate, type Program, type StartOptions } from './program.ts';
 
-type Run = (options?: Omit<StartOptions, 'data'>) => Promise<Program>;
+type Run = (options?: Partial<StartOptions>) => Promise<Program>;
 
 const SCRIPT = '<script>window.mark=1</script>';
 const IMAGE = '<img src=x onerror=window.mark=2>';
@@ -91,6 +103,61 @@ test('the texts of a filter are text', async ({ page, run }, testInfo) => {
     elements: document.querySelectorAll('body img, body script, body [onerror]').length,
   }));
   expect(injected).toEqual({ mark: null, elements: 0 });
+});
+
+test('names from a session are text', async ({ page, run, said }, testInfo) => {
+  const path = testInfo.outputPath(NAME);
+  // Large enough for indexes on fields: with spaces after the values.
+  const line = `${JSON.stringify({ [IMAGE]: IMAGE, level: 'info' })}${' '.repeat(1_000_000)}\n`;
+  writeFileSync(path, line.repeat(270));
+  try {
+    const first = await run({ args: ['--session', IMAGE], files: [path] });
+    await openPage(page, first);
+    await expect(sessionButton(page)).toContainText(IMAGE);
+    await expect(page.locator('#files .file .info')).toContainText('270 records');
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('i');
+    const drawer = page.locator('#drawer');
+    // The name as a path, as the drawer offers it.
+    const offered = drawer.locator('#idx-names option[value*="onerror"]');
+    await expect(offered).toHaveCount(1);
+    await page.keyboard.type((await offered.getAttribute('value')) ?? '');
+    await page.keyboard.press('Enter');
+    await expect(drawer.locator('.idx-row')).toContainText('onerror');
+    await expect(drawer.locator('.idx-state').last()).toHaveText(/^ready/);
+    await page.keyboard.press('Escape');
+    await sessionButton(page).click();
+    await expect(page.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await pickSession(page, 'Storage…');
+    await expect(dialog(page, 'Storage')).toContainText(IMAGE);
+    await page.keyboard.press('Escape');
+    await pickSession(page, 'Leave the session');
+    // The empty screen, the list, the question and the toast name it.
+    await expect(page.locator('#go-on')).toContainText(IMAGE);
+    await expect(page.locator('.toast').filter({ hasText: IMAGE })).toBeVisible();
+    await page.keyboard.press('Shift+S');
+    const list = dialog(page, 'Sessions');
+    await expect(list.getByRole('option')).toContainText(IMAGE);
+    await expect(list.getByRole('option')).toContainText(NAME);
+    await list.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: 'Delete…' }).click();
+    await expect(dialog(page, /^Delete /)).toContainText(IMAGE);
+    await first.stop();
+  } finally {
+    rmSync(path, { force: true });
+  }
+  // A file that is not there.
+  await page.goto((await run({ args: ['--session', IMAGE] })).url);
+  await expect(page.locator('#files .file.missing')).toContainText(NAME);
+  await expect(page.locator('#files .file.missing')).toContainText('not found');
+
+  const injected = await page.evaluate(() => ({
+    mark: (window as unknown as { mark?: number }).mark ?? null,
+    elements: document.querySelectorAll('body img, body script, body [onerror]').length,
+  }));
+  expect(injected).toEqual({ mark: null, elements: 0 });
+  expect(said.filter((line) => /Content.Security.Policy/i.test(line))).toEqual([]);
 });
 
 /** One record with a long text, open, so that its whole text is on the screen. */

@@ -883,6 +883,21 @@ describe.each([
     expect(names()).not.toContain('newest');
   });
 
+  // As when the files of a switch are still arriving.
+  it('the list takes the focus also when it was asked for twice', async () => {
+    const { session, backend } = await open(three());
+    backend.reply = (message) => (message.op === 'session.list' ? 'hold' : undefined);
+    const keys = { key: 'S', shiftKey: true, bubbles: true, cancelable: true };
+    document.body.dispatchEvent(new KeyboardEvent('keydown', keys));
+    await until(() => title() === 'Sessions', 'the dialog');
+    session.emit('session');
+    backend.release();
+    await until(() => options().length === 3, 'the list');
+    await settle();
+    expect(backend.count('session.list')).toBe(2);
+    expect(document.activeElement).toBe(options()[0]);
+  });
+
   it('a list that cannot be read says so', async () => {
     const { backend } = await open(three(), (b) => {
       b.reply = ({ op }) => (op === 'session.list' ? failure('internal', 'It cannot be read.') : undefined);

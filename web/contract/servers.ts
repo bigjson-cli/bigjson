@@ -1,12 +1,13 @@
 // One tab of each server: the demo server, and the real program on the files of
 // `cargo xtask gen`.
+import { readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generate, startProgram } from '../e2e/program.ts';
 import { SAMPLE_FILES, type SampleFile, type SampleMember } from '../src/demo/data.ts';
-import { DemoServer } from '../src/demo/server.ts';
+import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
 import { createDemoTransport } from '../src/demo/transport.ts';
 import type {
   Answers,
@@ -42,6 +43,12 @@ export class Refused extends Error {
 }
 
 export interface Tab {
+  /** The messages of the server so far, for `after`. */
+  mark(): number;
+  /** The first message after a mark that fits, one that has come already or one to come. */
+  after(mark: number, what: string, fits: (message: ServerMessage) => boolean): Promise<ServerMessage>;
+  /** What came after a mark, in its order: the names of these events, and `answer`. */
+  order(mark: number, events: readonly string[]): string[];
   /** Waits until a container is indexed. Gives the number of its records. */
   indexed(file: FileId, container: ContainerPath): Promise<number>;
   ask<O extends Op>(op: O, fields: Fields<O>): Promise<Answers[O]>;
@@ -82,14 +89,14 @@ function tabOf(transport: Transport, paths: Record<Name, string>): Tab {
   });
 
   /** The first message that fits, one that has come already or one to come. */
-  function wait(what: string, fits: (message: ServerMessage) => boolean): Promise<ServerMessage> {
+  function wait(what: string, fits: (message: ServerMessage) => boolean, mark = 0): Promise<ServerMessage> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         waiting.delete(check);
         reject(new Error(`No ${what} within ${WAIT_TIME_MAX} ms`));
       }, WAIT_TIME_MAX);
       const check = () => {
-        const found = seen.find(fits);
+        const found = seen.find((message, at) => at >= mark && fits(message));
         if (!found) return;
         clearTimeout(timer);
         waiting.delete(check);
@@ -172,6 +179,13 @@ function tabOf(transport: Transport, paths: Record<Name, string>): Tab {
   }
 
   return {
+    mark: () => seen.length,
+    after: (mark, what, fits) => wait(what, fits, mark),
+    order: (mark, events) =>
+      seen
+        .slice(mark)
+        .map((message) => ('ev' in message ? message.ev : 'answer'))
+        .filter((name) => name === 'answer' || events.includes(name)),
     indexed,
     ask,
     view,
@@ -184,6 +198,28 @@ function tabOf(transport: Transport, paths: Record<Name, string>): Tab {
       return file.id;
     },
   };
+}
+
+/**
+ * The generated events, as large as a file has to be for indexes on fields: with spaces
+ * after each value, which change no record. The caller deletes it with its folder.
+ */
+export function paddedEvents(folder: string): string {
+  const path = join(folder, 'events.jsonl');
+  const lines = readFileSync(generate('events.jsonl', { records: RECORDS }), 'utf8').split('\n');
+  const spaces = ' '.repeat(Math.ceil((300 * 1024 * 1024) / RECORDS));
+  const isValid = (line: string) => {
+    try {
+      JSON.parse(line);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // The text of a broken line is shown as it is.
+  const padded = lines.map((line) => (isValid(line) ? line + spaces : line));
+  writeFileSync(path, padded.join('\n'));
+  return path;
 }
 
 // --------------------------------------------------------------- the servers
@@ -208,13 +244,13 @@ function samples(): SampleFile[] {
   return ['events', 'users', 'orders'].map((name) => shortened(sample(name)));
 }
 
-export function demo(): Server {
+export function demo(options: Omit<DemoOptions, 'samples'> = {}): Server {
   const files = samples();
   const pathOf = (name: Name) => {
     const file = files.find((file) => file.name.startsWith(name));
     return `${file?.dir}${file?.name}`;
   };
-  const transport = createDemoTransport(new DemoServer({ samples: files }));
+  const transport = createDemoTransport(new DemoServer({ sessions: [], ...options, samples: files }));
   const paths = { events: pathOf('events'), users: pathOf('users'), orders: pathOf('orders') };
   return { tab: tabOf(transport, paths), stop: async () => transport.close() };
 }
@@ -281,9 +317,10 @@ async function connect(url: string, cookie: string): Promise<Transport> {
   };
 }
 
-export async function program(): Promise<Server> {
+/** `events`: another file than the generated one. */
+export async function program(events?: string): Promise<Server> {
   const paths = {
-    events: generate('events.jsonl', { records: RECORDS }),
+    events: events ?? generate('events.jsonl', { records: RECORDS }),
     users: generate('users.jsonl', { dataset: 'users', records: RECORDS }),
     orders: generate('orders.json', { dataset: 'orders', records: RECORDS }),
   };

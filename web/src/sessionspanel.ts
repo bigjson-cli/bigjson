@@ -512,6 +512,8 @@ function openList(session: Session, ended: () => void): void {
   /** The row to go to when the list is read again: after a change, or a delete. */
   let focusNext: { id: SessionId } | { at: number } | null = null;
   let asked = 0;
+  /** No list was shown yet. It can have been asked for more than once by then. */
+  let isFirst = true;
   let isClosed = false;
 
   const search = h('input.text-input', {
@@ -706,8 +708,9 @@ function openList(session: Session, ended: () => void): void {
           shown[Math.max(0, Math.min(before, shown.length - 1))]);
     // The first list takes the focus from the dialog itself, never from a field.
     const isFresh =
-      asked === 1 && [null, document.body, dialog.el].includes(document.activeElement as HTMLElement);
-    const isAtClose = asked === 1 && document.activeElement?.matches('.dialog-close');
+      isFirst && [null, document.body, dialog.el].includes(document.activeElement as HTMLElement);
+    const isAtClose = isFirst && document.activeElement?.matches('.dialog-close');
+    isFirst = false;
     const takes = focusNext !== null || hadFocus || isFresh || isAtClose;
     const isThere = next !== undefined;
     select(next ?? null, takes && isThere);

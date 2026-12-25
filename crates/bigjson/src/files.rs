@@ -170,6 +170,8 @@ pub struct File {
     disk: Mutex<Disk>,
     /// How often the file has grown.
     grown: AtomicU64,
+    /// A task waits until its grown index can be saved.
+    is_save_due: AtomicBool,
     /// What the pages were told. Changed only under the hub.
     shown: Mutex<Shown>,
     /// Whether the pages may hear about it.
@@ -1045,12 +1047,12 @@ impl Files {
                     })
                 };
                 let container = match before {
-                    None => Arc::new(Lines::new(source.clone(), start, kept)),
+                    None => Arc::new(self.timed(Lines::new(source.clone(), start, kept))),
                     // It has grown since: the index goes on where it ended.
                     Some(before) => {
                         let old: Arc<dyn ReadAt> =
                             Arc::new(FirstBytes::new(source.clone(), before.size));
-                        let lines = Lines::new(old, start, kept);
+                        let lines = self.timed(Lines::new(old, start, kept));
                         lines.grow(source.clone(), identity);
                         Arc::new(lines)
                     }
@@ -1077,6 +1079,7 @@ impl Files {
             inside: Mutex::default(),
             disk: Mutex::new(Disk::new(source)),
             grown: AtomicU64::new(0),
+            is_save_due: AtomicBool::new(false),
             shown: Mutex::new(Shown {
                 size,
                 // From the cache.

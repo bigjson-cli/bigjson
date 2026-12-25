@@ -97,8 +97,9 @@ test('keeps the record on top', async ({ page, run }) => {
   await page.getByRole('textbox', { name: 'Go to record' }).fill('50%');
   await page.keyboard.press('Enter');
   await expect(record(page, '1')).toHaveCount(0);
+  // Until the index has come so far, the number is an estimate, with a sign before it.
+  await expect.poll(() => topNumber(page)).toBeGreaterThan(40_000);
   const before = await topNumber(page);
-  expect(before).toBeGreaterThan(40_000);
 
   // The record on top, or the next one that matches.
   const all = lines(path);

@@ -407,7 +407,8 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
   if (pick) {
     // The folder of the file can be gone with it: then where the command line starts.
     void show(pick.from).then(() => {
-      if (folder === '' && !isClosed) void show(session.openDialog ?? '');
+      // Unless the user has typed another path meanwhile: that list is on its way.
+      if (folder === '' && listed === 1 && !isClosed) void show(session.openDialog ?? '');
     });
   } else void show(session.openDialog ?? '');
   listRecent();

@@ -1,7 +1,7 @@
 // What the page says about its state: that a list is empty or cannot be opened,
 // that the file changed on disk, or that the server is gone.
 import type { ClientState } from './client.ts';
-import { $, h } from './dom.ts';
+import { $, h, icon } from './dom.ts';
 import { plural } from './format.ts';
 import { openDialog } from './layers.ts';
 import type { FileId, MendHow } from './protocol/index.ts';
@@ -15,6 +15,7 @@ const GROWTH_PAUSE = 10_000;
 
 export function mountBanners(session: Session): void {
   mountDiskBanner(session);
+  mountSinceBanner(session);
   mountHeldBanner(session);
   mountConnectionBanner(session);
   mountNothing(session);
@@ -70,6 +71,46 @@ function mountDiskBanner(session: Session): void {
       if (more !== 0 && more !== undefined) grew(id, more);
     }, GROWTH_PAUSE);
   }
+}
+
+/**
+ * The file on screen was another one when the session was used last (UI reference 15,
+ * "Restoring"). A quiet note: nothing has to be done.
+ */
+function mountSinceBanner(session: Session): void {
+  const close = h(
+    'button.icon-btn',
+    { type: 'button', 'aria-label': 'Close', title: 'Close', onclick: hide },
+    icon('close'),
+  );
+  const text = h('span', {}, 'This file changed since the session was used. The place can differ.');
+  const banner = h('div.banner.since', { role: 'status', hidden: true }, text, close);
+  $('viewport').before(banner);
+
+  /** The files whose note was closed, in the session that is open. */
+  const closed = new Set<string>();
+  let of: string | null = null;
+
+  function hide(): void {
+    if (session.active) closed.add(session.active.info.path);
+    update();
+    session.view.focus();
+  }
+
+  function update(): void {
+    const { active, saved } = session;
+    if ((saved?.id ?? null) !== of) {
+      of = saved?.id ?? null;
+      closed.clear();
+    }
+    const path = active?.info.path;
+    // What the disk banner says is newer, and asks for something.
+    const isNews = active?.disk?.what === 'changed' || active?.disk?.what === 'gone';
+    banner.hidden =
+      path === undefined || isNews || closed.has(path) || !(saved?.changed?.includes(path) ?? false);
+  }
+
+  session.on('session files disk', update);
 }
 
 /** The files that a request to mend is out for. */

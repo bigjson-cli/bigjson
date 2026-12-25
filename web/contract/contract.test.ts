@@ -10,14 +10,27 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { suggestedName } from '../src/paths.ts';
 import type {
+  ContainerIndexes,
   ContainerPath,
   FileId,
+  HistoryEntry,
+  OpenFile,
+  OpenSession,
   RecordGetAnswer,
   ValuePath,
   ViewRecord,
   WindowFrom,
 } from '../src/protocol/index.ts';
-import { demo, type Name, program, RECORDS, Refused, type Server, type Tab } from './servers.ts';
+import {
+  demo,
+  type Name,
+  paddedEvents,
+  program,
+  RECORDS,
+  Refused,
+  type Server,
+  type Tab,
+} from './servers.ts';
 
 let servers: Server[] = [];
 beforeAll(async () => {
@@ -57,6 +70,43 @@ async function listOf(tab: Tab, name: Name) {
   const file = await tab.open(name);
   const container = name === 'orders' ? await ordersOf(tab, file) : [];
   return { file, container, view: await tab.view(file, container) };
+}
+
+/** The conditions that both know, over each of the two files. */
+const CONDITIONS: Record<'events' | 'orders', string[]> = {
+  events: [
+    'level == "error"',
+    'latency_ms > 500',
+    'status in [500, 502, 503]',
+    'msg contains "timed out"',
+    'msg icontains "TIMED" or msg matches /time(d)? ?out/i',
+    'path startswith "/v1/orders"',
+    'missing(trace_id) and latency_ms is int',
+    'tags contains "beta" or not (level == "info")',
+    'any(items, price > 20 and qty >= 2)',
+    '$valid == false or $line > 1990',
+  ],
+  orders: [
+    'status == "paid"',
+    'total > 100',
+    'customer.country == "JP"',
+    'lines[*].qty >= 3',
+    'count(lines, qty > 1) >= 2',
+    'customer.name startswith "K"',
+    'shipping.method in ["express"] and notes == null',
+    '"Osaka"',
+    'exists(shipping.address.zip) and total is number',
+    'created_at >= 2026-01-02',
+  ],
+};
+
+/** A filtered view of the records of a file. */
+async function filteredList(tab: Tab, name: 'events' | 'orders', text: string) {
+  const file = await tab.open(name);
+  const container = name === 'orders' ? await ordersOf(tab, file) : [];
+  // The index is done, so that numbers are exact.
+  await tab.view(file, container);
+  return tab.filtered(file, container, text);
 }
 
 describe('the demo server and the program', () => {
@@ -153,43 +203,6 @@ describe('the demo server and the program', () => {
     ).toBe('bad_id');
     expect(await code((tab) => tab.ask('file.open', { path: '/no/such/file.jsonl' }))).toBe('not_found');
   });
-
-  /** The conditions that both know, over each of the two files. */
-  const CONDITIONS: Record<'events' | 'orders', string[]> = {
-    events: [
-      'level == "error"',
-      'latency_ms > 500',
-      'status in [500, 502, 503]',
-      'msg contains "timed out"',
-      'msg icontains "TIMED" or msg matches /time(d)? ?out/i',
-      'path startswith "/v1/orders"',
-      'missing(trace_id) and latency_ms is int',
-      'tags contains "beta" or not (level == "info")',
-      'any(items, price > 20 and qty >= 2)',
-      '$valid == false or $line > 1990',
-    ],
-    orders: [
-      'status == "paid"',
-      'total > 100',
-      'customer.country == "JP"',
-      'lines[*].qty >= 3',
-      'count(lines, qty > 1) >= 2',
-      'customer.name startswith "K"',
-      'shipping.method in ["express"] and notes == null',
-      '"Osaka"',
-      'exists(shipping.address.zip) and total is number',
-      'created_at >= 2026-01-02',
-    ],
-  };
-
-  /** A filtered view of the records of a file. */
-  async function filteredList(tab: Tab, name: 'events' | 'orders', text: string) {
-    const file = await tab.open(name);
-    const container = name === 'orders' ? await ordersOf(tab, file) : [];
-    // The index is done, so that numbers are exact.
-    await tab.view(file, container);
-    return tab.filtered(file, container, text);
-  }
 
   it('filtered windows are equal', async () => {
     for (const name of ['events', 'orders'] as const) {
@@ -338,5 +351,264 @@ describe('the demo server and the program', () => {
       );
     });
     expect(Object.keys(fields)).toContain('flags.beta');
+  });
+});
+
+// ------------------------------------------------- sessions and field indexes
+
+/** The same on a pair of servers of its own: a session changes what is open for all. */
+async function pair<T>(
+  ask: (tab: Tab) => Promise<T>,
+  { events, indexableFrom }: { events?: string; indexableFrom?: number } = {},
+): Promise<T> {
+  const own = [demo(indexableFrom === undefined ? {} : { indexableFrom }), await program(events)];
+  try {
+    // Both have the same files open, and a tab hears of nothing before its `hello`.
+    const [ofDemo, ofProgram] = await Promise.all(
+      own.map(async ({ tab }) => {
+        await tab.ask('hello', {});
+        for (const name of ['events', 'users', 'orders'] as const) await tab.open(name);
+        return ask(tab);
+      }),
+    );
+    expect(ofProgram).toEqual(ofDemo);
+    return ofProgram as T;
+  } finally {
+    await Promise.all(own.map((server) => server.stop()));
+  }
+}
+
+const refusalOf = async (request: Promise<unknown>): Promise<string> => {
+  try {
+    await request;
+    return 'no refusal';
+  } catch (error) {
+    if (error instanceof Refused) return error.code;
+    throw error;
+  }
+};
+
+/** The servers give the same sample another file name. */
+const nameOf = (path: string | null): string | null =>
+  /(events|users|orders)[^\\/]*$/.exec(path ?? '')?.[1] ?? path;
+
+/** A session without what is each server's own: its id and the folders of the files. */
+const sessionFacts = (session: OpenSession | null) =>
+  session && {
+    name: session.name,
+    missing: session.missing.map(({ name, why }) => ({ name: nameOf(name), why })),
+    changed: session.changed,
+    view: {
+      active: nameOf(session.view.active),
+      places: session.view.places.map(({ file, container, filter, fraction }) => ({
+        ...{ file: nameOf(file), container, filter, fraction },
+      })),
+    },
+  };
+
+const fileFacts = (files: readonly OpenFile[]) =>
+  files.map(({ name, kind, records, input }) => ({ name: nameOf(name), kind, records, input }));
+
+describe('sessions and indexes', () => {
+  it('a session goes round', async () => {
+    const answer = await pair(async (tab) => {
+      const seen: unknown[] = [];
+      const events = ['files.updated', 'session.updated'];
+      /** Asks for a session, and waits for its event. */
+      const ask = async (request: () => Promise<{ session: OpenSession | null }>) => {
+        const mark = tab.mark();
+        const { session } = await request();
+        const event = await tab.after(mark, 'session.updated', (message) => {
+          return 'ev' in message && message.ev === 'session.updated';
+        });
+        // The next answer comes after everything that belongs to this one.
+        const { files, session: now } = await tab.ask('hello', {});
+        // Files that are not indexed yet have no number of records.
+        for (const file of files) if (file.records === null) await tab.indexed(file.id, []);
+        const { files: indexed } = await tab.ask('hello', {});
+        seen.push({
+          answer: sessionFacts(session),
+          event: 'ev' in event && event.ev === 'session.updated' ? sessionFacts(event.session) : null,
+          hello: sessionFacts(now ?? null),
+          files: fileFacts(indexed),
+          order: tab.order(mark, events).slice(0, 3),
+        });
+        return session;
+      };
+      const made = await ask(() => tab.ask('session.create', { name: 'work', files: 'current' }));
+      const { files } = await tab.ask('hello', {});
+      const [events_, users] = files;
+      if (!made || !events_ || !users) throw new Error('No session, or no files');
+      await tab.ask('session.save', {
+        session: made.id,
+        view: {
+          active: users.path,
+          places: [
+            { file: users.path, container: [], fraction: 0.25 },
+            { file: events_.path, container: [], filter: 'level == "error"', fraction: 0.5 },
+          ],
+        },
+      });
+      await ask(() => tab.ask('session.open', { session: null }));
+      await ask(() => tab.ask('session.open', { session: made.id }));
+      return seen as { files: unknown[]; order: string[]; answer: { view: { active: string } } | null }[];
+    });
+    expect(answer.map(({ files }) => files.length)).toEqual([3, 0, 3]);
+    expect(answer[2]?.answer?.view.active).toMatch(/users/);
+    for (const { order } of answer) expect(order).toEqual(['answer', 'files.updated', 'session.updated']);
+  });
+
+  it('refused names have the same code', async () => {
+    const codes = await pair(async (tab) => {
+      const create = (name: string) =>
+        refusalOf(tab.ask('session.create', { name, files: 'none', force: true }));
+      const codes: string[] = [];
+      for (const name of ['a/b', 'a\\b', '', '   ', 'x'.repeat(65), 'a\nb']) codes.push(await create(name));
+      codes.push(await create('there'), await create('there'), await create('THERE'));
+      const { sessions } = await tab.ask('session.list', {});
+      const session = sessions[0]?.id ?? '';
+      codes.push(await create('second'));
+      for (const name of ['a/b', '', 'second', 'There']) {
+        codes.push(await refusalOf(tab.ask('session.rename', { session, name })));
+      }
+      codes.push(await refusalOf(tab.ask('session.duplicate', { session, name: 'second' })));
+      codes.push(await refusalOf(tab.ask('session.open', { session: 'nobody-00000000' })));
+      return codes;
+    });
+    expect(codes.slice(0, 3)).toEqual(['bad_name', 'bad_name', 'bad_name']);
+    expect(codes.slice(6, 9)).toEqual(['no refusal', 'exists', 'exists']);
+  });
+
+  /** Paths, states and shares of the indexes on fields, once all of them `are` so. */
+  async function indexesThat(tab: Tab, file: FileId, are: (indexes: ContainerIndexes) => boolean) {
+    for (;;) {
+      const mark = tab.mark();
+      const now = await tab.ask('index.list', { file, container: [] });
+      if (are(now)) return now.fields.map(({ path, state, share }) => ({ path, state, share }));
+      await tab.after(mark, 'index.updated', (message) => 'ev' in message && message.ev === 'index.updated');
+    }
+  }
+  const areReady = ({ fields }: ContainerIndexes) =>
+    fields.length > 0 && fields.every(({ state }) => state === 'ready');
+
+  /** On the one file here that is large enough for indexes on fields. */
+  async function onLargeEvents<T>(ask: (tab: Tab, file: FileId) => Promise<T>): Promise<T> {
+    const folder = await mkdtemp(join(tmpdir(), 'bigjson-large-'));
+    try {
+      const events = paddedEvents(folder);
+      const run = async (tab: Tab) => {
+        const file = await tab.open('events');
+        // A tab hears of indexes only with a view.
+        await tab.view(file, []);
+        return ask(tab, file);
+      };
+      return await pair(run, { events, indexableFrom: 1 });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  }
+
+  it('an index goes round', async () => {
+    const steps = await onLargeEvents(async (tab, file) => {
+      const refused = async () => (await tab.ask('index.list', { file, container: [] })).refused ?? null;
+      const create = (fields: string[]) => tab.ask('index.create', { file, container: [], fields });
+      const steps: unknown[] = [
+        await refused(),
+        await refusalOf(create(['level'])),
+        await refusalOf(tab.ask('index.rebuild', { file })),
+      ];
+      await tab.ask('session.create', { name: 'work', files: 'current' });
+      steps.push(await refused(), await refusalOf(create(['level ==', 'ts'])));
+      await create(['level', 'user.id']);
+      steps.push(await indexesThat(tab, file, areReady));
+      await tab.ask('index.rebuild', { file });
+      // The views are gone with the old file.
+      await tab.view(file, []);
+      steps.push(await indexesThat(tab, file, areReady));
+      await tab.ask('index.delete', { file, container: [], fields: ['level'] });
+      steps.push(await indexesThat(tab, file, ({ fields }) => fields.length === 1));
+      await tab.ask('index.delete', { file, container: [], fields: ['user.id'] });
+      steps.push(await indexesThat(tab, file, ({ fields }) => fields.length === 0));
+      return steps;
+    });
+    expect(steps.slice(0, 5)).toEqual(['session', 'no_session', 'no_session', null, 'index_refused']);
+    expect(steps[5]).toEqual([
+      { path: 'level', state: 'ready', share: 1 },
+      { path: 'user.id', state: 'ready', share: 1 },
+    ]);
+  });
+
+  it('filters agree with an index', async () => {
+    const answers = new Map<Tab, number[]>();
+    const counts = await onLargeEvents(async (tab, file) => {
+      await tab.ask('session.create', { name: 'work', files: 'current' });
+      const fields = ['level', 'latency_ms', 'status', 'msg', 'path', 'trace_id', 'tags', 'items'];
+      await tab.ask('index.create', { file, container: [], fields });
+      await indexesThat(tab, file, areReady);
+      const counts = [];
+      const shares: number[] = [];
+      for (const text of CONDITIONS.events) {
+        const view = await tab.filtered(file, [], text);
+        const { matched, total, broken, fromIndex } = await tab.counted(view.id);
+        const { records, end } = await tab.window(view.id, { fraction: 0 }, 1, 50);
+        counts.push({ text, matched, total, broken, end, records: records.map(facts) });
+        shares.push(fromIndex ?? 0);
+      }
+      answers.set(tab, shares);
+      return counts;
+    });
+    // The last chunk is never kept, so this is not 1. The last filter reads no field.
+    const helped = CONDITIONS.events.map((text) => !text.startsWith('$valid'));
+    expect(answers.size).toBe(2);
+    for (const shares of answers.values()) expect(shares.map((share) => share > 0.9)).toEqual(helped);
+    // As without an index.
+    for (const { text, ...count } of counts) {
+      const { matched, total, broken } = await same(async (tab) => {
+        const view = await filteredList(tab, 'events', text);
+        const { matched, total, broken } = await tab.counted(view.id);
+        return { matched, total, broken };
+      });
+      expect(count, text).toMatchObject({ matched, total, broken });
+    }
+    expect(counts.reduce((sum, { matched }) => sum + matched, 0)).toBeGreaterThan(100);
+  });
+
+  it('the history belongs to the session', async () => {
+    const histories = await pair(async (tab) => {
+      const histories: HistoryEntry[][] = [];
+      const note = async () => histories.push((await tab.ask('prefs.get', {})).history);
+      const use = (value: string) => tab.ask('prefs.set', { key: 'historyUse', value });
+      const star = (text: string) =>
+        tab.ask('prefs.set', { key: 'historyStar', value: { text, starred: true } });
+      const create = async (name: string) =>
+        (await tab.ask('session.create', { name, files: 'none', force: true })).session?.id ?? '';
+      for (const text of ['a == 1', 'b == 2']) await use(text);
+      await star('a == 1');
+      await note();
+      const first = await create('first');
+      await note();
+      await use('c == 3');
+      await star('c == 3');
+      await use('d == 4');
+      await note();
+      await create('second');
+      await note();
+      await use('e == 5');
+      await note();
+      await tab.ask('session.open', { session: first });
+      await note();
+      await tab.ask('session.open', { session: null });
+      await note();
+      return histories.map((history) => history.map(({ text, starred }) => `${starred ? '*' : ''}${text}`));
+    });
+    expect(histories).toEqual([
+      ['b == 2', '*a == 1'],
+      ['*a == 1'],
+      ['d == 4', '*c == 3', '*a == 1'],
+      ['*c == 3', '*a == 1'],
+      ['e == 5', '*c == 3', '*a == 1'],
+      ['d == 4', '*c == 3', '*a == 1'],
+      ['b == 2', '*a == 1'],
+    ]);
   });
 });

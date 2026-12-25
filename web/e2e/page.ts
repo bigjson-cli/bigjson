@@ -4,6 +4,8 @@
 // Nothing here waits a fixed time. A test waits for what a frame shows, and where
 // it needs rows that have stopped moving, for two equal readings, each taken
 // after the next frames were drawn.
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import { breachesOf, errorsOf } from './faults.ts';
 import { type Program, type StartOptions, startProgram } from './program.ts';
@@ -13,8 +15,8 @@ export { expect };
 interface Fixtures {
   /** The programs that `run` has started. */
   programs: Program[];
-  /** Starts a program with the test's own data folder. It is stopped after the test. */
-  run: (options?: Omit<StartOptions, 'data'>) => Promise<Program>;
+  /** Starts a program with the test's own data folder, or `data`. It is stopped after the test. */
+  run: (options?: Partial<StartOptions>) => Promise<Program>;
   /** Everything that the console and the security policy have told. */
   said: string[];
 }
@@ -25,7 +27,7 @@ export const test = base.extend<Fixtures>({
 
   run: async ({ programs }, use, testInfo) => {
     await use(async (options = {}) => {
-      const program = await startProgram({ ...options, data: testInfo.outputPath('run') });
+      const program = await startProgram({ data: testInfo.outputPath('run'), ...options });
       programs.push(program);
       return program;
     });
@@ -193,4 +195,58 @@ export function hasMarks(page: Page): Promise<boolean> {
     const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
     return data.some((value, at) => at % 4 === 3 && value > 0);
   });
+}
+
+/** Goes to a part of the records, such as `50%`, and waits for the row there. */
+export async function goTo(page: Page, target: string): Promise<void> {
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('g');
+  await page.getByRole('textbox', { name: 'Go to record' }).fill(target);
+  await page.keyboard.press('Enter');
+}
+
+/** The number at the top once it is exact, and no estimate. */
+export async function exactTop(page: Page): Promise<number> {
+  await expect.poll(() => topNumber(page)).toBeGreaterThan(0);
+  return topNumber(page);
+}
+
+export const dialog = (page: Page, name: string | RegExp): Locator => page.getByRole('dialog', { name });
+
+/** The button that names the open session. */
+export const sessionButton = (page: Page): Locator => page.locator('#session-button');
+
+/** Chooses an entry of the menu of the session button. */
+export async function pickSession(page: Page, label: string): Promise<void> {
+  await sessionButton(page).click();
+  await page.getByRole('menuitem', { name: label }).click();
+}
+
+export async function saveAs(page: Page, name: string): Promise<void> {
+  await pickSession(page, 'Save as session…');
+  await dialog(page, 'Save as session').getByRole('textbox', { name: 'Name' }).fill(name);
+  await page.keyboard.press('Enter');
+  await expect(sessionButton(page)).toContainText(name);
+}
+
+/** What the program has written of its sessions, by their names. */
+export function savedSessions(program: Program): Map<string, SavedState> {
+  const folder = join(program.data, 'sessions');
+  const found = new Map<string, SavedState>();
+  for (const id of existsSync(folder) ? readdirSync(folder) : []) {
+    const path = join(folder, id, 'session.jsonl');
+    if (!existsSync(path)) continue;
+    const state = JSON.parse(readFileSync(path, 'utf8').split('\n')[0] ?? '') as SavedState;
+    found.set(state.name, state);
+  }
+  return found;
+}
+
+export interface SavedState {
+  name: string;
+  files: { key: string; path?: string }[];
+  view: {
+    active: string | null;
+    places: { file: string; container: unknown[]; filter?: string; anchor?: unknown; fraction: number }[];
+  };
 }

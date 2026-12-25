@@ -478,9 +478,21 @@ export class Session {
     for (const place of file.places) this.#drop(place);
     file.take(info, this.#depth);
     file.disk = null;
+    this.#forgetChange(file);
     this.emit('files');
     this.emit('disk');
     if (file === this.#active) this.#show();
+  }
+
+  /**
+   * A file that was read again, here or by another tab, or that has changed once more: that
+   * it was another one than the session knew is no news. The server leaves it out, too.
+   */
+  #forgetChange({ info }: TabFile): void {
+    const saved = this.#saved;
+    if (!saved?.changed?.includes(info.path)) return;
+    this.#saved = { ...saved, changed: saved.changed.filter((path) => path !== info.path) };
+    this.emit('session');
   }
 
   #fileOf(id: FileId | null): TabFile | null {
@@ -780,8 +792,11 @@ export class Session {
   #changedOnDisk(event: FileChanged): void {
     const file = this.#fileOf(event.file);
     if (!file) return;
-    file.disk = event;
-    this.emit('disk');
+    this.#act(() => {
+      file.disk = event;
+      if (event.what === 'changed') this.#forgetChange(file);
+      this.emit('disk');
+    });
   }
 
   #indexed({ file: id, container, bytes, records, done, size }: IndexProgress): void {
@@ -1229,6 +1244,7 @@ export class Session {
     this.#act(() => {
       const { file } = place;
       this.#drop(place);
+      this.#forgetChange(file);
       if (file.disk) {
         file.disk = null;
         this.emit('disk');

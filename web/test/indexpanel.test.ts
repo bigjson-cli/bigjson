@@ -511,6 +511,29 @@ describe.each([
     expect(backend.count('storage.get')).toBe(after + 1);
   });
 
+  it('the amount follows a build', async () => {
+    const { panel, backend, push } = await page();
+    backend.reply = (message) =>
+      message.op === 'storage.get'
+        ? { fieldIndexes: 2_000_000_000, fieldIndexesMax: 50_000_000_000 }
+        : undefined;
+    panel.open();
+    const usage = () => inDrawer('.idx-usage').textContent;
+    push([field('level', 'building', { bytes: 100_000_000 }), field('ts', 'building', { bytes: 0 })]);
+    const asked = () => backend.count('storage.get');
+    await until(() => usage() === '2 GB of 50 GB used', 'the usage');
+    const before = asked();
+    push([
+      field('level', 'building', { bytes: 400_000_000 }),
+      field('ts', 'building', { bytes: 1_200_000_000 }),
+    ]);
+    await until(() => usage() === '3.5 GB of 50 GB used', 'what was built since');
+    expect(asked()).toBe(before);
+    // The end asks again, and that answer counts.
+    push([field('level', 'ready', { bytes: 400_000_000 }), field('ts', 'ready', { bytes: 1_300_000_000 })]);
+    await until(() => asked() === before + 1 && usage() === '2 GB of 50 GB used', 'the answer');
+  });
+
   it('every way leads on', async () => {
     const { panel, backend, session } = await page();
     panel.open();

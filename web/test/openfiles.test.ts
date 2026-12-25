@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
+import { pickFile } from '../src/openfiles.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage } from './panels-page.ts';
@@ -262,6 +263,21 @@ it('the breadcrumb of a Windows drive', async () => {
   const { crumbs, steps } = await browseAt('C:\\a\\b');
   expect(crumbs().textContent).toBe('C:\\a\\b');
   expect(steps()).toEqual(['C:\\', 'a', 'b']);
+});
+
+// `Find it…` of a missing file starts in the folder where that file was.
+it('a path that is typed before the first list is found', async () => {
+  const { backend, session } = await openPage({ samples: SAMPLE_FILES });
+  backend.inTurns = true;
+  backend.reply = (message) => (message.op === 'fs.list' ? 'hold' : undefined);
+  pickFile(session, '/var/log/gone.jsonl', async () => {});
+  type('/var/log/shop/events-2026-12.jsonl');
+  await until(() => backend.count('fs.list') === 2, 'both requests');
+  backend.release();
+  await until(() => names().includes('events-2026-12.jsonl'), 'the files');
+  await settle();
+  expect(selected()).toEqual(['events-2026-12.jsonl']);
+  expect(primary().disabled).toBe(false);
 });
 
 it('an older list of a folder that comes late is dropped', async () => {
