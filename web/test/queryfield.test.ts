@@ -148,7 +148,7 @@ it('an empty field asks only when it is told to', async () => {
 });
 
 it('an older answer is dropped', async () => {
-  const { field, type, request, pieces } = open();
+  const { field, area, type, key, request, pieces, list, isListed } = open();
   type('$.a');
   const older = await request(1);
   type('$.ab');
@@ -166,8 +166,21 @@ it('an older answer is dropped', async () => {
   type('$.bc');
   expect(field.answer).toBeNull();
   third.answer({ columns: ['old'] });
-  await request(4);
-  expect(field.answer).toBeNull();
+  (await request(4)).answer({});
+  await until(() => field.answer !== null, 'the answer');
+
+  // The same text for two places of the caret: the offers of the older one come too late.
+  const offer = { kind: 'field', detail: '', insert: 'x', from: 2, to: 2 } as const;
+  key(' ', { ctrlKey: true });
+  const before = await request(5);
+  area.setSelectionRange(2, 2);
+  key(' ', { ctrlKey: true });
+  (await request(6)).answer({ completions: [{ ...offer, label: 'here' }] });
+  await until(isListed, 'the list');
+  area.setSelectionRange(before.cursor, before.cursor);
+  before.answer({ completions: [{ ...offer, label: 'there' }] });
+  await settle();
+  expect(list().querySelector('.text')?.textContent).toBe('here');
 });
 
 it('an error has its line and column', async () => {
@@ -197,8 +210,9 @@ it('an error has its line and column', async () => {
   expect(message()).toBe('Missing ")" (line 1, column 15)');
 
   // The comment behind it does not make it an error in the middle.
-  type('$.map(r => r.b // to do');
-  await answered(3, { start: 14, end: 14, message: 'Missing ")"' });
+  type('$.map(r => r.bc // to do');
+  await answered(3, { start: 15, end: 15, message: 'Missing ")"' });
+  expect(wrong()).toBe('r.bc');
   await vi.advanceTimersByTimeAsync(400);
   expect(message()).toBe('Missing ")" (line 1, column 15)');
   type('$.map(r =>');
@@ -424,7 +438,7 @@ it('an answer that did not come is asked for again', async () => {
 });
 
 it('it is taken away with its list', async () => {
-  const { field, asked, area, type, request, changed, message, isListed, list } = open();
+  const { field, asked, area, type, key, request, changed, message, isListed, list } = open();
   const offer = { label: 'map(', kind: 'method', detail: '', insert: 'map(', from: 2, to: 2 } as const;
   type('$.');
   const first = await request(1);
@@ -434,16 +448,25 @@ it('it is taken away with its list', async () => {
   expect(isListed()).toBe(true);
   type('$.m');
   for (let turn = 0; turn < 200 && asked.length < 2; turn++) await vi.advanceTimersByTimeAsync(0);
-  const late = await request(2);
+  (await request(2)).answer({ error: { start: 3, end: 3, message: 'Expected a step' } });
+  await vi.advanceTimersByTimeAsync(0);
+  type('$.ma');
+  for (let turn = 0; turn < 200 && asked.length < 3; turn++) await vi.advanceTimersByTimeAsync(0);
+  (await request(3)).answer({ error: { start: 4, end: 4, message: 'Expected a step' } });
+  await vi.advanceTimersByTimeAsync(0);
+  key('ArrowDown'); // one more request, while a message waits
+  for (let turn = 0; turn < 200 && asked.length < 4; turn++) await vi.advanceTimersByTimeAsync(0);
+  const late = await request(4);
   changed.mockClear();
   field.close();
   expect(list()).toBeNull();
   late.answer({ completions: [offer] });
   await vi.advanceTimersByTimeAsync(2_000);
+  expect(message()).toBe('');
   area.dispatchEvent(new InputEvent('input', { bubbles: true }));
   await vi.advanceTimersByTimeAsync(2_000);
   expect(changed).not.toHaveBeenCalled();
-  expect([message(), field.answer]).toEqual(['', null]);
+  expect(asked).toHaveLength(4);
 });
 
 it('a field that is disabled shows no list', async () => {

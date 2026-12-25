@@ -732,10 +732,12 @@ describe('exports with queries', () => {
 
   it('the analysis of a query is not that of the filter', async () => {
     const empty = { tokens: [], error: null, completions: [] };
-    const { session, backend, answers } = await page({ analyze: empty, 'query.analyze': 'hold' });
+    const { session, backend, answers } = await page({ analyze: 'hold', 'query.analyze': 'hold' });
+    const filter = session.analyze('n', 1);
     const older = session.analyzeQuery('$', 1, 'jsonl');
     const newer = session.analyzeQuery('$.', 2, 'csv');
-    expect(await session.analyze('n', 1)).toMatchObject(empty);
+    backend.push({ re: backend.requests('analyze')[0]?.id, ...empty });
+    expect(await filter).toMatchObject(empty);
     const [first, second] = backend.requests('query.analyze');
     const place = { file: session.active?.info.id, container: [] };
     expect(without(second as RequestMessage)).toEqual({ ...place, text: '$.', cursor: 2, format: 'csv' });

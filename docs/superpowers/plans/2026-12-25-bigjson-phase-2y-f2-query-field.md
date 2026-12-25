@@ -27,7 +27,7 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 | `the list stays beside the caret` (added) | the field is scrolled; there is no room below the line | it moves along; it stands above the line |
 | `a list that is taken away` (added) | `remove()`, then keys and typing | no list, no call |
 
-- [ ] Commit: `feat: complete in fields of several lines`
+- [x] Commit: `feat: complete in fields of several lines`
 
 ## Task 2: the field
 
@@ -51,7 +51,7 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 | `it is taken away with its list` (added) | `close` with a request on its way, a message that waits and an open list | no call of `changed`, no list, no message |
 | `a field that is disabled shows no list` (added) | `setDisabled(true)` while the list is open, then `false` | closed; the text can be changed again |
 
-- [ ] Commit: `feat: add a field for queries`
+- [x] Commit: `feat: add a field for queries`
 
 ## Task 3: the session
 
@@ -68,7 +68,7 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 
 The demo server refuses queries until package f1b is there, so the answers in these tests are written by hand.
 
-- [ ] Commit: `feat: ask for exports with queries, their previews and their history`
+- [x] Commit: `feat: ask for exports with queries, their previews and their history`
 
 ## Decisions
 
@@ -85,3 +85,7 @@ The demo server refuses queries until package f1b is there, so the answers in th
 - **An error that is empty in width is one at the end**, also when a comment follows it: it waits.
 - **What is no query** is decided on the page by the rule of the Queries reference, 10: white space, comments and one `$`. Such an export goes neither into the history nor to the place.
 - **An export without a query takes the query of its place away**: `Place.query` is that of the last export.
+- **A refusal goes with the format too**, not only with the text: "A table needs a query …" says nothing about JSONL.
+- **`isQuery` is exported by `session.ts`**: the dialog asks the same question to show its settings.
+- **What a message shows:** 300 characters, and U+FFFD for control characters and for those that turn the direction around, by the rule of `printable` in the program.
+- **The queries share the topic `history`** with the filters. Whether the user was told that a history is full is kept for each of the two.
