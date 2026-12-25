@@ -10,13 +10,14 @@ use std::rc::Rc;
 use super::eval::{Run, Scope};
 use super::got::{Got, Held};
 use super::read::{
-    from_number, has_member, is_list, is_object, kids, members, number, sort_by_name, text,
+    from_number, has_member, is_true, kids, kind_of, members, number, sort_by_name, text,
 };
 use super::work::{Res, Work};
 use crate::cond::{self, Arithmetic, Kind, Number, Val};
 use crate::kind::ValueKind;
 use crate::query::tree::{Node, Test};
 use crate::query::{Raw, Value};
+use crate::scan::text::is_space;
 
 impl<'a> Run<'_, 'a> {
     #[inline(never)]
@@ -106,19 +107,25 @@ impl<'a> Run<'_, 'a> {
     }
 }
 
-/// A value that is no made list and no made object, as `cond` has it.
+/// A value that is no made list and no made object, as `cond` has it. All of it is counted as
+/// read: `cond` counts only the pieces of a list, and no more than 4 MiB of a text.
 fn as_val<'v>(value: &'v Value<'_>, work: &Work<'_>) -> Res<Option<Val<'v>>> {
     Ok(Some(match value {
         Value::Missing => Val::Missing,
-        Value::Null => Val::Null,
-        Value::Boolean(value) => Val::Boolean(*value),
-        Value::Number(number) => Val::Number(*number),
-        Value::Text(text) => {
-            work.read_beyond(text.len())?;
-            Val::Text(Cow::Borrowed(text))
+        Value::Null | Value::Json(ValueKind::Null, _) => Val::Null,
+        Value::Boolean(_) | Value::Json(ValueKind::Boolean, _) => Val::Boolean(is_true(value)),
+        Value::Number(_) | Value::Json(ValueKind::Number, _) => {
+            number(value, work)?.map_or(Val::Missing, Val::Number)
         }
+        Value::Text(_) | Value::Json(ValueKind::String, _) => match text(value, work)? {
+            Some(text) => {
+                work.read_beyond(text.len())?;
+                Val::Text(text.into_cow())
+            }
+            None => Val::Missing,
+        },
         Value::Json(kind, raw) => {
-            work.read_beyond(raw.bytes().len())?;
+            work.read(raw.bytes().len())?;
             Val::Json(*kind, raw.bytes())
         }
         Value::List(_) | Value::Object(_) => return Ok(None),
@@ -126,40 +133,73 @@ fn as_val<'v>(value: &'v Value<'_>, work: &Work<'_>) -> Res<Option<Val<'v>>> {
 }
 
 fn is_of_kind(value: &Value<'_>, kind: Kind, work: &Work<'_>) -> Res<bool> {
-    if let Some(val) = as_val(value, work)? {
-        let is_kind = cond::is_of_kind(&val, kind, work.watch());
-        work.check()?;
-        return Ok(is_kind);
+    let known = kind_of(value);
+    // What a value is not is known without reading it.
+    let needed = match kind {
+        Kind::Type(kind) => return Ok(known == Some(kind)),
+        Kind::Empty => return is_empty_kind(value, work),
+        Kind::Integer => ValueKind::Number,
+        Kind::Unique => ValueKind::Array,
+        Kind::Format(_) | Kind::Json => ValueKind::String,
+    };
+    if known != Some(needed) {
+        return Ok(false);
     }
-    // A made list or object is judged as `JSON.stringify` would write it.
-    Ok(match (kind, value) {
-        (Kind::Type(ValueKind::Array), _) => is_list(value),
-        (Kind::Type(ValueKind::Object), _) => is_object(value),
-        (Kind::Empty, Value::List(items)) => items.is_empty(),
-        (Kind::Empty, Value::Object(members)) => {
-            work.spend_each(members.len())?;
-            members
-                .iter()
-                .all(|(_, value)| matches!(value, Value::Missing))
+    let made;
+    let val = match as_val(value, work)? {
+        Some(val) => val,
+        // A made list is judged as `JSON.stringify` would write it.
+        None => {
+            made = work.json(value)?.unwrap_or_default();
+            work.read(made.len())?;
+            Val::Json(ValueKind::Array, made.as_bytes())
         }
-        (Kind::Unique, Value::List(_)) => {
-            let json = work.json(value)?.unwrap_or_default();
-            work.read_beyond(json.len())?;
-            let val = Val::Json(ValueKind::Array, json.as_bytes());
-            let is_unique = cond::is_of_kind(&val, kind, work.watch());
-            work.check()?;
-            is_unique
+    };
+    if let Val::Json(_, json) = &val {
+        // Each item is remembered. Counted before, so that there are fewer of them.
+        for item in kids(json, work) {
+            item?;
+        }
+    }
+    let is_kind = cond::is_of_kind(&val, kind, work.watch());
+    // It says anything when there is no work left.
+    work.check()?;
+    Ok(is_kind)
+}
+
+/// Whether a value is an empty text, list or object. One of JSON is not read beyond its first
+/// sign: its first item can be all of it.
+fn is_empty_kind(value: &Value<'_>, work: &Work<'_>) -> Res<bool> {
+    Ok(match value {
+        Value::Text(text) => text.is_empty(),
+        Value::Json(ValueKind::String, raw) => raw.bytes().len() == 2,
+        Value::Json(ValueKind::Array | ValueKind::Object, raw) => {
+            let inside = &raw.bytes()[1..];
+            let blanks = inside.iter().take_while(|&&byte| is_space(byte)).count();
+            work.read(blanks)?;
+            matches!(inside.get(blanks), Some(b']' | b'}'))
+        }
+        Value::List(items) => items.is_empty(),
+        // As `JSON.stringify` would write it.
+        Value::Object(members) => {
+            work.spend_each(members.len())?;
+            let mut members = members.iter();
+            members.all(|(_, value)| matches!(value, Value::Missing))
         }
         _ => false,
     })
 }
 
 fn order(a: &Value<'_>, b: &Value<'_>, work: &Work<'_>) -> Res<Option<Ordering>> {
+    match (kind_of(a), kind_of(b)) {
+        (Some(ValueKind::Number), Some(ValueKind::Number))
+        | (Some(ValueKind::String), Some(ValueKind::String)) => {}
+        _ => return Ok(None),
+    }
     let (Some(a), Some(b)) = (as_val(a, work)?, as_val(b, work)?) else {
         return Ok(None);
     };
-    let watch = work.watch();
-    let order = cond::order(&cond::read(a, watch), &cond::read(b, watch), watch);
+    let order = cond::order(&a, &b, work.watch());
     work.check()?;
     Ok(order)
 }
@@ -191,7 +231,10 @@ fn equal_so_far<'v, 'a>(
     open: &mut Pairs<'v, 'a>,
     work: &Work<'_>,
 ) -> Res<bool> {
-    let same_kind = |is: fn(&Value<'_>) -> bool| is(a) && is(b);
+    let kind = kind_of(a);
+    if kind != kind_of(b) {
+        return Ok(false);
+    }
     match (&**a, &**b) {
         (Value::Missing, Value::Missing) => return Ok(true),
         (Value::List(a), Value::List(b)) if Rc::ptr_eq(a, b) => return Ok(true),
@@ -199,12 +242,11 @@ fn equal_so_far<'v, 'a>(
         _ => {}
     }
     if let (Some(a), Some(b)) = (as_val(a, work)?, as_val(b, work)?) {
-        let watch = work.watch();
-        let is_equal = cond::equal(&cond::read(a, watch), &cond::read(b, watch), watch);
+        let is_equal = cond::equal(&a, &b, work.watch());
         work.check()?;
         return Ok(is_equal);
     }
-    if same_kind(is_list) {
+    if kind == Some(ValueKind::Array) {
         let (a, b) = (items(a, work)?, items(b, work)?);
         if a.len() != b.len() {
             return Ok(false);
@@ -213,7 +255,7 @@ fn equal_so_far<'v, 'a>(
         open.extend(a.into_iter().zip(b).rev());
         return Ok(true);
     }
-    if same_kind(is_object) {
+    if kind == Some(ValueKind::Object) {
         let (mut a, mut b) = (named(a, work)?, named(b, work)?);
         if a.len() != b.len() {
             return Ok(false);
@@ -246,7 +288,6 @@ fn items<'v, 'a>(list: &Held<'v, 'a>, work: &Work<'_>) -> Res<Vec<Held<'v, 'a>>>
             let mut items = Vec::new();
             for child in kids(raw.bytes(), work) {
                 let child = child?;
-                work.spend(1)?;
                 work.items(1)?;
                 items.push(part(raw, child.value));
             }

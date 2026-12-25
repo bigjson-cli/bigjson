@@ -19,23 +19,32 @@ const FEW_NAMES: usize = 16;
 /// The members of an object, each name once.
 pub(super) type Members<'a> = Vec<(Cow<'a, str>, Value<'a>)>;
 
-/// The children of a list or an object of JSON, as they are read. What was read is counted
-/// with each of them.
+/// Of the children that an access such as `[i]`, `.name` or `length` goes over, so many are
+/// one step. A list of single digits has 512 of them in each KiB, and reading one takes far
+/// longer than two bytes of a text. But a query may look up a price among ten thousand for each
+/// item of a list, so they cannot cost what they do in a method.
+const PASSED_OVER: u64 = 8;
+
+/// The children of a list or an object of JSON, as they are read. They are counted, and so is
+/// what was read of the text.
 pub(super) struct Kids<'t, 'c> {
     children: Children<'t>,
     work: &'t Work<'c>,
     length: u64,
     /// The KiB that were counted.
     counted: u64,
+    /// The children so far, and how many of them are one step.
+    gone: u64,
+    each: u64,
 }
 
 impl Kids<'_, '_> {
-    fn read_up_to(&mut self, end: u64) -> Res<()> {
+    fn read_up_to(&mut self, end: u64, more: u64) -> Res<()> {
         let read = end.div_ceil(KIB);
         let new = read.saturating_sub(self.counted);
         self.counted += new;
-        if new > 0 {
-            self.work.spend(new)
+        if new + more > 0 {
+            self.work.spend(new + more)
         } else {
             Ok(())
         }
@@ -49,12 +58,14 @@ impl Iterator for Kids<'_, '_> {
     fn next(&mut self) -> Option<Res<Child>> {
         // The JSON is valid, so there is no fault.
         if let Some(Ok(child)) = self.children.next() {
-            let read = self.read_up_to(child.value.span.end);
+            let step = u64::from(self.gone.is_multiple_of(self.each));
+            self.gone += 1;
+            let read = self.read_up_to(child.value.span.end, step);
             return Some(read.map(|()| child));
         }
         // It also ends when the signal is set.
         let ended = self
-            .read_up_to(self.length)
+            .read_up_to(self.length, 0)
             .and_then(|()| self.work.check());
         ended.err().map(Err)
     }
@@ -76,6 +87,16 @@ impl Deref for Text<'_, '_> {
             Self::Long(text) => text,
             Self::Short(text) => text,
             Self::Own(text) => text,
+        }
+    }
+}
+
+impl<'t, 'a: 't> Text<'t, 'a> {
+    pub(super) fn into_cow(self) -> Cow<'t, str> {
+        match self {
+            Self::Long(text) => Cow::Borrowed(text),
+            Self::Short(text) => Cow::Borrowed(text),
+            Self::Own(text) => Cow::Owned(text),
         }
     }
 }
@@ -176,16 +197,42 @@ pub(super) fn is_list(value: &Value<'_>) -> bool {
     matches!(value, Value::List(_) | Value::Json(ValueKind::Array, _))
 }
 
+/// What kind of value it is. `None` for one that is not there.
+pub(super) fn kind_of(value: &Value<'_>) -> Option<ValueKind> {
+    Some(match value {
+        Value::Missing => return None,
+        Value::Null => ValueKind::Null,
+        Value::Boolean(_) => ValueKind::Boolean,
+        Value::Number(_) => ValueKind::Number,
+        Value::Text(_) => ValueKind::String,
+        Value::Json(kind, _) => *kind,
+        Value::List(_) => ValueKind::Array,
+        Value::Object(_) => ValueKind::Object,
+    })
+}
+
 pub(super) fn is_object(value: &Value<'_>) -> bool {
     matches!(value, Value::Object(_) | Value::Json(ValueKind::Object, _))
 }
 
+/// For what goes over all of them. Each one is a step.
 pub(super) fn kids<'t, 'c>(json: &'t [u8], work: &'t Work<'c>) -> Kids<'t, 'c> {
+    kids_in_steps(json, 1, work)
+}
+
+/// For an access, see [`PASSED_OVER`].
+fn passed_over<'t, 'c>(json: &'t [u8], work: &'t Work<'c>) -> Kids<'t, 'c> {
+    kids_in_steps(json, PASSED_OVER, work)
+}
+
+fn kids_in_steps<'t, 'c>(json: &'t [u8], each: u64, work: &'t Work<'c>) -> Kids<'t, 'c> {
     Kids {
         children: children_within(json, Some(work.cancel())),
         work,
         length: json.len() as u64,
         counted: 0,
+        gone: 0,
+        each,
     }
 }
 
@@ -211,7 +258,6 @@ pub(super) fn each_item<'a>(
         }
         Value::Json(ValueKind::Array, raw) => {
             for (at, child) in kids(raw.bytes(), work).enumerate() {
-                work.spend(1)?;
                 if !see(at, &value_of(raw, &child?))? {
                     break;
                 }
@@ -256,20 +302,22 @@ pub(super) fn add_items<'a>(
     })
 }
 
-/// How many items a list has. 0 for any other value.
+/// How many items a list has, for a method. 0 for any other value.
 pub(super) fn count_items(list: &Value<'_>, work: &Work<'_>) -> Res<usize> {
     match list {
         Value::List(items) => Ok(items.len()),
-        Value::Json(ValueKind::Array, raw) => {
-            let mut count = 0;
-            for child in kids(raw.bytes(), work) {
-                child?;
-                count += 1;
-            }
-            Ok(count)
-        }
+        Value::Json(ValueKind::Array, raw) => count(kids(raw.bytes(), work)),
         _ => Ok(0),
     }
+}
+
+fn count(kids: Kids<'_, '_>) -> Res<usize> {
+    let mut count = 0;
+    for child in kids {
+        child?;
+        count += 1;
+    }
+    Ok(count)
 }
 
 /// The item at a position of a list, or the character at one of a text.
@@ -284,7 +332,7 @@ pub(super) fn item<'e, 'a>(got: Got<'e, 'a>, position: usize, work: &Work<'_>) -
         ),
         Value::Json(ValueKind::Array, raw) => {
             // Not with `nth`, which goes over an error.
-            for (at, child) in kids(raw.bytes(), work).enumerate() {
+            for (at, child) in passed_over(raw.bytes(), work).enumerate() {
                 let child = child?;
                 if at == position {
                     return Ok(Got::flat(value_of(raw, &child)));
@@ -330,7 +378,7 @@ pub(super) fn member<'e, 'a>(got: Got<'e, 'a>, name: &str, work: &Work<'_>) -> R
         Value::Json(ValueKind::Object, raw) => {
             let json = raw.bytes();
             let mut found = None;
-            for child in kids(json, work) {
+            for child in passed_over(json, work) {
                 let child = child?;
                 // The last one counts.
                 if child
@@ -352,8 +400,12 @@ pub(super) fn member<'e, 'a>(got: Got<'e, 'a>, name: &str, work: &Work<'_>) -> R
 
 /// The items of a list or the characters of a text.
 fn length(value: &Value<'_>, work: &Work<'_>) -> Res<Option<usize>> {
-    if is_list(value) {
-        return count_items(value, work).map(Some);
+    match value {
+        Value::List(items) => return Ok(Some(items.len())),
+        Value::Json(ValueKind::Array, raw) => {
+            return count(passed_over(raw.bytes(), work)).map(Some);
+        }
+        _ => {}
     }
     let Some(text) = text(value, work)? else {
         return Ok(None);
@@ -404,7 +456,6 @@ pub(super) fn has_member(value: &Value<'_>, name: &str, work: &Work<'_>) -> Res<
             let json = raw.bytes();
             for child in kids(json, work) {
                 let key = child?.key;
-                work.spend(1)?;
                 if key.is_some_and(|key| is_name(&json[key.range()], name)) {
                     return Ok(true);
                 }
@@ -436,7 +487,7 @@ pub(super) fn members<'a>(value: &Value<'a>, work: &Work<'_>) -> Res<Option<Memb
             let json = raw.bytes();
             for child in kids(json, work) {
                 let child = child?;
-                work.spend(2)?;
+                work.spend(1)?;
                 work.items(2)?;
                 let key = child.key.unwrap_or_default();
                 let name = match raw {

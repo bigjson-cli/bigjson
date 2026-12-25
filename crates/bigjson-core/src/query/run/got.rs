@@ -6,7 +6,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 
 use super::work::{Res, Stop, Work};
-use crate::limits::QUERY_VALUE_MAX_DEPTH;
+use crate::limits::{KIB, QUERY_VALUE_MAX_DEPTH};
 use crate::query::Value;
 
 /// A value, or one that somebody else holds.
@@ -129,6 +129,8 @@ struct Size {
     /// All items and all members that are there, each as often as a text of the value has it.
     /// That can be far more than there are in memory.
     parts: u64,
+    /// The bytes of the JSON in it that is handed on, counted in the same way.
+    json: u64,
 }
 
 /// Measures values. A part that is shared is looked at once.
@@ -147,6 +149,12 @@ impl Measure {
         let (address, is_shared) = match value {
             Value::List(items) => (Rc::as_ptr(items).cast(), Rc::strong_count(items) > 1),
             Value::Object(members) => (Rc::as_ptr(members).cast(), Rc::strong_count(members) > 1),
+            Value::Json(_, raw) => {
+                return Size {
+                    json: raw.bytes().len() as u64,
+                    ..Size::default()
+                };
+            }
             _ => return Size::default(),
         };
         if let Some(size) = is_shared.then(|| self.known.get(&address)).flatten() {
@@ -178,6 +186,7 @@ impl Measure {
         let inside = self.size(part);
         size.levels = size.levels.max(inside.levels);
         size.parts = size.parts.saturating_add(inside.parts).saturating_add(1);
+        size.json = size.json.saturating_add(inside.json);
     }
 }
 
@@ -194,11 +203,14 @@ pub(in crate::query) fn parts_of(value: &Value<'_>) -> u64 {
     Measure::default().size(value).parts
 }
 
-/// The steps for going over a value to write it: its parts, and members that are not there.
+/// The steps for going over a value to write it: its parts, members that are not there, and the
+/// JSON in it, of which the blanks are read and not written.
 pub(super) fn steps_to_write(value: &Value<'_>) -> u64 {
     let mut measure = Measure::default();
-    let parts = measure.size(value).parts;
-    parts.max(measure.seen)
+    let size = measure.size(value);
+    size.parts
+        .max(measure.seen)
+        .saturating_add(size.json.div_ceil(KIB))
 }
 
 /// The names that hold at a place of the text, from the inside.

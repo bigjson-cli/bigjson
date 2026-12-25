@@ -729,20 +729,26 @@ fn takes_at_least(steps: u64, query: &str, text: &str) -> bool {
     })
 }
 
-/// The fewest steps in which a query comes to its end.
+/// The steps that a query needs up to its first output.
 fn cost(query: &str, text: &str) -> u64 {
+    cost_below(1_000_000, query, text)
+}
+
+/// `most` is more than it needs. What is left of it is counted one by one.
+fn cost_below(most: u64, query: &str, text: &str) -> u64 {
     on_a_thread(|| {
-        let query = read(query);
-        let (mut below, mut enough) = (0, QUERY_MAX_STEPS);
-        assert_eq!(within(enough, &query, text).0, Ran::Done);
-        while enough - below > 1 {
-            let steps = below.midpoint(enough);
-            match within(steps, &query, text).0 {
-                Ran::Done => enough = steps,
-                _ => below = steps,
-            }
-        }
-        enough
+        let mut used = None;
+        let limits = Limits::new(most, IDLE_MAX);
+        let ran = read(query).run_with(
+            &limits,
+            &record(text.as_bytes()),
+            &Cancel::new(),
+            &mut |_, work| {
+                used.get_or_insert_with(|| work.used());
+                Err(Stop::Refused)
+            },
+        );
+        used.unwrap_or_else(|| panic!("{ran:?}: {query}"))
     })
 }
 
@@ -760,6 +766,9 @@ fn a_test_without_steps_is_no_answer() {
         "is(r.s, \"string\")",
         "is(r.l, \"unique\")",
         "is(r.l.map(x => x), \"unique\")",
+        // Without steps the answer would be the other one.
+        "!is([1, 1], \"unique\")",
+        "!is(r.l.map(x => 1), \"unique\")",
         "r.l.includes(2)",
         "\"a\" in r.o",
     ] {
@@ -853,6 +862,15 @@ fn the_whole_length_of_a_text_is_counted() {
     for body in ["r.a == r.b", "r.a <= r.b", "[r.a] == [r.b]"] {
         let query = format!("$.map(r => {body})");
         assert!(takes_at_least(picked + 24 * kib, &query, &text), "{body}");
+    }
+    // No match can begin in these, and a search finds that out at once. The text is read once
+    // for its value and once for the search.
+    for pattern in ["/b/", "/[ab]{20}c/", "/(?i)stra\u{df}e/"] {
+        let query = format!("$.map(r => {pattern}.test(r.a))");
+        assert!(
+            takes_at_least(picked + 24 * kib, &query, &text),
+            "{pattern}"
+        );
     }
     let query = "$.map(r => is(r.a, \"email\"))";
     assert!(takes_at_least(picked + 12 * kib, query, &text));
@@ -962,4 +980,413 @@ fn numbers_beyond_a_double() {
         text,
         &["[-1e400,true,5,2]"],
     );
+}
+
+// ------------------------------------------- every operation, at its worst
+
+#[test]
+fn work_asks_the_signal_often() {
+    let cancel = Cancel::new();
+    let work = Work::new(&cancel, &LIMITS);
+    assert_eq!(work.spend(1_000), Ok(()));
+    cancel.cancel();
+    let steps = (0..).take_while(|_| work.spend(1) == Ok(())).count();
+    assert!(steps < 1_024, "{steps}");
+    assert_eq!(work.spend(2_000), Err(Stop::Cancelled));
+}
+
+#[test]
+fn looking_among_many_made_members_is_counted() {
+    let members: Vec<_> = (0..12_800).map(|at| format!("\"{at}\":1")).collect();
+    let text = format!("{{\"o\": {{{}}}}}", members.join(","));
+    let query = |body: &str| format!("$.map(r => ({{...r.o}})).map(o => {body})");
+    let one = cost(&query("[o.a].length"), &text);
+    let three = cost(&query("[o.a, o.b, o[\"c\"]].length"), &text);
+    assert!(three - one >= 2 * 200, "{three} and {one}");
+}
+
+/// How much an operation touches in one round of a loop, as the least that it has to cost.
+#[derive(Clone, Copy, Debug)]
+enum Least {
+    /// It touches nothing that has a size.
+    Nothing,
+    /// So many times each KiB of a large value.
+    Kib(u64),
+    /// Each item or member.
+    Items,
+    /// Each eighth item or member: `[i]`, `.name` and `length`.
+    Eighth,
+    /// Each 64th member: names that were made are only compared.
+    Names,
+    /// 32 bytes of a text that is made, and so many times each KiB.
+    Made(u64),
+}
+use Least::{Eighth, Items, Kib, Made as MadeText, Names, Nothing};
+
+/// Every operation of the language that touches bytes, items or members, on a value `v` that
+/// was made before, with the fields of [`worst_record`] and [`WORST_VALUES`]. The task list of
+/// this package has the same table in words.
+const OPERATIONS: &[(&str, Least)] = &[
+    // Texts that were made.
+    ("v.t.length", Kib(1)),
+    ("v.t[v.n - 1]", Kib(1)),
+    ("v.t.at(-1)", Kib(1)),
+    ("v.t.slice(-1)", Kib(1)),
+    ("v.t.slice(1)", MadeText(0)),
+    ("v.t.includes(\"y\")", Kib(1)),
+    ("v.t.includes(v.u)", Kib(2)),
+    ("v.t.includes(v.half)", Kib(1)),
+    ("\"a\".includes(v.t)", Nothing),
+    ("v.t.startsWith(v.u)", Kib(1)),
+    ("v.t.endsWith(v.u)", Kib(1)),
+    ("v.t.toLowerCase()", MadeText(0)),
+    ("v.t.toUpperCase()", MadeText(0)),
+    ("v.t.trim()", Kib(1)),
+    ("v.blank.trim()", Kib(1)),
+    ("v.t.split(\"y\")", Kib(1)),
+    ("v.t.split(\"\")", Items),
+    ("v.t.split(v.u)", MadeText(2)),
+    ("v.t.split(v.half)", Kib(1)),
+    ("\"a\".split(v.t)", Nothing),
+    ("v.t.replaceAll(\"y\", \"\")", MadeText(0)),
+    ("v.t.replaceAll(\"\", \"y\")", Items),
+    ("v.t.replaceAll(v.u, \"\")", MadeText(2)),
+    ("\"a\".replaceAll(v.t, \"\")", Nothing),
+    ("\"a\".replaceAll(\"b\", v.t)", Nothing),
+    ("\"a\".replaceAll(\"a\", v.t)", MadeText(0)),
+    ("v.t.padStart(3)", Kib(1)),
+    ("\"a\".padStart(3, v.t)", Kib(1)),
+    ("\"a\".padStart(v.n * 2)", MadeText(0)),
+    ("v.t + \"a\"", MadeText(0)),
+    ("`${v.t}`", MadeText(0)),
+    ("String(v.t)", MadeText(0)),
+    ("[v.t, 1].join()", MadeText(0)),
+    ("JSON.stringify(v.t)", MadeText(0)),
+    ("v.t == v.u", Kib(1)),
+    ("v.t < v.u", Kib(1)),
+    ("[v.t].includes(v.u)", Kib(1)),
+    ("/y/.test(v.t)", Kib(2)),
+    ("/[ab]{20}c/.test(v.t)", Kib(2)),
+    ("/(?i)stra\u{df}e/.test(v.t)", Kib(2)),
+    ("/(x|xx)*y/.test(v.t)", Kib(2)),
+    ("Number(v.t)", Kib(1)),
+    ("Number(v.digits)", Kib(1)),
+    ("JSON.parse(v.json)", Kib(1)),
+    ("JSON.parse(v.blank)", Kib(1)),
+    ("is(v.t, \"string\")", Nothing),
+    ("is(v.t, \"empty\")", Nothing),
+    ("is(v.t, \"unique\")", Nothing),
+    ("is(v.t, \"email\")", Kib(1)),
+    ("is(v.t, \"uuid\")", Kib(1)),
+    ("is(v.t, \"date-time\")", Kib(1)),
+    ("is(v.t, \"date\")", Kib(1)),
+    ("is(v.t, \"ipv4\")", Kib(1)),
+    ("is(v.t, \"url\")", Kib(1)),
+    ("is(v.digits, \"int\")", Kib(1)),
+    ("is(v.digits, \"numeric\")", Kib(1)),
+    ("is(v.json, \"json\")", Kib(1)),
+    ("v.t in v.o", Eighth),
+    // Texts of the record, with an escape at their end.
+    ("v.e.length", MadeText(0)),
+    ("v.e == v.f", MadeText(0)),
+    ("v.e < v.f", MadeText(0)),
+    ("v.e + \"\"", MadeText(0)),
+    ("is(v.e, \"date\")", MadeText(0)),
+    ("[v.e] == [v.f]", MadeText(0)),
+    ("!v.e", Nothing),
+    // Lists of the record.
+    ("v.l.length", Eighth),
+    ("v.l[v.n]", Eighth),
+    ("v.l.at(-1)", Items),
+    ("v.l.slice(-1)", Items),
+    ("v.l.slice(0, 0)", Items),
+    ("v.l.concat()", Items),
+    ("[...v.l]", Items),
+    ("v.l.map(y => 0)", Items),
+    ("v.l.filter(y => false)", Items),
+    ("v.l.flatMap(y => [])", Items),
+    ("[1].flatMap(y => v.l)", Items),
+    ("v.l.some(y => false)", Items),
+    ("v.l.every(y => true)", Items),
+    ("v.l.find(y => false)", Items),
+    ("v.l.reduce((a, y) => 0)", Items),
+    ("v.l.includes(2)", Items),
+    ("v.l.join(\"\")", Items),
+    ("String(v.l)", MadeText(0)),
+    ("v.l == v.k", Items),
+    ("v.l == [...v.k]", Items),
+    ("v.l == v.b", Kib(1)),
+    ("is(v.l, \"array\")", Nothing),
+    ("is(v.l, \"empty\")", Nothing),
+    ("is(v.l, \"unique\")", Kib(1)),
+    ("is(v.distinct, \"unique\")", Items),
+    ("!v.l", Nothing),
+    ("v.l == 1", Nothing),
+    ("v.l < v.l", Nothing),
+    ("v.l + 1", Nothing),
+    ("Array.isArray(v.l)", Nothing),
+    // The same as they are made.
+    ("v.ml.length", Nothing),
+    ("v.ml[v.n]", Nothing),
+    ("v.ml.slice(1)", Items),
+    ("v.ml.slice(-1)", Nothing),
+    ("v.ml.concat()", Items),
+    ("[...v.ml]", Items),
+    ("v.ml.map(y => 0)", Items),
+    ("v.ml.filter(y => false)", Items),
+    ("v.ml.flatMap(y => [])", Items),
+    ("v.ml.some(y => false)", Items),
+    ("v.ml.every(y => true)", Items),
+    ("v.ml.find(y => false)", Items),
+    ("v.ml.reduce((a, y) => 0)", Items),
+    ("v.ml.includes(2)", Items),
+    ("v.ml.join(\"\")", Items),
+    ("v.ml == v.mk", Items),
+    ("JSON.stringify(v.ml)", Items),
+    ("is(v.ml, \"unique\")", Items),
+    // Objects of the record, and as they are made.
+    ("v.o.zz", Eighth),
+    ("v.o[\"z\" + \"z\"]", Eighth),
+    ("\"zz\" in v.o", Items),
+    ("Object.keys(v.o)", Items),
+    ("Object.values(v.o)", Items),
+    ("Object.entries(v.o)", Items),
+    ("({...v.o})", Items),
+    ("v.o == v.p", Items),
+    ("v.o == ({...v.p})", Items),
+    ("is(v.o, \"object\")", Nothing),
+    ("is(v.o, \"empty\")", Nothing),
+    ("v.mo.zz", Names),
+    ("v.mo[\"z\" + \"z\"]", Names),
+    ("\"zz\" in v.mo", Items),
+    ("Object.keys(v.mo)", Items),
+    ("Object.values(v.mo)", Items),
+    ("Object.entries(v.mo)", Items),
+    ("Object.fromEntries(v.me)", Items),
+    ("({...v.mo})", Items),
+    ("v.mo == v.mp", Items),
+    ("JSON.stringify(v.mo)", Items),
+    ("JSON.stringify(v.none)", Items),
+    ("is(v.none, \"empty\")", Items),
+    // Blanks and digits, which are no items.
+    ("v.b.length", Kib(1)),
+    ("v.b[0]", Kib(1)),
+    ("v.b == v.c", Kib(1)),
+    ("v.b == [2]", Kib(1)),
+    ("[...v.b]", Kib(1)),
+    ("String(v.b)", Kib(1)),
+    ("JSON.stringify([v.b])", Kib(1)),
+    ("is(v.b, \"unique\")", Kib(1)),
+    ("is(v.b, \"empty\")", Kib(1)),
+    ("v.d + 0", Kib(1)),
+    ("-v.d", Kib(1)),
+    ("!v.d", Kib(1)),
+    ("v.d == v.d2", Kib(1)),
+    ("v.d < v.d2", Kib(1)),
+    ("[v.d] == [v.d2]", Kib(1)),
+    ("[v.d][0] == [v.d2][0]", Kib(1)),
+    ("Math.max(v.d, 1)", Kib(1)),
+    ("Math.floor(v.d)", Kib(1)),
+    ("Number(v.d)", Nothing),
+    ("`${v.d}`", MadeText(0)),
+    ("[v.d].join()", MadeText(0)),
+    ("is(v.d, \"integer\")", Kib(1)),
+    ("\"a\"[v.d]", Kib(1)),
+    // The first item is large, and nobody asks for it.
+    ("is(v.deep, \"empty\")", Nothing),
+    ("v.deep.length", Kib(1)),
+];
+
+/// A record whose large values take about so many bytes.
+fn worst_record(bytes: usize) -> String {
+    let x = "x".repeat(bytes - 2);
+    let ones = vec!["1"; bytes / 2 - 1].join(",");
+    let members = |last: &str| {
+        let members = (0..bytes / 16).map(|at| format!("\"m{at}\":1,"));
+        format!("{{{}\"last\":{last}}}", members.collect::<String>())
+    };
+    let distinct: Vec<_> = (0..bytes / 16).map(|at| at.to_string()).collect();
+    let blanks = " ".repeat(bytes);
+    let digits = "7".repeat(bytes);
+    let deep = bytes / 2;
+    format!(
+        "{{\"n\": {n}, \"s\": \"{x}\", \"e\": \"{x}\\u0061\", \"f\": \"{x}\\u0062\", \
+         \"l\": [{ones},1], \"k\": [{ones},2], \"distinct\": [{}], \
+         \"o\": {}, \"p\": {}, \"b\": [{blanks} 1], \"c\": [{blanks}1], \
+         \"d\": 1.{digits}1, \"d2\": 1.{digits}2, \"deep\": [{}{}]}}",
+        distinct.join(","),
+        members("1"),
+        members("2"),
+        "[".repeat(deep),
+        "]".repeat(deep),
+        n = bytes / 2,
+    )
+}
+
+/// What is made of it before the loop, and what of the record goes on as it is.
+const WORST_VALUES: &[(&str, &str)] = &[
+    ("n", "r.n"),
+    ("t", "r.s + \"xx\""),
+    ("u", "r.s + \"xy\""),
+    ("half", "r.s.slice(0, r.n) + \"y\""),
+    ("blank", "r.s.replaceAll(\"x\", \" \")"),
+    ("digits", "r.s.replaceAll(\"x\", \"7\")"),
+    ("json", "JSON.stringify(r.l)"),
+    ("e", "r.e"),
+    ("f", "r.f"),
+    ("l", "r.l"),
+    ("k", "r.k"),
+    ("distinct", "r.distinct"),
+    ("o", "r.o"),
+    ("p", "r.p"),
+    ("b", "r.b"),
+    ("c", "r.c"),
+    ("d", "r.d"),
+    ("d2", "r.d2"),
+    ("deep", "r.deep"),
+    ("ml", "r.l.map(y => y)"),
+    ("mk", "r.k.map(y => y)"),
+    ("mo", "({...r.o})"),
+    ("mp", "({...r.p})"),
+    ("me", "Object.entries(r.o)"),
+    (
+        "none",
+        "Object.fromEntries(Object.keys(r.o).map(k => [k, r.no]))",
+    ),
+];
+
+/// The first step of a query for an operation: an object of the values that it needs.
+fn values_for(body: &str) -> String {
+    let is_used = |name: &str| {
+        let name = format!("v.{name}");
+        body.match_indices(&name).any(|(at, _)| {
+            let next = body[at + name.len()..].chars().next();
+            next.is_none_or(|next| !next.is_alphanumeric())
+        })
+    };
+    let used = WORST_VALUES.iter().filter(|(name, _)| is_used(name));
+    let used: String = used
+        .map(|(name, value)| format!("{name}: {value}, "))
+        .collect();
+    format!("$.map(r => ({{{used}rounds: \" \".padStart(5000).split(\"\")}}))")
+}
+
+/// Runs something for each operation, on as many threads as there are.
+fn for_each_operation(run: impl Fn(&str, Least) + Sync) {
+    let next = AtomicUsize::new(0);
+    let threads = thread::available_parallelism().map_or(1, usize::from);
+    thread::scope(|scope| {
+        for _ in 0..threads {
+            let thread = thread::Builder::new().stack_size(STACK_BYTES);
+            let work = || {
+                while let Some((body, least)) = OPERATIONS.get(next.fetch_add(1, Ordering::SeqCst))
+                {
+                    run(body, *least);
+                }
+            };
+            thread.spawn_scoped(scope, work).expect("a thread");
+        }
+    });
+}
+
+#[test]
+fn every_operation_costs_what_it_touches() {
+    let bytes = 16 * 1024;
+    let text = worst_record(bytes);
+    let wrong = Mutex::new(Vec::new());
+    let round = |body: &str| {
+        let steps = |rounds: usize| {
+            let rounds = vec!["1"; rounds].join(",");
+            let query = format!(
+                "{}.map(v => [{rounds}].map(x => [{body}].length).length)",
+                values_for(body)
+            );
+            cost(&query, &text)
+        };
+        (steps(5) - steps(1)) / 4
+    };
+    // What the loop, its list and the first member of `v` take themselves.
+    let empty = on_a_thread(|| round("v.n"));
+    for_each_operation(|body, least| {
+        let round = round(body).saturating_sub(empty);
+        let bytes = bytes as u64;
+        let least_steps = match least {
+            Nothing => 0,
+            Kib(times) => times * (bytes / 1024 - 1),
+            // Members take about 16 bytes, items two.
+            Items => bytes / 16,
+            Eighth => bytes / 16 / 8,
+            Names => bytes / 16 / 64,
+            MadeText(times) => bytes / 32 - 1 + times * (bytes / 1024 - 1),
+        };
+        let is_right = match least {
+            Nothing => round < 12,
+            _ => round >= least_steps,
+        };
+        if !is_right {
+            let line = format!("{body}: {round} steps, {least:?} is {least_steps}");
+            wrong.lock().expect("no panic").push(line);
+        }
+    });
+    let wrong = wrong.into_inner().expect("no panic");
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn every_operation_ends_and_can_be_stopped() {
+    let text = worst_record(MIB_ / 4);
+    let wrong = Mutex::new(Vec::new());
+    // The first output comes when the values are there, and the loop follows. It has no end
+    // that a test could wait for.
+    for_each_operation(|body, _| {
+        let begin = format!("{}.flatMap(v => [1, v])", values_for(body));
+        let to_begin = cost_below(1_000_000, &format!("{begin}.map(v => 1)"), &text);
+        let query = read(&format!(
+            "{begin}.map(v => v == 1 ? 1 : v.rounds.map(x => v.rounds.some(z => [{body}] == 1)).length)"
+        ));
+        let run = |steps: u64, stops: bool| {
+            let cancel = Cancel::new();
+            let (started, start) = mpsc::channel();
+            let signal = cancel.clone();
+            thread::scope(|scope| {
+                let stopper = scope.spawn(move || {
+                    start.recv_timeout(3 * PATIENCE).expect("it starts");
+                    let begun = Instant::now();
+                    if stops {
+                        thread::sleep(Duration::from_millis(20));
+                        signal.cancel();
+                        return Instant::now();
+                    }
+                    begun
+                });
+                let ran = query.run_with(
+                    &Limits::new(steps, IDLE_MAX),
+                    &record(text.as_bytes()),
+                    &cancel,
+                    &mut |_, _| {
+                        let _ = started.send(());
+                        Ok(())
+                    },
+                );
+                let now = Instant::now();
+                let since = stopper.join().expect("it does not panic");
+                (ran, now.saturating_duration_since(since))
+            })
+        };
+        // A small part of the steps that a record has, so also of the time: a debug build is
+        // slow.
+        let (ran, time) = run(to_begin + QUERY_MAX_STEPS / 1_000, false);
+        if !matches!(ran, Ok(Ran::Failed)) || time > PATIENCE {
+            let line = format!("{body}: {ran:?} after {time:?}");
+            wrong.lock().expect("no panic").push(line);
+        }
+        let (ran, time) = run(QUERY_MAX_STEPS, true);
+        if !matches!(ran, Err(Error::Cancelled) | Ok(Ran::Failed)) || time > Duration::from_secs(1)
+        {
+            let line = format!("{body}: {ran:?} {time:?} after the signal");
+            wrong.lock().expect("no panic").push(line);
+        }
+    });
+    let wrong = wrong.into_inner().expect("no panic");
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
 }

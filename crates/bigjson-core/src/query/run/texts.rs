@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use memchr::memmem;
+
 use super::compare::position;
 use super::got::Got;
 use super::lists::range;
@@ -36,7 +38,15 @@ pub(super) fn method<'a>(
         arguments.push(argument);
     }
     match (method, &arguments[..]) {
-        (Method::Includes, [part]) => Ok(Value::Boolean(text.contains(&**part))),
+        (Method::Includes, [part]) => {
+            if part.len() > text.len() {
+                return Ok(Value::Boolean(false));
+            }
+            // The search gets ready for all of it first.
+            work.read(part.len())?;
+            let found = memmem::find(text.as_bytes(), part.as_bytes());
+            Ok(Value::Boolean(found.is_some()))
+        }
         (Method::StartsWith, [start]) => Ok(Value::Boolean(text.starts_with(&**start))),
         (Method::EndsWith, [end]) => Ok(Value::Boolean(text.ends_with(&**end))),
         (Method::ToLowerCase, _) => change(&text, str::to_lowercase, work),
@@ -135,6 +145,11 @@ fn change<'a>(text: &str, change: fn(&str) -> String, work: &Work<'_>) -> Res<Va
 }
 
 fn split<'a>(text: &Text<'_, 'a>, between: &str, work: &Work<'_>) -> Res<Value<'a>> {
+    if between.len() > text.len() {
+        return Ok(Value::List(Rc::new(vec![text.part(0..text.len(), work)?])));
+    }
+    // The search gets ready for all of it first.
+    work.read(between.len())?;
     let mut parts = Vec::new();
     if between.is_empty() {
         let count = text.chars().count();
@@ -146,8 +161,7 @@ fn split<'a>(text: &Text<'_, 'a>, between: &str, work: &Work<'_>) -> Res<Value<'
         }
     } else {
         let mut start = 0;
-        let ends = text.match_indices(between).map(|(at, _)| at);
-        for end in ends.chain([text.len()]) {
+        for end in places(text, between).chain([text.len()]) {
             work.spend(1)?;
             work.items(1)?;
             parts.push(text.part(start..end, work)?);
@@ -158,10 +172,36 @@ fn split<'a>(text: &Text<'_, 'a>, between: &str, work: &Work<'_>) -> Res<Value<'
 }
 
 fn replace_all<'a>(text: &str, part: &str, other: &str, work: &Work<'_>) -> Res<Value<'a>> {
-    // An empty part stands before each character and at the end, for `matches` too.
-    let count = text.matches(part).count();
+    if part.len() > text.len() {
+        work.text(text.len())?;
+        return Ok(Value::Text(Cow::Owned(text.to_owned())));
+    }
+    // The search gets ready for all of it first.
+    work.read(part.len())?;
+    if part.is_empty() {
+        // It stands before each character and at the end.
+        let count = text.chars().count() + 1;
+        work.spend_each(count)?;
+        work.text(text.len().saturating_add(count.saturating_mul(other.len())))?;
+        return Ok(Value::Text(Cow::Owned(text.replace(part, other))));
+    }
+    let count = places(text, part).count();
     work.spend_each(count)?;
     let kept = text.len() - count * part.len();
-    work.text(kept.saturating_add(count.saturating_mul(other.len())))?;
-    Ok(Value::Text(Cow::Owned(text.replace(part, other))))
+    let length = kept.saturating_add(count.saturating_mul(other.len()));
+    work.text(length)?;
+    let mut made = String::with_capacity(length);
+    let mut start = 0;
+    for end in places(text, part) {
+        made.push_str(&text[start..end]);
+        made.push_str(other);
+        start = end + part.len();
+    }
+    made.push_str(&text[start..]);
+    Ok(Value::Text(Cow::Owned(made)))
+}
+
+/// Where a part that is not empty stands in a text, from the left and never over itself.
+fn places(text: &str, part: &str) -> impl Iterator<Item = usize> {
+    memmem::find_iter(text.as_bytes(), part.as_bytes())
 }

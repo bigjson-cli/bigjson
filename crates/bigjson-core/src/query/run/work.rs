@@ -28,6 +28,9 @@ pub(in crate::query) type Res<T> = Result<T, Stop>;
 /// So many bytes of a made text are one step.
 const TEXT_STEP_BYTES: u64 = 32;
 
+/// The signal is asked after so many steps, which is at least once for each MiB.
+const STEPS_BETWEEN_CHECKS: u64 = 1_024;
+
 /// A record that has made more than this goes on only when no other one has.
 pub(super) const HEAVY_ABOVE_BYTES: u64 = 64 * MIB;
 
@@ -158,6 +161,13 @@ impl<'c> Work<'c> {
         self.watch.cancel()
     }
 
+    /// All steps so far, also those of patterns and comparisons. Nothing can follow it.
+    #[cfg(test)]
+    pub(super) fn used(&self) -> u64 {
+        let left = (0..).take_while(|_| self.watch.go_on(1)).count();
+        self.limits.steps - left as u64
+    }
+
     /// Whether the work can go on: after everything that ends early without a word.
     pub(in crate::query) fn check(&self) -> Res<()> {
         if self.watch.is_spent() {
@@ -171,7 +181,15 @@ impl<'c> Work<'c> {
 
     #[inline]
     pub(super) fn spend(&self, steps: u64) -> Res<()> {
-        self.counted.set(self.counted.get().saturating_add(steps));
+        let before = self.counted.get();
+        let counted = before.saturating_add(steps);
+        self.counted.set(counted);
+        // The watch asks after four times as much, which is long where a step is slow.
+        if before / STEPS_BETWEEN_CHECKS != counted / STEPS_BETWEEN_CHECKS
+            && self.cancel().is_cancelled()
+        {
+            return Err(Stop::Cancelled);
+        }
         if self
             .watch
             .go_on(usize::try_from(steps).unwrap_or(usize::MAX))

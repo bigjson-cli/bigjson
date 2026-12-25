@@ -321,6 +321,8 @@ impl<'a> Run<'_, 'a> {
         let Some(text) = text(&value, self.work)? else {
             return Ok(Got::boolean(false));
         };
+        // A search notes nothing for a text in which no match can begin.
+        self.work.read(text.len())?;
         let is_match = pattern.search.is_match(&text, self.work.watch());
         // It says no when there is no work left.
         self.work.check()?;
