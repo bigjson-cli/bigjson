@@ -1,15 +1,17 @@
 // "Export…": the button beside the filter, and its dialog. What is written, and where to,
 // only the server decides.
 import { RequestError } from './client.ts';
-import { $, h } from './dom.ts';
+import { cut } from './completion.ts';
+import { $, h, icon } from './dom.ts';
 import type { Place } from './files.ts';
 import { formatCount, plural } from './format.ts';
-import { type Dialog, openDialog } from './layers.ts';
+import { arrowKeys, closePopover, type Dialog, openDialog, openPopover, togglePopover } from './layers.ts';
 import { suggestedName } from './paths.ts';
 import type {
   ExportAnswer,
   ExportFormat,
   ExportPreviewAnswer,
+  HistoryEntry,
   MissingValue,
   OpenFile,
 } from './protocol/index.ts';
@@ -40,6 +42,8 @@ const CHECKED_LENGTH = 20_000;
 const START = 'Start from the fields';
 const NO_START =
   'These records have too many fields for this, or too long names. Write a query with those that you want.';
+/** So much of a query of the history is shown. */
+const SHOWN_QUERY = 300;
 /** The path of a field of the record itself: one name, quoted or not. */
 const RECORD_FIELD = /^\.?(?:"(?:[^"\\]|\\.)*"|[^."[\]]+)$/;
 
@@ -125,6 +129,82 @@ function jsonValue(text: string): { value: string } | null {
   }
 }
 
+/**
+ * The queries that were used, below the button, as the history of filters: a click puts one
+ * into the field, the star keeps it. `isWanted` says whether the list is still asked for when
+ * the server has answered.
+ */
+async function openQueries(
+  session: Session,
+  anchor: Element,
+  put: (text: string) => void,
+  isWanted: () => boolean,
+): Promise<void> {
+  const entries = await session.queries();
+  if (!isWanted()) return;
+
+  const list = h('div.menu');
+  /** The rows by their text, so that a button that has the focus stays. */
+  const rows = new Map<string, HTMLElement>();
+  let shown = entries;
+
+  function rowOf({ text, starred }: HistoryEntry): HTMLElement {
+    let row = rows.get(text);
+    if (!row) {
+      const use = () => {
+        closePopover();
+        put(text);
+      };
+      row = h(
+        'div.item-row',
+        {},
+        h('button.item', { type: 'button', onclick: use }, h('span.text.mono', {}, cut(text, SHOWN_QUERY))),
+        h('button.icon-btn.star', { type: 'button', onclick: () => void star(text) }, icon('star')),
+      );
+      rows.set(text, row);
+    }
+    const button = row.querySelector('.star') as HTMLElement;
+    button.classList.toggle('on', starred);
+    button.setAttribute('aria-pressed', String(starred));
+    button.setAttribute('aria-label', starred ? 'Remove star' : 'Star');
+    button.title = starred ? 'Remove star' : 'Keep at the top';
+    return row;
+  }
+
+  function fill(next: readonly HistoryEntry[]): void {
+    shown = next;
+    const focused = document.activeElement as HTMLElement | null;
+    const hadFocus = list.contains(focused);
+    // A sort keeps the order inside each half: newest first.
+    const sorted = [...next].sort((a, b) => Number(b.starred) - Number(a.starred));
+    const parts: HTMLElement[] = sorted.map(rowOf);
+    if (next.length === 0) parts.push(h('div.empty-note', {}, 'Queries you use appear here.'));
+    if (next.some(({ starred }) => !starred)) {
+      const clear = () => void change(() => session.clearQueries());
+      parts.push(
+        h('hr'),
+        h('button.item', { type: 'button', onclick: clear }, h('span.text', {}, 'Clear history')),
+      );
+    }
+    list.replaceChildren(...parts);
+    if (!hadFocus) return;
+    // A node that is moved loses the focus. One that is gone gives it to the list.
+    if (focused?.isConnected) focused.focus();
+    else (list.querySelector<HTMLElement>('button') ?? list.parentElement)?.focus();
+  }
+
+  async function change(run: () => Promise<void>): Promise<void> {
+    await run(); // the session tells what was refused
+    if (list.isConnected) fill(await session.queries());
+  }
+  const star = (text: string) =>
+    change(() => session.starQuery(text, !shown.find((entry) => entry.text === text)?.starred));
+
+  fill(entries);
+  arrowKeys(list, 'button.item');
+  openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: 'Recent queries' });
+}
+
 /** The dialog of an export, and its button `#bulk-edit`. */
 export function mountExport(session: Session): { open(): void } {
   const button = $('bulk-edit') as HTMLButtonElement;
@@ -206,7 +286,23 @@ function openExport(session: Session, place: Place): void {
   let drafted = query.text;
   const area = query.el.querySelector('textarea') as HTMLTextAreaElement;
   const start = h('button.btn', { type: 'button', onclick: () => void startFromFields() }, START);
-  query.el.querySelector('.query-head')?.append(h('span.grow'), start);
+  const clock = h(
+    'button.icon-btn',
+    { type: 'button', 'aria-label': 'Recent queries', title: 'Recent queries' },
+    icon('clock'),
+  );
+  query.el.querySelector('.query-head')?.append(h('span.grow'), start, clock);
+  let isAsking = false;
+  clock.onclick = () =>
+    togglePopover(clock, () => {
+      if (isAsking) return;
+      isAsking = true;
+      const typed = query.text;
+      const put = (text: string) => query.put(text);
+      // Who has typed on, or closed the dialog, meanwhile is not called back.
+      const isWanted = () => isCurrent() && !running && query.text === typed;
+      void openQueries(session, clock, put, isWanted).finally(() => (isAsking = false));
+    });
 
   const formatOf = () => format.value as ExportFormat;
   const isTable = () => format.value === 'csv' || format.value === 'tsv';
@@ -491,6 +587,7 @@ function openExport(session: Session, place: Place): void {
     if (cancelButton) cancelButton.disabled = isStopping;
     for (const control of [path, format, missing, value, asTheyAre, forExcel]) control.disabled = isRunning;
     query.setDisabled(isRunning);
+    clock.disabled = isRunning;
     const fields = place.profile?.fields ?? [];
     start.disabled = isRunning || isStarting || !fields.some(({ path }) => RECORD_FIELD.test(path));
     if (downloadButton) downloadButton.disabled = isRunning || isBlocked();

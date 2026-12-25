@@ -1155,6 +1155,55 @@ it('broken records are left out with a query and in a table', async () => {
   expect(is()).toBe(true);
 });
 
+it('the queries that were used', async () => {
+  const { session, dialog, area, query, type, click, dialogs } = await exporting();
+  const clock = () => button('Recent queries', dialog());
+  const list = () => dialog().querySelector<HTMLElement>('.popover');
+  const rows = () => [...(list()?.querySelectorAll('.item-row .text') ?? [])].map((row) => row.textContent);
+  const open = async () => {
+    clock().click();
+    await until(() => list() !== null, 'the list');
+  };
+  await open();
+  expect(list()?.getAttribute('aria-label')).toBe('Recent queries');
+  expect(list()?.textContent).toBe('Queries you use appear here.');
+  clock().click(); // pressed again, it closes
+  expect(list()).toBeNull();
+
+  for (const [at, text] of ['$.map(r => r)', '$.map(r => r.n)', '$.map(r => [r.n])'].entries()) {
+    query(text);
+    type(`/data/${at}.jsonl`);
+    await settle();
+    await click('Export', dialog());
+    await until(() => dialogs().length === 0, 'the end');
+    await settle();
+    $('bulk-edit').click();
+  }
+  await session.starQuery('$.map(r => r)', true);
+  await open();
+  // Newest first, those with a star at the top.
+  expect(rows()).toEqual(['$.map(r => r)', '$.map(r => [r.n])', '$.map(r => r.n)']);
+  press('Escape', list() as HTMLElement);
+  expect([list(), dialogs().length]).toEqual([null, 1]);
+
+  await open();
+  const row = (at: number) =>
+    list()?.querySelectorAll<HTMLButtonElement>('.item-row .item')[at] as HTMLButtonElement;
+  row(2).click();
+  expect([list(), area().value]).toEqual([null, '$.map(r => r.n)']);
+  expect(session.place?.queryDraft).toBe('$.map(r => r.n)');
+
+  await open();
+  const star = () => list()?.querySelectorAll<HTMLButtonElement>('.star')[1] as HTMLButtonElement;
+  expect(star().getAttribute('aria-label')).toBe('Star');
+  star().click();
+  await until(() => star()?.getAttribute('aria-pressed') === 'true', 'the star');
+  await click('Clear history', list() as HTMLElement);
+  await until(() => rows().length === 2, 'the rest');
+  expect(rows()).toEqual(['$.map(r => [r.n])', '$.map(r => r)']); // both have a star: the newer first
+  await click('Remove star', list() as HTMLElement);
+});
+
 it('the export says in which stage it is', async () => {
   const { session, backend, dialog, click } = await exporting();
   noteChains(backend);
