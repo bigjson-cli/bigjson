@@ -72,8 +72,11 @@ pub(crate) struct Work {
     /// Compiled queries of exports. Taken before the query is compiled, and given back when
     /// the export has ended.
     pub plans: Arc<Semaphore>,
-    /// The first outputs of exports. They take no place of an export.
+    /// The first outputs of exports. They take no place of an export. Taken before the
+    /// query is compiled, and given back when the preview has ended.
     pub previews: Arc<Semaphore>,
+    /// The threads of those previews that look at records.
+    pub looks: Arc<Semaphore>,
     /// Reading the text of conditions: one place for each of the [`READERS`]. To
     /// be used through [`Typed::run`] and [`Work::compile`] only.
     pub conditions: Arc<Semaphore>,
@@ -106,6 +109,7 @@ impl Work {
             exports: limit(EXPORTS),
             plans: limit(PLANS),
             previews: limit(PREVIEWS),
+            looks: limit(PREVIEWS),
             conditions: limit(READERS),
             readers: Readers::start(),
             typing: Arc::default(),
@@ -135,9 +139,9 @@ impl Work {
         OPENS - self.opens.available_permits()
     }
 
-    /// How many previews have a place.
+    /// How many previews look at records.
     pub fn previewing(&self) -> usize {
-        PREVIEWS - self.previews.available_permits()
+        PREVIEWS - self.looks.available_permits()
     }
 
     /// How many exports have their query compiled, or are about to.

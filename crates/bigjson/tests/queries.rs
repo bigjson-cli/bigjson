@@ -613,7 +613,9 @@ fn few_previews_run_at_once() {
         .collect();
     let server = held.server.running();
     wait_until("four previews", || running_previews(server) == 4);
-    let id = held.tab.send("export.preview", fields);
+    // Without a place its query is not even read, or this would be an error.
+    let wrong = on(&json!({ "id": fields["view"] }), "jsonl", "$.map(");
+    let id = held.tab.send("export.preview", wrong);
     held.tab.settle();
     assert_eq!(running_previews(server), 4);
     held.clock.advance(TIME);

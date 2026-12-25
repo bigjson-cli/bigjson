@@ -174,18 +174,16 @@ async fn previewed(
         } else {
             None
         };
-        let plan = if settings.is_made() {
-            typed
-                .run(move || settings.plan(profile.as_deref()))
-                .await??
+        // Before the query is compiled: that can take much memory, and there can be many
+        // tabs. The place goes with it, also when nobody waits for the two any more.
+        let place = Work::place(&app.work.previews).await;
+        let (plan, place) = if settings.is_made() {
+            let read = move || (settings.plan(profile.as_deref()), place);
+            typed.run(read).await?
         } else {
-            settings.plan(None)?
+            (settings.plan(None), place)
         };
-        Ok::<_, Failure>((
-            plan,
-            typed.turn().await,
-            Work::place(&app.work.previews).await,
-        ))
+        Ok::<_, Failure>((plan?, typed.turn().await, place))
     };
     let (plan, turn, place) = tokio::select! {
         biased;
@@ -199,9 +197,10 @@ async fn previewed(
     files.start_track(&track);
     // The view may end. Then this request does too.
     drop(view);
-    let work = app.work.run_at(place, move || {
+    // Whoever has a place for a preview finds one here.
+    let work = app.work.run(&app.work.looks, move || {
         // The next preview of the tab waits until this thread is free.
-        let _turn = turn;
+        let _kept = (turn, place);
         look.run()
     });
     let mut work = pin!(work);
