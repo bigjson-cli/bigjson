@@ -37,16 +37,18 @@ pub(crate) struct Sessions {
     pub turn: tokio::sync::Mutex<()>,
     /// Those that were opened here.
     opened: Mutex<Vec<Weak<Locked>>>,
+    let_go_max: Duration,
 }
 
 impl Sessions {
-    pub fn new(saved: SavedSessions, is_given: bool, notices: Notices) -> Self {
+    pub fn new(saved: SavedSessions, is_given: bool, notices: Notices, hooks: &Hooks) -> Self {
         Self {
             saved,
             is_given,
             notices,
             turn: tokio::sync::Mutex::default(),
             opened: Mutex::default(),
+            let_go_max: hooks.let_go_max.unwrap_or(LET_GO_MAX),
         }
     }
 
@@ -75,22 +77,28 @@ impl Sessions {
 
     /// Asks something about a session, and again as long as it is only on its way out
     /// here. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// Those of the question. `read_failed`: it was held here for too long.
     fn ask<T>(
         &self,
         id: &SessionId,
         files: &Files,
         question: impl Fn(&SavedSessions) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        let until = Instant::now() + LET_GO_MAX;
+        let until = Instant::now() + self.let_go_max;
         loop {
             // Before the question: it can be gone just after it.
             let is_on_its_way = self.is_being_let_go(id, files);
             match question(&self.saved) {
                 Err(failure)
                     if matches!(failure.code, ErrorCode::Busy | ErrorCode::SessionBusy)
-                        && is_on_its_way
-                        && Instant::now() < until =>
+                        && is_on_its_way =>
                 {
+                    if Instant::now() >= until {
+                        return Err(still_held());
+                    }
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 answer => return answer,
@@ -125,6 +133,14 @@ impl Sessions {
         }
     }
 
+    /// Deletes a session that was made just now, and could not be opened. Why that is so is
+    /// what the user has to hear, and not what goes wrong here.
+    fn unmake(&self, id: &SessionId) {
+        if let Err(failure) = self.saved.delete(id) {
+            tracing::warn!("Something is left of a new session: {failure}");
+        }
+    }
+
     /// # Errors
     ///
     /// `exists`.
@@ -137,6 +153,15 @@ impl Sessions {
             )),
         }
     }
+}
+
+/// No other bigjson has the session, so this is not `session_busy`.
+fn still_held() -> Failure {
+    Failure::new(
+        ErrorCode::ReadFailed,
+        "This session was open here just now, and something still reads its files: the disk \
+         may not answer. Try again in a moment.",
+    )
 }
 
 fn is_open(id: &SessionId, files: &Files) -> bool {
@@ -297,7 +322,7 @@ fn create_empty(
     let switched = files.switch_to(Some(&next), force, answer);
     if switched.is_err() {
         drop(next);
-        sessions.saved.delete(&id)?;
+        sessions.unmake(&id);
     }
     switched
 }
@@ -318,7 +343,7 @@ fn create_from_open(
     let made = files.make_from_open(&next, history, force, cancel, answer);
     if made.is_err() {
         drop(next);
-        sessions.saved.delete(&id)?;
+        sessions.unmake(&id);
     }
     made
 }

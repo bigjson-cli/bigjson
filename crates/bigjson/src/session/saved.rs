@@ -563,6 +563,37 @@ impl Current {
     /// more. Blocks. Gives what the user has to hear of: each file that has no room,
     /// and that the state cannot be written, once until it can be again.
     pub fn write(&self) -> Vec<Failure> {
+        let (mut told, failure) = self.write_now();
+        told.extend(failure.filter(|(_, is_new)| *is_new).map(|(it, _)| it));
+        told
+    }
+
+    /// [`write`](Self::write) before the user leaves the session, who is asked when it
+    /// fails.
+    ///
+    /// # Errors
+    ///
+    /// `write_failed`, also when that was told before. It counts as told.
+    pub fn write_to_leave(&self, files: &Files) -> Result<(), Failure> {
+        let (told, failure) = self.write_now();
+        self.tell(files, &told);
+        failure.map_or(Ok(()), |(failure, _)| Err(failure))
+    }
+
+    /// As long as this is held, nothing is written, and no file is put where the state
+    /// that was written last has it.
+    pub fn no_writing(&self) -> impl Drop + '_ {
+        lock(&self.writing)
+    }
+
+    #[cfg(test)]
+    pub fn may_write(&self) -> bool {
+        self.writing.try_lock().is_ok()
+    }
+
+    /// What the user has to hear of, and why the state cannot be written, with whether
+    /// that is new.
+    fn write_now(&self) -> (Vec<Failure>, Option<(Failure, bool)>) {
         let mut has_failed = lock(&self.writing);
         // Before the writing: a change that comes from here on is due anew.
         self.due.send_replace(None);
@@ -573,8 +604,8 @@ impl Current {
             gate.wait(&Cancel::new());
         }
         let written = self.locked.write();
-        let mut told = self.locked.refused();
-        match written {
+        let told = self.locked.refused();
+        let failure = match written {
             Ok(()) => {
                 *has_failed = false;
                 for file in unkept.values().filter_map(Weak::upgrade) {
@@ -586,6 +617,7 @@ impl Current {
                 if !self.no_deleting {
                     self.delete(&doomed);
                 }
+                None
             }
             Err(failure) => {
                 lock(&self.doomed).extend(doomed);
@@ -595,13 +627,11 @@ impl Current {
                     later.entry(key).or_insert(file);
                 }
                 drop(later);
-                if !std::mem::replace(&mut *has_failed, true) {
-                    told.push(failure);
-                }
+                Some((failure, !std::mem::replace(&mut *has_failed, true)))
             }
-        }
+        };
         self.writes.fetch_add(1, Ordering::Release);
-        told
+        (told, failure)
     }
 
     /// How often [`write`](Self::write) has ended.

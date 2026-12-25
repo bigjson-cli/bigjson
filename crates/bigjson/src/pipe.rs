@@ -88,7 +88,7 @@ impl Place {
     }
 
     /// Whether the end of the reading leaves the copy where it is.
-    fn keep(&self, keep: bool) {
+    pub fn keep(&self, keep: bool) {
         if let State::There { is_kept, .. } = &mut *lock(&self.0) {
             *is_kept = keep;
         }
@@ -251,9 +251,11 @@ impl Copying {
             .files
             .open_from(&self.path, Some(kind), Origin::Pipe, &Cancel::new());
         let failure = match opened {
-            Ok(file) => {
-                // The session can have no room for it.
-                self.place.keep(file.key().is_some());
+            // Whether the session names it was seen when it was put there.
+            Ok(_) => {
+                if let Some(gate) = &self.files.hooks().piped_gate {
+                    gate.wait(&Cancel::new());
+                }
                 self.answer(Ok(()));
                 return true;
             }
@@ -471,13 +473,17 @@ fn seen_in(line: &[u8]) -> Seen {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use bigjson_core::limits::MIB;
 
     use super::*;
     use crate::browse::Access;
     use crate::folders::{Folders, lock_file, name_file};
-    use crate::server::testing::{Hooks, runtime};
+    use crate::saved_sessions::{self, SavedSessions};
+    use crate::server::testing::{Gate, Hooks, runtime};
     use crate::server::work::Work;
+    use crate::session::saved::Current;
 
     /// After how many bytes the input is known to be lines, and the kind at the
     /// end. It arrives in parts of `size` bytes.
@@ -746,6 +752,72 @@ mod tests {
         place.delete(&path);
         assert_eq!(there(&path), (false, false));
         place.end();
+    }
+
+    /// Another session was made from the open files just after the copy was opened. The one
+    /// before still names it.
+    #[test]
+    fn a_copy_stays_in_the_session_that_was_open_then() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let browser = Browser::new(folders.clone(), access.clone());
+        let gate = Gate::new();
+        let hooks = Hooks {
+            no_watcher: true,
+            piped_gate: Some(gate.clone()),
+            ..Hooks::default()
+        };
+        let sessions = SavedSessions::new(&folders, None).expect("a folder");
+        let session = |name: &str| {
+            let locked = sessions.create(name, saved_sessions::State::default());
+            let (notices, _) = mpsc::unbounded_channel();
+            let locked = locked.expect("a session");
+            Arc::new(Current::new(locked, None, None, &hooks, notices))
+        };
+        let (one, two) = (session("one"), session("two"));
+        let files = Files::new(folders, access, true, Work::new(), hooks.clone());
+        files.restore(&one);
+        let place = Place::default();
+        let (path, file) = place.make(&browser, one.copies()).expect("a copy");
+        files.set_own_copy(&path, place.clone());
+        let (first, _opening) = oneshot::channel();
+        let (notices, _told) = mpsc::unbounded_channel();
+        let copying = Copying {
+            path: path.clone(),
+            files: files.clone(),
+            place: place.clone(),
+            is_in_session: true,
+            first: Some(first),
+            notices,
+        };
+        std::thread::scope(|scope| {
+            let _open = OpenAtEnd(gate.clone());
+            scope.spawn(|| copying.run(&b"1\n2\n"[..], file, None));
+            let until = Instant::now() + Duration::from_secs(20);
+            while gate.waiting() == 0 {
+                assert!(Instant::now() < until, "the input does not open");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let made = files.make_from_open(&two, Vec::new(), true, &Cancel::new(), |_| ());
+            made.expect("it is made");
+        });
+        files.stop();
+        place.end();
+        assert_eq!(one.locked().state().files.len(), 1);
+        assert_eq!(two.locked().state().files.len(), 0);
+        assert!(path.exists(), "the session has lost its copy");
+    }
+
+    /// Opens a gate at the end, also after a failure: a thread would wait for ever.
+    struct OpenAtEnd(Gate);
+
+    impl Drop for OpenAtEnd {
+        fn drop(&mut self) {
+            self.0.open();
+        }
     }
 
     #[test]

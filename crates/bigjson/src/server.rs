@@ -377,7 +377,7 @@ fn prepare(
     let session = session.map(|name| open_session(&sessions, name, &store));
     let session = session.transpose().map_err(StartError::Other)?;
     let is_given = options.session_dir.is_some();
-    let sessions = Sessions::new(sessions, is_given, pipe.notices.clone());
+    let sessions = Sessions::new(sessions, is_given, pipe.notices.clone(), &hooks);
     let files = Files::new(folders, access, !options.no_cache, work, hooks.clone());
     let mut said = Vec::new();
     let current = session.map(|(locked, notes)| {

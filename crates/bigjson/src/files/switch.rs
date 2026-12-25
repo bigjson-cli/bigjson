@@ -108,7 +108,8 @@ impl Files {
     ///
     /// # Errors
     ///
-    /// `busy`, unless `force` is set. Nothing has changed then.
+    /// `busy`, unless `force` is set: something would be cut off or lost, also because the
+    /// open session cannot be written. Nothing has changed then.
     pub(crate) fn switch_to(
         &self,
         next: Option<&Arc<Current>>,
@@ -116,6 +117,13 @@ impl Files {
         answer: impl FnOnce(Option<OpenSession>),
     ) -> Result<(), Failure> {
         let _one = self.one_change();
+        if !force {
+            // First, because it can wait for the disk.
+            if let Some(reason) = self.reason_to_ask() {
+                return Err(reason);
+            }
+            self.save_to_leave()?;
+        }
         let (left, gone) = {
             let _alone = self.alone();
             let mut hub = self.hub();
@@ -144,7 +152,9 @@ impl Files {
             }
             (left, told)
         });
-        drop(files);
+        if let Some((left, _)) = &told {
+            hold_until_indexed(left, files);
+        }
         let opened = next.map(|next| self.open_files_of(next));
         {
             let mut hub = self.hub();
@@ -165,6 +175,25 @@ impl Files {
             left.tell(self, &told);
         }
         Ok(())
+    }
+
+    /// Writes the open session, as long as it is still open and the user can say no.
+    ///
+    /// # Errors
+    ///
+    /// `busy`: what has changed since it was written last would be lost.
+    fn save_to_leave(&self) -> Result<(), Failure> {
+        let Some(current) = self.current() else {
+            return Ok(());
+        };
+        current.write_to_leave(self).map_err(|failure| {
+            let name = &current.locked().state().name;
+            let this = format!("The session {name}");
+            let reason = failure.message.replacen("The session", &this, 1);
+            // The page shows this sentence, and knows it by "cannot be saved".
+            let question = format!("{reason}. Switch and lose what changed?");
+            Failure::new(ErrorCode::Busy, question)
+        })
     }
 
     /// The last of a session: its state is written, and then what has grown is saved. Its
@@ -198,7 +227,8 @@ impl Files {
     /// # Errors
     ///
     /// `busy` while standard input arrives, unless `force` is set: then that file is not
-    /// in the session. `cancelled`, `no_space`, `write_failed`, `read_failed`. Then
+    /// in the session. Also when the open session cannot be written: with `force`, what
+    /// has changed in it is lost. `cancelled`, `no_space`, `write_failed`, `read_failed`. Then
     /// nothing has changed, and `next` is of no use.
     pub(crate) fn make_from_open(
         &self,
@@ -214,6 +244,9 @@ impl Files {
                 ErrorCode::Busy,
                 "Data is still coming through the pipe. Save without it?",
             ));
+        }
+        if !force {
+            self.save_to_leave()?;
         }
         let mut making = Making::new(history);
         let mut answer = Some(answer);
@@ -240,12 +273,17 @@ impl Files {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled.into());
             }
+            // A writing of the session before that has begun would put an index back into
+            // its folder.
+            let left = self.current();
+            let no_writing = left.as_ref().map(|left| left.no_writing());
             // `None`: another tab has opened a copy meanwhile.
             if let Some(taken) = self.keep_in(next, &mut making, &mut answer)? {
                 // What came and went since then. The states of the files follow it.
                 next.tell(self, &next.write());
                 self.keep_indexes(&taken.files);
                 drop(taken.held);
+                drop(no_writing);
                 next.begins(self);
                 if let Some(left) = taken.left {
                     left.tell(self, &self.leave(&left, &[]));
@@ -327,13 +365,35 @@ impl Files {
     }
 
     /// Whether bigjson has made the file: a dropped one, or data of a pipe.
-    fn is_copy(&self, path: &Path) -> bool {
+    pub(super) fn is_copy(&self, path: &Path) -> bool {
         path.parent() == Some(&self.shared.folders.copies)
             || self.shared.access.is_copy_of_session(path)
     }
 
     fn files(&self) -> Vec<Arc<File>> {
         self.hub().files().to_vec()
+    }
+}
+
+/// Keeps the lock of a session that was left as long as a thread can still save an index
+/// there. Else another bigjson could open it, and get files that it does not expect.
+fn hold_until_indexed(left: &Arc<Current>, files: Vec<Arc<File>>) {
+    let is_running = |files: &[Arc<File>]| files.iter().any(|file| file.is_being_indexed());
+    if !is_running(&files) {
+        return;
+    }
+    tracing::warn!("The disk does not answer: a session is given back later");
+    let left = Arc::clone(left);
+    let wait = move || {
+        while is_running(&files) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(files);
+        drop(left);
+    };
+    let thread = std::thread::Builder::new().name("let go".to_owned());
+    if let Err(error) = thread.spawn(wait) {
+        tracing::warn!("A session is given back too early: {error}");
     }
 }
 
@@ -425,8 +485,15 @@ impl Making {
             let state = before.locked().state();
             let missing = before.rows();
             let mut paths: HashMap<String, String> = HashMap::new();
-            for entry in state.files {
+            for mut entry in state.files {
                 let path = before.path_of(&entry.place);
+                if matches!(entry.place, FilePlace::Path(_)) && files.is_copy(&path) {
+                    // It would go with the others in the cache.
+                    entry.place = FilePlace::Copy(String::new());
+                    if entry.origin == Origin::Named {
+                        entry.origin = Origin::Dropped;
+                    }
+                }
                 let open = hub.files().iter();
                 let open = open
                     .clone()

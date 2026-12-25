@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Handles, Hooks, lists_told, session_writes};
@@ -214,6 +216,45 @@ fn an_index_is_used_for_its_own_state_only() {
     fs::write(&path, &other).expect("it is written");
     let server = place.start(&SESSION);
     assert_eq!(indexed(&server)["files"][0]["records"], 199_999);
+}
+
+/// The thread that has taken the file of the view is held before it asks for a handle.
+#[test]
+fn no_other_file_takes_the_handle_of_the_view() {
+    let place = Place::new();
+    let names: Vec<String> = (0..5).map(|number| format!("{number}.json")).collect();
+    for name in &names {
+        place.write(name, "[1]");
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let server = place.start(&[&SESSION[..], &names].concat());
+    let path = shown_path(&server.path("4.json"));
+    let mut tab = server.tab();
+    save(&mut tab, &path, &[place_in(&path, &json!([]), 0.0)]);
+    drop(tab);
+    let others = Arc::new(AtomicUsize::new(0));
+    let before = Arc::clone(&others);
+    // Only when the rule is broken, the others come before this.
+    let until = Duration::from_millis(500);
+    let hooks = Hooks {
+        handles: Some(Handles::new(1)),
+        before_opening: Some(Arc::new(move |is_seen| {
+            if is_seen {
+                let begun = Instant::now();
+                while before.load(Ordering::SeqCst) < 4 && begun.elapsed() < until {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(before.load(Ordering::SeqCst), 0, "others came first");
+            } else {
+                before.fetch_add(1, Ordering::SeqCst);
+            }
+        })),
+        ..Hooks::default()
+    };
+    let server = server.stop().start_with(&SESSION, hooks);
+    let hello = server.greeted_tab().1;
+    assert_eq!(open(&hello), ["4.json"]);
+    assert_eq!(others.load(Ordering::SeqCst), 4);
 }
 
 #[test]

@@ -71,6 +71,15 @@ pub struct Hooks {
     pub find_gate: Option<Gate>,
     /// No copy is copied into a new session before this gate is open.
     pub copy_gate: Option<Gate>,
+    /// No thread that has indexed ends before this gate is open: a disk that hangs.
+    pub index_end_gate: Option<Gate>,
+    /// Standard input is open, and nothing more is read of it before this gate is open.
+    pub piped_gate: Option<Gate>,
+    /// Called when a thread has taken a file of a session, before it opens it, with
+    /// whether the user has looked at the file.
+    pub before_opening: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+    /// How long a session that was let go may still be held here.
+    pub let_go_max: Option<Duration>,
     /// How long lists are looked for.
     pub find_time_max: Option<Duration>,
     /// How long the end waits for the session to be written.

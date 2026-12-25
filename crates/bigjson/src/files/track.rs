@@ -565,6 +565,9 @@ async fn index_once(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
             .name("index".to_owned())
             .spawn(move || {
                 let result = catch_unwind(AssertUnwindSafe(|| job.index_now(&files)));
+                if let Some(gate) = &files.shared.hooks.index_end_gate {
+                    gate.wait(&Cancel::new());
+                }
                 // What it holds goes first: it can be the last one to do so.
                 drop((job, files, counted));
                 let _ = sender.send(result.unwrap_or_else(|_| Err(internal())));

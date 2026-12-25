@@ -336,6 +336,9 @@ impl Files {
         let spare = SpareHandles::take(&self.shared.hooks);
         let open_next = |line: &[usize], next: &AtomicUsize| {
             while let Some(&at) = line.get(next.fetch_add(1, Ordering::SeqCst)) {
+                if let Some(called) = &self.shared.hooks.before_opening {
+                    called(place_of(&at).is_some());
+                }
                 let outcome = if is_full.load(Ordering::SeqCst) {
                     Outcome::Failed(no_handles())
                 } else {
@@ -1517,6 +1520,55 @@ mod tests {
             let state = std::fs::read_to_string(state.join("session.jsonl"));
             assert!(state.expect("a state").contains("a.jsonl"));
         });
+    }
+
+    /// A late writing of the session before would take the indexes back into its folder.
+    #[test]
+    fn nothing_is_written_while_the_files_are_handed_over() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = write_lines(&folder);
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let file = files.open(&path, None).expect("it opens");
+        wait_indexed(&file);
+        let before = files.current().expect("a session");
+        let gate = Gate::new();
+        let hooks = Hooks {
+            disk_gate: Some(gate.clone()),
+            ..Hooks::default()
+        };
+        let next = second_session(&folder, &hooks);
+        std::thread::scope(|scope| {
+            let _open = OpenAtEnd(gate.clone());
+            let making = scope
+                .spawn(|| files.make_from_open(&next, Vec::new(), false, &Cancel::new(), |_| ()));
+            // The files are handed over, and their indexes are not.
+            wait_until("the new session", || gate.waiting() == 1);
+            assert!(
+                files
+                    .saved()
+                    .is_some_and(|open| open.id() == next.locked().id())
+            );
+            assert!(!before.may_write());
+            gate.open();
+            making.join().expect("no panic").expect("it is made");
+        });
+        assert!(before.may_write());
+        // From now on it does no harm.
+        before.is_to_be_kept(&file);
+        before.write();
+        let key = file.key().expect("a key");
+        assert_eq!(next.folder_of(&key).identity(), Some(file.identity()));
+        files.stop();
+    }
+
+    fn second_session(folder: &TempDir, hooks: &Hooks) -> Arc<Current> {
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let sessions = SavedSessions::new(&folders, None).expect("a folder");
+        let locked = sessions.create("b", State::default()).expect("a session");
+        let (notices, _) = tokio::sync::mpsc::unbounded_channel();
+        Arc::new(Current::new(locked, None, None, hooks, notices))
     }
 
     /// Between the two steps of opening, another tab can close the file.

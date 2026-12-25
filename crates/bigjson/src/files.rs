@@ -38,7 +38,7 @@ pub(crate) use restore::{Added, Moved, no_handles};
 pub(crate) use track::{Track, Waiter};
 pub(crate) use watch::COLLECT_TIME;
 
-use crate::browse::{Access, shown_name, shown_path};
+use crate::browse::{Access, copy_into, remove_copy, shown_name, shown_path};
 use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::pipe::Place;
@@ -211,6 +211,26 @@ pub(crate) struct ReadAgain {
     pub session: Option<Arc<Current>>,
 }
 
+/// A copy that was made for a file that is being opened. Deleted when it does not open.
+struct NewCopy {
+    path: PathBuf,
+    is_needed: bool,
+}
+
+impl NewCopy {
+    fn stays(mut self) {
+        self.is_needed = true;
+    }
+}
+
+impl Drop for NewCopy {
+    fn drop(&mut self) {
+        if !self.is_needed {
+            remove_copy(&self.path);
+        }
+    }
+}
+
 /// All open files, for a task that must not keep them.
 pub(crate) struct WeakFiles(Weak<Shared>);
 
@@ -288,6 +308,10 @@ impl Files {
         self.shared.own_copy.needed().cloned()
     }
 
+    pub(crate) fn hooks(&self) -> &Hooks {
+        &self.shared.hooks
+    }
+
     pub(crate) fn work(&self) -> &Work {
         &self.shared.work
     }
@@ -348,8 +372,9 @@ impl Files {
         origin: Origin,
         cancel: &Cancel,
     ) -> Result<(Arc<File>, bool), Failure> {
-        let path = self.shared.access.resolve(path)?;
         loop {
+            // Each time: the copies of the session before need not be allowed any more.
+            let path = self.shared.access.resolve(path)?;
             let origin = origin.clone();
             if let Some(added) = self.try_to_add(&path, kind, origin, cancel)? {
                 return Ok(added);
@@ -377,6 +402,13 @@ impl Files {
             // Once for all steps: they are about one session.
             (hub.new_file_id(), hub.switches(), self.current())
         };
+        // What bigjson has stored elsewhere can be cleared there, so the session gets a
+        // copy of its own.
+        let made = match &session {
+            Some(current) if origin == Origin::Named => self.copy_of_copy(current, path, cancel)?,
+            _ => None,
+        };
+        let path = made.as_ref().map_or(path, |made| &made.path);
         // Data of a pipe that lies elsewhere came before the session, and is not in it.
         let current = session.as_ref().filter(|current| {
             origin != Origin::Pipe || matches!(current.place_of(path), FilePlace::Copy(_))
@@ -405,13 +437,28 @@ impl Files {
             session: current.cloned().zip(place.map(|place| place.seat)),
             is_anew: is_known && kind.is_some() && kind != known_kind,
         };
-        let (file, since) = self.read(reading, cancel)?;
         // Before it is open: when this is stopped, nothing has changed.
-        let moved = match current {
-            Some(current) if is_known => self.moved(current, &file, since, Some(cancel))?,
-            _ => Moved::nothing(),
-        };
+        let read = self.read(reading, cancel).and_then(|(file, since)| {
+            let moved = match current {
+                Some(current) if is_known => self.moved(current, &file, since, Some(cancel))?,
+                _ => Moved::nothing(),
+            };
+            Ok((file, moved))
+        });
         let _step = self.in_one_step();
+        let (file, moved) = match read {
+            Ok(read) => read,
+            Err(failure) => {
+                let is_same_switch = self.hub().switches() == switches;
+                let is_over = is_same_switch && !self.is_open_session(session.as_ref());
+                // That the session is gone can be the reason.
+                return if is_over && !cancel.is_cancelled() {
+                    Ok(None)
+                } else {
+                    Err(failure)
+                };
+            }
+        };
         let mut hub = self.hub();
         if hub.switches() != switches {
             // The user has asked for it in another session.
@@ -433,7 +480,40 @@ impl Files {
         if let Some(current) = current {
             self.remember(current, &file, kind, origin, moved);
         }
+        if let Some(made) = made {
+            made.stays();
+        }
+        // In this step: later, the file can be in another session, and this one still has
+        // the copy. It can also have no room for it.
+        if self.shared.own_copy.is_at(&file.path)
+            && let Some(place) = self.shared.own_copy.place.get()
+        {
+            place.keep(file.key().is_some());
+        }
         Ok(Some((file, true)))
+    }
+
+    /// Copies a file into the session when it is a copy that bigjson has stored in the
+    /// cache, or for another session.
+    fn copy_of_copy(
+        &self,
+        current: &Current,
+        path: &Path,
+        cancel: &Cancel,
+    ) -> Result<Option<NewCopy>, Failure> {
+        let is_elsewhere = self.is_copy(path)
+            && matches!(current.place_of(path), FilePlace::Path(_))
+            // It goes with the reading.
+            && !self.shared.own_copy.is_at(path);
+        // Without a folder for copies it can only stay where it is.
+        let Some(copies) = current.copies().filter(|_| is_elsewhere) else {
+            return Ok(None);
+        };
+        let path = copy_into(path, copies, cancel)?;
+        Ok(Some(NewCopy {
+            path,
+            is_needed: false,
+        }))
     }
 
     /// Whether this is what is open now. `None`: no session.
@@ -585,46 +665,71 @@ impl Files {
         kind: Option<FileKind>,
         cancel: &Cancel,
     ) -> Result<ReadAgain, Failure> {
-        let old = self.get(id)?;
-        // Of an open copy, the session has one of its own.
-        let path = old.path_in_session();
+        loop {
+            let (old, session, seat, path) = {
+                // All of one session: the file can be handed over to another one.
+                let _step = self.in_one_step();
+                let old = self.get(id)?;
+                // Of an open copy, the session has one of its own.
+                let (path, seat) = (old.path_in_session(), old.seat());
+                (old, self.current(), seat, path)
+            };
+            let session = session.as_ref();
+            let failure = match self.read_for((session, seat), &old, &path, kind, cancel) {
+                Ok(read) => return Ok(read),
+                Err(failure) => failure,
+            };
+            let _step = self.in_one_step();
+            if self.is_open_session(session) {
+                if let Some(current) = session {
+                    Self::is_still_open(current, &old);
+                }
+                return Err(failure);
+            }
+            // The session it was read for is gone, and that can be the reason. This one
+            // has nothing to do with the old folder any more.
+            if cancel.is_cancelled() {
+                return Err(failure);
+            }
+        }
+    }
+
+    /// The state of an open file that is at `path` now, for this session and its place
+    /// there.
+    fn read_for(
+        &self,
+        (session, seat): (Option<&Arc<Current>>, Option<Arc<Seat>>),
+        old: &File,
+        path: &Path,
+        kind: Option<FileKind>,
+        cancel: &Cancel,
+    ) -> Result<ReadAgain, Failure> {
         // A link can lie there now, so where it leads is checked again.
-        let real = self.shared.access.resolve(&path)?;
+        let real = self.shared.access.resolve(path)?;
         let given = Given {
             kind: kind.or(old.given.kind),
             ..old.given.clone()
         };
         let kind = kind.unwrap_or(old.kind);
-        let session = self.current();
         let reading = Reading {
-            id,
-            path: &path,
+            id: old.id,
+            path,
             real: &real,
             kind: Some(kind),
             given,
-            session: session.clone().zip(old.seat()),
+            session: session.cloned().zip(seat),
             is_anew: kind != old.kind,
         };
-        let read = self.read(reading, cancel).and_then(|(file, since)| {
-            let moved = match &session {
-                Some(current) => self.moved(current, &file, since, Some(cancel))?,
-                None => Moved::nothing(),
-            };
-            Ok((file, moved))
-        });
-        match read {
-            Ok((file, moved)) => Ok(ReadAgain {
-                file,
-                moved,
-                session,
-            }),
-            Err(failure) => {
-                if let Some(current) = &session {
-                    Self::is_still_open(current, &old);
-                }
-                Err(failure)
-            }
-        }
+        let (file, since) = self.read(reading, cancel)?;
+        let moved = match session {
+            Some(current) => self.moved(current, &file, since, Some(cancel))?,
+            None => Moved::nothing(),
+        };
+        Ok(ReadAgain {
+            file,
+            moved,
+            session: session.cloned(),
+        })
     }
 
     /// As [`start`](Self::start), for a file whose folder is watched already.

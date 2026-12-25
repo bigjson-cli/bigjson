@@ -643,6 +643,81 @@ fn a_file_that_is_being_opened_stays_out_of_the_other_session() {
     }
 }
 
+/// The file is handed over to the new session while it is read again for the old one.
+#[test]
+fn a_file_that_is_being_read_again_goes_on_in_the_new_session() {
+    let (hooks, gate, _open) = opening();
+    let server = two_sessions(hooks);
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let hello = indexed(&server);
+    gate.close();
+    let file = &hello["files"][0];
+    let request = other.send("file.reload", json!({ "file": file["id"] }));
+    wait_until("the file", || gate.waiting() == 1);
+    let new = tab.ask("session.create", from_open("new"))["session"]["id"].take();
+    // The one before is let go after the answer, and this waits for that.
+    tab.ask("session.open", to(&new));
+    gate.open();
+    let answer = other.answer(request);
+    assert_eq!(answer["file"]["id"], file["id"], "{answer}");
+    drop((tab, other));
+    let place = server.stop();
+    for name in ["a", "new"] {
+        let folder = folder_of(&place, name);
+        let state = state_in(&folder);
+        assert_eq!(names_in(&state), ["a.jsonl", "c.json"]);
+        assert_eq!(kept_in(&folder), keys_in(&state), "{name}");
+    }
+}
+
+/// The same with the opening of a file that the session before knows.
+#[test]
+fn a_file_that_is_being_opened_goes_on_in_the_new_session() {
+    let (hooks, gate, _open) = opening();
+    let place = Place::new();
+    place.write("b.json", "[1]");
+    let path = place.write("x.json", "[1]");
+    let place = place.start(&["--session", "a", "x.json"]).stop();
+    let away = place.path("away.json");
+    fs::rename(place.path("x.json"), &away).expect("it goes");
+    let server = place.start_with(&["--session", "a", "b.json"], hooks);
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    fs::rename(&away, server.path("x.json")).expect("it comes back");
+    gate.close();
+    let request = other.send("file.open", json!({ "path": path }));
+    wait_until("the file", || gate.waiting() == 1);
+    let new = tab.ask("session.create", from_open("new"))["session"]["id"].take();
+    // The one before is let go after the answer, and this waits for that.
+    tab.ask("session.open", to(&new));
+    gate.open();
+    let answer = other.answer(request);
+    assert_eq!(answer["file"]["name"], "x.json", "{answer}");
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(open(&hello), ["b.json", "x.json"]);
+    assert_eq!(hello["session"]["missing"], json!([]));
+}
+
+/// The keys of the files in a state.
+fn keys_in(state: &Value) -> Vec<String> {
+    let files = state["files"].as_array().expect("a list").iter();
+    let mut keys: Vec<_> = files
+        .map(|file| file["key"].as_str().expect("a key").to_owned())
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// The keys of the files that have a folder of indexes in a session.
+fn kept_in(session: &std::path::Path) -> Vec<String> {
+    let entries = fs::read_dir(session.join("indexes")).into_iter().flatten();
+    let names = entries.flatten().map(|entry| entry.file_name());
+    let mut names: Vec<_> = names
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
 /// A request that has begun before the switch still holds the session. Who opens it again
 /// waits for that, and is not told that another bigjson has it.
 #[test]
@@ -1346,4 +1421,212 @@ fn a_copying_that_is_cut_off_leaves_nothing() {
     assert_eq!(names_in(&state), ["a.json", "late.json"]);
     let hello = tab.ask("hello", json!({}));
     assert_eq!(open(&hello), ["a.json", "late.json"]);
+}
+
+/// The clean-up fails, too, and that is not what the user hears.
+#[test]
+fn the_first_reason_is_told() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        copy_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _open = OpenAtEnd(gate.clone());
+    let mut tab = server.tab();
+    drop_file(&server, &mut tab, "x.jsonl", "1\n2\n");
+    let request = tab.send("session.create", from_open("mine"));
+    wait_until("the copying", || gate.waiting() == 1);
+    let folder = folder_of(&server.place, "mine");
+    fs::remove_dir_all(&folder).expect("somebody deletes it");
+    fs::write(&folder, "").expect("a file");
+    gate.open();
+    let error = tab.answer(request);
+    assert_eq!(error["code"], "write_failed", "{error}");
+}
+
+// --------------------------------------------------- a session that is not saved
+
+/// The sessions `a` and `b`, and `late.json` in `a`, which cannot be written any more, by
+/// no user. Nothing is written by itself.
+fn unsaved() -> (Server, PathBuf) {
+    let server = two_sessions(Hooks {
+        clock: Some(Clock::new()),
+        ..Hooks::default()
+    });
+    let in_the_way = folder_of(&server.place, "a").join("session.jsonl.new");
+    fs::create_dir(&in_the_way).expect("a folder");
+    let late = server.write("late.json", "[1]");
+    server.tab().open(&late);
+    (server, in_the_way)
+}
+
+#[test]
+fn what_cannot_be_saved_is_not_left_without_a_question() {
+    let (server, in_the_way) = unsaved();
+    let (mut tab, hello) = server.greeted_tab();
+    let b = id_of(&mut tab, "b");
+    let all = ["a.jsonl", "c.json", "late.json"];
+    let new = |files: &str| json!({ "name": "new", "files": files });
+    // Asked again, it says so again.
+    for _ in 0..2 {
+        for (name, fields) in [
+            ("session.open", to(&b)),
+            ("session.open", to(&Value::Null)),
+            ("session.create", new("none")),
+            ("session.create", new("current")),
+        ] {
+            let request = tab.send(name, fields);
+            let error = tab.answer(request);
+            assert_eq!(error["code"], "busy", "{error}");
+            let message = error["message"].as_str().expect("text");
+            assert!(
+                message.starts_with("The session a cannot be saved: ")
+                    && message.ends_with(". Switch and lose what changed?"),
+                "{message}"
+            );
+        }
+    }
+    // Nothing has changed, and nobody was told anything.
+    let now = tab.ask("hello", json!({}));
+    assert_eq!(open(&now), all);
+    assert_eq!(now["session"]["id"], hello["session"]["id"]);
+    assert_eq!(
+        sorted(states(&mut tab)),
+        pairs(&[("a", "open"), ("b", "free")])
+    );
+    tab.settle();
+    assert!(!tab.waiting.iter().any(is_other), "{:?}", tab.names());
+    // When there is room again, nothing is lost.
+    fs::remove_dir(&in_the_way).expect("it goes");
+    tab.ask("session.open", to(&b));
+    let state = state_in(&folder_of(&server.place, "a"));
+    assert_eq!(names_in(&state), all);
+}
+
+#[test]
+fn what_cannot_be_saved_is_left_by_force() {
+    for name in ["session.open", "session.create"] {
+        let (server, _) = unsaved();
+        let mut tab = server.tab();
+        let b = id_of(&mut tab, "b");
+        let fields = if name == "session.open" {
+            by_force(&b)
+        } else {
+            json!({ "name": "new", "files": "current", "force": true })
+        };
+        tab.ask(name, fields);
+        // It was not told before.
+        let error = tab.event("error");
+        assert_eq!(error["code"], "write_failed", "{error}");
+        let state = state_in(&folder_of(&server.place, "a"));
+        assert_eq!(names_in(&state), ["a.jsonl", "c.json"]);
+    }
+}
+
+/// The thread of an index does not notice that its file was closed, because the disk does
+/// not answer. It could still write into the session.
+#[test]
+fn a_session_is_kept_until_its_indexes_have_ended() {
+    let gate = Gate::new();
+    let server = two_sessions(Hooks {
+        index_end_gate: Some(gate.clone()),
+        let_go_max: Some(std::time::Duration::from_millis(50)),
+        ..Hooks::default()
+    });
+    let _open = OpenAtEnd(gate.clone());
+    let mut tab = server.tab();
+    let (a, b) = (id_of(&mut tab, "a"), id_of(&mut tab, "b"));
+    wait_until("the indexes", || gate.waiting() == 2);
+    tab.ask("session.open", to(&b));
+    let request = tab.send("session.open", to(&a));
+    let error = tab.answer(request);
+    // No other bigjson has it.
+    assert_eq!(error["code"], "read_failed", "{error}");
+    let message = error["message"].as_str().expect("text");
+    assert!(message.contains("was open here just now"), "{message}");
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["session"]["id"], b);
+    gate.open();
+    wait_until("the session", || {
+        let mut tab = server.tab();
+        let request = tab.send("session.open", to(&a));
+        tab.answer(request)["session"]["id"] == a
+    });
+}
+
+// ------------------------------------------------- copies that lie in the cache
+
+/// Sends a file without opening it.
+fn upload(server: &Server, name: &str, content: &[u8]) -> PathBuf {
+    let answer = server.upload(name, content);
+    let answer: Value = serde_json::from_str(&answer.text()).expect("an answer");
+    PathBuf::from(answer["path"].as_str().expect("a path"))
+}
+
+/// A session was opened after the file was sent and before the page has opened it. The
+/// same happens with one from the list of recent files.
+#[test]
+fn a_copy_in_the_cache_is_copied_into_the_open_session() {
+    let server = Place::new().start(&[]);
+    let mut tab = server.tab();
+    let sent = upload(&server, "events.jsonl", b"1\n2\n");
+    let broken = upload(&server, "broken.json", b"\xff\xfe{\0}\0");
+    tab.ask("session.create", json!({ "name": "mine", "files": "none" }));
+    let folder = folder_of(&server.place, "mine");
+    let file = tab.open(&shown_path(&sent));
+    assert_eq!(file["name"], "events.jsonl");
+    let path = PathBuf::from(file["path"].as_str().expect("a path"));
+    assert!(path.starts_with(&folder), "{path:?}");
+    // What does not open leaves nothing.
+    let fields = json!({ "path": shown_path(&broken) });
+    assert_eq!(tab.refused("file.open", fields), "encoding");
+    assert_eq!(copies_in(&folder), [".jsonl", ".jsonl.name"]);
+    // Clearing the others takes nothing from it.
+    tab.ask("storage.clear", json!({ "what": "copies" }));
+    assert!(!sent.exists());
+    drop(tab);
+    let place = server.stop();
+    let state = state_in(&folder);
+    assert_eq!(state["files"][0]["origin"]["from"], "dropped");
+    let server = place.start(&["--session", "mine"]);
+    let hello = server.greeted_tab().1;
+    assert_eq!(open(&hello), ["events.jsonl"]);
+    assert_eq!(hello["session"]["missing"], json!([]));
+}
+
+/// A session can name a copy in the cache by its path.
+#[test]
+fn a_new_session_gets_a_copy_of_what_lies_in_the_cache() {
+    let place = Place::new();
+    let given = place.write("given.jsonl", "1\n2\n");
+    let server = place.start(&["--session", "one", "given.jsonl"]);
+    let place = server.stop().start(&[]);
+    let sent = upload(&place, "events.jsonl", b"1\n2\n");
+    let place = place.stop();
+    let one = folder_of(&place, "one");
+    let state = fs::read_to_string(one.join("session.jsonl")).expect("a state");
+    let text = |path: &str| json!(path).to_string();
+    let sent = shown_path(&sent);
+    assert!(state.contains(&text(&given)), "{state}");
+    let state = state.replace(&text(&given), &text(&sent));
+    fs::write(one.join("session.jsonl"), state).expect("it is written");
+
+    let server = place.start(&["--session", "one"]);
+    let mut tab = server.tab();
+    // It counts as a state that somebody else has written.
+    tab.ask("session.mend", json!({ "files": [sent], "how": "open" }));
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["files"][0]["path"], sent, "{hello}");
+    tab.ask("session.create", from_open("two"));
+    let folder = folder_of(&server.place, "two");
+    assert_eq!(copies_in(&folder), [".jsonl", ".jsonl.name"]);
+    let state = state_in(&folder);
+    assert_eq!(state["files"][0]["origin"]["from"], "dropped");
+    drop(tab);
+    let place = server.stop();
+    fs::remove_dir_all(place.data().join("cache")).expect("the cache");
+    let server = place.start(&["--session", "two"]);
+    let hello = server.greeted_tab().1;
+    assert_eq!(open(&hello), ["events.jsonl"]);
 }
