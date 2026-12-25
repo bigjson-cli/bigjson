@@ -6,7 +6,7 @@ This document describes the preview as built. It is for the people who port it t
 
 Run: `node design/mockup/serve.mjs`, then open `http://localhost:4173`. Tests: `npm test` in `design/mockup` (222 tests pass).
 
-Contents: 1 Layout · 2 Tokens · 3 Controls · 4 Data view · 5 Filter bar · 6 Schema check · 7 Editing · 8 Files · 9 Status bar · 10 Keyboard · 11 Wording · 12 Simulation · 13 Accessibility · 14 Modules · 15 Sessions · 16 Indexes · 17 Storage · 18 Keyboard, narrow windows, wording and roles of 15 to 17 · 19 Export with a query.
+Contents: 1 Layout · 2 Tokens · 3 Controls · 4 Data view · 5 Filter bar · 6 Schema check · 7 Editing · 8 Files · 9 Status bar · 10 Keyboard · 11 Wording · 12 Simulation · 13 Accessibility · 14 Modules · 15 Sessions · 16 Indexes · 17 Storage · 18 Keyboard, narrow windows, wording and roles of 15 to 17 · 19 Export with a query · 20 Stages.
 
 ---
 
@@ -1276,3 +1276,99 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 | Line below the preview | `role="status"` |
 
 **What the demo server shows.** It runs queries itself, by the same reference and the same cases as the program. The preview and the numbers are those of the samples. An export writes no file, as before; it answers with the numbers of outputs, of broken records and of those that were not finished. The queries that were used are kept in memory, by the rules of the filters.
+
+---
+
+## 20. Stages **[product]**
+
+Filters on filters, as a tree. What a stage and its rest are: [design document](2026-12-23-bigjson-design.md), section 8b. Where a container has no stage, nothing is new but the button `Next stage`: the chain and the panel come with the first stage and go with the last one.
+
+```text
+| STAGES 5                  | All records 2,000 › level == "error" 62 › api 29                 |
+| v All records       2,000 | [ filter bar                    29 match ] [Next stage] [Export…] |
+|   v level == "error"   62 |
+|     v api              29 |
+|         latency_ms > … … |
+|         the rest        … |
+|       service == "auth" … |
+```
+
+### The chain
+
+- A row above the filter bar: `All records`, then each stage down to the one on the screen, with `›` between them. Each part is a button with a label and a count, 22px high; its tooltip is the whole filter, or `The rest of FILTER`, at most 1,000 characters of it. The last one is marked. A label is cut with `…` at 180px.
+- **A count** that is not known shows `…`. It is known when the stage was on the screen with an empty bar and was counted to the end. That of `All records` is the number of records of the container, once that is indexed. A count is forgotten when the file changes, and when a filter of its chain does.
+- **When there is no room,** the parts between go into one button `…`, whose menu `Stages between` has their labels and counts; the top and the last two stay.
+- A click on a part shows that stage at the place where it was left, with an empty bar. A click on the last part empties the bar.
+- **While a stage is edited**, `Editing LABEL · Enter changes it, Esc leaves it` stands behind the chain, or below it when there is no room.
+
+### Next stage
+
+- The button stands between the filter and `Export…`, with the tooltip `Make this filter a stage (N)`. It is disabled while the bar is blank and while a stage is edited.
+- It makes what stands in the bar a stage below the one on the screen. A text that was not applied yet is applied first, and when that is refused nothing more happens. Then the bar is empty. The records stay where they are, because they are the same ones.
+- When there is a stage with this filter already, that one is shown.
+
+### The tree
+
+- A section `Stages` with their number, in the sidebar between the files and the fields. At most 35% of the height of the sidebar, then it scrolls. Rows of 26px, indented by 14px for each level, up to 6 levels.
+- The first row is `All records`. A rest stands directly behind its counterpart. The stage on the screen has a mark at the left edge.
+- **The label** is the name, else the filter; for a rest without a name `the rest`, when it stands beside its counterpart. Everywhere else, and when the counterpart is gone, it is `the rest of LABEL`. What turns the direction of a text, and control characters, are shown as `�`.
+- All rows are open at first. What the user closes stays closed as long as the page is open. When another stage comes on the screen, the rows above it open.
+- A click shows the stage. `More` at the right, which is seen when the pointer or the focus is in the row, opens a menu: `Show` · `Rename…` · `Edit the filter` · `The rest` | `Copy as one filter` | `Delete…`. `All records` has only `Show`. A menu or a dialog about a stage closes when that stage, or one above it, is changed or deleted.
+- **`Rename…`** opens a dialog. An empty name takes the name away. What the server refuses stands in the dialog.
+- **`Edit the filter`** shows the stage and puts its filter into the bar, which has the focus then. `Enter` changes the stage, its rest and everything below both; `Esc` and the `×` of the bar leave it as it was. A filter that is refused is told under the bar.
+- **`The rest`** shows the rest of the stage, and makes it when there is none. On a rest it leads to the counterpart.
+- **`Copy as one filter`** writes the chain down to the stage as one condition with the same records.
+- **`Delete…`** asks only when there are stages below. The rest of a deleted stage stays. When the stage on the screen goes, the nearest one above it is shown.
+
+### An empty stage
+
+In place of the records: `No records are left at this stage`, with the button `Back to LABEL` for the stage above. With a filter in the bar it is `No record matches the filter`, as before.
+
+### What else is different in a stage
+
+- `Show in context` in the menu of a line empties the bar and stays in the stage. With an empty bar it shows the record in the stage above, and its hint is `shows the stage above`.
+- The export dialog has the line `In All records › LABEL › LABEL` above `Where …`, which is left out when the bar is empty.
+- The field list and the suggested conditions stay those of the container.
+
+### Keyboard
+
+| Key | Where | Action | Dialog |
+|---|---|---|---|
+| `N` or `n` | global, not while typing | Next stage | yes |
+| `Ctrl Enter` / `⌘Enter` | filter bar | Apply, and make it a stage. With the completion list open: accept, as `Enter` does | yes |
+| `T` or `t` | global, not while typing | Go to the tree; nothing without a stage | yes |
+| `↑ ↓ Home End` | tree | Move | **no** |
+| `→` | tree | Open the row; when it is open, to the first row in it | **no** |
+| `←` | tree | Close the row; when it is closed or has none in it, to the row above it | **no** |
+| `Enter`, `Space` | tree | Show the stage | **no** |
+| `F2` | tree | `Rename…` | **no** |
+| `E` or `e` | tree | `Edit the filter` | **no** |
+| `Delete` | tree | `Delete…` | **no** |
+| `Shift F10`, the menu key | tree | Open the menu of the row | **no** |
+| `Esc` | tree, narrow window | Close the sidebar | **no** |
+
+A key that is held changes something only once. When a row with the focus goes, the next row that stays has it, else the one above; with the last stage it goes to the records.
+
+### Narrow windows
+
+At 900px and less the tree lies over the records with the sidebar: `T` opens the sidebar, and showing or editing a stage closes it. At 380px the chain keeps its top and its last two parts, with shorter labels.
+
+### Another tab
+
+The tree is the same in all tabs, and each has its own stage on the screen. A stage that another tab adds or renames is there at once. When another tab edits a stage of the chain, the records are read again.
+
+### Words that are not above
+
+`Stages` · `N more stages` (label of the `…` in the chain) · `The tree of stages` · `Make the filter a stage` · `Apply and make it a stage` (shortcuts dialog) · `Rename the stage` · `Name` · `Without a name it is shown by its filter` · `Cancel` · `Rename` · `Delete LABEL?` · `The stage below it is deleted too. The file stays as it is.` · `The N stages below it are deleted too. The file stays as it is.` · `Delete`. As toasts: `The stage LABEL was deleted in another tab` · `The filter of this stage was changed in another tab` · `The stages of this list are gone: the file has changed.` · `This stage is no longer there` · `The session has no room for the stages of N lists in FILE. They stay until bigjson ends.`
+
+### Roles
+
+| Element | Roles and attributes |
+|---|---|
+| Chain | `nav` with the label `Stages`; the last part has `aria-current="true"`; `›` is `aria-hidden` |
+| `…` in the chain | `aria-haspopup="menu"` |
+| Line while a stage is edited | `role="status"` |
+| Tree | `role="tree"`, labelled by its heading; rows `role="treeitem"` with `aria-level`, `aria-posinset`, `aria-setsize`, `aria-expanded` where there are rows in it, `aria-current="true"` on the stage on the screen, and a label such as `errors, 62 records` or `errors, count not known`. One row is in the tab order; `More` is not |
+| What a rename is refused for | `role="alert"` |
+
+**What the demo server shows.** It keeps trees by the rules of the program and answers with the same codes; the filters of a chain are tested one after the other. It knows no `$key`.

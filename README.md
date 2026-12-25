@@ -7,7 +7,7 @@ one at a time or in bulk. It is one Rust program.
 ## State
 
 In development. Version 0.1, the read-only viewer, the filter and export of version
-0.2, and sessions and field indexes are built but not published yet: there is
+0.2, sessions, field indexes and stages are built but not published yet: there is
 nothing to install from npm.
 To run it, build it as under "For contributors".
 
@@ -71,10 +71,50 @@ describes the whole language.
 a JSON array. A JSON array leaves broken records out and says how many. With
 `--read-only` there is only the download.
 
+## Stages
+
+A stage is a filter on what the filter before it has left. So you can narrow a file
+step by step, go back to any step, and start another way from there:
+
+```text
+All records                      2,000
+└─ level == "error"                 62
+   ├─ service == "api"              29
+   └─ the rest                      33
+```
+
+Apply a filter and press `N`, or `Next stage` beside the filter. The filter becomes a
+stage, the input is empty again, and the next filter searches only the records of that
+stage. `Ctrl Enter` (`⌘ Enter` on a Mac) applies and makes the stage in one step. The
+line above the filter shows the way from `All records` to where you are: click a part
+to go back to it. The panel `Stages` in the sidebar shows all of them as a tree; `T`
+goes there. In its menu you can rename a stage, edit its filter, which changes
+everything below it, too, and delete it. The export writes the records of the stage on
+the screen.
+
+**The rest** of a stage, in the same menu, has the records that its filter did not
+match. So you can put one kind of record after the other aside until nothing is left.
+It is not the same as `not (…)`: a broken line has no `level`, so neither
+`level == "error"` nor `not (level == "error")` finds it, and a filter cannot look into
+a record above 64 MiB at all. The rest has both, so a stage and its rest are always all
+records of the stage above.
+
+`Copy as one filter` gives a stage, with all stages above it, as one condition that you
+can use anywhere.
+
+- Each file, and each list inside a JSON document, has a tree of its own, with at most
+  500 stages, 20 below each other. A count that is not known yet shows `…` until you
+  look at the stage.
+- **Stages are kept in a [session](#sessions)**, with their names and the place in each,
+  also after a crash. Without a session they are there until you close the file or
+  bigjson ends.
+- A session has room for about 32 MB of stages, filters and places. When there are more,
+  the page says so, and what has no room stays only until bigjson ends.
+
 ## Sessions
 
-A session is a named piece of work. It remembers the open files, their filters, the
-places you were at, the filter history and the indexes, so you can go on where you
+A session is a named piece of work. It remembers the open files, their filters and
+stages, the places you were at, the filter history and the indexes, so you can go on where you
 stopped, also after a crash. Without one, bigjson remembers only recent files, recent
 filters and the look of the page.
 
