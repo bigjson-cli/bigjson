@@ -340,7 +340,7 @@ function openExport(session: Session, place: Place): void {
   let isFailed = false;
 
   const matched = () => amountOf(place)?.records ?? 0;
-  const dim = () => preview.classList.toggle('stale', isWrongQuery() || isFailed);
+  const dim = () => preview.classList.toggle('stale', isBlocked() || isFailed);
 
   /**
    * A newer call is the only way to stop the last preview of the session. This one fails when

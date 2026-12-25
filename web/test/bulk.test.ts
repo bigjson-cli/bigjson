@@ -674,6 +674,12 @@ it('the value must be JSON', async () => {
   expect([enabled(), note().hidden]).toEqual([[false, false], false]);
   value('"abc"');
   expect([enabled(), note().hidden]).toEqual([[true, true], true]);
+  // Without a value no preview can be made, so what stands there is dimmed.
+  const isStale = () => one('pre.preview').classList.contains('stale');
+  value('');
+  expect(isStale()).toBe(true);
+  value('"abc"');
+  expect(isStale()).toBe(false);
   await click('Export');
   expect(exports()[0]?.missing).toEqual({ value: '"abc"' });
 });
