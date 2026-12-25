@@ -1,12 +1,9 @@
 // The query language of the demo server, part 1: text -> pieces (Queries reference,
 // section 2). It is written from the reference, and not from the program: only then does a
 // case that both pass say something.
-//
-// Where it differs from the program: patterns are those of the browser. `\d`, `\w` and `\b`
-// are ASCII, `.` also stops at `\r`, and what only Rust knows, such as `(?i)` or `\z`, is not
-// valid. A search cannot be stopped.
 import type { TextRange, Token, TokenKind } from '../../protocol/index.ts';
 import { QUERY_PATTERNS } from '../limits.ts';
+import { readPattern } from './pattern.ts';
 
 /** Why a text is no query, or gives no columns. The places count UTF-16 units. */
 export class QueryError extends Error {
@@ -96,51 +93,6 @@ function readEscape(text: string, at: number): { value: string | null; end: numb
 }
 
 // ---------------------------------------------------------------- patterns
-
-const NOT_VALID = 'This regular expression is not valid';
-/** Signs that the flag `u` lets nobody escape, and the program does. */
-const ESCAPED_SIGN = /[!"#%&',\-:;=@_`~]/;
-
-/** A pattern of the program in the way of the browser, or the message why it is none. */
-export function readPattern(source: string, flags: string): RegExp | string {
-  const other = [...flags].find((flag) => !'imsx'.includes(flag));
-  if (other) return `The flag "${other}" is not supported. Use i, m, s or x`;
-  if (new Set(flags).size < flags.length) return NOT_VALID;
-  const isSpaced = flags.includes('x');
-  let isInClass = false;
-  let written = '';
-  for (let at = 0; at < source.length; at++) {
-    const char = source[at] as string;
-    if (char === '\\') {
-      at += 1;
-      const next = source[at] ?? '';
-      if (/[0-9]/.test(next)) return 'Back-references such as \\1 are not supported';
-      const isSign = ESCAPED_SIGN.test(next) || (isSpaced && next === ' ');
-      written += isSign ? `\\x${next.charCodeAt(0).toString(16)}` : `\\${next}`;
-    } else if (isSpaced && /\s/.test(char)) {
-      // It means nothing.
-    } else if (isSpaced && char === '#') {
-      const end = source.indexOf('\n', at);
-      at = end < 0 ? source.length : end;
-    } else {
-      if (char === '[') isInClass = true;
-      if (char === ']') isInClass = false;
-      if (!isInClass && /^\(\?<?[=!]/.test(source.slice(at, at + 4))) {
-        return 'Look-around such as (?=…) is not supported';
-      }
-      written += char;
-      if (!isInClass && source.startsWith('(?P<', at)) {
-        written += '?<';
-        at += 3;
-      }
-    }
-  }
-  try {
-    return new RegExp(written, `${flags.replace('x', '')}u`);
-  } catch {
-    return NOT_VALID;
-  }
-}
 
 /** Where the body of a pattern ends, or -1. A slash inside `[…]` does not end it. */
 function endOfPattern(text: string, at: number): number {

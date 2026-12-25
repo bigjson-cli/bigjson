@@ -13,11 +13,16 @@ import type { Kind } from './parser.ts';
 /** A number of a record. */
 export class WrittenNumber {
   readonly written: string;
+  #value: NumberValue | undefined;
   constructor(written: string) {
     this.written = written;
   }
-  get value(): NumberValue {
-    return numberOf(this.written);
+  read(budget: Budget): NumberValue {
+    if (this.#value === undefined) {
+      budget.read(this.written);
+      this.#value = numberOf(this.written);
+    }
+    return this.#value;
   }
 }
 
@@ -28,11 +33,16 @@ export class WrittenText {
   constructor(written: string) {
     this.written = written;
   }
-  get text(): string {
-    this.#text ??= wellFormed(JSON.parse(this.written) as string);
+  read(budget: Budget): string {
+    if (this.#text === undefined) {
+      budget.read(this.written);
+      this.#text = decode(this.written);
+    }
     return this.#text;
   }
 }
+
+const decode = (written: string): string => wellFormed(JSON.parse(written) as string);
 
 /** A list. `written` is there when it is one of the record. */
 export class List {
@@ -82,9 +92,17 @@ function depthAround(values: Iterable<Value>): number {
 /** Thrown when a record breaks a limit. */
 export class Stop extends Error {}
 
-/** The steps of work that are left for a record (Queries reference, 14.1). */
+/** Texts from this length on are remembered with their characters. */
+const LONG_TEXT = 256;
+/** Most characters that are remembered. */
+const KNOWN_CHARACTERS = 4_000_000;
+
+/** The work on one record: the steps that are left for it (Queries reference, 14.1). */
 export class Budget {
   #left = QUERY_STEPS;
+  /** The characters of long texts, or `null` when each is one unit: `r.s[i]` for each `i`. */
+  readonly #characters = new Map<string, string[] | null>();
+  #known = 0;
 
   spend(steps: number): void {
     this.#left -= steps;
@@ -94,6 +112,23 @@ export class Budget {
   /** For a text that is read through. */
   read(text: string): void {
     this.spend(Math.ceil(text.length / 1024));
+  }
+
+  /** The characters of a text. `null`: they are its units. */
+  charactersOf(text: string): string[] | null {
+    if (text.length < LONG_TEXT) return PAIR.test(text) ? Array.from(text) : null;
+    let characters = this.#characters.get(text);
+    if (characters === undefined) {
+      this.read(text);
+      characters = PAIR.test(text) ? Array.from(text) : null;
+      this.#known += text.length;
+      if (this.#known > KNOWN_CHARACTERS) {
+        this.#characters.clear();
+        this.#known = text.length;
+      }
+      this.#characters.set(text, characters);
+    }
+    return characters;
   }
 
   /** For a text that will be made. Ask before: it can be larger than the memory. */
@@ -106,10 +141,7 @@ export class Budget {
 
 /** What a value is, whatever way it is written. */
 export function plain(value: Value, budget: Budget): Plain {
-  if (value instanceof WrittenNumber) return value.value;
-  if (!(value instanceof WrittenText)) return value;
-  budget.read(value.written);
-  return value.text;
+  return value instanceof WrittenNumber || value instanceof WrittenText ? value.read(budget) : value;
 }
 
 export const isNumber = (value: Value): value is NumberValue =>
@@ -189,14 +221,14 @@ function buildValue(json: string): Value {
     } else if (char === '"') {
       const end = endOfText(json, at);
       const written = json.slice(at, end);
-      const text = written.includes('\\') ? new WrittenText(written) : written.slice(1, -1);
+      const hasEscape = written.includes('\\');
       at = end;
       if (around?.members && around.name === null) {
-        around.name = typeof text === 'string' ? text : text.text;
+        around.name = hasEscape ? decode(written) : written.slice(1, -1);
         at += 1; // the colon
         continue;
       }
-      value = text;
+      value = hasEscape ? new WrittenText(written) : written.slice(1, -1);
     } else {
       LITERAL.lastIndex = at;
       const written = LITERAL.exec(json)?.[0] as string;
@@ -251,20 +283,24 @@ export function orderOf(left: Value, right: Value, budget: Budget): number | und
   if (isNumber(a) && isNumber(b)) return orderOfNumbers(a, b);
   if (typeof a !== 'string' || typeof b !== 'string') return undefined;
   budget.read(a);
+  budget.read(b);
   return orderOfTexts(a, b);
 }
 
 const PAIR = /[\u{10000}-\u{10ffff}]/u;
 
+/** So many units are compared at once. */
+const PIECE = 4_096;
+
 /** By code points: a half of a pair comes behind U+E000 to U+FFFF. */
 function orderOfTexts(a: string, b: string): number {
-  if (!PAIR.test(a) && !PAIR.test(b)) return a < b ? -1 : Number(a > b);
-  const both = Math.min(a.length, b.length);
-  for (let at = 0; at < both; at++) {
-    const [x, y] = [a.charCodeAt(at), b.charCodeAt(at)];
-    if (x !== y) return rankOf(x) - rankOf(y);
-  }
-  return a.length - b.length;
+  if (a === b) return 0;
+  let at = 0;
+  while (a.slice(at, at + PIECE) === b.slice(at, at + PIECE)) at += PIECE;
+  while (a[at] === b[at]) at += 1;
+  // The end of a text comes before everything.
+  if (at >= a.length || at >= b.length) return a.length - b.length;
+  return rankOf(a.charCodeAt(at)) - rankOf(b.charCodeAt(at));
 }
 
 function rankOf(unit: number): number {
@@ -275,11 +311,12 @@ function rankOf(unit: number): number {
 // -------------------------------------------------------------- characters
 
 /** How many characters a text has. */
-export const lengthOf = (text: string): number => (PAIR.test(text) ? Array.from(text).length : text.length);
+export const lengthOf = (text: string, budget: Budget): number =>
+  budget.charactersOf(text)?.length ?? text.length;
 
 /** The characters from a place up to another one. Both are in the text. */
-export const charactersOf = (text: string, from: number, to: number): string =>
-  PAIR.test(text) ? Array.from(text).slice(from, to).join('') : text.slice(from, to);
+export const partOf = (text: string, from: number, to: number, budget: Budget): string =>
+  budget.charactersOf(text)?.slice(from, to).join('') ?? text.slice(from, to);
 
 // ------------------------------------------------------------ writing JSON
 
@@ -405,8 +442,12 @@ export function isOfKind(value: Value, kind: Kind, json: JsonWriter, budget: Bud
       return read instanceof Members;
     case 'empty':
       if (read instanceof List) return read.items.length === 0;
-      if (read instanceof Members) return [...read.members.values()].every((member) => member === undefined);
-      return read === '';
+      if (!(read instanceof Members)) return read === '';
+      for (const member of read.members.values()) {
+        budget.spend(1);
+        if (member !== undefined) return false;
+      }
+      return true;
     case 'unique': {
       if (!(read instanceof List)) return false;
       const written = read.written === undefined ? readJson(json.write(read).text)?.value : read;
@@ -414,7 +455,8 @@ export function isOfKind(value: Value, kind: Kind, json: JsonWriter, budget: Bud
     }
     default:
       if (typeof read !== 'string') return false;
-      budget.read(read);
+      // As for a text that is made: `json` reads all of it, and more slowly than a search.
+      budget.make(read.length);
       return STRICT[kind]?.(read) ?? has(kind, read);
   }
 }
@@ -423,7 +465,7 @@ export function isOfKind(value: Value, kind: Kind, json: JsonWriter, budget: Bud
 function isUnique(items: readonly Value[], budget: Budget): boolean {
   const alike = new Map<string, Value[]>();
   for (const item of items) {
-    const key = likenessOf(plain(item, budget));
+    const key = contentOf(item, budget);
     const others = alike.get(key) ?? [];
     if (others.some((other) => isEqual(item, other, budget))) return false;
     others.push(item);
@@ -432,10 +474,35 @@ function isUnique(items: readonly Value[], budget: Budget): boolean {
   return true;
 }
 
-/** The same for all values that are equal. */
-function likenessOf(value: Plain): string {
-  if (typeof value === 'string') return `text ${value}`;
-  if (isNumber(value)) return `number ${doubleOf(value)}`;
-  if (value instanceof List) return `list ${value.items.length}`;
-  return value instanceof Members ? `object ${value.members.size}` : String(value);
+/** A text that is the same for all values that are equal. Of whole numbers it has the double. */
+function contentOf(value: Value, budget: Budget): string {
+  const parts: string[] = [];
+  /** What is left to write, the next one at the end. Not a call for each level: see `buildValue`. */
+  const rest: ({ text: string } | { value: Value })[] = [{ value }];
+  for (let next = rest.pop(); next; next = rest.pop()) {
+    if ('text' in next) {
+      parts.push(next.text);
+      continue;
+    }
+    budget.spend(1);
+    const read = plain(next.value, budget);
+    if (read instanceof List) {
+      parts.push('[');
+      rest.push({ text: ']' });
+      for (const item of read.items.toReversed()) rest.push({ text: ',' }, { value: item });
+    } else if (read instanceof Members) {
+      parts.push('{');
+      rest.push({ text: '}' });
+      const members = [...read.members].sort(([a], [b]) => (a < b ? 1 : -1));
+      for (const [name, member] of members) {
+        rest.push({ text: ',' }, { value: member }, { text: `${JSON.stringify(name)}:` });
+      }
+    } else if (typeof read === 'string') {
+      budget.make(read.length);
+      parts.push(JSON.stringify(read));
+    } else {
+      parts.push(isNumber(read) ? String(doubleOf(read)) : String(read));
+    }
+  }
+  return parts.join('');
 }

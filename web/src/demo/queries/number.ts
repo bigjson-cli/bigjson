@@ -32,7 +32,10 @@ const PARTS = /^([+-]?)([0-9]*)\.?([0-9]*)(?:[eE]([+-]?[0-9]+))?$/;
 export function numberOf(text: string): NumberValue {
   const [, sign = '', whole = '', fraction = '', power = '0'] = PARTS.exec(text) ?? [];
   const all = (whole + fraction).replace(/^0+/, '');
-  const digits = all.replace(/0+$/, '');
+  // Not with `/0+$/`: that looks at each row of zeros again and again.
+  let end = all.length;
+  while (all[end - 1] === '0') end -= 1;
+  const digits = all.slice(0, end);
   if (digits === '') return 0n;
   // The number is `digits` with so many zeros behind it.
   const zeros = Number(power) - fraction.length + all.length - digits.length;

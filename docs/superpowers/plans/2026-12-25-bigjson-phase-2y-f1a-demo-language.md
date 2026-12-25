@@ -23,7 +23,7 @@ Files, all in `web/`: new `src/demo/queries/{lexer,parser,number,values,run,tabl
 - **The JSON of a made value is worked out once.** The same list can stand in a value 2^40 times (`[a, a]`, again and again). Each list keeps its text and its size while a record is written, so the limit is met after 25 levels and not after 64 MiB of pieces.
 - **`write` is made of `openExport`**, which gives the texts of one record at a time. The preview of package f1b needs it.
 - **The kinds `date`, `date-time` and `ipv4` are not those of `evaluate.ts`**: these are the kinds of the preview, and queries have those of the product (Conditions reference, 14.7 and 14.8).
-- **Patterns** are read with the flag `u`, so that a character is a code point. `x`, `(?P<a>…)` and an escaped sign that needs none, such as `\-`, are written in the way of the browser first. What is left of the syntax of Rust is an error or means what the browser means.
+- **Patterns** are read by a reader of their own, `src/demo/queries/pattern.ts`, as the crate `regex` reads them, and written anew for the browser (after the review; the map does not name this file). What cannot be the same is "not valid"; the list stands at `readPattern`.
 
 ## Task 1: read
 
@@ -60,3 +60,20 @@ Files: `src/demo/queries/{number,values,run,table}.ts`, `test/demo-queries.test.
 | `deep records are handed on and compared` (added) | 100,000 lists around each other in the file | written as they are; equal to themselves |
 
 Commit: `feat: run queries in the demo server`
+
+## Task 3: after the review
+
+Files: `src/demo/queries/`, new `src/demo/queries/pattern.ts`, `test/demo-queries.test.ts`. `main` was merged for the repaired reference and its 917 cases, as the coordinator said.
+
+| Test | Input | Result |
+|---|---|---|
+| `what grows without an end is stopped` | one test for each query | `failed`, by the steps |
+| `only what is looked at takes steps` | `find`, `some`, `every`, `includes` for each of 4,000 items | `4000` |
+| `many different items are unique` | 20,000 objects | `true`; with one twice `false` |
+| `work is not done again and again` | long numbers, `$bytes`, characters by their place | the result |
+| `texts are ordered by their characters` | texts that differ at their end | in order |
+| `a search without room fails for its record alone` | `/^(a\|b)*$/` on 10 million characters | `failed`; the next record is there |
+| `many names are read at once` | a function with 30,000 names | the message |
+| `patterns`: three tests | what the crate refuses; searches where the browser alone differs; what cannot be the same | as the crate, tried out with it |
+
+Commit: `fix: bound the work of queries and read patterns as the program does in the demo server`

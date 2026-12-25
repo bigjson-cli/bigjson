@@ -2,6 +2,7 @@
 // reference, sections 5 to 10), and a whole export (sections 12 to 14).
 import type { Fields } from '../../transport.ts';
 import { FORMATS } from '../evaluate.ts';
+import { Refusal } from '../handler.ts';
 import { QUERY_OUTPUT_BYTES, QUERY_STEPS } from '../limits.ts';
 import { utf8Length } from '../text.ts';
 import { QueryError } from './lexer.ts';
@@ -32,7 +33,6 @@ import {
 import { type Column, cellOf, columnsOf, headOf, LINE_ENDS, rowOf, type TableForm } from './table.ts';
 import {
   Budget,
-  charactersOf,
   isEmpty,
   isEqual,
   isNumber,
@@ -44,6 +44,7 @@ import {
   Members,
   orderOf,
   type Plain,
+  partOf,
   plain,
   readJson,
   Stop,
@@ -64,6 +65,8 @@ export interface QueryRecord {
 /** What the functions of a query work with, for one record. */
 interface Context {
   record: QueryRecord;
+  /** The size of the record. */
+  bytes: bigint;
   /** The values of the names that hold, from the outside. */
   names: Value[];
   budget: Budget;
@@ -100,7 +103,7 @@ function buildNode(node: Node): Run {
     case 'key':
       return ({ record }) => record.key;
     case 'bytes':
-      return ({ record }) => BigInt(utf8Length(record.text));
+      return ({ bytes }) => bytes;
     case 'name': {
       const { place } = node;
       return ({ names }) => names[place];
@@ -317,8 +320,12 @@ function buildLink(link: Link): RunLink {
       const method = EACH[link.name];
       return (value, context) => {
         if (!(value instanceof List)) return undefined;
-        context.budget.spend(value.items.length);
-        return method(value.items, (item, at) => call([item, BigInt(at)], context), context);
+        const ask = (item: Value, at: number) => {
+          // Here and not for the whole list: `find` can stop at the first one.
+          context.budget.spend(1);
+          return call([item, BigInt(at)], context);
+        };
+        return method(value.items, ask, context);
       };
     }
     case 'reduce': {
@@ -352,8 +359,7 @@ function memberOf(value: Value, name: string, budget: Budget): Value {
   if (value instanceof List) return BigInt(value.items.length);
   const text = plain(value, budget);
   if (typeof text !== 'string') return undefined;
-  budget.read(text);
-  return BigInt(lengthOf(text));
+  return BigInt(lengthOf(text, budget));
 }
 
 function itemAt(value: Value, position: Value, budget: Budget): Value {
@@ -369,8 +375,7 @@ const placeOf = (value: Plain): number | undefined => (isNumber(value) ? positio
 /** `undefined` for a value that is no text, and for a place outside of it. */
 function characterAt(value: Plain, place: number, budget: Budget): string | undefined {
   if (typeof value !== 'string') return undefined;
-  budget.read(value);
-  return charactersOf(value, place, place + 1) || undefined;
+  return partOf(value, place, place + 1, budget) || undefined;
 }
 
 const EACH: Record<
@@ -407,6 +412,16 @@ const ofTexts =
     return method(value, texts, budget);
   };
 
+/** How often a text has another one that is not empty. It takes a step for each. */
+function countOf(text: string, part: string, budget: Budget): number {
+  let count = 0;
+  for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length)) {
+    budget.spend(1);
+    count += 1;
+  }
+  return count;
+}
+
 /** Texts with another one between them. */
 function join(texts: readonly string[], between: string, budget: Budget): string {
   let length = between.length * Math.max(texts.length - 1, 0);
@@ -440,7 +455,6 @@ const METHODS: Record<MethodName, Method> = {
   includes: (value, args, context) => {
     if (!(value instanceof List))
       return ofTexts((text, [part = '']) => text.includes(part))(value, args, context);
-    context.budget.spend(value.items.length);
     return value.items.some((item) => isEqual(item, args[0], context.budget));
   },
   at: (value, [position], { budget }) => {
@@ -448,7 +462,7 @@ const METHODS: Record<MethodName, Method> = {
     if (place === undefined) return undefined;
     if (value instanceof List) return value.items[place < 0 ? value.items.length + place : place];
     if (typeof value !== 'string') return undefined;
-    const from = place < 0 ? lengthOf(value) + place : place;
+    const from = place < 0 ? lengthOf(value, budget) + place : place;
     return from < 0 ? undefined : characterAt(value, from, budget);
   },
   slice: (value, args, { budget }) => {
@@ -459,11 +473,10 @@ const METHODS: Record<MethodName, Method> = {
       return new List(value.items.slice(...range));
     }
     if (typeof value !== 'string') return undefined;
-    budget.read(value);
-    const range = rangeOf(lengthOf(value), args, budget);
+    const range = rangeOf(lengthOf(value, budget), args, budget);
     if (!range) return undefined;
     budget.make(range[1] - range[0]);
-    return charactersOf(value, ...range);
+    return partOf(value, ...range, budget);
   },
   concat: (value, args, context) => {
     if (!(value instanceof List)) return undefined;
@@ -488,27 +501,28 @@ const METHODS: Record<MethodName, Method> = {
   toUpperCase: changed((text) => text.toUpperCase()),
   trim: changed((text) => text.trim()),
   split: ofTexts((text, [between = ''], budget) => {
-    const parts = between === '' ? Array.from(text) : text.split(between);
-    budget.spend(parts.length);
     budget.make(text.length);
-    return new List(parts);
+    budget.spend(between === '' ? lengthOf(text, budget) : countOf(text, between, budget));
+    return new List(between === '' ? (budget.charactersOf(text) ?? text.split('')) : text.split(between));
   }),
   replaceAll: ofTexts((text, [part = '', other = ''], budget) => {
     // An empty text stands before each character and at the end.
-    const parts = part === '' ? ['', ...Array.from(text), ''] : text.split(part);
-    budget.spend(parts.length);
-    return part === '' && text === '' ? other : join(parts, other, budget);
+    const count = part === '' ? lengthOf(text, budget) + 1 : countOf(text, part, budget);
+    budget.make(text.length + count * Math.max(other.length - part.length, 0));
+    if (part !== '') return text.split(part).join(other);
+    budget.spend(count);
+    return other + (budget.charactersOf(text) ?? text.split('')).map((char) => char + other).join('');
   }),
   padStart: (value, args, { budget }) => {
     const most = placeOf(plain(args[0], budget));
     const text = plain(argumentOr(' ', args, 1), budget);
     if (typeof value !== 'string' || most === undefined || typeof text !== 'string') return undefined;
-    const lacks = most - lengthOf(value);
+    const lacks = most - lengthOf(value, budget);
     if (lacks <= 0 || text === '') return value;
     budget.make(lacks + value.length);
-    const characters = lengthOf(text);
+    const characters = lengthOf(text, budget);
     const whole = text.repeat(Math.floor(lacks / characters));
-    return whole + charactersOf(text, 0, lacks % characters) + value;
+    return whole + partOf(text, 0, lacks % characters, budget) + value;
   },
 };
 
@@ -550,7 +564,8 @@ const FUNCTIONS: Record<FunctionName, Call> = {
     const read = plain(value, budget);
     if (typeof read === 'boolean') return read ? 1n : 0n;
     if (typeof read !== 'string') return isNumber(read) ? value : undefined;
-    budget.read(read);
+    // Each digit counts, so this is slower than a search.
+    budget.make(read.length);
     const text = read.trim();
     const number = FORMATS.numeric?.(text) ? numberOf(text) : undefined;
     return number && !Number.isFinite(doubleOf(number)) ? undefined : number;
@@ -573,7 +588,8 @@ const FUNCTIONS: Record<FunctionName, Call> = {
   'JSON.parse': ([value], { budget }) => {
     const text = plain(value, budget);
     if (typeof text !== 'string') return undefined;
-    budget.read(text);
+    // More than for a search: each value in it is made.
+    budget.spend(Math.ceil(text.length / 16));
     return readJson(text)?.value;
   },
   'JSON.stringify': ([value], { budget, json }) => {
@@ -635,7 +651,10 @@ export interface OpenExport {
   textOf(outputs: readonly string[]): string;
 }
 
-/** Throws a `QueryError` when the query cannot be read, or gives no columns for a table. */
+/**
+ * Throws a `QueryError` when the query cannot be read, or gives no columns for a table, and then a
+ * `Refusal` when what stands for values that are not there is no JSON.
+ */
 export function openExport(settings: ExportSettings): OpenExport {
   const { format, query = '', missing = 'omit', guard = true, excel = false } = settings;
   if (isAll(query)) return openWithoutQuery(format);
@@ -695,7 +714,7 @@ function openWithoutQuery(format: ExportSettings['format']): OpenExport {
 /** The value that stands for one that is not there. */
 function missingOf(text: string): { value: Value; json: string } {
   const read = readJson(text);
-  if (!read) throw new Error('The value must be JSON: text needs double quotes');
+  if (!read) throw new Refusal('bad_request', 'The value must be JSON: text needs double quotes');
   const json = new JsonWriter(null, QUERY_OUTPUT_BYTES, new Budget()).write(read.value).text;
   return { value: read.value, json };
 }
@@ -709,14 +728,16 @@ function runOn(
   missing: string | null,
   write: Write,
 ): Outcome {
-  if (record.text.length > RECORD_BYTES || utf8Length(record.text) > RECORD_BYTES) return 'failed';
+  if (record.text.length > RECORD_BYTES) return 'failed';
+  const bytes = utf8Length(record.text);
+  if (bytes > RECORD_BYTES) return 'failed';
   const read = readJson(record.text);
   if (!read) return 'broken';
   const budget = new Budget();
   // No text that a query makes can be larger: it takes a step for each 32 bytes.
   const json = new JsonWriter(null, QUERY_STEPS * 32, budget);
   try {
-    const outputs = run(read.value, { record, names: [], budget, json });
+    const outputs = run(read.value, { record, bytes: BigInt(bytes), names: [], budget, json });
     const writer = new JsonWriter(missing, QUERY_OUTPUT_BYTES, budget);
     const texts: string[] = [];
     let left = QUERY_OUTPUT_BYTES;
@@ -729,11 +750,18 @@ function runOn(
     }
     return texts;
   } catch (error) {
-    // A `RangeError`: the browser has no room for a text or a list. That is a limit too.
-    if (error instanceof Stop || error instanceof RangeError) return 'failed';
+    if (error instanceof Stop || hasNoRoom(error)) return 'failed';
     throw error;
   }
 }
+
+/**
+ * Whether the browser had no room for a text or a list, or no stack for a search. That is a limit
+ * too, although the program has another one (see `readPattern`). Firefox has an error of its own
+ * for the stack.
+ */
+const hasNoRoom = (error: unknown): boolean =>
+  error instanceof RangeError || (error instanceof Error && error.name === 'InternalError');
 
 /** A whole export, in memory. */
 export interface Written {

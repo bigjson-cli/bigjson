@@ -392,6 +392,7 @@ class Parser {
   #namesOfFunction(): Lexeme[] {
     const isInBrackets = this.#take('(') !== null;
     const names: Lexeme[] = [];
+    const texts = new Set<string>();
     do {
       const name = this.#next;
       if (name?.kind !== 'word') this.#fail(PLAIN_NAMES);
@@ -399,9 +400,8 @@ class Parser {
       if (STATEMENTS.has(text)) this.#fail(noStatements(text));
       if (RESERVED.has(text)) this.#fail(`"${text}" cannot be a name`);
       if (!canBeName(text)) this.#fail(PLAIN_NAMES);
-      if (names.some((other) => other.text === text)) {
-        this.#fail(`This function has the name "${text}" twice`);
-      }
+      if (texts.has(text)) this.#fail(`This function has the name "${text}" twice`);
+      texts.add(text);
       names.push(name);
       this.#at += 1;
     } while (isInBrackets && this.#take(','));
@@ -567,12 +567,17 @@ class Parser {
     return { type: 'method', name, args: this.#arguments(word, name, METHODS[name]), ...range() };
   }
 
-  /** The arguments in their brackets. They are read before they are counted. */
-  #arguments(word: TextRange, name: string, wanted: Signature): Node[] {
+  /**
+   * The arguments in their brackets. They are read before they are counted. `places` gets where
+   * they stand, with the parentheses around them.
+   */
+  #arguments(word: TextRange, name: string, wanted: Signature, places: TextRange[] = []): Node[] {
     return this.#within('(', ')', () => {
       const args: Node[] = [];
       while (this.#symbol !== ')') {
+        const start = this.#next?.start ?? 0;
         args.push(this.#value());
+        places.push({ start, end: this.#last.end });
         if (!this.#take(',')) break;
       }
       if (this.#symbol === ')') this.#count(word, name, wanted, args.length);
@@ -753,26 +758,21 @@ class Parser {
       this.#fail(`Unknown function "${name}".${hintFor(name, Object.keys(FUNCTIONS))}`, words);
     }
     this.#at += length;
-    const open = this.#at;
-    const args = this.#arguments(words, name, FUNCTIONS[name]);
+    const places: TextRange[] = [];
+    const args = this.#arguments(words, name, FUNCTIONS[name], places);
     const range = { start: word.start, end: this.#last.end };
     if (name !== 'is') return { type: 'call', name, args, ...range };
     const [value, kind] = args as [Node, Node];
-    return { type: 'is', value, kind: this.#kind(kind, open), ...range };
+    return { type: 'is', value, kind: this.#kind(kind, places[1] as TextRange), ...range };
   }
 
-  /** The second argument of `is`. It must be a text and nothing around it. */
-  #kind(node: Node, open: number): Kind {
-    // It ends before the `)`, or before the `,` in front of that.
-    const close = this.#closing.get(open) ?? this.#at;
-    const isLast = (at: number) => this.#lexemes[at]?.end === node.end;
-    const last = [close - 1, close - 2].find(isLast);
-    const isPlain = last !== undefined && this.#symbolAt(last - 1) === ',';
-    if (node.type !== 'text' || !isPlain) {
-      this.#fail('"is" needs a type in quotes, such as "string"', node);
+  /** The second argument of `is`. It must be a text, without parentheses. */
+  #kind(node: Node, place: TextRange): Kind {
+    if (node.type !== 'text' || node.start !== place.start) {
+      this.#fail('"is" needs a type in quotes, such as "string"', place);
     }
     if (!isOneOf(KINDS, node.value)) {
-      this.#fail(`Unknown type "${node.value}".${hintFor(node.value, KINDS)}`, node);
+      this.#fail(`Unknown type "${node.value}".${hintFor(node.value, KINDS)}`, place);
     }
     return node.value;
   }

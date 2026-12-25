@@ -3,8 +3,9 @@
 // outputs of a JavaScript engine.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { QueryError, readPattern, tokensOf } from '../src/demo/queries/lexer.ts';
+import { QueryError, tokensOf } from '../src/demo/queries/lexer.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
+import { readPattern } from '../src/demo/queries/pattern.ts';
 import { type ExportSettings, openExport, type QueryRecord, write } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
 import { cases, type QueryCase, readSpec } from './queries/cases.ts';
@@ -92,7 +93,7 @@ describe('reading', () => {
       ],
       ['$.map(r => String)', 'Missing "("', 17, 18],
       ['$.map(r => r.l.map(Math.pow))', 'Expected a function such as r => r.id', 19, 23],
-      ['$.map(r => is(r.a, ("string")))', '"is" needs a type in quotes, such as "string"', 20, 28],
+      ['$.map(r => is(r.a, ("string")))', '"is" needs a type in quotes, such as "string"', 19, 29],
       ['$.map(r => is(r.a, `string`))', '"is" needs a type in quotes, such as "string"', 19, 27],
       // Names.
       ['$.map(r => r.x-forwarded-for)', `Unknown name "forwarded".${hyphen('r["x-forwarded-for"]')}`, 15, 24],
@@ -148,19 +149,132 @@ describe('reading', () => {
     expect(queries.map((query) => [query, errorOf(query)])).toEqual(queries.map((query) => [query, null]));
   });
 
-  it('patterns are read as the program reads them', () => {
-    const finds = (source: string, flags: string, text: string) => {
-      const pattern = readPattern(source, flags);
-      return typeof pattern === 'string' ? pattern : pattern.test(text);
-    };
-    expect(finds('^a\\-b\\:$', '', 'a-b:')).toBe(true);
-    expect(finds('^ a b # an a and a b \n c \\  d $', 'x', 'abc d')).toBe(true);
-    expect(finds('^(?P<year>\\d{4})', '', '2026-12')).toBe(true);
-    expect(finds('^.$', '', '😀')).toBe(true);
-    expect(finds('[(?=]', '', '=')).toBe(true);
-    expect(finds('(?<!a)b', '', 'b')).toBe('Look-around such as (?=…) is not supported');
-    expect(finds('a', 'ii', 'a')).toBe('This regular expression is not valid');
-    expect(finds('a{', '', 'a')).toBe('This regular expression is not valid');
+  it('many names are read at once', () => {
+    const names = Array.from({ length: 30_000 }, (_, at) => `n${at}`).join();
+    expect(errorOf(`$.map((${names}) => 1)`)?.message).toBe('This function takes one name');
+  });
+});
+
+// What the crate `regex` 1.13 gives, tried out with it.
+describe('patterns', () => {
+  const finds = (source: string, flags: string, text: string) => {
+    const pattern = readPattern(source, flags);
+    return typeof pattern === 'string' ? pattern : pattern.test(text);
+  };
+
+  it('what the program refuses is refused', () => {
+    const invalid = [
+      '[]',
+      '[^]',
+      '[\\b]',
+      '\\cA',
+      '\\ud83d\\ude00',
+      'a{',
+      'a{2,1}',
+      '{2}',
+      'a{,2}',
+      '*',
+      '(',
+      ')',
+      '[a',
+    ];
+    invalid.push(
+      '[z-a]',
+      '[\\d-z]',
+      '\\Z',
+      '\\é',
+      '(?<a>x)(?<a>y)',
+      '(?<1>x)',
+      '(?<a>x)\\k<a>',
+      '(?)',
+      '(?ii:a)',
+    );
+    invalid.push(
+      '(?i-:a)',
+      '\\x{110000}',
+      '\\p{Nothing}',
+      '\\p{Cs}',
+      '\\p{RGI_Emoji}',
+      '\\b{middle}',
+      '(?i)+',
+    );
+    expect(invalid.map((one) => [one, readPattern(one, '')])).toEqual(
+      invalid.map((one) => [one, 'This regular expression is not valid']),
+    );
+    expect(readPattern('(? :a)', 'x')).toBe('This regular expression is not valid');
+    expect(readPattern('a', 'ii')).toBe('This regular expression is not valid');
+    for (const one of ['a(?=b)', 'a(?!b)', '(?<=a)b', '(?<!a)b', '(?=a)\\1']) {
+      expect(readPattern(one, '')).toBe('Look-around such as (?=…) is not supported');
+    }
+    for (const one of ['(a)\\1', '\\0', '[\\8]', '\\1(?=a)']) {
+      expect(readPattern(one, '')).toBe('Back-references such as \\1 are not supported');
+    }
+    expect(readPattern('(?:a{1000}){1000}', '')).toBe('This regular expression is too large');
+    expect(readPattern('('.repeat(300) + ')'.repeat(300), '')).toBe('This regular expression is not valid');
+  });
+
+  it('a search gives what it gives in the program', () => {
+    const examples: [source: string, flags: string, text: string, isFound: boolean][] = [
+      // Where the browser alone would give something else.
+      ['^\\d$', '', '٣', true],
+      ['\\D', '', '٣', false],
+      ['^\\w$', '', 'é', true],
+      ['\\W', '', 'é', false],
+      ['\\bé', '', 'aé', false],
+      ['\\bé', '', ' é', true],
+      ['a\\Bé', '', 'aé', true],
+      ['^\\s$', '', '\u0085', true],
+      ['^\\s$', '', '\ufeff', false],
+      ['\\S', '', '\ufeff', true],
+      ['a.b', '', 'a\rb', true],
+      ['a.b', '', 'a\u2028b', true],
+      ['a.b', '', 'a\nb', false],
+      ['a.b', 's', 'a\nb', true],
+      ['^b', 'm', 'a\rb', false],
+      ['^b', 'm', 'a\nb', true],
+      ['a$', 'm', 'a\rb', false],
+      ['a$', 'm', 'a\nb', true],
+      ['\\Ab', 'm', 'a\nb', false],
+      ['a\\z', 'm', 'a\nb', false],
+      ['(?i)É', '', 'é', true],
+      ['(?s)a.b', '', 'a\nb', true],
+      ['(?i:ab)', '', 'AB', true],
+      ['(?m)^b', '', 'a\nb', true],
+      ['(?s:.)(?-s:.)$', 's', '\na', true],
+      ['a\\ b', '', 'a b', true],
+      [']}', '', ']}', true],
+      ['[]a]', '', ']', true],
+      ['\\x{e9}\\U0001F600', '', 'é😀', true],
+      ['^\\pL$', '', 'é', true],
+      ['^\\p{greek}$', '', 'α', true],
+      ['^\\p{sc!=Greek}$', '', 'α', false],
+      ['\\P{ASCII}', 'i', 'ſ', false],
+      ['^.$', '', '😀', true],
+      ['a\\-b\\:\\_', '', 'a-b:_', true],
+      ['^ a [ b c ] # a, and b or c \n \\  d $', 'x', 'ac d', true],
+      ['^(?P<year>\\d{4})(?<rest>-)', '', '2026-12', true],
+      ['[(?=]', '', '=', true],
+      ['^[\\w&&[^a-c]]$', '', 'b', false],
+      ['^[a-e--b]$', '', 'c', true],
+      ['^[a-c~~b-d]$', '', 'b', false],
+      ['^[[:alpha:]_]+$', '', 'a_', true],
+      ['^(?:a**)$', '', 'aa', true],
+      ['\\B', '', 'a😀a', false],
+      ['\\bword\\b{end}', '', 'a word.', true],
+    ];
+    expect(
+      examples.map(([source, flags, text]) => [source, flags, text, finds(source, flags, text)]),
+    ).toEqual(examples);
+  });
+
+  it('what cannot be the same is refused', () => {
+    // The program knows these four. They are written down at `readPattern`.
+    for (const one of ['a(?i)b', '(?-u)a', '(?R)$', '\\p{Hyphen}']) {
+      expect(readPattern(one, '')).toBe('This regular expression is not valid');
+    }
+    // Case that does not matter is no hindrance.
+    expect(finds('1(?i)a', '', '1A')).toBe(true);
+    expect(finds('\\w(?i)a', '', '1A')).toBe(true);
   });
 });
 
@@ -387,31 +501,115 @@ describe('running', () => {
     }
   });
 
-  it('a query that never ends is stopped', () => {
-    const those = cases.filter(({ failed }) => failed);
-    expect(those.length).toBeGreaterThan(5);
-    for (const one of those) {
-      const start = performance.now();
-      expect(resultOf(one)).toEqual(expected(one));
-      expect(performance.now() - start, shown(one.query)).toBeLessThan(1_000);
+  // These end by the limits of steps and of outputs, and not by a clock. The time of vitest is
+  // long, because other jobs can run beside: alone each takes a few milliseconds, or a second
+  // when it uses all of its steps. Without its limit none of them would end.
+  const PATIENCE = 60_000;
+
+  it(
+    'a query that never ends is stopped',
+    () => {
+      const those = cases.filter(({ failed }) => failed);
+      expect(those.length).toBeGreaterThan(5);
+      expect(those.map(resultOf)).toEqual(those.map(expected));
+    },
+    PATIENCE,
+  );
+
+  it.each([
+    '$.map(r => r.l.map(a => r.l.map(b => a + b)))',
+    '$.map(r => r.l.reduce((a, x) => a.concat(a), [1]).length)',
+    '$.map(r => r.l.reduce((a, x) => ({a, b: a}), 1)).map(x => x.a.a == x.b.b)',
+    '$.map(r => r.l.reduce((a, x) => `${a}${a}`, "ab") == "")',
+    '$.map(r => r.l.reduce((a, x) => a.replaceAll("", "abc"), "ab").length)',
+    '$.map(r => r.l.reduce((a, x) => a.replaceAll("a", "aab"), "ab").length)',
+    '$.map(r => r.l.reduce((a, x) => a.split("").join(a), "abc").length)',
+    '$.flatMap(r => r.l.slice(0, 80)).map(x => " ".padStart(1000000))',
+    '$.map(r => r.l.map(x => JSON.parse(" ".padStart(1000000) + "[1]")).length)',
+  ])(
+    'what grows without an end is stopped: %s',
+    (query) => {
+      const many = `{"l":[${Array(5_000).fill(1).join()}]}`;
+      const found = write(recordsOf([many]), { format: 'jsonl', query });
+      expect(found).toEqual({ text: '', records: 0, skipped: 0, failed: 1, firstFailed: 1 });
+    },
+    PATIENCE,
+  );
+
+  const listOf = (length: number, item: (at: number) => unknown) =>
+    JSON.stringify(Array.from({ length }, (_, at) => item(at)));
+
+  it('only what is looked at takes steps', () => {
+    const ones = listOf(4_000, () => 1);
+    for (const inner of [
+      'r.find(y => y == 1)',
+      'r.some(y => y == 1)',
+      'r.every(y => y == 2)',
+      'r.includes(1)',
+    ]) {
+      expect(made(`$.map(r => r.map(x => ${inner}).length)`, ones)).toBe('4000\n');
     }
   });
 
-  it('what grows without an end is stopped', () => {
-    const many = `{"l":[${Array(5_000).fill(1).join()}]}`;
-    const queries = [
-      '$.map(r => r.l.map(a => r.l.map(b => a + b)))',
-      '$.map(r => r.l.reduce((a, x) => a.concat(a), [1]).length)',
-      '$.map(r => r.l.reduce((a, x) => ({a, b: a}), 1)).map(x => x.a.a == x.b.b)',
-      '$.map(r => r.l.reduce((a, x) => `${a}${a}`, "ab") == "")',
-      '$.map(r => r.l.reduce((a, x) => a.replaceAll("", "abc"), "ab").length)',
-      '$.map(r => r.l.reduce((a, x) => a.split("").join(a), "abc").length)',
-      '$.flatMap(r => r.l.slice(0, 80)).map(x => " ".padStart(1000000))',
-    ];
-    const found = queries.map((query) => write(recordsOf([many]), { format: 'jsonl', query }));
-    expect(found).toEqual(
-      queries.map(() => ({ text: '', records: 0, skipped: 0, failed: 1, firstFailed: 1 })),
-    );
+  it('many different items are unique', () => {
+    const query = '$.map(r => is(r, "unique"))';
+    const objects = (last: number) =>
+      listOf(20_000, (at) => ({ id: at === 19_999 ? last : at, b: [1, 'x'] }));
+    expect(made(query, objects(-1))).toBe('true\n');
+    expect(made(query, objects(7))).toBe('false\n');
+    expect(made(query, '[{"a":1,"b":[2.0]},{"b":[2],"a":1.0}]')).toBe('false\n');
+    expect(made(query, '[["a,b"],["a","b"],"[]",[],{},{"":0},[null],["null"]]')).toBe('true\n');
+  });
+
+  it('texts are ordered by their characters', () => {
+    const same = 'aé'.repeat(5_000);
+    const long = ['\uffff', '😀', '😁', '😁a'].map((end) => same + end);
+    const texts = ['', 'a', 'ab', ...long, 'b', '\uffff', '😀'];
+    const query =
+      '$.map(r => r.map((a, i) => r.every((b, j) => (a < b) == (i < j) && (a <= b) == (i <= j))))';
+    expect(made(query, JSON.stringify(texts))).toBe(`${JSON.stringify(texts.map(() => true))}\n`);
+  });
+
+  // Each of these took many seconds when its work was done anew for each item.
+  it.each([
+    [
+      'a number with many zeros',
+      '$.map(r => [r + 0, Number(String(r))].length)',
+      `1${'0'.repeat(200_000)}1`,
+      '2',
+    ],
+    ['the same in the query', `$.map(r => 1.${'0'.repeat(200_000)}1 > r)`, '1', 'false'],
+    [
+      'a long number',
+      '$.map(r => r.l.map(x => r.n > x).length)',
+      `{"n":${'1'.repeat(2_000_000)},"l":${listOf(20_000, Number)}}`,
+      '20000',
+    ],
+    [
+      'the size of a record',
+      '$.map(r => r.map(x => $bytes).length)',
+      listOf(10_000, () => 'a'.repeat(100)),
+      '10000',
+    ],
+    [
+      'characters by their place',
+      '$.map(r => r.split("").map((c, i) => r[i] == c).every(x => x))',
+      `"${'a'.repeat(40_000)}😀"`,
+      'true',
+    ],
+  ])(
+    'work is not done again and again: %s',
+    (_, query, record, gives) => {
+      expect(made(query, record)).toBe(`${gives}\n`);
+    },
+    PATIENCE,
+  );
+
+  it('a search without room fails for its record alone', () => {
+    const records = recordsOf([`"${'ab'.repeat(5_000_000)}"`, '"ab"']);
+    const found = write(records, { format: 'jsonl', query: '$.map(r => /^(a|b)*$/.test(r))' });
+    // The program finds the first one too: see `readPattern`.
+    expect(found).toMatchObject({ text: 'true\n', failed: 1, firstFailed: 1 });
   });
 
   it('an export names the first record that failed', () => {
@@ -447,6 +645,15 @@ describe('running', () => {
       { start: 11, end: 12 },
     ]);
     expect(refusal({ format: 'csv', query: '$.map(r => r)' })?.[2]).toEqual({ start: 2, end: 5 });
+    // What stands for a missing value is looked at behind the query.
+    const missing = { value: 'x' };
+    expect(refusal({ format: 'jsonl', query: '$.map(r => x)', missing })?.[1]).toBe('Unknown name "x".');
+    expect(() => openExport({ format: 'jsonl', query: '$.map(r => r)', missing })).toThrow(
+      expect.objectContaining({
+        code: 'bad_request',
+        message: 'The value must be JSON: text needs double quotes',
+      }),
+    );
     // The fields come from the profile, which is not known here.
     expect(refusal({ format: 'csv' })).toEqual([
       'query',
