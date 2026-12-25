@@ -1214,6 +1214,210 @@ it('the queries that were used', async () => {
   await click('Remove star', list() as HTMLElement);
 });
 
+/** So many fields that no table can be made of them without a query. */
+const wide = (name = 'wide.jsonl'): SampleFile => ({
+  ...fileOf(
+    [0, 1].map((n) =>
+      JSON.stringify(Object.fromEntries(Array.from({ length: 1_100 }, (_, at) => [`f${at}`, n]))),
+    ),
+  ),
+  ...{ dir: DIR, name },
+});
+const TOO_MANY = 'These records have more than 1,000 fields.';
+const holding = (backend: Awaited<ReturnType<typeof exporting>>['backend'], wanted: string) => {
+  backend.reply = ({ op }) => (op === wanted ? 'hold' : undefined);
+};
+
+it('a late refusal of an older preview is not shown', async () => {
+  // A query this long is checked by the preview only.
+  const long = ` // ${'x'.repeat(20_001)}`;
+  const first = await exporting();
+  useClock();
+  await pass(1_000);
+  holding(first.backend, 'export.preview');
+  first.query(`$.nope(r => r)${long}`);
+  await pass(300);
+  first.query(`$.map(r => r.n)${long}`);
+  await pass(100);
+  first.backend.release();
+  await pass();
+  expect(first.fieldSays()).toBeNull();
+  await pass(1_000);
+  expect([first.fieldSays(), first.preview().textContent?.slice(0, 4)]).toEqual([null, '0\n1\n']);
+  closePages();
+
+  // The same with the format: refused as a table, and fine as lines.
+  const second = await exporting({ file: wide(), filter: '' });
+  useClock();
+  await pass(1_000);
+  holding(second.backend, 'export.preview');
+  second.choose('csv');
+  await pass(300);
+  second.choose('jsonl');
+  second.backend.release();
+  await pass();
+  expect(second.fieldSays()).toBeNull();
+  await pass(1_000);
+  expect([second.fieldSays(), second.preview().classList.contains('stale')]).toEqual([null, false]);
+});
+
+it('a second start before the query is checked leaves it checked and previewed', async () => {
+  const { backend, click, area, one, previews, preview } = await exporting();
+  await until(() => !button('Start from the fields', document).disabled, 'the fields');
+  await settle();
+  backend.reply = (message) => (message.op === 'query.analyze' && message.text !== '' ? 'hold' : undefined);
+  await click('Start from the fields');
+  const made = area().value;
+  expect(made).toContain('.map(');
+  await click('Start from the fields');
+  backend.release();
+  await until(() => previews().at(-1)?.query === made, 'the preview of the query');
+  await until(() => one('.query-copy .t-func') !== null, 'the colours');
+  await settle();
+  expect(preview().classList.contains('stale')).toBe(false);
+});
+
+it('an analysis that fails does not hold the preview back', async () => {
+  const { backend, query, previews, preview } = await exporting();
+  useClock();
+  await pass(1_000);
+  backend.reply = ({ op }) => (op === 'query.analyze' ? failure('internal', 'No analysis.') : undefined);
+  query('$.map(r => r.n)');
+  await pass(1_000);
+  expect(previews().at(-1)?.query).toBe('$.map(r => r.n)');
+  expect(preview().textContent?.slice(0, 4)).toBe('0\n1\n');
+});
+
+it('a refused preview is asked for again after a change of the field', async () => {
+  const { choose, query, previews, fieldSays, preview } = await exporting({ file: wide(), filter: '' });
+  useClock();
+  await pass(1_000);
+  choose('csv');
+  await pass(1_000);
+  expect(fieldSays()).toContain(TOO_MANY);
+  const before = previews().length;
+  query('  ');
+  await pass(1_000);
+  expect(previews()).toHaveLength(before + 1);
+  expect([fieldSays()?.includes(TOO_MANY), preview().classList.contains('stale')]).toEqual([true, true]);
+});
+
+it('nothing changes the query while the question to replace is open', async () => {
+  const page = await exporting();
+  const { backend, query, type, click, dialogs, area, exports } = page;
+  query('$.map(r => r.n)');
+  type('/data/there.jsonl');
+  await click('Export');
+  await until(() => dialogs().length === 0, 'the file');
+  $('bulk-edit').click();
+  type('/data/there.jsonl');
+  await settle();
+  // An answer of `Start from the fields`, and one of the history, are on their way.
+  holding(backend, 'query.analyze');
+  await click('Start from the fields');
+  holding(backend, 'prefs.get');
+  button('Recent queries', page.dialog()).click();
+  backend.reply = () => undefined;
+  await click('Export');
+  expect(dialogs()).toHaveLength(2);
+  backend.release();
+  await settle();
+  expect(area().value).toBe('$.map(r => r.n)');
+  expect(document.querySelector('.popover')).toBeNull();
+  await click('Replace', dialogs()[1]);
+  await until(() => dialogs().length === 0, 'the end');
+  expect(exports().at(-1)).toMatchObject({ query: '$.map(r => r.n)', overwrite: true });
+});
+
+it('the list of queries closes when an export starts', async () => {
+  const { backend, dialog, click } = await exporting();
+  button('Recent queries', dialog()).click();
+  await until(() => dialog().querySelector('.popover') !== null, 'the list');
+  holding(backend, 'export');
+  await click('Export');
+  expect(dialog().querySelector('.popover')).toBeNull();
+});
+
+it('a press on a button leaves the focus in the field', async () => {
+  const { dialog, one, area } = await exporting();
+  const pressed = (target: Element) => {
+    const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  // Leaving the field can put a line under it, and what is below would move from under the pointer.
+  const buttons = ['Cancel', 'Download', 'Export', 'Close', 'Start from the fields'];
+  for (const name of buttons) expect([name, pressed(button(name, dialog()))]).toEqual([name, true]);
+  expect(pressed(one('label.export-switch'))).toBe(true);
+  expect([pressed(area()), pressed(one('select.format')), pressed(one('input.write-to'))]).toEqual([
+    false,
+    false,
+    false,
+  ]);
+});
+
+it('a refusal leaves the focus in the dialog', async () => {
+  const { backend, click, dialogs, dialog, area, path } = await exporting();
+  /** Presses `Export`; a browser takes the focus from a button that is turned off. */
+  const refused = async (reply: object) => {
+    holding(backend, 'export');
+    button('Export', dialog()).focus();
+    button('Export', dialog()).click();
+    await settle();
+    const turnedOff = document.activeElement as HTMLButtonElement;
+    turnedOff.disabled = false; // the DOM of the test blurs nothing that is off
+    turnedOff.blur();
+    turnedOff.disabled = true;
+    expect(document.activeElement).toBe(document.body);
+    const request = backend.requests('export').at(-1);
+    backend.push({ ...reply, re: request?.id });
+    await settle();
+  };
+  await refused({ ...failure('query', 'No such thing'), span: { start: 0, end: 1 } });
+  expect(document.activeElement).toBe(area());
+  await refused(failure('no_space'));
+  expect(document.activeElement).toBe(path());
+  await refused(failure('exists'));
+  await click('Cancel', dialogs()[1]);
+  expect(document.activeElement).toBe(path());
+});
+
+it('a change of format asks the server about the query again', async () => {
+  const { backend, query, choose } = await exporting();
+  query(MAP);
+  await settle();
+  choose('csv');
+  await settle();
+  expect(backend.requests('query.analyze').at(-1)).toMatchObject({ text: MAP, format: 'csv' });
+});
+
+it('a choice that does not show is not sent', async () => {
+  const { query, missing, click, exports } = await exporting();
+  query(MAP);
+  missing('null');
+  query('');
+  await settle();
+  await click('Export');
+  expect(exports()).toEqual([{ format: 'jsonl', path: '/data/logs/events.filtered.jsonl' }]);
+});
+
+it('an answer of the history that comes too late opens no list', async () => {
+  const { backend, dialog, query, click } = await exporting();
+  await settle();
+  holding(backend, 'prefs.get');
+  button('Recent queries', dialog()).click();
+  query(MAP);
+  backend.release();
+  await settle();
+  expect(document.querySelector('.popover')).toBeNull();
+  holding(backend, 'prefs.get');
+  button('Recent queries', dialog()).click();
+  await click('Cancel');
+  backend.release();
+  await settle();
+  expect(document.querySelector('.popover')).toBeNull();
+});
+
 it('the export says in which stage it is', async () => {
   const { session, backend, dialog, click } = await exporting();
   noteChains(backend);

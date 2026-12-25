@@ -205,6 +205,9 @@ async function openQueries(
   openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: 'Recent queries' });
 }
 
+/** What a preview of these settings is about. The mark for Excel is no part of it. */
+const previewOf = ({ excel: _, ...of }: ExportSettings): string => JSON.stringify(of);
+
 /** The dialog of an export, and its button `#bulk-edit`. */
 export function mountExport(session: Session): { open(): void } {
   const button = $('bulk-edit') as HTMLButtonElement;
@@ -276,10 +279,28 @@ function openExport(session: Session, place: Place): void {
    */
   const isCurrent = () => !isClosed && session.place === place && place.windows === windows;
 
+  /** The questions of the field about its query, counted. */
+  let questions = 0;
+  /** The text and the format of which the newest question got no answer. */
+  let unanswered: string | null = null;
+
   const query = queryField({
     text: place.queryDraft || place.query || '',
     format: 'jsonl',
-    analyze: (text, cursor, of) => session.analyzeQuery(text, cursor, of),
+    analyze: async (text, cursor, of) => {
+      const mine = ++questions;
+      unanswered = null;
+      const answer = await session.analyzeQuery(text, cursor, of);
+      if (!answer && mine === questions && !isClosed) {
+        // It failed, or `Start from the fields` took its place: a preview waits no longer.
+        unanswered = `${of} ${text}`;
+        if (isAwaited) {
+          isAwaited = false;
+          void ask();
+        }
+      }
+      return answer;
+    },
     changed: queryChanged,
   });
   /** As the draft of the container has it. */
@@ -300,7 +321,7 @@ function openExport(session: Session, place: Place): void {
       const typed = query.text;
       const put = (text: string) => query.put(text);
       // Who has typed on, or closed the dialog, meanwhile is not called back.
-      const isWanted = () => isCurrent() && !running && query.text === typed;
+      const isWanted = () => isCurrent() && !running && !question && query.text === typed;
       void openQueries(session, clock, put, isWanted).finally(() => (isAsking = false));
     });
 
@@ -374,10 +395,9 @@ function openExport(session: Session, place: Place): void {
       wanted = null;
       return;
     }
-    // The mark for Excel is no part of a preview.
-    const { excel: _, ...of } = chosen;
-    const about = JSON.stringify(of);
-    if (!isNew && about === wanted) return;
+    const about = previewOf(chosen);
+    // What was refused is asked again: the message may be gone with a change in the field.
+    if (!isNew && !isFailed && about === wanted) return;
     wanted = about;
     stopTimer();
     timer = setTimeout(() => void ask(), PREVIEW_PAUSE);
@@ -388,14 +408,16 @@ function openExport(session: Session, place: Place): void {
     const chosen = settings();
     if (!isCurrent() || running || !chosen || isWrongQuery()) return;
     // A query that may turn out wrong is not sent before the field knows.
-    if (chosen.query && chosen.query.length <= CHECKED_LENGTH && !query.answer) {
+    const isChecked = chosen.query && chosen.query.length <= CHECKED_LENGTH;
+    if (isChecked && !query.answer && unanswered !== `${chosen.format} ${chosen.query}`) {
       isAwaited = true;
       return;
     }
-    asked = { at: Date.now(), matched: matched(), profile: place.profile };
+    const profile = place.profile;
+    asked = { at: Date.now(), matched: matched(), profile };
     isLooking = false;
+    const { excel: _, ...of } = chosen;
     try {
-      const { excel: _, ...of } = chosen;
       const answer = await session.previewExport(of);
       if (!answer || isClosed) return;
       isFailed = false;
@@ -408,6 +430,10 @@ function openExport(session: Session, place: Place): void {
       if (isClosed) return;
       const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
       if (refused.code === 'cancelled' || refused.code === 'not_open') return;
+      // A refusal of what is not chosen any more says nothing about what is.
+      const now = settings();
+      if (!now || previewOf(now) !== previewOf(chosen)) return;
+      if (isTable() && !hasQuery() && place.profile !== profile) return;
       isFailed = true;
       if (refused.code === 'query') query.refuse(refused.message, refused.span);
       below.textContent = refused.code === 'query' ? '' : refused.message;
@@ -479,6 +505,17 @@ function openExport(session: Session, place: Place): void {
     refresh();
   }
 
+  /**
+   * Has the field ask about its query when it does not know it: a question of `Start from the
+   * fields` takes the place of its own. Only another format makes the field ask.
+   */
+  function askAgain(): void {
+    if (!hasQuery() || query.answer) return;
+    const format = formatOf();
+    query.setFormat(format === 'json' ? 'jsonl' : 'json');
+    query.setFormat(format);
+  }
+
   async function startFromFields(): Promise<void> {
     if (isStarting || running) return;
     isStarting = true;
@@ -492,10 +529,11 @@ function openExport(session: Session, place: Place): void {
     const answer = await session.analyzeQuery('', 0, formatOf());
     typed.abort();
     isStarting = false;
-    // The field may be off by now, or the dialog gone.
-    if (!isCurrent() || running) return;
+    if (!isCurrent()) return;
+    askAgain();
     showState();
-    if (isTyped) return;
+    // The field may be off by now, or the question what to replace is open.
+    if (running || question || isTyped) return;
     const made = answer?.completions.find(({ label }) => label === START);
     if (made) query.put(made.insert);
     else {
@@ -612,6 +650,8 @@ function openExport(session: Session, place: Place): void {
     const run = new AbortController();
     running = run;
     tell(null);
+    // A list that is open would change what the export was asked for.
+    closePopover(false);
     // A preview would wait for a place while the export runs.
     stopTimer();
     wanted = null;
@@ -642,6 +682,11 @@ function openExport(session: Session, place: Place): void {
       showState();
       refresh();
       const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
+      // A browser takes the focus from what is turned off, so it is given back.
+      if (!dialog.el.contains(document.activeElement)) {
+        if (refused.code === 'query') query.focus();
+        else (session.readOnly ? downloadButton : path)?.focus();
+      }
       if (refused.code === 'exists' && to !== null) askToReplace(to);
       else if (refused.code === 'query') query.refuse(refused.message, refused.span);
       else tell(reasonOf(refused, to === null));
@@ -675,6 +720,11 @@ function openExport(session: Session, place: Place): void {
   path.addEventListener('input', () => {
     tell(null);
     showState();
+  });
+  // A press on a button leaves the focus where it is: a field that is left can put a line
+  // under it, and the button would move from under the pointer before it is let go.
+  dialog.el.addEventListener('mousedown', (event) => {
+    if ((event.target as Element).closest('button, label.export-switch')) event.preventDefault();
   });
   // `Ctrl Enter`, or `⌘ Enter`, presses the button of the dialog that writes.
   dialog.el.addEventListener('keydown', (event) => {
