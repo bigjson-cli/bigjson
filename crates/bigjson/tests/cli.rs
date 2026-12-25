@@ -1,9 +1,11 @@
 //! The command line of section 13 of the design spec.
 
+use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr};
+use std::process;
 
-use bigjson::cli::{Input, Options, Source, Sources};
-use bigjson::protocol::FileKind;
+use bigjson::cli::{Command, ExportOptions, Input, Options, Source, Sources};
+use bigjson::protocol::{ExportFormat, FileKind};
 use clap::Parser;
 
 /// `_` stands for a blank in an argument.
@@ -217,4 +219,354 @@ fn the_session_options() {
     }
     let error = read("--session a/b").expect_err("not allowed").to_string();
     assert!(error.contains("1 to 64 characters"), "{error}");
+}
+
+/// The words as the shell hands them on, without the name of the program.
+fn command(words: &[&str]) -> Result<Command, clap::Error> {
+    let words = std::iter::once("bigjson").chain(words.iter().copied());
+    Command::try_from_words(words.map(OsString::from))
+}
+
+/// The same with `export` in front.
+fn export(words: &[&str]) -> Result<ExportOptions, clap::Error> {
+    let words: Vec<&str> = std::iter::once("export")
+        .chain(words.iter().copied())
+        .collect();
+    match command(&words)? {
+        Command::Export(options) => Ok(options),
+        Command::Serve(options) => panic!("{words:?} were read as {options:?}"),
+    }
+}
+
+/// Only a file, and everything else as without a word about it.
+fn plain_export(file: &str) -> ExportOptions {
+    ExportOptions {
+        file: file.into(),
+        filter: None,
+        query: None,
+        query_file: None,
+        format: None,
+        missing: "omit".to_owned(),
+        no_guard: false,
+        excel: false,
+        container: None,
+        out: None,
+        overwrite: false,
+        kind: None,
+        no_cache: false,
+    }
+}
+
+#[test]
+fn export_is_a_command_only_as_the_first_word() {
+    assert_eq!(
+        command(&["export", "a.jsonl"]).expect("the command"),
+        Command::Export(plain_export("a.jsonl"))
+    );
+    for (words, file) in [
+        (&["./export"][..], "./export"),
+        (&["--no-open", "export"], "export"),
+    ] {
+        match command(words).expect("files to show") {
+            Command::Serve(options) => {
+                assert_eq!(options.sources.list, [Source::File(file.into())]);
+            }
+            Command::Export(options) => panic!("{words:?} were read as {options:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_options_of_an_export() {
+    let all = ExportOptions {
+        file: "a.json".into(),
+        filter: Some("level == \"error\"".to_owned()),
+        query: Some("$.map(r => r.id)".to_owned()),
+        query_file: None,
+        format: Some(ExportFormat::Csv),
+        missing: "null".to_owned(),
+        no_guard: true,
+        excel: true,
+        container: Some("data.orders".to_owned()),
+        out: Some("b.csv".into()),
+        overwrite: true,
+        kind: Some(FileKind::Json),
+        no_cache: true,
+    };
+    for out in ["--out", "-o"] {
+        let read = export(&[
+            "--filter",
+            "level == \"error\"",
+            "--query",
+            "$.map(r => r.id)",
+            "--format",
+            "csv",
+            "--missing",
+            "null",
+            "--no-guard",
+            "a.json",
+            "--excel",
+            "--in",
+            "data.orders",
+            out,
+            "b.csv",
+            "--overwrite",
+            "--as",
+            "json",
+            "--no-cache",
+        ]);
+        assert_eq!(read.expect(out), all);
+    }
+    let read = export(&["--query-file", "q.js", "a.json"]).expect("a file with the query");
+    assert_eq!(read.query_file, Some("q.js".into()));
+    assert_eq!(read.query, None);
+
+    assert_eq!(export(&["a"]).expect("only a file"), plain_export("a"));
+
+    for (word, format) in [
+        ("jsonl", ExportFormat::Jsonl),
+        ("json", ExportFormat::Json),
+        ("csv", ExportFormat::Csv),
+        ("tsv", ExportFormat::Tsv),
+    ] {
+        let read = export(&["a", "--format", word]).expect(word);
+        assert_eq!(read.format, Some(format));
+    }
+    for wrong in [["--format", "xml"], ["--as", "csv"]] {
+        let error = export(&["a", wrong[0], wrong[1]]).expect_err(wrong[0]);
+        assert_eq!(error.exit_code(), 2, "{wrong:?}");
+    }
+}
+
+#[test]
+fn a_missing_value_can_be_negative() {
+    for text in ["-1", "-0.5e-3", "null", "\"-\"", "omit"] {
+        for words in [["--missing", text, "a"], ["a", "--missing", text]] {
+            assert_eq!(export(&words).expect(text).missing, text);
+        }
+    }
+    assert_eq!(export(&["a"]).expect("without it").missing, "omit");
+    // What follows is an option, and not the value.
+    for words in [
+        &["a", "--missing", "--excel"][..],
+        &["--missing", "-o", "a"],
+        &["--missing", "--", "a"],
+        &["--missing", "-", "a"],
+        &["a", "--missing"],
+        &["a", "--missing", "-o", "b"],
+        &["a", "--missing=-x"],
+        &["a", "--missing", "-Infinity"],
+    ] {
+        let error = export(words).expect_err("there is no value");
+        assert_eq!(error.exit_code(), 2, "{words:?}");
+        assert!(error.to_string().contains("--missing"), "{error}");
+    }
+}
+
+#[test]
+fn options_that_do_not_go_together() {
+    for (words, told) in [
+        (
+            &["a", "--query", "$", "--query-file", "q.js"][..],
+            "--query-file",
+        ),
+        (&["a", "--overwrite"], "--out"),
+        (&[], "<FILE>"),
+        (&["a", "b"], "'b'"),
+        (&["a", "--port", "1"], "--port"),
+    ] {
+        let error = export(words).expect_err(told);
+        assert_eq!(error.exit_code(), 2, "{words:?}");
+        let text = error.to_string();
+        assert!(text.contains(told), "{told} is not in:\n{text}");
+        assert!(text.contains("Usage: bigjson export "), "{text}");
+    }
+}
+
+#[test]
+fn standard_input_is_a_dash() {
+    assert_eq!(export(&["-"]).expect("a dash"), plain_export("-"));
+    let read = export(&["--excel", "-", "--no-guard"]).expect("a dash between options");
+    assert_eq!(read.file, std::path::Path::new("-"));
+}
+
+#[test]
+fn all_options_of_the_server_are_as_before() {
+    for line in [
+        "",
+        "-p 5000 --host 0.0.0.0 --no-open --read-only --root a --root b --as jsonl \
+         --no-cache --clear-cache --recursive --yes --session a --session-dir s \
+         --sessions -v x.json --from-dir d y",
+        "a --from-dir d b --from-file m --from-pipe c --from-dir e",
+        "-- export",
+        "a export b",
+        "--nope",
+        "--port 70000",
+        "--recursive a.json",
+        "--from-pipe=csv",
+        "--session a/b",
+        "--format csv",
+        "--help",
+        "--version",
+    ] {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match (read(line), command(&words)) {
+            (Ok(options), Ok(command)) => assert_eq!(command, Command::Serve(options), "{line}"),
+            (Err(alone), Err(error)) => {
+                assert_eq!(error.exit_code(), alone.exit_code(), "{line}");
+                assert_eq!(error.to_string(), alone.to_string(), "{line}");
+            }
+            (alone, command) => panic!("{line}: {alone:?} and {command:?}"),
+        }
+    }
+    // Not even the name of the program.
+    assert_eq!(
+        Command::try_from_words([]).expect("no words"),
+        Command::Serve(read("").expect("no arguments"))
+    );
+}
+
+#[test]
+fn the_help_tells_of_the_command() {
+    for form in ["--help", "-h"] {
+        let help = command(&[form]).expect_err("help is not a command");
+        assert_eq!(help.exit_code(), 0);
+        let text = help.to_string();
+        assert_eq!(
+            text.trim_end().lines().last(),
+            Some(
+                "bigjson export writes records to a file or to standard output. \
+                 See bigjson export --help."
+            )
+        );
+
+        let help = export(&[form]).expect_err("help is not a set of options");
+        assert_eq!(help.exit_code(), 0);
+        let text = help.to_string();
+        for part in [
+            "Usage: bigjson export [OPTIONS] <FILE>",
+            "--filter <TEXT>",
+            "--query <TEXT>",
+            "--query-file <PATH>",
+            "--format <FORMAT>",
+            "[possible values: jsonl, json, csv, tsv]",
+            "--missing <omit|JSON>",
+            "[default: omit]",
+            "--no-guard",
+            "--excel",
+            "--in <PATH>",
+            "-o, --out <PATH>",
+            "--overwrite",
+            "--as <KIND>",
+            "[possible values: json, jsonl]",
+            "--no-cache",
+            "-V, --version",
+            "-h, --help",
+        ] {
+            assert!(text.contains(part), "{form} does not show {part}:\n{text}");
+        }
+    }
+    for form in ["--version", "-V"] {
+        let version = export(&[form]).expect_err("the version is not a set of options");
+        assert_eq!(version.exit_code(), 0);
+        assert_eq!(
+            version.to_string().trim_end(),
+            format!("bigjson export {}", env!("CARGO_PKG_VERSION"))
+        );
+    }
+}
+
+#[test]
+fn a_text_that_begins_with_a_dash_is_joined() {
+    let read = export(&["a", "--filter=-n < 3"]).expect("a filter");
+    assert_eq!(read.filter.as_deref(), Some("-n < 3"));
+    for (option, text) in [("--filter", "-n < 3"), ("--query", "-$"), ("--in", "-x")] {
+        let error = export(&["a", option, text]).expect_err("it looks like an option");
+        assert_eq!(error.exit_code(), 2);
+        let told = error.to_string();
+        let tip = format!("tip: a text that begins with - is joined to its option: {option}='…'");
+        assert!(told.contains(&tip), "{told}");
+        // The tip of clap, which does not help here.
+        assert!(!told.contains("-- -"), "{told}");
+    }
+    // Behind `--` nothing is an option.
+    let error = export(&["--nope", "--", "--filter", "-n"]).expect_err("an unknown option");
+    assert!(!error.to_string().contains("joined"), "{error}");
+}
+
+#[test]
+fn a_file_name_can_look_like_an_option() {
+    for name in ["-a", "--help", "--filter"] {
+        assert_eq!(export(&["--", name]).expect(name), plain_export(name));
+    }
+}
+
+#[test]
+fn an_option_of_an_export_is_given_once() {
+    for words in [
+        &["a", "-o", "b", "-o", "c"][..],
+        &["a", "--excel", "--excel"],
+        &["a", "--filter", "x", "--filter", "y"],
+    ] {
+        let error = export(words).expect_err("twice");
+        assert_eq!(error.exit_code(), 2, "{words:?}");
+        assert!(error.to_string().contains("multiple times"), "{error}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_name_need_not_be_text() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let name = OsString::from_vec(b"a\xff.jsonl".to_vec());
+    let read = |words: &[&str]| {
+        let words = ["bigjson", "export"].iter().chain(words);
+        let words = words.map(OsString::from).chain([name.clone()]);
+        Command::try_from_words(words)
+    };
+    let mut file = plain_export("");
+    file.file = name.clone().into();
+    let mut out = plain_export("a");
+    out.out = Some(name.clone().into());
+    let mut query = plain_export("a");
+    query.query_file = Some(name.clone().into());
+    for (words, options) in [
+        (&[][..], file),
+        (&["a", "--out"], out),
+        (&["a", "--query-file"], query),
+    ] {
+        assert_eq!(read(words).expect("a name"), Command::Export(options));
+    }
+    // A filter is a text.
+    let error = read(&["a", "--filter"]).expect_err("no UTF-8");
+    assert_eq!(error.exit_code(), 2);
+}
+
+#[test]
+fn the_program_knows_the_command() {
+    let run = |words: &[&str]| {
+        let output = process::Command::new(env!("CARGO_BIN_EXE_bigjson"))
+            .args(words)
+            .stdin(process::Stdio::null())
+            .output()
+            .expect("the bigjson program starts");
+        let text = |bytes| String::from_utf8(bytes).expect("the output is UTF-8");
+        (
+            output.status.code(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    };
+    let (code, out, err) = run(&["export", "--version"]);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(out.starts_with("bigjson export "), "{out}");
+
+    let (code, out, err) = run(&["export", "--help"]);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(out.contains("Usage: bigjson export "), "{out}");
+
+    let (code, out, err) = run(&["export"]);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    assert!(err.contains("Usage: bigjson export "), "{err}");
 }
