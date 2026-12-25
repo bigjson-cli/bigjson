@@ -69,7 +69,7 @@ pub struct Hooks {
     pub disk_gate: Option<Gate>,
     /// No list is looked for by its names before this gate is open.
     pub find_gate: Option<Gate>,
-    /// No copy is copied into a new session before this gate is open.
+    /// No copy is copied into a session before this gate is open.
     pub copy_gate: Option<Gate>,
     /// No thread that has indexed ends before this gate is open: a disk that hangs.
     pub index_end_gate: Option<Gate>,
@@ -284,9 +284,14 @@ impl Gate {
 
     /// Returns when the gate is open, or soon after `cancel` is set.
     pub fn wait(&self, cancel: &Cancel) {
+        self.wait_unless(&|| cancel.is_cancelled());
+    }
+
+    /// Returns when the gate is open, or soon after `is_over` says so.
+    pub(crate) fn wait_unless(&self, is_over: &dyn Fn() -> bool) {
         let mut entrance = self.entrance();
         entrance.waiting += 1;
-        while !entrance.is_open && !cancel.is_cancelled() {
+        while !entrance.is_open && !is_over() {
             let waited = self.0.1.wait_timeout(entrance, Duration::from_millis(20));
             entrance = waited.unwrap_or_else(PoisonError::into_inner).0;
         }

@@ -38,7 +38,7 @@ pub(crate) use restore::{Added, Moved, no_handles};
 pub(crate) use track::{Track, Waiter};
 pub(crate) use watch::COLLECT_TIME;
 
-use crate::browse::{Access, copy_into, remove_copy, shown_name, shown_path};
+use crate::browse::{Access, CopyFor, copy_into, remove_copy, shown_name, shown_path};
 use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::pipe::Place;
@@ -405,7 +405,14 @@ impl Files {
         // What bigjson has stored elsewhere can be cleared there, so the session gets a
         // copy of its own.
         let made = match &session {
-            Some(current) if origin == Origin::Named => self.copy_of_copy(current, path, cancel)?,
+            Some(current) if origin == Origin::Named => {
+                match self.copy_of_copy(current, path, cancel) {
+                    Ok(made) => made,
+                    Err(failure) => {
+                        return self.given_up(failure, session.as_ref(), switches, cancel);
+                    }
+                }
+            }
             _ => None,
         };
         let path = made.as_ref().map_or(path, |made| &made.path);
@@ -449,14 +456,7 @@ impl Files {
         let (file, moved) = match read {
             Ok(read) => read,
             Err(failure) => {
-                let is_same_switch = self.hub().switches() == switches;
-                let is_over = is_same_switch && !self.is_open_session(session.as_ref());
-                // That the session is gone can be the reason.
-                return if is_over && !cancel.is_cancelled() {
-                    Ok(None)
-                } else {
-                    Err(failure)
-                };
+                return self.given_up(failure, session.as_ref(), switches, cancel);
             }
         };
         let mut hub = self.hub();
@@ -493,6 +493,34 @@ impl Files {
         Ok(Some((file, true)))
     }
 
+    /// The opening of a file has failed. That the session is gone can be the reason: then
+    /// the user hears that, or it is opened anew for the one that was made from the open
+    /// files.
+    fn given_up<T>(
+        &self,
+        failure: Failure,
+        session: Option<&Arc<Current>>,
+        switches: u64,
+        cancel: &Cancel,
+    ) -> Result<Option<T>, Failure> {
+        if cancel.is_cancelled() {
+            return Err(failure);
+        }
+        if self.hub().switches() != switches {
+            let is_cut_off = failure.code == ErrorCode::Cancelled;
+            return Err(if is_cut_off {
+                another_session()
+            } else {
+                failure
+            });
+        }
+        if self.is_open_session(session) {
+            Err(failure)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Copies a file into the session when it is a copy that bigjson has stored in the
     /// cache, or for another session.
     fn copy_of_copy(
@@ -509,7 +537,12 @@ impl Files {
         let Some(copies) = current.copies().filter(|_| is_elsewhere) else {
             return Ok(None);
         };
-        let path = copy_into(path, copies, cancel)?;
+        // Who has left the session does not wait for a long copying when it is opened again.
+        let is_over = || cancel.is_cancelled() || current.stopping().is_cancelled();
+        if let Some(gate) = &self.shared.hooks.copy_gate {
+            gate.wait_unless(&is_over);
+        }
+        let path = copy_into(path, copies, CopyFor::OpenFile, &is_over)?;
         Ok(Some(NewCopy {
             path,
             is_needed: false,

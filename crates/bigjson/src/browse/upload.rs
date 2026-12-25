@@ -4,7 +4,6 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use bigjson_core::cancel::Cancel;
 use bigjson_core::limits::{COPY_NAME_MAX_BYTES, MIB};
 use percent_encoding::percent_decode_str;
 
@@ -120,24 +119,46 @@ pub(crate) struct NamedCopy {
     pub lock: Option<File>,
 }
 
+/// What a copy is copied for.
+#[derive(Clone, Copy)]
+pub(crate) enum CopyFor {
+    /// A session that is made from the open files.
+    NewSession,
+    /// The user opens it in a session.
+    OpenFile,
+}
+
 /// Copies a copy into the folder of copies of a session, under a new name, with its name
-/// file and the time of its change. Gives the new path, complete on the disk.
+/// file and the time of its change. Gives the new path, complete on the disk. It ends soon
+/// after `is_over` says so.
 ///
 /// # Errors
 ///
-/// `cancelled`, `no_space`, `write_failed`. Nothing is left then.
-pub(crate) fn copy_into(from: &Path, copies: &Path, cancel: &Cancel) -> Result<PathBuf, Failure> {
-    /// After so many bytes `cancel` is asked. The system copies them by itself if it can.
+/// `cancelled`, `no_space`, `write_failed`, with a sentence for the `purpose`. Nothing is
+/// left then.
+pub(crate) fn copy_into(
+    from: &Path,
+    copies: &Path,
+    purpose: CopyFor,
+    is_over: &dyn Fn() -> bool,
+) -> Result<PathBuf, Failure> {
+    /// After so many bytes `is_over` is asked. The system copies them by itself if it can.
     const PART_BYTES: u64 = 16 * MIB;
-    let failure = |error: io::Error| match error.kind() {
-        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Failure::new(
-            ErrorCode::NoSpace,
+    let (no_space, not_copied) = match purpose {
+        CopyFor::NewSession => (
             "There is not enough space to copy the copies into the session",
+            "The session cannot be saved: a copy cannot be copied",
         ),
-        _ => Failure::new(
-            ErrorCode::WriteFailed,
-            format!("The session cannot be saved: a copy cannot be copied: {error}"),
+        CopyFor::OpenFile => (
+            "There is not enough space to copy this file into the session",
+            "This file cannot be copied into the session",
         ),
+    };
+    let failure = |error: io::Error| match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            Failure::new(ErrorCode::NoSpace, no_space)
+        }
+        _ => Failure::new(ErrorCode::WriteFailed, format!("{not_copied}: {error}")),
     };
     let extension = from.extension().and_then(|extension| extension.to_str());
     let to = new_place(copies, extension.map(str::to_owned)).map_err(failure)?;
@@ -147,7 +168,7 @@ pub(crate) fn copy_into(from: &Path, copies: &Path, cancel: &Cancel) -> Result<P
         let mut new = create_private_file(&to)?;
         let mut left = facts.len();
         while left > 0 {
-            if cancel.is_cancelled() {
+            if is_over() {
                 return Ok(false);
             }
             let part = left.min(PART_BYTES);
@@ -164,7 +185,7 @@ pub(crate) fn copy_into(from: &Path, copies: &Path, cancel: &Cancel) -> Result<P
             beside.write_all(name.as_bytes())?;
             beside.sync_all()?;
         }
-        Ok(!cancel.is_cancelled())
+        Ok(!is_over())
     };
     match copy() {
         Ok(true) => Ok(to),

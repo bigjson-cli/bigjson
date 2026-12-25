@@ -22,7 +22,7 @@ use bigjson_core::source::SourceFile;
 
 use super::restore::{InSession, Seat, StandIn};
 use super::{File, Files, Hub, Track, lock};
-use crate::browse::{copy_into, shown_path};
+use crate::browse::{CopyFor, copy_into, shown_path};
 use crate::failure::Failure;
 use crate::pipe::Place;
 use crate::protocol::{
@@ -71,9 +71,23 @@ impl Files {
     }
 
     /// Why the user has to be asked before the open files are closed for another
-    /// session: `busy`.
+    /// session: `busy`. When the open session cannot be written either, it says that, too:
+    /// the user is asked once. Blocks.
     pub(crate) fn reason_to_ask(&self) -> Option<Failure> {
-        self.reason_in(&self.hub())
+        let reason = self.reason_in(&self.hub())?;
+        Some(self.with_unsaved(reason, "Switch, and lose both?"))
+    }
+
+    /// Asks about both when the open session cannot be written.
+    fn with_unsaved(&self, reason: Failure, question: &str) -> Failure {
+        let Some(unsaved) = self.unsaved() else {
+            return reason;
+        };
+        // Without its own question.
+        let first = reason.message.split_once(". ");
+        let first = first.map_or(reason.message.as_str(), |(first, _)| first);
+        let both = format!("{first}, and the {unsaved}. {question}");
+        Failure::new(reason.code, both)
     }
 
     fn reason_in(&self, hub: &Hub) -> Option<Failure> {
@@ -183,17 +197,19 @@ impl Files {
     ///
     /// `busy`: what has changed since it was written last would be lost.
     fn save_to_leave(&self) -> Result<(), Failure> {
-        let Some(current) = self.current() else {
-            return Ok(());
-        };
-        current.write_to_leave(self).map_err(|failure| {
-            let name = &current.locked().state().name;
-            let this = format!("The session {name}");
-            let reason = failure.message.replacen("The session", &this, 1);
-            // The page shows this sentence, and knows it by "cannot be saved".
-            let question = format!("{reason}. Switch and lose what changed?");
-            Failure::new(ErrorCode::Busy, question)
+        self.unsaved().map_or(Ok(()), |unsaved| {
+            let question = format!("The {unsaved}. Switch and lose what changed?");
+            Err(Failure::new(ErrorCode::Busy, question))
         })
+    }
+
+    /// Writes the open session, and says why that fails: "session a cannot be saved: …".
+    /// The page knows the question by " cannot be saved: ".
+    fn unsaved(&self) -> Option<String> {
+        let current = self.current()?;
+        let failure = current.write_to_leave(self).err()?;
+        let this = format!("session {}", current.locked().state().name);
+        Some(failure.message.replacen("The session", &this, 1))
     }
 
     /// The last of a session: its state is written, and then what has grown is saved. Its
@@ -240,10 +256,9 @@ impl Files {
     ) -> Result<(), Failure> {
         let _one = self.one_change();
         if !force && self.is_arriving(&self.hub()) {
-            return Err(Failure::new(
-                ErrorCode::Busy,
-                "Data is still coming through the pipe. Save without it?",
-            ));
+            let reason = "Data is still coming through the pipe. Save without it?";
+            let reason = Failure::new(ErrorCode::Busy, reason);
+            return Err(self.with_unsaved(reason, "Go on without it, and lose what changed?"));
         }
         if !force {
             self.save_to_leave()?;
@@ -628,7 +643,7 @@ impl Making {
             if let Some(gate) = &files.shared.hooks.copy_gate {
                 gate.wait(cancel);
             }
-            let new = copy_into(path, copies, cancel)?;
+            let new = copy_into(path, copies, CopyFor::NewSession, &|| cancel.is_cancelled())?;
             let identity = SourceFile::open(&new)?.identity().clone();
             let name = new.file_name().unwrap_or_default().to_string_lossy();
             Copied {

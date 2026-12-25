@@ -7,6 +7,7 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Hooks, PassGate};
@@ -1453,9 +1454,13 @@ fn the_first_reason_is_told() {
 /// The sessions `a` and `b`, and `late.json` in `a`, which cannot be written any more, by
 /// no user. Nothing is written by itself.
 fn unsaved() -> (Server, PathBuf) {
+    unsaved_with(Hooks::default())
+}
+
+fn unsaved_with(hooks: Hooks) -> (Server, PathBuf) {
     let server = two_sessions(Hooks {
         clock: Some(Clock::new()),
-        ..Hooks::default()
+        ..hooks
     });
     let in_the_way = folder_of(&server.place, "a").join("session.jsonl.new");
     fs::create_dir(&in_the_way).expect("a folder");
@@ -1527,6 +1532,74 @@ fn what_cannot_be_saved_is_left_by_force() {
     }
 }
 
+/// `force` answers all questions, so the user has to know all of them.
+#[test]
+fn both_reasons_are_told_at_once() {
+    let gate = PassGate::new();
+    let _open = OpenPassesAtEnd(gate.clone());
+    let (server, _) = unsaved_with(Hooks {
+        pass_gate: Some(gate.clone()),
+        ..Hooks::default()
+    });
+    let hello = indexed(&server);
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let view = tab.filter(&hello["files"][0], "n > 5");
+    let target = shown_path(&server.path("x.jsonl"));
+    let fields = json!({ "view": view["id"], "format": "jsonl", "path": target });
+    tab.send("export", fields);
+    let new = json!({ "name": "new", "files": "none" });
+    let mut message = |name: &str, fields: Value| {
+        let request = other.send(name, fields);
+        let error = other.answer(request);
+        assert_eq!(error["code"], "busy", "{error}");
+        error["message"].as_str().expect("text").to_owned()
+    };
+    let until = Instant::now() + Duration::from_secs(20);
+    while message("session.create", new.clone()).starts_with("The session a") {
+        assert!(Instant::now() < until, "the export does not begin");
+    }
+    for (name, fields) in [("session.open", to(&Value::Null)), ("session.create", new)] {
+        let message = message(name, fields);
+        assert!(
+            message.starts_with("An export is running, and the session a cannot be saved: ")
+                && message.ends_with(". Switch, and lose both?"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_pipe_and_an_unsaved_session_are_told_at_once() {
+    let (program, _input, mut tab, hello) = piped(&["--session", "one"], "1\n2\n", false);
+    let folder = folder_of(&program.place, "one");
+    fs::create_dir(folder.join("session.jsonl.new")).expect("a folder");
+    let path = hello["files"][0]["path"].as_str().expect("a path");
+    save(&mut tab, path, &[place_in(path, &json!([]), 0.5)]);
+    for (name, fields, start, end) in [
+        (
+            "session.open",
+            to(&Value::Null),
+            "Standard input is still open, and the session one cannot be saved: ",
+            ". Switch, and lose both?",
+        ),
+        (
+            "session.create",
+            from_open("two"),
+            "Data is still coming through the pipe, and the session one cannot be saved: ",
+            ". Go on without it, and lose what changed?",
+        ),
+    ] {
+        let request = tab.send(name, fields);
+        let error = tab.answer(request);
+        assert_eq!(error["code"], "busy", "{error}");
+        let message = error["message"].as_str().expect("text");
+        assert!(
+            message.starts_with(start) && message.ends_with(end),
+            "{message}"
+        );
+    }
+}
+
 /// The thread of an index does not notice that its file was closed, because the disk does
 /// not answer. It could still write into the session.
 #[test]
@@ -1534,7 +1607,7 @@ fn a_session_is_kept_until_its_indexes_have_ended() {
     let gate = Gate::new();
     let server = two_sessions(Hooks {
         index_end_gate: Some(gate.clone()),
-        let_go_max: Some(std::time::Duration::from_millis(50)),
+        let_go_max: Some(Duration::from_millis(50)),
         ..Hooks::default()
     });
     let _open = OpenAtEnd(gate.clone());
@@ -1596,6 +1669,74 @@ fn a_copy_in_the_cache_is_copied_into_the_open_session() {
     let hello = server.greeted_tab().1;
     assert_eq!(open(&hello), ["events.jsonl"]);
     assert_eq!(hello["session"]["missing"], json!([]));
+}
+
+/// A copy in the cache, and a server with the open session `a`, in which nothing is copied
+/// yet.
+fn copy_in_the_cache(gate: &Gate) -> (Server, PathBuf) {
+    let server = Place::new().start(&[]);
+    let sent = upload(&server, "events.jsonl", b"1\n2\n");
+    let hooks = Hooks {
+        copy_gate: Some(gate.clone()),
+        let_go_max: Some(Duration::from_secs(1)),
+        ..Hooks::default()
+    };
+    let server = server.stop().start_with(&["--session", "a"], hooks);
+    (server, sent)
+}
+
+/// Going back does not wait until a long copying is over.
+#[test]
+fn a_copying_ends_with_its_session() {
+    let gate = Gate::new();
+    let (server, sent) = copy_in_the_cache(&gate);
+    let _open = OpenAtEnd(gate.clone());
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let a = id_of(&mut tab, "a");
+    let fields = json!({ "path": shown_path(&sent) });
+    let request = other.send("file.open", fields.clone());
+    wait_until("the copying", || gate.waiting() == 1);
+    tab.ask("session.create", json!({ "name": "b", "files": "none" }));
+    // The gate is still closed.
+    tab.ask("session.open", to(&a));
+    let error = other.answer(request);
+    assert_eq!(error["code"], "cancelled", "{error}");
+    let message = error["message"].as_str().expect("text");
+    assert!(
+        message.starts_with("Another session was opened"),
+        "{message}"
+    );
+    assert!(copies_in(&folder_of(&server.place, "a")).is_empty());
+    // With a session from the open files, the copying begins anew in that one.
+    let request = other.send("file.open", fields);
+    wait_until("the copying", || gate.waiting() == 1);
+    let c = tab.ask("session.create", from_open("c"))["session"]["id"].take();
+    // The one before is let go after the answer, and this waits for that.
+    tab.ask("session.open", to(&c));
+    gate.open();
+    let path = other.answer(request)["file"]["path"].take();
+    let path = PathBuf::from(path.as_str().expect("it is open"));
+    assert!(path.starts_with(folder_of(&server.place, "c")), "{path:?}");
+}
+
+/// Nothing is wrong with the session.
+#[test]
+fn a_copy_that_cannot_be_copied_is_told_as_that() {
+    let gate = Gate::new();
+    let (server, sent) = copy_in_the_cache(&gate);
+    let _open = OpenAtEnd(gate.clone());
+    let mut tab = server.tab();
+    let request = tab.send("file.open", json!({ "path": shown_path(&sent) }));
+    wait_until("the copying", || gate.waiting() == 1);
+    fs::remove_file(&sent).expect("somebody deletes it");
+    gate.open();
+    let error = tab.answer(request);
+    assert_eq!(error["code"], "write_failed", "{error}");
+    let message = error["message"].as_str().expect("text");
+    assert!(
+        message.starts_with("This file cannot be copied into the session: "),
+        "{message}"
+    );
 }
 
 /// A session can name a copy in the cache by its path.

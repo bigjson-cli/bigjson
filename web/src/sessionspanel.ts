@@ -137,13 +137,11 @@ const going = new WeakMap<Session, Set<SessionId | null>>();
 
 /**
  * Opens a session from anywhere, or leaves it with `null`: it asks, and tells what fails.
- * `isSaved` is false when the user knows that the one that is left cannot be saved.
  */
 export async function switchTo(
   session: Session,
   to: { id: SessionId; name: string } | null,
   force = false,
-  isSaved = true,
 ): Promise<void> {
   const left = session.saved;
   if ((to?.id ?? null) === (left?.id ?? null)) return;
@@ -155,11 +153,11 @@ export async function switchTo(
   const error = await switchesOf(session).during(to?.name ?? null, () => session.openSession(id, force));
   out.delete(id);
   if (!error) {
-    if (!to && left) toast(`Left ${left.name}.${isSaved ? ' Everything in it is saved.' : ''}`);
+    // By force, the server leaves it also when it cannot be written.
+    if (!to && left) toast(`Left ${left.name}.${force ? '' : ' Everything in it is saved.'}`);
     return;
   }
-  if (error.code === 'busy' && !force)
-    askBusy(session, error, () => void switchTo(session, to, true, !isUnsaved(error)));
+  if (error.code === 'busy' && !force) askBusy(session, error, () => void switchTo(session, to, true));
   else tellRefusal(session, error, to?.name ?? left?.name ?? '');
 }
 

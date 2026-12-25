@@ -441,14 +441,29 @@ describe.each([
       expect(backend.requests(op).at(-1)).toMatchObject({ ...fields, force: true });
     }
     // Leaving it does not say that all is saved.
+    // Neither after another question: it can have become so since then.
+    for (const [exporting, question] of [
+      [false, 'The session cannot be saved'],
+      [true, 'An export is running'],
+    ] as const) {
+      closePages();
+      const page = await open({ ...three(), exporting });
+      if (!exporting) page.backend.reply = refuse;
+      void switchTo(page.session, null);
+      await until(() => title() === question, 'the question');
+      enter();
+      await until(() => toasts() !== '', 'the message');
+      expect(toasts()).toBe('Left api errors.');
+    }
+    // Both reasons at once are one question, with the sentence of the server.
     closePages();
-    const page = await open(three());
-    page.backend.reply = refuse;
+    const both = 'An export is running, and the session a cannot be saved: No space. Switch, and lose both?';
+    const page = await open({ ...three(), exporting: true });
+    page.backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
+      op === 'session.open' && !force ? failure('busy', both) : undefined;
     void switchTo(page.session, null);
     await until(() => title() === 'The session cannot be saved', 'the question');
-    enter();
-    await until(() => toasts() !== '', 'the message');
-    expect(toasts()).toBe('Left api errors.');
+    expect(dialog()?.querySelector('.dialog-body p')?.textContent).toBe(both);
     // Another tab has opened a session while this dialog was open.
     closePages();
     const { backend } = await open();

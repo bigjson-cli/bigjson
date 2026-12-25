@@ -140,6 +140,9 @@ Further decisions:
 - `Files::make_from_open` keeps the files and gives each a new folder (`File::index_folder`). Builds and readers with the old one have to end before `Files::leave`.
 - `File::identity` is that of the open file. Of a copy that the session has for itself, the folder has another one (`StandIn`).
 - `unused_of` in `src/session/storage.rs` finds the folders that nobody needs; `Room::freed` belongs beside their `clear`.
+- `busy` has a fourth reason beside an export, a pipe that still runs and a pipe that no session has: the open session cannot be written. The page knows it by the words " cannot be saved: " (`Files::unsaved` in `src/files/switch.rs`, `isUnsaved` in `web/src/sessionspanel.ts`). Never reword one side only. When there is another reason, too, one sentence names both.
+- `read_failed` from `session.open` can mean that the session is still held here, and that the user can try again.
+- A file that is opened from the recent files while a session is open can get a new path inside the session. The page has to use the path of the answer.
 
 ## How the rules were tried
 
@@ -170,6 +173,14 @@ In Chromium, with two tabs on the release program: a session was made from open 
 Each of these rules was broken by hand, and a test saw it. That the parts of one session are read in one step has no test that fails each time without it: a stress run (three tabs reload a dropped copy while a fourth makes 60 sessions) saw it once in 48 runs.
 
 The page knows the question about a session that cannot be saved by the words "cannot be saved" in the server's sentence. The protocol has no other way to tell it from an export.
+
+The second review asked for three more things:
+
+| What was wrong | Now | Test |
+|---|---|---|
+| A long copying into the session went on after that session was left, so going back to it failed. | It ends with the session. | `a_copying_ends_with_its_session` |
+| `force` for an export or a pipe also gave up a state that could not be written, without a word before. | One sentence names both reasons. The page says that all is saved only after a switch without `force`. | `both_reasons_are_told_at_once`, `a_pipe_and_an_unsaved_session_are_told_at_once`; in the page as above |
+| A file that could not be copied into the session was told as a session that cannot be saved. | It has a sentence of its own. | `a_copy_that_cannot_be_copied_is_told_as_that` |
 
 ## Found, and not mended
 
