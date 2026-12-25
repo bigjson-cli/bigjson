@@ -614,6 +614,22 @@ describe.each([
     expect(await session.queries()).toMatchObject([{ text: '$.map(r => r.empty)' }]);
   });
 
+  it('a query does not go into the history of another session', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    const id = await shown.idOf('empty');
+    backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
+    const { signal } = new AbortController();
+    const exported = session.exportMatches({ format: 'jsonl', query: '$.map(r => r.n)' }, signal);
+    await session.openSession(id, true);
+    expect(session.saved?.name).toBe('empty');
+    const answer = { records: 1, skipped: 0, failed: 0, download: 'x' };
+    backend.push({ re: backend.requests('export')[0]?.id, ...answer });
+    expect(await exported).toMatchObject(answer);
+    await settle();
+    expect(backend.requests('prefs.set')).toEqual([]);
+  });
+
   it('a view says of which session it is', async () => {
     const shown = await show({ sessions: [{ ...EMPTY, files: [NUMBERS], state: 'open' }, WORK] });
     const { session, backend } = shown;

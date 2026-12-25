@@ -697,6 +697,19 @@ describe('exports with queries', () => {
     expect(session.place?.query).toBe(`// $\n${QUERY}`);
   });
 
+  it('an export whose place is gone leaves no query', async () => {
+    const { session, backend, used } = await page({ export: 'hold' });
+    const place = session.place;
+    const exported = session.exportMatches({ format: 'jsonl', query: QUERY }, never);
+    await session.close(session.active as NonNullable<typeof session.active>);
+    expect(session.place).toBeNull();
+    backend.push({ re: backend.requests('export')[0]?.id, ...WRITTEN });
+    expect(await exported).toMatchObject(WRITTEN);
+    await settle();
+    expect(place?.query).toBeNull();
+    expect(used()).toEqual([]);
+  });
+
   it('a newer preview stops the older one', async () => {
     const { session, backend, answers, view } = await page({ 'export.preview': 'hold' });
     const older = session.previewExport({ format: 'jsonl', query: '$.map(r => r)' });

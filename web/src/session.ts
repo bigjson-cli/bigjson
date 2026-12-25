@@ -1437,9 +1437,11 @@ export class Session {
     const fields = { ...this.#exported(to), ...(to.excel && { excel: true }) };
     const answer = await this.client.request('export', fields, signal, { waitsForEnd: true });
     const used = to.query !== undefined && isQuery(to.query) ? to.query : null;
+    // The place may be gone by now, with its file or its session. Then the history is not
+    // that of the session in which the query was used.
+    if (!place || !this.#files.some(({ places }) => places.includes(place))) return answer;
     if (used !== null) this.#remember('query', used);
-    // The place may be gone by now, with its file or its session.
-    if (place && place.query !== used && this.#files.some(({ places }) => places.includes(place))) {
+    if (place.query !== used) {
       place.query = used;
       place.file.isMoved = true;
       this.#isUsed = true;
