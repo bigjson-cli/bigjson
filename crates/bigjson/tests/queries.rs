@@ -350,8 +350,10 @@ impl Drop for Held {
 impl Held {
     /// Asks for a preview, waits until a thread has it, and lets its time pass.
     fn timed(&mut self, fields: Value) -> Value {
-        let id = self.tab.send("export.preview", fields);
         let server = &self.server;
+        // The thread of the one before may not have ended yet.
+        wait_until("no preview", || running_previews(server.running()) == 0);
+        let id = self.tab.send("export.preview", fields);
         wait_until("the preview", || running_previews(server.running()) == 1);
         self.tab.settle();
         assert!(!self.tab.waiting.iter().any(|message| message["re"] == id));

@@ -1169,6 +1169,12 @@ fn few_queries_wait_for_an_export() {
         .collect();
     wait_until("two exports", || unfinished(&out) == 2);
     wait_until("the queries", || planned_exports(server.running()) == 4);
+    // One that is too long is refused at once.
+    let long = with(
+        to(&view, "jsonl", "out/long.jsonl"),
+        &" ".repeat(256 * 1024 + 1),
+    );
+    assert_eq!(failure(&mut tab, long).0, "query");
     // One without a query needs no place for it, and is not held up by these.
     let plain = tab.send("export", to(&view, "jsonl", "out/plain.jsonl"));
     tab.settle();

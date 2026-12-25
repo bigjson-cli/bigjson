@@ -35,7 +35,7 @@ pub(super) async fn answer(context: &Context, request: Analyze) -> Result<(), Fa
     work_off(&app.files, &app.work, &context.tab, &context.call, request).await
 }
 
-async fn work_off(
+pub(super) async fn work_off(
     files: &Files,
     work: &Work,
     tab: &Tab,

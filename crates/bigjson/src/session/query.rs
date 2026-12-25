@@ -557,10 +557,14 @@ mod tests {
     use bigjson_core::path::{FieldPath, FieldStep};
     use bigjson_core::profile::{Field, Profile, SeenType};
 
+    use futures_util::FutureExt;
+    use tokio::time::timeout;
+
+    use super::super::analyze;
     use super::*;
     use crate::browse::Access;
     use crate::folders::Folders;
-    use crate::protocol::ContainerPath;
+    use crate::protocol::{Analyze, ContainerPath, ErrorCode, FileId};
     use crate::server::testing::{Hooks, runtime};
 
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -609,10 +613,18 @@ mod tests {
         assert_eq!(answer.columns.expect("columns").len(), 8_000);
     }
 
-    #[test]
-    fn a_text_that_is_too_long_takes_no_place() {
-        let runtime = runtime().expect("a runtime");
-        runtime.block_on(async {
+    /// An open file with one line and a tab, without a server.
+    struct Opened {
+        files: Files,
+        work: Work,
+        tab: Tab,
+        file: FileId,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Opened {
+        /// Inside a runtime.
+        fn new() -> Self {
             let folder = tempfile::tempdir().expect("a temporary folder");
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, "1\n").expect("it is written");
@@ -625,24 +637,116 @@ mod tests {
             let work = Work::new();
             let files = Files::new(folders, access, false, work.clone(), hooks);
             let file = files.open(&path, None).expect("it opens").id();
-            let tab = files.hub().add_tab().expect("it runs");
-            let all = u32::try_from(work.conditions.available_permits()).expect("they are few");
-            let held = work.conditions.acquire_many(all).await;
-            let call = tab.begin(1, false).expect("there is room");
-            let request = QueryAnalyze {
+            Self {
+                files,
+                work,
+                tab: Tab::new(1),
                 file,
+                _folder: folder,
+            }
+        }
+
+        async fn analyze(&self, id: u64, text: String) -> Result<(), Failure> {
+            let call = self.tab.begin(id, false).expect("there is room");
+            let request = QueryAnalyze {
+                file: self.file,
                 container: ContainerPath(Vec::new()),
-                text: " ".repeat(QUERY_MAX_BYTES as usize + 1),
+                text,
                 cursor: 0,
                 format: None,
             };
-            let done = work_off(&files, &work, &tab, &call, request);
-            let done = tokio::time::timeout(PATIENCE, done).await;
+            work_off(&self.files, &self.work, &self.tab, &call, request).await
+        }
+
+        /// Takes the places of all threads that read texts.
+        async fn no_reader(&self) -> tokio::sync::SemaphorePermit<'_> {
+            let all = self.work.conditions.available_permits();
+            let all = self.work.conditions.acquire_many(all as u32).await;
+            all.expect("nobody closes it")
+        }
+
+        async fn message(&self) -> String {
+            let message = timeout(PATIENCE, self.tab.next()).await;
+            let message = message.expect("no message came");
+            message.expect("the tab is open").to_string()
+        }
+    }
+
+    impl Drop for Opened {
+        fn drop(&mut self) {
+            self.files.stop();
+        }
+    }
+
+    #[test]
+    fn a_text_that_is_too_long_takes_no_place() {
+        runtime().expect("a runtime").block_on(async {
+            let opened = Opened::new();
+            let _held = opened.no_reader().await;
+            let long = " ".repeat(QUERY_MAX_BYTES as usize + 1);
+            let done = timeout(PATIENCE, opened.analyze(1, long)).await;
             assert_eq!(done.expect("it waits for a place"), Ok(()));
-            let message = tab.next().await.expect("the tab is open");
+            let message = opened.message().await;
             assert!(message.contains("This query is too long"), "{message}");
+        });
+    }
+
+    /// Both wait for a thread at the same time, and neither ends the other one. A newer
+    /// query ends the older one.
+    #[test]
+    fn a_query_and_a_filter_are_typed_apart() {
+        runtime().expect("a runtime").block_on(async {
+            let opened = Opened::new();
+            let held = opened.no_reader().await;
+            let call = opened.tab.begin(1, false).expect("there is room");
+            let request = Analyze {
+                file: opened.file,
+                container: ContainerPath(Vec::new()),
+                text: "a".to_owned(),
+                cursor: 0,
+            };
+            let (files, work, tab) = (&opened.files, &opened.work, &opened.tab);
+            let filter = analyze::work_off(files, work, tab, &call, request);
+            let older = opened.analyze(2, "$".to_owned());
+            let newer = opened.analyze(3, "$".to_owned());
+            let (mut filter, mut older, mut newer) = (pin!(filter), pin!(older), pin!(newer));
+            assert!((&mut filter).now_or_never().is_none());
+            assert!((&mut older).now_or_never().is_none());
+            assert!((&mut newer).now_or_never().is_none());
+            assert!((&mut filter).now_or_never().is_none());
+            let ended = older.now_or_never().expect("it is replaced");
+            assert_eq!(ended, Err(Error::Cancelled.into()));
             drop(held);
-            files.stop();
+            let both = timeout(PATIENCE, async { (filter.await, newer.await) }).await;
+            assert_eq!(both.expect("in time"), (Ok(()), Ok(())));
+        });
+    }
+
+    /// A tab that has not read its answers gets no other long one.
+    #[test]
+    fn an_analysis_waits_for_room_in_the_tab() {
+        runtime().expect("a runtime").block_on(async {
+            let opened = Opened::new();
+            let filler = Failure::new(ErrorCode::Internal, "x".repeat(8 << 20));
+            opened.tab.push_failure(None, &filler);
+            let mut analysis = pin!(opened.analyze(1, "$".to_owned()));
+            tokio::select! {
+                _ = &mut analysis => panic!("there is no room"),
+                // Its thread has worked, and so there is an answer.
+                () = async {
+                    while opened.work.busy() == 0 {
+                        tokio::task::yield_now().await;
+                    }
+                    while opened.work.busy() > 0 {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+            }
+            assert!((&mut analysis).now_or_never().is_none());
+            let bytes = opened.message().await.len();
+            opened.tab.sent(bytes);
+            let done = timeout(PATIENCE, analysis).await;
+            assert_eq!(done.expect("there is room"), Ok(()));
         });
     }
 }
