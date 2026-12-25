@@ -270,12 +270,7 @@ describe('patterns', () => {
   it('a pattern that the browser cannot hold is refused when it is read', () => {
     const large = 'This regular expression is too large';
     const nested = (levels: number) => `${'[a~~'.repeat(levels)}b${']'.repeat(levels)}`;
-    for (const one of [
-      'a'.repeat(120_000),
-      nested(17),
-      `[${'[a]'.repeat(2_000)}]`,
-      nested(7).repeat(500),
-    ]) {
+    for (const one of ['a'.repeat(120_000), nested(17), `[${'[a]'.repeat(2_000)}]`, nested(7).repeat(500)]) {
       expect(readPattern(one, '')).toBe(large);
     }
     const query = `$.map(r => /${'é'.repeat(40_000)}/.test(r))`;
