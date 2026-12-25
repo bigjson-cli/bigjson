@@ -1475,6 +1475,29 @@ fn a_place_of_a_strange_file_is_left_out() {
     assert_eq!(kept[19]["container"], places[20]["container"]);
 }
 
+/// A tab that has not heard yet of a switch shows files of the session before.
+#[test]
+fn a_view_of_another_session_is_ignored() {
+    let place = Place::new();
+    let path = place.write("a.json", "[1]");
+    let server = place.start(&["--session", "a", "a.json"]);
+    let (mut tab, hello) = server.greeted_tab();
+    let id = hello["session"]["id"].clone();
+    let mut share_after = |session: Option<Value>, fraction: f64| {
+        let places = [place_in(&path, &json!([]), fraction)];
+        let mut fields = json!({ "view": { "active": path, "places": places } });
+        if let Some(session) = session {
+            fields["session"] = session;
+        }
+        tab.ask("session.save", fields);
+        view_of(&tab.ask("hello", json!({})))["places"][0]["fraction"].clone()
+    };
+    assert_eq!(share_after(Some(id), 0.25), 0.25);
+    assert_eq!(share_after(Some("b-12345678".into()), 0.5), 0.25);
+    // One that means the open one, whatever that is.
+    assert_eq!(share_after(None, 0.75), 0.75);
+}
+
 #[test]
 fn missing_files_keep_their_places() {
     let place = Place::new();

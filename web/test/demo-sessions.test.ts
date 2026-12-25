@@ -646,6 +646,16 @@ it('an active file that is not open is not kept', async () => {
   expect((await tab.ask('hello', {})).session?.view.active).toBeNull();
 });
 
+it('a view of another session is ignored', async () => {
+  const { tab } = start({ sessions: [{ name: 'one', files: [EVENTS], state: 'open' }] });
+  const active = async () => (await tab.ask('hello', {})).session?.view.active;
+  const view = { active: EVENTS, places: [] };
+  await tab.ask('session.save', { session: 'other-12345678', view });
+  expect(await active()).toBeNull();
+  await tab.ask('session.save', { session: await idOf(tab, 'one'), view });
+  expect(await active()).toBe(EVENTS);
+});
+
 it('a missing file that is opened is not missing any more', async () => {
   const { tab, other } = start({
     sessions: [{ name: 'one', files: [EVENTS, USERS], held: [USERS], state: 'open' }],

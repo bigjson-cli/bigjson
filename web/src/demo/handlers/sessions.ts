@@ -41,8 +41,8 @@ export default {
     return {};
   },
 
-  'session.save': ({ view }, { server }) => {
-    server.sessions.save(view);
+  'session.save': ({ session, view }, { server }) => {
+    server.sessions.save(view, session);
     return {};
   },
 

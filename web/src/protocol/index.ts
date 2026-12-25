@@ -1384,7 +1384,12 @@ export type SessionRename = { session: SessionId, name: string, };
 /**
  * `session.save`: what this tab shows. The newest one of all tabs counts.
  */
-export type SessionSave = { view: SessionView, };
+export type SessionSave = { 
+/**
+ * The session that the tab means. For another one than the open one, nothing is
+ * done: the tab has not heard yet of a switch. Absent: the open one.
+ */
+session?: SessionId, view: SessionView, };
 
 /**
  * - `free`: it can be opened.

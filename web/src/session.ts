@@ -728,7 +728,9 @@ export class Session {
     this.#sentAt = performance.now();
     const session = this.#saved?.id;
     const view = viewOf(this.#files, this.#active);
-    await this.client.request('session.save', { view }).catch((error: RequestError) => {
+    // The server may have opened another one meanwhile.
+    const fields = { ...(session !== undefined && { session }), view };
+    await this.client.request('session.save', fields).catch((error: RequestError) => {
       // Any other failure would come again. The server tells when it cannot write.
       if (error.code === 'disconnected' && session === this.#saved?.id) {
         this.#unsentSince ??= performance.now();

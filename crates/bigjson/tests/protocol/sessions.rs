@@ -3,7 +3,7 @@
 use bigjson::protocol::{
     ClientRequest, ErrorCode, FileOpen, Held, Hello, MendHow, MissingFile, MissingWhy,
     SessionCreate, SessionDelete, SessionDuplicate, SessionId, SessionList, SessionMend,
-    SessionOpen, SessionPlace, SessionRename, SessionSave, SessionState,
+    SessionOpen, SessionPlace, SessionRename, SessionSave, SessionState, SessionView,
 };
 use serde_json::{Value, json};
 
@@ -11,6 +11,8 @@ use crate::{answer, refusal, request, round_trip};
 
 const LEAVE: &str = r#"{"id": 2, "op": "session.open", "session": null}"#;
 const FORCED: &str = r#"{"id": 4, "op": "session.open", "session": "a-12345678", "force": true}"#;
+const SAVE_OF_ONE: &str = r#"{"id": 14, "op": "session.save", "session": "a-12345678",
+    "view": {"active": null, "places": []}}"#;
 const MEND_TWO: &str = r#"{"id": 11, "op": "session.mend",
     "files": ["/data/a.jsonl", "/data/b.json"], "how": "open"}"#;
 const MEND_MOVED: &str = r#"{"id": 12, "op": "session.mend", "files": ["/data/a.jsonl"],
@@ -29,6 +31,7 @@ pub const REQUESTS: &[&str] = &[
     r#"{"id": 10, "op": "session.save", "view": {"active": "/data/a.jsonl", "places": [
         {"file": "/data/a.jsonl", "container": ["8421376", "items"], "filter": "price > 1",
          "anchor": {"id": "8421400", "line": 3, "px": 7.5}, "fraction": 0.25}]}}"#,
+    SAVE_OF_ONE,
     MEND_TWO,
     MEND_MOVED,
     r#"{"id": 13, "op": "session.mend", "files": [], "how": "remove"}"#,
@@ -98,6 +101,31 @@ fn mending_names_files_and_says_how() {
             how: MendHow::Move,
             path: Some("/archive/a.jsonl".to_owned()),
         }
+    );
+}
+
+/// A tab can have missed that another session is open.
+#[test]
+fn a_view_names_its_session() {
+    let named = |text| {
+        let ClientRequest::SessionSave(save) = request(text) else {
+            panic!("not a session.save: {text}");
+        };
+        save.session
+    };
+    assert_eq!(named(SAVE_OF_ONE), Some(SessionId("a-12345678".to_owned())));
+    let without = r#"{"id": 10, "op": "session.save", "view": {"active": null, "places": []}}"#;
+    assert_eq!(named(without), None);
+    let save = |session| {
+        let view = SessionView::default();
+        serde_json::to_value(SessionSave { session, view }).expect("it can be written")
+    };
+    let view = json!({"active": null, "places": []});
+    assert_eq!(save(None), json!({"view": view}));
+    let id = SessionId("b-00000001".to_owned());
+    assert_eq!(
+        save(Some(id)),
+        json!({"session": "b-00000001", "view": view})
     );
 }
 

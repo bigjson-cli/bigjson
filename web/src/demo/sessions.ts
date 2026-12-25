@@ -158,8 +158,10 @@ export class DemoSessions {
     if (this.#current) this.#current.files = this.#current.files.filter((file) => file.path !== path);
   }
 
-  save(view: SessionView): void {
+  /** `id` is the session that the tab means. It may not have heard yet that another one is open. */
+  save(view: SessionView, id?: SessionId): void {
     if (!this.#current) throw new Refusal('no_session', 'No session is open.');
+    if (id !== undefined && id !== this.#current.id) return;
     const isOpen = new Set(this.#server.files.map(({ path }) => path));
     const missing = new Set(this.#current.files.flatMap((file) => (file.missing ? [file.path] : [])));
     this.#current.view = {

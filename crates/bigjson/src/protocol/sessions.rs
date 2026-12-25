@@ -130,6 +130,11 @@ pub struct SessionDelete {
 /// `session.save`: what this tab shows. The newest one of all tabs counts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SessionSave {
+    /// The session that the tab means. For another one than the open one, nothing is
+    /// done: the tab has not heard yet of a switch. Absent: the open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session: Option<SessionId>,
     pub view: SessionView,
 }
 

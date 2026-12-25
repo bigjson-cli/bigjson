@@ -131,7 +131,9 @@ export async function sessions(): Promise<void> {
   await call('session.rename', { session: 'a-12345678', name: 'b' });
   const copy: SessionId = (await call('session.duplicate', { session: 'a-12345678', name: 'b' })).id;
   await call('session.delete', { session: copy });
+  await call('session.save', { view: { active: null, places: [] } });
   await call('session.save', {
+    session: 'a-12345678',
     view: {
       active: '/data/a.jsonl',
       places: [

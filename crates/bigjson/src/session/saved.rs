@@ -683,6 +683,14 @@ fn no_session() -> Failure {
 pub(super) async fn save(context: &Context, request: SessionSave) -> Result<(), Failure> {
     let files = &context.app.files;
     let current = files.current().ok_or_else(no_session)?;
+    if request
+        .session
+        .is_some_and(|session| session != *current.locked().id())
+    {
+        // The tab has not heard yet that another session is open.
+        context.answer(&Empty {});
+        return Ok(());
+    }
     let view = request.view;
     let open: HashMap<String, Arc<File>> = {
         let hub = files.hub();

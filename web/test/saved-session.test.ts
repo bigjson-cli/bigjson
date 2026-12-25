@@ -503,6 +503,28 @@ describe.each([
     expect(tab.backend.count('session.save')).toBe(0);
   });
 
+  it('a view says of which session it is', async () => {
+    const shown = await show({ sessions: [{ ...EMPTY, files: [NUMBERS], state: 'open' }, WORK] });
+    const { session, backend } = shown;
+    const tab = await second(shown);
+    const [before, work] = [await shown.idOf('empty'), await shown.idOf('work')];
+    // This tab does not hear of the switch by the other one, and shows its last view.
+    backend.keepsBack = (message) => 'ev' in message;
+    await tab.session.openSession(work);
+    shown.wheel(100);
+    await settle();
+    hide('hidden');
+    await until(() => backend.count('session.save') === 1, 'the view');
+    await settle();
+    expect(backend.requests('session.save')[0]?.session).toBe(before);
+    expect(backend.server.sessions.opened?.view).toEqual(VIEW);
+    backend.letIn();
+    hide('visible');
+    await until(() => session.saved?.id === work, 'the other session');
+    await session.createSession('mine', 'current');
+    expect(backend.requests('session.save').at(-1)?.session).toBe(session.saved?.id);
+  });
+
   it('an old tab does not write', async () => {
     const shown = await show();
     const { session, backend } = shown;
