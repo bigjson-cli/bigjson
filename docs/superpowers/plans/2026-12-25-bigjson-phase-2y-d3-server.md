@@ -1,0 +1,73 @@
+# bigjson phase 2y, package d3: task list
+
+**Package:** "Package d3: Queries in the server" of `2026-12-25-bigjson-phase-2y-queries.md`. Branch `claude/p2y-d3-server`.
+
+**Goal:** `export`, `export.preview` and `query.analyze` work for every view, also for one of a stage, whatever happens to the view, the file and the filter meanwhile.
+
+Work is test-first: the tests of a task, see them fail, the code, see them pass, commit. Tests marked "added" are not in the phase plan. A test of something that the code keeps already is tried once with the guarded line taken out.
+
+Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. Nothing in `web/` is touched.
+
+## Files (all in `crates/bigjson/`)
+
+| File | What changes | Task |
+|---|---|---|
+| `src/export.rs` | `Settings::plan`, `Taken`, the records of an export without a query, `beside_index` | 1 |
+| `src/session/export.rs` | The request: refusals, the target, the profile, the place, the answer | 1, 2 |
+| `src/session/filter.rs` | A `Filter` keeps the name, the test and the revision of its pass; `Filter::again`; what e2 needs is `pub(crate)` | 1 |
+| `src/files/profiles.rs` | `final_profile`; `first_profile` for a preview | 1, 3 |
+| `src/server/work.rs` | A slot for each kind of typed text; places for previews, and for plans that wait | 1, 3, 4 |
+| `src/session/query.rs` | `export.preview` and `query.analyze` | 3, 4 |
+| `src/session/analyze.rs` | Its conversions are shared with `query.analyze` | 4 |
+| `src/session/requests.rs` | Two lines in the table of requests, one in the list of those that can be stopped | 3, 4 |
+| `src/server/testing.rs` | The clock says when a preview is over; how many threads work for previews | 3 |
+| `tests/{export,requests}.rs`, new `tests/queries.rs` | The tests | 1 to 4 |
+
+## Decisions left to the package
+
+- **`query.analyze` runs on the `READERS` of conditions**, with a slot of its own for each tab. So has the query of a preview. A tab then has at most one filter, one query for the editor and one preview at work, and a newer one of a kind waits for the thread of the older one.
+- **At most 4 previews run at once**, for all tabs together, and one for each tab. They take no place of an export.
+
+## Further decisions
+
+- **The 2 seconds of a preview begin with its request.** They hold for reading the query, for the wait for a profile, for a place and for the records. The evaluator gets a signal of its own that is set when they are over; the record it was busy with is not in `looked`.
+- **`end`.** After 1,000 records the preview looks whether another one follows: `limit` if so, `all` if not, as in the demo. The time that is over then is a `limit` too.
+- **What a preview of an empty beginning shows.** `first_outputs` gives the whole empty file when its records end. When they ended for the time or a limit, the text is the head of the file instead: `[` and a line end for JSON.
+- **The order of refusals:** read-only, the view, the query, its columns, the value for what is not there, the target. A table without a query is read after its target was looked at, because its profile can take as long as the index.
+- **A query is compiled once for an export,** also when that waits for a place. It can take up to 160 MiB, so at most 4 exports have one: the two that run and two that wait. The others wait before they are read, and can be stopped there. One without a query needs no such place.
+- **The value for what is not there** has at most 256 KiB, as a query has. It is a protection of the program and `bad_request`: each message that waits is counted for its tab, and without a limit two such exports would keep it from sending `cancel`.
+- **The index beside an export with a query.** When it fails, the signal of the export is set and the answer is the reason of the index. `beside_index` does that for the page and for the command line.
+- **`query.analyze` of a text that is too long** answers with the error in its place, as the demo and the core do, without a thread. It is not refused as a request: the page would show nothing then.
+- **`cancel` stops `export.preview` and not `query.analyze`.** The plan speaks of two lines in that list; spec section 12 and the demo name only the preview.
+
+## Task 1: one way to export
+
+Commit: `refactor: share the export between callers`, `feat: export with a query`.
+
+The table of the phase plan, in `tests/export.rs`, with these additions:
+
+| Test | Input | Result |
+|---|---|---|
+| `a_stage_is_exported_as_any_view` (added) | a view in a stage, in a rest with broken lines, both with and without a text in the bar | the bytes and the numbers of the records of the stage |
+| `an_index_that_fails_ends_a_query_export` (added) | a document, the index fails at a gate while the export runs | `read_failed`, no file |
+| `few_queries_wait_for_an_export` (added) | six exports with a query, two at a gate | four are read; one that waits before that can be stopped |
+| `the_better_profile_is_waited_for` (added, `src/files/profiles.rs`) | a provisional profile, a failure, a file that is closed | the final one; the reason; `not_open` |
+
+## Task 2: refusals
+
+Commit with task 1. `tests/queries.rs`: the table of the phase plan, and `a_long_value_for_nothing_is_refused` (added).
+
+## Task 3: the preview
+
+Commit: `feat: show the beginning of an export`. `tests/queries.rs`: the table of the phase plan, and:
+
+| Test | Input | Result |
+|---|---|---|
+| `a_preview_tells_why_it_ends` (added) | 1,000 records that give nothing; 1,001; 20 outputs; a long output; no record | `all`, `limit`, `limit`, `limit` with `…`, `all` |
+| `a_heavy_record_does_not_hold_a_preview` (added) | a record that works for long, the clock is turned | `time`, with what came before it |
+| `a_preview_in_a_stage` (added) | a stage and a rest | the beginning of their exports |
+| `a_preview_ends_with_its_view` (added) | `view.close`, the file closed, the tab gone | `not_open`; nothing works any more |
+
+## Task 4: the analysis
+
+Commit: `feat: analyse queries`. `tests/queries.rs`: `a_query_is_analysed`, `an_analysis_of_a_query_leaves_the_filter_bar_alone`, and in `src/session/query.rs` `a_long_analysis_is_cut` and `a_text_that_is_too_long_takes_no_place` (added).
