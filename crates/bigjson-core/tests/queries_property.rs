@@ -98,7 +98,7 @@ fn scalar() -> impl Strategy<Value = String> {
     prop_oneof![
         3 => text(),
         3 => number(),
-        1 => prop::sample::select(&["null", "true", "false"][..]).prop_map(str::to_owned),
+        2 => prop::sample::select(&["null", "true", "false", "\"\"", "0"][..]).prop_map(str::to_owned),
     ]
 }
 
@@ -173,6 +173,33 @@ fn wild() -> BoxedStrategy<String> {
     ];
     let names = &["\"a\"", "\"\\u0061\"", "\"b\"", "\"é\"", "\"length\""];
     nested(scalar.boxed(), names, true)
+}
+
+/// Nearly the same value, or the same one. No name comes twice by this, and all numbers are
+/// written as before.
+fn nearly(json: &str, change: usize) -> String {
+    let changes = [
+        ("\"a\"", "\"c\""),
+        ("\"b\"", "\"d\""),
+        ("\"a\":", "\"e\":"),
+        ("\"é\"", "\"ê\""),
+        ("null", "false"),
+        ("true", "false"),
+        ("2.5", "3.5"),
+    ];
+    match changes.get(change) {
+        Some((from, to)) => json.replacen(from, to, 1),
+        None => json.to_owned(),
+    }
+}
+
+/// Two values, often nearly equal.
+fn pair(value: fn() -> BoxedStrategy<String>) -> BoxedStrategy<(String, String)> {
+    let near = (value(), 0..10_usize).prop_map(|(x, change)| {
+        let y = nearly(&x, change);
+        (x, y)
+    });
+    prop_oneof![near, (value(), value())].boxed()
 }
 
 /// JSON as a value of a query: the texts of [`plain`] have no escape that a query does not
@@ -319,8 +346,7 @@ proptest! {
 
     #[test]
     fn raw_and_made_values_are_one(
-        x in plain(),
-        y in plain(),
+        (x, y) in pair(plain),
         bodies in prop::collection::vec(prop::sample::select(BODIES), 16),
     ) {
         let record = json!({ "x": "X", "y": "Y", "tx": x, "ty": y }).to_string();
@@ -335,7 +361,8 @@ proptest! {
             ("r.x".to_owned(), literal(&y)),
             (literal(&x), "r.y".to_owned()),
         ];
-        for body in bodies {
+        // Half of the operators ask this, so it is tried on every value.
+        for body in bodies.into_iter().chain(["!X"]) {
             let mut all = ways.iter().map(|(x, y)| {
                 let named = format!("$.map(r => [{x}, {y}]).map(v => ({}))",
                     body.replace('X', "v[0]").replace('Y', "v[1]"));
@@ -353,13 +380,15 @@ proptest! {
     }
 
     #[test]
-    fn equal_as_conditions_say(a in prop::option::weighted(0.9, wild()), b in wild(), same in 0..4) {
-        // Often the same one, or one written in another way.
-        let b = match (same, &a) {
-            (0, Some(a)) => a.clone(),
-            (1, Some(a)) => a.replace("1.0", "1").replace("\\u0061", "a").replace(',', " , "),
+    fn equal_as_conditions_say((a, b) in pair(wild), is_there in prop::bool::weighted(0.9), way in 0..4) {
+        // Often written in another way.
+        let b = match way {
+            0 => b.replace("1.0", "1").replace("\\u0061", "a").replace(',', " , "),
+            // The names in another order.
+            1 => serde_json::from_str::<Value>(&b).map_or(b, |value| value.to_string()),
             _ => b,
         };
+        let a = is_there.then_some(a);
         let member = a.as_ref().map(|a| format!("\"a\":{a},")).unwrap_or_default();
         let record = format!("{{{member}\"b\":{b}}}");
         let subject = Subject { content: Content::Text(record.as_bytes()), number: None, key: None };
@@ -398,6 +427,23 @@ proptest! {
                 let query = format!("$.map(r => is({value}, \"{kind}\"))");
                 prop_assert_eq!(outputs(&query, &record), format!("{expected}\n"), "{} on {}", query, record);
             }
+        }
+    }
+
+    /// What the picker finds in a record, and what is read from a value step by step.
+    #[test]
+    fn links_lead_to_the_same(
+        a in wild(),
+        links in prop::collection::vec(
+            prop::sample::select(&[".a", ".b", "[\"é\"]", "[0]", "[1]", ".length"][..]), 1..4),
+    ) {
+        let record = format!("{{\"a\":{a}}}");
+        // Most links lead to nothing after the first, so each beginning is asked for.
+        for count in 1..=links.len() {
+            let links = links[..count].concat();
+            let picked = outputs(&format!("$.map(r => r.a{links})"), &record);
+            let read = outputs(&format!("$.map(r => [r.a]).map(l => l[0]{links})"), &record);
+            prop_assert_eq!(picked, read, "{} of {}", links, a);
         }
     }
 }
