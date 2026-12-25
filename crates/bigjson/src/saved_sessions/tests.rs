@@ -15,7 +15,7 @@ use tempfile::TempDir;
 
 use super::names as naming;
 use super::*;
-use crate::protocol::{PathStep, RecordId, SessionAnchor, SessionPlace};
+use crate::protocol::{PathStep, RecordId, SessionAnchor, SessionPlace, SessionStage, StageId};
 
 /// How long a test waits before it fails.
 const PATIENCE: Duration = Duration::from_secs(20);

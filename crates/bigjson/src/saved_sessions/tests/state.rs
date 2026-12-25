@@ -1523,3 +1523,220 @@ fn a_state_that_cannot_be_written_is_tried_again() {
     assert_eq!(locked.write(), Ok(()));
     assert_eq!(stored(&sessions, locked.id())["history"][0]["text"], "a");
 }
+
+/// A stage with only what every stage has.
+fn stage(id: u32, text: &str) -> SessionStage {
+    SessionStage {
+        id: StageId(id),
+        parent: None,
+        name: None,
+        text: text.to_owned(),
+        rest: false,
+        anchor: None,
+        fraction: 0.0,
+    }
+}
+
+/// A place in a list of a file, by its number.
+fn list_in(file: &str, number: u64, stages: Vec<SessionStage>) -> SessionPlace {
+    SessionPlace {
+        container: ContainerPath(vec![PathStep::Position(number)]),
+        stages,
+        ..place_in(Path::new(file))
+    }
+}
+
+/// The numbers of the lists that are left, in their order.
+fn lists_of(state: &State, file: &str) -> Vec<u64> {
+    let places = state.view.places.iter().filter(|place| place.file == file);
+    let numbers = places.map(|place| match place.container.0[..] {
+        [PathStep::Position(number)] => number,
+        ref other => panic!("another list: {other:?}"),
+    });
+    numbers.collect()
+}
+
+#[test]
+fn the_state_keeps_a_tree() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let file = Path::new("/data/a.json");
+    let stages = vec![
+        SessionStage {
+            name: Some("errors \u{1d11e}".to_owned()),
+            anchor: Some(SessionAnchor {
+                id: RecordId("12+1".to_owned()),
+                line: 7,
+                px: -3.25,
+            }),
+            fraction: 0.75,
+            ..stage(1, "level == \"error\"\n")
+        },
+        SessionStage {
+            parent: Some(StageId(1)),
+            rest: true,
+            ..stage(4, "a == 1")
+        },
+    ];
+    let with_stages = SessionPlace {
+        filter: Some("b == 1".to_owned()),
+        query: Some("$".to_owned()),
+        stages,
+        stage: Some(StageId(4)),
+        ..place_in(file)
+    };
+    let without = SessionPlace {
+        container: inside(&["0", "orders"]),
+        ..place_in(file)
+    };
+    let state = State {
+        name: "a".to_owned(),
+        view: SessionView {
+            active: None,
+            places: vec![with_stages.clone(), without.clone()],
+        },
+        ..with_files([named(1, file)])
+    };
+    let made = make(&sessions, "a", state.clone());
+    let locked = open(&sessions, &made);
+    assert_eq!(locked.state(), state);
+    let stages = json!([
+        {"id": 1, "name": "errors \u{1d11e}", "text": "level == \"error\"\n",
+         "anchor": {"id": "12+1", "line": 7, "px": -3.25}, "fraction": 0.75},
+        {"id": 4, "parent": 1, "text": "a == 1", "rest": true, "fraction": 0.0},
+    ]);
+    let text = stored(&sessions, &made);
+    assert_eq!(text["format"], 1);
+    assert_eq!(text["view"]["places"][0]["stages"], stages);
+    assert_eq!(text["view"]["places"][0]["stage"], 4);
+
+    // Without stages, the text is that of the version before.
+    assert_eq!(
+        text["view"]["places"][1],
+        json!({"file": "/data/a.json", "container": ["0", "orders"], "fraction": 0.5})
+    );
+    locked.change(|state| state.view.places = vec![without]);
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    let text = fs::read_to_string(state_file(&sessions, &made)).expect("the state");
+    let view = r#""view":{"active":null,"places":[{"file":"/data/a.json","container":["0","orders"],"fraction":0.5}]}"#;
+    assert!(text.contains(view) && !text.contains("stage"), "{text}");
+    assert_eq!(open(&sessions, &made).state().view.places.len(), 1);
+}
+
+#[test]
+fn places_with_a_tree_stay() {
+    const FILE: &str = "/data/a.json";
+    let mut place = Place::new();
+    place.settings.state_max = 10_000;
+    let sessions = place.of_user();
+    let made = make(&sessions, "a", with_files([named(1, FILE)]));
+    let locked = open(&sessions, &made);
+    let tree = |text: &str| vec![stage(1, text)];
+    let places = |text: &str| {
+        let places = (0..25).map(|number| {
+            let stages = if number >= 22 { tree(text) } else { Vec::new() };
+            list_in(FILE, number, stages)
+        });
+        places.collect::<Vec<_>>()
+    };
+    locked.change(|state| state.view.places = places("a == 1"));
+    assert_eq!(locked.write(), Ok(()));
+    let expected: Vec<_> = (0..17).chain(22..25).collect();
+    assert_eq!(lists_of(&locked.state(), FILE), expected);
+    assert_eq!(locked.refused(), []);
+
+    // Too large: the others go first, but not the list that the file shows.
+    locked.change(|state| state.view.places = places(&"x".repeat(3_000)));
+    assert_eq!(locked.write(), Ok(()));
+    let left = lists_of(&locked.state(), FILE);
+    assert_eq!((left[0], &left[left.len() - 3..]), (0, &[22, 23, 24][..]));
+    assert!((4..20).contains(&left.len()), "{left:?}");
+    assert_eq!(
+        left[..left.len() - 3],
+        (0..left.len() as u64 - 3).collect::<Vec<_>>()
+    );
+    assert_eq!(locked.refused(), []);
+
+    // Then the oldest trees, and that is told.
+    locked.change(|state| state.view.places = places(&"x".repeat(4_000)));
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(lists_of(&locked.state(), FILE), [0, 22, 23]);
+    let refused = locked.refused();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(
+        (refused[0].code, &*refused[0].message),
+        (
+            ErrorCode::TooLarge,
+            "The session has no room for the stages of 1 list in /data/a.json. They stay \
+             until bigjson ends."
+        )
+    );
+    let state = locked.state();
+    drop(locked);
+    assert_eq!(open(&sessions, &made).state(), state);
+}
+
+/// It is the one that the file shows, also beside many lists with a tree.
+#[test]
+fn the_first_place_of_a_file_stays() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let (one, other) = ("/data/a.json", "/data/b.json");
+    let made = make(&sessions, "a", with_files([named(1, one), named(2, other)]));
+    let locked = open(&sessions, &made);
+    let tree = |number: u64| {
+        if number == 0 {
+            vec![]
+        } else {
+            vec![stage(1, "a")]
+        }
+    };
+    let places = (0..24).map(|number| list_in(one, number, tree(number)));
+    let plain = (0..24).map(|number| list_in(other, number, Vec::new()));
+    // In any order.
+    let places: Vec<_> = places.zip(plain).flat_map(|(a, b)| [a, b]).collect();
+    locked.change(|state| state.view.places = places.clone());
+    let state = locked.state();
+    assert_eq!(lists_of(&state, one), (0..20).collect::<Vec<_>>());
+    assert_eq!(lists_of(&state, other), (0..20).collect::<Vec<_>>());
+    let messages: Vec<_> = locked.refused().into_iter().map(|it| it.message).collect();
+    assert_eq!(
+        messages,
+        [
+            "The session has no room for the stages of 4 lists in /data/a.json. They stay until \
+          bigjson ends."
+        ]
+    );
+    // Once for each file.
+    locked.change(|state| state.view.places = places);
+    assert_eq!(locked.refused(), []);
+}
+
+/// What `stages` was for phase 2x: a field of a place that nobody knows.
+#[test]
+fn an_older_bigjson_keeps_the_tree() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = id("a-12345678");
+    let mut state = one_file(json!({
+        "key": key(1).0, "path": "/data/a.jsonl", "origin": {"from": "named"}
+    }));
+    let stages = json!([{"id": 1, "text": "a == 1", "fraction": 0.5}]);
+    state["view"] = json!({"active": null, "places": [
+        {"file": "/data/a.jsonl", "container": [], "fraction": 0.5, "stages2": stages}]});
+    write_state(&sessions.folder().join(&made.0), &state);
+    let locked = open(&sessions, &made);
+    locked.change(|state| {
+        state.view.places[0].filter = Some("b == 1".to_owned());
+        state.view.places[0].fraction = 0.25;
+    });
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    let written = stored(&sessions, &made);
+    assert_eq!(
+        written["view"]["places"],
+        json!([{"file": "/data/a.jsonl", "container": [], "filter": "b == 1",
+                "fraction": 0.25, "stages2": stages}])
+    );
+}

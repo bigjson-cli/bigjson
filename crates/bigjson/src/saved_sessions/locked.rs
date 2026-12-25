@@ -1,11 +1,12 @@
 //! A session that is open here.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bigjson_core::saved::{IndexFolder, Seal};
 
-use super::content::{Content, Context, not_saved, sealed, tidy};
+use super::content::{Content, Context, LeftOut, no_room_for_trees, not_saved, sealed, tidy};
 use super::lock::Lock;
 use super::project::Place;
 use super::{COPIES, FileKey, INDEXES, NEW_STATE_FILE, STATE_FILE, Settings, State};
@@ -39,8 +40,22 @@ pub(super) struct Inner {
 struct Memory {
     content: Content,
     is_changed: bool,
-    /// Why files were left out, until somebody asks.
+    /// Why files and trees of stages were left out, until somebody asks.
     refused: Vec<Failure>,
+    /// The files of which it was said that there is no room for trees. That is said once.
+    told_of_trees: HashSet<String>,
+}
+
+impl Memory {
+    fn leaves_out(&mut self, left_out: LeftOut) {
+        self.refused.extend(left_out.files);
+        for (file, lists) in left_out.trees {
+            if !self.told_of_trees.contains(&file) {
+                self.refused.push(no_room_for_trees(&file, lists));
+                self.told_of_trees.insert(file);
+            }
+        }
+    }
 }
 
 /// What [`Locked`] is made of.
@@ -71,6 +86,7 @@ impl Locked {
                     content: opened.content,
                     is_changed: opened.is_changed,
                     refused: Vec::new(),
+                    told_of_trees: HashSet::new(),
                 }),
             }),
         }
@@ -93,8 +109,8 @@ impl Locked {
         // A panic in `change` must not leave half of it.
         let mut new = memory.content.state.clone();
         change(&mut new);
-        let refused = tidy(&mut new, &memory.content.state.name);
-        memory.refused.extend(refused);
+        let left_out = tidy(&mut new, &memory.content.state.name);
+        memory.leaves_out(left_out);
         memory.is_changed |= memory.content.state != new;
         memory.content.state = new;
     }
@@ -102,13 +118,13 @@ impl Locked {
     /// Why files were left out of the state since the last call, a sentence for each:
     /// the path is not UTF-8, there are too many, or the state is too large. They can
     /// be open all the same. [`change`](Self::change) and [`write`](Self::write) leave
-    /// them out.
+    /// them out. Also, once for each file, that there is no room for all of its stages.
     pub fn refused(&self) -> Vec<Failure> {
         std::mem::take(&mut self.inner.memory().refused)
     }
 
-    pub(super) fn add_refused(&self, refused: Vec<Failure>) {
-        self.inner.memory().refused.extend(refused);
+    pub(super) fn leaves_out(&self, left_out: LeftOut) {
+        self.inner.memory().leaves_out(left_out);
     }
 
     /// Writes the state if it was changed since the last time.
@@ -226,7 +242,10 @@ impl Inner {
                 fitted = fitted.with_all_files()?;
             }
             memory.content = fitted.content;
-            memory.refused.extend(fitted.refused);
+            memory.leaves_out(LeftOut {
+                files: fitted.refused,
+                trees: fitted.lost_trees,
+            });
             // Before the writing: what is changed from here on is not in it.
             memory.is_changed = false;
             fitted.line
