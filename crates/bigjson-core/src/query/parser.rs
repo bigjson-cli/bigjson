@@ -297,13 +297,7 @@ impl<'a> Parser<'a> {
         let (start, end) = self.place(self.at, self.at);
         self.at += 1;
         if !self.is("(") {
-            let missing = "Missing \"(\"";
-            // A word has no message of its own here: it stands behind no value.
-            return if self.word_at(self.at).is_some() {
-                self.fail(missing)
-            } else {
-                self.misfit(missing.to_owned())
-            };
+            return self.misfit("Missing \"(\"".to_owned());
         }
         self.enter()?;
         let (function, _) = self.function_and_more(method, Takes::One, (start, end))?;
@@ -733,10 +727,6 @@ impl Parser<'_> {
     fn member(&mut self, first: usize) -> Parsed<LinkKind> {
         let dot = self.at;
         let Some(name) = self.word_at(dot + 1) else {
-            if self.symbol_at(dot + 1).is_some_and(sets) {
-                self.at += 1;
-                return self.fail(NOTHING_IS_SET);
-            }
             return self.fail("Expected a name after \".\"");
         };
         self.at += 2;
@@ -2060,7 +2050,7 @@ mod tests {
             ("$.map«|»", "Unexpected \"|\""),
             ("$.map «=» r", set),
             ("$.map «r»", "Missing \"(\""),
-            ("$.map «typeof»", "Missing \"(\""),
+            ("$.map «typeof»", kind_of),
             ("$.map(«»", no_function),
             // Functions.
             ("$.map(«function» (r) { return r })", no_function),
@@ -2116,7 +2106,7 @@ mod tests {
             ("$.map(r => r.a «--» r.b)", set),
             ("$.map(r => «=» 1)", set),
             ("$.map(r => r ? 1 «=» 2)", set),
-            ("$.map(r => r.«=» 1)", set),
+            ("$.map(r => r«.»= 1)", "Expected a name after \".\""),
             ("$.map(r => [1 «|» 2])", "Unexpected \"|\""),
             ("$.map(r => r.a + «;»)", "Unexpected \";\""),
             ("$.map(r => (r.a «typeof»))", kind_of),
