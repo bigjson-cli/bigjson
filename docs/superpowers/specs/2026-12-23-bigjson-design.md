@@ -168,6 +168,8 @@ Modules of `bigjson-core`:
 | `saved` | The seal, and the folder of a file's indexes in a session | "is this mine", "for which state of the file is this" | `error`, `source` |
 | `column` | The values of one field in one chunk, and their summary | "add this value", "read these bytes" | `cond` for how values compare, `kind` |
 | `fields` | Field indexes on the disk: building, following growth, answering a chunk | "index these fields", "what do the indexes say about this chunk" | `column`, `cond`, `container`, `pass`, `saved` |
+| `query` | Reads, analyses and runs a query ([section 11a](#11a-export-with-a-query)) | "read this text", "what does it make of this record", "which columns" | `scan`, `cond`, `kind` |
+| `table` | The bytes of a format: JSONL, JSON, CSV, TSV | "write this output" | |
 | `doc` | Decides the kind of a file (steps 3 to 5 of opening; step 4 needs the scanner). Containers inside a JSON value, zoom. The text of records for both kinds of file, and the outline of a large record. | the same questions as `jsonl`, for a container path; "draw this record", "read this value" | `cancel`, `container`, `error`, `kind`, `path`, `scan`, `source` |
 | `formats` | Format tests such as email or uuid | "is this text an email" | none |
 | `cond` | Conditions: lexer, parser, editor analysis, planner, evaluator | "compile this text", "does this record match" | `error`, `kind`, `path`, `truth`; `profile`, as plain data for completions |
@@ -742,12 +744,14 @@ The query is read once before the pass. The scanner picks only the fields that t
 - **A table needs columns that the text tells. Decision:** for CSV and TSV the last step must give `{…}` with fixed names, or for `flatMap` a list of such. An object inside becomes columns `who.id`, `who.name`. A cell holds a text as it is, a number as written, `true` or `false`; a list or an object that is no literal is written as JSON in the cell. A query whose columns the text does not tell is refused: "A table needs a query that ends in `{…}` with fixed names."
 - **Start from the fields.** The dialog can write a first query from the field profile: `$.map(r => ({a: r.a, b: r.b}))`. For CSV and TSV without a query it does so by itself.
 - **Decision (owner):** a text cell that begins with `=`, `+`, `-` or `@` gets a `'` in front, because spreadsheet programs run such cells as formulas. A switch "Write texts as they are" turns it off.
+- The `'` is put before texts and before the names in the first line, in CSV and TSV; never before a number, and never before the text that the user gives for values that are not there. `null` is an empty cell.
+- A table without a query takes the fields of the record itself from the sample of the profile. Above 1,000 fields it is refused. The page and the command say that a rare field can be missing.
 - **Decision (owner):** CSV lines end with `\r\n`, as RFC 4180 says, and TSV lines with `\n`. A switch "For Excel" adds the mark that Excel needs to read UTF-8.
 - **Other well-known formats, not in this version:** each of the four compressed (`.gz`, `.zst`); Parquet; Excel (`.xlsx`, at most 1,048,576 lines); SQLite; a Markdown table for the clipboard. The first two are the most useful next; all need crates that bigjson does not have yet.
 
 ### In the page
 
-The export dialog gets a field for the query, of several lines. It colours the text, completes field names from the profile after `r.` and the methods after a value, and shows an error with line and column. Below it, a **preview** shows the first outputs as they will be written, and follows the typing. Recent queries are kept and can be starred, as filters are; in a session they belong to it. The query that was used last for a file is remembered in its session. The UI reference gets a section for the dialog.
+The export dialog gets a field for the query, of several lines. It colours the text, completes field names from the profile after `r.` and the methods after a value, and shows an error with line and column. Below it, a **preview** shows the first outputs as they will be written, and follows the typing. Recent queries are kept and can be starred, as filters are; in a session they belong to it. **Decision (owner):** the query exported last from a list is remembered with that list, as its filter is; a query for `orders` says nothing about the rest of its file. In a session it is kept with the place. The button that opens the dialog is there for every list, not only for a filtered one. Without a filter the new file is suggested as `events.export.jsonl`, with one as `events.filtered.jsonl`, each with the ending of its format; the same for a download. The UI reference gets a section for the dialog.
 
 ### On the command line
 
@@ -762,9 +766,12 @@ The export dialog gets a field for the query, of several lines. It colours the t
 | `--in <PATH>` | Export this list inside a document, not its top |
 | `-o, --out <PATH>` | Without it, standard output |
 | `--overwrite` | Replace the file of `--out` |
+| `--no-guard` | Do not put a `'` before texts that begin with `=`, `+`, `-` or `@` |
+| `--excel` | Begin a table with the mark that Excel needs |
 | `--as`, `--no-cache` | As in [section 13](#13-command-line) |
 
-- `-` as the file reads standard input.
+- `-` as the file reads standard input. It is copied to the disk to its end first, so a pipe that never ends gives nothing; the copy is deleted when the command ends.
+- Ctrl+C ends with code 1 and leaves no file.
 - **Decision:** `export` as the first word is this command. A file of that name is given as `./export`.
 - Progress and the closing sentence ("Wrote 1,204 records. Left out 3 broken ones.") go to the error output, so that standard output holds only the export. When the reader of standard output stops, as with `| head`, bigjson ends quietly with code 0.
 - Exit code 1: the file cannot be read or written. Exit code 2: a wrong option, or a filter or query that does not parse; the message has line and column.
@@ -868,7 +875,7 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `analyze` | `file`, `container`, `text`, `cursor` | `tokens` (`start`, `end`, `type`), `error` (`start`, `end`, `message`), `completions` (`label`, `kind`, `detail`, `insert`, `from`, `to`) | 2 |
 | `export` | `view`, `format`: `jsonl` or `json`, from 2y also `csv` or `tsv`, `path?`, `overwrite?`, from 2y `query?`, `missing?` (`"omit"` or `{value}`), `guard?`, `excel?` | `records`, `skipped`, from 2y `failed` and `firstFailed?`, `path` or `download` | 2; queries 2y |
 | `query.analyze` | `file`, `container`, `text`, `cursor`, `format?` | `tokens`, `error` (`start`, `end`, `message`), `completions`, `columns?`, `whole` | 2y |
-| `export.preview` | `view`, `query?`, `missing?`, `format` | `text`, `outputs`, `looked`, `skipped`, `failed` | 2y |
+| `export.preview` | `view`, `query?`, `missing?`, `guard?`, `format` | `text`, `outputs`, `looked`, `skipped`, `failed`, `end`: `all`, `limit` or `time` | 2y |
 | `cancel` | `target` | empty | 1 |
 | `session.list` | | `folder`, `sessions` (`id`, `name`, `state`, `files`, `first`, `bytes`, `usedAt`) | 2x |
 | `session.open` | `session` (an id) or `null`, `force?` | `session` (`id`, `name`, `folder?`, `view`, `missing`) or `null` | 2x |
@@ -913,6 +920,7 @@ Details:
 - **`change`** of `stages.change` is `{kind: "add", parent?, text, rest?}`, `{kind: "edit", stage, text}`, `{kind: "rename", stage, name?}` or `{kind: "delete", stage}`. An `add` of a stage that the parent has already changes nothing and names that one. `edit` changes a stage and its rest. `delete` takes all below it.
 - **Stages** work without a session and with `--read-only`. In a list of stages a parent stands before its children. An id is never given twice in a tree while the file is open.
 - **`stages.text`** gives a chain as one condition with the same records.
+- **Queries**, from phase 2y. `missing` is `"omit"` or `{"value": TEXT}`, where TEXT is JSON as text, so that a number keeps its digits. `records` in the answer to `export` counts outputs. A newer `query.analyze` ends the older one of its tab, and so does a newer `export.preview`. `cancel` works for `export.preview`. A preview answers after 2 seconds with what is there, and `end` is `time` then. `span` comes with the code `query` too. `prefs.get` gives `queries`, as it gives `history`; a place in `session.save` carries `query?`.
 - **`view.open`** with a filter compiles it first. If that fails, the answer is the error `filter` or `regex`, no view is made, and the other views of the tab stay.
 - **`highlights`** of a view are the texts to mark in its records (Conditions reference, section 9), in the order of the condition: `{kind: "text", text, ignoreCase}` or `{kind: "pattern", pattern, flags}`. It is left out when there are none.
 - **`from`** is `{id}`, `{fraction}` or `{number}`. `{number}` serves "Go to"; if the index has not reached that record, the answer is pending ("Rules for windows" below). `dir` is 1 or -1. `inclusive` says whether the record named by `from` may be in the answer.
@@ -1032,6 +1040,8 @@ Stored: theme, wrap, colours, default depth, whether the suggestion strip is fol
 The history changes in steps, so that two tabs do not overwrite each other's filters. A used filter comes first; if it was there already, it moves and keeps its star, and the oldest ones without a star are dropped when there are too many. A star is set or taken away without moving the filter; for a text that is not in the list this does nothing. "Clear history" drops every filter without a star.
 
 `prefs.set` takes these keys: `theme`, `wrap`, `colours`, `depth`, `stripFolded`, and for the history `historyUse` (the text of a filter), `historyStar` (`{text, starred}`) and `historyClear` (`{}`). Recent files come only from `fs.recent`.
+
+The queries that were exported are kept as the filters are: 200 without a star, 2 MiB of text together, with the keys `queryUse`, `queryStar` and `queryClear`. While a session is open, the list is that of the session.
 
 While a session is open ([section 14a](#14a-sessions)), the history of `prefs.get` and the three history keys are those of the session, by the same rules. The user's own history is not changed.
 
@@ -1172,6 +1182,7 @@ A session is a named piece of work: files, what was looked at in them, their fil
 | The files | Path, the kind if it was given (for standard input always), and where it came from: named by the user, a manifest, a folder, a pipe, a dropped copy |
 | What was on the screen | The active file. For each file the containers that were looked at (at most 20, newest first), each with its applied filter and its place |
 | The filter history | With the stars. It takes the place of the user's own history as long as the session is open |
+| The queries | The history of queries with its stars, and for each place the query exported last. A new session starts with the starred ones |
 | The record index of every file of 1 MiB or more | So a file opens with exact numbers at once. **Decision:** a smaller file is indexed as fast as its saved index would be read. |
 | The indexes on fields | [Section 8a](#8a-field-indexes) |
 | Copies | What came through a pipe, and dropped files that were copied, as long as the session has them |
@@ -1445,6 +1456,7 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | An export runs while the user leaves a session, or the open session is to be deleted (`busy`) | "An export is running. Stop it and switch?" | Waits for `force` |
 | The state of the open session cannot be written when the user opens, makes or leaves a session (`busy`) | Title "The session cannot be saved", text "The session `<name>` cannot be saved: … Switch and lose what changed?", buttons "Cancel" and "Switch anyway" | Waits for `force` |
 | A stage that cannot be added or changed (`stage_refused`) | The reason: "A chain has at most 20 stages", "A list has at most 500 stages. Delete some first.", "The filters of these stages are too long together. Delete some stages first.", "There is a stage with this filter already", or "This stage is no longer there" | Refuses; the tree stays as it was |
+| A query cannot be read, or gives no columns for a table (`query`) | The message with line and column, below the query field; on the command line with exit code 2 | The export does not start |
 | Something that needs a session, without one (`no_session`) | "Indexes are kept in a session", with "Save as session…" | Refuses |
 | A field that cannot be indexed (`index_refused`) | The reason: the limit, or that the file is small | Refuses |
 | No space while an index is built (`no_space` in `index.updated`) | "There is not enough space for the index" at the index, with "Go on" | Stops building; what is built stays |
@@ -1465,6 +1477,8 @@ Messages are full sentences. Each says what happened and what the user can do. `
 - a filter with field indexes gives exactly what it gives without them: matches, count, marks, and the numbers of broken and too large records. On generated files whose chunks have few values and many, mixed types, doubled names, broken lines and long texts, with random conditions, and with indexes that are complete, half built, damaged, and from before the file grew
 
 **Conditions.** The cases file of the Conditions reference ([2026-12-23-bigjson-conditions-cases.json](2026-12-23-bigjson-conditions-cases.json)) is loaded by the Rust tests, so the engine matches the approved preview.
+
+**Queries.** The cases file of the Queries reference is run by the program, by the demo server and by Node. A checked-in file holds the outputs that Node gives for generated queries, wherever the reference says that the two agree; both implementations must give the same.
 
 **Server.** Tests start the server in-process on a free port and speak the protocol. Security tests: no token, wrong token, wrong `Host`, wrong `Origin`, a path outside the root (also through a link), changes in read-only mode.
 
@@ -1780,6 +1794,7 @@ Acceptance:
 | Field indexes: from 256 MiB on, at most 16 fields in a container, all in one folder of sessions together at most 50 GB | Section 8a. bigjson stops building and never deletes one by itself. |
 | Values above 1 KiB are not in a field index | Such records are read. A filter on a field of long texts gains little. |
 | No field indexes for a container inside a line of a JSONL file | The line itself is a record, and its fields can be indexed |
+| A query | 256 KiB of text, 200 levels of nesting, 16 regular expressions. For one record 10,000,000 steps, 64 MiB of outputs and 1,000 levels of made values; above 64 MiB of made values one record at a time. A preview: 1,000 records, 20 outputs, 64 KiB. A query from the fields: 1,000 fields |
 | A change in the middle of a file is not noticed when size and time are the same, or when the file has grown as well: then only its first 64 KiB and the 64 KiB before the old end are compared | Section 6, "Bytes and identity" and "Changes on disk". Then filters and record numbers can be wrong, and with saved indexes also after a new start. "Rebuild" reads the whole file again. It is there only with a session; without one, a start with `--clear-cache` does the same for the saved index of a file of 256 MiB or more. |
 | A session is not encrypted | It holds paths, filters and values of the files. Only the permission bits protect it. |
 | English only; one user | Section 1 |
@@ -1971,3 +1986,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | UI reference, 3, 8, 11 | Nothing about many files, and nothing about closing standard input | `Find a file`, `Close N files`, `Close the others`, the place of the focus, the question about `stdin` | They follow sections 14 and 15 |
 | 11, 12, 13, 19, 21 | An export writes whole records, as JSONL or a JSON array, from the page only | Section 11a and phase 2y: an export with a query, also as CSV and TSV, also from the command line | The owner asked for it and approved it on 2026-12-25 |
 | 8, 12, 14a, 15, 19, 21 | One filter for a container | Section 8b and phase 2z: stages, a tree of filters on filters | The owner asked for it and approved it on 2026-12-25 |
+| 4, 11a, 12, 14a, 17, 18, 20 | Section 11a left open what the plan of phase 2y decided | The modules `query` and `table`; where the last query is kept; names of new files; the guard in detail; `--no-guard`, `--excel`; the preview's `end`; the history of queries; the code `query`; the limits | The owner took every default of the plan on 2026-12-25 |
