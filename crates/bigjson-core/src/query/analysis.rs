@@ -15,10 +15,6 @@ use crate::kind::ContainerKind;
 use crate::limits::QUERY_MAX_BYTES;
 use crate::profile::Profile;
 
-/// This package was the last one to call it, and `query.rs` belongs to another one, which
-/// can take both away.
-const _: fn() -> QueryError = QueryError::not_yet;
-
 /// What the editor needs to know about a text that is being typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Analysis {
