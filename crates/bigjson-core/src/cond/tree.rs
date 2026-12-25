@@ -23,7 +23,6 @@ pub(super) enum Tree {
     Not(Box<Tree>),
     /// The rest of a stage: true exactly where the inside is not true, so also where it is
     /// unknown. No text gives it; only `compile_chain` makes it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "a chain makes it"))]
     Rest(Box<Tree>),
     Compare(Comparison, Box<Tree>, Box<Tree>),
     In {
