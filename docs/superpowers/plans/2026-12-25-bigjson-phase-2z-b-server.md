@@ -16,7 +16,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 ## Decisions of this package
 
 - **A filter is kept without the blanks around it**, as the filter history does it: so the same filter with other blanks is the same stage. The span of an error counts in the text as it was sent.
-- **Names** lose the white space around them, as names of sessions do. One of nothing else is as good as empty: it takes the name away. In a state, a name that a change would not take, or not as it stands, is left out.
+- **Names** lose the white space around them, as names of sessions do. One of nothing else is as good as empty: it takes the name away. A tree of a state is brought into the same form, and a name that a change would not take is left out there.
 - **`edit` to the filter that the stage has**, and `rename` to the name that it has, change nothing: the tree is the answer, and no other tab hears of it.
 - **`edit`, and a stage beside it with the new filter:** refused, also when only one of the two is a rest. Otherwise two pairs would become one.
 - **A tree that has given the id 4,294,967,295** takes no more stages: `stage_refused`, "This list cannot have more stages. Close the file and open it again." The page never comes there; a state of somebody else can. Decision 10 forbids to number anew while the file is open.
