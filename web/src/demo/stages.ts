@@ -1,71 +1,429 @@
-// The trees of stages of the demo server, and what a chain of them means.
+// The trees of stages of the demo server, and what a chain of them means: as a condition,
+// and as one text. The rules are those of the program.
 import type {
   ContainerPath,
   FileId,
   SessionPlace,
+  SessionStage,
   SessionView,
   Stage,
   StageChange,
   StageFilter,
+  StageId,
   StagesAnswer,
 } from '../protocol/index.ts';
+import { belowOf, counterpartOf, wayTo } from '../stages.ts';
 import { type Condition, compile } from './evaluate.ts';
 import { Refusal } from './handler.ts';
-import { FILTER_BYTES } from './limits.ts';
-import { QueryError } from './query.ts';
+import { FILTER_BYTES, STAGE_DEPTH, STAGE_NAME_CHARS, STAGE_TEXTS_BYTES, STAGES } from './limits.ts';
+import { type Node, parse, QueryError, tokenize } from './query.ts';
 import type { DemoFile, DemoServer } from './server.ts';
 import { isBlank, utf8Length } from './text.ts';
 
-const notYet = () => new Refusal('internal', 'This version of bigjson cannot do this yet.');
+// ------------------------------------------------------------------ the trees
+
+/** The tree of a container. Each change makes a new list. */
+interface Tree {
+  stages: readonly Stage[];
+  /** The highest id that was ever given in it. The pages know places and counts by it. */
+  last: StageId;
+}
+
+const LAST_ID = 0xffff_ffff;
+const STAGE_GONE = 'This stage is no longer there';
+const TOO_DEEP = `A chain has at most ${STAGE_DEPTH} stages`;
+
+const refused = (message: string) => new Refusal('stage_refused', message);
+const isRest = ({ rest }: StageFilter) => rest ?? false;
+const isName = (name: string) => name !== '' && [...name].length <= STAGE_NAME_CHARS && !/\p{Cc}/u.test(name);
+const bytesOf = ({ text, name = '' }: Stage) => utf8Length(text) + utf8Length(name);
 
 /** The trees of the open files, by the id of the file and the path of the container. */
 export class DemoStages {
-  // biome-ignore lint/complexity/noUselessConstructor: the bodies of package w need the server.
-  constructor(_server: DemoServer) {}
+  readonly #server: DemoServer;
+  /** Also those that are empty. One that is not here nobody has asked for yet. */
+  readonly #files = new Map<FileId, Map<string, Tree>>();
 
-  /** Takes the tree of the open session at the first question. */
-  get(_file: DemoFile, _container: ContainerPath): Stage[] {
-    throw notYet();
+  constructor(server: DemoServer) {
+    this.#server = server;
+  }
+
+  /** Takes the tree of the open session at the first question. It is another list after each change. */
+  get(file: DemoFile, container: ContainerPath): readonly Stage[] {
+    return this.#treeOf(file, container).stages;
   }
 
   /** Throws a `Refusal`. */
-  change(_file: DemoFile, _container: ContainerPath, _change: StageChange): StagesAnswer {
-    throw notYet();
+  change(file: DemoFile, container: ContainerPath, change: StageChange): StagesAnswer {
+    const tree = this.#treeOf(file, container);
+    // A filter that cannot be read is refused before anybody looks at the tree.
+    if ('text' in change) check(change.text);
+    const answer = changed(tree, change);
+    if (answer.stages !== tree.stages) {
+      const bytes = answer.stages.reduce((sum, stage) => sum + bytesOf(stage), 0);
+      if (bytes > STAGE_TEXTS_BYTES) {
+        throw refused('The filters of these stages are too long together. Delete some stages first.');
+      }
+      tree.stages = answer.stages;
+      tree.last = Math.max(tree.last, answer.stage ?? 0);
+    }
+    return { ...answer, stages: [...answer.stages] };
   }
 
-  forget(_file: FileId): void {}
+  forget(file: FileId): void {
+    this.#files.delete(file);
+  }
 
   /** As `Trees::fill` in the program: only in the places that `view` names. */
   fill(view: SessionView): SessionView {
-    return view;
+    return { ...view, places: view.places.map((place) => this.putInto(place)) };
   }
 
   /** As `KnownTrees::put_into`, for a place of the state that stays. */
   putInto(place: SessionPlace): SessionPlace {
-    return place;
+    const id = this.#server.files.find(({ path }) => path === place.file)?.id;
+    const known = id === undefined ? undefined : this.#files.get(id)?.get(keyOf(place.container));
+    const { stages: named = [], stage, ...rest } = place;
+    const places = new Map(named.map((one) => [one.id, one]));
+    const stages = known
+      ? known.stages.map((one): SessionStage => {
+          const { anchor, fraction = 0 } = places.get(one.id) ?? {};
+          return { ...one, ...(anchor && { anchor }), fraction };
+        })
+      : makeSound(named);
+    return {
+      ...rest,
+      ...(stages.length > 0 && { stages }),
+      ...(stage !== undefined && stages.some((one) => one.id === stage) && { stage }),
+    };
   }
 
   /** As `KnownTrees::add_missing`. */
   addMissing(places: readonly SessionPlace[]): SessionPlace[] {
-    return [...places];
+    const all = [...places];
+    const add = (file: string, container: ContainerPath) => {
+      const key = keyOf(container);
+      if (all.some((place) => place.file === file && keyOf(place.container) === key)) return;
+      all.push(this.putInto({ file, container, fraction: 0 }));
+    };
+    for (const { id, path } of this.#server.files) {
+      for (const [key, { stages }] of this.#files.get(id) ?? []) {
+        if (stages.length === 0) continue;
+        // The first place of a file is the one that it shows.
+        if (!all.some(({ file }) => file === path)) add(path, []);
+        add(path, JSON.parse(key) as ContainerPath);
+      }
+    }
+    return all;
+  }
+
+  #treeOf({ info }: DemoFile, container: ContainerPath): Tree {
+    let trees = this.#files.get(info.id);
+    if (!trees) {
+      trees = new Map();
+      this.#files.set(info.id, trees);
+    }
+    const key = keyOf(container);
+    let tree = trees.get(key);
+    if (!tree) {
+      const places = this.#server.sessions.opened?.view.places ?? [];
+      const saved = places.find((place) => place.file === info.path && keyOf(place.container) === key);
+      const stages = makeSound(saved?.stages ?? []).map(
+        ({ anchor: _, fraction: __, ...stage }): Stage => stage,
+      );
+      tree = { stages, last: Math.max(0, ...stages.map(({ id }) => id)) };
+      trees.set(key, tree);
+    }
+    return tree;
+  }
+}
+
+const keyOf = (container: ContainerPath): string => JSON.stringify(container);
+
+/** The filter of a stage must be one. */
+function check(text: string): void {
+  if (text.trim() === '') throw new Refusal('filter', 'A stage needs a filter');
+  read(text);
+}
+
+/** The tree after a step. The same list: nothing has changed. */
+function changed({ stages, last }: Tree, change: StageChange) {
+  const stageOf = (id: StageId): Stage => {
+    const stage = stages.find((one) => one.id === id);
+    if (!stage) throw refused(STAGE_GONE);
+    return stage;
+  };
+  switch (change.kind) {
+    case 'add': {
+      const { parent, rest = false } = change;
+      const text = change.text.trim();
+      if (parent !== undefined) stageOf(parent);
+      const beside = (one: Stage) => one.parent === parent && one.text === text && isRest(one) === rest;
+      const known = stages.find(beside);
+      if (known) return { stage: known.id, stages };
+      if (wayTo(stages, parent ?? null).length >= STAGE_DEPTH) throw refused(TOO_DEEP);
+      if (stages.length >= STAGES || last >= LAST_ID) {
+        throw refused(`A list has at most ${STAGES} stages. Delete some first.`);
+      }
+      const stage: Stage = {
+        id: last + 1,
+        ...(parent !== undefined && { parent }),
+        text,
+        ...(rest && { rest }),
+      };
+      return { stage: stage.id, stages: [...stages, stage] };
+    }
+    case 'edit': {
+      const stage = stageOf(change.stage);
+      const text = change.text.trim();
+      if (text === stage.text) return { stages };
+      const pair = [stage, counterpartOf(stages, stage)];
+      if (stages.some((one) => one.parent === stage.parent && one.text === text && !pair.includes(one))) {
+        throw refused('There is a stage with this filter already');
+      }
+      return { stages: stages.map((one) => (pair.includes(one) ? { ...one, text } : one)) };
+    }
+    case 'rename': {
+      const stage = stageOf(change.stage);
+      const name = change.name?.trim() ?? '';
+      if (name !== '' && !isName(name)) {
+        throw new Refusal('bad_name', `A name has 1 to ${STAGE_NAME_CHARS} characters`);
+      }
+      if (name === (stage.name ?? '')) return { stages };
+      const { name: _, ...unnamed } = stage;
+      const renamed = { ...unnamed, ...(name !== '' && { name }) };
+      return { stages: stages.map((one) => (one === stage ? renamed : one)) };
+    }
+    case 'delete': {
+      const gone = [stageOf(change.stage), ...belowOf(stages, change.stage)];
+      return { stages: stages.filter((one) => !gone.includes(one)) };
+    }
+  }
+}
+
+/** As `make_sound` in the program: takes out of a tree from the disk what no tree can have. */
+export function makeSound(stages: readonly SessionStage[]): SessionStage[] {
+  const sound: SessionStage[] = [];
+  const levels = new Map<StageId, number>();
+  const filters = new Set<string>();
+  let bytes = 0;
+  for (const { name, ...stage } of stages) {
+    const { id, parent } = stage;
+    const text = stage.text.trim();
+    const above = parent === undefined ? 0 : levels.get(parent);
+    const filter = JSON.stringify([parent, isRest(stage), text]);
+    const isId = Number.isInteger(id) && id > 0 && id <= LAST_ID && !levels.has(id);
+    if (!isId || above === undefined || above >= STAGE_DEPTH || text === '' || filters.has(filter)) continue;
+    const kept = { ...stage, text, ...(name !== undefined && isName(name) && { name }) };
+    bytes += bytesOf(kept);
+    if (sound.length === STAGES || bytes > STAGE_TEXTS_BYTES) break;
+    sound.push(kept);
+    levels.set(id, above + 1);
+    filters.add(filter);
+  }
+  return sound;
+}
+
+// --------------------------------------------------------------- the conditions
+
+/** Most regular expressions in a condition: PATTERNS_MAX in `crates/bigjson-core/src/cond/lexer.rs`. */
+const PATTERNS = 100;
+
+/**
+ * Reads one condition of a chain. `before`: the patterns of the links above it; `link`: its
+ * place, when it is a stage. Gives how many patterns there are now.
+ */
+function read(text: string, before = 0, link?: number): { condition: Condition; patterns: number } {
+  if (utf8Length(text) > FILTER_BYTES) throw new Refusal('filter', 'This filter is too long');
+  const own = tokenize(text).filter(({ type }) => type === 'regex');
+  const tooMany = own[PATTERNS - before];
+  if (tooMany) {
+    const { start, end } = tooMany;
+    const what = before > 0 ? 'These stages have' : 'This filter has';
+    const message = `${what} more than ${PATTERNS} regular expressions`;
+    throw new Refusal('regex', message, { start, end }, link);
+  }
+  try {
+    return { condition: compile(text), patterns: before + own.length };
+  } catch (error) {
+    if (!(error instanceof QueryError)) throw error;
+    const { code, message, start, end } = error;
+    throw new Refusal(code, message, { start, end }, link);
   }
 }
 
 /** The condition of `view.open`. `null`: all records. Throws a `Refusal`, with `link`. */
 export function conditionOf(text: string, within: readonly StageFilter[]): Condition | null {
   if (utf8Length(text) > FILTER_BYTES) throw new Refusal('filter', 'This filter is too long');
-  if (within.length > 0) throw notYet();
-  if (isBlank(text)) return null;
-  try {
-    return compile(text);
-  } catch (error) {
-    if (!(error instanceof QueryError)) throw error;
-    const { code, message, start, end } = error;
-    throw new Refusal(code, message, { start, end });
+  if (within.length > STAGE_DEPTH) throw refused(TOO_DEEP);
+  if (within.reduce((sum, link) => sum + utf8Length(link.text), 0) > STAGE_TEXTS_BYTES) {
+    throw new Refusal('filter', 'The filters of these stages are too long together');
   }
+  const links = [...within, ...(isBlank(text) ? [] : [{ text }])];
+  let patterns = 0;
+  const conditions = links.map((link, at) => {
+    const { condition, ...counted } = read(link.text, patterns, at < within.length ? at : undefined);
+    ({ patterns } = counted);
+    return { ...condition, isRest: isRest(link) };
+  });
+  const last = conditions.at(-1);
+  if (!last) return null;
+  return {
+    highlights: last.highlights,
+    test: (record) => {
+      let isKnown = true;
+      for (const { test, isRest } of conditions) {
+        const result = isRest ? test(record) !== true : test(record);
+        if (result === false) return false;
+        if (result === null) isKnown = false;
+      }
+      return isKnown ? true : null;
+    },
+  };
 }
 
-/** As `joined_text` in the core. */
-export function joinedText(_within: readonly StageFilter[]): string {
-  throw notYet();
+// --------------------------------------------------------------- a chain as text
+
+/** Largest record that is tested: TESTED_RECORD_MAX_BYTES. */
+const TESTED_BYTES = 64 * 1024 * 1024;
+
+/** What stands anywhere in a test: `Uses` in `crates/bigjson-core/src/cond/program.rs`. */
+interface Uses {
+  path: boolean;
+  /** `$valid`, `$raw` or a text search. */
+  content: boolean;
+  /** `$line` or `$bytes`, which are known without the content. */
+  place: boolean;
+}
+
+/** As `joined_text` in the core, byte for byte. The copy can be too long, or too deep, for a filter. */
+export function joinedText(within: readonly StageFilter[]): string {
+  if (within.length === 0) read('');
+  let patterns = 0;
+  const texts = within.map((link, at) => {
+    ({ patterns } = read(link.text, patterns, at));
+    const text = link.text.trim();
+    if (isRest(link)) return restOf(text);
+    return within.length === 1 ? text : `(${text})`;
+  });
+  return texts.join(' and ');
+}
+
+/**
+ * The rest of a condition is not `not (…)`: of a broken record, and of one that is too large
+ * to test, some tests cannot be answered, and `not` keeps that.
+ */
+function restOf(text: string): string {
+  const parts = partsOf(text);
+  const uses = testsOf(parse(text)).map((test) => {
+    const found = { path: false, content: false, place: false };
+    note(test, false, found);
+    return found;
+  });
+  const words = (records: string, isAnswered: (uses: Uses) => boolean): string => {
+    const open = parts.filter((_, at) => !isAnswered(uses[at] as Uses));
+    if (open.length === 0) return '';
+    if (open.length === parts.length) return ` or ${records}`;
+    let known = '';
+    let at = 0;
+    for (const { start, end, isNegated } of open) {
+      // Known of every record, and neither helps to make the whole true.
+      known += `${text.slice(at, start)}$bytes ${isNegated ? '>=' : '<'} 0`;
+      at = end;
+    }
+    return ` or ${records} and not (${known}${text.slice(at)})`;
+  };
+  const broken = words('$valid == false', ({ path }) => !path);
+  const tooLarge = words(
+    `$bytes > ${TESTED_BYTES}`,
+    ({ path, content, place }) => place && !path && !content,
+  );
+  return `(not (${text})${broken}${tooLarge})`;
+}
+
+/** A test: the smallest part between `and`, `or`, `not` and the parentheses around them. */
+interface Part {
+  start: number;
+  end: number;
+  /** Whether an odd number of `not` stands before it. */
+  isNegated: boolean;
+}
+
+/** Where the tests of a condition stand, in their order. */
+function partsOf(text: string): Part[] {
+  const tokens = tokenize(text);
+  const is = (at: number, type: string, ...values: string[]) => {
+    const token = tokens[at];
+    return token?.type === type && values.includes(String(token.value));
+  };
+  /** For each `(` and `[` the token that closes it, and for each other one itself. */
+  const ends = tokens.map((_, at) => at);
+  const open: number[] = [];
+  for (const at of tokens.keys()) {
+    if (is(at, 'punct', '(', '[')) open.push(at);
+    else if (is(at, 'punct', ')', ']')) ends[open.pop() ?? at] = at;
+  }
+  const parts: Part[] = [];
+  const collect = (from: number, to: number, isOuterNegated: boolean) => {
+    for (let at = from; at < to; at++) {
+      let isNegated = isOuterNegated;
+      for (; is(at, 'keyword', 'not'); at++) isNegated = !isNegated;
+      const first = at;
+      while (at < to && !is(at, 'keyword', 'and', 'or')) at = (ends[at] ?? at) + 1;
+      const last = at - 1;
+      const [start, end] = [tokens[first]?.start ?? 0, tokens[last]?.end ?? 0];
+      if (is(first, 'punct', '(') && ends[first] === last) collect(first + 1, last, isNegated);
+      else parts.push({ start, end, isNegated });
+    }
+  };
+  collect(0, tokens.length, false);
+  return parts;
+}
+
+/** The nodes of the same tests, in the same order. */
+function testsOf(node: Node): Node[] {
+  if (node.type === 'or' || node.type === 'and') return node.items.flatMap(testsOf);
+  return node.type === 'not' || node.type === 'group' ? testsOf(node.item) : [node];
+}
+
+/** Notes what a node uses. `isValue`: it stands where a value is expected, so a text alone is no search. */
+function note(node: Node, isValue: boolean, uses: Uses): void {
+  switch (node.type) {
+    case 'or':
+    case 'and':
+      for (const item of node.items) note(item, false, uses);
+      break;
+    case 'not':
+      note(node.item, false, uses);
+      break;
+    case 'group':
+      note(node.item, isValue, uses);
+      break;
+    case 'truthy':
+      note(node.item, true, uses);
+      break;
+    case 'search':
+      if (!isValue) uses.content = true;
+      break;
+    case 'path':
+      uses.path = true;
+      break;
+    case 'meta':
+      if (node.name === 'line' || node.name === 'bytes') uses.place = true;
+      else uses.content = true;
+      break;
+    case 'call':
+      // The second argument of `any`, `all` and `count` is a condition.
+      for (const [at, argument] of node.args.entries()) note(argument, at === 0, uses);
+      break;
+    case 'compare':
+    case 'text':
+      note(node.left, true, uses);
+      note(node.right, true, uses);
+      break;
+    case 'in':
+    case 'is':
+      note(node.left, true, uses);
+      break;
+  }
 }
