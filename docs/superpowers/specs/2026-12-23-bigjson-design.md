@@ -56,6 +56,7 @@ Smaller limits are in [section 20](#20-limits).
 | 0.2 Filter | filter, count, see suggestions, export matches |
 | 0.2x Sessions | keep files, filters and indexes in a named session, and index fields so that filters on them need not read the file |
 | 0.2y Queries | export what a query makes of the records, as JSONL, JSON, CSV or TSV, also from the command line without the page |
+| 0.2z Stages | filter step by step, go back, branch, and see all stages of a file as a tree that the session keeps |
 | 0.3 Editing | edit records singly and in bulk, undo, save |
 | 0.4 Schema check | find records that break or fit a schema |
 | 1.0 | rely on it: speed work, very large files, accessibility, documentation |
@@ -482,6 +483,59 @@ So `level == "error" and msg contains "lock"` with an index on `level` reads onl
 ### When an index is damaged
 
 Every part has a seal of its own, and every file a format version ([section 14a](#14a-sessions), "What is trusted"). A part that is damaged, half written or of another state of the file is not used: the pass reads that chunk. An index in which this happens is built again, once in a run. A filter never fails because of an index, and is never wrong because an index is damaged, half written or forged. What no index can notice is a change of the file that its identity does not show ([section 20](#20-limits)).
+
+## 8b. Stages
+
+**Approved by the owner on 2026-12-25.** He asked for: filtering step by step, each step on what the one before left; going back to an earlier step and starting another from it; all of it saved, and shown as a tree. He approved the rest as proposed, with the four defaults marked **Decision (owner)** below.
+
+A filter so far is one text for a container. To narrow it, the user makes the text longer. With **stages** he narrows step by step:
+
+```
+All records                      2,000,000
+└─ level == "error"                 41,200
+   ├─ service == "pay"               3,900
+   │  ├─ msg contains "timeout"        212
+   │  └─ the rest                    3,688
+   └─ service == "auth"              9,100
+```
+
+### What a stage is
+
+- A stage has a parent, a filter of [Conditions](#8-conditions-and-the-filter-pass), and a name if the user gives one. Without a name it is shown by its filter.
+- Its records are those of its parent that match its filter. The top of each tree is the container itself, with all its records.
+- **The rest. Decision (owner):** Beside a stage, the user can open its counterpart: the records of the parent that the filter did not match, broken ones included. So a pile of records can be sorted away kind by kind until nothing is left.
+- The stages of one container form a tree. Each container of each file has its own tree.
+- **Limits:** a chain is at most 20 stages deep, and a tree has at most 500 stages.
+
+### How it is answered
+
+**Decision:** a stage keeps no list of its records. Its view is a view with a filter, whose condition is the conditions of the chain joined: each must hold, and for a "rest" stage the condition must not. So windows, the count, the marks on the scrollbar, export, growth of the file and field indexes work as for one filter, and a stage is right again by itself after the file has changed. A pass tests a record against the chain from the top and stops at the first stage that drops it.
+
+- The text that is marked in the rows is that of the stage's own filter.
+- A filter that does not parse cannot become a stage.
+- A stage whose parent is changed or deleted follows: its records are counted again when it is shown.
+- Kept results of earlier stages, so that a stage on a small part need not test the whole file, are not in this version ([section 21](#21-later)).
+
+### In the page
+
+- **The chain** stands above the filter bar: `All › errors 41,200 › pay 3,900 › timeout 212`. Each part can be clicked and reached by keyboard; the last is where the user is.
+- **Next stage** (a button beside the filter bar, and a key) makes the applied filter a stage and empties the filter bar. What is typed next applies to that stage's records only. With an empty filter bar the button is off.
+- **Going back.** A click on a part of the chain shows that stage as it was left, with its place. The filter bar holds nothing, because the stage's own filter belongs to the chain now. **Edit** on a stage puts its filter back into the bar; applying it changes the stage and all below it.
+- **Another branch.** From any stage, Next stage with another filter adds a stage beside the ones that are there.
+- **The tree** is a panel in the sidebar, "Stages": every stage of the container with its name or filter and its count, the one on the screen marked. It is a tree for assistive technology, used with the arrow keys. For each stage: show, rename, edit, "The rest", delete (with the stages below it, after a question when there are any), "Copy as one filter".
+- A count in the chain or the tree that is not known yet shows "…" and is filled when the stage is shown; stages that are not shown are not counted by themselves.
+- **When a stage is empty** the list says "No records are left at this stage" and offers to go back to the parent.
+- The status bar, the count and the export are those of the stage on the screen. A query ([section 11a](#11a-export-with-a-query)) starts from its records: `$` is the stage.
+
+### What is kept
+
+- **In a session:** the trees of every container that the session remembers, with names, filters, the place in each stage, and the stage that was on the screen. They are part of the state file, and they come back when the session is opened.
+- **Without a session. Decision (owner):** the trees live as long as bigjson runs and the file is open.
+- **On another file. Decision (owner):** not in this version. "Copy as one filter" gives the chain as one condition, which can be used anywhere.
+
+### Protocol
+
+`spec` of `view.open` gets `within?`: the chain above, as a list of `{text, rest?}` from the top. `session.save` carries the trees: for each place `stages` (`id`, `parent?`, `name?`, `text`, `rest?`, `anchor?`, `fraction`) and `stage?`, the one on the screen. The rows are in [section 12](#12-server-and-protocol).
 
 ## 9. Schema check
 
@@ -1572,7 +1626,32 @@ Acceptance:
 5. A CSV and a TSV file that bigjson wrote are read back by an independent reader to the values of the outputs.
 6. The outputs of `$.map(r => r)` as JSONL are as many lines as the count, less the broken records.
 
+### Phase 2z: Stages (release 0.2z)
+
+**Decision (owner):** it is built alongside phase 2y. The seams of phase 2y are merged first and those of this phase follow them; after that the packages of both phases run side by side.
+
+At its end the user can filter step by step, go back to any stage, branch from it, sort the rest away, and find the whole tree again when the session is opened ([section 8b](#8b-stages)).
+
+| Package | Files | Needs |
+|---|---|---|
+| s Seams | the types of all others | package s of phase 2y |
+| a A chain as one condition | core `cond`, `pass` | s |
+| b Stages in the server and in the session | `session`, `saved_sessions` in `crates/bigjson` | a |
+| w Tab state and demo server | `web/`: `session`, `savestate`, `demo` | s |
+| f The chain, Next stage and the tree | `web/`: `stagebar` (new), `stagespanel` (new), `filterbar`, `sidebar` | w |
+| j Joining | contract and end-to-end tests in `web/`, README, UI reference | all others |
+
+The plan is `docs/superpowers/plans/2026-12-25-bigjson-phase-2z-stages.md`.
+
+Acceptance:
+
+1. For generated records and chains, the records of a stage equal those of the chain written as one filter, with and without field indexes.
+2. The records of a stage and of its "rest" are together those of the parent, and no record is in both.
+3. A tree of 50 stages on a file of 10 GB is saved with its session and is there again after bigjson was killed and started.
+4. Stages are made, shown, renamed, edited and deleted in the page by keyboard alone, and a second browser tab follows.
+
 ### Phase 3: Editing (release 0.3)
+
 
 At its end the user can make every edit of section 10, undo and redo, review the changes, and save.
 
@@ -1701,6 +1780,7 @@ Acceptance:
 Not in version 1:
 
 - a jq mode; a table view; compressed files
+- for stages: kept results, so that a stage tests only its parent's records; a chain used on another file
 - in queries: sorting, grouping and totals over all records; helpers for dates; a `filter` step that uses field indexes; an export written from field indexes alone
 - exports as Parquet, Excel or SQLite, and compressed exports
 - follow mode for growing files
@@ -1881,3 +1961,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 12 | `files.updated` follows each close at once | Closes within 20 milliseconds are told together | With 500 files the whole list went out 499 times |
 | UI reference, 3, 8, 11 | Nothing about many files, and nothing about closing standard input | `Find a file`, `Close N files`, `Close the others`, the place of the focus, the question about `stdin` | They follow sections 14 and 15 |
 | 11, 12, 13, 19, 21 | An export writes whole records, as JSONL or a JSON array, from the page only | Section 11a and phase 2y: an export with a query, also as CSV and TSV, also from the command line | The owner asked for it and approved it on 2026-12-25 |
+| 8, 12, 14a, 15, 19, 21 | One filter for a container | Section 8b and phase 2z: stages, a tree of filters on filters | The owner asked for it and approved it on 2026-12-25 |
