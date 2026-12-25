@@ -2145,6 +2145,8 @@ mod tests {
     use crate::server::testing::runtime;
     use crate::server::work::Work;
 
+    const PATIENCE: Duration = Duration::from_secs(20);
+
     /// Files in a session, without a server. The folder is that of the first one.
     fn in_session(hooks: Hooks, content: &str) -> (tempfile::TempDir, Files, Arc<File>) {
         let folder = tempfile::tempdir().expect("a temporary folder");
@@ -2342,10 +2344,15 @@ mod tests {
         assert!(ask().is_some());
         files.close(file.id()).expect("it is open");
         assert!(ask().is_none());
-        assert!(
-            !files.fields().are_open_below(Path::new("/")),
-            "a reader holds them"
-        );
+        // The look that has told the end of the build can hold them for a moment longer.
+        let until = std::time::Instant::now() + PATIENCE;
+        while files.fields().are_open_below(Path::new("/")) {
+            assert!(
+                std::time::Instant::now() < until,
+                "a reader holds them, or a look that does not end"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
         files.stop();
     }
 
