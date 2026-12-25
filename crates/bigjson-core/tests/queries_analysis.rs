@@ -911,6 +911,41 @@ fn members_come_before_methods() {
 }
 
 #[test]
+fn names_that_look_alike_are_told_apart() {
+    with_a_stack(|| {
+        use SeenType::{Object, String};
+        // The same length, and the same first and last letters.
+        let [a, b, c] = [
+            "prefix__a__suffix__",
+            "prefix__b__suffix__",
+            "prefix__c__suffix__",
+        ];
+        let profile = profile_of(vec![
+            field(&[a], 1.0, &[Object]),
+            field(&[a, "of_a"], 1.0, &[String]),
+            field(&[b], 1.0, &[Object]),
+            field(&[b, "of_b"], 1.0, &[String]),
+        ]);
+        let labels = |name: &str| -> Vec<_> {
+            let text = format!("$.map(r => r.{name}.");
+            let found = analyze(
+                &text,
+                text.len(),
+                ContainerKind::List,
+                false,
+                Some(&profile),
+            );
+            let offers = found.completions.into_iter();
+            offers.map(|offer| offer.label).collect()
+        };
+        assert_eq!(labels(a), ["of_a"]);
+        assert_eq!(labels(b), ["of_b"]);
+        // Nothing is known of it.
+        assert_eq!(labels(c), ON_BOTH);
+    });
+}
+
+#[test]
 fn signs_stand_for_what_turns_a_text() {
     with_a_stack(|| {
         let name = "a\u{202e}b\u{7}\u{2066}";
@@ -1491,6 +1526,49 @@ fn patterns_are_as_the_reader_has_them() {
             // The second time they are remembered.
             is_as_the_reader_has_it(&text);
             is_as_the_reader_has_it(&text);
+        }
+    });
+}
+
+/// The limit of a pattern is on what stands between its slashes, without the flags.
+#[test]
+fn a_pattern_near_its_limit_is_as_the_reader_has_it() {
+    let text = |source: &str, flags: &str| {
+        format!("$.map(r=>({{q:/{source}/{flags}.test(r.a),é:{{...r}}}}))")
+    };
+    with_a_stack(|| {
+        for (letter, count) in [("a", 8_192), ("é", 4_096)] {
+            for flags in ["", "i", "smxi"] {
+                let text = text(&letter.repeat(count), flags);
+                let found = analyze(&text, 0, ContainerKind::List, true, None);
+                let columns = vec!["q".to_owned(), "é".to_owned()];
+                assert_eq!(
+                    (found.error, found.columns),
+                    (None, Some(columns)),
+                    "{flags}"
+                );
+            }
+        }
+    });
+    // Each length with each set of flags.
+    let threads = 4;
+    thread::scope(|scope| {
+        for part in 0..threads {
+            let check = move || {
+                for length in (8_180..=8_200).skip(part).step_by(threads) {
+                    for set in 0..16_usize {
+                        let flags = "smxi".chars().enumerate();
+                        let flags = flags.filter(|(at, _)| set >> at & 1 == 1);
+                        let flags: String = flags.map(|(_, flag)| flag).collect();
+                        let odd = "a".repeat(length % 2);
+                        for source in ["a".repeat(length), odd + &"é".repeat(length / 2)] {
+                            is_as_the_reader_has_it(&text(&source, &flags));
+                        }
+                    }
+                }
+            };
+            let thread = thread::Builder::new().stack_size(STACK_BYTES);
+            thread.spawn_scoped(scope, check).expect("a thread");
         }
     });
 }

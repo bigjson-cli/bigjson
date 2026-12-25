@@ -98,3 +98,15 @@ Commit: `fix: bound the work of an analysis and offer nothing where nothing fits
 | `no_other_letter_is_ascii_in_lower_case` | every character | `İ` and the Kelvin sign alone |
 
 Commit: `fix: offer nothing wrong when the budget of an analysis is spent`
+
+## Task 5: what the third review found
+
+- **A cheap pattern** takes only as many flags into its source as the limit of a pattern leaves room for. The others stay flags.
+- **A text with a bad token**, such as a template that is never closed, is cut into tokens once less: that token is the error.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_pattern_near_its_limit_is_as_the_reader_has_it` | sources of `a` and of `é` with 8,192 bytes; 8,180 to 8,200 bytes with every set of flags | as `compile` and `columns` |
+| `names_that_look_alike_are_told_apart` | names of one length with the same first and last letters, and one that is not there | the members of each; nothing known |
+
+Commit: `fix: take a pattern near its limit as the reader does`

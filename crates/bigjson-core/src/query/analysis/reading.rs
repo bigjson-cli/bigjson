@@ -35,12 +35,6 @@ pub(super) struct Reading {
 /// Reads a text that is not too long for a query. The answer is that of [`compile`].
 pub(super) fn read(text: &str) -> Reading {
     let patterns = check_patterns(text);
-    if patterns.is_empty() {
-        return Reading {
-            tokens: tokens(text),
-            query: compile(text),
-        };
-    }
     let light = lightened(text, &patterns);
     let mut tokens = tokens(&light);
     // What is wrong with a pattern is that of the real one.
@@ -53,11 +47,19 @@ pub(super) fn read(text: &str) -> Reading {
             mistake.message.clone_from(message);
         }
     }
-    let query = compile(&light).map_err(|error| {
-        // A message can name what stands in the text.
-        let exact = parse(text, &tokens).err();
-        exact.map_or(error, |mistake: Mistake| mistake.into_error(text))
-    });
+    // The first bad token is the error, so nobody needs to cut the text once more.
+    let query = if let Some(mistake) = Mistake::first(&tokens) {
+        Err(mistake.into_error(text))
+    } else {
+        compile(&light).map_err(|error| {
+            if patterns.is_empty() {
+                return error;
+            }
+            // A message can name what stands in the text.
+            let exact = parse(text, &tokens).err();
+            exact.map_or(error, |mistake| mistake.into_error(text))
+        })
+    };
     Reading { tokens, query }
 }
 
@@ -182,14 +184,18 @@ fn lightened(text: &str, patterns: &[Known]) -> String {
             light.push('/');
             light.push_str(flags);
         } else {
-            // Only the length of the whole counts, so it needs no flags.
-            let count = count + flags.len();
+            // Only the length of the whole counts, so its flags become letters: as many of
+            // them as fit into a pattern. The others stay flags.
+            let room = usize::try_from(QUERY_PATTERN_MAX_BYTES).unwrap_or(usize::MAX);
+            let moved = flags.len().min(room.saturating_sub(source.len()));
+            let count = count + moved;
             // A comment is the cheapest pattern.
             let start = if count >= COMMENT.len() { COMMENT } else { "" };
             light.push_str(start);
             light.extend(others);
             light.extend(std::iter::repeat_n('a', count - start.len()));
             light.push('/');
+            light.push_str(&flags[moved..]);
         }
         at = pattern.end;
     }
