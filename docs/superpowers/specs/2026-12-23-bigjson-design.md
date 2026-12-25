@@ -25,10 +25,6 @@ Companion documents:
 | b | Licence | MIT |
 | c | Platforms | macOS (Apple and Intel chips), Linux (x64 and arm64), Windows (x64) |
 | d | Will the GitHub repository be public by the first release? | No default; needed before the first release is published. If it stays private: each build minute costs 0.006 US dollars on Linux, 0.010 on Windows and 0.062 on macOS (checked on 2026-12-23), so pull requests are tested on Linux only ([section 18](#18-testing)); and npm does not support its "provenance" proof of where a package was built. A public repository pays nothing for builds. |
-| e | In CSV and TSV, guard texts that a spreadsheet would run as a formula? ([section 11a](#11a-export-with-a-query)) | Yes: a `'` in front, with a switch to turn it off |
-| f | Does `filter` in a query keep a record only for `true`, or for anything that JavaScript takes as true? | Only for `true` |
-| g | Is `reduce` on a list in the first version of queries? | Yes; the work on one record is limited |
-| h | Line ends of CSV | `\r\n`, as RFC 4180 says; TSV `\n` |
 
 **Limits of version 1** (approved)
 
@@ -59,7 +55,7 @@ Smaller limits are in [section 20](#20-limits).
 | 0.1 Viewer | open, scroll, fold and zoom into files |
 | 0.2 Filter | filter, count, see suggestions, export matches |
 | 0.2x Sessions | keep files, filters and indexes in a named session, and index fields so that filters on them need not read the file |
-| 0.2y Queries (proposed) | export what a query makes of the records, as JSONL, JSON, CSV or TSV, also from the command line without the page |
+| 0.2y Queries | export what a query makes of the records, as JSONL, JSON, CSV or TSV, also from the command line without the page |
 | 0.3 Editing | edit records singly and in bulk, undo, save |
 | 0.4 Schema check | find records that break or fit a schema |
 | 1.0 | rely on it: speed work, very large files, accessibility, documentation |
@@ -610,7 +606,7 @@ While a save runs, the file can be read and scrolled, and changes to it are refu
 
 ## 11a. Export with a query
 
-**Proposed on 2026-12-25 after a talk with the owner; not approved yet.** He decided: a language of bigjson's own that looks like JavaScript; it stands beside the filter bar and does not replace it; `filter`, `map` and `flatMap` over the records, each record by itself; a setting for values that are not there; broken records are left out; JSONL, JSON, CSV and TSV. Everything else here is a proposal, and the questions e to h of "For the owner" are open.
+**Approved by the owner on 2026-12-25.** He decided: a language of bigjson's own that looks like JavaScript; it stands beside the filter bar and does not replace it; `filter`, `map` and `flatMap` over the records, each record by itself; a setting for values that are not there; broken records are left out; JSONL, JSON, CSV and TSV. He approved the rest as proposed, with the four defaults marked **Decision (owner)** below.
 
 An export so far writes whole records ([section 11](#11-save)). With a **query** it writes what the query makes of each record: some of its fields, under other names, in another structure, or one output for each item of a list in it.
 
@@ -627,7 +623,7 @@ $.filter(r => r.level == "error" && r.orders.some(o => o.total > 0))
 
 - `$` is the records of the view: the container on the screen, after the filter of the filter bar, in the order of the file, with pending changes applied (phase 3). A member of an object container is its value; its name is `$key`.
 - After `$` come steps, any number in any order: `.filter(f)`, `.map(f)`, `.flatMap(f)`. `$` alone exports as section 11 does.
-- **`filter`** keeps a record when `f` gives `true`. **Proposal (question f):** only `true` keeps it; a number, a text or a value that is not there does not, unlike JavaScript.
+- **`filter`** keeps a record when `f` gives `true`. **Decision (owner):** only `true` keeps it; a number, a text or a value that is not there does not, unlike JavaScript.
 - **`map`** writes what `f` gives, one output for a record.
 - **`flatMap`** writes one output for each item when `f` gives a list, and one output otherwise.
 - A step sees what the step before it gave. Each `f` takes one name: `r => …`.
@@ -643,7 +639,7 @@ It is defined in a **Queries reference** with a cases file, as Conditions are; p
 | Values | numbers, texts (`"…"`, `'…'`, and `` `…${x}…` ``), `true`, `false`, `null`, lists `[a, b, ...c]`, objects `{k: v, k, "odd name": v, ...o}` |
 | Access | `r.a`, `r["a"]`, `r[0]`, `r.at(-1)`; `?.` is allowed and means the same as `.` |
 | Operators | `+ - * / %`, `== != < <= > >=` (`===` and `!==` mean the same), `&& \|\| !`, `c ? a : b`, `a ?? b`, `"k" in o` |
-| Lists | `map filter flatMap some every find includes slice at concat join reduce`, `length` |
+| Lists | `map filter flatMap some every find includes slice at concat join reduce`, `length`. **Decision (owner):** `reduce` is in the first version; the limit on the work for one record holds it |
 | Texts | `includes startsWith endsWith toLowerCase toUpperCase trim slice split replaceAll padStart`, `length`; `/re/.test(s)` with the regular expressions of Conditions |
 | Objects | `Object.keys`, `Object.values`, `Object.entries`, `Object.fromEntries` |
 | Others | `Number(x)`, `String(x)`, `JSON.parse(s)`, `JSON.stringify(x)`, `Array.isArray(x)`, `Math.floor ceil round trunc abs min max`, `is(x, "date-time")` with the kinds of Conditions |
@@ -691,8 +687,8 @@ The query is read once before the pass. The scanner picks only the fields that t
 
 - **A table needs columns that the text tells. Decision:** for CSV and TSV the last step must give `{…}` with fixed names, or for `flatMap` a list of such. An object inside becomes columns `who.id`, `who.name`. A cell holds a text as it is, a number as written, `true` or `false`; a list or an object that is no literal is written as JSON in the cell. A query whose columns the text does not tell is refused: "A table needs a query that ends in `{…}` with fixed names."
 - **Start from the fields.** The dialog can write a first query from the field profile: `$.map(r => ({a: r.a, b: r.b}))`. For CSV and TSV without a query it does so by itself.
-- **Proposal (question e):** a text cell that begins with `=`, `+`, `-` or `@` gets a `'` in front, because spreadsheet programs run such cells as formulas. A switch "Write texts as they are" turns it off.
-- **Proposal (question h):** CSV lines end with `\r\n`, as RFC 4180 says, and TSV lines with `\n`. A switch "For Excel" adds the mark that Excel needs to read UTF-8.
+- **Decision (owner):** a text cell that begins with `=`, `+`, `-` or `@` gets a `'` in front, because spreadsheet programs run such cells as formulas. A switch "Write texts as they are" turns it off.
+- **Decision (owner):** CSV lines end with `\r\n`, as RFC 4180 says, and TSV lines with `\n`. A switch "For Excel" adds the mark that Excel needs to read UTF-8.
 - **Other well-known formats, not in this version:** each of the four compressed (`.gz`, `.zst`); Parquet; Excel (`.xlsx`, at most 1,048,576 lines); SQLite; a Markdown table for the clipboard. The first two are the most useful next; all need crates that bigjson does not have yet.
 
 ### In the page
@@ -1550,7 +1546,7 @@ Acceptance:
 5. A session that somebody else made opens no file outside its project without a word of the user, and none outside `--root`, and none of its indexes is used.
 6. Killed at any moment, bigjson opens the session again, with at most the last 5 seconds missing.
 
-### Phase 2y: Queries (release 0.2y), proposed
+### Phase 2y: Queries (release 0.2y)
 
 At its end the user can export what a query makes of the records of a view, as JSONL, JSON, CSV or TSV, see the outputs before they are written, and do the same from the command line without the page ([section 11a](#11a-export-with-a-query)).
 
@@ -1565,7 +1561,7 @@ At its end the user can export what a query makes of the records of a view, as J
 | f The dialog: query field, completion, preview, history; demo server | `web/`: `bulk`, `queryfield` (new), `demo` | s |
 | j Joining | contract and end-to-end tests in `web/`, README | all others |
 
-The plan is written when the owner has approved section 11a.
+The plan is `docs/superpowers/plans/2026-12-25-bigjson-phase-2y-queries.md`.
 
 Acceptance:
 
@@ -1884,4 +1880,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 14 | `--clear-cache` and the start of bigjson delete every copy, or every old one | Not the copy of standard input that another bigjson still has, told by a lock file | The other one would go on filling a deleted file, and its page would show nothing new |
 | 12 | `files.updated` follows each close at once | Closes within 20 milliseconds are told together | With 500 files the whole list went out 499 times |
 | UI reference, 3, 8, 11 | Nothing about many files, and nothing about closing standard input | `Find a file`, `Close N files`, `Close the others`, the place of the focus, the question about `stdin` | They follow sections 14 and 15 |
-| 11, 12, 13, 19, 21 | An export writes whole records, as JSONL or a JSON array, from the page only | Section 11a and phase 2y, proposed: an export with a query, also as CSV and TSV, also from the command line | The owner asked for it on 2026-12-25 |
+| 11, 12, 13, 19, 21 | An export writes whole records, as JSONL or a JSON array, from the page only | Section 11a and phase 2y: an export with a query, also as CSV and TSV, also from the command line | The owner asked for it and approved it on 2026-12-25 |
