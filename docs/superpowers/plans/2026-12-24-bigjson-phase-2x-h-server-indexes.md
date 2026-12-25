@@ -31,7 +31,11 @@ Each task: write the tests, see them fail, write the code, see them pass, run th
 | `stopping_and_deleting` | `index.stop` and `index.delete` while it builds and after it | `stopped`, used; gone from the list, the state and the disk |
 | `a_build_leaves_room_for_filters` | a build held at the gate, a filter with a window | the window is answered while the build runs; both end |
 | `the_records_tell_their_size_and_time` (task 4 of the plan) | `index.list` for the file, for `orders`, for a small file, without a session | `bytes` and `builtAt` of each; 0 and `null` twice |
-| `an_index_that_is_too_large_is_given_up` (added) | a field that takes more than half of its chunks, asked for with another one | `failed` with the sentence, not in the state; the other one is `ready` |
+| `an_index_that_is_too_large_is_given_up` (added, `src/files/indexes.rs`) | one of two fields was given up by the build | `failed` with the sentence, not in the state; the other one is `ready`, and goes on |
+| `an_index_needs_room` (added) | room for nothing, and for a part | refused at once, or `failed` with the sentence |
+| `a_later_field_joins_the_build` (added) | a second field after three chunks | each of the other chunks is read once for both |
+| `a_page_hears_when_its_records_are_saved` (added) | `session.create` with an open view | `index.updated` with the size of the record index |
+| `a_folder_has_its_indexes_open_once`, `a_reader_can_be_taken_back`, `what_was_found_before_a_change_is_of_no_use`, `a_pass_that_nobody_wants_ends`, `a_folder_that_was_given_up_takes_nothing`, `a_field_needs_little_stack` (added, `src/files/indexes.rs`) | what cannot be seen from outside | as their names say |
 | `two_builds_at_a_time` (added) | three files, a build in each, held at the gate | two have begun; the third follows |
 
 Commit: `feat: index fields of a file in a session`
@@ -61,7 +65,10 @@ Commit: `feat: answer filters from the indexes on fields`
 | `a_session_from_a_session_builds_its_fields` | `create` with `current` from a session with a ready index and one that is being built, under an open filter | the old build ends and nothing is written to the old folder any more; the fields are built in the new one; the count is right before, during and after |
 | `a_file_that_is_closed_takes_its_indexes_along` | `file.close` | the folder is gone, the room is free |
 
-The first four in `tests/indexes.rs`, the next two in `tests/switching.rs`, the last one in `tests/storage.rs`.
+| `an_index_that_the_session_does_not_name_goes` (added) | the state of before a field was indexed | the other index is used; this one is gone, and its room is free |
+| `an_index_waits_for_its_file`, `a_list_in_a_changed_file_is_read` (added) | a change in place without a reload; the same file again | the file is read; the indexes answer again |
+
+The first four and the last three in `tests/indexes.rs`, the switching ones in `tests/switching.rs`, the closed file in `tests/storage.rs`.
 
 Commit: `feat: keep indexes on fields right when files and sessions change`
 
@@ -72,6 +79,8 @@ Commit: `feat: keep indexes on fields right when files and sessions change`
 | `rebuilding_reads_the_file_again` | lines and a field indexed; then, with bigjson running and after a new start, a change in the middle that moves line starts and changes values, with size and time put back; a filter; `index.rebuild` | before: a wrong count is possible and not judged; after: records, numbers, windows and counts are those of a new bigjson without a session; views answer `not_open` |
 | `rebuilding_during_a_build` | held at a gate | one index at the end, and nothing of the old one |
 | `a_folder_that_cannot_be_cleared` (Unix, as another user than root) | permission taken away | `write_failed`; the old state is read as before |
+| `an_index_that_cannot_be_deleted_is_no_index` (added, needs root) | files of another user in a folder where everybody may make some | the same, though the first try looks well |
+| `rebuilding_follows_no_link` (added, Unix) | links with the names of the files with which that is tried out | what they lead to is untouched |
 
 Commit: `feat: rebuild the indexes of a file`
 
@@ -97,4 +106,41 @@ Further decisions:
 - **An index that is too large** is shown as `failed` until the file is closed, and is not remembered.
 - **An index on a container that has become too small** stays in the state, and is neither built nor listed.
 - **Damage** is looked for when a filter has ended: then the indexes hold fewer chunks than before. It is repaired once for each container of an open file.
+- **Whether old indexes can be deleted is tried out first,** with a file of its own in each folder. `IndexFolder::clear` gives a folder up also when it fails, so without this a refused `index.rebuild` would cost the indexes that are there.
+- **What was found out belongs to one state.** Each answer about open indexes carries a number that changes when they are taken back, so a thread that has looked at the disk before a switch changes nothing after it.
+- **An index that the session does not name** is deleted when the indexes of its container are opened. A crash can leave one between the making of its files and the writing of the state, and nobody else would give back its room.
+- **A changed file: first the passes end, then the pages hear of it.** It was the other way round (`src/files/watch.rs`), so a filter that a page opened on hearing of the change could be ended without a last count. It failed in 5 of 100 runs of `a_changed_file_gets_new_indexes`, and in none of 100 since.
+- **The names of a list** that is indexed are looked for after the answer to `index.create`: that can read much of a document.
+- **The end of a build in line.** `index.updated` has a topic of its own for tabs that read slowly: a newer event takes the place of an older one, but one that says that nothing is being built any more gives way only to another such one.
 - **`indexes` of a file** is what lies on the disk, with the part that serves all fields, as in `storage.get`.
+
+## Measured
+
+On a cloud machine with 4 virtual cores (Intel Xeon, 2.1 GHz; three threads work for the passes), Linux, release build, a file of 10 GB from `cargo xtask gen --dataset events` (29,533,087 records), deleted afterwards. Times of filters are `elapsed` of `view.count`, one run each.
+
+| | |
+|---|---|
+| Building `level` and `ts` together | 10.8 s |
+| Highest resident memory during the build | 35 MB (27 MB before) |
+| Size of `level`, of `ts`, of all with the records parts | 30 MB, 923 MB, 1,079 MB |
+| Both indexes `ready` after a new start | with the first answer, 8 ms after the connection |
+
+| Filter | Without an index | With | With, nothing in the memory of the system |
+|---|---|---|---|
+| `level != "info"`, 2,540,762 matches | 9.0 s | 152 ms | 199 ms |
+| `ts >= 2026-12-15T10:00 and ts < 2026-12-15T10:05`, 116 matches | 10.4 s | 109 ms | 187 ms |
+
+**Filters without an index are as fast as before.** Five filters on 1 GB, without a session, the median of five runs each, the start commit against this branch: 132 and 132 ms (`level == "error"`), 748 and 736, 742 and 748, 119 and 121, 160 and 160. The first version was up to six times slower: a value that lets go of the condition when it is dropped was made and dropped for each record. `a_thread_keeps_a_condition_through_a_walk` (`src/session/filter.rs`) fails with that.
+
+## How the rules were tried
+
+29 rules were broken by hand, one at a time, in a copy of the repository, among them: two builds at a time, readers that are taken back, one open index for a folder, the room that comes back in each of three ways, the pause of a changed file, the wait for builds at a switch, damage that is repaired once, the order of what is refused, and the clearing for another kind. 26 were seen by a test at once. For two more, tests were added: the pause (`a_list_in_a_changed_file_is_read`) and the wait for the index of a document (`a_list_in_a_changed_document_is_indexed_again`, by a gate). A link in the place of a probe is guarded twice, and seen when both guards are gone.
+
+In Chromium, on the release program with the file above and a second one of 400 MiB. This was before the mend of the speed that "Measured" names, so counts without an index took longer than they do now. A slow count offered `Index 2 fields`; that asked for a session, and both fields were built after it, with their progress in the drawer. `Stop` left both at 3%; `Go on` went on; with the other file on the screen, the row of the first one said `indexing level 4%`. After that `level != "info" and path matches …` took 0.7 s, with `· index` and its tooltip. The storage dialog said 375 MB, as the disk did. `Delete` and `Rebuild all…` did what they say. No error in the console.
+
+## For package j
+
+- **The amount in the drawer's footer** ("343 B of 50 GB used") is asked for when a build begins or ends, so it stands still while one runs.
+- **After a rebuild, the filter on the screen is counted anew while the indexes are still being built,** so it takes as long as without them.
+- `index.updated` comes after the answer to `index.create`, `stop` and `delete` to the tab that has asked, also when it has no view on the container.
+- A file that is open but not in the session is refused with a sentence of its own; `refused` says `session` for it.
