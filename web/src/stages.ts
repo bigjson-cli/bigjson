@@ -144,8 +144,15 @@ const isSameChain = (one: readonly Stage[], other: readonly Stage[], shown: Show
 /** The stage above one that is gone, or the next one up that is still there. */
 const nearest = (before: readonly Stage[], stages: readonly Stage[], gone: Shown): Shown =>
   wayTo(before, gone).findLast(({ id }) => isIn(stages, id))?.id ?? null;
+/**
+ * As `shownText` of the page, for a sentence: cut, and without what is no sign there or turns
+ * the direction of the text around it.
+ */
 const short = (label: string): string =>
-  label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX).trimEnd()}…` : label;
+  (label.length > LABEL_MAX
+    ? `${label.slice(0, LABEL_MAX).replace(/\s*[\ud800-\udbff]?$/, '')}…`
+    : label
+  ).replace(/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu, '\ufffd');
 
 /** Where a tree comes from: a change of this tab, one of another tab, or the question for it. */
 type Origin = 'here' | 'event' | 'question';
@@ -165,7 +172,7 @@ export class Stages {
   readonly #outdated = new WeakSet<Windows>();
   /** The newest view that was asked for here and has not come yet, for each place. */
   readonly #openings = new WeakMap<TabPlace, Request>();
-  /** What is typed in a place while the view of another stage is on its way. */
+  /** What the user does with the bar of each place. */
   readonly #bars = new WeakMap<TabPlace, Bar>();
   /** Who waits to replace the old records of a place. */
   readonly #replacing = new WeakSet<TabPlace>();
@@ -237,7 +244,7 @@ export class Stages {
     const shown = opening ? opening.stage : place.stage;
     const isThere = isIn(stages, shown);
     /** The bar of a stage that is gone is left, but not what the user has typed there. */
-    const typed = from === 'here' ? typedSince : typedIn(place, before);
+    const typed = from === 'here' ? typedSince : this.#isFilled(place) ? '' : place.draft;
     if (!isThere && from !== 'here') this.#tellGone(place, before, shown, from);
     if (!isIn(stages, place.stage)) {
       this.#leaveGone(place, nearest(before, stages, place.stage), isLeaving ? place.draft : typed);
@@ -261,21 +268,20 @@ export class Stages {
     place.goTo(stage);
     place.left.delete(gone);
     place.filter = stage === null ? null : { text: '', highlights: [], unindexed: [] };
-    this.#putDraft(place, draft);
+    const bar = this.#barOf(place);
+    bar.stage = stage;
+    bar.draft = draft;
     if (draft !== '') place.refused = refused;
   }
 
   /** Shows the stage that a new tree leaves. */
   async #follow(place: TabPlace, stage: Shown): Promise<void> {
     const { windows, opening, failed } = place;
-    // Nobody here watched: then the view on its way is that of a filter, and what was entered
-    // stays in the bar.
-    const bar = this.#bars.get(place) ?? newBar(true);
     if (stage === place.stage && this.#hasRecords(place)) {
       place.opening = null;
     } else if (!windows && !opening && !failed) {
       return; // it is opened when somebody looks at it
-    } else if (!(await this.#open(place, stage, bar))) {
+    } else if (!(await this.#open(place, stage, this.#barOf(place).since ?? UNKNOWN))) {
       return;
     }
     this.#host.changed(place);
@@ -283,19 +289,21 @@ export class Stages {
 
   /**
    * `StageHost.open`. When it ends without this view, records of another chain do not pass for
-   * right. `bar` tells whether what stands in the bar was typed since the user asked for this.
+   * right. `since`: the writes to the bar before the user asked for this.
    */
-  #open(place: TabPlace, stage: Shown, bar = this.#bars.get(place) ?? newBar()): Promise<boolean> {
+  #open(place: TabPlace, stage: Shown, since: number): Promise<boolean> {
     const request = { stage, isOpen: Promise.resolve(false) };
     this.#openings.set(place, request);
-    request.isOpen = this.#asked(place, request, bar);
+    request.isOpen = this.#asked(place, request, since);
     return request.isOpen;
   }
 
-  async #asked(place: TabPlace, request: Request, bar: Bar): Promise<boolean> {
+  async #asked(place: TabPlace, request: Request, since: number): Promise<boolean> {
     const { stage } = request;
     const isElsewhere = stage !== place.stage;
-    this.#watch(place, bar);
+    const bar = this.#barOf(place);
+    const { writes } = bar;
+    bar.since = since;
     const isOpen = await this.#host.open(place, stage);
     const newest = this.#openings.get(place);
     if (newest !== request) {
@@ -304,14 +312,14 @@ export class Stages {
       return isOpen || (!newest && !place.opening && place.stage === stage && this.#hasRecords(place));
     }
     this.#openings.delete(place);
-    this.#unwatch(place, bar);
+    bar.since = null;
     if (isOpen) {
       if (isElsewhere) this.#host.changed(place);
       return true;
     }
     // Was it this view that failed, or did something of the user take its place? That can be
     // refused or called back. Nobody enters a filter without a text for the bar.
-    const isReplaced = isElsewhere || bar.isUsed;
+    const isReplaced = isElsewhere || bar.writes !== writes;
     void this.#replaceOld(place, isReplaced);
     return false;
   }
@@ -329,7 +337,7 @@ export class Stages {
     const { client } = this.#host;
     if (!place.windows || this.#hasRecords(place) || client.state !== 'open' || !this.#isOpen(place)) return;
     if (isUntried) {
-      await this.#open(place, place.stage);
+      await this.#open(place, place.stage, UNKNOWN);
     } else {
       place.isBroken = true;
       this.#host.changed(place);
@@ -358,12 +366,12 @@ export class Stages {
       // It was this tab, and the answer was lost with the connection: the edit is done.
       place.editing = null;
       place.refused = null;
-      if (place.draft.trim() === now.text) this.#putDraft(place, '');
+      if (place.draft.trim() === now.text) this.#barOf(place).draft = '';
       return;
     }
     // What the user has typed stays; the filter as it was makes room.
-    if (place.draft.trim() === old.text) {
-      this.#putDraft(place, now.text);
+    if (this.#isFilled(place)) {
+      this.#fill(place, now.text);
       place.refused = null;
     }
     if (place === this.#host.place) this.#host.tell(EDITED_ELSEWHERE);
@@ -377,7 +385,7 @@ export class Stages {
     if (wayTo(before, shown).some(({ id }) => own?.has(id))) return;
     const isAll = from === 'question' && place.stages.length === 0;
     const label = short(labelOf(before, gone));
-    this.#host.tell(isAll ? FILE_CHANGED : `The stage ${label} was deleted in another tab`);
+    this.#host.tell(isAll ? FILE_CHANGED : `The stage \u2068${label}\u2069 was deleted in another tab`);
   }
 
   // ----------------------------------------------------------------- the actions
@@ -387,9 +395,12 @@ export class Stages {
     const { place } = this.#host;
     if (!place || place.editing !== null || place.draft.trim() === '') return false;
     const way = this.#newWay();
-    const { draft: entered } = place;
+    const bar = this.#barOf(place);
+    let { writes } = bar;
     if (place.isDraft) {
-      if (!(await this.#host.enterFilter(entered)) || !this.#isOn(way, place)) return false;
+      const entered = this.#host.enterFilter(place.draft);
+      ({ writes } = bar); // what is typed from now on stays
+      if (!(await entered) || !this.#isOn(way, place)) return false;
     } else if (place.opening && place.opening.stage !== place.stage) {
       return false; // this text is left behind
     }
@@ -409,16 +420,16 @@ export class Stages {
     // Somewhere else, or with another filter: the stage is there, and the user stays.
     if (place.stage !== parent || place.filter?.text !== text) return true;
     if (place.opening || !this.#hasRecords(place)) {
-      await this.#open(place, stage, newBar(place.draft !== entered));
+      await this.#open(place, stage, writes);
       return true;
     }
     // The records are the same ones. So the view, the top line, the folds and the count stay.
-    this.#unwatch(place); // the user is there
     place.left.set(parent, { anchor: place.anchor, fraction: place.fraction });
     place.stage = stage;
     place.filter = { ...place.filter, text: '' };
     place.refused = null;
-    if (place.draft === entered) place.draft = '';
+    if (bar.writes === writes) bar.draft = '';
+    bar.stage = stage;
     this.counted(place);
     this.#host.changed(place);
     return true;
@@ -429,7 +440,7 @@ export class Stages {
     const place = this.#placeOf(stage);
     if (!place) return;
     this.#newWay();
-    await this.#goTo(place, stage);
+    await this.#goTo(place, stage, this.#barOf(place).writes);
   }
 
   /** Shows the counterpart of a stage, and makes it if it is not there. */
@@ -438,7 +449,7 @@ export class Stages {
     const stage = place?.stages.find((one) => one.id === id);
     if (!place || !stage) return;
     const way = this.#newWay();
-    const before = noteOf(place);
+    const { writes } = this.#barOf(place);
     let rest = counterpartOf(place.stages, stage)?.id;
     if (rest === undefined) {
       const { parent, text } = stage;
@@ -455,7 +466,7 @@ export class Stages {
       }
     }
     if (rest === undefined || !this.#isOn(way, place)) return;
-    await this.#goTo(place, rest, newBar(typedAfter(place, before) !== ''));
+    await this.#goTo(place, rest, writes);
   }
 
   /** Shows a stage and puts its filter into the bar. The next `Enter` changes the stage. */
@@ -463,13 +474,16 @@ export class Stages {
     const place = this.#placeOf(id);
     if (!place || place.editing === id) return;
     const way = this.#newWay();
-    const bar = newBar();
-    if (!(await this.#goTo(place, id, bar)) || !this.#isOn(way, place)) return;
+    const bar = this.#barOf(place);
+    const going = this.#goTo(place, id, bar.writes);
+    const { writes } = bar; // the way there can have emptied the bar
+    if (!(await going) || !this.#isOn(way, place)) return;
     const stage = place.stages.find((one) => one.id === id);
-    if (!stage || place.stage !== id) return;
+    // With a filter, applied or on its way, the user has gone on.
+    if (!stage || place.stage !== id || place.filter?.text || place.opening?.text) return;
     place.editing = id;
     // What was typed since stands there already, also when that is nothing.
-    if (!bar.isTyped) place.draft = stage.text;
+    if (bar.writes === writes) this.#fill(place, stage.text);
     place.refused = null;
     this.#host.changed(place);
   }
@@ -486,8 +500,10 @@ export class Stages {
 
   /** `Enter` while a stage is edited. `false`: it was refused, and `place.refused` says why. */
   async applyEdit(place: TabPlace, text: string): Promise<boolean> {
-    const { editing, draft } = place;
+    const { editing } = place;
     if (editing === null) return false;
+    const bar = this.#barOf(place);
+    const { writes } = bar;
     this.#changing.set(place, { id: editing, text });
     try {
       const { followed } = await this.#change(place, { kind: 'edit', stage: editing, text });
@@ -496,7 +512,7 @@ export class Stages {
         place.editing = null;
         place.refused = null;
         // What was typed since stays, and is a filter in the stage now.
-        if (place.draft === draft) place.draft = '';
+        if (bar.writes === writes) bar.draft = '';
         this.#host.changed(place);
       }
       await followed;
@@ -563,61 +579,58 @@ export class Stages {
 
   /** One step of this tab. The tree of the answer is there, and `followed` ends with its view. */
   async #change(place: TabPlace, change: StageChange): Promise<{ stage?: StageId; followed: Promise<void> }> {
-    const note = noteOf(place);
+    const bar = this.#barOf(place);
+    const { writes } = bar;
     const { stages, stage } = await this.#host.client.request('stages.change', {
       ...listOf(place),
       change,
     });
     place.stageChanges += 1;
     const followed = this.#isOpen(place)
-      ? this.#take(place, stages, 'here', typedAfter(place, note))
+      ? this.#take(place, stages, 'here', bar.writes === writes ? '' : place.draft)
       : Promise.resolve();
     return { ...(stage !== undefined && { stage }), followed };
   }
 
   /**
-   * Shows a stage with an empty bar, or with what was typed since. `false`: it is not
-   * there, or another view was asked for.
+   * Shows a stage with an empty bar, or with what was typed since. `writes`: those to the bar
+   * before the user asked for this. `false`: it is not there, or another view was asked for.
    */
-  async #goTo(place: TabPlace, stage: Shown, bar = newBar()): Promise<boolean> {
-    if (stage !== place.stage) return this.#open(place, stage, bar);
+  async #goTo(place: TabPlace, stage: Shown, writes: number): Promise<boolean> {
+    if (stage !== place.stage) return this.#open(place, stage, writes);
     if (place.editing !== null) this.stopEditing();
     // A way to another stage ends here, also when there is no view yet.
     if (place.opening && place.opening.stage !== stage) {
       place.opening = null;
       this.#host.changed(place);
     }
-    if (place.filter?.text || place.draft !== '') {
-      const emptied = this.#host.enterFilter('');
-      this.#watch(place, bar);
-      const isDone = await emptied;
-      this.#unwatch(place, bar);
-      if (!isDone) return false;
-    }
+    const isEmpty = !place.filter?.text && place.draft === '';
+    if (!isEmpty && !(await this.#host.enterFilter(''))) return false;
     // `enterFilter` has opened a view when it had to, and with the chain of now.
-    return this.#hasRecords(place) || this.#open(place, stage, bar);
+    return this.#hasRecords(place) || this.#open(place, stage, UNKNOWN);
   }
 
-  /** From now on `bar` hears of everything that is typed, until `#unwatch`. */
-  #watch(place: TabPlace, bar: Bar): void {
-    if (this.#bars.get(place) === bar) return;
-    this.#bars.set(place, bar);
-    watch(place, bar);
+  /** From the first action on, each write to `place.draft` is counted. */
+  #barOf(place: TabPlace): Bar {
+    let bar = this.#bars.get(place);
+    if (!bar) {
+      bar = countWrites(place);
+      this.#bars.set(place, bar);
+    }
+    return bar;
   }
 
-  /** Nothing, when somebody else watches by now. */
-  #unwatch(place: TabPlace, bar = this.#bars.get(place)): void {
-    if (!bar || this.#bars.get(place) !== bar) return;
-    this.#bars.delete(place);
-    const { draft } = place;
-    Object.defineProperty(place, 'draft', { value: draft, writable: true });
+  /** Puts the filter of the stage that is edited into the bar. */
+  #fill(place: TabPlace, text: string): void {
+    const bar = this.#barOf(place);
+    bar.draft = text;
+    bar.filled = { text, writes: bar.writes };
   }
 
-  /** Changes the bar. The user has not typed that. */
-  #putDraft(place: TabPlace, draft: string): void {
-    const bar = this.#bars.get(place);
-    if (bar) Object.assign(bar, { draft, given: draft, stage: place.stage });
-    else place.draft = draft;
+  /** The filter of the stage that is edited stands in the bar, and the user has not touched it. */
+  #isFilled(place: TabPlace): boolean {
+    const { filled, writes } = this.#barOf(place);
+    return place.editing !== null && filled?.writes === writes;
   }
 
   #newWay(): symbol {
@@ -690,69 +703,52 @@ interface Request {
   isOpen: Promise<boolean>;
 }
 
-/** What became of the bar while a view was on its way. */
+/** The bar of a place, and what the user does with it. */
 interface Bar {
-  /** The user has typed there, or has emptied it. */
-  isTyped: boolean;
-  /** So he did while somebody watched. */
-  isUsed: boolean;
+  /** What stands there: `place.draft`. */
   draft: string;
-  /** A text that the page has put there on the way. The session takes it for typed. */
-  given: string | null;
-  /** Where the user was. */
+  /** How often the user has written there. Also the same text: it was typed again, or entered. */
+  writes: number;
+  /** The writes before the user set out for the stage that is on its way. `null`: for none, as far as is known here. */
+  since: number | null;
+  /** The filter of a stage that the page has put there, and the writes before that. */
+  filled: { text: string; writes: number } | null;
+  /** Where the user is. */
   stage: Shown;
 }
-const newBar = (isTyped = false): Bar => ({
-  ...{ isTyped, isUsed: false, draft: '' },
-  ...{ given: null, stage: null },
-});
+
+/** Nobody here knows what was typed since. So what stands in the bar stays there. */
+const UNKNOWN = -1;
 
 /**
- * When the view of another stage is there, the session empties the bar, unless the text has
- * changed since the view was asked for. That is too little: a view can be asked for again, and
- * an empty bar does not say who has emptied it. So `bar` sees each text that `place.draft` gets.
- * `place.draft` itself has what stands in the bar at every moment, and nothing else.
+ * Whether a text was typed before or after an action began, the text does not say: it can be
+ * typed again, and the bar can be emptied. And when the view of another stage is there, the
+ * session empties the bar, unless the text has changed since that view was asked for; but a
+ * view can be asked for again. So each write to `place.draft` is seen here, as long as there is
+ * the place. `place.draft` has what stands in the bar at every moment, and nothing else.
  */
-function watch(place: TabPlace, bar: Bar): void {
-  bar.stage = place.stage;
-  bar.draft = place.draft;
+function countWrites(place: TabPlace): Bar {
+  const { draft, stage } = place;
+  const bar: Bar = { draft, writes: 0, since: null, filled: null, stage };
   Object.defineProperty(place, 'draft', {
     configurable: true,
     enumerable: true,
     get: () => bar.draft,
     set: (draft: string) => {
       if (place.stage === bar.stage) {
-        // Also the same text: it was typed again, or entered.
-        Object.assign(bar, { draft, isTyped: true, isUsed: true, given: null });
+        bar.draft = draft;
+        bar.writes += 1;
         return;
       }
-      // The session goes to the other stage. What was typed on the way stays.
-      if (!bar.isTyped) bar.draft = draft === bar.given ? '' : draft;
+      // The session goes to another stage. What was typed on the way stays.
+      const isTyped = bar.since !== null && bar.since !== bar.writes;
+      // It takes a filter for typed that the page has put there meanwhile.
+      const isFilled = bar.filled?.writes === bar.writes && bar.filled.text === draft;
+      if (!isTyped) bar.draft = isFilled ? '' : draft;
       queueMicrotask(() => {
         bar.stage = place.stage;
       });
     },
   });
-}
-
-/** What stands in the bar, what is applied there and what is on its way, before an action waits. */
-const noteOf = ({ draft, filter, opening }: TabPlace) => ({ draft, applied: filter?.text ?? '', opening });
-type Note = ReturnType<typeof noteOf>;
-
-/** Whether the user has pressed `Enter` since, also when the text is the same. */
-function isEnteredSince({ draft, filter, opening }: TabPlace, before: Note): boolean {
-  if ((filter?.text ?? '') !== before.applied) return true;
-  return (
-    opening !== null && opening !== before.opening && opening.text !== '' && opening.text === draft.trim()
-  );
-}
-
-/** What the user has typed, or entered, since. */
-const typedAfter = (place: TabPlace, before: Note): string =>
-  place.draft !== before.draft || isEnteredSince(place, before) ? place.draft : '';
-
-/** What stands in the bar, unless it is the unchanged filter of the stage that is edited. */
-function typedIn({ draft, editing }: TabPlace, stages: readonly Stage[]): string {
-  const edited = stages.find(({ id }) => id === editing);
-  return draft.trim() === edited?.text ? '' : draft;
+  return bar;
 }
