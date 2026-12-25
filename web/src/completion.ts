@@ -10,6 +10,8 @@ const BADGES: Record<CompletionKind, string> = {
   operator: 'op',
   value: 'val',
   type: 'type',
+  method: 'method',
+  query: 'query',
 };
 /** So many rows are drawn; a server offers far fewer. */
 const ROWS = 200;

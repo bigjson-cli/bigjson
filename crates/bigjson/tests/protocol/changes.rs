@@ -67,6 +67,8 @@ fn the_requests_are_those_of_the_spec() {
         "profile.get",
         "analyze",
         "export",
+        "query.analyze",
+        "export.preview",
         "cancel",
         "session.list",
         "session.open",
@@ -174,10 +176,12 @@ fn saving() {
 
 #[test]
 fn exporting() {
-    let file =
-        answer::<Export>(r#"{"re": 23, "records": 810, "skipped": 2, "path": "/data/c.json"}"#);
+    let file = answer::<Export>(
+        r#"{"re": 23, "records": 810, "skipped": 2, "failed": 0, "path": "/data/c.json"}"#,
+    );
     assert_eq!(file.target, ExportTarget::Path("/data/c.json".to_owned()));
-    let download =
-        answer::<Export>(r#"{"re": 22, "records": 812, "skipped": 0, "download": "5f3c"}"#);
+    let download = answer::<Export>(
+        r#"{"re": 22, "records": 812, "skipped": 0, "failed": 0, "download": "5f3c"}"#,
+    );
     assert_eq!(download.target, ExportTarget::Download("5f3c".to_owned()));
 }

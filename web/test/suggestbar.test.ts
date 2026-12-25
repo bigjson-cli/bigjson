@@ -132,7 +132,7 @@ it('the strip folds and stays folded', async () => {
   await openPage({ samples: [few()] }, (next) => {
     next.reply = ({ op }) =>
       op === 'prefs.get'
-        ? { theme: null, wrap: false, colours: true, depth: 2, stripFolded: true, history: [] }
+        ? { theme: null, wrap: false, colours: true, depth: 2, stripFolded: true, history: [], queries: [] }
         : undefined;
   });
   expect($('suggest').classList.contains('closed')).toBe(true);

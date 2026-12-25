@@ -571,10 +571,7 @@ pub(super) fn show(hub: &mut Hub, tab: &Tab, call: &Call, view: View) -> (Arc<Vi
 
 /// For the requests of later phases.
 pub(super) fn not_yet() -> Failure {
-    Failure::new(
-        ErrorCode::Internal,
-        "This version of bigjson cannot do this yet.",
-    )
+    Failure::not_yet()
 }
 
 fn limits() -> Limits {

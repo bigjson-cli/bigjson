@@ -440,10 +440,10 @@ it('an export tells what it wrote', async () => {
     const { id } = view;
     const path = '/tmp/matches.jsonl';
     expect(await tab.ask('export', { view: id, format: 'jsonl' })).toMatchObject({
-      ...{ records: 20, skipped: 0, download: 'demo' },
+      ...{ records: 20, skipped: 0, failed: 0, download: 'demo' },
     });
     expect(await tab.ask('export', { view: id, format: 'json', path })).toMatchObject({
-      ...{ records: 19, skipped: 1, path },
+      ...{ records: 19, skipped: 1, failed: 0, path },
     });
     await expect(tab.ask('export', { view: id, format: 'json', path })).rejects.toMatchObject({
       code: 'exists',

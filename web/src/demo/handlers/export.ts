@@ -37,8 +37,8 @@ export default {
         else records += 1;
       }
     }
-    if (path === undefined) return { records, skipped, download: 'demo' };
+    if (path === undefined) return { records, skipped, failed: 0, download: 'demo' };
     paths.add(path);
-    return { records, skipped, path };
+    return { records, skipped, failed: 0, path };
   },
 } satisfies Handlers;

@@ -73,14 +73,16 @@ fn analysis() {
 fn token_and_completion_kinds() {
     for kind in [
         "field", "dot", "meta", "func", "keyword", "kind", "string", "number", "date", "regex",
-        "bool", "null", "op", "punct", "error",
+        "bool", "null", "op", "punct", "name", "comment", "error",
     ] {
         answer::<Analyze>(&format!(
             r#"{{"re": 2, "tokens": [{{"start": 0, "end": 1, "type": "{kind}"}}], "error": null,
                 "completions": []}}"#
         ));
     }
-    for kind in ["field", "function", "record", "operator", "value", "type"] {
+    for kind in [
+        "field", "function", "record", "operator", "value", "type", "method", "query",
+    ] {
         answer::<Analyze>(&format!(
             r#"{{"re": 2, "tokens": [], "error": null, "completions": [{{"label": "a",
                 "kind": "{kind}", "detail": "", "insert": "a ", "from": 0, "to": 1}}]}}"#

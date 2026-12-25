@@ -825,6 +825,7 @@ it('the strip stays folded', async () => {
       ...{ theme: null, wrap: false, colours: true, depth: 2 },
       stripFolded: true,
       history: [],
+      queries: [],
     };
     const hello = { version: '', run: server.run, readOnly: true, roots: [], limits: {}, files: [] };
     made.reply = ({ op }) => (op === 'prefs.get' ? prefs : op === 'hello' ? hello : undefined);

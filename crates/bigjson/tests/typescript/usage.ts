@@ -6,10 +6,13 @@ import type {
   Answers,
   ClientRequest,
   ContainerIndexes,
+  ExportAnswer,
+  ExportFormat,
   FileId,
   HelloAnswer,
   Highlight,
   MissingFile,
+  MissingValue,
   OpenSession,
   RequestMessage,
   ServerEvent,
@@ -45,6 +48,9 @@ send({ id: 9, op: 'prefs.set', key: 'theme', value: 'dark' });
 send({ id: 10, op: 'prefs.set', key: 'historyUse', value: 'a = 1' });
 send({ id: 11, op: 'prefs.set', key: 'historyStar', value: { text: 'a = 1', starred: true } });
 send({ id: 12, op: 'prefs.set', key: 'historyClear', value: {} });
+send({ id: 14, op: 'prefs.set', key: 'queryUse', value: '$.map(r => r.id)' });
+send({ id: 15, op: 'prefs.set', key: 'queryStar', value: { text: '$.map(r => r.id)', starred: true } });
+send({ id: 16, op: 'prefs.set', key: 'queryClear', value: {} });
 
 send({ id: 13, op: 'session.open', session: null });
 
@@ -64,6 +70,12 @@ send({ id: 1, op: 'record.get', file: 1, container: [], record: 0 });
 send({ id: 1, op: 'view.open', file: 1, container: [] });
 // @ts-expect-error the history changes in steps, not as a whole
 send({ id: 1, op: 'prefs.set', key: 'history', value: [] });
+// @ts-expect-error nor does that of queries
+send({ id: 1, op: 'prefs.set', key: 'queries', value: [] });
+// @ts-expect-error the text of a value, so that a number keeps its digits
+send({ id: 1, op: 'export', view: 3, format: 'json', missing: { value: 1 } });
+// @ts-expect-error a preview is written nowhere
+send({ id: 1, op: 'export.preview', view: 3, format: 'json', path: '/tmp/a.json' });
 // @ts-expect-error the theme is not a flag
 send({ id: 1, op: 'prefs.set', key: 'theme', value: true });
 // @ts-expect-error `session` may be null, but not absent
@@ -138,7 +150,7 @@ export async function sessions(): Promise<void> {
       active: '/data/a.jsonl',
       places: [
         { file: '/data/a.jsonl', container: [], filter: 'a = 1', anchor: { id: '0', line: 0, px: 0 }, fraction: 0 },
-        { file: '/data/b.json', container: ['0', 'orders'], fraction: 0.5 },
+        { file: '/data/b.json', container: ['0', 'orders'], query: '$.map(r => r.id)', fraction: 0.5 },
       ],
     },
   });
@@ -153,6 +165,36 @@ export async function sessions(): Promise<void> {
   const isLost: boolean = missing?.why === 'lost';
 
   void [folder, used, isFree, opened?.folder, made?.view.active, isHeld, isLost, changed];
+}
+
+export async function queries(): Promise<void> {
+  const format: ExportFormat = 'csv';
+  const missing: MissingValue = { value: 'null' };
+  const query = '$.map(r => ({id: r.id}))';
+  const plain: ExportAnswer = await call('export', { view: 3, format: 'jsonl' });
+  const made = await call('export', {
+    ...{ view: 3, format, query, missing, guard: false, excel: true },
+    ...{ path: '/tmp/a.csv', overwrite: true },
+  });
+  const failed: number = plain.failed;
+  const first: number | undefined = made.firstFailed;
+
+  const preview = await call('export.preview', { view: 3, format: 'tsv', query, missing: 'omit', guard: true });
+  const text: string = preview.text;
+  const counts: number[] = [preview.outputs, preview.looked, preview.skipped, preview.failed];
+  const isUp: boolean = preview.end === 'time';
+
+  const editor = { file: 1, container: [], text: query, cursor: 5 };
+  await call('query.analyze', editor);
+  const analysis = await call('query.analyze', { ...editor, format });
+  const names: number = analysis.tokens.filter((token) => token.type === 'name' || token.type === 'comment').length;
+  const offers = analysis.completions.filter((offer) => offer.kind === 'method' || offer.kind === 'query');
+  const message: string | undefined = analysis.error?.message;
+  const columns: string[] = analysis.columns ?? [];
+
+  const used: string | undefined = (await call('prefs.get', {})).queries[0]?.text;
+
+  void [failed, first, text, counts, isUp, names, offers, message, columns, analysis.whole, used];
 }
 
 export async function indexes(): Promise<void> {
@@ -192,7 +234,7 @@ on('index.progress', (event) => {
 });
 on('error', (event) => {
   const span: TextRange | undefined = event.span;
-  void [span?.start, span?.end];
+  void [span?.start, span?.end, event.code === 'query'];
 });
 // @ts-expect-error there is no such event
 on('view.explode', () => {});

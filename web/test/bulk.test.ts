@@ -207,7 +207,7 @@ it('the open file is never replaced', async () => {
 it('the result is told after the dialog has closed', async () => {
   const { backend, click, dialogs, toast, choose } = await exporting();
   backend.reply = ({ op }) =>
-    op === 'export' ? { records: 1_234, skipped: 3, path: '/real/a.json' } : undefined;
+    op === 'export' ? { records: 1_234, skipped: 3, failed: 0, path: '/real/a.json' } : undefined;
   choose('json');
   await click('Export');
   expect(dialogs()).toEqual([]);
@@ -215,7 +215,7 @@ it('the result is told after the dialog has closed', async () => {
 });
 
 it('an export can be stopped', async () => {
-  const written = { records: 20, skipped: 0, path: '/data/a.jsonl' };
+  const written = { records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' };
   const cancelled = failure('cancelled', 'The request was stopped.');
   const ends = [
     [cancelled, null],
@@ -313,7 +313,8 @@ it('a download is a link', async () => {
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
     clicked.push([this.getAttribute('href'), this.hasAttribute('download')]);
   });
-  backend.reply = ({ op }) => (op === 'export' ? { records: 1, skipped: 1, download: 'a/b?c' } : undefined);
+  backend.reply = ({ op }) =>
+    op === 'export' ? { records: 1, skipped: 1, failed: 0, download: 'a/b?c' } : undefined;
   choose('json');
   await click('Download');
   expect(exports()).toEqual([{ format: 'json' }]);
@@ -436,7 +437,7 @@ describe('the end of a stopped export', () => {
 
   it('the file was written after all', async () => {
     const { end, dialogs, toast } = await stopping();
-    end({ records: 20, skipped: 0, path: '/data/a.jsonl' });
+    end({ records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' });
     await settle();
     expect(dialogs()).toEqual([]);
     expect(toast()).toBe('Exported 20 records to /data/a.jsonl before it was stopped');
@@ -446,14 +447,14 @@ describe('the end of a stopped export', () => {
     const { end, dialogs, dialog, toast } = await stopping();
     press('Escape', dialog());
     expect(dialogs()).toEqual([]);
-    end({ records: 20, skipped: 0, path: '/data/a.jsonl' });
+    end({ records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' });
     await settle();
     expect(toast()).toBe('Exported 20 records to /data/a.jsonl before it was stopped');
   });
 
   it('a download that was stopped is not fetched', async () => {
     const { end, dialogs, toast, link } = await stopping(true);
-    end({ records: 20, skipped: 0, download: 'x' });
+    end({ records: 20, skipped: 0, failed: 0, download: 'x' });
     await settle();
     expect([dialogs().length, toast()]).toEqual([0, null]);
     expect(link).not.toHaveBeenCalled();

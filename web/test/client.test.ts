@@ -162,7 +162,7 @@ describe('a request whose end is waited for', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(ended).not.toHaveBeenCalled(); // still waiting
     connection.receive({ re: connection.sent[2]?.id }); // that of the `cancel`
-    connection.receive({ re: target, records: 5, skipped: 0, path: '/a' });
+    connection.receive({ re: target, records: 5, skipped: 0, failed: 0, path: '/a' });
     expect(await answer).toMatchObject({ records: 5, path: '/a' });
   });
 

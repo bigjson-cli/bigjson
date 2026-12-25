@@ -365,6 +365,10 @@ pub enum TokenKind {
     Operator,
     /// `(`, `)`, `[`, `]`, `,`, and the `*` of `[*]`.
     Punctuation,
+    /// The name of a value in a query, such as `r`. Not in a condition.
+    Name,
+    /// A comment in a query. Not in a condition.
+    Comment,
     /// A piece that cannot be read. Its span is that of the error.
     Error,
 }
@@ -400,6 +404,10 @@ pub enum CompletionKind {
     Value,
     /// `type`: a word after `is`.
     Type,
+    /// `method`: of a value in a query. Not in a condition.
+    Method,
+    /// `query`: a whole one. Not in a condition.
+    Query,
 }
 
 /// Analyses a text for the editor. It never fails.

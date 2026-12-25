@@ -15,8 +15,8 @@ pub struct Failure {
     pub code: protocol::ErrorCode,
     /// A full sentence for the user (spec, section 17).
     pub message: String,
-    /// What to underline in the text of a filter. Only with the codes `filter`
-    /// and `regex`.
+    /// What to underline in the text of a filter or a query. Only with the codes
+    /// `filter`, `regex` and `query`.
     pub span: Option<TextRange>,
 }
 
@@ -27,6 +27,14 @@ impl Failure {
             message: message.into(),
             span: None,
         }
+    }
+
+    /// For what comes in a later phase.
+    pub(crate) fn not_yet() -> Self {
+        Self::new(
+            protocol::ErrorCode::Internal,
+            "This version of bigjson cannot do this yet.",
+        )
     }
 
     /// Why an export that becomes a download failed. Its file lies in a folder

@@ -149,6 +149,8 @@ fn token_kind(kind: cond::TokenKind) -> TokenKind {
         cond::TokenKind::Regex => TokenKind::Regex,
         cond::TokenKind::Operator => TokenKind::Op,
         cond::TokenKind::Punctuation => TokenKind::Punct,
+        cond::TokenKind::Name => TokenKind::Name,
+        cond::TokenKind::Comment => TokenKind::Comment,
         cond::TokenKind::Error => TokenKind::Error,
     }
 }
@@ -161,6 +163,8 @@ fn completion_kind(kind: cond::CompletionKind) -> CompletionKind {
         cond::CompletionKind::Operator => CompletionKind::Operator,
         cond::CompletionKind::Value => CompletionKind::Value,
         cond::CompletionKind::Type => CompletionKind::Type,
+        cond::CompletionKind::Method => CompletionKind::Method,
+        cond::CompletionKind::Query => CompletionKind::Query,
     }
 }
 

@@ -695,6 +695,7 @@ fn view_of(
         places.push(SessionPlace {
             file: context.file_of(file)?,
             filter: place.take("filter")?,
+            query: None,
             anchor: place.take("anchor")?,
             fraction: place.need("fraction")?,
             container,
