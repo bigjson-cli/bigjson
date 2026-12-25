@@ -478,6 +478,12 @@ export class Session {
     for (const place of file.places) this.#drop(place);
     file.take(info, this.#depth);
     file.disk = null;
+    // The user knows it now, and the server leaves it out from here on, too.
+    const saved = this.#saved;
+    if (saved?.changed) {
+      this.#saved = { ...saved, changed: saved.changed.filter((path) => path !== info.path) };
+      this.emit('session');
+    }
     this.emit('files');
     this.emit('disk');
     if (file === this.#active) this.#show();

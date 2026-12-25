@@ -3,7 +3,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { quoted, START_COMMAND } from '../src/banner.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import type { DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
+import type { FileTab } from '../src/files.ts';
 import { until } from './backend.ts';
 import { button, closePages, openPage } from './panels-page.ts';
 
@@ -11,7 +13,7 @@ const [events] = SAMPLE_FILES as [SampleFile];
 
 afterEach(closePages);
 
-const banner = (of: 'disk' | 'connection') =>
+const banner = (of: 'disk' | 'connection' | 'since') =>
   document.querySelector(`.banner.${of}:not([hidden])`) as HTMLElement | null;
 
 it('the banner of a changed file', async () => {
@@ -30,6 +32,64 @@ it('the banner of a changed file', async () => {
   expect(banner('disk')).toBeNull();
   expect(session.notice).toBe('5 records were added.');
   expect(document.querySelector('.toast')?.textContent).toBe('5 records were added.');
+});
+
+// UI reference 15, "Restoring". What the server says of it is in `saved.changed`.
+const [, , users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
+const pathOf = ({ dir, name }: SampleFile) => dir + name;
+const SINCE = 'This file changed since the session was used. The place can differ.';
+const used = (more: Partial<DemoSession> = {}): DemoSession => ({
+  name: 'used',
+  files: [pathOf(events), pathOf(users)],
+  state: 'open',
+  changed: [pathOf(events)],
+  ...more,
+});
+
+it('a file that changed since the session was used', async () => {
+  const { backend, session } = await openPage({ samples: [events, users], sessions: [used()] });
+  const [first, second] = session.files as [FileTab, FileTab];
+  expect(banner('since')?.querySelector('span')?.textContent).toBe(SINCE);
+  // It is said, and does not interrupt.
+  expect(banner('since')?.getAttribute('role')).toBe('status');
+  session.activate(second);
+  expect(banner('since')).toBeNull();
+  session.activate(first);
+  expect(banner('since')).not.toBeNull();
+  // What is wrong now comes before what was then.
+  backend.push({ ev: 'file.changed', file: first.info.id, what: 'changed', canSaveAs: true });
+  expect(banner('disk')).not.toBeNull();
+  expect(banner('since')).toBeNull();
+});
+
+it('the note about a changed file goes', async () => {
+  const both = [pathOf(events), pathOf(users)];
+  const { backend, session } = await openPage({
+    samples: [events, users],
+    sessions: [used({ changed: both })],
+  });
+  const [first, second] = session.files as [FileTab, FileTab];
+  button('Close', banner('since') as HTMLElement).click();
+  expect(banner('since')).toBeNull();
+  expect(document.activeElement).toBe($('viewport'));
+  // The other file has its own.
+  session.activate(second);
+  expect(banner('since')).not.toBeNull();
+  await session.reload(second);
+  expect(banner('since')).toBeNull();
+  // News about the same session do not bring it back.
+  session.activate(first);
+  backend.push({ ev: 'session.updated', session: { ...session.saved, name: 'other', changed: both } });
+  await until(() => session.saved?.name === 'other', 'the news');
+  expect(banner('since')).toBeNull();
+  // Another session, or the same one opened again, tells it anew.
+  backend.push({ ev: 'session.updated', session: null });
+  await until(() => session.saved === null, 'the end of the session');
+  backend.push({
+    ev: 'session.updated',
+    session: { id: 'used-1', name: 'used', view: { active: null, places: [] }, missing: [], changed: both },
+  });
+  await until(() => banner('since') !== null, 'the banner');
 });
 
 // A half-written last line was completed: no record is new.
