@@ -17,7 +17,9 @@ use bigjson_core::doc::{Containers, detect_kind};
 use bigjson_core::error::{Error, ErrorCode as CoreCode};
 use bigjson_core::jsonl::{CacheEntry, Kept, Lines};
 use bigjson_core::kind;
-use bigjson_core::source::{FirstBytes, ReadAt, SourceFile, first_record_offset};
+use bigjson_core::source::{
+    DiskState, FirstBytes, ReadAt, SourceFile, compare, first_record_offset,
+};
 use same_file::is_same_file;
 use tokio::runtime::Handle;
 
@@ -692,11 +694,28 @@ impl Files {
         let file = &read.file;
         let gone = {
             let _step = self.in_one_step();
+            let session = read.session.as_ref();
+            // Until the state has the lists where they are now, too.
+            let _turn = session.map(|it| it.trees_turn());
+            // The state can be large: not under the hub. It has the path of the old state
+            // of the file.
+            let old = shown_path(&self.get(file.id)?.path);
+            let known = session.map(|it| it.trees_of(&old)).unwrap_or_default();
             let mut hub = self.hub();
             if !self.is_open_session(read.session.as_ref()) {
                 return Ok(false);
             }
             let gone = hub.replace_file(Arc::clone(file))?;
+            if read.is_other_kind {
+                hub.trees.clear(file.id);
+            } else {
+                for (list, tree) in known {
+                    // One that no page has asked for yet moves, too.
+                    hub.trees.begin(file.id, &list, tree);
+                }
+                hub.trees.follow(file.id, |path| read.moved.of(path));
+                hub.trees.is_all_known(file.id);
+            }
             self.forget_copies_of_others(&hub);
             answer(file);
             hub.tell_files();
@@ -705,6 +724,10 @@ impl Files {
                 self.shared.watcher.watch(&file.path);
             }
             drop(hub);
+            #[cfg(test)]
+            if let Some(current) = session {
+                current.has_moved_in_the_hub();
+            }
             Self::remember_again(read, kind);
             read.session
                 .iter()
@@ -810,14 +833,30 @@ impl Files {
         };
         let (file, since) = self.read(reading, cancel)?;
         let moved = match session {
-            Some(current) => self.moved(current, &file, since, Some(cancel))?,
-            None => Moved::nothing(),
+            Some(current) if file.seat().is_some() => {
+                self.moved(current, &file, since, Some(cancel))?
+            }
+            // Only a session keeps a state of the file to compare it with.
+            _ => Moved::as_a_whole(self.since(old, &file, &real)?),
         };
         Ok(ReadAgain {
             file,
             moved,
             session: session.cloned(),
             is_other_kind: kind != old.kind,
+        })
+    }
+
+    /// What has become of an open file that was read again without a session.
+    fn since(&self, old: &File, new: &File, real: &Path) -> Result<Since, Failure> {
+        let before = old.identity();
+        if new.identity() == before {
+            return Ok(Since::Same);
+        }
+        let _still = self.shared.own_copy.hold(&new.path);
+        Ok(match compare(real, &before, to_core(new.kind))? {
+            DiskState::Same | DiskState::Grown(_) => Since::Same,
+            DiskState::Changed | DiskState::Gone => Since::Changed,
         })
     }
 

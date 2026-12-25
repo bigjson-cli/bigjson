@@ -484,6 +484,11 @@ enum Topic {
         container: String,
         done: bool,
     },
+    /// The tree of stages of a container, by the text of its path. Each event has all of it.
+    Stages {
+        file: FileId,
+        container: String,
+    },
     Files,
     /// The open session. It follows the list of files that belongs to it.
     Session,
@@ -566,6 +571,10 @@ impl Event {
                 view: count.view,
                 is_last: count.done || count.cancelled,
             },
+            ServerEvent::StagesUpdated(tree) => Topic::Stages {
+                file: tree.file,
+                container: container(&tree.container),
+            },
             ServerEvent::FilesUpdated(_) => Topic::Files,
             ServerEvent::SessionUpdated(_) => Topic::Session,
             ServerEvent::FileChanged(changed) => Topic::Disk(changed.clone()),
@@ -637,8 +646,8 @@ mod tests {
 
     use super::*;
     use crate::protocol::{
-        ContainerIndexes, ContainerPath, FilesUpdated, IndexInfo, IndexProgress, TextRange,
-        ViewCount,
+        ContainerIndexes, ContainerPath, FilesUpdated, IndexInfo, IndexProgress, PathStep, Stage,
+        StageId, StagesUpdated, TextRange, ViewCount,
     };
 
     fn progress(records: u64, done: bool) -> Event {
@@ -853,6 +862,47 @@ mod tests {
             let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
             assert_eq!(tab.load().unsent_bytes, bytes);
         }
+    }
+
+    /// Each event has the whole tree, so a tab that reads nothing needs only the last one.
+    #[test]
+    fn the_newest_tree_is_enough() {
+        let tab = Tab::new(1);
+        let updated = |container: &str, ids: std::ops::Range<u32>| {
+            let stage = |id| Stage {
+                id: StageId(id),
+                parent: None,
+                name: None,
+                text: "a".to_owned(),
+                rest: false,
+            };
+            Event::new(ServerEvent::StagesUpdated(StagesUpdated {
+                file: FileId(1),
+                container: ContainerPath(vec![PathStep::Key(container.to_owned())]),
+                stages: ids.map(stage).collect(),
+            }))
+        };
+        for event in [
+            updated("0", 1..2),
+            updated("0", 1..3),
+            updated("5", 1..2),
+            updated("0", 1..1),
+        ] {
+            tab.tell(&event);
+        }
+        let lines = in_line(&tab);
+        let trees: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                (
+                    &line["container"][0],
+                    line["stages"].as_array().map(Vec::len),
+                )
+            })
+            .collect();
+        assert_eq!(trees, [(&"5".into(), Some(1)), (&"0".into(), Some(0))]);
+        let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
+        assert_eq!(tab.load().unsent_bytes, bytes);
     }
 
     #[test]

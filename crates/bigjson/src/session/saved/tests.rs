@@ -1,0 +1,393 @@
+//! What a page shows, and the trees of stages that go with it.
+
+use tempfile::TempDir;
+
+use super::*;
+use crate::browse::Access;
+use crate::folders::Folders;
+use crate::protocol::{FileKind, PathStep, RecordId, SessionAnchor, SessionStage, StageId};
+use crate::saved_sessions::{Origin, SavedSessions};
+use crate::server::testing::runtime;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Opens a gate at the end, also after a failure: a thread would wait for ever.
+struct OpenAtEnd(Gate);
+
+impl Drop for OpenAtEnd {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+    let until = std::time::Instant::now() + PATIENCE;
+    while !is_so() {
+        assert!(std::time::Instant::now() < until, "{what}: not in time");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The open files of nobody but this test, with a session. Inside a runtime.
+fn with_session(folder: &TempDir) -> (Files, Arc<Current>) {
+    let hooks = Hooks {
+        no_watcher: true,
+        ..Hooks::default()
+    };
+    let folders = Folders::under(&folder.path().join("data"), folder.path());
+    let access = Access::new(&[], &folders).expect("no roots");
+    let sessions = SavedSessions::new(&folders, None).expect("a folder");
+    let locked = sessions.create("a", State::default()).expect("a session");
+    let (notices, _) = tokio::sync::mpsc::unbounded_channel();
+    let current = Arc::new(Current::new(locked, None, None, &hooks, notices));
+    let files = Files::new(folders, access, true, Work::new(), hooks);
+    files.restore(&current);
+    (files, current)
+}
+
+/// Puts files into the state that are not open.
+fn has_files(current: &Current, paths: &[&str]) {
+    current.locked().change(|state| {
+        for path in paths {
+            state.files.push(SavedFile {
+                key: FileKey::random().expect("a key"),
+                place: FilePlace::Path(path.into()),
+                kind: None,
+                origin: Origin::Named,
+                is_held: false,
+                indexed: Vec::new(),
+            });
+        }
+    });
+}
+
+/// A list of a document, by its name. An empty one is the document itself.
+fn list(name: &str) -> ContainerPath {
+    let steps = ["0", name].map(|step| PathStep::Key(step.to_owned()));
+    ContainerPath(if name.is_empty() {
+        Vec::new()
+    } else {
+        steps.into()
+    })
+}
+
+fn place_in(file: &str, name: &str) -> SessionPlace {
+    SessionPlace {
+        file: file.to_owned(),
+        container: list(name),
+        filter: None,
+        query: None,
+        anchor: None,
+        fraction: 0.0,
+        stages: Vec::new(),
+        stage: None,
+    }
+}
+
+fn stage(id: u32) -> SessionStage {
+    SessionStage {
+        id: StageId(id),
+        parent: None,
+        name: None,
+        text: "a == 1".to_owned(),
+        rest: false,
+        anchor: Some(anchor()),
+        fraction: 0.25,
+    }
+}
+
+fn anchor() -> SessionAnchor {
+    SessionAnchor {
+        id: RecordId("8".to_owned()),
+        line: 0,
+        px: 0.0,
+    }
+}
+
+/// A place with everything that a tree brings along.
+fn with_tree(file: &str, name: &str) -> SessionPlace {
+    SessionPlace {
+        filter: Some("b == 1".to_owned()),
+        anchor: Some(anchor()),
+        fraction: 0.5,
+        stages: vec![stage(1), stage(2)],
+        stage: Some(StageId(2)),
+        ..place_in(file, name)
+    }
+}
+
+fn view(places: Vec<SessionPlace>) -> SessionView {
+    SessionView {
+        active: None,
+        places,
+    }
+}
+
+fn open_at(paths: &[&str]) -> HashSet<String> {
+    paths.iter().map(|&path| path.to_owned()).collect()
+}
+
+fn places(current: &Current) -> Vec<SessionPlace> {
+    current.locked().state().view.places
+}
+
+/// The files and lists of the places, in their order.
+fn lists(current: &Current) -> Vec<(String, ContainerPath)> {
+    let places = places(current).into_iter();
+    places.map(|place| (place.file, place.container)).collect()
+}
+
+const X: &str = "/data/x.json";
+const Y: &str = "/data/y.json";
+
+#[test]
+fn a_save_adds_no_place_to_the_message() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    has_files(&current, &[X, Y]);
+    let first = SessionPlace {
+        fraction: 0.75,
+        ..place_in(X, "")
+    };
+    let of_x = [first, place_in(X, "users"), with_tree(X, "orders")];
+    let before = view(of_x.to_vec());
+    current.locked().change(|state| state.view = before);
+
+    // Of X, the message says nothing.
+    let of_y = place_in(Y, "");
+    let open = || open_at(&[X, Y]);
+    let show = |number, places| {
+        let trees = KnownTrees::default();
+        current.show(number, view(places), open(), trees, Vec::new());
+    };
+    show(1, vec![of_y.clone()]);
+    let expected: Vec<_> = [of_y.clone()].into_iter().chain(of_x.clone()).collect();
+    assert_eq!(places(&current), expected);
+
+    // It names the first list only. Another tab can have made the tree in `orders`.
+    let new = SessionPlace {
+        fraction: 0.125,
+        ..place_in(X, "")
+    };
+    show(2, vec![new.clone()]);
+    // The order counts only within a file.
+    assert_eq!(places(&current), [new, of_y, of_x[2].clone()]);
+    files.stop();
+}
+
+#[test]
+fn a_tree_without_a_place_gets_one() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    has_files(&current, &[X, Y]);
+    let known = |file: &str| {
+        let tree = vec![Stage::from(stage(1))];
+        // One that is empty needs no place.
+        let trees = [("orders", tree), ("users", Vec::new())];
+        KnownTrees::of(trees.map(|(name, tree)| ((file.to_owned(), list(name)), tree)))
+    };
+    let show = |number, places, trees| {
+        current.show(number, view(places), open_at(&[X, Y]), trees, Vec::new());
+    };
+    let named = |places: &[(&str, &str)]| -> Vec<_> {
+        let places = places.iter();
+        places
+            .map(|(file, name)| ((*file).to_owned(), list(name)))
+            .collect()
+    };
+    let of_x = || vec![place_in(X, "items"), place_in(X, "")];
+    show(1, of_x(), known(X));
+    let expected = [(X, "items"), (X, ""), (X, "orders")];
+    assert_eq!(lists(&current), named(&expected));
+
+    // Of Y there is no place at all: the file itself is what it shows.
+    show(2, of_x(), known(Y));
+    let expected = [(X, "items"), (X, ""), (Y, ""), (Y, "orders")];
+    let mut found = lists(&current);
+    found.retain(|(file, list)| file != X || *list != self::list("orders"));
+    assert_eq!(found, named(&expected));
+
+    // The tree of a file that the session does not have.
+    show(3, of_x(), known("/data/other.json"));
+    assert!(
+        lists(&current)
+            .iter()
+            .all(|(file, _)| file == X || file == Y)
+    );
+    files.stop();
+}
+
+/// While a file is read again, the hub has its lists at their new places before the state
+/// has them. A save in between would bring both together.
+#[test]
+fn a_reload_and_a_save_take_turns() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("a.json");
+    fs::write(&path, r#"{"orders":[1,2]}"#).expect("a file");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    let kind = Some(FileKind::Json);
+    let file = files.open(&path, kind).expect("it opens");
+    let shown = shown_path(file.path());
+    // The first step of a member is the place of its record.
+    let orders = |text: &str| {
+        let at = text.find("\"orders\"").expect("the member");
+        ContainerPath(vec![PathStep::Key(at.to_string())])
+    };
+    let old = orders(r#"{"orders":[1,2]}"#);
+    let new_text = r#"{"more":true,"orders":[1,2]}"#;
+    let place = SessionPlace {
+        container: old.clone(),
+        ..with_tree(&shown, "")
+    };
+    let names = || file.names_of(&old, &Cancel::new());
+    wait_until("the index", || names().is_some());
+    let names = names().expect("it is there");
+    assert_eq!(names, ["orders"]);
+    current.locked().change(|state| {
+        state.view.places = vec![place_in(&shown, ""), place];
+        state.named.push(NamedContainer {
+            file: file.key().expect("a key"),
+            container: old,
+            names,
+        });
+    });
+
+    let gate = Gate::new();
+    *lock(&current.held.gate) = Some(gate.clone());
+    fs::write(&path, new_text).expect("a file");
+    std::thread::scope(|scope| {
+        let _open = OpenAtEnd(gate.clone());
+        let reload = scope.spawn(|| {
+            let _entered = runtime.enter();
+            files.reload(file.id(), None).expect("it is read again");
+        });
+        wait_until("the reload at the gate", || gate.waiting() == 1);
+        let top = SessionPlace {
+            fraction: 0.125,
+            ..place_in(&shown, "")
+        };
+        let save = scope.spawn(|| {
+            let tab = files.hub().add_tab().expect("it runs");
+            let asked = Asked {
+                files: &files,
+                work: files.work(),
+                tab: &tab,
+                cancel: &Cancel::new(),
+                number: files.number_of_view(),
+            };
+            let request = SessionSave {
+                session: None,
+                view: view(vec![top]),
+            };
+            runtime.block_on(keep_view(asked, request))
+        });
+        wait_until("the save behind the reload", || {
+            current.held.waits.load(Ordering::SeqCst) == 1
+        });
+        let before = places(&current);
+        assert_eq!(before[0].fraction, 0.0, "it was saved in between");
+        gate.open();
+        reload.join().expect("no panic");
+        save.join().expect("no panic").expect("it is saved");
+    });
+    let now = places(&current);
+    assert_eq!((now.len(), now[0].fraction), (2, 0.125));
+    assert_eq!(now[1].container, orders(new_text));
+    assert_eq!(now[1].stages.len(), 2);
+    files.stop();
+}
+
+/// What a message says of a file is about the one that was open when it came.
+#[test]
+fn a_file_that_was_opened_again_is_another_one() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let (x, y) = (folder.path().join("x.json"), folder.path().join("y.json"));
+    for path in [&x, &y] {
+        fs::write(path, r#"{"orders":[1,2]}"#).expect("a file");
+    }
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    let kind = Some(FileKind::Json);
+    let file = files.open(&x, kind).expect("it opens");
+    let other = files.open(&y, kind).expect("it opens");
+    let [of_x, of_y] = [&file, &other].map(|file| shown_path(file.path()));
+    let orders = ContainerPath(vec![PathStep::Key("1".to_owned())]);
+    let request = SessionSave {
+        session: None,
+        view: view(vec![
+            place_in(&of_x, ""),
+            SessionPlace {
+                container: orders.clone(),
+                ..with_tree(&of_x, "")
+            },
+            place_in(&of_y, ""),
+        ]),
+    };
+    // Nobody finds the names of a list as long as all threads for that are taken.
+    let work = files.work().clone();
+    let threads = work.records.available_permits();
+    let taken = Arc::clone(&work.records).try_acquire_many_owned(threads as u32);
+    let taken = taken.expect("nobody else is at work");
+    let tab = files.hub().add_tab().expect("it runs");
+    let new = std::thread::scope(|scope| {
+        let save = scope.spawn(|| {
+            let asked = Asked {
+                files: &files,
+                work: &work,
+                tab: &tab,
+                cancel: &Cancel::new(),
+                number: files.number_of_view(),
+            };
+            runtime.block_on(keep_view(asked, request))
+        });
+        // It has seen the files by then.
+        wait_until("the save at the names", || tab.load().working == 1);
+        files.close(file.id()).expect("it is open");
+        let new = files.open(&x, kind).expect("it opens");
+        drop(taken);
+        save.join().expect("no panic").expect("it is saved");
+        new
+    });
+    assert_ne!(new.id(), file.id());
+    assert_eq!(lists(&current), [(of_y, ContainerPath(Vec::new()))]);
+    assert_eq!(current.locked().state().named, []);
+    assert_eq!(files.hub().trees.get(new.id(), &orders), None);
+    files.stop();
+}
+
+#[test]
+fn a_dropped_tree_is_told_once() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    has_files(&current, &[X]);
+    let names: Vec<String> = (0..21).map(|number| format!("list {number}")).collect();
+    let mut told = Vec::new();
+    for number in 1..=3 {
+        let of_x = names.iter().map(|name| SessionPlace {
+            // A new place each time, so that there is something to write.
+            fraction: 0.25 * number as f64,
+            ..with_tree(X, name)
+        });
+        let trees = KnownTrees::default();
+        let (view, open) = (view(of_x.collect()), open_at(&[X]));
+        current.show(number, view, open, trees, Vec::new());
+        told.extend(current.write());
+        let left: Vec<_> = lists(&current).into_iter().map(|(_, list)| list).collect();
+        let first: Vec<_> = names[..20].iter().map(|name| list(name)).collect();
+        assert_eq!(left, first);
+    }
+    let told: Vec<_> = told.iter().map(|it| (it.code, &*it.message)).collect();
+    let sentence = "The session has no room for the stages of 1 list in /data/x.json. They stay \
+                    until bigjson ends.";
+    assert_eq!(told, [(ErrorCode::TooLarge, sentence)]);
+    files.stop();
+}

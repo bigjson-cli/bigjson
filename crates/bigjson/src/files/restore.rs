@@ -147,7 +147,15 @@ impl Moved {
         }
     }
 
-    fn of(&self, container: &ContainerPath) -> Option<ContainerPath> {
+    /// Only for the file as a whole it is known what has become of it.
+    pub(super) fn as_a_whole(since: Since) -> Self {
+        Self {
+            since,
+            ..Self::nothing()
+        }
+    }
+
+    pub(super) fn of(&self, container: &ContainerPath) -> Option<ContainerPath> {
         if container.0.is_empty() {
             return Some(container.clone());
         }
@@ -783,6 +791,14 @@ impl Files {
         current.locked().change(|state| {
             let path = shown_path(&file.path);
             move_places(state, &path, &path, &seat.key, moved);
+            if *is_other_kind {
+                // The stages are about the records of before.
+                let places = state.view.places.iter_mut();
+                for place in places.filter(|place| place.file == path) {
+                    place.stages.clear();
+                    place.stage = None;
+                }
+            }
             for known in state.files.iter_mut().filter(|it| it.key == seat.key) {
                 known.kind = kind.or(known.kind);
                 if *is_other_kind {
@@ -1265,6 +1281,9 @@ fn move_places(state: &mut State, old: &str, new: &str, key: &FileKey, moved: &M
             // The record that starts there now is another one. The share of the bytes
             // stays.
             place.anchor = None;
+            for stage in &mut place.stages {
+                stage.anchor = None;
+            }
         }
         new.clone_into(&mut place.file);
         place.container = container;
@@ -1425,6 +1444,7 @@ mod tests {
     use crate::browse::Access;
     use crate::files::Histories;
     use crate::folders::Folders;
+    use crate::protocol::{SessionAnchor, SessionPlace, SessionStage, Stage, StageId};
     use crate::saved_sessions::SavedSessions;
     use crate::server::testing::{Clock, Gate, Hooks, runtime};
     use crate::server::work::Work;
@@ -1800,6 +1820,166 @@ mod tests {
         let folder = file.index_folder().expect("a folder");
         assert_eq!(folder.identity(), Some(file.identity()));
         assert!(!folder.believes(run, 1), "the old numbers still count");
+        files.stop();
+    }
+
+    // ------------------------------------------------------------- stages
+
+    fn stage(id: u32) -> SessionStage {
+        SessionStage {
+            id: StageId(id),
+            parent: None,
+            name: None,
+            text: "a == 1".to_owned(),
+            rest: false,
+            anchor: Some(anchor()),
+            fraction: 0.25 * f64::from(id),
+        }
+    }
+
+    fn anchor() -> SessionAnchor {
+        SessionAnchor {
+            id: RecordId("8".to_owned()),
+            line: 0,
+            px: 0.0,
+        }
+    }
+
+    /// A place with two stages, the second one on the screen.
+    fn place_with_stages(file: &str, container: ContainerPath) -> SessionPlace {
+        SessionPlace {
+            file: file.to_owned(),
+            container,
+            filter: Some("b == 1".to_owned()),
+            query: None,
+            anchor: Some(anchor()),
+            fraction: 0.5,
+            stages: vec![stage(1), stage(2)],
+            stage: Some(StageId(2)),
+        }
+    }
+
+    #[test]
+    fn a_changed_file_drops_the_records_of_stages() {
+        let itself = ContainerPath(Vec::new());
+        let old = place_with_stages("/data/a.jsonl", itself);
+        let other = SessionPlace {
+            file: "/data/b.jsonl".to_owned(),
+            ..old.clone()
+        };
+        let moved_since = |since| {
+            let mut state = State::default();
+            state.view.places = vec![old.clone(), other.clone()];
+            let (path, key) = ("/data/a.jsonl", FileKey("0".repeat(16)));
+            move_places(&mut state, path, path, &key, &Moved::as_a_whole(since));
+            state.view.places
+        };
+        // It has only grown.
+        assert_eq!(moved_since(Since::Same), [old.clone(), other.clone()]);
+        let mut expected = old.clone();
+        expected.anchor = None;
+        for stage in &mut expected.stages {
+            stage.anchor = None;
+        }
+        assert_eq!(moved_since(Since::Changed), [expected, other.clone()]);
+    }
+
+    #[test]
+    fn the_other_kind_takes_the_stages_out_of_the_state() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.json");
+        std::fs::write(&path, "{\"a\":1}\n").expect("a file");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let file = files.open(&path, None).expect("it opens");
+        let shown = shown_path(file.path());
+        let itself = ContainerPath(Vec::new());
+        let place = place_with_stages(&shown, itself.clone());
+        let session = files.saved().expect("a session");
+        session.change(|state| state.view.places = vec![place.clone()]);
+        let place_of = || session.state().view.places[0].clone();
+
+        // The same kind keeps them, and the hub learns of them from the state.
+        files.reload(file.id(), None).expect("it is read again");
+        assert_eq!(place_of().stages, place.stages);
+        let known = |list: &ContainerPath| {
+            let hub = files.hub();
+            hub.trees.get(file.id(), list).map(<[_]>::len)
+        };
+        assert_eq!(known(&ContainerPath(vec![PathStep::Position(0)])), Some(0));
+
+        let other = Some(FileKind::Jsonl);
+        files.reload(file.id(), other).expect("it is read again");
+        let now = place_of();
+        assert_eq!((now.stages, now.stage), (Vec::new(), None));
+        assert_eq!((now.file, now.container), (shown, itself.clone()));
+        assert_eq!(known(&itself), Some(0));
+        files.stop();
+    }
+
+    /// Nothing names a list then, and at its old place there can be another one.
+    #[test]
+    fn lists_inside_are_not_followed_without_a_session() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, true, Work::new(), hooks);
+        let itself = ContainerPath(Vec::new());
+        let inside = ContainerPath(vec![
+            PathStep::Key("0".to_owned()),
+            PathStep::Key("a".to_owned()),
+        ]);
+        // The new text of the file, and whether its lists are the same.
+        let document = "{\"a\":[1,2]}";
+        for (name, old, new, stays) in [
+            ("same.json", document, document.to_owned(), true),
+            (
+                "changed.json",
+                document,
+                "{\"b\":[],\"a\":[]}".to_owned(),
+                false,
+            ),
+            (
+                "grown.jsonl",
+                document,
+                format!("{document}\n{document}\n"),
+                true,
+            ),
+            (
+                "replaced.jsonl",
+                document,
+                format!("[]\n{document}\n"),
+                false,
+            ),
+        ] {
+            let path = folder.path().join(name);
+            std::fs::write(&path, format!("{old}\n")).expect("a file");
+            let kind = Some(if name.ends_with('l') {
+                FileKind::Jsonl
+            } else {
+                FileKind::Json
+            });
+            let file = files.open(&path, kind).expect("it opens");
+            let tree = vec![Stage::from(stage(1))];
+            for list in [&itself, &inside] {
+                files.hub().trees.put(file.id(), list, tree.clone());
+            }
+            if new != old {
+                std::fs::write(&path, new).expect("a file");
+            }
+            files.reload(file.id(), None).expect("it is read again");
+            let hub = files.hub();
+            assert_eq!(hub.trees.get(file.id(), &itself), Some(&tree[..]), "{name}");
+            let expected = if stays { &tree[..] } else { &[] };
+            assert_eq!(hub.trees.get(file.id(), &inside), Some(expected), "{name}");
+        }
         files.stop();
     }
 
