@@ -76,6 +76,7 @@ impl<'a> Chunk<'a> {
         match (logic, part) {
             (Logic::Test(test), Part::Test(reads)) => self.test(test, reads),
             (Logic::Not(logic), Part::Not(part)) => Ok(self.logic(logic, part)?.negated()),
+            (Logic::Rest(logic), Part::Rest(part)) => Ok(self.logic(logic, part)?.rest()),
             (Logic::All(logics), Part::All(parts)) => {
                 self.join(logics, parts, Sets::and, Sets::is_all_false)
             }

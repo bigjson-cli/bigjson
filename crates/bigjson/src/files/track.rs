@@ -530,6 +530,7 @@ impl Job {
             view: None,
             file: Some(self.file),
             span: None,
+            link: None,
         }))
     }
 

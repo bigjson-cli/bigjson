@@ -18,3 +18,4 @@ mod saved_sessions;
 pub mod server;
 pub mod session;
 mod sources;
+mod stages;

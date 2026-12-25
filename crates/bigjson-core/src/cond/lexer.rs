@@ -171,7 +171,7 @@ fn is_word_character(character: char) -> bool {
 }
 
 /// The most regular expressions in one condition. Each can need megabytes.
-const PATTERNS_MAX: usize = 100;
+pub(super) const PATTERNS_MAX: usize = 100;
 
 /// Splits a text into tokens. It never fails: what cannot be read becomes a
 /// [`Lexical::Error`], and the rest of the text is read after it.

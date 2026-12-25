@@ -19,6 +19,9 @@ pub struct Failure {
     /// What to underline in the text of a filter or a query. Only with the codes
     /// `filter`, `regex` and `query`.
     pub span: Option<TextRange>,
+    /// The place in the chain of stages of the filter that is wrong, from 0. `span` counts
+    /// in its text then.
+    pub link: Option<u64>,
 }
 
 impl Failure {
@@ -27,6 +30,7 @@ impl Failure {
             code,
             message: message.into(),
             span: None,
+            link: None,
         }
     }
 

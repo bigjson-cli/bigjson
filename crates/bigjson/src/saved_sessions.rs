@@ -250,7 +250,7 @@ impl SavedSessions {
     pub fn create(&self, name: &str, state: State) -> Result<Locked, Failure> {
         let mut state = state;
         state.name = checked_name(name)?;
-        let mut refused = tidy(&mut state, name);
+        let mut left_out = tidy(&mut state, name);
         let secret = self.secret()?;
         let id = new_id(&state.name)?;
         let content = Content::new(state, self.settings.now_ms());
@@ -259,7 +259,10 @@ impl SavedSessions {
         let copies = self.path_of(&id).join(COPIES);
         let context = self.context(&copies);
         let fitted = content.fitted(context, self.settings.state_max)?;
-        refused.extend(fitted.refused);
+        left_out.files.extend(fitted.refused);
+        for (file, lists) in fitted.lost_trees {
+            *left_out.trees.entry(file).or_default() += lists;
+        }
         self.build(|new| self.finish(new, &id, &fitted.line, &secret))?;
         drop(naming);
         let locked = self.open_as(&id, false).inspect_err(|failure| {
@@ -270,7 +273,7 @@ impl SavedSessions {
                 tracing::warn!("{failure}");
             }
         })?;
-        locked.add_refused(refused);
+        locked.leaves_out(left_out);
         Ok(locked)
     }
 

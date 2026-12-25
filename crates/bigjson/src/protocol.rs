@@ -14,6 +14,7 @@ mod indexes;
 mod queries;
 mod requests;
 mod sessions;
+mod stages;
 mod views;
 
 pub use changes::*;
@@ -25,4 +26,5 @@ pub use indexes::*;
 pub use queries::*;
 pub use requests::*;
 pub use sessions::*;
+pub use stages::*;
 pub use views::*;

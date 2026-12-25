@@ -5,6 +5,7 @@
 //! (`docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md`) defines
 //! the language. Its section 14 wins over the others.
 
+mod chain;
 mod columns;
 mod complete;
 mod eval;
@@ -41,6 +42,7 @@ use crate::profile::Profile;
 use crate::truth::Truth;
 use outside::{Core, Outside};
 
+pub use chain::{ChainError, Link, compile_chain, joined_text};
 pub use columns::{ChunkColumns, Decided, Plan, field_path};
 #[allow(unused_imports, reason = "queries need them")]
 pub(crate) use complete::{percent, quoted, share_text, type_name};

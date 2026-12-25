@@ -17,19 +17,19 @@ use crate::scan::children;
 
 /// A chunk and a condition on it.
 #[derive(Clone, Debug)]
-struct Case {
-    condition: String,
-    records: Vec<String>,
-    unread: Vec<usize>,
+pub(in crate::cond) struct Case {
+    pub(in crate::cond) condition: String,
+    pub(in crate::cond) records: Vec<String>,
+    pub(in crate::cond) unread: Vec<usize>,
     /// Separated by spaces.
-    fields: &'static str,
+    pub(in crate::cond) fields: &'static str,
     /// The index of this field does not have the chunk.
-    without: Option<usize>,
-    knows_number: bool,
+    pub(in crate::cond) without: Option<usize>,
+    pub(in crate::cond) knows_number: bool,
 }
 
 impl Case {
-    fn chunk(&self) -> TestChunk {
+    pub(in crate::cond) fn chunk(&self) -> TestChunk {
         let records = self.records.iter().map(|text| text.as_bytes().to_vec());
         let fields = self.fields.split(' ').map(field_path);
         let fields = fields.map(|field| field.expect("it is a path")).collect();
@@ -582,7 +582,7 @@ fn layouts(is_parent: bool) -> impl Strategy<Value = (&'static str, Vec<&'static
     select(layouts)
 }
 
-fn cases() -> impl Strategy<Value = Case> {
+pub(in crate::cond) fn cases() -> impl Strategy<Value = Case> {
     let shape = (
         any::<bool>(),
         prop::bool::weighted(0.35),

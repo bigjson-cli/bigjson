@@ -17,6 +17,7 @@ use super::lock;
 use super::passes::threads;
 use crate::failure::Failure;
 use crate::protocol::{ContainerPath, ErrorCode, FileId};
+use crate::session::chain::Chain;
 
 /// The most memory that the conditions of all tabs may take, by the guess of
 /// [`filter_bytes`]. One that replaces others may come on top until those are
@@ -131,8 +132,8 @@ impl Conditions {
         }
     }
 
-    /// Makes room for the condition of a filter with this text, before it is
-    /// compiled. One that somebody uses already needs no more.
+    /// Makes room for the condition of a view, before it is compiled. One that
+    /// somebody uses already needs no more.
     ///
     /// What the new view will replace does not count: the newest open view of the
     /// same list, and the newest one that is still being compiled, because the user
@@ -144,12 +145,13 @@ impl Conditions {
     /// `filter` when it, or all conditions together, would take too much. The
     /// protocol has no code of its own for this, and with this one the page keeps
     /// the old view and says it at the filter.
-    pub fn room(&self, name: &str, text: &str, list: &List) -> Result<Room, Failure> {
+    pub fn room(&self, name: &str, chain: &Chain, list: &List) -> Result<Room, Failure> {
         if let Some(room) = self.share(name, list) {
             return Ok(room);
         }
         // Without the lock: the text can be long.
-        self.room_for(name, filter_bytes(text, threads()), list)
+        let bytes = chain.texts().map(|text| filter_bytes(text, threads()));
+        self.room_for(name, bytes.fold(0, u64::saturating_add), list)
     }
 
     /// Room for one more view of a filter that somebody uses.
