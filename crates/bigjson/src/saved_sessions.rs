@@ -954,7 +954,6 @@ fn last_part(path: &Path) -> String {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "package e2 reads the sizes"))]
 pub(crate) struct Entry {
     pub info: SessionInfo,
     pub record_indexes: u64,

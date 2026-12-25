@@ -1,7 +1,7 @@
 //! The named sessions, as a page manages them: the list, switching, making, renaming,
 //! duplicating and deleting (design spec, sections 12 and 14a).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -48,6 +48,11 @@ impl Sessions {
             turn: tokio::sync::Mutex::default(),
             opened: Mutex::default(),
         }
+    }
+
+    /// The folder that holds them.
+    pub fn folder(&self) -> &Path {
+        self.saved.folder()
     }
 
     /// What the server knows of a session that is open now.
@@ -181,7 +186,7 @@ pub(super) async fn list(context: &Context, _: SessionList) -> Result<(), Failur
     let answer = context.in_sessions(|app| {
         let entries = app.sessions.list(&app.files)?;
         Ok(SessionListAnswer {
-            folder: shown_path(app.sessions.saved.folder()),
+            folder: shown_path(app.sessions.folder()),
             sessions: entries.into_iter().map(|entry| entry.info).collect(),
         })
     });

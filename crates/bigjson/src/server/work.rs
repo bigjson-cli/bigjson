@@ -47,6 +47,8 @@ pub(crate) struct Work {
     pub opens: Arc<Semaphore>,
     /// The list of sessions, and what changes one that is not open.
     pub sessions: Arc<Semaphore>,
+    /// Adding up and clearing what is kept on the disk. It holds up nothing.
+    pub storage: Arc<Semaphore>,
     /// Opening another session. One after the other.
     pub switches: Arc<Semaphore>,
     pub uploads: Arc<Semaphore>,
@@ -81,6 +83,7 @@ impl Work {
             checks: limit(32),
             opens: limit(OPENS),
             sessions: limit(4),
+            storage: limit(1),
             switches: limit(1),
             uploads: limit(16),
             searches: limit(2),

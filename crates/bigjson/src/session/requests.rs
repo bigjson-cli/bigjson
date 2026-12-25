@@ -22,7 +22,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Holder, Kind, Tab};
-use super::{analyze, export, records, saved, switch, windows};
+use super::{analyze, export, records, saved, storage, switch, windows};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
@@ -223,6 +223,8 @@ impl Context {
             ClientRequest::SessionRename(request) => switch::rename(self, request).await,
             ClientRequest::SessionDuplicate(request) => switch::duplicate(self, request).await,
             ClientRequest::SessionDelete(request) => switch::delete(self, request).await,
+            ClientRequest::StorageGet(request) => storage::get(self, request).await,
+            ClientRequest::StorageClear(request) => storage::clear(self, request).await,
             ClientRequest::SessionSave(request) => saved::save(self, request).await,
             ClientRequest::SessionMend(request) => saved::mend(self, request).await,
             // Done when it was read.

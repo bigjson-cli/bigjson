@@ -192,6 +192,18 @@ impl Current {
             .clone()
     }
 
+    /// Whether the indexes of a file may still be used: it is in the state, is being
+    /// opened, or was closed a moment ago.
+    pub fn needs_folder(&self, key: &FileKey) -> bool {
+        lock(&self.folders).contains_key(key)
+            || self
+                .locked
+                .state()
+                .files
+                .iter()
+                .any(|file| file.key == *key)
+    }
+
     /// Drops the indexes of a file, and gives its folder anew. `None` when they cannot
     /// be deleted: then nothing is kept for this file, because what is left there is
     /// about another state of it.

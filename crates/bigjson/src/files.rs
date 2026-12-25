@@ -279,6 +279,15 @@ impl Files {
         WeakFiles(Arc::downgrade(&self.shared))
     }
 
+    pub(crate) fn folders(&self) -> &Folders {
+        &self.shared.folders
+    }
+
+    /// The copy of standard input, as long as it is needed here.
+    pub(crate) fn own_copy(&self) -> Option<PathBuf> {
+        self.shared.own_copy.needed().cloned()
+    }
+
     pub(crate) fn work(&self) -> &Work {
         &self.shared.work
     }

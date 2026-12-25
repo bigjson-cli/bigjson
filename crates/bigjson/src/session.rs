@@ -14,6 +14,7 @@ mod message;
 mod records;
 mod requests;
 pub(crate) mod saved;
+mod storage;
 pub(crate) mod switch;
 pub(crate) mod tab;
 mod windows;
