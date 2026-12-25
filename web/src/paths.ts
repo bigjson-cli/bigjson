@@ -1,5 +1,5 @@
 // Paths to containers and values. See the design spec, section 5.
-import type { ContainerPath, ValuePath, ViewKind, ViewRecord } from './protocol/index.ts';
+import type { ContainerPath, ExportFormat, ValuePath, ViewKind, ViewRecord } from './protocol/index.ts';
 
 /**
  * The path of a value inside a record of the container at `path`. Only a record
@@ -36,10 +36,11 @@ export function pathText(steps: ValuePath): string {
 }
 
 /**
- * The name of an export of the matches of a file, as the server calls a download: the
- * last extension is cut, whatever it is, but not that of a name that is only one.
+ * The name of an export of a file, as the server calls a download: without its last
+ * extension, whatever it is (a name that is only one stays), then `.filtered` when the view
+ * has a filter and `.export` when it has none, then the ending of the format.
  */
-export function suggestedName(name: string): string {
+export function suggestedName(name: string, format: ExportFormat, isFiltered: boolean): string {
   const dot = name.lastIndexOf('.');
-  return `${dot > 0 ? name.slice(0, dot) : name}.filtered.jsonl`;
+  return `${dot > 0 ? name.slice(0, dot) : name}.${isFiltered ? 'filtered' : 'export'}.${format}`;
 }
