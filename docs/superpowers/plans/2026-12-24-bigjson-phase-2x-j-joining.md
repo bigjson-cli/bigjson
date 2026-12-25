@@ -98,11 +98,21 @@ The plan leaves none to j. Made on the way:
 - **A log that stops growing.** The library only says when a save is due (`Lines::save_due`). The server then runs the index of the file once more. So the save has the thread, the guards and the events of every index, and a switch waits for it. `Lines::timed_by` lets a test turn the clock; the minute stays a constant.
 - **The amount in the drawer** adds what the fields on the screen have gained to the last answer of `storage.get`. The part of an index that serves all fields is in no `index.updated`, so the amount is too low while an index is built, and right when it ends.
 - **The count after `Rebuild` stays as it is.** Opening the filter again when the indexes are ready would change nothing: the program keeps what a filter has found and answers with that. A mend would have to let the build go first, or forget the result. That is a decision about the order of work in the server, not a small change of the page.
-- **The banner** `This file changed since the session was used` gives way to the banner about a change on the disk. `×` counts for one file until another session is opened. After a reload the page leaves the file out of `changed` by itself, as the server does.
+- **The banner** `This file changed since the session was used` gives way to the banner about a change on the disk. `×` counts for one file in one browser tab, until another session is opened or the page is loaded again: then the note is there once more. It is a quiet note, and to remember `×` the server would have to know what a tab has closed. When the file was read again, by this tab or another one, or has changed once more, the page leaves it out of `changed` by itself, as the server does after a reload.
 - **The contract test of the indexes** gives the program the 2,000 events of the other tests with spaces after each value, 300 MiB in all. So both servers have the same records, and the file is large enough for an index.
 - **Names in the contract tests** are compared by the part that both have (`events`): the samples of the demo have names of their own.
-- **The file of 300 MiB** lies in a temporary folder that `playwright.config.ts` makes and `e2e/teardown.ts` deletes. Making it takes about a second.
+- **The file of 300 MiB** lies in a temporary folder that the first test which needs it makes, and that `e2e/setup.ts` deletes after the run. A run that was killed leaves it behind; the next run deletes such folders when they are older than an hour. Making the file takes about a second.
 - **A filter that is written in another way** (`level in ["error"]` for `level == "error"`) is used where a test needs a new count: the program knows the old one by its text.
+- **A grown index that cannot be saved** is not tried again before the file grows once more, or is closed. Until then its new part is read by the pass.
+
+## After the review
+
+| What was wrong | Now | Test |
+|---|---|---|
+| `keeps an index over a new start` passed also when nothing was kept: the program indexes 300 MiB again before a filter is typed. | The files of the index are compared by name and time, before the end and after the new start. | the same; it fails when the indexes are deleted in between |
+| The note about a changed file came back in a second tab after another tab had read the file again. | It goes there, too. | `the note about a changed file goes when another tab reads the file again`; a second tab in `a file that changed since the session was used is told` |
+| A run that was killed left 300 MiB behind, and `playwright test --list` an empty folder. | See "Decisions". | `only old folders of end-to-end runs are deleted` |
+| Not all dialogs were looked at in a narrow window, and none for its height. | Both banners, the list of files that were not opened, the question before a switch and the drawer with fields; each dialog also at a height of 480 px. | `what a session tells and asks fits a narrow window`; it fails when a dialog is made too high |
 
 ## Looked at by hand
 
