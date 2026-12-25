@@ -911,28 +911,23 @@ fn a_file_that_grows_large_enough_gets_its_index() {
     drop(tab);
     let hooks = Hooks {
         field_index_min: Some(3 * CHUNK_BYTES),
+        no_watcher: true,
         ..any_size(Hooks::default())
     };
     let (server, mut tab, file) = again(server.stop(), hooks);
     assert_eq!(listed(&mut tab, &file, &root())["refused"], "small");
     wait_until("the deleting", || on_the_disk(&server) == 0);
-    tab.view(&file);
+    let view = tab.view(&file);
     append(&server, &logs_from(2 * LOGS_PER_CHUNK + 1, 2));
+    // All of it is noticed at once. The state of a file that goes on growing is saved only
+    // once a minute, and what is behind the saved size is read until then.
+    let hint = json!({ "view": view["id"], "anchor": null, "focus": true });
+    tab.ask("view.hint", hint);
     updated(&mut tab, "the index", |event| {
         event["refused"].is_null() && states(event) == pairs(&[("level", "ready")])
     });
-    // The first half of the new lines can be noticed alone.
-    let right = json!([errors_in(4 * LOGS_PER_CHUNK), 0.75]);
-    let until = Instant::now() + support::PATIENCE;
-    for attempt in 0.. {
-        // Another text each time, so that no result is used again.
-        let view = tab.filter(&file, &format!("level in [\"error\", \"{attempt}\"]"));
-        let count = tab.counted(&view);
-        if json!([count["matched"], count["fromIndex"]]) == right {
-            break;
-        }
-        assert!(Instant::now() < until, "not all is indexed: {count}");
-    }
+    let (count, share) = errors(&mut tab, &file);
+    assert_eq!((count, share), (errors_in(4 * LOGS_PER_CHUNK), 0.75));
 }
 
 /// Two files of the same size in the session `a`.
