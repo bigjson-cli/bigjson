@@ -25,7 +25,7 @@ use bigjson_core::saved::IndexFolder;
 use bigjson_core::source::{DiskState, Identity, ReadAt, SourceFile, compare, first_record_offset};
 use bigjson_core::span::Span;
 
-use super::{File, Files, Hub, ReadAgain, Reading, convert, lock};
+use super::{File, Files, Given, Hub, ReadAgain, Reading, convert, lock};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::folders::canonical;
@@ -58,7 +58,7 @@ pub(super) struct Seat {
 }
 
 impl Seat {
-    fn new(key: FileKey, is_piped: bool) -> Arc<Self> {
+    pub fn new(key: FileKey, is_piped: bool) -> Arc<Self> {
         Arc::new(Self {
             key,
             is_piped,
@@ -73,6 +73,17 @@ pub(super) struct InSession {
     pub seat: Arc<Seat>,
     /// Where its indexes are kept. `None` when old ones there cannot be deleted.
     pub folder: Option<IndexFolder>,
+    /// The copy in the session, when another one is open.
+    pub stand_in: Option<StandIn>,
+}
+
+/// A copy that was made for a session from one that is open. The open one is read until
+/// the user reloads it.
+#[derive(Clone)]
+pub(super) struct StandIn {
+    pub path: PathBuf,
+    /// Its own: a file system can round the time of the other one.
+    pub identity: Identity,
 }
 
 /// What the session knows of a file, against what is on the disk.
@@ -193,13 +204,6 @@ impl Files {
     /// The same, with what is known of its files.
     pub(crate) fn current(&self) -> Option<Arc<Current>> {
         lock(&self.shared.session).clone()
-    }
-
-    /// Takes the open files over into this session, or into none, without closing one:
-    /// their indexes are kept there from now on.
-    #[expect(dead_code, reason = "package e2 writes the body and calls it")]
-    pub(crate) fn keep_in(&self, _session: Option<Arc<Locked>>) {
-        unimplemented!("a session from open files")
     }
 
     /// The open session as the pages know it. None during a switch, as there is no file.
@@ -534,6 +538,10 @@ impl Files {
             path: &real,
             real: &real,
             kind: file.kind,
+            given: Given {
+                kind: file.kind,
+                origin: file.origin.clone(),
+            },
             session: Some((
                 Arc::clone(current),
                 Seat::new(file.key.clone(), file.origin == Origin::Pipe),
@@ -879,6 +887,22 @@ impl File {
         lock(&self.session).as_ref()?.folder.clone()
     }
 
+    /// Where the session has it: the open one, or a copy that was made for the session.
+    pub(super) fn path_in_session(&self) -> PathBuf {
+        let session = lock(&self.session);
+        let stand_in = session
+            .as_ref()
+            .and_then(|session| session.stand_in.as_ref());
+        stand_in.map_or_else(|| self.path.clone(), |stand_in| stand_in.path.clone())
+    }
+
+    /// The state for which its indexes are kept in the session.
+    fn kept_identity(&self) -> Identity {
+        let session = lock(&self.session).clone();
+        let stand_in = session.and_then(|session| session.stand_in);
+        stand_in.map_or_else(|| self.identity(), |stand_in| stand_in.identity)
+    }
+
     /// The state of the file that its record index describes now.
     pub(crate) fn identity(&self) -> Identity {
         lock(&self.disk).source.identity().clone()
@@ -914,17 +938,26 @@ impl File {
     /// since then, that one was cleared if another state is in it now, and takes nothing.
     pub(crate) fn keep_from_now(&self) {
         let session = lock(&self.session).clone();
-        let Some(InSession { seat, folder }) = session else {
+        let Some(InSession {
+            seat,
+            folder,
+            stand_in,
+        }) = session
+        else {
             return;
         };
         let Some(folder) = folder.filter(|_| !seat.has_left.load(Ordering::Acquire)) else {
             return;
         };
         loop {
-            let identity = self.identity();
+            let identity = self.kept_identity();
             if let Err(error) = folder.set_identity(&identity) {
                 tracing::warn!("The state of a file is not kept in its session: {error}");
                 return;
+            }
+            if stand_in.is_some() && has_other_content(&identity, &self.identity()) {
+                // The copy was changed after it was opened, so its index is another one.
+                break;
             }
             let (folder, kept) = (folder.clone(), identity.clone());
             match &self.lines {
@@ -935,7 +968,7 @@ impl File {
                 None => self.containers.keep_in(folder, kept),
             }
             // It can have grown meanwhile.
-            if self.identity() == identity {
+            if self.kept_identity() == identity {
                 break;
             }
         }
@@ -946,7 +979,9 @@ impl File {
     /// time to time. With the same folder as before, so that the numbers of the runs in
     /// it stay.
     pub(super) fn save_growth(&self) {
-        if self.grown.load(Ordering::Acquire) == 0 || self.is_unkept() {
+        // A copy for which the session has one of its own does not grow any more.
+        let is_elsewhere = self.path_in_session() != self.path;
+        if self.grown.load(Ordering::Acquire) == 0 || self.is_unkept() || is_elsewhere {
             return;
         }
         if let (Some(lines), Some(folder)) = (&self.lines, self.index_folder()) {
@@ -954,6 +989,13 @@ impl File {
             lines.keep_in(Kept::Session { folder, identity });
         }
     }
+}
+
+/// Whether a copy cannot have the index of the file that it was made from. Its time can
+/// be another one. When the size is, the last growth of the open file is still to come,
+/// and its index is kept after that.
+fn has_other_content(copy: &Identity, open: &Identity) -> bool {
+    copy.size == open.size && (copy.head, copy.tail) != (open.head, open.tail)
 }
 
 /// Compares a file that was just opened with what its folder of indexes was made from.
@@ -1239,16 +1281,20 @@ mod tests {
 
     /// The open files of nobody but this test, with a session.
     fn with_session(folder: &TempDir) -> Files {
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        with_hooks(folder, hooks)
+    }
+
+    fn with_hooks(folder: &TempDir, hooks: Hooks) -> Files {
         let folders = Folders::under(&folder.path().join("data"), folder.path());
         let access = Access::new(&[], &folders).expect("no roots");
         let sessions = SavedSessions::new(&folders, None).expect("a folder");
         let locked = match sessions.find("a").expect("it can be read") {
             Some(id) => sessions.open(&id),
             None => sessions.create("a", State::default()),
-        };
-        let hooks = Hooks {
-            no_watcher: true,
-            ..Hooks::default()
         };
         let (notices, _) = tokio::sync::mpsc::unbounded_channel();
         let locked = locked.expect("a session");
@@ -1359,6 +1405,74 @@ mod tests {
         assert_eq!(entries(&files), 1);
         drop(json);
         files.stop();
+    }
+
+    /// The writing of the session has taken a file, and it is read again before its state
+    /// is kept.
+    #[test]
+    fn a_late_state_does_not_reach_a_newer_file() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = write_lines(&folder);
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let file = files.open(&path, None).expect("it opens");
+        let change = |line: &str| {
+            std::fs::write(&path, line.repeat(200_000)).expect("a file");
+            files.reload(file.id(), None).expect("it is read again")
+        };
+        let old = change("1234567\n\n");
+        let new = change("123456\n\n\n");
+        old.keep_from_now();
+        let now = new.index_folder().expect("a folder");
+        assert_eq!(now.identity(), None, "it has the state of the old one");
+        files.current().expect("a session").write();
+        assert_eq!(now.identity(), Some(new.identity()));
+        files.stop();
+    }
+
+    /// The indexes can be built again, and what the user did cannot.
+    #[test]
+    fn the_state_is_written_before_the_indexes() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = write_lines(&folder);
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let gate = crate::server::testing::Gate::new();
+        gate.open();
+        let hooks = Hooks {
+            no_watcher: true,
+            disk_gate: Some(gate.clone()),
+            ..Hooks::default()
+        };
+        let files = with_hooks(&folder, hooks);
+        let file = files.open(&path, None).expect("it opens");
+        wait_indexed(&file);
+        let old = file.identity();
+        append(&path);
+        files.check(&file);
+        let wait = |what: &str, is_so: &dyn Fn() -> bool| {
+            let until = std::time::Instant::now() + PATIENCE;
+            while !is_so() {
+                assert!(std::time::Instant::now() < until, "{what}: not in time");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait("the growth", &|| file.identity() != old);
+        wait_indexed(&file);
+        // Any write that was due is over.
+        files.current().expect("a session").write();
+        gate.close();
+        let kept = file.index_folder().expect("a folder");
+        std::thread::scope(|scope| {
+            let end = scope.spawn(|| files.stop());
+            wait("the end", &|| gate.waiting() > 0);
+            let before = kept.identity();
+            gate.open();
+            end.join().expect("it ends");
+            assert_eq!(before, Some(old));
+        });
+        assert_eq!(kept.identity(), Some(file.identity()));
     }
 
     /// Between the two steps of opening, another tab can close the file.

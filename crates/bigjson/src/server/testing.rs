@@ -69,6 +69,8 @@ pub struct Hooks {
     pub disk_gate: Option<Gate>,
     /// No list is looked for by its names before this gate is open.
     pub find_gate: Option<Gate>,
+    /// No copy is copied into a new session before this gate is open.
+    pub copy_gate: Option<Gate>,
     /// How long lists are looked for.
     pub find_time_max: Option<Duration>,
     /// How long the end waits for the session to be written.

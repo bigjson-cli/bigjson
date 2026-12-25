@@ -1,10 +1,11 @@
 //! Copies of dropped files (`POST /upload`).
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use bigjson_core::limits::COPY_NAME_MAX_BYTES;
+use bigjson_core::cancel::Cancel;
+use bigjson_core::limits::{COPY_NAME_MAX_BYTES, MIB};
 use percent_encoding::percent_decode_str;
 
 use super::{Access, Browser};
@@ -14,6 +15,7 @@ use crate::folders::{
     lock_file, name_file, random_name,
 };
 use crate::protocol::ErrorCode;
+use crate::session::saved::name_beside;
 
 /// A longer extension says nothing about the content.
 const EXTENSION_MAX_LETTERS: usize = 16;
@@ -116,6 +118,65 @@ pub(crate) struct NamedCopy {
     pub path: PathBuf,
     pub file: File,
     pub lock: Option<File>,
+}
+
+/// Copies a copy into the folder of copies of a session, under a new name, with its name
+/// file and the time of its change. Gives the new path, complete on the disk.
+///
+/// # Errors
+///
+/// `cancelled`, `no_space`, `write_failed`. Nothing is left then.
+pub(crate) fn copy_into(from: &Path, copies: &Path, cancel: &Cancel) -> Result<PathBuf, Failure> {
+    /// After so many bytes `cancel` is asked. The system copies them by itself if it can.
+    const PART_BYTES: u64 = 16 * MIB;
+    let failure = |error: io::Error| match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Failure::new(
+            ErrorCode::NoSpace,
+            "There is not enough space to copy the copies into the session",
+        ),
+        _ => Failure::new(
+            ErrorCode::WriteFailed,
+            format!("The session cannot be saved: a copy cannot be copied: {error}"),
+        ),
+    };
+    let extension = from.extension().and_then(|extension| extension.to_str());
+    let to = new_place(copies, extension.map(str::to_owned)).map_err(failure)?;
+    let copy = || -> io::Result<bool> {
+        let mut old = File::open(from)?;
+        let facts = old.metadata()?;
+        let mut new = create_private_file(&to)?;
+        let mut left = facts.len();
+        while left > 0 {
+            if cancel.is_cancelled() {
+                return Ok(false);
+            }
+            let part = left.min(PART_BYTES);
+            if io::copy(&mut (&mut old).take(part), &mut new)? < part {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            left -= part;
+        }
+        // It is a part of what tells whether the file is the same.
+        new.set_modified(facts.modified()?)?;
+        new.sync_all()?;
+        if let Some(name) = name_beside(from) {
+            let mut beside = create_private_file(&name_file(&to))?;
+            beside.write_all(name.as_bytes())?;
+            beside.sync_all()?;
+        }
+        Ok(!cancel.is_cancelled())
+    };
+    match copy() {
+        Ok(true) => Ok(to),
+        Ok(false) => {
+            remove_copy(&to);
+            Err(bigjson_core::error::Error::Cancelled.into())
+        }
+        Err(error) => {
+            remove_copy(&to);
+            Err(failure(error))
+        }
+    }
 }
 
 /// Deletes a copy together with the files beside it.

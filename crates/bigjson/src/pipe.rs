@@ -117,7 +117,12 @@ impl Place {
         self.put(State::Ended);
     }
 
-    pub fn has_ended(&self) -> bool {
+    /// Whether there is a copy that is still needed here: it is being written, or open.
+    pub fn is_there(&self) -> bool {
+        matches!(*lock(&self.0), State::There { .. })
+    }
+
+    fn has_ended(&self) -> bool {
         matches!(*lock(&self.0), State::Ended)
     }
 }

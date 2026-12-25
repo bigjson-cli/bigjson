@@ -5,20 +5,37 @@
 //! [`Files::one_change`]. The hub changes in two steps. First all files go, and from
 //! then on it says that nothing is open and tells no list. Then the files of the other
 //! session are opened, and one step tells them together with their session.
+//!
+//! A session that is made from the open files closes none ("A session from open files").
+//! What takes time comes first: its folder, and the copies. Then one step hands the files
+//! over, and their indexes follow.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
-use super::{File, Files, Hub, lock};
+use bigjson_core::cancel::Cancel;
+use bigjson_core::error::Error;
+use bigjson_core::source::SourceFile;
+
+use super::restore::{InSession, Seat, StandIn};
+use super::{File, Files, Hub, Track, lock};
+use crate::browse::{copy_into, shown_path};
 use crate::failure::Failure;
-use crate::protocol::{ErrorCode, OpenSession};
+use crate::protocol::{
+    ErrorCode, HistoryEntry, MissingFile, OpenSession, SessionPlace, SessionView,
+};
+use crate::saved_sessions::{FileKey, FilePlace, NamedContainer, Origin, SavedFile, State};
 use crate::session::saved::Current;
 
 /// How long the threads that index closed files may take to end. They stop as soon as
 /// they look at their signal, unless the disk does not answer.
 const INDEX_END_MAX: Duration = Duration::from_secs(2);
+
+/// Files whose indexes are handed over at the same time.
+const KEEPERS: usize = 8;
 
 /// The files of one session are closed, and those of the next are not open yet. Dropped,
 /// also after a panic, it ends that.
@@ -63,16 +80,23 @@ impl Files {
         if hub.has_export() {
             return busy("An export is running. Stop it and switch?");
         }
-        let own = &self.shared.own_copy;
-        let path = own.path.get().filter(|_| !own.has_ended())?;
-        if !own.is_complete.load(Ordering::Acquire) {
+        if self.is_arriving(hub) {
             return busy("Standard input is still open. Stop reading it and switch?");
         }
+        let path = self.shared.own_copy.needed()?;
         let is_saved = hub.file_at(path).is_some_and(|file| file.key().is_some());
         if is_saved {
             return None;
         }
         busy("What was piped in is in no session. Delete it and switch?")
+    }
+
+    /// Whether standard input still comes, or cannot be shown yet.
+    fn is_arriving(&self, hub: &Hub) -> bool {
+        let own = &self.shared.own_copy;
+        own.needed().is_some_and(|path| {
+            !own.is_complete.load(Ordering::Acquire) || hub.file_at(path).is_none()
+        })
     }
 
     /// Closes all files, lets the open session go, and opens the files of `next`, or
@@ -117,6 +141,7 @@ impl Files {
         {
             let mut hub = self.hub();
             hub.end_switch();
+            self.forget_copies_of_others(&hub);
             answer(self.session_in(&hub));
             hub.tell_files();
             self.tell_session(&hub);
@@ -148,19 +173,408 @@ impl Files {
         while files.iter().any(|file| file.is_being_indexed()) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(1));
         }
-        self.forget_copies_of_others();
         told
     }
 
-    /// Of the copies of earlier sessions, only those that are open may be used.
-    pub(super) fn forget_copies_of_others(&self) {
-        let open = self.paths();
-        let own = &self.shared.own_copy;
+    /// Of the copies of earlier sessions, only those that are open may be used. To be
+    /// called in the step that closes a file, before anybody hears of it.
+    pub(super) fn forget_copies_of_others(&self, hub: &Hub) {
+        let open = hub.files().iter().map(|file| &file.path);
         // Standard input can still open.
-        let input = own.path.get().filter(|_| !own.has_ended());
-        let is_in = |path: &PathBuf, folder: &Path| path.parent() == Some(folder);
+        let open: Vec<&PathBuf> = open.chain(self.shared.own_copy.needed()).collect();
         self.shared
             .access
-            .keep_copies(|folder| open.iter().chain(input).any(|path| is_in(path, folder)));
+            .keep_copies(|folder| open.iter().any(|path| path.parent() == Some(folder)));
+    }
+
+    /// Makes `next`, which is new and empty, from the open files, and from those that the
+    /// open session misses. No file is closed. `history` gives the filters that it starts
+    /// with, and `answer` is called when it is open, before the pages are told. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// `busy` while standard input arrives, unless `force` is set: then that file is not
+    /// in the session. `cancelled`, `no_space`, `write_failed`, `read_failed`. Then
+    /// nothing has changed, and `next` is of no use.
+    pub(crate) fn make_from_open(
+        &self,
+        next: &Arc<Current>,
+        history: Vec<HistoryEntry>,
+        force: bool,
+        cancel: &Cancel,
+        answer: impl FnOnce(Option<OpenSession>),
+    ) -> Result<(), Failure> {
+        let _one = self.one_change();
+        if !force && self.is_arriving(&self.hub()) {
+            return Err(Failure::new(
+                ErrorCode::Busy,
+                "Data is still coming through the pipe. Save without it?",
+            ));
+        }
+        let mut making = Making::new(history);
+        let mut answer = Some(answer);
+        loop {
+            let plan = making.plan(self, next, &self.hub())?;
+            if !plan.to_copy.is_empty() {
+                for (path, is_open) in &plan.to_copy {
+                    making.copy(self, next, path, *is_open, cancel)?;
+                }
+                continue;
+            }
+            // On the disk before the one of before is let go.
+            making.fill(next, &plan);
+            next.locked().write()?;
+            // What has no room is told when it is the last word.
+            next.locked().refused();
+            if let Some(left) = self.current() {
+                // As long as it is the one of these files.
+                left.tell(self, &left.write());
+                for file in self.files() {
+                    file.save_growth();
+                }
+            }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled.into());
+            }
+            // `None`: another tab has opened a copy meanwhile.
+            if let Some(taken) = self.keep_in(next, &mut making, &mut answer)? {
+                // What came and went since then. The states of the files follow it.
+                next.tell(self, &next.write());
+                self.keep_indexes(&taken.files);
+                drop(taken.held);
+                next.begins(self);
+                if let Some(left) = taken.left {
+                    left.tell(self, &self.leave(&left, &[]));
+                }
+                return Ok(());
+            }
+        }
+    }
+
+    /// Takes the open files over into this session, without closing one: their indexes
+    /// are kept there from now on. `None` when something has to be copied first.
+    fn keep_in(
+        &self,
+        next: &Arc<Current>,
+        making: &mut Making,
+        answer: &mut Option<impl FnOnce(Option<OpenSession>)>,
+    ) -> Result<Option<Taken>, Failure> {
+        let _alone = self.alone();
+        let hub = self.hub();
+        if hub.is_stopped() {
+            return Err(Error::Cancelled.into());
+        }
+        // Files can have come and gone since the state was written.
+        let plan = making.plan(self, next, &hub)?;
+        if !plan.to_copy.is_empty() {
+            return Ok(None);
+        }
+        making.fill(next, &plan);
+        let state = next.locked().state();
+        for (key, row) in plan.missing {
+            next.is_missing_as(key, row);
+        }
+        for file in hub.files() {
+            let open = plan.open.iter().find(|open| Arc::ptr_eq(&open.file, file));
+            // Not one for which the session has no room, or no name.
+            let is_known = |open: &&Open| state.files.iter().any(|known| known.key == open.key);
+            let session = open.filter(is_known).map(|open| {
+                if open.stand_in.is_some() {
+                    next.is_open_at(&open.key, &file.path);
+                }
+                InSession {
+                    seat: Seat::new(open.key.clone(), open.is_piped),
+                    folder: Some(next.folder_of(&open.key)),
+                    stand_in: open.stand_in.clone(),
+                }
+            });
+            *lock(&file.session) = session;
+        }
+        let left = self.current();
+        self.make_current(next, &hub);
+        self.forget_copies_of_others(&hub);
+        if let Some(answer) = answer.take() {
+            answer(self.session_in(&hub));
+        }
+        hub.tell_files();
+        next.is_untold();
+        self.tell_session(&hub);
+        let files = hub.files().to_vec();
+        let held = files.iter().flat_map(|file| file.tracks()).collect();
+        Ok(Some(Taken { files, left, held }))
+    }
+
+    /// The states and the indexes of the files go into the folders of their session. An
+    /// index that is not complete follows when it is.
+    fn keep_indexes(&self, files: &[Arc<File>]) {
+        let next = AtomicUsize::new(0);
+        let keep_next = || {
+            while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                file.keep_from_now();
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..KEEPERS.min(files.len()) {
+                // Without a further thread, this one does all.
+                let _ = std::thread::Builder::new().spawn_scoped(scope, keep_next);
+            }
+            keep_next();
+        });
+    }
+
+    /// Whether bigjson has made the file: a dropped one, or data of a pipe.
+    fn is_copy(&self, path: &Path) -> bool {
+        path.parent() == Some(&self.shared.folders.copies)
+            || self.shared.access.is_copy_of_session(path)
+    }
+
+    fn files(&self) -> Vec<Arc<File>> {
+        self.hub().files().to_vec()
+    }
+}
+
+/// What [`Files::keep_in`] has changed.
+struct Taken {
+    files: Vec<Arc<File>>,
+    /// The session that was open until then.
+    left: Option<Arc<Current>>,
+    /// The containers that are open. Without them the index of a list would be gone when
+    /// its view is closed before it was saved.
+    held: Vec<Arc<Track>>,
+}
+
+/// A session that is being made from the open files.
+struct Making {
+    history: Vec<HistoryEntry>,
+    /// The keys of its files, by where they are open, or in the session before.
+    keys: HashMap<PathBuf, FileKey>,
+    /// The copies in it, by what they were made from.
+    copies: HashMap<PathBuf, Copied>,
+}
+
+struct Copied {
+    /// Its name in the new session.
+    name: String,
+    /// `None` when nothing was there to be copied.
+    stand_in: Option<StandIn>,
+}
+
+/// An open file, as the new session has it.
+struct Open {
+    file: Arc<File>,
+    key: FileKey,
+    is_piped: bool,
+    stand_in: Option<StandIn>,
+}
+
+/// What the new session has, as things are now.
+#[derive(Default)]
+struct Plan {
+    files: Vec<SavedFile>,
+    open: Vec<Open>,
+    missing: Vec<(FileKey, MissingFile)>,
+    /// What was on the screen in the session before.
+    view: SessionView,
+    named: Vec<NamedContainer>,
+    /// What has to be copied before anything of this counts, and whether it is open.
+    to_copy: Vec<(PathBuf, bool)>,
+}
+
+impl Making {
+    fn new(history: Vec<HistoryEntry>) -> Self {
+        Self {
+            history,
+            keys: HashMap::new(),
+            copies: HashMap::new(),
+        }
+    }
+
+    /// Puts what is planned into the state in memory.
+    fn fill(&self, next: &Current, plan: &Plan) {
+        next.locked().change(|state| {
+            *state = State {
+                name: state.name.clone(),
+                files: plan.files.clone(),
+                view: plan.view.clone(),
+                history: self.history.clone(),
+                named: plan.named.clone(),
+            };
+        });
+    }
+
+    fn key_of(&mut self, path: &Path) -> Result<FileKey, Failure> {
+        if let Some(key) = self.keys.get(path) {
+            return Ok(key.clone());
+        }
+        let key = FileKey::random()?;
+        self.keys.insert(path.to_owned(), key.clone());
+        Ok(key)
+    }
+
+    /// The caller holds the hub, so nothing is read here.
+    fn plan(&mut self, files: &Files, next: &Current, hub: &Hub) -> Result<Plan, Failure> {
+        let mut plan = Plan::default();
+        let arriving = files.shared.own_copy.needed();
+        let arriving = arriving.filter(|_| files.is_arriving(hub));
+        // The files of the session before, also those that are not open.
+        if let Some(before) = files.current() {
+            let state = before.locked().state();
+            let missing = before.rows();
+            let mut paths: HashMap<String, String> = HashMap::new();
+            for entry in state.files {
+                let path = before.path_of(&entry.place);
+                let open = hub.files().iter();
+                let open = open
+                    .clone()
+                    .find(|file| file.key().as_ref() == Some(&entry.key));
+                let old = entry.key.clone();
+                if open.map(|file| &file.path) == arriving && arriving.is_some() {
+                    continue;
+                }
+                let Some(new) = self.add(&mut plan, &path, entry, open)? else {
+                    continue;
+                };
+                let new_path = shown_path(&next.path_of(&new.place));
+                if let Some((_, row)) = missing.iter().find(|(key, _)| *key == old) {
+                    let row = MissingFile {
+                        path: new_path.clone(),
+                        ..row.clone()
+                    };
+                    plan.missing.push((new.key.clone(), row));
+                }
+                let named = state.named.iter().filter(|named| named.file == old);
+                plan.named.extend(named.cloned().map(|mut named| {
+                    named.file.clone_from(&new.key);
+                    named
+                }));
+                paths.insert(shown_path(&path), new_path);
+            }
+            let renamed = |path: &String| paths.get(path).cloned();
+            plan.view = SessionView {
+                active: state.view.active.as_ref().and_then(renamed),
+                places: (state.view.places.iter())
+                    .filter_map(|place| {
+                        let file = renamed(&place.file)?;
+                        Some(SessionPlace {
+                            file,
+                            ..place.clone()
+                        })
+                    })
+                    .collect(),
+            };
+        }
+        for file in hub.files() {
+            let is_planned = plan.open.iter().any(|open| Arc::ptr_eq(&open.file, file))
+                || plan.to_copy.iter().any(|(path, _)| *path == file.path);
+            if is_planned || Some(&file.path) == arriving {
+                continue;
+            }
+            let is_piped = files.shared.own_copy.is_at(&file.path);
+            let is_copy = files.is_copy(&file.path);
+            let entry = SavedFile {
+                key: FileKey(String::new()),
+                place: if is_copy {
+                    FilePlace::Copy(String::new())
+                } else {
+                    FilePlace::Path(file.path.clone())
+                },
+                // The copy alone does not tell the kind of what came through a pipe.
+                kind: if is_piped {
+                    Some(file.kind)
+                } else {
+                    file.given.kind
+                },
+                origin: match &file.given.origin {
+                    _ if is_piped => Origin::Pipe,
+                    Origin::Named if is_copy => Origin::Dropped,
+                    origin => origin.clone(),
+                },
+                is_held: false,
+                indexed: Vec::new(),
+            };
+            let path = file.path.clone();
+            self.add(&mut plan, &path, entry, Some(file))?;
+        }
+        Ok(plan)
+    }
+
+    /// Adds a file that is at `path` now. `None` when it has to be copied first.
+    fn add(
+        &mut self,
+        plan: &mut Plan,
+        path: &Path,
+        entry: SavedFile,
+        open: Option<&Arc<File>>,
+    ) -> Result<Option<SavedFile>, Failure> {
+        let key = self.key_of(path)?;
+        let (place, stand_in) = match entry.place {
+            FilePlace::Path(path) => (FilePlace::Path(path), None),
+            FilePlace::Copy(_) => match self.copies.get(path) {
+                Some(copied) => (
+                    FilePlace::Copy(copied.name.clone()),
+                    copied.stand_in.clone(),
+                ),
+                None => {
+                    plan.to_copy.push((path.to_owned(), open.is_some()));
+                    return Ok(None);
+                }
+            },
+        };
+        let is_piped = entry.origin == Origin::Pipe;
+        let new = SavedFile {
+            key: key.clone(),
+            place,
+            ..entry
+        };
+        if let Some(file) = open {
+            plan.open.push(Open {
+                file: Arc::clone(file),
+                key,
+                is_piped,
+                stand_in,
+            });
+        }
+        plan.files.push(new.clone());
+        Ok(Some(new))
+    }
+
+    /// Copies a copy into the new session, with its name and the time of its change. One
+    /// that is not there is missing there, too, unless it is open.
+    fn copy(
+        &mut self,
+        files: &Files,
+        next: &Current,
+        path: &Path,
+        is_open: bool,
+        cancel: &Cancel,
+    ) -> Result<(), Failure> {
+        let is_there = std::fs::symlink_metadata(path).is_ok_and(|facts| facts.is_file());
+        let copied = if is_there || is_open {
+            let copies = next.copies().ok_or_else(|| {
+                let reason = "The session cannot be saved: it has no folder for copies";
+                Failure::new(ErrorCode::WriteFailed, reason)
+            })?;
+            if let Some(gate) = &files.shared.hooks.copy_gate {
+                gate.wait(cancel);
+            }
+            let new = copy_into(path, copies, cancel)?;
+            let identity = SourceFile::open(&new)?.identity().clone();
+            let name = new.file_name().unwrap_or_default().to_string_lossy();
+            Copied {
+                name: name.into_owned(),
+                stand_in: Some(StandIn {
+                    path: new,
+                    identity,
+                }),
+            }
+        } else {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            Copied {
+                name: name.into_owned(),
+                stand_in: None,
+            }
+        };
+        self.copies.insert(path.to_owned(), copied);
+        Ok(())
     }
 }

@@ -122,9 +122,10 @@ impl OwnCopy {
         self.is_at(path).then(|| lock(&self.turn))
     }
 
-    /// Whether nothing is read any more, and nobody needs the copy here.
-    fn has_ended(&self) -> bool {
-        self.place.get().is_none_or(Place::has_ended)
+    /// Its path, as long as somebody here needs it.
+    fn needed(&self) -> Option<&PathBuf> {
+        let is_there = self.place.get().is_some_and(Place::is_there);
+        self.path.get().filter(|_| is_there)
     }
 
     /// Ends the reading. Blocks: a copy that no session names is deleted.
@@ -137,7 +138,7 @@ impl OwnCopy {
     fn state(&self, path: &Path) -> Option<InputState> {
         self.is_at(path).then(|| {
             // Also when the reading was ended for another session.
-            if self.is_complete.load(Ordering::Acquire) || self.has_ended() {
+            if self.is_complete.load(Ordering::Acquire) || self.needed().is_none() {
                 InputState::Ended
             } else {
                 InputState::Arriving
@@ -154,6 +155,7 @@ pub struct File {
     path: PathBuf,
     name: String,
     kind: FileKind,
+    given: Given,
     /// `None` for a document.
     lines: Option<Arc<Lines>>,
     containers: Containers,
@@ -178,6 +180,13 @@ pub struct File {
     files: Weak<Shared>,
 }
 
+/// How the user named a file, for a session that is made later.
+#[derive(Clone)]
+struct Given {
+    kind: Option<FileKind>,
+    origin: Origin,
+}
+
 /// What [`Files::read`] needs to know.
 struct Reading<'a> {
     id: FileId,
@@ -186,6 +195,7 @@ struct Reading<'a> {
     /// Where it is.
     real: &'a Path,
     kind: Option<FileKind>,
+    given: Given,
     /// The open session, and its place there.
     session: Option<(Arc<Current>, Arc<Seat>)>,
     /// What is kept of it is of no use: it is read in another way now.
@@ -379,6 +389,10 @@ impl Files {
             path,
             real: path,
             kind: kind.or(known_kind),
+            given: Given {
+                kind,
+                origin: origin.clone(),
+            },
             session: current.cloned().zip(place.map(|place| place.seat)),
             is_anew: is_known && kind.is_some() && kind != known_kind,
         };
@@ -469,6 +483,7 @@ impl Files {
         self.forget(&*self.get(id)?);
         let mut hub = self.hub();
         let gone = hub.remove_file(id)?;
+        self.forget_copies_of_others(&hub);
         answer();
         Ok(gone)
     }
@@ -486,7 +501,6 @@ impl Files {
             self.shared.runtime.spawn_blocking(move || place.end());
         }
         self.let_go_of_file(gone);
-        self.forget_copies_of_others();
     }
 
     /// The same for a file that was closed or read again. Its passes are ended by
@@ -534,13 +548,22 @@ impl Files {
                 return Ok(false);
             }
             let gone = hub.replace_file(Arc::clone(file))?;
+            self.forget_copies_of_others(&hub);
             answer(file);
             hub.tell_files();
+            if gone.file.path != file.path {
+                // The copy of the session took the place of the one that was open.
+                self.shared.watcher.watch(&file.path);
+            }
             drop(hub);
             Self::remember_again(read, kind);
             gone
         };
-        self.let_go_of_file(gone);
+        if gone.file.path == file.path {
+            self.let_go_of_file(gone);
+        } else {
+            self.closed(gone);
+        }
         self.start_again(file);
         Ok(true)
     }
@@ -554,15 +577,22 @@ impl Files {
         cancel: &Cancel,
     ) -> Result<ReadAgain, Failure> {
         let old = self.get(id)?;
+        // Of an open copy, the session has one of its own.
+        let path = old.path_in_session();
         // A link can lie there now, so where it leads is checked again.
-        let real = self.shared.access.resolve(&old.path)?;
+        let real = self.shared.access.resolve(&path)?;
+        let given = Given {
+            kind: kind.or(old.given.kind),
+            ..old.given.clone()
+        };
         let kind = kind.unwrap_or(old.kind);
         let session = self.current();
         let reading = Reading {
             id,
-            path: &old.path,
+            path: &path,
             real: &real,
             kind: Some(kind),
+            given,
             session: session.clone().zip(old.seat()),
             is_anew: kind != old.kind,
         };
@@ -740,6 +770,7 @@ impl Files {
             path,
             real,
             kind,
+            given,
             session,
             is_anew,
         } = reading;
@@ -776,7 +807,12 @@ impl Files {
                     since,
                     ..
                 } = found;
-                (source, before, Some(InSession { seat, folder }), since)
+                let session = InSession {
+                    seat,
+                    folder,
+                    stand_in: None,
+                };
+                (source, before, Some(session), since)
             }
         };
         let identity = source.identity().clone();
@@ -835,6 +871,7 @@ impl Files {
                 kind::FileKind::Jsonl => FileKind::Jsonl,
                 kind::FileKind::Json => FileKind::Json,
             },
+            given,
             lines,
             containers,
             root: Track::root(file.clone(), id, container, self.shared.links.clone()),

@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use bigjson_core::cancel::Cancel;
+
 use super::requests::{Context, prefs};
 use super::saved::Current;
 use super::tab::Kind;
@@ -257,11 +259,13 @@ pub(super) async fn open(context: &Context, request: SessionOpen) -> Result<(), 
 /// `session.create`.
 pub(super) async fn create(context: &Context, request: SessionCreate) -> Result<(), Failure> {
     let SessionCreate { name, files, force } = request;
+    // Set when the tab goes, as for the opening of a file.
+    let cancel = context.call.cancel.clone();
     let create = context.in_turn(move |app, answer| {
         let name = checked_name(&name)?;
         match files {
             SessionFiles::None => create_empty(app, &name, force, answer),
-            SessionFiles::Current => Err(super::requests::not_yet()),
+            SessionFiles::Current => create_from_open(app, &name, force, &cancel, answer),
         }
     });
     create.await
@@ -291,4 +295,25 @@ fn create_empty(
         sessions.saved.delete(&id)?;
     }
     switched
+}
+
+/// A new session with the files that are open. None is closed.
+fn create_from_open(
+    app: &App,
+    name: &str,
+    force: bool,
+    cancel: &Cancel,
+    answer: &dyn Fn(Option<OpenSession>),
+) -> Result<(), Failure> {
+    let (files, sessions) = (&app.files, &app.sessions);
+    let history = starred(app);
+    // It has its name from the start, so nobody else can take it.
+    let next = sessions.current(sessions.saved.create(name, State::default())?, &app.hooks);
+    let id = next.locked().id().clone();
+    let made = files.make_from_open(&next, history, force, cancel, answer);
+    if made.is_err() {
+        drop(next);
+        sessions.saved.delete(&id)?;
+    }
+    made
 }

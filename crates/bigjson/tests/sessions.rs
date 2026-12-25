@@ -563,6 +563,28 @@ fn a_list_that_is_not_found_in_time_is_told() {
     );
 }
 
+/// After the loss of the indexes nobody knows whether the file is the same.
+#[test]
+fn a_search_that_is_unsure_is_told() {
+    let (place, path) = with_a_changed_document();
+    fs::write(&path, with_orders(false)).expect("it is written");
+    fs::remove_dir_all(only(&place).join("indexes")).expect("the indexes");
+    let (hooks, _gate, _open) = searching();
+    let hooks = Hooks {
+        find_time_max: Some(MOMENT),
+        ..hooks
+    };
+    let mut server = place.start_with(&SESSION, hooks);
+    let hello = server.greeted_tab().1;
+    let container = &view_of(&hello)["places"][0]["container"];
+    assert_eq!(*container, orders_in(&with_orders(false)));
+    let said = server.notice();
+    assert!(
+        said.starts_with("Whether the lists in a.json are still where they were"),
+        "{said}"
+    );
+}
+
 /// What was kept of a file was made from another way to read it.
 #[test]
 fn another_kind_takes_nothing_over() {

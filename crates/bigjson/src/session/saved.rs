@@ -45,6 +45,9 @@ pub(crate) struct Current {
     copies: Option<PathBuf>,
     /// The files that are not open, and why.
     missing: Mutex<Vec<(FileKey, MissingFile)>>,
+    /// Where files are open that lie elsewhere in the session: copies of which it has one
+    /// of its own. As the pages know them.
+    open_at: Mutex<HashMap<FileKey, String>>,
     /// The open files that were another file than the session knew when it opened them.
     changed: Mutex<HashSet<FileKey>>,
     /// The pages were not told of a change of `missing`.
@@ -123,6 +126,7 @@ impl Current {
             project,
             copies: copies.ok(),
             missing: Mutex::default(),
+            open_at: Mutex::default(),
             changed: Mutex::default(),
             is_untold: AtomicBool::new(false),
             folders: Mutex::default(),
@@ -260,6 +264,21 @@ impl Current {
         self.is_untold.store(true, Ordering::Release);
     }
 
+    /// The files that are not open, and why.
+    pub fn rows(&self) -> Vec<(FileKey, MissingFile)> {
+        lock(&self.missing).clone()
+    }
+
+    /// A file that was missing in the session before is missing in this one, too.
+    pub fn is_missing_as(&self, key: FileKey, row: MissingFile) {
+        lock(&self.missing).push((key, row));
+    }
+
+    /// The copy at `path` is open, and the session has one of its own.
+    pub fn is_open_at(&self, key: &FileKey, path: &Path) {
+        lock(&self.open_at).insert(key.clone(), shown_path(path));
+    }
+
     /// The reasons, but for the files that somebody else named: they were not opened.
     pub fn why_missing(&self) -> Vec<Failure> {
         let missing = lock(&self.missing);
@@ -333,6 +352,7 @@ impl Current {
             },
         });
         lock(&self.doomed).extend(doomed);
+        lock(&self.open_at).retain(|key, _| !keys.contains(key));
         lock(&self.changed).retain(|key| !keys.contains(key));
         self.are_not_missing(keys);
         self.is_due_in(SESSION_WRITE_DELAY);
@@ -343,12 +363,14 @@ impl Current {
         lock(&self.changed).insert(key.clone());
     }
 
-    /// The user has read the file again, and knows it.
+    /// The user has read the file again, and knows it. It is open where the session has
+    /// it.
     pub fn is_read_again(&self, key: &FileKey) {
+        lock(&self.open_at).remove(key);
         lock(&self.changed).remove(key);
     }
 
-    /// The path of a file as the pages know it.
+    /// The path of a file in the session, as the state in memory has it.
     pub fn shown(&self, file: &SavedFile) -> String {
         shown_path(&self.path_of(&file.place))
     }
@@ -396,18 +418,34 @@ impl Current {
             .collect();
         let mut missing = lock(&self.missing).clone();
         missing.sort_by_key(|(key, _)| order.get(key).copied());
+        let open_at = lock(&self.open_at).clone();
+        let opened_as = |file: &SavedFile| {
+            let elsewhere = open_at.get(&file.key).cloned();
+            elsewhere.unwrap_or_else(|| self.shown(file))
+        };
+        let changed = {
+            let changed = lock(&self.changed);
+            let files = state.files.iter();
+            let files = files.filter(|file| changed.contains(&file.key));
+            files.map(opened_as).collect()
+        };
+        let mut view = state.view.clone();
+        if !open_at.is_empty() {
+            let files = state.files.iter();
+            rename(
+                &mut view,
+                &files
+                    .map(|file| (self.shown(file), opened_as(file)))
+                    .collect(),
+            );
+        }
         OpenSession {
             id: self.locked.id().clone(),
-            name: state.name,
+            name: state.name.clone(),
             folder: self.given.as_deref().map(shown_path),
-            view: state.view.clone(),
+            view,
             missing: missing.into_iter().map(|(_, row)| row).collect(),
-            changed: {
-                let changed = lock(&self.changed);
-                let files = state.files.iter();
-                let files = files.filter(|file| changed.contains(&file.key));
-                files.map(|file| self.shown(file)).collect()
-            },
+            changed,
         }
     }
 
@@ -444,10 +482,20 @@ impl Current {
     fn show(
         &self,
         number: u64,
-        view: SessionView,
-        open: &HashSet<String>,
+        mut view: SessionView,
+        mut open: HashSet<String>,
         names: Vec<NamedContainer>,
     ) {
+        let open_at = lock(&self.open_at).clone();
+        if !open_at.is_empty() {
+            let files = self.locked.state().files;
+            let elsewhere = files
+                .iter()
+                .filter_map(|file| Some((open_at.get(&file.key)?.clone(), self.shown(file))));
+            let elsewhere: HashMap<String, String> = elsewhere.collect();
+            rename(&mut view, &elsewhere);
+            open.extend(elsewhere.into_values());
+        }
         let mut newest = lock(&self.newest_view);
         if number <= *newest {
             return;
@@ -653,6 +701,16 @@ impl Current {
     }
 }
 
+/// Gives the files in a view the names that stand for theirs.
+fn rename(view: &mut SessionView, names: &HashMap<String, String>) {
+    let places = view.places.iter_mut().map(|place| &mut place.file);
+    for path in view.active.iter_mut().chain(places) {
+        if let Some(name) = names.get(path) {
+            path.clone_from(name);
+        }
+    }
+}
+
 /// Drops the names of containers that are neither in the view nor indexed.
 pub(crate) fn drop_unused_names(state: &mut State, files: &HashMap<String, FileKey>) {
     let mut used = HashSet::new();
@@ -761,7 +819,7 @@ pub(super) async fn save(context: &Context, request: SessionSave) -> Result<(), 
     };
     let open = open.into_keys().collect();
     // The state can be large, and is copied for a change.
-    current.show(context.number, view, &open, names);
+    current.show(context.number, view, open, names);
     context.answer(&Empty {});
     Ok(())
 }

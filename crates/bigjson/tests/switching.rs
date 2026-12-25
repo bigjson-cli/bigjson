@@ -16,7 +16,8 @@ use support::server::{
     OpenAtEnd, OpenPassesAtEnd, Place, Server, is_empty, numbered_lines, wait_until,
 };
 use support::session::{
-    all_in, hello_that, id_of, indexed, listed, names_in, open, place_in, save, state_in, states,
+    all_in, forge, hello_that, id_of, indexed, listed, names_in, open, place_in, save, state_in,
+    state_of, states, wait_gone,
 };
 use support::tab::{Tab, window};
 
@@ -681,4 +682,511 @@ fn back_and_forth() {
         }
     }
     assert_eq!(indexed(&server)["files"][0]["records"], 400_000);
+}
+
+// -------------------------------------------------- a session from open files
+
+fn from_open(name: &str) -> Value {
+    json!({ "name": name, "files": "current" })
+}
+
+/// Hooks with a gate that holds every index.
+fn no_indexing() -> (Hooks, Gate, OpenAtEnd) {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    (hooks, gate.clone(), OpenAtEnd(gate))
+}
+
+const NUMBERS: usize = 300_000;
+
+/// A document whose list `orders` is large enough for a saved index.
+fn with_orders() -> String {
+    format!("{{\"orders\":[{}1]}}", "12345678,".repeat(NUMBERS - 1))
+}
+
+/// Opens a view on `orders`. Its only member starts at the offset 1.
+fn orders(tab: &mut Tab, file: &Value) -> Value {
+    tab.view_in(file, json!(["1"]))
+}
+
+/// Waits until the list of a view is indexed.
+fn orders_indexed(tab: &mut Tab, view: &Value) {
+    if view["records"].is_null() {
+        tab.next_that("the end of the inner index", |message| {
+            message["ev"] == "index.progress"
+                && message["container"] == json!(["1"])
+                && message["done"] == true
+        });
+    }
+}
+
+#[test]
+fn a_session_from_open_files_opens_indexed() {
+    let place = Place::new();
+    place.write("a.jsonl", numbered_lines(1_500_000));
+    place.write("b.json", with_orders());
+    let server = place.start(&["a.jsonl", "b.json"]);
+    let hello = indexed(&server);
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let view = orders(&mut tab, &hello["files"][1]);
+    orders_indexed(&mut tab, &view);
+    let answer = tab.ask("session.create", from_open("mine"));
+    assert_eq!(answer["session"]["name"], "mine");
+    assert_eq!(answer["session"]["missing"], json!([]));
+    // The list comes first, also when it has not changed.
+    for tab in [&mut tab, &mut other] {
+        let (before, event) = before_the_session(tab);
+        assert_eq!(before.len(), 1, "{before:?}");
+        assert_eq!(before[0]["files"], hello["files"]);
+        assert_eq!(event["session"], answer["session"]);
+    }
+    // Nothing was closed.
+    let window = tab.window(&view, json!({ "number": 3 }), 1, 1);
+    assert_eq!(window["records"][0]["text"], "12345678");
+    drop((tab, other));
+
+    let place = server.stop();
+    let state = state_in(&folder_of(&place, "mine"));
+    assert_eq!(names_in(&state), ["a.jsonl", "b.json"]);
+    let (hooks, _, _open) = no_indexing();
+    let server = place.start_with(&["--session", "mine"], hooks);
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(hello["files"][0]["records"], 1_500_000);
+    let view = orders(&mut tab, &hello["files"][1]);
+    assert_eq!(view["records"], NUMBERS);
+}
+
+#[test]
+fn an_index_that_runs_is_saved_too() {
+    let place = Place::new();
+    place.write("a.jsonl", numbered_lines(400_000));
+    place.write("b.json", with_orders());
+    let (hooks, gate, _open) = no_indexing();
+    let server = place.start_with(&["a.jsonl", "b.json"], hooks);
+    let (mut tab, hello) = server.greeted_tab();
+    let view = tab.view(&hello["files"][0]);
+    tab.ask("session.create", from_open("mine"));
+    let now = tab.ask("hello", json!({}));
+    assert_eq!(now["files"][0]["records"], Value::Null);
+    gate.open();
+    assert_eq!(tab.indexed(&hello["files"][0])["records"], 400_000);
+    let window = tab.window(&view, json!({ "number": 400_000 }), 1, 1);
+    assert_eq!(window["records"][0]["text"], "{\"n\":400000}");
+    let inner = orders(&mut tab, &hello["files"][1]);
+    orders_indexed(&mut tab, &inner);
+    drop(tab);
+    let (hooks, _, _open) = no_indexing();
+    let server = server.stop().start_with(&["--session", "mine"], hooks);
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(hello["files"][0]["records"], 400_000);
+    let inner = orders(&mut tab, &hello["files"][1]);
+    assert_eq!(inner["records"], NUMBERS);
+}
+
+/// Drops a file into the page and opens the copy.
+fn drop_file(server: &Server, tab: &mut Tab, name: &str, content: &str) -> Value {
+    let answer = server.upload(name, content.as_bytes());
+    let answer: Value = serde_json::from_str(&answer.text()).expect("an answer");
+    let file = tab.open(answer["path"].as_str().expect("a path"));
+    if file["records"].is_null() {
+        tab.indexed(&file);
+    }
+    file
+}
+
+/// The names of the files in a session's folder of copies, without the random part.
+fn copies_in(session: &std::path::Path) -> Vec<String> {
+    let entries = fs::read_dir(session.join("copies")).into_iter().flatten();
+    let names = entries.flatten().map(|entry| entry.file_name());
+    let mut names: Vec<String> = names
+        .map(|name| name.to_string_lossy()[32..].to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_copy_goes_into_the_session() {
+    let server = Place::new().start(&[]);
+    let mut tab = server.tab();
+    let file = drop_file(&server, &mut tab, "events.jsonl", &numbered_lines(200_000));
+    let view = tab.view(&file);
+    tab.ask("session.create", from_open("mine"));
+    let window = tab.window(&view, json!({ "number": 9 }), 1, 1);
+    assert_eq!(window["records"][0]["number"], 9);
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["files"][0]["path"], file["path"]);
+    let folder = folder_of(&server.place, "mine");
+    assert_eq!(copies_in(&folder), [".jsonl", ".jsonl.name"]);
+    drop(tab);
+    let place = server.stop();
+    fs::remove_dir_all(place.data().join("cache")).expect("the cache");
+    let (hooks, _, _open) = no_indexing();
+    let server = place.start_with(&["--session", "mine"], hooks);
+    let hello = server.greeted_tab().1;
+    let now = &hello["files"][0];
+    assert_eq!(
+        (&now["name"], &now["records"]),
+        (&json!("events.jsonl"), &json!(200_000))
+    );
+    let state = state_in(&folder);
+    assert_eq!(state["files"][0]["origin"]["from"], "dropped");
+    // It is no name of the cache.
+    let path = now["path"].as_str().expect("a path");
+    assert!(PathBuf::from(path).starts_with(&folder));
+}
+
+#[test]
+fn a_view_of_a_copy_is_remembered() {
+    let server = Place::new().start(&[]);
+    let mut tab = server.tab();
+    let file = drop_file(&server, &mut tab, "events.jsonl", &numbered_lines(100));
+    let answer = tab.ask("session.create", from_open("mine"));
+    // The page knows only the one that is open.
+    let path = file["path"].as_str().expect("a path");
+    let mut seen = place_in(path, &json!([]), 0.25);
+    seen["filter"] = "n > 7".into();
+    let view = json!({ "active": path, "places": [seen] });
+    let save = json!({ "session": answer["session"]["id"], "view": view });
+    tab.ask("session.save", save);
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["session"]["view"], view);
+    // Reading it again leads to the one of the session.
+    let read = tab.ask("file.reload", json!({ "file": file["id"] }))["file"].take();
+    let new = read["path"].as_str().expect("a path").to_owned();
+    assert_ne!(new, path);
+    assert_eq!((&read["id"], &read["name"]), (&file["id"], &file["name"]));
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["session"]["view"]["active"], new);
+    assert_eq!(hello["session"]["view"]["places"][0]["file"], new);
+    drop(tab);
+    let server = server.stop().start(&["--session", "mine"]);
+    let session = server.greeted_tab().1["session"].take();
+    seen["file"] = new.as_str().into();
+    assert_eq!(session["view"], json!({ "active": new, "places": [seen] }));
+}
+
+/// The program with standard input, and what it shows of it.
+fn piped(args: &[&str], text: &str, has_ended: bool) -> (Program, Option<impl Write>, Tab, Value) {
+    let args = [&["--port", "0", "--from-pipe"], args].concat();
+    let (program, mut input) = Program::piped(Place::new(), &args);
+    input.write_all(text.as_bytes()).expect("somebody reads");
+    let input = (!has_ended).then_some(input);
+    let (mut tab, _) = program.greeted_tab();
+    let word = if has_ended { "ended" } else { "arriving" };
+    let hello = hello_that(&mut tab, "the input", |hello| {
+        let file = &hello["files"][0];
+        file["input"] == word && !file["records"].is_null()
+    });
+    (program, input, tab, hello)
+}
+
+#[test]
+fn a_pipe_that_still_runs() {
+    let (program, input, mut tab, hello) = piped(&[], "1\n2\n", false);
+    let view = tab.view(&hello["files"][0]);
+    assert_eq!(tab.refused("session.create", from_open("mine")), "busy");
+    assert_eq!(states(&mut tab), []);
+    let mut fields = from_open("mine");
+    fields["force"] = true.into();
+    tab.ask("session.create", fields);
+    // It is open, and not in the session.
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["files"][0]["input"], "arriving");
+    assert_eq!(hello["session"]["name"], "mine");
+    let window = tab.window(&view, json!({ "number": 2 }), 1, 1);
+    assert_eq!(window["records"][0]["text"], "2");
+    let state = state_in(&folder_of(&program.place, "mine"));
+    assert_eq!(state["files"], json!([]));
+    // So leaving would lose it.
+    assert_eq!(tab.refused("session.open", to(&Value::Null)), "busy");
+    // When it has ended, a further session can have it.
+    drop(input);
+    hello_that(&mut tab, "the end of the input", |hello| {
+        hello["files"][0]["input"] == "ended"
+    });
+    assert_eq!(tab.refused("session.open", to(&Value::Null)), "busy");
+    tab.ask("session.create", from_open("two"));
+    let state = state_in(&folder_of(&program.place, "two"));
+    assert_eq!(names_in(&state), ["copy"]);
+    // Nothing is lost any more.
+    tab.ask("session.open", to(&Value::Null));
+    assert!(is_empty(&program.place.folders().copies));
+}
+
+#[test]
+fn a_pipe_that_has_ended_goes_into_the_session() {
+    let long = numbered_lines(200_000);
+    for (text, args, kind, records) in [
+        (long.as_str(), &[][..], "jsonl", 200_000),
+        ("Starting server\n{\"a\":1}\n", &[], "jsonl", 2),
+        ("{\"a\":1}", &["--as", "jsonl"], "jsonl", 1),
+        ("[1,2,3]", &[], "json", 3),
+    ] {
+        let (program, _, mut tab, _) = piped(args, text, true);
+        tab.ask("session.create", from_open("mine"));
+        let folder = folder_of(&program.place, "mine");
+        // It needs no lock: that of the session is enough.
+        assert_eq!(copies_in(&folder), ["", ".name"]);
+        let state = state_in(&folder);
+        assert_eq!(state["files"][0]["origin"]["from"], "pipe");
+        assert_eq!(state["files"][0]["kind"], kind);
+        drop(tab);
+        // An index that is large enough is saved right after the answer.
+        let is_saved = || {
+            let folders = fs::read_dir(folder.join("indexes")).into_iter().flatten();
+            let files = folders.flatten().map(|entry| fs::read_dir(entry.path()));
+            let names = files.flatten().flatten().flatten();
+            let mut names = names.map(|entry| entry.file_name().to_string_lossy().into_owned());
+            names.any(|name| name.ends_with(".index"))
+        };
+        if text.len() > 1_000 {
+            wait_until("the index", is_saved);
+        }
+        let place = Arc::clone(&program.place);
+        // Killed: the rest is on the disk already.
+        drop(program);
+        let place = Arc::into_inner(place).expect("nobody else has it");
+        let _ = fs::remove_dir_all(place.data().join("cache"));
+        let (hooks, gate, _open) = no_indexing();
+        if text.len() < 1_000 {
+            gate.open();
+        }
+        let server = place.start_with(&["--session", "mine"], hooks);
+        let hello = if text.len() < 1_000 {
+            indexed(&server)
+        } else {
+            server.greeted_tab().1
+        };
+        let file = &hello["files"][0];
+        assert_eq!(
+            json!([file["name"], file["input"], file["kind"], file["records"]]),
+            json!(["stdin", "ended", kind, records])
+        );
+    }
+}
+
+#[test]
+fn a_copy_of_an_earlier_session_stays_there() {
+    let place = Place::new();
+    fs::create_dir(place.path("in")).expect("a folder");
+    let root = shown_path(&place.path("in"));
+    let server = place.start(&["--session", "one", "--root", &root]);
+    let mut tab = server.tab();
+    let file = drop_file(&server, &mut tab, "x.jsonl", &numbered_lines(100));
+    let view = tab.view(&file);
+    tab.ask("session.create", from_open("two"));
+    let folders = ["one", "two"].map(|name| folder_of(&server.place, name));
+    for folder in &folders {
+        assert_eq!(copies_in(folder), [".jsonl", ".jsonl.name"]);
+    }
+    let window = tab.window(&view, json!({ "number": 5 }), 1, 1);
+    assert_eq!(window["records"][0]["text"], "{\"n\":5}");
+    let old = PathBuf::from(file["path"].as_str().expect("a path"));
+    assert!(old.starts_with(&folders[0]));
+    // Its folder is allowed as long as the file is open.
+    assert_eq!(tab.open(&shown_path(&old))["id"], file["id"]);
+    let read = tab.ask("file.reload", json!({ "file": file["id"] }))["file"].take();
+    let new = PathBuf::from(read["path"].as_str().expect("a path"));
+    assert!(new.starts_with(&folders[1]));
+    let again = json!({ "path": shown_path(&old) });
+    assert_eq!(tab.refused("file.open", again), "outside_root");
+    // Closing takes it out of the open session only.
+    tab.ask("file.close", json!({ "file": file["id"] }));
+    wait_gone(&new);
+    assert!(old.exists());
+    let one = id_of(&mut tab, "one");
+    tab.ask("session.open", to(&one));
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(open(&hello), ["x.jsonl"]);
+    assert_eq!(hello["files"][0]["path"], shown_path(&old));
+}
+
+#[test]
+fn a_session_from_a_session() {
+    let place = Place::new();
+    for (name, text) in [("p/a.jsonl", "{\"n\":1}\n"), ("p/b.json", "{\"list\":[1]}")] {
+        place.write(name, text.repeat(if name == "p/a.jsonl" { 100 } else { 1 }));
+    }
+    let sessions = place.path("p/sessions");
+    let mut state = state_of("one", &["./a.jsonl", "./gone.json", "./b.json"]);
+    state["files"][0]["indexed"] = json!([{ "container": [], "fields": ["n"] }]);
+    state["files"][0]["origin"] = json!({ "from": "folder", "path": "." });
+    let mut inside = place_in("./b.json", &json!(["1"]), 0.0);
+    inside["filter"] = "n > 1".into();
+    let gone = place_in("./gone.json", &json!([]), 0.75);
+    state["view"] = json!({ "active": "./b.json", "places": [inside, gone] });
+    state["named"] =
+        json!([{ "file": format!("{:016x}", 3), "container": ["1"], "names": ["list"] }]);
+    state["history"] = json!([
+        { "text": "n == 1", "starred": false }, { "text": "n == 2", "starred": true },
+    ]);
+    forge(&sessions, "one-12345678", &state);
+    // An index on a field, which only its own session has.
+    let field = sessions.join("one-12345678/indexes/0000000000000001/00000000000000aa");
+    let folder = sessions.to_str().expect("a path").to_owned();
+    let server = place.start(&in_folder(&folder, "one"));
+    fs::create_dir_all(&field).expect("a folder");
+    let hello = indexed(&server);
+    let mut tab = server.tab();
+    let view = tab.view(&hello["files"][0]);
+    let session = tab.ask("session.create", from_open("two"))["session"].take();
+    // Everything is as it was.
+    for field in ["view", "missing"] {
+        assert_eq!(session[field], hello["session"][field], "{field}");
+        assert_ne!(session[field], json!([]), "{field}");
+    }
+    assert_eq!(session["view"]["places"].as_array().map(Vec::len), Some(2));
+    assert_eq!(tab.ask("hello", json!({}))["files"], hello["files"]);
+    tab.window(&view, json!({ "number": 1 }), 1, 1);
+    let history = tab.ask("prefs.get", json!({}))["history"].take();
+    assert_eq!(history, json!([{ "text": "n == 2", "starred": true }]));
+    let all = [("one", "free"), ("two", "open")];
+    assert_eq!(sorted(states(&mut tab)), pairs(&all));
+
+    let old = state_in(&sessions.join("one-12345678"));
+    assert_eq!(names_in(&old), ["a.jsonl", "gone.json", "b.json"]);
+    assert_eq!(old["history"], state["history"]);
+    let id = session["id"].as_str().expect("an id");
+    let new = state_in(&sessions.join(id));
+    assert_eq!(names_in(&new), names_in(&old));
+    for at in 0..3 {
+        let (one, two) = (&old["files"][at], &new["files"][at]);
+        assert_ne!(one["key"], two["key"]);
+        for field in ["path", "origin", "indexed"] {
+            assert_eq!(one.get(field), two.get(field), "{field} of file {at}");
+        }
+    }
+    assert_eq!(new["view"], old["view"]);
+    assert_eq!(new["named"][0]["file"], new["files"][2]["key"]);
+    assert!(field.exists());
+    let indexes = sessions.join(id).join("indexes");
+    // The states of the two open files follow the answer, and nothing else does.
+    let names = || {
+        let folders = fs::read_dir(&indexes).into_iter().flatten().flatten();
+        let files = folders.map(|folder| fs::read_dir(folder.path()));
+        let files = files.flatten().flatten().flatten();
+        let names = files.map(|entry| entry.file_name().to_string_lossy().into_owned());
+        names.collect::<Vec<_>>()
+    };
+    wait_until("the states of the files", || {
+        names() == ["identity", "identity"]
+    });
+    // The missing file can be mended here.
+    fs::write(server.path("p/gone.json"), "[1]").expect("it is written");
+    let path = session["missing"][0]["path"].clone();
+    tab.ask("session.mend", json!({ "files": [path], "how": "open" }));
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(open(&hello).len(), 3);
+}
+
+#[test]
+fn a_refused_name_makes_nothing() {
+    let server = two_sessions(Hooks::default());
+    let (mut tab, hello) = server.greeted_tab();
+    let before = states(&mut tab);
+    for (name, code) in [
+        ("a/b", "bad_name"),
+        ("", "bad_name"),
+        ("A", "exists"),
+        ("b", "exists"),
+    ] {
+        assert_eq!(tab.refused("session.create", from_open(name)), code);
+    }
+    assert_eq!(states(&mut tab), before);
+    let now = tab.ask("hello", json!({}));
+    assert_eq!(now["session"]["id"], hello["session"]["id"]);
+    assert_eq!(open(&now), open(&hello));
+    assert!(!tab.names().iter().any(|name| name.contains("updated")));
+}
+
+/// Without permission, which root would not notice.
+#[cfg(unix)]
+#[test]
+fn a_session_that_cannot_be_written_makes_nothing() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    const NOBODY: u32 = 65_534;
+    let place = Place::new();
+    place.write("a.json", "[1]");
+    let place = place.start(&["--session", "a", "a.json"]).stop();
+    let mut command = Program::command();
+    let top = place.data().parent().expect("a folder").to_owned();
+    if fs::metadata(&top).expect("the folder").uid() == 0 {
+        let mut waiting = vec![top];
+        while let Some(path) = waiting.pop() {
+            chown(&path, Some(NOBODY), Some(NOBODY)).expect("another owner");
+            if path.is_dir() {
+                let entries = fs::read_dir(&path).expect("a folder").flatten();
+                waiting.extend(entries.map(|entry| entry.path()));
+            }
+        }
+        command.uid(NOBODY).gid(NOBODY);
+    }
+    let sessions = place.folders().sessions;
+    let args = ["--port", "0", "--session", "a"];
+    let program = Program::spawn(place, &args, &mut command, Stdio::null());
+    let (mut tab, hello) = program.greeted_tab();
+    let set = |mode| fs::set_permissions(&sessions, fs::Permissions::from_mode(mode));
+    set(0o500).expect("other bits");
+    let code = tab.refused("session.create", from_open("b"));
+    set(0o700).expect("other bits");
+    assert_eq!(code, "write_failed");
+    let now = tab.ask("hello", json!({}));
+    assert_eq!(now["session"], hello["session"]);
+    assert_eq!(open(&now), ["a.json"]);
+    let left = fs::read_dir(&sessions).expect("the folder").count();
+    assert_eq!(left, 1, "something is left of the new session");
+    tab.ask("session.create", from_open("b"));
+}
+
+/// Copying can take long. It ends with the tab that has asked for it.
+#[test]
+fn a_copying_that_is_cut_off_leaves_nothing() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    let place = Place::new();
+    place.write("a.json", "[1]");
+    let server = place.start_with(
+        &["--session", "one", "a.json"],
+        Hooks {
+            copy_gate: Some(gate.clone()),
+            ..Hooks::default()
+        },
+    );
+    let mut tab = server.tab();
+    let file = drop_file(&server, &mut tab, "x.jsonl", "1\n2\n");
+    let mut asker = server.tab();
+    asker.send("session.create", from_open("two"));
+    wait_until("the copying", || gate.waiting() == 1);
+    // The others work on, and close the file that is being copied.
+    let view = tab.view(&file);
+    tab.window(&view, json!({ "number": 1 }), 1, 1);
+    drop(asker);
+    wait_until("the end of the new session", || {
+        all_in(&server.place.folders().sessions).len() == 1
+    });
+    assert_eq!(gate.waiting(), 0);
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["session"]["name"], "one");
+    assert_eq!(open(&hello), ["a.json", "x.jsonl"]);
+    // The next one goes through, with a file less.
+    let request = tab.send("session.create", from_open("two"));
+    wait_until("the copying", || gate.waiting() == 1);
+    let mut other = server.tab();
+    other.ask("file.close", json!({ "file": file["id"] }));
+    let path = shown_path(&server.path("late.json"));
+    fs::write(server.path("late.json"), "[1]").expect("it is written");
+    other.open(&path);
+    gate.open();
+    assert_eq!(tab.answer(request)["session"]["name"], "two");
+    let state = state_in(&folder_of(&server.place, "two"));
+    assert_eq!(names_in(&state), ["a.json", "late.json"]);
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(open(&hello), ["a.json", "late.json"]);
 }
