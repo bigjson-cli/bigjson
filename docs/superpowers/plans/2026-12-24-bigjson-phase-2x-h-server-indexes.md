@@ -101,17 +101,21 @@ Further decisions:
 
 - **What a filter keeps.** Its test has a place for the reader and not the reader itself. So whoever ends the indexes of a file takes all readers back at once, also those of kept results, and no `Passes::forget` is needed when a session is made from open files: the open filters go on.
 - **One `FieldIndexes` for each folder and container.** All that are open are known in one place, also those that only a thread at its last chunk still holds. Opening one that is still held gives the same one. A session is left, and its lock given back, when none of its own is held any more.
-- **A file that has changed on the disk and was not read again** gets no answer from its indexes, and nothing is built: they are about the file as it was.
+- **A file that has changed on the disk and was not read again** gets no answer from its indexes, and nothing is built: they are about the file as it was. The open file itself remembers the change, so a container that is asked for later, and a session that is made from the open files, begin with it.
+- **A change that nobody has noticed yet.** A build reads whatever is there and seals it for the file as it was opened. So when a build has ended, was stopped or was dropped, and has added chunks, the file is compared with the opened one before anything is `ready`. The same, or more at its end, is fine. Otherwise the field files of the container are deleted. What remains: the program is killed between the change and the comparison, or a thread of a dropped pass ends its last chunk after the comparison, and later the file gets the same bytes and the same time again. To close it, the library would have to compare the file before it seals each chunk.
+- **A copy in the session that differs from the open file in anything but its time** gets no index of what is open: the build says at once that the file has to be reloaded. A copy that is only longer is refused, too.
 - **A stopped index goes on after a new start.** The state of a session has the fields and not whether the user has stopped one.
 - **An index that is too large** is shown as `failed` until the file is closed, and is not remembered.
-- **An index on a container that has become too small** stays in the state, and is neither built nor listed.
+- **An index on a container that has become too small** stays in the state, and is neither built nor listed: the list can be large in the next version of the file. As soon as that is found out, it gives its turn back and its files are deleted, because no page shows them.
 - **Damage** is looked for when a filter has ended: then the indexes hold fewer chunks than before. It is repaired once for each container of an open file.
 - **Whether old indexes can be deleted is tried out first,** with a file of its own in each folder. `IndexFolder::clear` gives a folder up also when it fails, so without this a refused `index.rebuild` would cost the indexes that are there.
 - **What was found out belongs to one state.** Each answer about open indexes carries a number that changes when they are taken back, so a thread that has looked at the disk before a switch changes nothing after it.
-- **An index that the session does not name** is deleted when the indexes of its container are opened. A crash can leave one between the making of its files and the writing of the state, and nobody else would give back its room.
+- **An index that the session does not name** is deleted when the indexes of its container are opened. When the session names none for the file, all are deleted before the file is opened. When it names only those of other lists in the document, the rest go when somebody filters their list or asks for its indexes: the name of a folder does not say which list it is for. A crash can leave one between the making of its files and the writing of the state, and nobody else would give back its room.
 - **A changed file: first the passes end, then the pages hear of it.** It was the other way round (`src/files/watch.rs`), so a filter that a page opened on hearing of the change could be ended without a last count. It failed in 5 of 100 runs of `a_changed_file_gets_new_indexes`, and in none of 100 since.
 - **The names of a list** that is indexed are looked for after the answer to `index.create`: that can read much of a document.
 - **The end of a build in line.** `index.updated` has a topic of its own for tabs that read slowly: a newer event takes the place of an older one, but one that says that nothing is being built any more gives way only to another such one.
+- **The answer to `index.rebuild` comes before the old build has ended.** The answer goes out in the step in which the new file takes the place of the old one, so that no event about the new one comes before it. The old build then ends within the chunk it is at. `rebuilding_during_a_build` failed now and then because it opened its gate in between; it waits for the first chunk of the new build now.
+- **An index of a list is `ready` after a new start only with all its chunks.** Only the last chunk of a file of lines is never kept.
 - **`indexes` of a file** is what lies on the disk, with the part that serves all fields, as in `storage.get`.
 
 ## Measured
@@ -132,9 +136,23 @@ On a cloud machine with 4 virtual cores (Intel Xeon, 2.1 GHz; three threads work
 
 **Filters without an index are as fast as before.** Five filters on 1 GB, without a session, the median of five runs each, the start commit against this branch: 132 and 132 ms (`level == "error"`), 748 and 736, 742 and 748, 119 and 121, 160 and 160. The first version was up to six times slower: a value that lets go of the condition when it is dropped was made and dropped for each record. `a_thread_keeps_a_condition_through_a_walk` (`src/session/filter.rs`) fails with that.
 
+After the review, once more with 400 MiB of events and filters that test every record, 26 rounds in turn. The review had measured 3 to 6% more time on another machine. Here the runs of one program differ by much more than that, so this neither confirms nor refutes it. Medians of the processor time of all threads, in ms:
+
+| Filter | Start commit | Reviewed | With one question less for each record |
+|---|---|---|---|
+| `latency_ms > 900` | 1767 | 1789 | 1767 |
+| `level != "info"` | 1436 | 1430 | 1447 |
+| `level == "info" and "lock"` | 199 | 199 | 206 |
+
+## Tests that say nothing on some machines
+
+`an_index_that_cannot_be_deleted_is_no_index` needs root, because only root can give a file to another user. Elsewhere it prints `This test needs root` and passes.
+
 ## How the rules were tried
 
 29 rules were broken by hand, one at a time, in a copy of the repository, among them: two builds at a time, readers that are taken back, one open index for a folder, the room that comes back in each of three ways, the pause of a changed file, the wait for builds at a switch, damage that is repaired once, the order of what is refused, and the clearing for another kind. 26 were seen by a test at once. For two more, tests were added: the pause (`a_list_in_a_changed_file_is_read`) and the wait for the index of a document (`a_list_in_a_changed_document_is_indexed_again`, by a gate). A link in the place of a probe is guarded twice, and seen when both guards are gone.
+
+After the review, 16 more. 13 were seen by a test. Three are guarded twice, so no test fails when only one guard is broken: that a container which is asked for later knows of the change on the disk, that a session made from the open files does, and that growth wakes the builds. The first two are also caught by the comparison at the end of a build, the third by the end of the index of the records. The tests of the first two failed before the comparison was there.
 
 In Chromium, on the release program with the file above and a second one of 400 MiB. This was before the mend of the speed that "Measured" names, so counts without an index took longer than they do now. A slow count offered `Index 2 fields`; that asked for a session, and both fields were built after it, with their progress in the drawer. `Stop` left both at 3%; `Go on` went on; with the other file on the screen, the row of the first one said `indexing level 4%`. After that `level != "info" and path matches …` took 0.7 s, with `· index` and its tooltip. The storage dialog said 375 MB, as the disk did. `Delete` and `Rebuild all…` did what they say. No error in the console.
 
