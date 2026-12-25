@@ -123,7 +123,7 @@ impl<'t> Facts<'t> {
                     self.test(part, place);
                 }
             }
-            Tree::Not(inner) | Tree::Group(inner) => self.test(inner, place),
+            Tree::Not(inner) | Tree::Rest(inner) | Tree::Group(inner) => self.test(inner, place),
             Tree::Literal(Literal::String(text)) => {
                 self.search(place);
                 self.mark(text, false);
@@ -139,7 +139,7 @@ impl<'t> Facts<'t> {
     /// A node where a value is expected.
     fn value(&mut self, tree: &'t Tree, place: Place) {
         match tree {
-            Tree::Or(_) | Tree::And(_) | Tree::Not(_) => self.test(tree, place),
+            Tree::Or(_) | Tree::And(_) | Tree::Not(_) | Tree::Rest(_) => self.test(tree, place),
             Tree::Group(inner) if inner.is_value() => self.value(inner, place),
             Tree::Group(inner) => self.test(inner, place),
             Tree::Compare(_, left, right) => {

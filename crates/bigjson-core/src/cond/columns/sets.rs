@@ -34,6 +34,15 @@ impl Sets {
         }
     }
 
+    /// True where the result is false or unknown, false where it is true.
+    pub(super) fn rest(self) -> Self {
+        Self {
+            can_be_true: either(&self.can_be_false, &self.can_be_unknown),
+            can_be_unknown: vec![0; self.can_be_true.len()],
+            can_be_false: self.can_be_true,
+        }
+    }
+
     /// `and`, for every choice of a result from each side.
     pub(super) fn and(&self, other: &Self) -> Self {
         Self {
@@ -90,4 +99,28 @@ impl Sets {
 
 fn is_empty(bits: &[u64]) -> bool {
     bits.iter().all(|&word| word == 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One record for each combination of possible results, and one that was not read.
+    #[test]
+    fn a_rest_of_sets() {
+        let has = |result: usize| {
+            let records = (0..8).filter(|bits| bits >> result & 1 == 1);
+            vec![records.fold(0, |word, record| word | 1 << record)]
+        };
+        let sets = Sets {
+            can_be_true: has(0),
+            can_be_false: has(1),
+            can_be_unknown: has(2),
+        };
+        let (yes, no, unknown) = (has(0)[0], has(1)[0], has(2)[0]);
+        let rest = sets.rest();
+        assert_eq!(rest.can_be_true, [no | unknown]);
+        assert_eq!(rest.can_be_false, [yes]);
+        assert_eq!(rest.can_be_unknown, [0]);
+    }
 }

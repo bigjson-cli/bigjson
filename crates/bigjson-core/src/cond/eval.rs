@@ -259,6 +259,7 @@ impl<'a> Place<'_, 'a> {
         match logic {
             Logic::Test(test) => self.test::<O>(test),
             Logic::Not(inner) => !self.logic::<O>(inner),
+            Logic::Rest(inner) => (!self.logic::<O>(inner).is_true()).into(),
             Logic::Any(parts) => self.join::<O>(parts, Truth::False, Truth::or),
             Logic::All(parts) => self.join::<O>(parts, Truth::True, Truth::and),
         }
@@ -723,6 +724,7 @@ mod tests {
     use crate::cond::parse;
     use crate::cond::program::program;
     use crate::cond::stand_in::StandIn;
+    use crate::cond::tree::Tree;
     use crate::cond::watch::ASKED;
     use crate::formats::Format;
     use crate::limits::CHUNK_BYTES;
@@ -784,6 +786,49 @@ mod tests {
             assert_eq!(result(part, "{"), value, "{part}");
             assert_eq!(result(&format!("not {part}"), "{"), !value, "not {part}");
         }
+    }
+
+    /// Design spec, section 8b: a stage and its rest are all of the parent, and no record
+    /// is in both. That is not `not (…)`.
+    #[test]
+    fn a_rest_is_true_where_the_condition_is_not() {
+        use Truth::{False, True, Unknown};
+        let too_large = Subject {
+            content: Content::TooLarge {
+                bytes: crate::limits::TESTED_RECORD_MAX_BYTES + 1,
+            },
+            number: Some(1),
+            key: None,
+        };
+        let field = r#"level == "error""#;
+        for (condition, subject, truth, negated, rest) in [
+            (field, subject(br#"{"level":"error"}"#), True, False, False),
+            (field, subject(br#"{"level":"info"}"#), False, True, True),
+            (field, subject(b"{"), Unknown, Unknown, True),
+            (r#""panic""#, subject(b"{ panic"), True, False, False),
+            (field, too_large, Unknown, Unknown, True),
+            (r#""panic""#, too_large, Unknown, Unknown, True),
+        ] {
+            assert_eq!(test_subject(condition, &subject), truth, "{condition}");
+            let not = format!("not ({condition})");
+            assert_eq!(test_subject(&not, &subject), negated, "{condition}");
+            let tree = parse::<Core>(condition).expect("it compiles");
+            let tree = Tree::Rest(Box::new(tree));
+            let found = test::<Core>(&program::<Core>(&tree), &subject, &Cancel::new());
+            assert_eq!(found.expect("it goes on").truth, rest, "{condition}");
+        }
+    }
+
+    /// A signal makes tests unknown, and that must not make a rest true.
+    #[test]
+    fn a_rest_that_is_stopped_has_no_result() {
+        let tree = parse::<Core>("a == 1").expect("it compiles");
+        let tree = Tree::Rest(Box::new(tree));
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let long = format!("{{\"a\":\"{}\"}}", "x".repeat(4 * CHUNK_BYTES as usize));
+        let found = test::<Core>(&program::<Core>(&tree), &subject(long.as_bytes()), &cancel);
+        assert!(matches!(found, Err(Error::Cancelled)));
     }
 
     #[test]
