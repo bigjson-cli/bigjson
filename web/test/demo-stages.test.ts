@@ -623,6 +623,12 @@ it('a tree comes back', async () => {
   ]);
 });
 
+it('a tree without a free id takes no stage', async () => {
+  const { tab } = start([work([place([], { stages: [kept(2 ** 32 - 1, 'a')] })])]);
+  await expect(add(tab, 'b')).rejects.toEqual(refusal('stage_refused', expect.any(String)));
+  expect(await treeOf(tab)).toEqual([{ id: 2 ** 32 - 1, text: 'a' }]);
+});
+
 it('a tab that is behind brings nothing back', async () => {
   const stages = [kept(1, 'n > 1'), kept(2, 'n > 2', { parent: 1 })];
   const behind = place([], { stages, stage: 2 });
