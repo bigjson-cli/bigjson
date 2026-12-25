@@ -18,6 +18,15 @@ Plans: `docs/superpowers/plans/` (phase 2: `2026-12-23-bigjson-phase-2-filter.md
 
 ## In flight
 
+**Phases 2y and 2z are being built, side by side** (started on 2026-12-25).
+
+- **2y, queries** (spec section 11a): exports through a query in a language of bigjson's own that looks like JavaScript, as JSONL, JSON, CSV or TSV, also from the command line. Plan: `docs/superpowers/plans/2026-12-25-bigjson-phase-2y-queries.md`, 17 packages in 6 waves.
+- **2z, stages** (spec section 8b): filters on filters as a tree, with "the rest". Plan: `docs/superpowers/plans/2026-12-25-bigjson-phase-2z-stages.md`, 8 packages in 6 waves.
+- The owner approved both sections and took every default of both plans on 2026-12-25; the answers stand in the plans as "Decided by the owner on 2026-12-25". Both plans were reviewed by independent readers until they approved (pull requests 80 and 81).
+- **Order:** s1, s2, s3 of 2y; then s1 and s2 of 2z from a `main` with s2 of 2y, while a1, c, d1, e1, f1a of 2y run (a2 and b may follow them); then everything else of both. Both j packages change the README: one after the other. Package q of 2z comes last, after both j.
+- **Running now: wave 1 of 2y** from `main` at `a29008e`: s1 (branch `claude/p2y-s1-reference`), s2 (`claude/p2y-s2-seams`), s3 (`claude/p2y-s3-engine`). s1 and s3 both add `web/test/queries/engine.ts` with equal bytes: compare the two before the second is merged.
+- The briefs for the packages follow the pattern of phase 2x (the first three stand in the sessions' first messages). A branch `claude/query-export-spec` on the remote is a leftover of the coordinator and can be deleted; it holds nothing that `main` lacks.
+
 **Phase 2x is built and merged.** All eleven packages and one repair are in `main`, every session is archived. Checks on the last head, which is `main` (Linux, Chromium only): fmt and clippy clean, 1,498 Rust tests, in `web/` check, typecheck, build, 1,514 tests, 18 contract tests, 73 end-to-end tests. Each row of the plan's "Acceptance" has a result in the task list of `j` (`docs/superpowers/plans/2026-12-24-bigjson-phase-2x-j-joining.md`).
 
 **Waits for the owner:**
