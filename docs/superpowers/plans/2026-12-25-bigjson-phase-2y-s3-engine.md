@@ -23,7 +23,7 @@ Files: new `web/test/queries/engine.ts` (the bytes of "Seams"), new `web/test/qu
 - **A part counts when it was worked out**, and not when it only stands in the text. To reach each part, each random query is made for one of them.
 - **Random queries give at least two different lines and at most 6,000 bytes**, so that each one tests something and the file stays small.
 - **The records in the file are texts**, as in the cases (L14), because that is what the engine and both implementations get.
-- **The numbers stay below 2^53, small fractions such as `1e-7` are in.** The pitfall of the plan also names `1e21`; L15 and two named tests exclude it. The coordinator was asked.
+- **The numbers stay below 2^53, small fractions such as `1e-7` are in.** The pitfall of the plan also names `1e21`; L15 and two named tests exclude it. The coordinator was asked and agrees; `1e21` becomes a case of s1.
 
 ## Task 1: the generator
 
