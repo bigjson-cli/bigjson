@@ -1,6 +1,6 @@
 # bigjson: hand-off
 
-Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 6, the last of phase 2x, is `df2c5a1b58576c19c6d08395326f0831c02fed55` (plus this file and five lines of the spec).
+Written 2026-12-24 (UTC), last brought up to date 2026-12-25 18:10 UTC. Repository `nullseal/bigjson`. `main` after wave 6, the last of phase 2x, is `df2c5a1b58576c19c6d08395326f0831c02fed55` (plus this file and five lines of the spec).
 
 ## Where things stand
 
@@ -11,6 +11,7 @@ Written 2026-12-24 (UTC). Repository `nullseal/bigjson`. `main` after wave 6, th
 | 2 Filter | merged (last follow-up: pull request 50). No acceptance report yet. |
 | 2h Load files (`--from-file`, `--from-dir`, `--from-pipe`, close and find files in the page) | merged (pull requests 48, 52) |
 | 2x Sessions and field indexes | design and plan merged (pull request 51); waves 1 to 3 merged (`s`: pull requests 54, 55; `c`, `w`, `a`, `b`: 57 to 60; `f`, `g`, `e1`, `d`: 62 to 65; `e2`: 67; repair 1: 69; `h`: 70; `j`: 72). Phase 2x is built; what is left waits for the owner. |
+| 2y Queries, 2z Stages | being built: 7 of 25 packages merged, 4 in open pull requests, the coordinator paused on 2026-12-25 (see "In flight") |
 | 3 Editing, 4 Schema check, 5 Hardening | not planned, not started |
 
 Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md` (with the Conditions reference and the UI reference beside it).
@@ -23,12 +24,52 @@ Plans: `docs/superpowers/plans/` (phase 2: `2026-12-23-bigjson-phase-2-filter.md
 - **2y, queries** (spec section 11a): exports through a query in a language of bigjson's own that looks like JavaScript, as JSONL, JSON, CSV or TSV, also from the command line. Plan: `docs/superpowers/plans/2026-12-25-bigjson-phase-2y-queries.md`, 17 packages in 6 waves.
 - **2z, stages** (spec section 8b): filters on filters as a tree, with "the rest". Plan: `docs/superpowers/plans/2026-12-25-bigjson-phase-2z-stages.md`, 8 packages in 6 waves.
 - The owner approved both sections and took every default of both plans on 2026-12-25; the answers stand in the plans as "Decided by the owner on 2026-12-25". Both plans were reviewed by independent readers until they approved (pull requests 80 and 81).
-- **Order:** s1, s2, s3 of 2y; then s1 and s2 of 2z from a `main` with s2 of 2y, while a1, c, d1, e1, f1a of 2y run (a2 and b may follow them); then everything else of both. Both j packages change the README: one after the other. Package q of 2z comes last, after both j.
-- **Wave 1 of 2y is merged** (pull requests 85, 86, 87): the outputs of a JavaScript engine (s3), the Queries reference with 801 cases (s1), the seams (s2). Checks on `main` at `de22ae3` (Linux, Chromium only): fmt and clippy clean, 1,533 Rust tests, in `web/` check, typecheck, build, 1,716 tests, 18 contract tests, 73 end-to-end tests. Nothing new works yet: queries and the new export fields answer `internal`, "This version of bigjson cannot do this yet."
-- **The Queries reference wins over the plan's "The language"**: its review settled points the plan left open (the order of errors inside a function, symbols that fit nowhere, whole numbers beyond 64 bits, `Number` of a text by its digits, `-0`). An evaluator a reviewer wrote from the reference alone agrees with the cases, and Node with the 275 cases marked for JavaScript. Not yet tried: the patterns of the cases against Rust's `regex` crate.
-- **Running now, from `main` at `de22ae3`:** of 2y a1 (`claude/p2y-a1-parser`), c (`claude/p2y-c-forms`), d1 (`claude/p2y-d1-ordered`), e1 (`claude/p2y-e1-words`), f1a (`claude/p2y-f1a-demo-language`); of 2z s1 (`claude/p2z-s1-seams`). Next: s2 of 2z once its s1 is merged; a2 of 2y once a1 is merged, b once a1, c and d1 are; d2 and f2 of 2y once the seams of 2z are in.
-- For the briefs of later packages: marks of unused items are `expect(dead_code)` only where the owner of a file is the first user, else `allow`; three `diff` blocks of the 2z plan (`web/src/savestate.ts`, `web/src/files.ts`, `fitted` in `saved_sessions/content.rs`) show the text before the seams of 2y and must keep `query`; b warms the patterns up once with an unlimited `Watch` (the first use of a pattern costs 4,096 units) and asks `is_spent` before it trusts a result; d2 replaces the refusal in `Step::of`; f1b takes away the demo's refusals in `handlers/export.ts` and `handlers/prefs.ts` but keeps the guard for the key `queries`.
-- The briefs for the packages follow the pattern of phase 2x (the first three stand in the sessions' first messages). A branch `claude/query-export-spec` on the remote is a leftover of the coordinator and can be deleted; it holds nothing that `main` lacks.
+- **Order:** s1, s2, s3 of 2y; then s1 and s2 of 2z from a `main` with s2 of 2y, while a1, c, d1, e1, f1a of 2y run; then everything else of both. Both j packages change the README: one after the other. Package q of 2z comes last, after both j.
+- **The Queries reference wins over the plan's "The language"** (`docs/superpowers/specs/2026-12-25-bigjson-queries-reference.md`, 951 cases beside it and an equal copy in `crates/bigjson-core/tests/queries/cases.json`). Two repairs settled double readings (pull requests 92, 95); section 16.1 says where patterns differ in the demo.
+
+### State on 2026-12-25, 18:10 UTC: the coordinator paused here at the owner's word
+
+**Merged** (7 of 25 packages): of 2y s3, s1, s2 (pull requests 85, 86, 87), e1 words of `bigjson export` (89), c forms of an output (91), f1a the language in the demo server (90), two repairs of the reference (92, 95); of 2z s1 seams in Rust (93). `main` is `1e34819` plus this file. Last full checks on a merged tree (2z s1 merged with `main`, Linux, Chromium only): fmt and clippy clean, 1,611 Rust tests, 1,767 web tests, 18 contract tests, 73 end-to-end tests. Nothing new works for a user yet, except the button "Next stage", off, once s2 of 2z is in.
+
+**Open pull requests. Each is built, reviewed on Opus and mended; what is left is named.** Merge with a merge commit when the named check is green.
+
+| Pull request | Package, branch, head | Left to do |
+|---|---|---|
+| 94 | 2y d1 ordered outputs, `claude/p2y-d1-ordered`, `8ff1312` | Review points all mended (a standstill with a line of 64 MiB + 1, memory counted by length). On the head merged with `main`: fmt, clippy clean, 1,647 Rust tests, 18 contract tests. **Owed: the end-to-end run** (the coordinator's run built the program before the page, so it proves nothing). |
+| 96 | 2y a1 parser, `claude/p2y-a1-parser`, `5aee404` | Review points all mended by the session's report (1,649 Rust tests there). **Owed: the coordinator's own run** of fmt, clippy and `cargo test --workspace --no-fail-fast` on the head merged with `main`, and `web/test/limits.test.ts`. |
+| 97 | 2z s2 seams in the page, `claude/p2z-s2-page-seams`, `b7c5c3a` | Review points all mended by the session's report (1,810 web tests, 73 end-to-end there). **Owed: the coordinator's own run** of the page checks and the end-to-end tests. |
+| 98 | 2z a chain as one text, `claude/p2z-a-chain`, `af3817a` | **Owed: the review** (it was running when this was written; its result is not in this file) **and the coordinator's run** of the Rust checks. |
+
+The sessions of these four are alive and take must-fixes by `send_message`: a1 `session_01QSYr17U43xZepd7ZTYZRVe`, d1 `session_01QSYr15soF6xS9FncMoMTey`, 2z s2 `session_01QSYr17dWaX2xjbyxd5gZ9a`, 2z a `session_01QSYr16xZH3ev6eDrt5v31i`. They report to the old coordinator session; a new coordinator names itself in its first message to them, or archives them and sends mends through a repair session.
+
+**Then start, each from the `main` that has what it needs** (models and branches in the plans' maps):
+- after a1: a2 (analysis). After a1 and d1 (c is in): b (running queries).
+- after s2 of 2z: d2 (history), f2 (query field), f1b (demo requests) of 2y, and w (tab state) of 2z.
+- after a of 2z: b of 2z (server and session).
+- later, by the maps: f3 and d3, then e2, the two j one after the other, then q of 2z.
+- **The briefs** follow the pattern of the first messages of the sessions above. What each later package must be told stands in `docs/superpowers/plans/2026-12-25-bigjson-phases-2y-2z-notes-for-later-packages.md`: read the lines of a package before its brief is written.
+
+**Decided by the coordinator in this stretch** (in the reference unless said):
+- `$.map typeof` is `Use is(x, "string") in place of typeof` (6, 12); `$.map(r => r.= 1)` is `Expected a name after "."` (12, 13); `$.map(r => is.a)` is `Unknown function "is.a".` (11, 15) without a hint. Both sides do so.
+- Three new limits: a table has at most 10,000 columns; the joined names of its columns at most 4 MiB; one pattern of a query at most 8 KiB as written. Without them a query of 256 KiB took up to 3.9 GB for its columns and 1.7 GB for one pattern. The Rust side has all three (pull request 96). The demo has only the first: f1b adds the other two.
+- The CSV guard marks exactly `= + - @`. Whether tab and carriage return join them is the owner's to say.
+
+**Owed, not started:**
+- Cases in the reference for the three readings and the three limits. The number of cases is pinned in `crates/bigjson-core/tests/queries_files.rs`, in tests of a1 and in `web/test/`, and the demo fails five classes that a reviewer found (in the notes, under f1b), so the cases come with or after f1b.
+- **A fault in what users have today:** a very long pattern in a FILTER (such as `\W1` 87,000 times) takes about a second and up to 1.7 GB before it is refused, because the limit of the `regex` crate does not bound its first step. `cond/pattern.rs`, `Pattern::new`; a limit on the length of a pattern as in queries would end it, with a line in the Conditions reference. Nobody writes such a text by hand.
+- Valid but heavy patterns: 16 of `/\pL…/i` with 200 repeats each compile in 1.8 s and 183 MiB. a2 analyses at each key, so it must keep compiled patterns between two analyses, and d3 must run the analysis on a work thread where a newer one replaces an older one.
+- Three tests that fail now and then, each a fault of the test: `files::indexes::tests::a_reader_can_be_taken_back` (`crates/bigjson/src/files/indexes.rs:2345` asserts right after a close while a thread may still hold the index), `two_pipes_in_one_session` (`crates/bigjson/tests/start.rs:700` waits for one file and expects two gone), `a_later_field_joins_the_build` (`crates/bigjson/tests/indexes.rs`, in optimized builds). One repair for the three.
+- `is(x, "url")` in the demo is quadratic (`web/src/demo/evaluate.ts`: 100 KB take 7 s).
+
+**How the checks are run, and what went wrong here:**
+- The program takes the built page in when it is compiled (`crates/bigjson/build.rs` reads `web/dist`). So: `npm run build` in `web/` FIRST, then `cargo build --release -p bigjson -p xtask`, then `npm run contract` and `npm run e2e -- --trace off --project=chromium`. In the other order every end-to-end test times out after 20 s.
+- One build folder for one checkout. Cargo gave two checkouts of this workspace the same artifact names, and a reviewer saw the binary of a scratch copy run for another worktree. Either a `CARGO_TARGET_DIR` for each, or `cargo clean -p bigjson -p bigjson-core -p xtask` before a run.
+- `cargo test --workspace --no-fail-fast`, or one of the three flaky tests hides every test group behind it. Read exit codes, not the last line of output.
+- One heavy job at a time on the coordinator's machine (4 cores, 15 GiB): three reviews and a check run together, with one probe that took gigabytes, restarted it. Web tests (`scroller`, `marks`, session tests) time out under load; repeat a failing one alone before it is called a fault.
+- Reviewers get limits in their brief: memory and time on every probe, their own build folders, no full suites.
+
+- For the briefs of later packages, kept from before: marks of unused items are `expect(dead_code)` only where the owner of a file is the first user, else `allow`; b warms the patterns up once with an unlimited `Watch` (the first use of a pattern costs 4,096 units) and asks `is_spent` before it trusts a result; d2 replaces the refusal in `Step::of`; f1b takes away the demo's refusals in `handlers/export.ts` and `handlers/prefs.ts` but keeps the guard for the key `queries`.
+- A branch `claude/query-export-spec` on the remote is a leftover of the coordinator and can be deleted; it holds nothing that `main` lacks.
 
 **Phase 2x is built and merged.** All eleven packages and one repair are in `main`, every session is archived. Checks on the last head, which is `main` (Linux, Chromium only): fmt and clippy clean, 1,498 Rust tests, in `web/` check, typecheck, build, 1,514 tests, 18 contract tests, 73 end-to-end tests. Each row of the plan's "Acceptance" has a result in the task list of `j` (`docs/superpowers/plans/2026-12-24-bigjson-phase-2x-j-joining.md`).
 
