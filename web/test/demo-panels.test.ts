@@ -14,7 +14,11 @@ it('preferences are kept while the server runs', async () => {
   expect(await ask('prefs.get', {})).toMatchObject({ theme: null, wrap: false, colours: true, depth: 2 });
   await ask('prefs.set', { key: 'theme', value: 'light' });
   await ask('prefs.set', { key: 'depth', value: null });
-  expect(await ask('prefs.get', {})).toMatchObject({ theme: 'light', depth: null });
+  await ask('prefs.set', { key: 'queryUse', value: '$.map(r => r)' });
+  expect(await ask('prefs.get', {})).toMatchObject({
+    ...{ theme: 'light', depth: null, history: [] },
+    queries: [{ text: '$.map(r => r)', starred: false }],
+  });
   // Another tab of the same server sees them, another server does not.
   expect(await connect(server).ask('prefs.get', {})).toMatchObject({ theme: 'light' });
   expect(await connect().ask('prefs.get', {})).toMatchObject({ theme: null });

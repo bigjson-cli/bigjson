@@ -798,3 +798,51 @@ describe('exports and previews', () => {
     expect((await tab.ask('export.preview', settings)).text).toMatch(/^n,late\r\n/);
   });
 });
+
+it('queries have a history', async () => {
+  const tab = open(new DemoServer({ samples: [] }));
+  const shown = async (key: 'history' | 'queries' = 'queries') =>
+    (await tab.ask('prefs.get', {}))[key].map(
+      ({ text, starred }) => text.slice(0, 20) + (starred ? '*' : ''),
+    );
+  const use = (value: string) => tab.ask('prefs.set', { key: 'queryUse', value });
+  const star = (text: string, starred: boolean) =>
+    tab.ask('prefs.set', { key: 'queryStar', value: { text, starred } });
+
+  // The same text as a filter and as a query: two lists, one star.
+  await tab.ask('prefs.set', { key: 'historyUse', value: 'a' });
+  for (const text of ['a', 'b', ' ', '']) await use(text);
+  await star('a', true);
+  await star('x', true);
+  expect(await shown()).toEqual(['b', 'a*']);
+  expect(await shown('history')).toEqual(['a']);
+  await use('a');
+  expect(await shown()).toEqual(['a*', 'b']);
+
+  for (let n = 0; n < 201; n++) await use(`${n}`);
+  const long = await shown();
+  expect([long.length, long[0], long.at(-2), long.at(-1)]).toEqual([201, '200', '1', 'a*']);
+  await tab.ask('prefs.set', { key: 'queryClear', value: {} });
+  expect(await shown()).toEqual(['a*']);
+  expect(await shown('history')).toEqual(['a']);
+  await star('a', false);
+
+  // 2 MiB together, 256 KiB each.
+  const text = (letter: string) => letter.repeat(MOST);
+  await expect(use(`${text('é').slice(0, MOST / 2)}x`)).rejects.toMatchObject({
+    ...{ code: 'query', message: 'This query is too long' },
+  });
+  expect(await shown()).toEqual(['a']);
+  const letters = async () => (await shown()).map((one) => one[0] + (one.endsWith('*') ? '*' : ''));
+  for (const letter of 'bcdefghij') await use(text(letter));
+  expect(await letters()).toEqual([...'jihgfedc']);
+  for (const letter of 'cdefghij') await star(text(letter), true);
+  await expect(use('k')).rejects.toMatchObject({
+    ...{ code: 'query', message: 'The query history is full. Remove a starred query first.' },
+  });
+  await use(text('c')); // one with a star needs no more room
+  expect(await letters()).toEqual(Array.from('cjihgfed', (letter) => `${letter}*`));
+  // The filters have their own room.
+  await tab.ask('prefs.set', { key: 'historyUse', value: 'b' });
+  expect(await shown('history')).toEqual(['b', 'a']);
+});

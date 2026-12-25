@@ -108,7 +108,7 @@ export class DemoServer {
   readonly indexing: IndexingOptions | undefined;
   readonly indexableFrom: number;
   readonly startedAt = Date.now();
-  /** Those of the user. While a session is open, the history is its own. */
+  /** Those of the user. While a session is open, the histories are its own. */
   readonly prefs: Prefs = {
     ...{ theme: null, wrap: false, colours: true, depth: 2, stripFolded: false },
     history: [],

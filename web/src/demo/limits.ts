@@ -98,6 +98,12 @@ export const QUERY_FIELDS = 1_000;
 /** Queries that the history keeps, starred ones not counted: QUERY_HISTORY_MAX. */
 export const QUERY_HISTORY_MAX = 200;
 
+/**
+ * Most that the texts of that history take together (design spec, section 12). Less than for
+ * filters, so that both fit into a message when every character needs an escape.
+ */
+export const QUERY_HISTORY_BYTES = 2 * MIB;
+
 /** Records of a view that a preview looks at: PREVIEW_RECORDS_MAX. */
 export const PREVIEW_RECORDS = 1_000;
 
