@@ -35,15 +35,15 @@ Commit: `fix: save the state of a log that stops growing`
 
 Commit: `test: wait for the number of the record on top`
 
-## Task 3: the page during a build and after Rebuild
+## Task 3: the page during a build
 
 | Test (`test/indexpanel.test.ts`) | Input | Result |
 |---|---|---|
 | **+** `the amount follows a build` | `index.updated` with more bytes, the state unchanged | the footer rises by them; no further `storage.get` until a state changes |
-| **+** `a rebuild counts the filter again` | `Rebuild`; the count ends without the index; then `ready` | the view is opened once more, at its place |
-| **+** `a rebuild counts nothing for nothing` | the filter reads no indexed field; no filter; the count had the index | no request |
 
-Two commits: `fix: let the amount in the drawer follow a build`, `fix: count the filter again when a rebuild is done`
+Commit: `fix: let the amount in the drawer follow a build`
+
+The count after `Rebuild` is not mended: see "Decisions".
 
 ## Task 4: the banner of a file that changed since the session was used
 
@@ -82,6 +82,42 @@ Commit: `docs: describe sessions and indexes in the README`
 
 The program in a browser, by hand; every row of "Acceptance"; what ran in which browser.
 
-## Decisions left to the package
+## Faults found by these tests, and mended
 
-The plan leaves none to j. Decisions made on the way are added here.
+Each is a commit of its own, with a test that failed first.
+
+| What was wrong | File | Test |
+|---|---|---|
+| The dialog `Sessions` gave the focus to its list only with the answer to its first question. When the files of a switch arrived in between, it had asked twice, and the arrow keys did nothing. | `web/src/sessionspanel.ts` (f) | `the list takes the focus also when it was asked for twice` |
+| `Find it…`: a path that was typed or pasted before the folder of the missing file was listed was overtaken by the list of the start folder, and selected nothing. | `web/src/openfiles.ts` (1e, f) | `a path that is typed before the first list is found` |
+
+## Decisions
+
+The plan leaves none to j. Made on the way:
+
+- **A log that stops growing.** The library only says when a save is due (`Lines::save_due`). The server then runs the index of the file once more. So the save has the thread, the guards and the events of every index, and a switch waits for it. `Lines::timed_by` lets a test turn the clock; the minute stays a constant.
+- **The amount in the drawer** adds what the fields on the screen have gained to the last answer of `storage.get`. The part of an index that serves all fields is in no `index.updated`, so the amount is too low while an index is built, and right when it ends.
+- **The count after `Rebuild` stays as it is.** Opening the filter again when the indexes are ready would change nothing: the program keeps what a filter has found and answers with that. A mend would have to let the build go first, or forget the result. That is a decision about the order of work in the server, not a small change of the page.
+- **The banner** `This file changed since the session was used` gives way to the banner about a change on the disk. `×` counts for one file until another session is opened. After a reload the page leaves the file out of `changed` by itself, as the server does.
+- **The contract test of the indexes** gives the program the 2,000 events of the other tests with spaces after each value, 300 MiB in all. So both servers have the same records, and the file is large enough for an index.
+- **Names in the contract tests** are compared by the part that both have (`events`): the samples of the demo have names of their own.
+- **The file of 300 MiB** lies in a temporary folder that `playwright.config.ts` makes and `e2e/teardown.ts` deletes. Making it takes about a second.
+- **A filter that is written in another way** (`level in ["error"]` for `level == "error"`) is used where a test needs a new count: the program knows the old one by its text.
+
+## Looked at by hand
+
+In Chromium, with the release program, on a cloud machine with 4 virtual cores (Linux), one run each. A file of 10 GB from `cargo xtask gen --dataset events` (29,533,087 records), deleted afterwards. Times are those of the page, from the key to the count.
+
+| | |
+|---|---|
+| The session opened again: exact numbers and the same rows in the middle, with the filter | 129 ms after the page was asked for |
+| `level != "info"` without an index | 7.0 s |
+| Building `level` and `ts` together | 9.9 s, 43 MB resident at most |
+| The same filter, written in another way, with the index | 190 ms, `· index` |
+| `ts >= 2026-12-15T10:00 and ts < 2026-12-15T10:05` | 150 ms, `· index` |
+
+With a file of 2 GiB: the offer in the status bar, the question for a session, building, `Stop`, `Go on`, `Rebuild all…`, growth, the menu, the dialog, a stopped program, a missing file, `Find it…`, the banner of a changed file, the storage dialog and leaving. All of it did what the UI reference says. What looks odd and was left:
+
+- A filter that was counted before its index was built keeps its old count and time, without `· index`, also when it is applied again: the program knows the result. The count after `Rebuild` is the same case.
+- After `Find it…` the file is open, but the file that was on the screen stays there.
+- The storage dialog writes `50.0 GB` and the drawer `50 GB`. The UI reference writes `kB`, the page `KB`.
