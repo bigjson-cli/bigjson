@@ -189,7 +189,7 @@ The last package of phase 4, "a bulk change on the records of one kind", is buil
 | What it asks for | Here |
 |---|---|
 | The frozen set comes from the finished `Filtered` of the view that the request names, whatever its test is | So: `Filtered::freeze` knows no filter, only matches. f2 takes the view's `Filtered` and never looks at its spec. Test `a_set_of_any_test` (c) |
-| A changed record is tested again through `RecordTest::test_noting` | **Different.** That method and `Notes` are not on `main`; phase 4 adds them. This phase tests with `RecordTest::test`, and calls it in **one** place, `Job::ask` in `pass/chunk.rs`, for chunks, touched records and new ones alike. That is where phase 4 puts `test_noting`. While a pass is derived, that function can reach the old `Laid` as well as the new one. So phase 4 changes the call in one place, and takes the kinds of the old text out by testing the old text once more. Test `every_record_is_asked_in_one_place` (c) |
+| A changed record is tested again through `RecordTest::test_noting` | **Different.** That method and `Notes` are not on `main`; phase 4 adds them. This phase tests with `RecordTest::test`, and calls it in **one** place, `Job::ask` in `pass/chunk.rs`, for chunks, touched records and new ones alike. That is where phase 4 puts `test_noting`. `Differs` says which records are not as before. Of each chunk that is not finished, a derived pass keeps the `Laid` with which it was counted, which is not always the one just before. So phase 4 changes the call in one place, and takes the kinds of the counted text out by testing that text once more. Tests `every_record_is_asked_in_one_place`, `the_old_text_is_the_one_that_was_counted` (c) |
 | `change.add` of a bulk change names a `view`; `change.list` gives `where` as `BulkWhere` | So. f2 makes the `BulkWhere` from the spec of the view and gives it to the core as the `label`, written as JSON; the core does not read it. Both `Filter` and `Schema` have `within?`, so that a change says its stage. `Schema` gets its values in phase 4, and until then no view has such a spec |
 | `bulk.preview` takes any view with a finished count | So, and it also takes one that is still counting, with `complete: false`, because the dialog shows the first three before the count is done |
 | The line "Where …" comes from the view | So: k moves the lines that `bulk.ts` makes for the export into one function there, which takes the place, and all five dialogs call it |
@@ -3506,9 +3506,13 @@ export function makeDrawers(): Drawers {
     isOpen: (panel) => shown === panel,
     open(panel) {
       if (shown === panel) return;
-      if (shown) shown.leave();
-      else before = document.activeElement as HTMLElement | null;
+      // First: a panel that closes itself in `leave` is told only once.
+      const last = shown;
       shown = panel;
+      if (last) last.leave();
+      else before = document.activeElement as HTMLElement | null;
+      // `leave` can have given the drawer to another one.
+      if (shown !== panel) return;
       element.setAttribute('aria-label', panel.label);
       element.hidden = false;
       panel.show();
@@ -4136,6 +4140,7 @@ Two closed lists fail as soon as these parts are there, and s2 mends them: `no c
 |---|---|---|
 | `one panel has the drawer` | open A, open B, close A | A is told `leave` once; B has it, with its label |
 | `the focus goes back` | open from a button, close; the button is gone or hidden by then; the focus was not in the drawer | the button; the records; it stays |
+| `a panel that closes itself when it is left` | `leave` of A calls `close(A)`; then open B | one `leave`; B has the drawer, and it is not hidden |
 | `a panel that opens another one` | `show` of A calls `open(B)` | B has it, each was told `leave` at most once |
 | the tests of `indexpanel.test.ts` | as they are | pass |
 
@@ -4343,7 +4348,7 @@ Two closed lists fail as soon as these parts are there, and s2 mends them: `no c
 
 **Interfaces.** Consumes: `Laid`, `Differs`, `Marks`, `Inserted`. Produces: `open_over`, `after_change`, `Search::is_kept`, `new_rows`, `freeze` for r, e, f2, p. Tests use a `Laid` and a `Differs` of their own (a map of texts), so b1 is not needed.
 
-**The design.** A pass for a new `rev` shares the finished chunks of the old one (`Arc` for each slot). `Differs` names the records that are not the same as before. Only these are read and tested; their old answers are taken out of the numbers. The two `Laid` alone would not do: a record that was touched before and is changed again has the same mark in both, so every touched record would have to be read for each edit. Every single record is tested through `Job::ask` in `pass/chunk.rs`, and what it had added to a count can be taken out again there. A broken match and a too large record must be known by their place in the chunk for that, so a finished chunk keeps these places. Chunks that are not done are done by the new pass, once, with the changes. New records are a chunk of their own that belongs to no bytes; its density goes to the place of the record before it.
+**The design.** A pass for a new `rev` shares the finished chunks of the old one (`Arc` for each slot). `Differs` names the records that are not the same as before. Only these are read and tested; their old answers are taken out of the numbers. The two `Laid` alone would not do: a record that was touched before and is changed again has the same mark in both, so every touched record would have to be read for each edit. Every single record is tested through `Job::ask` in `pass/chunk.rs`, and what it had added to a count can be taken out again there. **What was counted is not always the state just before:** at most two passes are alive, so with quick edits states are skipped, and a chunk can have been counted at an older one. So a derived pass keeps, for each chunk that it took over and has not finished testing again, the `Laid` with which that chunk **was counted**, and the old text comes from that one. The `Differs` for such a chunk must then reach back to the same moment: the pass joins those of the skipped steps. A broken match and a too large record must be known by their place in the chunk for that, so a finished chunk keeps these places. Chunks that are not done are done by the new pass, once, with the changes. New records are a chunk of their own that belongs to no bytes; its density goes to the place of the record before it.
 
 - [ ] The task list.
 
@@ -4355,6 +4360,7 @@ Two closed lists fail as soon as these parts are there, and s2 mends them: `no c
 | `skipping_never_hides_an_edit` | a filter whose text is not in the chunk (`cannot_match`), an edit that brings it | found |
 | `an_index_answers_for_the_rest` | `whole_chunk` answers; three touched records | only these three are read (counted by the source); the same numbers as without the index |
 | `every_record_is_asked_in_one_place` | a test that writes down each text it gets; a chunk, a touched record, a new one, then an edit | each text of now, each once; the derived pass can give the old text of the edited one too |
+| `the_old_text_is_the_one_that_was_counted` | three edits of one record, and one of another record in the second step, while the pass is held at a gate; then it goes on | the old text is that of before the first edit; both records are tested once more; the count is the model's |
 | `a_deleted_match_is_listed_and_not_counted` | | found by `Search`, not by `InOrder` |
 
 - [ ] Commit `feat: test records with their changes`
