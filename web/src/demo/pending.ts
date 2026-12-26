@@ -57,6 +57,7 @@ import {
   KeySet,
   Overlay,
   type Place,
+  type Target,
   valueAt,
   type What,
 } from './overlay.ts';
@@ -506,7 +507,7 @@ export class DemoPending {
       if (wellFormed(last) === to) return null;
       if (valueAt(record.text, [...path.slice(0, -1), to])) throw new Refusal('exists', editing.nameTaken);
       const entry = { seq, kind: 'rename', path, before: cut(last), after: cut(to) };
-      const what: What = { do: 'act', path, act: { do: 'rename', to } };
+      const what: What = { do: 'act', path, act: { do: 'rename', to }, target: targetOf(place, key, path) };
       return { entry, effect: effectOn(place, key, what, seq), bytes: utf8Length(to) };
     }
 
@@ -539,7 +540,8 @@ export class DemoPending {
       ? respaced(change.text, styleIn(place, key, record, value?.from ?? owner?.from ?? 0))
       : change.text.slice(from, to);
     const entry = { seq, kind, path, before: cut(before), after: cut(text) };
-    const what: What = { do: 'act', path, act: { do: 'set', text } };
+    const target = value ? targetOf(place, key, path) : targetOf(place, key, path.slice(0, -1), String(last));
+    const what: What = { do: 'act', path, act: { do: 'set', text }, target };
     return { entry, effect: effectOn(place, key, what, seq), bytes: utf8Length(text) };
   }
 
@@ -727,6 +729,13 @@ function* idsOf(touched: KeySet, { container }: DemoRows, { origins }: Overlay):
 function effectOn({ unit, index, inner }: Place, key: Key, what: What, seq: number): Effect {
   if (index === null || !inner) return { seq, unit, records: key, what };
   return { seq, unit, records: index, inner: { place: inner, records: key }, what };
+}
+
+/** The value to which a path leads now, or its new member `name`, so that a change stays with it. */
+function targetOf({ unit, index, inner }: Place, key: Key, path: ValuePath, name?: string): Target {
+  const origin = unit.originOf(path, index ?? key, inner, key, name !== undefined);
+  if (!origin) throw gone();
+  return { origin, ...(name !== undefined && { name }) };
 }
 
 /** The path of a bulk action. Throws a `Refusal`. */

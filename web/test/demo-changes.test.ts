@@ -523,6 +523,147 @@ it('a new item that stands alone goes for good', async () => {
   expect(textsOf(await read(tab))).toEqual(['{"l":[]}', '{"l":[]}']);
 });
 
+it.each<[string, string, Pointed[], number, string]>([
+  [
+    'a deleted item before it',
+    '{"l":[{"p":1},{"p":2},{"p":3}]}',
+    [
+      ['delete', 0],
+      ['set', ['l', 0, 'p'], '99'],
+    ],
+    1,
+    '{"l":[{"p":1},{"p":99},{"p":3}]}',
+  ],
+  [
+    'another name',
+    '{"a":1}',
+    [
+      ['rename', ['a'], 'b'],
+      ['set', ['b'], '5'],
+    ],
+    1,
+    '{"a":5}',
+  ],
+  [
+    'a second name',
+    '{"a":1}',
+    [
+      ['rename', ['a'], 'b'],
+      ['rename', ['b'], 'c'],
+    ],
+    1,
+    '{"c":1}',
+  ],
+  [
+    'a member that was added',
+    '{"a":1}',
+    [
+      ['set', ['c'], '1'],
+      ['set', ['c'], '2'],
+    ],
+    1,
+    '{"a":1}',
+  ],
+  [
+    'a value that came with it',
+    '{"a":{"z":0}}',
+    [
+      ['set', ['a'], '{"b":1}'],
+      ['set', ['a', 'b'], '5'],
+    ],
+    1,
+    '{"a":{"z":0}}',
+  ],
+  [
+    'the same value',
+    '{"a":1}',
+    [
+      ['set', ['a'], '2'],
+      ['set', ['a'], '3'],
+    ],
+    1,
+    '{"a":3}',
+  ],
+  [
+    'a value two deep in others',
+    '{"a":1}',
+    [
+      ['set', ['a'], '{"b":1}'],
+      ['set', ['a', 'b'], '{"c":1}'],
+      ['set', ['a', 'b', 'c'], '7'],
+    ],
+    2,
+    '{"a":{"b":1}}',
+  ],
+  [
+    'a value beside one in the same text',
+    '{"a":1}',
+    [
+      ['set', ['a'], '{"b":1,"c":1}'],
+      ['set', ['a', 'b'], '[1,2]'],
+      ['set', ['a', 'c'], '7'],
+    ],
+    2,
+    '{"a":{"b":1,"c":7}}',
+  ],
+  [
+    'a member of an object that came with it',
+    '{"a":{}}',
+    [
+      ['set', ['a'], '{"b":1}'],
+      ['set', ['a', 'c'], '5'],
+    ],
+    1,
+    '{"a":{}}',
+  ],
+])('a change stays with its value when another is taken back: %s', async (_, record, steps, seq, after) => {
+  const { tab } = start([lines([record])]);
+  const id = await idIn(tab, [], 0);
+  for (const step of steps) {
+    if (step[0] === 'delete') {
+      await add(tab, { kind: 'delete', container: [id, 'l'], id: await idIn(tab, [id, 'l'], step[1]) });
+    } else if (step[0] === 'set') {
+      await add(tab, { kind: 'set', container: [], id, path: step[1], text: step[2] });
+    } else {
+      await add(tab, { kind: 'rename', container: [], id, path: step[1], to: step[2] });
+    }
+  }
+  const [before] = textsOf(await read(tab));
+  await tab.ask('change.revert', { file: 1, seq });
+  expect(textsOf(await read(tab))).toEqual([after]);
+  await tab.ask('change.undo', { file: 1 });
+  expect(textsOf(await read(tab))).toEqual([before]);
+});
+
+it('a change stays with the value that a bulk change has made', async () => {
+  const { tab } = start([lines(['{"n":1,"l":[{"p":1},{"p":2},{}]}'])]);
+  const id = await idIn(tab, [], 0);
+  const container = [id, 'l'];
+  await add(tab, { kind: 'delete', container, id: await idIn(tab, container, 0) });
+  const view = await openView(tab, [], 'n == 1');
+  await counted(tab, view);
+  await bulk(tab, view, { op: 'set', path: 'l[].p', text: '{"x":0}' });
+  await add(tab, { kind: 'set', container: [], id, path: ['l', 0, 'p', 'x'], text: '7' });
+  await add(tab, { kind: 'set', container: [], id, path: ['l', 1, 'p'], text: '8' });
+  await tab.ask('change.revert', { file: 1, seq: 1 });
+  expect(textsOf(await read(tab))).toEqual(['{"n":1,"l":[{"p":{"x":0}},{"p":{"x":7}},{"p":8}]}']);
+});
+
+it('a change rests when another one takes its member away', async () => {
+  const { tab } = start([lines(['{"a":1,"b":2}'])]);
+  const id = await idIn(tab, [], 0);
+  const rename = (from: string, to: string) =>
+    add(tab, { kind: 'rename', container: [], id, path: [from], to });
+  await rename('b', 'c');
+  await rename('a', 'b');
+  await add(tab, { kind: 'set', container: [], id, path: ['c'], text: '5' });
+  await tab.ask('change.revert', { file: 1, seq: 1 });
+  // Only one member can have the name.
+  expect(textsOf(await read(tab))).toEqual(['{"b":1}']);
+});
+
+type Pointed = ['delete', number] | ['set', ValuePath, string] | ['rename', ValuePath, string];
+
 it('a list inside a value that is replaced is gone', async () => {
   const { tab, other } = start([lines()]);
   const [first = '', second = ''] = (await read(tab)).map(({ id }) => id);
@@ -991,8 +1132,9 @@ describe('undo and redo walk the states', () => {
     const text = async () => (await state()).records[1]?.text.trimEnd();
     expect(await text()).toBe('{"n":1,"tag":"b","o":{"b":1}}');
     await tab.ask('change.revert', { file: 1, seq: 1 });
-    // It finds the object that was there before.
-    expect(await text()).toBe('{"n":1,"tag":"b","o":{"x":1,"b":1}}');
+    // The object that got the member is not there.
+    expect(await text()).toBe('{"n":1,"tag":"b","o":{"x":1}}');
+    expect((await state()).seqs).toEqual([2]);
     await undo();
     await set(ids.second, ['o', 'b'], '{"c":1}');
     await set(ids.second, ['o', 'b', 'c'], '2');
@@ -1372,48 +1514,77 @@ function dice(seed: number): (below: number) => number {
 }
 
 type Json = null | boolean | number | string | Json[] | { [name: string]: Json };
-/** The list `items` of a record, whose items keep their names. A list that is put in its place is no such one. */
-class Items {
-  items: { id: RecordId; value: Json }[] = [];
+/**
+ * A value that can be told from all others. One that is set anew keeps its `id` and gets another
+ * `made`: what is inside of it is new.
+ */
+interface Node {
+  id: string;
+  made: string;
+  is: null | boolean | number | string | Node[] | Map<string, Node>;
+  /** Of an item of the list `items`. */
+  row?: RecordId;
 }
-type Value = Json | Items | { [name: string]: Value };
 interface Model {
   id: RecordId;
-  value: Value;
+  value: Node;
   isDeleted: boolean;
 }
-const plain = (value: Value): Json => {
-  if (value instanceof Items) return value.items.map((item) => item.value);
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value as Json;
-  return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, plain(one)]));
+function nodeOf(json: Json, made: string, id = made): Node {
+  if (Array.isArray(json)) return { id, made, is: json.map((one, at) => nodeOf(one, made, `${id}/${at}`)) };
+  if (json === null || typeof json !== 'object') return { id, made, is: json };
+  const members = Object.entries(json).map(
+    ([name, one]) => [name, nodeOf(one, made, `${id}/${name}`)] as const,
+  );
+  return { id, made, is: new Map(members) };
+}
+const plain = ({ is }: Node): Json => {
+  if (Array.isArray(is)) return is.map(plain);
+  return is instanceof Map ? Object.fromEntries([...is].map(([name, one]) => [name, plain(one)])) : is;
 };
-const isRecord = (value: unknown): value is Record<string, Value> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Items);
-const copied = (value: Json): Json => structuredClone(value);
+const FILE = 'file';
 
-/** One change of the list, done to plain values. */
+/** One change of the list, done to these values. */
 type Edit = (records: Model[]) => void;
 
-/** Sets the value at a path, or adds the last name to an object that is there. */
-function setAt(value: Value, [step, ...rest]: ValuePath, to: Json): Value {
-  if (step === undefined) return copied(to);
-  if (typeof step === 'number') {
-    if (value instanceof Items) {
-      const item = value.items[step];
-      if (item) item.value = setAt(item.value, rest, to) as Json;
-    } else if (Array.isArray(value) && step < value.length) {
-      value[step] = setAt(value[step] as Json, rest, to) as Json;
-    }
-  } else if (isRecord(value) && (Object.hasOwn(value, step) || rest.length === 0)) {
-    value[step] = setAt(value[step] ?? null, rest, to);
+const childrenIn = ({ is }: Node): Node[] =>
+  Array.isArray(is) ? is : is instanceof Map ? [...is.values()] : [];
+function find(node: Node, goes: (node: Node) => boolean): Node | null {
+  if (goes(node)) return node;
+  for (const child of childrenIn(node)) {
+    const found = find(child, goes);
+    if (found) return found;
   }
-  return value;
+  return null;
+}
+const nodeAt = (node: Node, path: ValuePath): Node | undefined =>
+  path.reduce<Node | undefined>(
+    (one, step) =>
+      one?.is instanceof Map
+        ? one.is.get(String(step))
+        : Array.isArray(one?.is)
+          ? one.is[Number(step)]
+          : undefined,
+    node,
+  );
+
+/** Sets a value anew. */
+function setTo(node: Node, json: Json, made: string): void {
+  Object.assign(node, { made, is: nodeOf(json, made).is });
 }
 
-function renameIn(value: Value, from: string, to: string): Value {
-  if (!isRecord(value) || !Object.hasOwn(value, from)) return value;
-  const kept = Object.entries(value).filter(([name]) => name !== to);
-  return Object.fromEntries(kept.map(([name, one]) => [name === from ? to : name, one]));
+/** Sets a member of an object, or adds it. */
+function setIn({ is }: Node, name: string, json: Json, made: string): void {
+  if (!(is instanceof Map)) return;
+  const old = is.get(name);
+  if (old) setTo(old, json, made);
+  else is.set(name, nodeOf(json, made));
+}
+
+function renameIn(owner: Node, from: string, to: string): void {
+  if (!(owner.is instanceof Map) || !owner.is.has(from) || from === to) return;
+  const kept = [...owner.is].filter(([name]) => name !== to);
+  owner.is = new Map(kept.map(([name, one]) => [name === from ? to : name, one]));
 }
 
 describe.each([
@@ -1447,30 +1618,21 @@ describe.each([
     // The records in the file, with the names of the items.
     const base: Model[] = [];
     for (const [index, id] of ids.entries()) {
-      const value: Value = JSON.parse(first[index]?.text ?? '') as Json;
-      if (isRecord(value) && Array.isArray(value.items)) {
-        const items = new Items();
-        items.items = (await read(tab, inside(index))).map((item) => ({
-          id: item.id,
-          value: JSON.parse(item.text) as Json,
-        }));
-        value.items = items;
+      const value = nodeOf(JSON.parse(first[index]?.text ?? '') as Json, FILE);
+      const items = nodeAt(value, ['items'])?.is;
+      if (Array.isArray(items)) {
+        const rows = await read(tab, inside(index));
+        for (const [at, item] of items.entries()) item.row = rows[at]?.id ?? '';
       }
       base.push({ id, value, isDeleted: false });
     }
-    const cloned = (value: Value): Value => {
-      if (value instanceof Items) return Object.assign(new Items(), structuredClone({ items: value.items }));
-      if (!isRecord(value)) return copied(value as Json);
-      return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, cloned(one)]));
-    };
-
     /** The list of changes, as the program keeps it. */
     let changes: { seq: number; edit: Edit; makes?: RecordId; about?: RecordId }[] = [];
     const undo: (typeof changes)[] = [];
     let redo: (typeof changes)[] = [];
     let model: Model[] = [];
     const play = () => {
-      model = base.map((record) => ({ ...record, value: cloned(record.value) }));
+      model = structuredClone(base);
       for (const { edit } of changes) edit(model);
     };
     const step = (next: typeof changes) => {
@@ -1486,27 +1648,35 @@ describe.each([
     const REST = [{ text: 'tag == "a"', rest: true }];
     const rest = await openView(other, top, '', REST);
     const lists = base.flatMap(({ id, value }, index) =>
-      isRecord(value) && value.items instanceof Items ? [{ index, id }] : [],
+      Array.isArray(nodeAt(value, ['items'])?.is) ? [{ index, id }] : [],
     );
     const zoomed = lists.slice(0, 3);
     let origins = new Map<RecordId, RecordId | null>();
 
     const alive = () => model.filter(({ isDeleted }) => !isDeleted);
-    const itemsOf = (id: RecordId): Items | null => {
-      const record = model.find((one) => one.id === id && !one.isDeleted);
-      const items = isRecord(record?.value) ? record.value.items : null;
-      return items instanceof Items ? items : null;
+    /** The list of the file, wherever it is in the record. */
+    const itemsIn = (records: Model[], id: RecordId): Node[] | null => {
+      const record = records.find((one) => one.id === id && !one.isDeleted);
+      const items = record && find(record.value, (one) => one.id === `${FILE}/items` && one.made === FILE);
+      return items ? (items.is as Node[]) : null;
     };
-    const send = async (change: Change, about: RecordId | null, make: (id: RecordId) => Edit) => {
+    const send = async (
+      change: Change,
+      about: RecordId | null,
+      make: (made: string, id: RecordId) => Edit,
+    ) => {
       const { seq, id = '' } = await add(tab, change);
       if (seq === 0) return;
       const makes = change.kind === 'insert' || change.kind === 'duplicate' ? { makes: id } : {};
-      step([...changes, { seq, edit: make(id), ...makes, ...(about?.includes('+') && { about }) }]);
+      step([
+        ...changes,
+        { seq, edit: make(String(seq), id), ...makes, ...(about?.includes('+') && { about }) },
+      ]);
     };
     /** Behind the record `after`, or where that was. */
-    const insertBehind = (records: { id: RecordId }[], after: RecordId | null): number => {
+    const placeBehind = (ids: (RecordId | undefined)[], after: RecordId | null): number => {
       for (let one = after; one !== null; one = origins.get(one) ?? null) {
-        const at = records.findIndex(({ id }) => id === one);
+        const at = ids.indexOf(one);
         if (at >= 0) return at + 1;
       }
       return 0;
@@ -1520,51 +1690,58 @@ describe.each([
       switch (roll(12)) {
         case 0:
         case 1:
-        case 2: {
-          if (!isRecord(record.value)) return;
-          const text = pick(VALUES);
-          const path = pick<ValuePath>([
-            ['n'],
-            ['tag'],
-            ['o'],
-            ['o', 'x'],
-            ['items', roll(3), 'p'],
-            ['items', 0],
-            ['new'],
-          ]);
-          const owner = path.slice(0, -1).reduce<Json | undefined>((value, step) => {
-            const inner = value as Record<string | number, Json> | null | undefined;
-            return inner && typeof inner === 'object' && Object.hasOwn(inner, step) ? inner[step] : undefined;
-          }, plain(record.value));
-          const last = path.at(-1);
-          const isThere = Array.isArray(owner)
-            ? typeof last === 'number' && last < owner.length
-            : typeof last === 'string';
-          if (typeof owner !== 'object' || owner === null || !isThere) return;
-          const edit: Edit = (records) => {
-            const one = of(records);
-            if (one) one.value = setAt(one.value, path, JSON.parse(text) as Json);
-          };
-          return send({ kind: 'set', container: top, id, path, text }, id, () => edit);
-        }
+        case 2:
         case 3: {
-          if (!isRecord(record.value)) return;
-          const from = pick(Object.keys(record.value));
-          const to = pick(['m', 'tag', 'k k']);
-          if (Object.hasOwn(record.value, to)) return;
-          const edit: Edit = (records) => {
-            const one = of(records);
-            if (one) one.value = renameIn(one.value, from, to);
+          const json = JSON.parse(pick(VALUES)) as Json;
+          const all: ValuePath[] = [];
+          const visit = (node: Node, path: ValuePath) => {
+            if (path.length > 0) all.push(path);
+            if (node.is instanceof Map) {
+              for (const [name, one] of node.is) visit(one, [...path, name]);
+              if (!node.is.has('new')) all.push([...path, 'new']);
+            } else {
+              for (const [at, one] of childrenIn(node).entries()) visit(one, [...path, at]);
+            }
           };
-          return send({ kind: 'rename', container: top, id, path: [from], to }, id, () => edit);
+          visit(record.value, []);
+          if (all.length === 0) return;
+          const path = pick(all);
+          const last = path.at(-1);
+          const target = nodeAt(record.value, path);
+          const owner = nodeAt(record.value, path.slice(0, -1)) as Node;
+          if (target && typeof last === 'string' && roll(4) === 0) {
+            const to = pick(['m', 'tag', 'k k']);
+            if (nodeAt(owner, [to])) return;
+            const edit: Edit = (records) => {
+              const value = of(records)?.value;
+              const around = value && find(value, (one) => childrenIn(one).some((is) => is.id === target.id));
+              if (!(around?.is instanceof Map)) return;
+              const [name = ''] = [...around.is].find(([, one]) => one.id === target.id) ?? [];
+              renameIn(around, name, to);
+            };
+            return send({ kind: 'rename', container: top, id, path, to }, id, () => edit);
+          }
+          const { made: before } = owner;
+          return send({ kind: 'set', container: top, id, path, text: JSON.stringify(json) }, id, (made) => {
+            return (records) => {
+              const value = of(records)?.value;
+              if (!value) return;
+              if (target) {
+                const found = find(value, (one) => one.id === target.id);
+                if (found) setTo(found, json, made);
+              } else {
+                const found = find(value, (one) => one.id === owner.id && one.made === before);
+                if (found) setIn(found, String(last), json, made);
+              }
+            };
+          });
         }
         case 4: {
           const text = pick(VALUES);
-          const edit: Edit = (records) => {
+          return send({ kind: 'replace', container: top, id, text }, id, (made) => (records) => {
             const one = of(records);
-            if (one) one.value = JSON.parse(text) as Json;
-          };
-          return send({ kind: 'replace', container: top, id, text }, id, () => edit);
+            if (one) setTo(one.value, JSON.parse(text) as Json, made);
+          });
         }
         case 5:
         case 6: {
@@ -1574,11 +1751,14 @@ describe.each([
           const request: Change = isCopy
             ? { kind: 'duplicate', container: top, id }
             : { kind: 'insert', container: top, after, text: JSON.stringify(value) };
-          return send(request, null, (made) => {
-            origins = new Map([...origins, [made, after]]);
+          return send(request, null, (made, own) => {
+            origins = new Map([...origins, [own, after]]);
             return (records) => {
-              const at = insertBehind(records, after);
-              records.splice(at, 0, { id: made, value: copied(value), isDeleted: false });
+              const at = placeBehind(
+                records.map((one) => one.id),
+                after,
+              );
+              records.splice(at, 0, { id: own, value: nodeOf(value, made), isDeleted: false });
             };
           });
         }
@@ -1594,77 +1774,69 @@ describe.each([
         case 8:
         case 9: {
           const place = pick(zoomed);
-          const items = itemsOf(place.id);
+          const items = itemsIn(model, place.id);
           if (!items) return;
           const container = inside(place.index);
-          const item = items.items[roll(Math.max(1, items.items.length))];
+          const row = items[roll(Math.max(1, items.length))]?.row;
           const text = pick(VALUES);
-          const inItems = (work: (items: Items) => void) => () => (records: Model[]) => {
-            const one = records.find((record) => record.id === place.id && !record.isDeleted);
-            const found = isRecord(one?.value) ? one.value.items : null;
-            if (found instanceof Items) work(found);
-          };
-          if (!item || roll(3) === 0) {
-            const after = item?.id ?? null;
-            let made = '';
-            const edit = inItems((all) => {
-              const at = insertBehind(all.items, after);
-              all.items.splice(at, 0, { id: made, value: JSON.parse(text) as Json });
-            });
+          const json = JSON.parse(text) as Json;
+          if (row === undefined || roll(3) === 0) {
+            const after = row ?? null;
             // What stands before an item in the file is known by its place there.
-            return send({ kind: 'insert', container, after, text }, null, (id) => {
-              made = id;
-              origins = new Map([...origins, [id, after]]);
-              return edit();
+            return send({ kind: 'insert', container, after, text }, null, (made, own) => {
+              origins = new Map([...origins, [own, after]]);
+              return (records) => {
+                const all = itemsIn(records, place.id);
+                const at = placeBehind(all?.map((one) => one.row) ?? [], after);
+                all?.splice(at, 0, { ...nodeOf(json, made), row: own });
+              };
             });
           }
           if (roll(2) === 0) {
-            const edit = inItems((all) => {
-              const at = all.items.findIndex((one) => one.id === item.id);
+            return send({ kind: 'delete', container, id: row }, row, () => (records) => {
+              const all = itemsIn(records, place.id) ?? [];
+              const at = all.findIndex((one) => one.row === row);
               if (at < 0) return;
               // Later ones go behind what stood before it.
-              if (!origins.has(item.id)) origins.set(item.id, all.items[at - 1]?.id ?? null);
-              all.items.splice(at, 1);
+              if (!origins.has(row)) origins.set(row, all[at - 1]?.row ?? null);
+              all.splice(at, 1);
             });
-            return send({ kind: 'delete', container, id: item.id }, item.id, edit);
           }
-          const edit = inItems((all) => {
-            const one = all.items.find((other) => other.id === item.id);
-            if (one) one.value = JSON.parse(text) as Json;
+          return send({ kind: 'set', container, id: row, path: [], text }, row, (made) => (records) => {
+            const one = itemsIn(records, place.id)?.find((other) => other.row === row);
+            if (one) setTo(one, json, made);
           });
-          return send({ kind: 'set', container, id: item.id, path: [], text }, item.id, edit);
         }
         default: {
           await counted(tab, matching);
           const isIn = ({ value, isDeleted }: Model) => {
-            const n = isRecord(value) ? plain(value.n ?? null) : null;
-            return !isDeleted && typeof n === 'number' && n < 40;
+            const n = nodeAt(value, ['n'])?.is;
+            return !isDeleted && value.is instanceof Map && typeof n === 'number' && n < 40;
           };
           const set = new Set(model.filter(isIn).map((one) => one.id));
           if (set.size === 0) return;
           const action = pick<BulkAction>([
-            { op: 'set', path: 'o.x', text: '"set"' },
-            { op: 'set', path: 'items[].p', text: '0' },
+            { op: 'set', path: 'o.x', text: '{"s":[1]}' },
+            { op: 'set', path: 'items[].p', text: '[0]' },
             { op: 'remove', path: 'tag' },
             { op: 'rename', path: 'n', to: 'o' },
             { op: 'rename', path: 'tag', to: 'm' },
           ]);
-          const edit: Edit = (records) => {
-            for (const one of records) {
-              if (!set.has(one.id) || one.isDeleted) continue;
-              const { value } = one;
-              if (!isRecord(value)) continue;
-              if (action.op === 'rename') one.value = renameIn(value, action.path, action.to);
-              else if (action.op === 'remove') delete value[action.path];
-              else if (action.op === 'set' && action.path === 'o.x') setAt(value, ['o', 'x'], 'set');
-              else if (value.items instanceof Items) {
-                for (const item of value.items.items) if (isRecord(item.value)) item.value.p = 0;
-              } else if (Array.isArray(value.items)) {
-                for (const item of value.items) if (isRecord(item)) item.p = 0;
+          return send({ kind: 'bulk', view: matching.id, action }, null, (seq) => (records) => {
+            for (const { id, value, isDeleted } of records) {
+              if (!set.has(id) || isDeleted || !(value.is instanceof Map)) continue;
+              // Each value that it makes is known by the object in which it is.
+              const put = (owner: Node | undefined, name: string, json: Json) =>
+                owner && setIn(owner, name, json, `${seq} in ${owner.id}`);
+              if (action.op === 'rename') renameIn(value, action.path, action.to);
+              else if (action.op === 'remove') value.is.delete(action.path);
+              else if (action.op === 'set' && action.path === 'o.x') put(value.is.get('o'), 'x', { s: [1] });
+              else {
+                const items = value.is.get('items')?.is;
+                for (const item of Array.isArray(items) ? items : []) put(item, 'p', [0]);
               }
             }
-          };
-          return send({ kind: 'bulk', view: matching.id, action }, null, () => edit);
+          });
         }
       }
     };
@@ -1679,14 +1851,14 @@ describe.each([
         model.map(({ isDeleted }) => isDeleted),
       );
       for (const { index, id } of zoomed) {
-        const items = itemsOf(id);
+        const items = itemsIn(model, id);
         if (!items) {
           await expect(read(tab, inside(index))).rejects.toMatchObject({ code: 'container_gone' });
           continue;
         }
         const rows = (await read(tab, inside(index))).filter(({ state }) => state !== 'deleted');
         expect(rows.map((row) => [row.id, JSON.parse(row.text) as Json])).toEqual(
-          items.items.map((item) => [item.id, plain(item.value)]),
+          items.map((item) => [item.row, plain(item)]),
         );
       }
       await expectAsNew(tab, matching, top, FILTER);

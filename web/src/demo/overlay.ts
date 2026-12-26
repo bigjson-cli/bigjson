@@ -96,9 +96,32 @@ export const isAmong = (records: Records, key: Key): boolean =>
 
 // ---------------------------------------------------------------- what is done
 
+/**
+ * Where a value of a record comes from. A value that is set anew stays the same one, and what is
+ * inside of it is new.
+ */
+type Origin =
+  /** The place in the file at which it starts. */
+  | { seq: null; at: number }
+  /**
+   * A change has made it, so many characters behind the start of what it put there. `place` is the
+   * value whose place that took, or the object that got it as a member; `null` for a new record.
+   */
+  | { seq: number; key: Key | null; place: Origin | null; at: number };
+
+/**
+ * The value that a change of one record is about. With a `name`: that new member of the object,
+ * and not of one that takes its place.
+ */
+export interface Target {
+  origin: Origin;
+  name?: string;
+}
+
 /** What a change does to a record. */
 export type What =
-  | { do: 'act'; path: readonly Step[]; act: Act }
+  /** Of one record it has a target, and stays with it. Of many it reads the path in each. */
+  | { do: 'act'; path: readonly Step[]; act: Act; target?: Target }
   /** New text for all of it. */
   | { do: 'replace'; text: string }
   /** The new name of a member that is a record itself. */
@@ -265,6 +288,24 @@ export function valueAt(text: string, path: ValuePath, start = valueIn(text)) {
   return { from, to };
 }
 
+/** The value that starts at a place of a text, and what it is a member or an item of. `null`: none does. */
+function partAt(text: string, at: number) {
+  let value = valueIn(text);
+  let owner: { from: number; to: number } | null = null;
+  let name: string | undefined;
+  while (value.from !== at) {
+    owner = value;
+    const { from, to } = value;
+    const child = childrenOf(text.slice(from, to))?.find(
+      (one) => from + one.valueStart <= at && at < from + one.end,
+    );
+    if (!child) return null;
+    name = child.name === undefined ? undefined : nameOf(child.name);
+    value = { from: from + child.valueStart, to: from + child.end };
+  }
+  return { value, owner, name };
+}
+
 /** The path to the value that starts at a place of a text. `null`: a path cannot name it. */
 export function pathTo(text: string, at: number): ValuePath | null {
   let { from, to } = valueIn(text);
@@ -328,6 +369,29 @@ interface InnerNew {
   to: number;
 }
 
+/** What one change did to the text of a record. */
+interface Edit {
+  seq: number;
+  key: Key | null;
+  /** The value that it put there. `null`: it made none. */
+  value: string | null;
+  splices: readonly Splice[];
+}
+
+const madeBy = (what: Act): string | null => (what.do === 'set' ? what.text : null);
+const shifted = (splices: readonly Splice[], by: number): Splice[] =>
+  splices.map(({ from, to, text, owner }) => ({
+    ...{ from: from + by, to: to + by, text },
+    ...(owner !== undefined && { owner: owner + by }),
+  }));
+/** Whether the value took the place of another. */
+const isInPlace = ({ from, to }: Splice, value: string | null) => value !== null && from < to;
+
+/** Where the value starts in the text of a splice. One that takes the place of another has nothing before it. */
+function startIn({ from, to, text }: Splice, value: string): number {
+  return from < to ? 0 : Math.max(0, text.lastIndexOf(value));
+}
+
 /** A record after some of its changes. */
 export class RecordNow {
   readonly #origins: ReadonlyMap<RecordId, Insert>;
@@ -342,6 +406,8 @@ export class RecordNow {
   /** What was marked deleted in the containers inside, with its last text. */
   readonly #taken = new Map<string, { text: string; key: string | undefined }>();
   #news: InnerNew[] = [];
+  /** Oldest first. */
+  readonly #edits: Edit[] = [];
 
   constructor(record: DemoRecord, origins: ReadonlyMap<RecordId, Insert>) {
     this.#origins = origins;
@@ -356,15 +422,17 @@ export class RecordNow {
   }
 
   /** Does one change more. One whose target is not there does nothing. */
-  take({ what, inner }: Effect): void {
+  take({ seq, what, inner }: Effect): void {
     if (this.isDeleted) return;
-    if (inner) {
-      if (what.do === 'insert') this.#insert(inner.place, what);
+    if (what.do === 'act' && what.target) {
+      this.#actAt(what.target, what.act, seq);
+    } else if (inner) {
+      if (what.do === 'insert') this.#insert(inner.place, what, seq);
       else if (!(inner.records instanceof KeySet)) {
-        this.#takeInside(inner.place, inner.records, what);
+        this.#takeInside(inner.place, inner.records, what, seq);
       } else {
         for (const key of [...inner.records.positions(), ...inner.records.news]) {
-          this.#takeInside(inner.place, key, what);
+          this.#takeInside(inner.place, key, what, seq);
         }
       }
     } else if (what.do === 'delete') {
@@ -373,16 +441,98 @@ export class RecordNow {
       this.key = what.to;
     } else if (what.do === 'replace') {
       const { from, to } = this.isBroken ? { from: 0, to: this.text.length } : valueIn(this.text);
-      this.#edit([{ from, to, text: what.text }]);
+      this.#edit([{ from, to, text: what.text }], { seq, key: null, value: what.text });
       this.isBroken = false;
       this.isList = false;
     } else if (what.do === 'act' && !this.isList) {
-      this.#edit(act(this.text, what.path, what.act));
+      this.#edit(act(this.text, what.path, what.act), { seq, key: null, value: madeBy(what.act) });
     }
   }
 
-  #edit(splices: readonly Splice[]): void {
+  /** The value to which a path leads now, in the record or in one of a container inside. */
+  originOf(path: ValuePath, inner: Inner | null, key: Key, isOwner: boolean): Origin | null {
+    const around = inner ? this.inside(inner, key) : { from: 0, to: this.text.length };
+    const value = around && valueAt(this.text.slice(around.from, around.to), path);
+    return value && this.#originAt(around.from + value.from, this.#edits.length, isOwner);
+  }
+
+  /** Of the value that starts at a place of the text after so many edits. */
+  #originAt(place: number, count: number, isOwner: boolean): Origin {
+    let at = place;
+    for (let index = count - 1; index >= 0; index--) {
+      const { seq, key, value, splices } = this.#edits[index] as Edit;
+      let shift = 0;
+      for (const splice of splices) {
+        const start = splice.from + shift;
+        if (start > at) break;
+        if (at < start + splice.text.length) {
+          const inValue = at - start - (value === null ? 0 : startIn(splice, value));
+          if (inValue !== 0 || isOwner || !isInPlace(splice, value)) {
+            const of = splice.owner ?? (isInPlace(splice, value) ? splice.from : null);
+            const place = of === null ? null : this.#originAt(of, index, false);
+            return { seq, key, place, at: inValue };
+          }
+          // It took the place of the value that was there.
+          at = start;
+          break;
+        }
+        shift += splice.text.length - (splice.to - splice.from);
+      }
+      at -= shift;
+    }
+    return { seq: null, at };
+  }
+
+  /** Where a value starts after so many edits. `null`: it has gone, or never came. */
+  #placeOf(origin: Origin, count: number): number | null {
+    let { at } = origin;
+    let next = 0;
+    if (origin.seq !== null) {
+      const { seq, key, place } = origin;
+      const made = this.#edits.findIndex((edit) => edit.seq === seq && edit.key === key);
+      const { value = null, splices = [] } = this.#edits[made] ?? {};
+      const of = place && this.#placeOf(place, made);
+      const nth = place === null ? 0 : splices.findIndex((one) => (one.owner ?? one.from) === of);
+      const splice = splices[nth];
+      if (!splice || value === null) return null;
+      for (const { from, to, text } of splices.slice(0, nth)) at += text.length - (to - from);
+      at += splice.from + startIn(splice, value);
+      next = made + 1;
+    }
+    for (const { value, splices } of this.#edits.slice(next, count)) {
+      let shift = 0;
+      for (const splice of splices) {
+        const { from, to, text } = splice;
+        if (from > at) break;
+        if (from === at && isInPlace(splice, value)) {
+          break;
+        }
+        if (to > at) return null;
+        shift += text.length - (to - from);
+      }
+      at += shift;
+    }
+    return at;
+  }
+
+  /** A change of one record. It rests while its value is not there. */
+  #actAt({ origin, name }: Target, what: Act, seq: number): void {
+    const at = this.#placeOf(origin, this.#edits.length);
+    const found = at === null ? null : partAt(this.text, at);
+    if (!found) return;
+    const [around, path] =
+      name !== undefined
+        ? [found.value, [name]]
+        : what.do === 'set' || !found.owner
+          ? [found.value, []]
+          : [found.owner, [found.name ?? '']];
+    const splices = act(this.text.slice(around.from, around.to), path, what);
+    this.#edit(shifted(splices, around.from), { seq, key: null, value: madeBy(what) });
+  }
+
+  #edit(splices: readonly Splice[], by: Omit<Edit, 'splices'>): void {
     if (splices.length === 0) return;
+    this.#edits.push({ ...by, splices });
     this.text = applied(this.text, splices);
     this.splices = joined(this.splices, splices);
     this.#news = this.#news.flatMap((one) => {
@@ -391,18 +541,18 @@ export class RecordNow {
     });
   }
 
-  #takeInside(place: Inner, key: Key, what: What): void {
+  #takeInside(place: Inner, key: Key, what: What, seq: number): void {
     const found = this.inside(place, key);
     if (!found) return;
     const { from, to, name } = found;
     const text = this.text.slice(from, to);
     if (what.do === 'act') {
       const splices = act(text, what.path, what.act);
-      this.#edit(splices.map((one) => ({ ...one, from: one.from + from, to: one.to + from })));
+      this.#edit(shifted(splices, from), { seq, key, value: madeBy(what.act) });
     } else if (what.do === 'replace') {
-      this.#edit([{ from, to, text: what.text }]);
+      this.#edit([{ from, to, text: what.text }], { seq, key, value: what.text });
     } else if (what.do === 'key') {
-      if (name) this.#edit([{ ...name, text: JSON.stringify(what.to) }]);
+      if (name) this.#edit([{ ...name, text: JSON.stringify(what.to) }], { seq, key, value: null });
     } else {
       const around = rangeNow(this.splices, place.from, place.to);
       if (!around) return;
@@ -415,7 +565,7 @@ export class RecordNow {
       const splices = takenOut(list, childrenOf(list) ?? [], (child) => child.start === start);
       // Alone in its list it takes all between the brackets, and an empty place would be left of it.
       this.#news = this.#news.filter(({ id }) => id !== key);
-      this.#edit(splices.map((one) => ({ ...one, from: one.from + around.from, to: one.to + around.from })));
+      this.#edit(shifted(splices, around.from), { seq, key, value: null });
     }
   }
 
@@ -446,7 +596,7 @@ export class RecordNow {
     return !this.isDeleted && !isTaken && rangeNow(this.splices, place.from, place.to) !== null;
   }
 
-  #insert(place: Inner, { id, after, anchor, text }: Insert): void {
+  #insert(place: Inner, { id, after, anchor, text }: Insert, seq: number): void {
     const around = this.has(place) ? rangeNow(this.splices, place.from, place.to) : null;
     if (!around) return;
     const own = this.#news.filter((one) => one.place === place.from);
@@ -487,7 +637,7 @@ export class RecordNow {
     const left = children[previous];
     const start = around.from + (left?.end ?? first?.start ?? 1);
     const put = left ? separator + text : first ? text + separator : text;
-    this.#edit([{ from: start, to: start, text: put }]);
+    this.#edit([{ from: start, to: start, text: put }], { seq, key: id, value: text });
     const from = start + (left ? separator.length : 0);
     const news = this.newInside(place, anchor);
     const follower = news[at];
@@ -737,6 +887,12 @@ export class Unit extends DemoRows {
     if (this.#folded.size >= FOLDED) this.#folded.clear();
     this.#folded.set(key, { effects, now });
     return now;
+  }
+
+  /** The value to which a path leads now. `isOwner`: a new member is put into it. */
+  originOf(path: ValuePath, key: Key, inner: Inner | null, innerKey: Key, isOwner: boolean): Origin | null {
+    const now = this.now(key) ?? new RecordNow(this.#recordOf(key), this.#overlay.origins);
+    return now.originOf(path, inner, innerKey, isOwner);
   }
 
   /** The record before its changes. */

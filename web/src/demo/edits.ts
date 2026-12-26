@@ -14,6 +14,8 @@ export interface Splice {
   from: number;
   to: number;
   text: string;
+  /** Of a new member: where its object starts. */
+  owner?: number;
 }
 
 /** What is done to the values that a path leads to: `Act` in the core. */
@@ -275,7 +277,7 @@ function added(
   const last = members.at(-1);
   if (!last) {
     const inside = record.slice(from + 1, to - 1);
-    return { from: to - 1, to: to - 1, text: `${nameText(name)}:${value}${inside}` };
+    return { from: to - 1, to: to - 1, text: `${nameText(name)}:${value}${inside}`, owner: from };
   }
   const nameEnd = last.start + (last.name ?? '').length;
   const colon = record.slice(from + nameEnd, from + last.valueStart);
@@ -284,7 +286,7 @@ function added(
   if (before === '' && colon.endsWith(' ')) before = ' ';
   const comma = endBefore === undefined ? ',' : '';
   const at = from + last.end;
-  return { from: at, to: at, text: `${comma}${before}${nameText(name)}${colon}${value}` };
+  return { from: at, to: at, text: `${comma}${before}${nameText(name)}${colon}${value}`, owner: from };
 }
 
 /** As `overlay::text::act` in the core. A path that cannot be read changes nothing. */
