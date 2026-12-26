@@ -553,6 +553,17 @@ it('a place that is gone is left once', async () => {
   expect(place).toMatchObject({ stage: null, draft: '', refused: null });
 });
 
+it('the bar is filled only with what was asked', async () => {
+  const { stages, place } = await show([add(ODD), add('n > 100', 1)]);
+  await stages.edit(2);
+  expect(place).toMatchObject({ stage: 2, editing: 2, draft: 'n > 100' });
+  // As the session does when the view of another stage is there: it leaves this one, and
+  // then writes what is to stand in the bar. Only the filter that the page put there goes.
+  place.goTo(1);
+  place.draft = 'n > 900';
+  expect(place.draft).toBe('n > 900');
+});
+
 it('a stage gets a name', async () => {
   const { stages, place, asked, tree } = await show([add(ODD)]);
   await stages.rename(1, ' odd ones ');
