@@ -122,17 +122,17 @@ mod tests {
         assert!(matches!(Chain::of(" ".to_owned(), Vec::new()), Ok(None)));
         let links = |count: usize| vec![link("a", false); count];
         assert_eq!(refused(links(STAGE_DEPTH_MAX), "a"), None);
-        let message = "A chain has at most 20 stages".to_owned();
+        let message = String::from(stages::chain_too_deep(20));
         let expected = Some((ErrorCode::StageRefused, message));
         assert_eq!(refused(links(STAGE_DEPTH_MAX + 1), ""), expected);
 
         let most = usize::try_from(STAGE_TEXTS_MAX_BYTES).expect("it fits");
         let long = |bytes: usize| link(&"a".repeat(bytes), false);
         assert_eq!(refused(vec![long(1), long(most - 1)], "a"), None);
-        let message = "The filters of these stages are too long together".to_owned();
+        let message = stages::FILTERS_TOO_LONG_TOGETHER.to_string();
         let expected = Some((ErrorCode::Filter, message));
         assert_eq!(refused(vec![long(1), long(most)], ""), expected);
-        let message = "This filter is too long".to_owned();
+        let message = bigjson_text::filters::TOO_LONG.to_string();
         let expected = Some((ErrorCode::Filter, message));
         assert_eq!(refused(Vec::new(), &"a".repeat(most + 1)), expected);
     }

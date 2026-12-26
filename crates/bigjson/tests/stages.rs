@@ -393,7 +393,7 @@ fn a_chain_as_one_text() {
         let within = json!({ "within": vec![link; length] });
         let error = refused(&mut tab, "stages.text", within);
         let said = (&error["code"], &error["message"]);
-        let expected = json!("This chain is too long for one filter");
+        let expected = json!(stages::TOO_LONG_FOR_ONE_FILTER.as_str());
         assert_eq!(said, (&json!("filter"), &expected), "{}", &text[..20]);
         assert_eq!(error.get("link"), None);
     }
@@ -417,8 +417,8 @@ fn a_wrong_link_of_a_copy_is_named() {
         json!({ "within": vec![sound; 21] }),
     );
     let said = (&error["code"], &error["message"]);
-    let expected = "A chain has at most 20 stages";
-    assert_eq!(said, (&json!("stage_refused"), &json!(expected)));
+    let expected = stages::chain_too_deep(20);
+    assert_eq!(said, (&json!("stage_refused"), &json!(expected.as_str())));
     let error = refused(&mut tab, "stages.text", json!({ "within": [] }));
     let said = (&error["code"], &error["message"]);
     let needed = stages::NEEDS_FILTER.as_str();
