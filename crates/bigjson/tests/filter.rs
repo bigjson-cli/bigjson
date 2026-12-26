@@ -161,7 +161,7 @@ fn a_filter_that_is_too_long_is_refused() {
     let error = tab.answer(id);
     assert_eq!(
         (&error["code"], &error["message"]),
-        (&json!("filter"), &json!("This filter is too long"))
+        (&json!("filter"), &json!(filters::TOO_LONG.as_str()))
     );
     assert_eq!(load(server.running()).passes, 0);
     let view = tab.filter(&file, &too_long[..too_long.len() - 1]);

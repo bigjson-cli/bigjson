@@ -11,6 +11,7 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{Content, Subject, compile};
 use bigjson_core::limits::{MIB, STAGE_DEPTH_MAX, STAGE_TEXTS_MAX_BYTES};
 use bigjson_core::profile::Profile;
+use bigjson_text::filters;
 use serde_json::{Value, json};
 use support::server::{OpenPassesAtEnd, Place, Server, chunks_of_lines};
 use support::tab::{Tab, each, window};
@@ -245,7 +246,7 @@ fn too_many_links_are_refused() {
     assert_eq!(failed.get("link"), None);
     let long = " ".repeat(MIB as usize + 1);
     let failed = error(&mut tab, on(&file, &most, &long));
-    assert_eq!(failed["message"], "This filter is too long");
+    assert_eq!(failed["message"], filters::TOO_LONG.as_str());
 
     let patterns = vec!["/a/"; 60].join(" or ");
     let links = [(&*patterns, false), (&*patterns, false)];

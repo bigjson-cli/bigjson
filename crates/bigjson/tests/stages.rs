@@ -7,6 +7,7 @@ use std::sync::Arc;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::cond::{Link, joined_text};
 use bigjson_core::profile::Profile;
+use bigjson_text::filters;
 use bigjson_text::stages;
 use serde_json::{Value, json};
 use support::program::Program;
@@ -237,7 +238,7 @@ fn a_wrong_filter_becomes_no_stage() {
     }
     let long = json!({ "kind": "add", "text": "a".repeat((1 << 20) + 1) });
     let error = refused(&mut one, "stages.change", step(&file, &top(), long));
-    assert_eq!(error["message"], "This filter is too long");
+    assert_eq!(error["message"], filters::TOO_LONG.as_str());
     for (step_of, code) in [
         (json!({ "kind": "delete", "stage": 2 }), "stage_refused"),
         (
