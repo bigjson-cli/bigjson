@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use support::{
-    Catalogue, Message, Part, Unit, catalogue, catalogue_of, is_name, parts, read, repository, root,
+    Catalogue, Message, Part, Unit, camel, catalogue, catalogue_of, is_name, parts, read,
+    repository, root,
 };
 
 const NOTE: &str = "// Written from crates/bigjson-text/texts/. Do not edit.\n\
@@ -63,25 +64,28 @@ fn place(
     })
 }
 
-/// The place that decides between `one` and `other`: the first that is a whole number.
+/// The place that decides between `one` and `other`: the one whole number, or the one that
+/// `by` names. The order of the words says nothing: it can change.
 fn chooser(message: &Message, places: &[(String, String)]) -> Result<String, String> {
     let others = [
         "data", "system", "apart", "text", "percent", "percent0", "percent2",
     ];
-    let found = places.iter().find(|(_, of)| !others.contains(&of.as_str()));
-    found
-        .map(|(name, _)| name.clone())
-        .ok_or_else(|| format!("{}: two forms and no whole number", message.id()))
-}
-
-fn camel(name: &str) -> String {
-    let mut parts = name.split('_');
-    let mut whole = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        whole.extend(part.chars().take(1).map(|first| first.to_ascii_uppercase()));
-        whole.push_str(part.get(1..).unwrap_or_default());
+    let numbers = places
+        .iter()
+        .filter(|(_, of)| !others.contains(&of.as_str()));
+    let numbers: Vec<&String> = numbers.map(|(name, _)| name).collect();
+    let id = message.id();
+    match (&message.by, &numbers[..]) {
+        (_, []) => Err(format!("{id}: two forms and no whole number")),
+        (Some(by), numbers) if !numbers.contains(&by) => Err(format!(
+            "{id}: `by` has to name a whole number, and `{by}` is none"
+        )),
+        (Some(by), _) => Ok(by.clone()),
+        (None, [one]) => Ok((*one).clone()),
+        (None, [first, ..]) => Err(format!(
+            "{id}: several whole numbers. Say which one chooses the form, such as by = \"{first}\""
+        )),
     }
-    whole
 }
 
 /// The words of a message in a comment, which `*/` would end.
@@ -239,6 +243,9 @@ fn javascript(messages: &[&Message]) -> Result<String, String> {
 fn wanted(catalogue: &Catalogue) -> Result<BTreeMap<PathBuf, String>, String> {
     let mut areas: BTreeMap<&str, Vec<&Message>> = BTreeMap::new();
     for message in &catalogue.messages {
+        if message.by.is_some() && message.forms.len() == 1 {
+            return Err(format!("{}: `by` is for `one` and `other`", message.id()));
+        }
         areas.entry(&message.area).or_default().push(message);
     }
     let mut files = BTreeMap::new();
@@ -543,7 +550,7 @@ fn two_forms_need_a_whole_number() {
     let form = "{share:percent} of {n:record}";
     let [rust, page] = both(&of(&format!("{form} fits"), &format!("{form} fit")));
     assert!(page.contains("=> n === 1 ? made("), "{page}");
-    let prints = "println!(\"{}\", made::a(0.5, 1)); println!(\"{}\", made::a(1.0, 2));";
+    let prints = "println!(\"{}\", made::a(1, 0.5)); println!(\"{}\", made::a(2, 1.0));";
     assert_eq!(
         run_rust("forms", &rust, prints),
         ["50% of 1 record fits", "100% of 2 records fit"]
@@ -565,4 +572,95 @@ text = '"{{" {a} {b:apart} {c:text} {d:plain} {e:number} {f:bytes} {g:seconds} {
     );
     let shown = r#"`"{" ${a} ${`\u2068${b}\u2069`} ${c} ${d} ${formatCount(e)} ${formatBytes(f)} ${formatSeconds(g)} ${formatPercent(h, 0)} ${formatPercent(i, 2)} ${j} \\`"#;
     assert!(page.contains(shown), "{page}");
+}
+
+/// The values of a call keep their places when only the words change.
+#[test]
+fn other_words_keep_the_order_of_the_values() {
+    let signature = |words: &str| {
+        both(&format!("[large]\nkind = 'error'\ntext = '{words}'")).map(|file| {
+            let line = file.lines().find(|line| line.contains("large"));
+            let line = line.expect("the message").to_owned();
+            line.split_once(')').expect("the values").0.to_owned()
+        })
+    };
+    let before = signature("This has {bytes:plain} bytes. The limit is {limit:plain} bytes.");
+    let after = signature("The limit is {limit:plain} bytes, and this has {bytes:plain}.");
+    assert_eq!(before, after);
+    assert_eq!(
+        before,
+        [
+            "pub fn large(bytes: u64, limit: u64",
+            "export const large = (bytes: number, limit: number"
+        ]
+    );
+}
+
+#[test]
+fn of_several_numbers_one_is_named() {
+    let of = |by: &str, one: &str, other: &str| {
+        format!("[a]\nkind = 'status'\n{by}one = '{one}'\nother = '{other}'")
+    };
+    let (one, other) = (
+        "{n:record} of {all:number} fits",
+        "{n:record} of {all:number} fit",
+    );
+    let refused = refusal(&of("", one, other));
+    assert!(
+        refused.starts_with("made.a: several whole numbers."),
+        "{refused}"
+    );
+    // Also when the words stand the other way round.
+    for (one, other) in [
+        (one, other),
+        (
+            "Of {all:number}, {n:record} fits",
+            "Of {all:number}, {n:record} fit",
+        ),
+    ] {
+        let [rust, page] = both(&of("by = 'n'\n", one, other));
+        assert!(rust.contains("let is_one = n == 1;"), "{rust}");
+        assert!(
+            page.contains("(all: number, n: number): Text => n === 1 ?"),
+            "{page}"
+        );
+    }
+    let refused = refusal(&of(
+        "by = 'name'\n",
+        "{name} {n:record}",
+        "{name} {n:record}",
+    ));
+    assert_eq!(
+        refused,
+        "made.a: `by` has to name a whole number, and `name` is none"
+    );
+    let refused = refusal("[a]\nkind = 'status'\nby = 'n'\ntext = '{n:record}'");
+    assert_eq!(refused, "made.a: `by` is for `one` and `other`");
+}
+
+#[test]
+fn names_that_break_what_is_written_are_refused() {
+    let hint = "[a]\nkind = 'hint'\ntext = 'One'";
+    for area in ["type", "static", "format", "areas", "files.toml", "Files"] {
+        let refused = catalogue_of([(area, hint)]).err().expect("it is refused");
+        assert!(refused.starts_with(&format!("{area}.toml: ")), "{refused}");
+    }
+    let two = "[a_b]\nkind = 'hint'\ntext = 'One'\n[a__b]\nkind = 'hint'\ntext = 'Two'";
+    let refused = refusal(two);
+    assert!(
+        refused.starts_with("made.toml: `a__b` and `a_b` are both `aB`"),
+        "{refused}"
+    );
+    let refused = refusal("[a]\nkind = 'hint'\ntext = '{x_1} {x1}'");
+    assert_eq!(refused, "made.a: `x1` and `x_1` are the same in the page");
+    for unit in [
+        "reader = { one = \"reader's\", other = 'readers' }",
+        "reader = { one = 'reader', other = '' }",
+        "bytes = { one = 'byte', other = 'bytes' }",
+    ] {
+        let refused = catalogue_of([("units", unit)])
+            .err()
+            .expect("it is refused");
+        assert!(refused.starts_with("units.toml: "), "{refused}");
+    }
 }

@@ -34,6 +34,8 @@ pub struct Message {
     pub kind: String,
     /// The code of the protocol that it belongs to.
     pub code: Option<String>,
+    /// The place whose number chooses the form. Only where there are several numbers.
+    pub by: Option<String>,
     /// One text, or `one` and `other`.
     pub forms: Vec<Vec<Part>>,
     /// The forms as they stand in the file.
@@ -45,18 +47,17 @@ impl Message {
         format!("{}.{}", self.area, self.name)
     }
 
-    /// Name and type of each place, in the order of the last form. A name has one type:
+    /// Name and type of each place, by name. The values of a call stand in this order, so
+    /// other words with the same places never exchange two of them. A name has one type:
     /// `message` has looked.
     pub fn places(&self) -> Vec<(String, String)> {
-        let mut found: Vec<(String, String)> = Vec::new();
-        for part in self.forms.iter().rev().flatten() {
-            if let Part::Place(name, of) = part
-                && !found.iter().any(|(known, _)| known == name)
-            {
-                found.push((name.clone(), of.clone()));
+        let mut found = BTreeMap::new();
+        for part in self.forms.iter().flatten() {
+            if let Part::Place(name, of) = part {
+                found.insert(name.clone(), of.clone());
             }
         }
-        found
+        found.into_iter().collect()
     }
 }
 
@@ -218,10 +219,16 @@ pub fn is_plain(name: &str) -> bool {
 
 /// A name for a message or a place: none that a language keeps or a written file uses.
 pub fn is_name(name: &str) -> bool {
-    let is_kept = [&RUST_KEEPS[..], &TYPESCRIPT_KEEPS, &FILES_USE]
-        .iter()
-        .any(|words| words.contains(&name));
-    is_plain(name) && !is_kept
+    is_plain(name) && !is_kept(name) && !FILES_USE.contains(&name)
+}
+
+fn is_kept(name: &str) -> bool {
+    RUST_KEEPS.contains(&name) || TYPESCRIPT_KEEPS.contains(&name)
+}
+
+/// An area is a module of its own, beside `format` and inside `areas`.
+fn is_area(name: &str) -> bool {
+    is_plain(name) && !is_kept(name) && !["format", "areas"].contains(&name)
 }
 
 fn text_of(table: &toml::Table, name: &str) -> Option<String> {
@@ -236,7 +243,7 @@ fn message(area: &str, name: &str, table: &toml::Table) -> Result<Message, Strin
         return refuse("this name cannot be used");
     }
     for key in table.keys() {
-        let known = ["kind", "code", "where", "text", "one", "other"];
+        let known = ["kind", "code", "where", "by", "text", "one", "other"];
         if !known.contains(&key.as_str()) {
             return refuse(&format!("`{key}` is not known"));
         }
@@ -273,13 +280,61 @@ fn message(area: &str, name: &str, table: &toml::Table) -> Result<Message, Strin
             }
         }
     }
+    if let Some((first, second)) = same_in_the_page(types.into_keys()) {
+        return refuse(&format!(
+            "`{first}` and `{second}` are the same in the page"
+        ));
+    }
     Ok(Message {
         area: area.to_owned(),
         name: name.to_owned(),
         kind,
         code: get("code"),
+        by: get("by"),
         forms,
         written,
+    })
+}
+
+/// The types of places that are no unit.
+const TYPES: [&str; 11] = [
+    "data", "system", "apart", "text", "plain", "number", "bytes", "seconds", "percent",
+    "percent0", "percent2",
+];
+
+fn check_unit(name: &str, one: &str, other: &str) -> Result<(), String> {
+    if !is_plain(name) || TYPES.contains(&name) {
+        return Err(format!("units.toml: `{name}` cannot be the name of a unit"));
+    }
+    for words in [one, other] {
+        if words.is_empty() || words.contains(|c: char| c.is_control() || "'\"\\`{}".contains(c)) {
+            return Err(format!(
+                "units.toml: {name}: a unit has no quote, apostrophe, brace or backslash"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `two_words` -> `twoWords`, as in the page.
+pub fn camel(name: &str) -> String {
+    let mut parts = name.split('_');
+    let mut whole = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        whole.extend(part.chars().take(1).map(|first| first.to_ascii_uppercase()));
+        whole.push_str(part.get(1..).unwrap_or_default());
+    }
+    whole
+}
+
+/// Two names that the page cannot tell apart, such as `a_b` and `a__b`.
+fn same_in_the_page<'a>(
+    names: impl IntoIterator<Item = &'a String>,
+) -> Option<(&'a String, &'a String)> {
+    let mut known = BTreeMap::new();
+    names.into_iter().find_map(|name| {
+        let first = known.insert(camel(name), name)?;
+        Some((first, name))
     })
 }
 
@@ -288,8 +343,13 @@ pub fn catalogue_of<'a>(
     files: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<Catalogue, String> {
     let mut units = BTreeMap::new();
-    let mut messages = Vec::new();
+    let mut messages: Vec<Message> = Vec::new();
     for (area, text) in files {
+        if !is_area(area) {
+            return Err(format!(
+                "{area}.toml: this name cannot be used for an area. Take another one"
+            ));
+        }
         let table: toml::Table = text.parse().map_err(|error| format!("{area}: {error}"))?;
         for (name, value) in &table {
             let missing = |what: &str| format!("{area}.{name}: {what} is missing");
@@ -297,10 +357,18 @@ pub fn catalogue_of<'a>(
             if area == "units" {
                 let one = text_of(value, "one").ok_or_else(|| missing("`one`"))?;
                 let other = text_of(value, "other").ok_or_else(|| missing("`other`"))?;
+                check_unit(name, &one, &other)?;
                 units.insert(name.clone(), Unit { one, other });
             } else {
                 messages.push(message(area, name, value)?);
             }
+        }
+        let names = table.keys().filter(|_| area != "units");
+        if let Some((first, second)) = same_in_the_page(names) {
+            return Err(format!(
+                "{area}.toml: `{first}` and `{second}` are both `{}` in the page",
+                camel(first)
+            ));
         }
     }
     messages.sort_by_key(Message::id);
@@ -314,6 +382,11 @@ pub fn catalogue() -> Catalogue {
         .expect("the folder of the texts")
         .map(|entry| {
             let path = entry.expect("an entry").path();
+            assert!(
+                path.extension().is_some_and(|end| end == "toml"),
+                "{}: only files that end with .toml can be here",
+                path.display()
+            );
             let area = path.file_stem().expect("a name").to_string_lossy();
             (area.into_owned(), read(&path))
         })
