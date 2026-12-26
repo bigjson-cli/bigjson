@@ -107,7 +107,7 @@ The records of `benches/cond.rs`: criterion's own numbers differ by up to 20 in 
 | scan | 60.0 | 160057721 | 44448 | 1001 | 1616 | under 1 s | 33 MB | no find |
 | document | 60.0 | 49543289 | 13758 | 1269 | 1957 | under 1 s | 34 MB | no find |
 
-  What was merged from `main` after that commit changes nothing in `src/scan/`, `src/doc/` or `fuzz/`. An input of the fuzzer has at most 4,096 bytes and never reaches the border of a piece: the tests in `doc/stream.rs` and `doc/value.rs` do.
+  What was merged from `main` after that commit changes nothing in `src/scan/`, `doc/stream.rs`, `doc/value.rs`, `doc/pass.rs` or `fuzz/`. It does change how the walk in `doc/chunks.rs` reads and moves its bytes (package c1); the hours were not repeated for that. An input of the fuzzer has at most 4,096 bytes and never reaches the border of a piece: the tests in `doc/stream.rs` and `doc/value.rs` do.
 - [x] each guard taken out once, 17 in all: a test fails for each
 - [x] `git diff` shows no change in a case, a fixture or an expectation: what the branch takes away is the stub of the bench and five lines of code and comments outside of the tests
 - [x] all checks, merge of `origin/main`, checks again
