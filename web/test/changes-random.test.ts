@@ -24,7 +24,7 @@ import type {
 } from '../src/protocol/index.ts';
 import { Session } from '../src/session.ts';
 import { failure, TestBackend, testClient } from './backend.ts';
-import { fileOf, giveSizes, LINE } from './view.ts';
+import { fileOf, LINE } from './view.ts';
 
 const { env } = process;
 const RUNS = Number(env.BIGJSON_CHANGE_RUNS ?? 60);
@@ -87,6 +87,7 @@ class Run {
   #lastSeq = 0;
   #lastUid = 0;
   #lastView = 100;
+  readonly #stops: (() => void)[] = [];
   /** Of the demo server. */
   readonly #open = new Set<string>();
   #seed: number;
@@ -376,10 +377,14 @@ class Run {
     client.onState((state) => {
       if (state === 'open') Object.assign(client.hello?.limits as object, { windowRecords: WINDOW });
     });
-    const session = new Session(client);
     const host = document.createElement('div');
     document.body.append(host);
-    session.attach(mountDataView(host, session));
+    const { made: session, stop } = listeningOf(() => {
+      const page = new Session(client);
+      page.attach(mountDataView(host, page));
+      return page;
+    });
+    this.#stops.push(stop);
     const tab: Tab = {
       ...{ backend, client, session, host, views: new Map() },
       ...{ told: [], answers: [], asked: [], read: [] },
@@ -627,19 +632,63 @@ class Run {
         client.close();
         host.remove();
       }
+      for (const stop of this.#stops) stop();
     }
   }
 }
 
 const rejected: unknown[] = [];
 const noteRejected = (reason: unknown) => rejected.push(reason);
-beforeEach(() => {
-  giveSizes();
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(SCREEN * LINE);
-});
+
+/** Runs in the order in which they were noted, when the test is over. */
+const undos: (() => void)[] = [];
+function replace(on: object, name: string, description: PropertyDescriptor): void {
+  const before = Object.getOwnPropertyDescriptor(on, name);
+  Object.defineProperty(on, name, { configurable: true, ...description });
+  undos.push(() => {
+    if (before) Object.defineProperty(on, name, before);
+    else Reflect.deleteProperty(on, name);
+  });
+}
+/** The sizes of `giveSizes`. A spy keeps every element that it was asked about, and here there are millions. */
+function giveSizes(): void {
+  const { prototype } = HTMLElement;
+  const box = { top: 0, left: 0, width: 800, height: LINE };
+  replace(prototype, 'clientHeight', { get: () => SCREEN * LINE });
+  replace(prototype, 'clientWidth', { get: () => box.width });
+  replace(prototype, 'getBoundingClientRect', { value: () => box });
+  vi.stubGlobal('requestAnimationFrame', (run: () => void) => setTimeout(run));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+    },
+  );
+}
+/** A page listens as long as it is open. These end with their run. */
+function listeningOf<T>(work: () => T): { made: T; stop: () => void } {
+  const stops: (() => void)[] = [];
+  const before = [window, document].map((target) => {
+    const own = target.addEventListener;
+    target.addEventListener = (...all: Parameters<typeof own>) => {
+      own.apply(target, all);
+      stops.push(() => target.removeEventListener(all[0], all[1], all[2] as EventListenerOptions));
+    };
+    return () => {
+      target.addEventListener = own;
+    };
+  });
+  try {
+    return { made: work(), stop: () => stops.forEach((stop) => void stop()) };
+  } finally {
+    for (const back of before) back();
+  }
+}
+beforeEach(giveSizes);
 afterEach(() => {
   process.off('unhandledRejection', noteRejected);
   vi.unstubAllGlobals();
+  for (const undo of undos.splice(0)) undo();
   vi.restoreAllMocks();
 });
 
