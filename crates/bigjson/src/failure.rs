@@ -89,7 +89,7 @@ impl From<Error> for Failure {
             },
             error => error,
         };
-        Self::new(from_core(error.code()), error.to_string())
+        Self::said(from_core(error.code()), error.text())
     }
 }
 

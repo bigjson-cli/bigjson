@@ -190,6 +190,7 @@ dependencies = [
 name = "bigjson-core"
 version = "0.0.0"
 dependencies = [
+ "bigjson-text",
  "criterion",
  "memchr",
  "proptest",

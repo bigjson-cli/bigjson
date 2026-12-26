@@ -6,6 +6,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use bigjson_text::paths;
+
 use super::paths::{not_a_folder, path_failure, shown_path};
 use crate::failure::Failure;
 use crate::folders::Folders;
@@ -167,9 +169,9 @@ impl Access {
     pub fn resolve_new(&self, path: &Path) -> Result<PathBuf, Failure> {
         check_length(path)?;
         let (Some(folder), Some(name)) = (path.parent(), plain_name(path)) else {
-            return Err(Failure::new(
+            return Err(Failure::said(
                 ErrorCode::NotFound,
-                "The path does not end with the name of a file",
+                paths::NO_FILE_NAME.clone(),
             ));
         };
         let real = self.real(folder).map_err(|refusal| match refusal {
@@ -295,18 +297,15 @@ impl Access {
 /// not repeated in the message: it can fill megabytes.
 fn check_length(path: &Path) -> Result<(), Failure> {
     if path.as_os_str().len() > PATH_MAX_BYTES {
-        return Err(Failure::new(ErrorCode::NotFound, "The path is too long"));
+        return Err(Failure::said(ErrorCode::NotFound, paths::TOO_LONG.clone()));
     }
     Ok(())
 }
 
 fn outside(path: &Path) -> Failure {
-    Failure::new(
+    Failure::said(
         ErrorCode::OutsideRoot,
-        format!(
-            "{} is outside the folders given with --root",
-            shown_path(path)
-        ),
+        paths::outside_root(shown_path(path)),
     )
 }
 

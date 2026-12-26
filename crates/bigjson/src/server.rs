@@ -17,6 +17,7 @@ use bigjson_core::limits::{
     FIRST_PORT, LAST_PORT, PIPE_START_WAIT, RESERVED_HANDLES, SOURCE_FILES_MAX,
     SOURCE_FILES_UNASKED_MAX, START_FAILURES_TOLD,
 };
+use bigjson_text::terminal;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -289,7 +290,7 @@ async fn stop_files(files: &Files, hooks: &Hooks) -> Vec<Failure> {
 /// Why the server did not start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    #[error("Port {0} is in use. Choose another with --port.")]
+    #[error("{}", terminal::port_in_use(u64::from(*.0)))]
     PortInUse(u16),
     #[error("No port from {FIRST_PORT} to {LAST_PORT} is free. Choose another with --port.")]
     NoFreePort,

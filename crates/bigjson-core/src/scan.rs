@@ -23,36 +23,47 @@ mod names;
 mod pick;
 pub(crate) mod text;
 
+use bigjson_text::{Text, json};
 use machine::{Machine, Step};
 use pick::{Reached, Tree, Walk, next_end};
 
 /// Why a text is not one valid JSON value. The text of each is the reason that
 /// the user sees beside a broken record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("{}", self.text())]
 pub enum JsonFault {
     /// Nothing but white space.
-    #[error("empty line")]
     Empty,
     /// Bytes that are not UTF-8, anywhere in the text.
-    #[error("not valid UTF-8")]
     NotUtf8,
     /// The text ends inside the value. That includes the inside of a character
     /// of several bytes: more text could still make the value valid.
-    #[error("the value is not complete")]
     Incomplete,
     /// A character that cannot stand here. Also a number or a word that is not
     /// written as JSON asks: `01`, `+1`, `True`.
-    #[error("unexpected character")]
     Unexpected,
     /// A backslash in a string that starts no escape of JSON.
-    #[error("escape that JSON does not allow")]
     Escape,
     /// A control character inside a string, such as a line break.
-    #[error("control character in a string")]
     Control,
     /// More text after the end of the value.
-    #[error("text after the end of the value")]
     Trailing,
+}
+
+impl JsonFault {
+    /// The reason, from the catalogue.
+    #[must_use]
+    pub fn text(self) -> Text {
+        match self {
+            Self::Empty => json::EMPTY.clone(),
+            Self::NotUtf8 => json::NOT_UTF8.clone(),
+            Self::Incomplete => json::INCOMPLETE.clone(),
+            Self::Unexpected => json::UNEXPECTED.clone(),
+            Self::Escape => json::ESCAPE.clone(),
+            Self::Control => json::CONTROL.clone(),
+            Self::Trailing => json::TRAILING.clone(),
+        }
+    }
 }
 
 /// The first fault in a text, and where it is.
