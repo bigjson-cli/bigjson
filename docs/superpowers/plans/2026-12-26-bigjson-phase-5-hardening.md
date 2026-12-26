@@ -362,7 +362,7 @@ Read from all pull requests from 51 to 120 and checked against `main` where that
 | 48 | After Ctrl+C during the last write, `bigjson export` stays for about 1.1 s for 2 GiB | 118 | dropped: the system finishes its write; the sentence is there in time and the file is gone |
 | 49 | With `--overwrite`, a link that is swapped in between the look and the write is itself replaced | 118 | dropped: what it leads to is not touched, and no system call that Rust offers here closes the gap |
 | 50 | `failed` was not told without a query | 118 | closed by 119 |
-| 51 | Two questions on `bigjson export`, one on the guard of CSV | 118, hand-off | "Questions for the owner", 11 to 13 |
+| 51 | Two questions on `bigjson export`, one on the guard of CSV | 118, hand-off | answered: "Questions for the owner", 11 to 13. 11 and 13 still need a package |
 | 52 | `unique` in a filter or a query takes 787 to 870 MB for 3,900,000 different numbers, on several threads at once | review of phase 4 | d1 |
 | 53 | A text of 16 KiB looked for in itself again and again (`v.t.includes(v.t)`, `replaceAll`) costs few steps, and one record did not end within 10 s | 124 | "Questions for the owner", 7: the charges of reference 14.1 |
 | 54 | 8 of 20 guards of pull request 119 without a test: the answer of a preview when its time is up against its limit; the first and the last part in `has_grown` with a file shorter than 64 KiB; lines only in `is_as_it_was_read`; the end of a chunk and the second page in `untested_items`; `record.start < end` | 119 | i1, through the requests and `tests/source.rs`. What cannot be reached from outside goes to p, because phase 3 owns those files |
@@ -1319,7 +1319,7 @@ Commits: `docs: record the acceptance of phase 5`, `docs: describe accessibility
 | **4.** Every action can be done by keyboard | `everything has a key`, `the focus is always somewhere` (j, o); `every shortcut` (h) | Safari and Firefox: the owner, `npm run e2e -- --trace off --project=webkit` and `firefox`. **A screen reader:** VoiceOver on a Mac, 15 minutes: open a file, go down five records, unfold one, filter, make a stage, change a value, save. Expected: each step says where one is and what has happened |
 | … and contrast meets WCAG AA in both themes | `contrast.test.ts` (g, o), `axe finds nothing` (j, o) | whether the new colours please: the owner, from the eight screenshots of g |
 
-**Unproven until the owner turns GitHub on:** that anything compiles and passes on Windows and on macOS since the filter pass; file locks, file times and the replacing of a file on Windows; the programs for macOS, Windows and Linux on arm64, with `mimalloc` on the last; the whole of `release.yml`, `ci.yml` after its change and `hardening.yml`; Firefox and WebKit but for the owner's runs; that npm takes the names. **1.0 should not be released on local Linux runs alone**: question 1.
+**Unproven until the owner turns GitHub on:** that anything compiles and passes on Windows and on macOS since the filter pass; file locks, file times and the replacing of a file on Windows; the programs for macOS, Windows and Linux on arm64, with `mimalloc` on the last; the whole of `release.yml`, `ci.yml` after its change and `hardening.yml`; Firefox and WebKit but for the owner's runs; that npm takes the names. **1.0 is not released on local Linux runs alone**; but all tests must pass in the cloud sessions (Linux, Chromium) before GitHub is turned on: question 1, answered.
 
 ## Spec coverage
 
@@ -1354,7 +1354,7 @@ Commits: `docs: record the acceptance of phase 5`, `docs: describe accessibility
 | What | Where it comes, or why not |
 |---|---|
 | The release, the tag, the npm account, the version 1.0.0 | The owner's word |
-| Turning CI on | The owner's word; question 1 |
+| Turning CI on | The owner's word, before 1.0, and only after all tests have passed in the cloud sessions (Linux, Chromium): question 1, answered |
 | Parallel indexing of documents, saving without a full copy, a journal of pending changes | Spec 21 |
 | Faster windows, jumps, sessions, field indexes | Met by far |
 | An evaluator without allocations | Decision 7; it would speed up patterns on every system |
@@ -1385,21 +1385,26 @@ Exact sentences for the coordinator to bring to the owner. The packages are buil
 
 ## Questions for the owner
 
-The plan is built by the defaults, so nothing waits, but for those that say "not built". Two are answered: 2a and 9. The most weighty first.
+**Answered by the owner on 2026-12-26.** These are decided:
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Will the three systems run on GitHub before 1.0? Nothing has run on Windows since the filter was built, and replacing a file while saving is where Windows differs most | **Not yet: "need to pass the test on cloud sessions first".** The workflows stay off. All tests must first pass in the cloud sessions (Linux, Chromium). Only after that, and at the owner's word, are the workflows for the three systems turned on, before 1.0. One full run costs about 0.40 US dollars by the comment in `ci.yml`, the release run about 2. |
+| 2a | bigjson begins with port 4190, which Firefox and Safari refuse to open, though the spec names both as supported. Begin with 4191? | **Yes.** 4191 to 4290, built by sa. Who has a link or a tunnel with 4190 written down changes it, or uses `--port 4190` |
+| 9 | `mimalloc`, written in C by Microsoft under the MIT licence, goes into the Linux programs. Agreed? | **Yes.** Built by a |
+| 11 | `bigjson export` of a document that breaks off in the middle writes what was there, says so, and ends with code 0. Or code 1, so that a script notices? | **Code 1** with the same sentence, and the file stays. No package of this plan has it yet: the coordinator gives it to one |
+| 12 | One single line from a pipe is taken for a document, not for JSONL (spec 14). For `bigjson export -` this means that one record that is a list gives its items. Leave it? | **Yes, it is read as a document**: `--as jsonl` says it, and the guide names it |
+| 13 | In CSV, cells that begin with `=`, `+`, `-` or `@` get a `'`. Some advice also names tab and carriage return. Add them? | **Yes, both.** No package of this plan has it yet: the coordinator gives it to one |
+
+**Still open.** The plan is built by the defaults, so nothing waits, but for what says "not built". The most weighty first.
 
 | # | Question | Default |
 |---|---|---|
-| 1 | Will the three systems run on GitHub before 1.0? Nothing has run on Windows since the filter was built, and replacing a file while saving is where Windows differs most | **Yes, before 1.0, not before part two.** One full run costs about 0.40 US dollars by the comment in `ci.yml`, the release run about 2. If not: 1.0 for Linux, with macOS and Windows marked as untested |
 | 2 | A regular expression of 260 KB that repeats a class such as `\W` takes 1.1 seconds and 1.7 to 1.9 GB today before it is refused; one of 60 KB takes 0.4 GB, one of 8 KB 0.08 GB. Long lists of plain words are cheap: 20,000 words take less than 0.1 seconds and 43 MB. May bigjson refuse a pattern above 8 KiB, unless it is made of plain characters and bars alone, and then above 256 KiB? | Yes. Lists of words go on working as far as they do today: up to 256 KiB, and with the flag `i` about 20,000 words of 8 letters are refused already as too large. What can be refused now and worked before: a pattern above 8 KiB with groups, classes or repeats in it |
-| 2a | bigjson begins with port 4190, which Firefox and Safari refuse to open, though the spec names both as supported. Begin with 4191? | **Answered by the owner on 2026-12-26: yes.** 4191 to 4290, built by sa. Who has a link or a tunnel with 4190 written down changes it, or uses `--port 4190` |
 | 3 | The approved colours change: 3 text colours in the dark theme, 11 in the light one, the thumb of the scrollbar, and the edges of fields can be seen. In the light theme faint text can then hardly be told from muted text: there is no room between them that both can be read in. Will the owner look at eight screenshots? | Built as in "Seams"; any value can still be changed, and the test says whether it passes |
 | 4 | What speed is expected of Save and of the schema check? | The goals in package m: a save takes at most twice as long as copying the file; the check at least 50 MB/s for each core |
 | 5 | New keys: `Shift →` unfolds fully, `.` and `,` go through the values of a closed record. Free to take? | Yes |
 | 6 | After Rebuild, or when an index gets ready, the filter on the screen is not counted again (the count is right, it was only slow). Leave it? | Yes |
 | 7 | One record made by somebody hostile can hold a query for up to 93 seconds; and a text of 16 KiB that is looked for in itself again and again costs few steps, so that one record had not ended after 10 seconds. Both can be cancelled. Leave the charges and the limit of steps as they are? | Yes for the limit. The search in the text itself needs a look at what it costs before a charge can be named, and a change of the reference: not built here. The limit stays: lowering it would refuse real queries on large records |
 | 8 | A document is indexed on one core at about half a gigabyte a second. Enough for 1.0? | Yes; parallel reading is in "Later" |
-| 9 | `mimalloc`, written in C by Microsoft under the MIT licence, goes into the Linux programs. Agreed? | **Answered by the owner on 2026-12-26: yes.** Built by a |
 | 10 | Who listens to the page with a screen reader before 1.0? | The owner, 15 minutes with VoiceOver, by the steps in "Acceptance". If nobody does, the guide says that it was not tried |
-| 11 | `bigjson export` of a document that breaks off in the middle writes what was there, says so, and ends with code 0. Or code 1, so that a script notices? | Code 1 with the same sentence, and the file stays. **Not built here** until it is answered: it stays at 0 |
-| 12 | One single line from a pipe is taken for a document, not for JSONL (spec 14). For `bigjson export -` this means that one record that is a list gives its items. Leave it? | Yes: `--as jsonl` says it, and the guide names it |
-| 13 | In CSV, cells that begin with `=`, `+`, `-` or `@` get a `'`. Some advice also names tab and carriage return. Add them? | Yes, as soon as somebody touches the guard: it costs nothing. Not built here |

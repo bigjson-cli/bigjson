@@ -489,7 +489,7 @@ The first time, the schema is inferred from the field profile. Until the profile
 | const | `expected V` |
 | format (`email`, `uuid`, `date-time`) | `not a valid FORMAT` |
 | minLength / maxLength | `shorter than N characters` / `longer than N characters` |
-| pattern | `does not match PATTERN` (an invalid pattern fails every string) |
+| pattern | `does not match the regular expression PATTERN` (an invalid pattern fails every string) |
 | minimum / maximum | `less than N` / `more than N` |
 | required | `missing "name"` |
 

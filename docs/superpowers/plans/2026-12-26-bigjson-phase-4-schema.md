@@ -104,8 +104,8 @@ A file marked "stub" is made by the seams package with the contents given under 
 
 | Package | Files it owns | Needs on `main` | Model | Branch |
 |---|---|---|---|---|
-| **s1** Reference and cases | new `docs/superpowers/specs/2026-12-26-bigjson-schema-reference.md`, `docs/superpowers/specs/2026-12-26-bigjson-schema-cases.json`; core: new `tests/schema/cases.json` (an equal copy), `tests/schema_files.rs` | phase 3, the owner's answers | Opus: both engines are built from it | `claude/p4-s1-reference` |
-| **s2** Seams in Rust | core: `src/limits.rs`, `src/pass.rs`, `src/pass/`, `tests/{limits,usage_pass,pass_property,pass_changes}.rs`; `crates/bigjson/`: `src/protocol/{views,fields,sessions}.rs`, `tests/protocol/`, `tests/typescript/usage.ts`, `src/saved_sessions/content.rs`, `src/saved_sessions/tests.rs`, `src/saved_sessions/tests/state.rs`, `src/session/saved.rs`, `src/session/saved/tests.rs`, `src/session/stages.rs`, `src/files/restore.rs`, `src/stages.rs`, `src/stages/tests.rs`; the generated `web/src/protocol/` | phase 3, the owner's answers, the seams tried again | Opus: the pass counts what everything else shows, and a state file is the user's work | `claude/p4-s2-seams` |
+| **s1** Reference and cases | new `docs/superpowers/specs/2026-12-26-bigjson-schema-reference.md`, `docs/superpowers/specs/2026-12-26-bigjson-schema-cases.json`; core: new `tests/schema/cases.json` (an equal copy), `tests/schema_files.rs` | phase 3, the owner's answer to question 1 (given) | Opus: both engines are built from it | `claude/p4-s1-reference` |
+| **s2** Seams in Rust | core: `src/limits.rs`, `src/pass.rs`, `src/pass/`, `tests/{limits,usage_pass,pass_property,pass_changes}.rs`; `crates/bigjson/`: `src/protocol/{views,fields,sessions}.rs`, `tests/protocol/`, `tests/typescript/usage.ts`, `src/saved_sessions/content.rs`, `src/saved_sessions/tests.rs`, `src/saved_sessions/tests/state.rs`, `src/session/saved.rs`, `src/session/saved/tests.rs`, `src/session/stages.rs`, `src/files/restore.rs`, `src/stages.rs`, `src/stages/tests.rs`; the generated `web/src/protocol/` | phase 3, the owner's answer to question 1 (given), the seams tried again | Opus: the pass counts what everything else shows, and a state file is the user's work | `claude/p4-s2-seams` |
 | **s3** Seams in the page | `web/`: `src/{files,savestate,session,stages,layout,panels,help,limits}.ts`, `index.html`, `demo.html`, `src/demo/{passes,server,limits}.ts`, `src/demo/handlers/export.ts`, `test/{files,savestate,session,saved-session,stages,stages-random,layout,help,limits}.test.ts`, new `test/check-hooks.test.ts`; stubs `src/{schemacheck,schemapanel,reasons}.ts`, `src/styles/schema.css`, `src/demo/{schema,infer}.ts`, `src/demo/handlers/schema.ts` | s2 | Opus: it touches the core of the page | `claude/p4-s3-page-seams` |
 | **a1** Reading a schema | core: `src/schema.rs`, new `src/schema/{tape,read}.rs`, new `src/schema/formats.rs`, new `tests/{schema_read,schema_outside}.rs` | s1, s2 | Opus: a schema can come from anybody | `claude/p4-a1-reading` |
 | **a2** Checking a record | core: new `src/schema/{check,kinds}.rs` (stubs by a1), `src/cond.rs`, `src/cond/watch.rs`, new `tests/{schema,schema_property,schema_limits}.rs`, new `benches/schema.rs`, `Cargo.toml`; the root `Cargo.toml` and `Cargo.lock` | a1 | Opus: a wrong verdict hides a broken record | `claude/p4-a2-checking` |
@@ -122,7 +122,7 @@ A file marked "stub" is made by the seams package with the contents given under 
 "Core" is `crates/bigjson-core/`.
 
 ```text
-phase 3 on main, the owner's answers, the seams tried again
+phase 3 on main, the owner's answer to question 1 (given), the seams tried again
       |  WAVE 1
       +--> s1  reference and cases
       +--> s2  seams in Rust
@@ -348,7 +348,7 @@ The order for one value. "Kind" is what stands behind the ` · `; it is the keyw
 | 4 | `const` | `expected V` | the value |
 | 5 | `format` | `not a valid FORMAT` | the value |
 | 6 | `minLength`, `maxLength` | `shorter than N characters`, `longer than N characters` (counted as Unicode characters, not as UTF-16 units) | the value |
-| 7 | `pattern` | `does not match PATTERN` | the value |
+| 7 | `pattern` | `does not match the regular expression PATTERN` | the value |
 | 8 | `minimum`, `exclusiveMinimum`, `maximum`, `exclusiveMaximum`, `multipleOf` | `less than N`, `not more than N`, `more than N`, `not less than N`, `not a multiple of N`; N as the schema writes it | the value |
 | 9 | `minItems`, `maxItems`, `uniqueItems` | `fewer than N items`, `more than N items`, `two items are the same` | the list |
 | 10 | `prefixItems`, `items` | those of the items, in their order | the item |
@@ -2151,7 +2151,7 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 
 **Done when** every sentence of "The language of a check" stands in the reference and the three tests pass.
 
-**Model:** Opus. **Needs:** phase 3, the owner's answers. **Branch:** `claude/p4-s1-reference`.
+**Model:** Opus. **Needs:** phase 3, the owner's answer to question 1 (given). **Branch:** `claude/p4-s1-reference`.
 
 ## Package s2: Seams in Rust
 
@@ -2224,7 +2224,7 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 
 **Done when** all checks pass, `cargo protocol-types` changes nothing more, and the checks of `web/` pass.
 
-**Model:** Opus. **Needs:** phase 3, the owner's answers, the seams tried again. **Branch:** `claude/p4-s2-seams`.
+**Model:** Opus. **Needs:** phase 3, the owner's answer to question 1 (given), the seams tried again. **Branch:** `claude/p4-s2-seams`.
 
 ## Package s3: Seams in the page
 
@@ -3058,7 +3058,7 @@ Unproven until the owner turns the workflows on or tries it: everything on macOS
 
 ## Points about the spec
 
-Nothing here stops the packages s1 and s2 once question 1 is answered. The coordinator settles them with a pull request on the spec before wave 1. The new sentences:
+Nothing here stops the packages s1 and s2: question 1 is answered. The coordinator settles them with a pull request on the spec before wave 1. The new sentences:
 
 1. **Section 9, "Engine".** In place of the first sentence: "**Engine:** bigjson's own, in the module `schema`. It cuts a record into its values once and looks at those that the schema names, so it is slower than a filter. Its work for one record has a limit; a record above it counts as too large to test. The tests compare it with the crate `jsonschema`, which is not in the program: it lists errors without a limit and has no cancelling, so a small schema can take all memory of the computer; it can be stopped only by a trick that leaves kinds, order and wording to be made by bigjson; and it would make the download 45 % larger." The rest of the point stays.
 2. **Section 9, "Formats".** In place of "Other formats use the `jsonschema` crate's own tests.": "The other formats of draft 2020-12 have tests of their own, which the Schema reference defines. `idn-email` and `idn-hostname` are not checked."
@@ -3086,12 +3086,17 @@ Nothing here stops the packages s1 and s2 once question 1 is answered. The coord
 
 ## Questions for the owner
 
-The plan is built on the defaults. The first one has the most weight: it has to be answered before wave 1.
+**Answered by the owner on 2026-12-26.** These are decided:
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | The spec names the crate `jsonschema` as the engine. The crate lists errors without a limit and has no cancelling: a pasted schema of 2 KB made it use all memory until the system ended the program. Its plain verdict is safe on this schema. It can be stopped only by a trick: a keyword of ours in every subschema that unwinds. That does not reach into one long keyword, leaves kinds, order and wording to be made by us, keeps the 45 % by which the download grows (4.6 to 6.7 MB) and does not help the demo server. May bigjson have an engine of its own (3 % larger), with that crate only in the tests to check it? | **Yes.** The trial agreed with the crate on 171,000 random schemas. The price: about 2,000 lines of our own to keep right |
+| 2 | May `jsonschema` with its 31 packages come into the lock file for the tests? Nothing of it is in the program. | **Yes**: without another opinion the engine would only be checked by itself |
+
+**Still open.** The plan is built on the defaults.
 
 | # | Question | Default of this plan |
 |---|---|---|
-| 1 | The spec names the crate `jsonschema` as the engine. The crate lists errors without a limit and has no cancelling: a pasted schema of 2 KB made it use all memory until the system ended the program. Its plain verdict is safe on this schema. It can be stopped only by a trick: a keyword of ours in every subschema that unwinds. That does not reach into one long keyword, leaves kinds, order and wording to be made by us, keeps the 45 % by which the download grows (4.6 to 6.7 MB) and does not help the demo server. May bigjson have an engine of its own (3 % larger), with that crate only in the tests to check it? | **Yes.** The trial agreed with the crate on 171,000 random schemas. The price: about 2,000 lines of our own to keep right |
-| 2 | May `jsonschema` with its 31 packages come into the lock file for the tests? Nothing of it is in the program. | Yes: without another opinion the engine would only be checked by itself |
 | 3 | A check looks at the records of the stage on the screen, not at those of a filter that only stands in the bar. Right? | Yes: the switch back to "Filter" brings that filter again. To check only filtered records, make the filter a stage |
 | 4 | A check cannot be a stage, so nobody can filter what breaks a schema, short of exporting it. Enough for 0.4? | Yes |
 | 5 | Is the schema that the user wrote kept in the session? It can hold names of fields and values. | Yes, as filters are. An inferred one is not kept but made again |
