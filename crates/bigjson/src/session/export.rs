@@ -17,7 +17,7 @@ use super::tab::Holder;
 use crate::browse::shown_path;
 use crate::export::{Plan, Settings, Taken, beside_index};
 use crate::failure::Failure;
-use crate::files::{Files, View, Waiter};
+use crate::files::{File, Files, View, Waiter};
 use crate::prefs::check_query_length;
 use crate::protocol::{ErrorCode, Export, ExportAnswer, ExportFormat, ExportTarget, MissingValue};
 use crate::server::App;
@@ -91,6 +91,7 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
     let is_made = matches!(plan.plan, Plan::Made { .. });
     let job = Job {
         app: Arc::clone(app),
+        file: Arc::clone(&file),
         taken,
         plan,
         target,
@@ -111,7 +112,7 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
 }
 
 /// The records of a view, for somebody who goes on without it.
-fn taken_of(files: &Files, view: &View) -> Result<Taken, Failure> {
+pub(super) fn taken_of(files: &Files, view: &View) -> Result<Taken, Failure> {
     let track = Arc::clone(&view.track);
     match &view.filter {
         Some(filter) => Taken::matching(files, track, filter),
@@ -192,6 +193,7 @@ fn is_open(target: &Path) -> Failure {
 /// An export that has its turn.
 struct Job {
     app: Arc<App>,
+    file: Arc<File>,
     taken: Taken,
     plan: Planned,
     /// `None` for a download.
@@ -206,6 +208,7 @@ impl Job {
     fn run(self) -> Result<ExportAnswer, Failure> {
         let Self {
             app,
+            file,
             mut taken,
             plan,
             target,
@@ -217,6 +220,11 @@ impl Job {
         let mut before_finish = || {
             if let Some(gate) = &app.hooks.flush_gate {
                 gate.wait(&Cancel::new());
+            }
+            // What was changed in place meanwhile is read as it is now, and the export
+            // would mix both. More at the end of a file changes nothing.
+            if file.is_as_it_was_read() == Some(false) {
+                return Err(Error::Changed);
             }
             // An export can take minutes, and the target can have been opened meanwhile.
             is_open_now = target

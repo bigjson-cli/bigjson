@@ -55,7 +55,7 @@ pub(super) fn first_outputs(
             }
             preview.looked += 1;
             let mut out = Vec::new();
-            match reader.make(&*bytes, &record, maker, &mut out, cancel)? {
+            match reader.make(&*bytes, &record, maker, most.bytes, &mut out, cancel)? {
                 Made::Outputs(0) => {}
                 Made::Outputs(count) => shown.add(&out, count, frame)?,
                 Made::Broken => preview.skipped += 1,
@@ -88,6 +88,7 @@ impl Reader {
         bytes: &dyn ReadAt,
         record: &Record,
         maker: &dyn Maker,
+        most: u64,
         out: &mut Vec<u8>,
         cancel: &Cancel,
     ) -> Result<Made, Error> {
@@ -114,7 +115,11 @@ impl Reader {
             number: record.number.exact(),
             key: key.as_deref(),
         };
-        maker.make(&candidate, out, cancel)
+        if is_read {
+            maker.make(&candidate, out, cancel)
+        } else {
+            maker.make_beginning(&candidate, (bytes, span), most, out, cancel)
+        }
     }
 }
 

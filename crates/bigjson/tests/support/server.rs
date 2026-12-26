@@ -80,7 +80,7 @@ impl Place {
         let running = runtime.block_on(start_with(options, self.folders(), hooks))?;
         Ok(Server {
             running: Some(running),
-            runtime,
+            runtime: Some(runtime),
             place: self,
         })
     }
@@ -88,7 +88,8 @@ impl Place {
 
 pub struct Server {
     running: Option<Running>,
-    runtime: Runtime,
+    /// `None` when it has ended.
+    runtime: Option<Runtime>,
     pub place: Place,
 }
 
@@ -107,7 +108,7 @@ impl Server {
     /// it says in the terminal.
     pub fn stop_running(&mut self) -> Vec<String> {
         let running = self.running.take();
-        let told = running.map(|running| self.runtime.block_on(running.stop()));
+        let told = running.map(|running| self.runtime().block_on(running.stop()));
         let told = told.into_iter().flatten();
         told.map(|failure| failure.message).collect()
     }
@@ -116,7 +117,12 @@ impl Server {
     pub fn notice(&mut self) -> String {
         let running = self.running.as_mut().expect("it runs");
         let notice = async { tokio::time::timeout(PATIENCE, running.notice()).await };
-        self.runtime.block_on(notice).expect("a sentence in time")
+        let runtime = self.runtime.as_ref().expect("it runs until it is dropped");
+        runtime.block_on(notice).expect("a sentence in time")
+    }
+
+    fn runtime(&self) -> &Runtime {
+        self.runtime.as_ref().expect("it runs until it is dropped")
     }
 
     pub fn running(&self) -> &Running {
@@ -205,8 +211,17 @@ impl Server {
 }
 
 impl Drop for Server {
+    /// A thread that never ends would hold the test for ever: the runtime waits for all.
     fn drop(&mut self) {
         self.stop_running();
+        let Some(runtime) = self.runtime.take() else {
+            return;
+        };
+        let begun = Instant::now();
+        runtime.shutdown_timeout(PATIENCE);
+        if !std::thread::panicking() {
+            assert!(begun.elapsed() < PATIENCE, "a thread of the server is left");
+        }
     }
 }
 

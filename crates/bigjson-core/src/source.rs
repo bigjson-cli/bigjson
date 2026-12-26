@@ -189,6 +189,21 @@ impl SourceFile {
             Err(error) => Err(error),
         }
     }
+
+    /// Whether this handle reads the same bytes as when it was opened, and more behind them:
+    /// rule 3 of [`compare`], for the open file and not for what lies at its path now. A log
+    /// can grow and then be renamed or deleted. Only a JSONL file is still the same then.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Read`]. A file that becomes shorter meanwhile gives `false`.
+    pub fn has_grown(&self) -> Result<bool, Error> {
+        let size = self.file.metadata()?.len();
+        match has_grown(&self.file, size, &self.identity) {
+            Err(Error::Changed) => Ok(false),
+            other => other,
+        }
+    }
 }
 
 impl ReadAt for SourceFile {
@@ -321,7 +336,7 @@ pub fn compare(path: &Path, known: &Identity, kind: FileKind) -> Result<DiskStat
     let state = SourceFile::open(path).and_then(|now| {
         if now.identity == *known {
             Ok(DiskState::Same)
-        } else if kind == FileKind::Jsonl && has_grown(&now, known)? {
+        } else if kind == FileKind::Jsonl && has_grown(&now.file, now.size(), known)? {
             Ok(DiskState::Grown(now))
         } else {
             Ok(DiskState::Changed)
@@ -341,17 +356,18 @@ fn gone_or_changed(error: Error) -> Result<DiskState, Error> {
 }
 
 /// Rule 3 of [`compare`], with its exception.
-fn has_grown(now: &SourceFile, known: &Identity) -> Result<bool, Error> {
-    if now.size() <= known.size {
+fn has_grown(file: &File, size: u64, known: &Identity) -> Result<bool, Error> {
+    if size <= known.size {
         return Ok(false);
     }
     let part = known.size.min(IDENTITY_PART_BYTES);
-    if hash_part(&now.file, 0, part)? != known.head
-        || hash_part(&now.file, known.size - part, part)? != known.tail
+    if hash_part(file, 0, part)? != known.head
+        || hash_part(file, known.size - part, part)? != known.tail
     {
         return Ok(false);
     }
-    let probe = now.read_span(Span::new(0, now.size().min(ENCODING_PROBE_BYTES)))?;
+    let mut probe = vec![0; Span::new(0, size.min(ENCODING_PROBE_BYTES)).range().len()];
+    read_exactly(file, 0, &mut probe)?;
     let old = Span::new(0, known.size.min(probe.len() as u64)).range();
     let first = start_after_mark(&probe);
     Ok(first.is_ok() && first.ok() == start_after_mark(&probe[old]).ok())
@@ -561,6 +577,35 @@ mod tests {
         drop(writer);
         let state = compare(&path, source.identity(), FileKind::Jsonl).expect("it compares");
         assert!(matches!(state, DiskState::Changed));
+        assert!(!source.is_intact().expect("it reads"));
+    }
+
+    /// The handle is asked, and not the path.
+    #[test]
+    fn a_file_that_grew_and_was_moved_has_grown() {
+        let (folder, path) = file(b"{\"a\":1}\n");
+        let source = SourceFile::open(&path).expect("it opens");
+        let write = |bytes: &[u8], at: u64| {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut writer = OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .expect("it opens");
+            writer.seek(SeekFrom::Start(at)).expect("a place");
+            writer.write_all(bytes).expect("it is written");
+        };
+        assert!(!source.has_grown().expect("it reads"), "nothing is new");
+        write(b"{\"a\":2}\n", 8);
+        assert!(source.has_grown().expect("it reads"));
+        write(b"[", 0);
+        assert!(
+            !source.has_grown().expect("it reads"),
+            "it begins otherwise"
+        );
+        write(b"{", 0);
+        fs::rename(&path, folder.path().join("a.1")).expect("it is moved");
+        fs::write(&path, b"7\n").expect("another one");
+        assert!(source.has_grown().expect("it reads"));
         assert!(!source.is_intact().expect("it reads"));
     }
 
