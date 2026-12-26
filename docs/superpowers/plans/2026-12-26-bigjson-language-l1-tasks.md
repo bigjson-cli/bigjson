@@ -14,54 +14,57 @@ Before each commit that touches Rust: `cargo fmt --all --check`, `cargo clippy -
 - **What `panic!`s in the reader and in the generator** gets an inner function that gives a `Result<_, String>`. The tests give it a small catalogue as text, without a file.
 - **Whether a list of files is out of date** is decided by a function over two maps, those that are wanted and those that are there. So a test changes a word without a write into the tree.
 - **That written Rust compiles** is shown by `rustc`: the test puts `src/lib.rs`, `src/format.rs` and what the generator made of a small catalogue into the folder for tests under `target/`, compiles it and reads what it prints. No crate is needed for that.
+- **The reader of the sources is mended in three places.** A pattern behind `return` or `case` is no division (its backtick swallowed the rest of `banner.ts`); an escape such as `\u{fffd}` is its sign and no word; only comments of types that clap makes are help.
+- **`moved.mjs`** also looks at the old place of a file that moved, takes strings that came into another file off the list, reads past patterns, comments and characters, and says where a message without a pair is used.
+- **`START_COMMAND` in `banner.ts`** has the note `not a text`: it is a command. So `banner.ts` leaves the list.
 - **What this package finds in a file of another package** gets no `not a text`: the file is not ours. It is counted in `not-moved.txt`, and the report names what is no text.
 
 ## Task 1: the crates and the generator
 
 Files: `crates/bigjson-text/`, `crates/bigjson-text-tools/` (`Cargo.toml`, `src/lib.rs`, `tests/texts.rs`, `tests/support/mod.rs`), root `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`, `web/biome.json`, `web/src/text.ts`, `web/src/texts/`, `web/test/texts-values.test.ts`.
 
-- [ ] `the_written_texts_are_up_to_date`: passes; a changed word names the file on both sides; a file that no area has is named
-- [ ] `every_code_is_one_of_the_protocol`: a code that does not exist, a `code` on a `hint`: the id is named
-- [ ] `parts_are_read`: `a {x} b`, `{x:bytes}`, `{{x}}`, `{`, `{A}`, `{x:}`, the empty text
-- [ ] `kept_words_are_no_names`: `delete`, `use`, `switch`, `function`, `made`, `plural`, `a_b`, `A`, `1a`: only `a_b` is a name
-- [ ] `a_unit_can_have_a_kept_name`: `{n:match}` with 1 and 62 on both sides
-- [ ] `a_name_has_one_type`: `{n:record} of {n:plain}` is refused with both types
-- [ ] `the_launcher_gets_a_file_of_its_own`: `{system}` makes `npm/launcher/bin/texts.js` alone; `{n:record}` is refused
-- [ ] `an_unseen_character_is_refused`: U+202E, U+2068, a line break; the message names `apart`
-- [ ] `a_comment_does_not_end_early`: `*/` in a text
-- [ ] `two_forms_need_a_whole_number`: `{name}` alone and `{share:percent}` alone are refused; with `{share:percent}` before `{n:record}`, `n` chooses, and Rust compiles
-- [ ] Commit `feat: hold the texts of bigjson in one place`
-- [ ] `numbers_are_written_as_in_the_page`, `numbers are written as in the program`: the 183 values of `tests/values.json`
-- [ ] Commit `feat: write numbers in Rust as in the page`
+- [x] `the_written_texts_are_up_to_date`: passes; a changed word names the file on both sides; a file that no area has is named
+- [x] `every_code_is_one_of_the_protocol`: a code that does not exist, a `code` on a `hint`: the id is named
+- [x] `parts_are_read`: `a {x} b`, `{x:bytes}`, `{{x}}`, `{`, `{A}`, `{x:}`, the empty text
+- [x] `kept_words_are_no_names`: `delete`, `use`, `switch`, `function`, `made`, `plural`, `a_b`, `A`, `1a`: only `a_b` is a name
+- [x] `a_unit_can_have_a_kept_name`: `{n:match}` with 1 and 62 on both sides
+- [x] `a_name_has_one_type`: `{n:record} of {n:plain}` is refused with both types
+- [x] `the_launcher_gets_a_file_of_its_own`: `{system}` makes `npm/launcher/bin/texts.js` alone; `{n:record}` is refused
+- [x] `an_unseen_character_is_refused`: U+202E, U+2068, a line break; the message names `apart`
+- [x] `a_comment_does_not_end_early`: `*/` in a text
+- [x] `two_forms_need_a_whole_number`: `{name}` alone and `{share:percent}` alone are refused; with `{share:percent}` before `{n:record}`, `n` chooses, and Rust compiles
+- [x] Commit `feat: hold the texts of bigjson in one place`
+- [x] `numbers_are_written_as_in_the_page`, `numbers are written as in the program`: the 183 values of `tests/values.json`
+- [x] Commit `feat: write numbers in Rust as in the page`
 
 ## Task 2: the doors
 
 Files: `crates/bigjson-text-tools/tests/doors.rs`, `tests/support/source.rs`, `web/src/doors.ts`, `web/test/doors.test.ts`, `crates/bigjson/Cargo.toml`, `crates/bigjson/src/failure.rs`, `crates/bigjson/src/server/program.rs`.
 
-- [ ] `a text of the catalogue goes through the doors`
-- [ ] `other words do not compile`: fourteen wrong uses
-- [ ] `words_are_told_from_code`: Rust and TypeScript, as in the plan
-- [ ] `no_words_stand_outside_of_the_catalogue`: the list; one string more in a listed file; a new file; one use fewer
-- [ ] `each_known_way_round_is_seen`: each attack of the plan in a file of its own is named
-- [ ] `the_list_never_grows`: more uses than listed, and a new file
-- [ ] `a_name_held_apart_is_clean_in_the_terminal`
-- [ ] Commit `feat: give texts doors that take nothing else`
+- [x] `a text of the catalogue goes through the doors`
+- [x] `other words do not compile`: fourteen wrong uses
+- [x] `words_are_told_from_code`: Rust and TypeScript, as in the plan
+- [x] `no_words_stand_outside_of_the_catalogue`: the list; one string more in a listed file; a new file; one use fewer
+- [x] `each_known_way_round_is_seen`: each attack of the plan in a file of its own is named
+- [x] `the_list_never_grows`: more uses than listed, and a new file
+- [x] `a_name_held_apart_is_clean_in_the_terminal`
+- [x] Commit `feat: give texts doors that take nothing else`
 
 ## Task 3: the first move
 
 Files: `web/src/banner.ts`, `crates/bigjson/src/browse/access.rs`, `crates/bigjson-core/src/{scan,error}.rs`, `crates/bigjson-core/Cargo.toml`, `crates/bigjson/src/{cli,server,failure}.rs`, `crates/bigjson/src/server/program.rs`, `crates/bigjson-text/not-moved.txt`.
 
-- [ ] The tests of these files pass as they are
-- [ ] `--help`, the port in use and "Nothing is piped" say letter by letter what the program of the start commit says
-- [ ] `cargo not-moved` makes the list after the move
-- [ ] Commit `refactor: take the first texts from the catalogue`
+- [x] The tests of these files pass as they are
+- [x] `--help`, the port in use and "Nothing is piped" say letter by letter what the program of the start commit says
+- [x] `cargo not-moved` makes the list after the move
+- [x] Commit `refactor: take the first texts from the catalogue`
 
 ## Task 4: `moved.mjs`
 
 Files: `crates/bigjson-text-tools/moved.mjs`, `crates/bigjson-text-tools/moved.test.mjs` (run by `node --test`).
 
-- [ ] In a small repository that the test makes: a text that moved; one whose last letter changed; a plural; two messages that were exchanged; a file that moved; an area under another name, in Rust and in the page; a message that no code uses
-- [ ] Commit `chore: show that a move changes no word`
+- [x] In a small repository that the test makes: a text that moved; one whose last letter changed; a plural; two messages that were exchanged; a file that moved; an area under another name, in Rust and in the page; a message that no code uses
+- [x] Commit `chore: show that a move changes no word`
 
 ## At the end
 
