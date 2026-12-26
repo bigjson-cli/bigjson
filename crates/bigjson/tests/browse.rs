@@ -6,6 +6,7 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use bigjson::browse::{Access, Browser};
 use bigjson::folders::Folders;
 use bigjson::protocol::{ErrorCode, FsComplete, FsKind, FsList, FsListAnswer};
+use bigjson_text::paths;
 use tempfile::TempDir;
 
 /// An empty start folder. The files of bigjson lie outside it.
@@ -195,7 +196,7 @@ fn a_file_is_not_a_folder() {
         })
         .expect_err("a file cannot be listed");
     assert_eq!(failure.code, ErrorCode::NotFound);
-    assert_eq!(failure.message, format!("{path} is not a folder"));
+    assert_eq!(failure.message, paths::not_a_folder(&path).as_str());
 }
 
 #[cfg(unix)]

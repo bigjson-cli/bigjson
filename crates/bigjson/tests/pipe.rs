@@ -14,6 +14,7 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::time::Instant;
 
+use bigjson_text::copies;
 use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use support::PATIENCE;
@@ -87,7 +88,7 @@ fn lines_can_be_read_while_they_arrive() {
     let file = opened(&mut tab, &hello);
     assert_eq!(
         (&file["name"], &file["kind"]),
-        (&json!("stdin"), &json!("jsonl"))
+        (&json!(copies::STDIN_NAME.as_str()), &json!("jsonl"))
     );
     let view = tab.view(&file);
     assert_eq!(last(&mut tab, &view), "{\"n\":2}");
@@ -137,7 +138,7 @@ fn a_closed_input_is_read_no_further() {
     let (mut tab, hello) = program.greeted_tab();
     assert_eq!(hello["files"][1].get("input"), None);
     let file = opened(&mut tab, &hello);
-    assert_eq!(file["name"], "stdin");
+    assert_eq!(file["name"], copies::STDIN_NAME.as_str());
     tab.ask("file.close", json!({ "file": file["id"] }));
     wait_until("the end of the copy", || copies(&program.place).is_empty());
     // More than fits into a pipe. The first part is taken and dropped.
@@ -259,7 +260,7 @@ fn standard_input_beside_files() {
     let (_tab, hello) = program.greeted_tab();
     let files = hello["files"].as_array().expect("a list");
     let names: Vec<&Value> = files.iter().map(|file| &file["name"]).collect();
-    assert_eq!(names, ["a.json", "stdin", "b.jsonl"]);
+    assert_eq!(names, ["a.json", copies::STDIN_NAME.as_str(), "b.jsonl"]);
     assert_eq!(files[1]["kind"], "jsonl");
 }
 
@@ -360,8 +361,11 @@ fn a_full_disk_keeps_what_is_there() {
     let error = tab.event("error");
     assert_eq!(error["code"], "write_failed");
     let message = error["message"].as_str().expect("text");
-    assert!(message.starts_with("The rest of standard input cannot be stored"));
-    assert!(message.ends_with("What came until then stays open."));
+    // What the system says stands in the middle.
+    let around = copies::rest_not_stored("#");
+    let (before, after) = around.as_str().split_once('#').expect("a place");
+    assert!(message.starts_with(before), "{message}");
+    assert!(message.ends_with(after), "{message}");
     assert_eq!(program.problem(), message);
     // What came before it, but after the page, is there.
     tab.next_that("the last size", |message| {
@@ -411,7 +415,10 @@ fn read_only_and_no_cache_write_the_copy_all_the_same() {
     let program = Program::fed(Place::new(), &args, b"1\n2\n");
     let (mut tab, hello) = program.greeted_tab();
     assert_eq!(hello["readOnly"], true);
-    assert_eq!(opened(&mut tab, &hello)["name"], "stdin");
+    assert_eq!(
+        opened(&mut tab, &hello)["name"],
+        copies::STDIN_NAME.as_str()
+    );
     assert_eq!(copies(&program.place).len(), 3);
 }
 
@@ -464,5 +471,5 @@ fn a_copy_in_use_is_deleted_by_nobody_else() {
     assert_eq!(copies(&place).len(), 3);
     assert_eq!(folders.remove_old_copies(std::time::SystemTime::now()), 1);
     assert_eq!(copies(&place), [] as [PathBuf; 0]);
-    assert_eq!(file["name"], "stdin");
+    assert_eq!(file["name"], copies::STDIN_NAME.as_str());
 }

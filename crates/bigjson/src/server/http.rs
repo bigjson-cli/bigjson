@@ -23,14 +23,10 @@ use super::connection::Closer;
 use super::download::download;
 use super::upload::upload;
 use crate::{assets, session};
+use bigjson_text::terminal;
 
 const ASSETS: &str = "/assets/";
 const DOWNLOAD: &str = "/download/";
-
-const NO_TOKEN: &str = "Open the link that bigjson printed in the terminal.";
-const REFUSED: &str = "This request does not come from the page of bigjson, so it is refused.";
-const NO_PAGE: &str = "This bigjson was built without its page. \
-    Run \"npm ci\" and \"npm run build\" in web/, then build again.";
 
 pub(super) async fn answer(State(app): State<Arc<App>>, request: Request) -> Response {
     let (mut parts, body) = request.into_parts();
@@ -39,9 +35,9 @@ pub(super) async fn answer(State(app): State<Arc<App>>, request: Request) -> Res
         Some(host) => tokio::select! {
             response = route(&app, host, &mut parts, body) => response,
             // An upload could otherwise hold up the end of the program.
-            () = app.stopped() => plain(StatusCode::SERVICE_UNAVAILABLE, "bigjson has stopped."),
+            () = app.stopped() => plain(StatusCode::SERVICE_UNAVAILABLE, terminal::SERVER_STOPPED.as_str()),
         },
-        None => plain(StatusCode::FORBIDDEN, REFUSED),
+        None => plain(StatusCode::FORBIDDEN, terminal::NOT_FROM_PAGE.as_str()),
     };
     // Never the query: it can hold the token. Nor the id of a download, which
     // still works when the request was refused. Quoted, because anybody can send
@@ -84,15 +80,15 @@ async fn route(app: &Arc<App>, host: &Host, parts: &mut Parts, body: Body) -> Re
             }
             response
         } else {
-            plain(StatusCode::UNAUTHORIZED, NO_TOKEN)
+            plain(StatusCode::UNAUTHORIZED, terminal::NO_TOKEN.as_str())
         };
     }
     if !has_cookie(&parts.headers, host, &app.token) {
-        return plain(StatusCode::UNAUTHORIZED, NO_TOKEN);
+        return plain(StatusCode::UNAUTHORIZED, terminal::NO_TOKEN.as_str());
     }
     let is_socket = path == "/ws";
     if (!is_get || is_socket) && !is_own_origin(&parts.headers, host) {
-        return plain(StatusCode::FORBIDDEN, REFUSED);
+        return plain(StatusCode::FORBIDDEN, terminal::NOT_FROM_PAGE.as_str());
     }
     match (is_get, path) {
         (true, "/") => page(app).await,
@@ -106,7 +102,10 @@ async fn route(app: &Arc<App>, host: &Host, parts: &mut Parts, body: Body) -> Re
                 .unwrap_or_else(not_found)
         }
         (_, path) if matches!(path, "/" | "/ws" | "/upload") || path.starts_with(DOWNLOAD) => {
-            plain(StatusCode::METHOD_NOT_ALLOWED, "This is not possible here.")
+            plain(
+                StatusCode::METHOD_NOT_ALLOWED,
+                terminal::NOT_POSSIBLE.as_str(),
+            )
         }
         _ => not_found(),
     }
@@ -127,7 +126,7 @@ async fn page(app: &Arc<App>) -> Response {
     });
     let mut response = match page.await {
         Ok(Some(page)) => Html(page).into_response(),
-        Ok(None) => plain(StatusCode::OK, NO_PAGE),
+        Ok(None) => plain(StatusCode::OK, terminal::NO_PAGE.as_str()),
         Err(failure) => plain(StatusCode::INTERNAL_SERVER_ERROR, &failure.message),
     };
     // It names the files of this version, and it has the theme of now.
@@ -164,18 +163,20 @@ fn plain(status: StatusCode, text: &str) -> Response {
 }
 
 fn not_found() -> Response {
-    plain(StatusCode::NOT_FOUND, "There is nothing here.")
+    plain(StatusCode::NOT_FOUND, terminal::NOTHING_HERE.as_str())
 }
 
 /// `host` is `None` when it was refused. It is then not repeated.
 fn add_safety_headers(headers: &mut HeaderMap, host: Option<&Host>) {
     let socket = host.map_or(String::new(), |host| format!(" ws://{}", host.text));
+    // not a text: a header of HTTP
     let policy = format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
          font-src 'self'; connect-src 'self'{socket}; base-uri 'none'; form-action 'none'; \
          frame-ancestors 'none'"
     );
     let policy =
+        // not a text: a header of HTTP
         HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'none'"));
     headers.insert(CONTENT_SECURITY_POLICY, policy);
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));

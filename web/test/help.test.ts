@@ -76,8 +76,11 @@ it('the shortcuts dialog lists what works', async () => {
       ['→ ←', 'Into the card of a field and back'],
     ]),
   );
-  expect(keys).toHaveLength(37);
+  expect(keys).toHaveLength(40);
   expect(groups().map(({ title }) => title)).toEqual(['Filter', 'Move', 'Fold', helpDialog.edit, 'General']);
+  expect(groups()[1]?.keys).toContainEqual(['. ,', helpDialog.nextValue]);
+  expect(groups()[2]?.keys).toContainEqual(['Shift →', helpDialog.unfoldRecord]);
+  expect(groups()[4]?.keys).toContainEqual(['Shift Enter', helpDialog.addWithAnd]);
   expect(groups()[3]?.keys).toEqual([
     ['Enter', helpDialog.editCurrent],
     [helpDialog.doubleClick, helpDialog.editValue],

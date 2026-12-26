@@ -1,5 +1,6 @@
 //! The folder of sessions, the project around it, and how a state names files.
 
+use bigjson_text::sessions;
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -136,7 +137,7 @@ impl Place {
             }
             Some(path)
         });
-        path.ok_or_else(|| "a path in it leads outside of its project".to_owned())
+        path.ok_or_else(|| sessions::LEADS_OUTSIDE.to_string())
     }
 
     /// The path in [`origin_text_of`](Self::origin_text_of).

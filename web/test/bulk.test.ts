@@ -1451,6 +1451,26 @@ it('a note about the query stays when a refusal is taken away', async () => {
   expect([fieldSays(), note()]).toEqual([null, 'This query needs whole records and is slower']);
 });
 
+it('the note on whole records stays', async () => {
+  const { backend, query, missing, fieldSays, one } = await exporting();
+  const note = () => one('.export-notes').textContent;
+  const WHOLE = 'This query needs whole records and is slower';
+  useClock();
+  await pass(1_000);
+  query('$.map(r => ({...r}))');
+  await pass(1_000);
+  expect([fieldSays(), note()]).toEqual([null, WHOLE]);
+  // A preview is refused, and the next one succeeds.
+  backend.reply = ({ op }) => (op === 'export.preview' ? failure('query', 'Not known yet') : undefined);
+  missing('null');
+  await pass(1_000);
+  expect([fieldSays(), note()]).toEqual(['Not known yet', WHOLE]);
+  backend.reply = () => undefined;
+  missing('omit');
+  await pass(1_000);
+  expect([fieldSays(), note()]).toEqual([null, WHOLE]);
+});
+
 it.each([
   ['the text', MAP, 'jsonl', '$.map(r => 2)'],
   ['the format', MAP, 'json', ''],
@@ -1502,6 +1522,38 @@ it('a start that puts nothing in keeps the refusal that is shown', async () => {
   backend.release();
   await pass(1_000);
   expect([fieldSays(), preview().classList.contains('stale')]).toEqual(['No such step', true]);
+});
+
+it('a refusal ends with the settings it was for', async () => {
+  const { backend, query, fieldSays, below, area, dialog, choose } = await exporting();
+  useClock();
+  await pass(1_000);
+  const refusing = (refusal: object) => {
+    backend.reply = ({ op }) => (op === 'export.preview' ? refusal : undefined);
+  };
+  // What is not about the query stands under the preview, and the field says nothing.
+  refusing(failure('internal', 'No preview now'));
+  query(MAP);
+  await pass(1_000);
+  expect([fieldSays(), below()]).toEqual([null, 'No preview now']);
+  // What is about the query stands at the field, and no more under the preview.
+  refusing({ ...failure('query', 'No such step'), span: { start: 2, end: 5 } });
+  // So long that the field does not check it: only the preview does.
+  query(`$.nope(r => r) // ${'x'.repeat(20_001)}`);
+  await pass(1_000);
+  const said = 'No such step (line 1, column 3)';
+  expect([fieldSays(), below()]).toEqual([said, '']);
+  // It is shown again at the same place, after the field has dropped it on the way.
+  backend.reply = ({ op }) => (op === 'query.analyze' ? 'hold' : undefined);
+  button('Start from the fields', dialog()).click();
+  press('ArrowLeft', area());
+  backend.release();
+  await pass(1_000);
+  expect(fieldSays()).toBe(said);
+  // With other settings it is gone.
+  choose('json');
+  await pass(1_000);
+  expect(fieldSays()).not.toContain('No such step');
 });
 
 it('a start that answers after a refusal still has the query checked', async () => {

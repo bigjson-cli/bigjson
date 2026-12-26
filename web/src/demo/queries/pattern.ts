@@ -3,10 +3,11 @@
 // is read here as the crate reads it, and written anew for the browser: never handed on as it
 // is typed. What the crate refuses is refused.
 
+import * as queries from '../../texts/queries.ts';
 import { utf8Length } from '../text.ts';
 
 const NOT_VALID = 'This regular expression is not valid';
-export const TOO_LARGE = 'This regular expression is too large';
+export const TOO_LARGE: string = queries.patternTooLarge;
 const LOOK_AROUND = 'Look-around such as (?=…) is not supported';
 const BACK_REFERENCE = 'Back-references such as \\1 are not supported';
 

@@ -182,6 +182,28 @@ const isJson = (text: string): boolean => {
 };
 const fits = (pattern: RegExp) => (text: string) => pattern.test(text);
 
+/**
+ * A scheme, `://`, a host that does not begin with `/`, `?` or `#`, and no white space. No
+ * pattern: one that lets the host and the rest be any part of the same letters takes, on a text
+ * that does not fit, the square of its length. `looked` is called for each character that is
+ * looked at, so a test can count the work.
+ */
+export function isUrl(text: string, looked: () => void = () => {}): boolean {
+  const see = (at: number): string => {
+    looked();
+    return text[at] ?? '';
+  };
+  if (!/[a-z]/i.test(see(0))) return false;
+  let at = 1;
+  let char = see(at);
+  while (/[a-z0-9+.-]/i.test(char)) char = see(++at);
+  if (char !== ':' || see(at + 1) !== '/' || see(at + 2) !== '/') return false;
+  at += 3;
+  if (!/[^\s/?#]/.test(see(at))) return false;
+  while (++at < text.length) if (/\s/.test(see(at))) return false;
+  return true;
+}
+
 /** The formats after `is`, and those that a profile looks for. */
 export const FORMATS: Record<string, (text: string) => boolean> = {
   email: fits(
@@ -193,7 +215,7 @@ export const FORMATS: Record<string, (text: string) => boolean> = {
   ),
   date: fits(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/),
   ipv4: fits(/^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?!$)|$)){4}$/),
-  url: fits(/^[a-z][a-z0-9+.-]*:\/\/[^\s/?#]+[^\s]*$/i),
+  url: (text) => isUrl(text),
   int: fits(/^[+-]?\d+$/),
   numeric: fits(/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/),
   json: isJson,

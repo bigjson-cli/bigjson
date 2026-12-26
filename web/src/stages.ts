@@ -627,6 +627,14 @@ export class Stages {
     return this.#hasRecords(place) || this.#open(place, stage);
   }
 
+  /**
+   * How often the bar of a place has been written, from the first call on: a text that was typed
+   * and taken away again counts too.
+   */
+  writesTo(place: TabPlace): number {
+    return this.#barOf(place).writes;
+  }
+
   /** From the first action on, each write to `place.draft` is counted. */
   #barOf(place: TabPlace): Bar {
     let bar = this.#bars.get(place);
