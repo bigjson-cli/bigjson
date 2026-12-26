@@ -249,8 +249,22 @@ export function mountRowActions(session: Session): void {
     if (!element) return;
     // Put in when first needed, and again when the data view has replaced the content.
     if (!group.isConnected) viewport.append(group);
-    const top = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-    group.style.top = `${Math.max(0, top) - 2}px`;
+    const view = viewport.getBoundingClientRect();
+    const top = Math.max(0, element.getBoundingClientRect().top - view.top) - 2;
+    group.style.top = `${top}px`;
+    if (!element.closest('.wrap') || !coversPick()) return;
+    // Below that line, or above it when it is the last one of the view.
+    const { height } = group.getBoundingClientRect();
+    const isRoom = top + 2 * height <= view.height;
+    group.style.top = `${isRoom ? top + height : top - height}px`;
+  }
+
+  /** Whether the actions stand on a part of the picked value. Without `Wrap` its text is moved. */
+  function coversPick(): boolean {
+    const own = group.getBoundingClientRect();
+    return [...(picked?.element.getClientRects() ?? [])].some(
+      ({ right, top, bottom }) => right > own.left && top < own.bottom && bottom > own.top,
+    );
   }
 
   function setTarget(line: LineRef | null): void {
