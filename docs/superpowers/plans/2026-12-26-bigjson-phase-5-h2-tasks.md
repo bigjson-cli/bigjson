@@ -27,11 +27,11 @@ Plan: [phase 5](2026-12-26-bigjson-phase-5-hardening.md), "Packages h1 and h2: K
 
 ## Tasks
 
-- [ ] 1. `feat: say the current line to screen readers`: `scroller.ts`, `reader.toml`, the unit `key`, hooks in `dataview.ts` (`Rows.record`, `isOff`, the calls behind the arrow keys). Tests: `the current line is said`, `held keys say the last one`, `the pointer says nothing`, `values are text`, `nothing is said of rows that are out of date`, `a growing file says nothing`, `home and go to are said when they were done by key`, `the current row is marked for readers`.
-- [ ] 2. `feat: say the value that a key has picked`: `scroller.ts` (`sayValue`, `showElement`), `dataview.ts` (the small scroll by hand goes). Test: `the picked value is said`; the tests of h1 for the scroll stay.
-- [ ] 3. `fix: hide the scrollbar from screen readers`: `scrollbar.ts`. Test: `the scrollbar is hidden from readers`.
-- [ ] 4. `fix: give each page its landmarks and a heading`: `layout.ts`, `completion.ts` (the list lies in the landmark of its field). Tests: `the page has its landmarks`, `the list lies in the landmark of its field`.
-- [ ] 5. `fix: keep the buttons out of the list of sessions`: `sessionspanel.ts`, `sessions.css`. Test: `the list of sessions holds rows only`.
-- [ ] 6. `fix: say the words that are seen`: `sessionspanel.ts` (the session button), `stagespanel.ts`. Test: `names hold what is seen`.
-- [ ] 7. `test: turn the clock where rows are kept`: `scroller.test.ts`, `row elements are kept for a while`.
-- [ ] 8. Each guard taken out once, the accessibility tree looked at in Chromium, all checks, one push, report.
+- [x] 1. `feat: say the current line to screen readers`: `scroller.ts`, `reader.toml`, the unit `key`, hooks in `dataview.ts` (`Rows.record`, `isOff`, the calls behind the arrow keys). Tests: `the current line is said`, `held keys say the last one`, `the pointer says nothing`, `values are text`, `nothing is said of rows that are out of date`, `a growing file says nothing`, `without a line nothing is said`, `a fault is said`, `home and go to are said when they were done by key`, `at the end the same sentence comes again`, `another list takes back what was to be said`, `a number that is not known yet is about`, `a record without a number, and one that is a key of an object`, `values that are not here have a size or the state of their reading`, `the current row is marked for readers`.
+- [x] 2. `feat: say the value that a key has picked`: `scroller.ts` (`sayValue`, `showElement`), `dataview.ts` (the small scroll by hand goes). In one commit with task 1: both share the way of speaking. Tests in `rowactions.test.ts`: `the picked value is said`, `a picked value that the line does not show whole says so`; the tests of h1 for the scroll stay.
+- [x] 3. `fix: hide the scrollbar from screen readers`: `scrollbar.ts`. Test: `the scrollbar is hidden from readers`.
+- [x] 4. `fix: give each page its landmarks and a heading`: `layout.ts`, `completion.ts` (the list lies in the landmark of its field). Tests: `the page has its landmarks`, `the list lies in the landmark of its field`.
+- [x] 5. `fix: keep the buttons out of the list of sessions`: `sessionspanel.ts`, `sessions.css`. Tests: `the list of sessions holds rows only`, `the button of a session goes with it`.
+- [x] 6. `fix: say the words that are seen`: `sessionspanel.ts` (the session button), `stagespanel.ts`. Test: `names hold what is seen`.
+- [x] 7. `test: turn the clock where rows are kept`: `scroller.test.ts`, `row elements are kept for a while`.
+- [x] 8. Each guard taken out once, the accessibility tree looked at in Chromium, all checks, one push, report.

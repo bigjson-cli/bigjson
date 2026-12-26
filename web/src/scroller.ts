@@ -987,7 +987,7 @@ export class Scroller {
     this.#sayAfterAMoment(() => {
       const line = this.#current;
       const source = this.#source;
-      if (!line || !source?.has(line.id)) return null;
+      if (!line || !source) return null;
       return lineText(line, source.lines(line.id), source.record(line.id));
     });
   }

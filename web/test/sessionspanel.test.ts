@@ -656,6 +656,26 @@ describe.each([
     expect(chosen()).toBe('work 1');
   });
 
+  it('the button of a session goes with it', async () => {
+    const { backend } = await open({ sessions: many(8) });
+    await openList();
+    const shownButtons = () =>
+      [...(dialog()?.querySelectorAll<HTMLElement>('.session-list .more:not([hidden])') ?? [])].map(
+        (more) => document.getElementById(more.getAttribute('aria-describedby') ?? '')?.textContent,
+      );
+    expect(shownButtons()).toEqual(names());
+    type(input(), 'work 3');
+    expect(names()).toEqual(['work 3']);
+    expect(shownButtons()).toEqual(['work 3']);
+    type(input(), '');
+    const id = backend.server.sessions.list()[1]?.id ?? '';
+    backend.server.sessions.delete(id);
+    backend.push({ ev: 'session.updated', session: null });
+    await until(() => names().length === 7, 'the list');
+    expect(dialog()?.querySelectorAll('.session-list .more')).toHaveLength(7);
+    expect(shownButtons()).toEqual(names());
+  });
+
   it('the arrows move and enter opens', async () => {
     const { backend } = await open({ sessions: many(3) });
     await openList();

@@ -637,6 +637,19 @@ it('the picked value is said', async () => {
   expect(status()).toBe('a: 1');
 });
 
+it('nothing is picked in rows that are out of date, and nothing is said', async () => {
+  const { backend, session, key, picked } = await withKeys(['{"a":1,"b":2}', '{"a":3}']);
+  const status = () => $('viewport').querySelector('.said')?.textContent ?? '';
+  await key('.');
+  await until(() => status() === 'a: 1', 'the value');
+  backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+  session.goTo({ fraction: 0.9 });
+  await until(() => session.view.waiting, 'the rows to be out of date');
+  await key('.');
+  expect(picked()).toEqual([['["a"]', '1']]);
+  expect(status()).toBe('a: 1');
+});
+
 it('a picked value that the line does not show whole says so', async () => {
   // The line ends within the text, after fewer signs than are said.
   const { key } = await withKeys([`{"a":"${'x'.repeat(UI_ONE_LINE_CHARS - 50)}","b":"${'y'.repeat(400)}"}`]);

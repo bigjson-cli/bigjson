@@ -973,7 +973,14 @@ describe('what a screen reader is told', () => {
       valid: false,
       reason: 'a value is\nmissing',
     } as unknown as SampleRecord;
-    return { ...file, content: { ...file.content, make: (i: number) => (i === 41 ? broken : make(i)) } };
+    const unexplained = { text: '{', valid: false } as unknown as SampleRecord;
+    return {
+      ...file,
+      content: {
+        ...file.content,
+        make: (i: number) => (i === 41 ? broken : i === 44 ? unexplained : make(i)),
+      },
+    };
   };
   const status = ({ host }: Shown) => host.querySelector('.said') as HTMLElement;
   /** What is said after a key. The element is empty until then. */
@@ -1052,7 +1059,6 @@ describe('what a screen reader is told', () => {
         { path: ['text'], kind: 'string', bytes: 5_200_000, children: null },
         ',"many":',
         { path: ['many'], kind: 'array', bytes: 9_000_000, children: 1_234 },
-        '}',
       ],
       cut: true,
     };
@@ -1066,8 +1072,42 @@ describe('what a screen reader is told', () => {
     expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded'); // the outline is cut
     expect(await heard(shown, 'ArrowDown')).toBe('text, a text of 5.2 MB');
     expect(await heard(shown, 'ArrowDown')).toBe('many, folded, 1,234 items');
-    shown.key('ArrowDown');
-    expect(await heard(shown, 'ArrowUp')).toBe('many, folded, 1,234 items');
+    expect(await heard(shown, 'ArrowDown')).toBe('Zoom in to see all');
+
+    // A list in it that is still being read is one value of it, and its lines are not.
+    vi.spyOn(
+      place().windows as object as { opened(id: string, path?: unknown[]): unknown },
+      'opened',
+    ).mockImplementation((_, path) =>
+      path?.length
+        ? { state: 'pending' }
+        : { state: 'outline', outline: { parts: [...outline.parts, '}'], cut: false } },
+    );
+    outline.parts[3] = { path: ['many'], kind: 'array', bytes: 10, children: 1_234 };
+    shown.view.update(() => {
+      place().folds.showInFull(shown.line(0).id, ['many']);
+      place().folds.setOpen(shown.line(0).id, ['many'], true);
+    });
+    await settle();
+    expect(shown.texts()).toContain('reading…');
+    await goTo(shown, 'first');
+    // It is unfolded already: `→` changes nothing, and it is said again.
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded, 2 keys');
+  });
+
+  it('a fault is said', async () => {
+    const lines = await show({ samples: [mixed()] });
+    await goTo(lines, { number: 46 });
+    expect(await heard(lines, 'ArrowUp')).toBe('Record 45, not valid JSON'); // nobody has said why
+
+    const syntaxError = { offset: 9, reason: 'unexpected character', context: '}}' };
+    const shown = await show({ samples: [orders] });
+    const windows = shown.place().windows as NonNullable<ReturnType<Shown['place']>['windows']>;
+    vi.spyOn(windows, 'syntaxError', 'get').mockReturnValue(syntaxError);
+    shown.session.foldAll(false);
+    await settle();
+    for (let i = 0; i < 3; i++) shown.key('ArrowDown');
+    expect(await heard(shown, 'ArrowDown')).toBe('Syntax error at byte 9: unexpected character');
   });
 
   it('held keys say the last one', async () => {
@@ -1158,15 +1198,28 @@ describe('what a screen reader is told', () => {
     expect(status(shown).textContent).toBe('');
   });
 
+  it('without a line nothing is said', async () => {
+    const shown = await showView({ samples: [fileOf([])] });
+    open.push(shown);
+    await until(() => shown.view.nothing === 'empty', 'the empty list');
+    vi.useFakeTimers();
+    shown.key('ArrowDown');
+    await wait();
+    expect(status(shown).textContent).toBe('');
+  });
+
   it('another list takes back what was to be said', async () => {
     const shown = await show({ samples: [small, records(5)] });
     vi.useFakeTimers();
     shown.key('ArrowDown');
     await wait();
     expect(status(shown).textContent).not.toBe('');
-    shown.key('ArrowDown');
     shown.session.activate(shown.session.files[1] as never);
     expect(status(shown).textContent).toBe('');
+    shown.session.activate(shown.session.files[0] as never);
+    await wait();
+    shown.key('ArrowDown');
+    shown.session.activate(shown.session.files[1] as never);
     await wait();
     expect(status(shown).textContent).toBe('');
   });
