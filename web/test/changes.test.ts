@@ -969,6 +969,48 @@ describe('after a save each place is where it was', () => {
     await until(() => notices.length > 0, 'the message');
     expect(notices).toEqual(['This part of the file is gone.']);
   });
+  it.each(['index.progress', 'files.updated'])(
+    'a list in a document waits until the file is indexed again: %s',
+    async (news) => {
+      const orders = `[${[1, 2, 3, 4].map((total) => `{"total": ${total}}`).join(', ')}]`;
+      const sample: SampleFile = {
+        ...{ dir: '/', name: 'doc.json', kind: 'json', sizeLabel: '' },
+        content: [{ key: 'orders', value: orders }],
+      };
+      const page = await showView({ samples: [sample] });
+      shownViews.push(page);
+      await drawn(page);
+      const { session, backend } = page;
+      const [file] = session.files as [TabFile];
+      const id = backend.server.file(file.info.id).root.record(0).id;
+      session.zoomTo([id], 'orders');
+      const { place } = file;
+      await until(() => Boolean(place.windows), 'the list');
+      await session.setFilter('total > 2');
+      const notices: (string | null)[] = [];
+      session.on('notice', () => notices.push(session.notice));
+      // The new file is not indexed yet, so the server does not find the list.
+      backend.reply = (message) =>
+        message.op === 'view.open' && message.container.length > 0 ? failure('container_gone') : undefined;
+      const event = { file: file.info.id, rev: 1, count: 1, touched: [], undoable: true, redoable: false };
+      backend.push({ ev: 'changes.updated', ...event });
+      const anchors = [anchorOf(viewOf(place), [id], null)];
+      backend.push({
+        ...{ ev: 'save.progress', file: file.info.id, written: 9, total: 9, done: true, anchors },
+      });
+      await settle();
+      expect(session.place).toBe(place);
+      expect(place.windows).toBeNull();
+      backend.reply = () => undefined;
+      const { info } = file;
+      const isDone = { container: [], bytes: info.size, records: 1, done: true };
+      if (news === 'files.updated') backend.push({ ev: news, files: [{ ...info, records: 1 }] });
+      else backend.push({ ev: news, file: info.id, ...isDone });
+      await until(() => Boolean(place.windows), 'the list again');
+      expect(place.filter?.text).toBe('total > 2');
+      expect(notices).not.toContain('This part of the file is gone.');
+    },
+  );
   it('a list without a view follows its record', async () => {
     const page = await showAt200();
     const { session, one, viewId, progress } = page;

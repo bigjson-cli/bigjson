@@ -388,7 +388,10 @@ export class Session {
       moveTo: (file, anchors) =>
         this.#act(() => {
           this.#follow(file, anchors);
-          this.#reloaded(file, file.info);
+          const { info } = file;
+          // Lines are counted while they are written. A document is indexed again, and until then
+          // a list in it that the server does not find is not gone.
+          this.#reloaded(file, info.kind === 'json' ? { ...info, records: null } : info);
         }),
       hint: (file) => {
         for (const { windows } of file.places) windows?.hintNow();
@@ -743,6 +746,8 @@ export class Session {
         if (known.take(info, this.#depth)) {
           isNew = true;
           this.changes.check(known);
+          // The end of its index can be told here first.
+          if (known.indexed === 1) this.#openReached(known, 0);
           this.emit('index');
           if (info.kind !== kind && known === this.#active) this.#show();
         }
