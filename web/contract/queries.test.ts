@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type Exported, generate, runExport } from '../e2e/program.ts';
+import type { SampleFile } from '../src/demo/data.ts';
 import { type ExportSettings, stepsOf, type Written, write } from '../src/demo/queries/run.ts';
 import { childrenOf } from '../src/demo/text.ts';
 import { suggestedName } from '../src/paths.ts';
@@ -493,6 +494,56 @@ describe('the editor and the preview', () => {
         return { error, labels: completions.map(({ label, detail, insert }) => ({ label, detail, insert })) };
       });
       expect(labels.length, text).toBeGreaterThan(0);
+    }
+  });
+
+  it('a record too large for the filter is counted by both', async () => {
+    // Above 64 MiB, so nobody reads it. Of the list only its size is looked at.
+    const records = 30_000;
+    const members = Array.from({ length: 30 }, (_, at) => ({ key: `k${at}`, value: '{"a":1}' }));
+    const list = { count: records, recordBytes: 2_500, make: () => ({ text: '1', valid: true }) as const };
+    const content = [...members.slice(0, 5), { key: 'large', value: list }, ...members.slice(5)];
+    const sample: SampleFile = {
+      ...{ dir: '/a/', name: 'large.json', sizeLabel: '' },
+      kind: 'json',
+      content,
+    };
+    const path = join(folder, 'large.json');
+    const texts = content.map(({ key, value }) => {
+      const text = typeof value === 'string' ? value : `[${`1${' '.repeat(2_498)},`.repeat(records)}1]`;
+      return `"${key}":${text}`;
+    });
+    await writeFile(path, `{${texts.join(',')}}`);
+    const [, server] = servers;
+    const own = demo({}, [sample]);
+    try {
+      const answers = await Promise.all(
+        [own, server].map(async (one) => {
+          if (!one?.openPath) throw new Error('unreachable');
+          const { tab } = one;
+          const file = await one.openPath(one === own ? '/a/large.json' : path);
+          const told: unknown[] = [];
+          for (const [filter, query] of [
+            ['a == 1', undefined],
+            ['a == 1', '$.map(r => r.a)'],
+            ['a == 1 and $key != "large"', undefined],
+          ] as const) {
+            const view = await tab.filtered(file, [], filter);
+            for (const format of ['jsonl', 'json'] as const) {
+              const asked = { view: view.id, format, ...(query && { query }) };
+              const preview = await tab.ask('export.preview', asked);
+              const written = { ...asked, path: join(folder, 'out'), overwrite: true };
+              const { records, skipped, failed, firstFailed } = await tab.ask('export', written);
+              told.push({ preview: { ...preview, re: 0 }, records, skipped, failed, firstFailed });
+            }
+          }
+          return told;
+        }),
+      );
+      expect(answers[1]).toEqual(answers[0]);
+      expect(answers[1]?.map((one) => (one as { failed: number }).failed)).toEqual([1, 1, 1, 1, 0, 0]);
+    } finally {
+      await own.stop();
     }
   });
 
