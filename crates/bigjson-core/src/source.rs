@@ -8,7 +8,7 @@ use std::fs::{self, File, Metadata};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
@@ -209,7 +209,6 @@ impl SourceFile {
 /// What the system says of a file, without its bytes. For the looks of a save: it is quick,
 /// and tells more than an [`Identity`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code, reason = "package d reads it")]
 pub(crate) struct Facts {
     pub size: u64,
     pub modified: SystemTime,
@@ -237,12 +236,45 @@ impl Facts {
             entry_changed,
         })
     }
+
+    /// When anything about it was changed last, since 1970. On Unix each change of the bytes
+    /// or of the time is one of the entry, too, and nobody can set that time.
+    pub fn last_change(&self) -> Duration {
+        match self.entry_changed {
+            Some((seconds, nanoseconds)) => {
+                let whole = Duration::from_secs(u64::try_from(seconds).unwrap_or(0));
+                whole + Duration::from_nanos(u64::try_from(nanoseconds).unwrap_or(0))
+            }
+            None => since_1970(self.modified),
+        }
+    }
+}
+
+/// The time since 1970. Earlier is 0.
+pub(crate) fn since_1970(time: SystemTime) -> Duration {
+    let since = time.duration_since(SystemTime::UNIX_EPOCH);
+    since.unwrap_or_default()
 }
 
 impl SourceFile {
     /// Of the open file, and not of what lies at its path now.
     pub(crate) fn facts(&self) -> io::Result<Facts> {
-        Facts::of(&self.file.metadata()?)
+        Facts::of(&self.metadata()?)
+    }
+
+    /// The same as the system says it.
+    pub(crate) fn metadata(&self) -> io::Result<Metadata> {
+        self.file.metadata()
+    }
+
+    /// Fills `buffer` from `offset` on, also with bytes that have come since the file was
+    /// opened: [`read_at`](ReadAt::read_at) does not know those.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Read`]; [`Error::Changed`] when the file ends before.
+    pub(crate) fn read_now(&self, offset: u64, buffer: &mut [u8]) -> Result<(), Error> {
+        read_exactly(&self.file, offset, buffer)
     }
 }
 
@@ -462,7 +494,6 @@ mod tests {
     use std::fs::{self, OpenOptions};
     use std::io::Write;
     use std::path::PathBuf;
-    use std::time::Duration;
 
     use tempfile::TempDir;
 
