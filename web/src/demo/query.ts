@@ -44,7 +44,9 @@ import type {
   ValueType,
   ViewKind,
 } from '../protocol/index.ts';
-import { CONDITION_DEPTH } from './limits.ts';
+import { CONDITION_DEPTH, CONDITION_PATTERN_MAX_BYTES } from './limits.ts';
+import { TOO_LARGE } from './queries/pattern.ts';
+import { utf8Length } from './text.ts';
 
 const KINDS = (
   'string number integer boolean null array object ' +
@@ -162,6 +164,30 @@ function endOfPattern(text: string, at: number): number {
 
 const BAD_PATTERN = 'This regular expression is not valid';
 
+/** The longest expression of plain characters and `|` alone: PLAIN_PATTERN_MAX_BYTES in `cond/pattern.rs`. */
+const PLAIN_PATTERN_BYTES = 256 * 1024;
+
+/**
+ * Whether an expression has no part that stands for something else than itself, but for `|`. A
+ * character of punctuation with a `\` before it is itself; `\<` and `\>` are the beginning and
+ * the end of a word.
+ */
+export function isPlain(source: string): boolean {
+  for (let at = 0; at < source.length; at++) {
+    const char = source[at] as string;
+    if (char !== '\\') {
+      if ('[().*+?{^$'.includes(char)) return false;
+    } else if (!/^[!-/:;=?@[-`{-~]$/.test(source[++at] ?? '')) return false;
+  }
+  return true;
+}
+
+/** Whether an expression, without its slashes and flags, is refused for its length. */
+function isTooLong(source: string): boolean {
+  const length = utf8Length(source);
+  return length > PLAIN_PATTERN_BYTES || (length > CONDITION_PATTERN_MAX_BYTES && !isPlain(source));
+}
+
 function readPattern(text: string, at: number): Read {
   const bodyEnd = endOfPattern(text, at);
   if (bodyEnd < 0) return problem(text.length, 'Missing closing "/"');
@@ -169,6 +195,8 @@ function readPattern(text: string, at: number): Read {
   while (/[a-z]/i.test(text[end] ?? '')) end += 1;
   const pattern = text.slice(at + 1, bodyEnd - 1);
   const flags = text.slice(bodyEnd, end);
+  // Before the flags, and before the browser reads it.
+  if (isTooLong(pattern)) return problem(end, TOO_LARGE);
   try {
     // With `g` and `y` it would remember a place from one record to the next.
     const test = new RegExp(pattern, flags.replace(/[gy]/g, ''));
@@ -316,7 +344,8 @@ class Parser {
     const bad = this.#tokens.find(({ type }) => type === 'error');
     if (!bad) return;
     const message = bad.problem ?? '';
-    throw new QueryError(message, bad.start, bad.end, message === BAD_PATTERN ? 'regex' : 'filter');
+    const isOfPattern = message === BAD_PATTERN || message === TOO_LARGE;
+    throw new QueryError(message, bad.start, bad.end, isOfPattern ? 'regex' : 'filter');
   }
 
   parse(): Node {

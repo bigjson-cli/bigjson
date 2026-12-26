@@ -17,17 +17,17 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 
 ### 1. The constant (`demo/limits.ts`, `test/limits.test.ts`)
 
-- [ ] A line for `CONDITION_PATTERN_MAX_BYTES`, then the constant
-- [ ] Commit `fix: add the limit of a long regular expression to the demo`
+- [x] A line for `CONDITION_PATTERN_MAX_BYTES`, then the constant
+- [x] Commit `fix: add the limit of a long regular expression to the demo`
 
 ### 2. The rule (`demo/query.ts`, `test/demo-filter.test.ts`)
 
-- [ ] `a_long_pattern_is_refused_before_it_is_read`, `a_long_list_of_words_is_taken`, `what_is_plain`, `the_place_of_a_long_pattern` with the inputs of `cond/pattern.rs`
-- [ ] A chain of stages, the highlights and the marks of the page, one of each; `\/` counts two bytes
-- [ ] A session or history that holds such a filter opens, and the filter says why it is refused
-- [ ] Commit `fix: refuse a long regular expression in the demo before it is read`
+- [x] `a_long_pattern_is_refused_before_it_is_read`, `a_long_list_of_words_is_taken`, `what_is_plain`, `the_place_of_a_long_pattern` with the inputs of `cond/pattern.rs`
+- [x] A chain of stages, the highlights and the marks of the page, one of each; `\/` counts two bytes
+- [x] A session or history that holds such a filter opens, and the filter says why it is refused
+- [x] Commit `fix: refuse a long regular expression in the demo before it is read`
 
 ## At the end
 
-- [ ] Take each guard out once and see a test fail
+- [x] Take each guard out once and see a test fail
 - [ ] All checks, merge of `origin/main`, checks again, push once, report

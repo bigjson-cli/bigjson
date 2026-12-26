@@ -1,10 +1,15 @@
 // The demo server with a filter: views, windows, counts, the editor, the history
 // and the export.
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { compile } from '../src/demo/evaluate.ts';
+import { CONDITION_PATTERN_MAX_BYTES } from '../src/demo/limits.ts';
+import { TOO_LARGE } from '../src/demo/queries/pattern.ts';
+import { isPlain, QueryError, tokenize } from '../src/demo/query.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
-import { isBlank } from '../src/demo/text.ts';
+import { conditionOf } from '../src/demo/stages.ts';
+import { isBlank, utf8Length } from '../src/demo/text.ts';
+import type { MarkJob } from '../src/marks.ts';
 import type {
   PrefsSet,
   ServerEvent,
@@ -494,4 +499,197 @@ it('an export tells what it wrote', async () => {
   });
   await tab.ask('cancel', { target: tab.lastId() });
   await stopped;
+});
+
+// ------------------------------------------- long regular expressions (decision 11)
+// The inputs are those of the tests in `crates/bigjson-core/src/cond/pattern.rs`.
+
+afterEach(() => vi.unstubAllGlobals());
+
+const LONGEST = CONDITION_PATTERN_MAX_BYTES;
+/** PLAIN_PATTERN_MAX_BYTES. */
+const LONGEST_PLAIN = 256 * 1024;
+
+/** Which of these expressions are given to the browser from here on. */
+function watched(...sources: string[]): string[] {
+  const seen: string[] = [];
+  const counting = new Proxy(RegExp, {
+    construct(target, args) {
+      if (sources.includes(args[0])) seen.push(args[0]);
+      return Reflect.construct(target, args);
+    },
+  });
+  vi.stubGlobal('RegExp', counting);
+  return seen;
+}
+
+/** The message, and whether the expression was read. */
+function read(source: string, flags = ''): [string | null, boolean] {
+  const seen = watched(source);
+  const token = tokenize(`/${source}/${flags}`)[0];
+  vi.unstubAllGlobals();
+  return [token?.problem ?? null, seen.length > 0];
+}
+
+const refusedUnread = [TOO_LARGE, false];
+const taken = [null, true];
+
+/** Different words of 8 letters. */
+function words(count: number): string[] {
+  return Array.from({ length: count }, (_, word) => {
+    let rest = word * 7_919;
+    return Array.from({ length: 8 }, () => {
+      const letter = String.fromCharCode(97 + (rest % 26));
+      rest = Math.floor(rest / 26);
+      return letter;
+    }).join('');
+  });
+}
+
+it('a long pattern is refused before it is read', () => {
+  const short = String.raw`\W1`.repeat(Math.floor(LONGEST / 3));
+  expect(short).toHaveLength(8_190);
+  // The crate refuses this one itself, for the size of what it compiles. The browser has no
+  // such limit, and takes it.
+  expect(read(short)).toEqual(taken);
+  expect(read(`${short}11`)).toEqual(taken);
+  expect(read(`${short}111`)).toEqual(refusedUnread);
+  // Bytes count, not characters.
+  expect(read(`${short}é`)).toEqual(taken);
+  const across = `${short}1é`;
+  expect([utf8Length(across), [...across].length]).toEqual([8_193, 8_192]);
+  expect(read(across)).toEqual(refusedUnread);
+  // The length is told before anything about the flags.
+  expect(read(across, 'g')).toEqual(refusedUnread);
+  expect(read(across, 'ii')).toEqual(refusedUnread);
+  expect(read(across, 'q')).toEqual(refusedUnread);
+  // One that compiles, at the same border.
+  expect(read('.'.repeat(LONGEST))).toEqual(taken);
+  expect(read('.'.repeat(LONGEST + 1))).toEqual(refusedUnread);
+  // A short one is not refused for its length. The program names the flag "g"; the demo
+  // takes it, as before.
+  expect(read(short, 'g')[0]).not.toBe(TOO_LARGE);
+});
+
+it('a long list of words is taken', () => {
+  const list = words(20_000);
+  expect(read(list.join('|'))).toEqual(taken);
+  expect(read(list.join(String.raw`\.|`))).toEqual(taken);
+  for (const other of [String.raw`\d`, '(']) {
+    expect(read(`${list.join('|')}|${other}`), other).toEqual(refusedUnread);
+  }
+  // The longest one, and one byte more.
+  const longest = words(Math.floor(LONGEST_PLAIN / 9) + 1)
+    .join('|')
+    .slice(0, LONGEST_PLAIN);
+  expect(longest).toHaveLength(262_144);
+  expect(read(longest)).toEqual(taken);
+  expect(read(`${longest}a`)).toEqual(refusedUnread);
+});
+
+it('what is plain', () => {
+  for (const one of String.raw`\[().*+?{^$`) {
+    expect(isPlain(one), one).toBe(false);
+    expect(isPlain(`ab${one}`), one).toBe(false);
+    expect(isPlain(`ab\\${one}c`), one).toBe(true);
+  }
+  for (const plain of ['', '|', 'a|b', 'a b', 'é|漢', ']}', '#', '/', '<>', '\\/', '\\-\\|']) {
+    expect(isPlain(plain), plain).toBe(true);
+  }
+  const others = ['\\n', '\\b', '\\d', '\\1', '\\x41', '\\pL', '\\<', '\\>', '\\é', '\\ ', 'a\\\\\\'];
+  for (const other of others) expect(isPlain(other), other).toBe(false);
+
+  // The same through the length that is allowed, whatever the flags are: a blank is plain
+  // with `x`, too.
+  const long = (piece: string) => piece.repeat(Math.floor(LONGEST / piece.length) + 1);
+  expect(read(long(String.raw`\.b|`))).toEqual(taken);
+  // The browser has no flag `x`, so the demo refuses it as not valid, after the length.
+  const [problem, isRead] = read(long('a |b'), 'x');
+  expect([problem === TOO_LARGE, isRead]).toEqual([false, true]);
+  expect(read(long(String.raw`\<b|`))).toEqual(refusedUnread);
+});
+
+/** The refusal that `run` throws. */
+function thrown(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  return null;
+}
+
+it('the place of a long pattern', () => {
+  const long = String.raw`\W1`.repeat(Math.floor(LONGEST / 3) + 1);
+  // The place counts in UTF-16 units.
+  const before = 'é matches /ok/ and b matches ';
+  const span = { start: before.length, end: before.length + long.length + '//i'.length };
+  const seen = watched('ok', long);
+  const error = thrown(() => compile(`${before}/${long}/i and c`));
+  expect(seen).toEqual(['ok']); // the first one only
+  expect(error).toBeInstanceOf(QueryError);
+  expect(error).toMatchObject({ message: TOO_LARGE, code: 'regex', ...span });
+
+  // As one of several stages, where the spans count in its own text.
+  const text = `/${long}/`;
+  expect(thrown(() => conditionOf('', [{ text: 'a' }, { text, rest: true }]))).toMatchObject({
+    message: TOO_LARGE,
+    code: 'regex',
+    link: 1,
+    span: { start: 0, end: text.length },
+  });
+
+  // What is long and plain is marked in the records.
+  const list = words(1_000).join('|');
+  expect(list.length).toBeGreaterThan(LONGEST);
+  expect(compile(`a matches /${list}/i`).highlights).toEqual([
+    { kind: 'pattern', pattern: list, flags: 'i' },
+  ]);
+});
+
+it('a long pattern is marked by the page', async () => {
+  const list = words(1_000);
+  const { highlights } = compile(`a matches /${list.join('|')}/i`);
+  const sent: unknown[] = [];
+  const worker = { postMessage: (message: unknown) => sent.push(message) } as {
+    onmessage?: (event: { data: MarkJob }) => void;
+    postMessage(message: unknown): void;
+  };
+  for (const [name, value] of Object.entries(worker)) vi.stubGlobal(name, value);
+  vi.stubGlobal('onmessage', undefined);
+  await import('../src/markworker.ts');
+  const text = `x ${list[999]?.toUpperCase()} y`;
+  const patterns = highlights.flatMap((one) => (one.kind === 'pattern' ? [one] : []));
+  (globalThis as unknown as typeof worker).onmessage?.({ data: { id: 1, text, patterns } });
+  expect(sent.at(-1)).toEqual({ id: 1, places: [[2, 10]] });
+});
+
+it('a slash in a pattern counts two bytes', () => {
+  // 4,096 characters as they are searched, and 8,192 or 8,193 as they stand in the text.
+  const slashes = String.raw`\/`.repeat(4_095);
+  expect(read(`..${slashes}`)).toEqual(taken);
+  expect(read(`...${slashes}`)).toEqual(refusedUnread);
+});
+
+it('a kept filter with a long pattern is refused and says why', async () => {
+  const tab = connect(new DemoServer({ samples: [numbered(10)] }));
+  const text = `n matches /${'.'.repeat(LONGEST + 1)}/`;
+  // The history takes a text as it is: it may have been typed before there was a limit.
+  const { session } = await tab.ask('session.create', { name: 'old', files: 'current' });
+  await tab.ask('prefs.set', { key: 'historyUse', value: text });
+  await tab.ask('session.open', { session: null });
+  await tab.ask('session.open', { session: session?.id ?? '' });
+  const { history } = await tab.ask('prefs.get', {});
+  expect(history.map((entry) => entry.text)).toEqual([text]);
+  const refusal = { code: 'regex', message: TOO_LARGE, span: { start: 10, end: text.length } };
+  const { files } = await tab.ask('hello', {});
+  const file = files[0]?.id ?? -1;
+  for (const spec of [
+    { mode: 'filter' as const, text },
+    { mode: 'filter' as const, text: 'n > 1', within: [{ text }] },
+  ]) {
+    await expect(tab.ask('view.open', { file, container: [], spec })).rejects.toMatchObject(
+      spec.within ? { ...refusal, link: 0 } : refusal,
+    );
+  }
 });
