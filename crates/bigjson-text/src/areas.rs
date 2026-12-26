@@ -3,6 +3,7 @@
 
 pub mod banners;
 pub mod common;
+pub mod dropping;
 pub mod files;
 pub mod json;
 pub mod paths;
