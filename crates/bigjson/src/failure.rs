@@ -150,6 +150,7 @@ fn from_core(code: ErrorCode) -> protocol::ErrorCode {
 mod tests {
     use bigjson_core::cond::compile;
     use bigjson_core::query::TextSpan;
+    use bigjson_text::Text;
 
     use super::*;
 
@@ -240,7 +241,7 @@ mod tests {
         ] {
             let message = "Unknown name \"x\".".to_owned();
             let failure = Failure::from(QueryError {
-                message: message.clone(),
+                message: Text::data(&message),
                 span,
             });
             assert_eq!(failure.code, protocol::ErrorCode::Query);

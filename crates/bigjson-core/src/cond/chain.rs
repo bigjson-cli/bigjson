@@ -5,6 +5,8 @@
 
 mod text;
 
+use bigjson_text::filters;
+
 use super::facts::facts;
 use super::lexer::{Lexical, PATTERNS_MAX, tokens};
 use super::needs::Needs;
@@ -60,7 +62,7 @@ pub fn compile_chain(links: &[Link<'_>]) -> Result<Condition, ChainError> {
     let Some(last) = trees.last() else {
         let error = parsed("", &mut patterns).err();
         let nothing = TextSpan { start: 0, end: 0 };
-        let message = "Expected a field or a value".to_owned();
+        let message = filters::EXPECTED_FIELD_OR_VALUE.clone();
         let error = error.unwrap_or(ConditionError::Syntax {
             message,
             span: nothing,
@@ -91,7 +93,7 @@ fn parsed(text: &str, patterns: &mut usize) -> Result<Tree, ConditionError> {
     if let Some(token) = own.clone().nth(allowed) {
         let units = |end: usize| text[..end].encode_utf16().count();
         return Err(ConditionError::Pattern {
-            message: format!("These stages have more than {PATTERNS_MAX} regular expressions"),
+            message: filters::too_many_stage_patterns(PATTERNS_MAX as u64),
             span: TextSpan {
                 start: units(token.start),
                 end: units(token.end),
