@@ -1355,7 +1355,7 @@ At 900px and less the tree lies over the records with the sidebar: `T` opens the
 
 ### A list that is not there yet
 
-When a session comes back to a list inside a document that the index has not reached, the page stays there and says `This part is shown as soon as the file has been read so far.` The list is opened as it was left, with its stage and its filter, when the index has come to it. When the whole file is read and has no such list, it is gone, as in section 4.
+When a session comes back to a list inside a document that the index has not reached, the page stays there and says `This part is shown as soon as the file has been read so far.` The list is opened as it was left, with its stage and its filter, when the index has come to it. When the whole file is read and has no such list, it is gone, as in section 4. The page says the same when a list deep in a large one takes longer than a second to be found.
 
 ### Another tab
 
@@ -1363,7 +1363,7 @@ The tree is the same in all tabs, and each has its own stage on the screen. A st
 
 ### Words that are not above
 
-`Stages` · `N more stages` (label of the `…` in the chain) · `The tree of stages` · `Make the filter a stage` · `Apply and make it a stage` (shortcuts dialog) · `Rename the stage` · `Name` · `Without a name it is shown by its filter` · `Cancel` · `Rename` · `Delete LABEL?` · `The stage below it is deleted too. The file stays as it is.` · `The N stages below it are deleted too. The file stays as it is.` · `Delete`. As toasts: `The stage LABEL was deleted in another tab` · `The filter of this stage was changed in another tab` · `The stages of this list are gone: the file has changed.` · `This stage is no longer there` · `The session has no room for the stages of N lists in FILE. They stay until bigjson ends.`
+`Stages` · `N more stages` (label of the `…` in the chain) · `The tree of stages` · `Make the filter a stage` · `Apply and make it a stage` (shortcuts dialog) · `Rename the stage` · `Name` · `Without a name it is shown by its filter` · `Cancel` · `Rename` · `Delete LABEL?` · `The stage below it is deleted too. The file stays as it is.` · `The N stages below it are deleted too. The file stays as it is.` · `Delete`. As toasts: `The stage LABEL was deleted in another tab` · `The filter of this stage was changed in another tab` · `The stages of this list are gone: the file has changed.` · `This stage is no longer there` · `The session has no room for the stages of N lists in FILE. They are gone when you close the file, leave the session or end bigjson.`
 
 ### Roles
 
