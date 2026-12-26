@@ -41,10 +41,16 @@ Files: `PROG/src/files/{pending,hub}.rs`, `PROG/src/session/{changes,tab,request
 | `a_change_needs_a_view_of_this_state` (added) | another tab reads the file again; no view; a view that is opened behind the change; `revert`, `find` | `not_open`, nothing has changed; taken with the new view |
 | `only_spacing_changes_nothing` (added) | another spacing | `seq: 0`, no event |
 | `other_lists_hear_of_a_change` (added) | a zoomed list and the record around it, each in a tab | ids of both in `touched` |
+| `with_many_lists_any_record_is_touched`, `the_ids_of_all_lists_are_counted` (added) | 16 lists on the screens and 17; 1,000 ids in two lists and one more | the ids; `null` |
+| `too_many_places_are_no_bytes` (added) | a key that an object has 1,000,001 times; a duplicate one byte too large | each its own sentence |
+| `a_file_that_was_changed_in_place_takes_no_change`, `a_step_notices_that_the_file_is_another_one` (added) | known before the step; found out by it | `changed`; all tabs are told |
+| `a_value_that_is_not_in_the_file_has_no_way` (added) | `container.find` | `container_gone`, `bad_id` |
 | `a_record_ahead_of_the_index_is_waited_for` (added) | an index at a gate | the change is made when it goes on |
 | `long_ways_fit_a_message` (added) | ways of megabytes | the newest that fit, `older` for the rest |
 
-- [ ] Commit `feat: take changes from the page`
+`find_gives_the_path_in_the_file` is written and `#[ignore]`d: it needs `Overlay::path_in_file` of package b2, whose stub finds nothing.
+
+- [x] Commit `feat: take changes from the page`
 
 ## Task 2: order, limits, slow pages
 
@@ -58,9 +64,15 @@ Files: the same.
 | `requests_of_every_kind_at_once` | 250 requests of 8 tabs in random order, among them close and reload | every request has one answer; the end state is that of the list of steps in the order of `seq` |
 | `a_step_never_begins_while_saving` | `saving` is set; `change.add` with a text of 1 MiB | `saving`, and the file was not read |
 | `a_long_step_holds_up_no_reader` (added) | a step that is being prepared | windows, `hello`, other files go on; a second tab gets its answer |
-| `a_reload_during_a_wait_is_not_missed` (added) | a step waits for the steps of a state that is gone by then | it is made on the open state or refused, never lost |
+| `a_step_never_goes_to_a_state_that_is_gone` (added, `pending.rs`) | a step waits for the steps of a state that is gone by then | it is made on the open state, never lost |
+| `a_request_that_waits_is_asked_again_what_it_has_seen` (added, `session/changes.rs`) | the file is read again while `change.add`, `change.revert`, `container.find` wait | `not_open` |
+| `the_limit_holds_for_all_files_together` (added, `pending.rs`) | the limit of the core and one from the hook, at its value and one byte above; undo, redo, discard, revert without room | refused; taken; taken; refused |
+| `a_step_of_a_file_that_was_closed_is_not_made`, `a_step_is_shown_only_in_the_open_state`, `a_file_that_changes_during_a_step_takes_none`, `a_list_that_is_opened_during_a_step_shows_any_record` (added, `pending.rs`) | what can come between the halves of a step | `not_open`, `not_open`, `changed`, `null` |
+| `a_change_while_saving_reads_nothing` (added, `session/changes.rs`) | a change of a list that is not there, while a save runs | `saving`, and not `container_gone` |
+| `changes_that_wait_are_joined`, `so_many_ids_are_joined_and_no_more`, `a_request_knows_the_answers_before_it` (added, `tab.rs`) | events in line; 1,000 ids and one more; requests around an answer | one event; the ids, `null`; only what came after the answer |
+| `a_page_can_name_anything` (added) | ids, ways and views of every kind | a short error, nothing has changed |
 
-- [ ] Commits `feat: join the events of a slow tab`, `test: send changes from hostile pages`
+- [x] Commits `feat: join the events of a slow tab`, `test: send changes from hostile pages`
 
 ## At the end
 

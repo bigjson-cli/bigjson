@@ -1269,6 +1269,7 @@ fn a_page_can_name_anything() {
     let other_view = other.view(&page.file);
     let second = server.write("b.jsonl", "1\n");
     let second = page.tab.open(&second);
+    page.tab.indexed(&second);
     let view_on_second = page.tab.view(&second);
     page.events();
     let deep = Value::Array(vec![json!(0); 100_000]);
