@@ -29,6 +29,9 @@ pub static LINK_OR_FILE: Text = Text::fixed("it is a link or a file");
 /// reason: its lock is a link or a folder
 pub static LOCK_IS_NO_FILE: Text = Text::fixed("its lock is a link or a folder");
 
+/// error: A name has 1 to {max:plain} characters, without / and \
+pub fn name_length(max: u64) -> Text { Text::made(format!("A name has 1 to {max} characters, without / and \\")) }
+
 /// error: There is a session {name} already
 pub fn name_taken(name: impl Display) -> Text { Text::made(format!("There is a session {name} already")) }
 

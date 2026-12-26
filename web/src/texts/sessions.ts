@@ -24,6 +24,9 @@ export const linkOrFile: Text = /* @__PURE__ */ made(`it is a link or a file`);
 /** reason: its lock is a link or a folder */
 export const lockIsNoFile: Text = /* @__PURE__ */ made(`its lock is a link or a folder`);
 
+/** error: A name has 1 to {max:plain} characters, without / and \ */
+export const nameLength = (max: number): Text => made(`A name has 1 to ${max} characters, without / and \\`);
+
 /** error: There is a session {name} already */
 export const nameTaken = (name: string): Text => made(`There is a session ${name} already`);
 

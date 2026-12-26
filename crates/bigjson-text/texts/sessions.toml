@@ -60,3 +60,8 @@ text = "There is a session {name} already"
 kind = "error"
 code = "not_found"
 text = "There is no such session"
+
+[name_length]
+kind = "error"
+code = "bad_name"
+text = 'A name has 1 to {max:plain} characters, without / and \'
