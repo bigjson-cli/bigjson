@@ -647,7 +647,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   /** Scrolls just enough to show the line in which the picked value begins. */
   function showPicked(): void {
-    const value = host.querySelector('.flow .picked')?.getClientRects()[0];
+    const value = host.querySelector('.picked')?.getClientRects()[0];
     if (!value) return;
     const view = host.getBoundingClientRect();
     const room = (LINE - value.height) / 2;
