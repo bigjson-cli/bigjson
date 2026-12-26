@@ -29,6 +29,12 @@ export const FILTER_HISTORY_MAX = 200;
 /** Deepest nesting of parentheses, calls and `not` in a condition: CONDITION_MAX_DEPTH. */
 export const CONDITION_DEPTH = 200;
 
+/**
+ * Longest regular expression in a condition, between its slashes, unless it is made of plain
+ * characters and `|` alone: CONDITION_PATTERN_MAX_BYTES.
+ */
+export const CONDITION_PATTERN_MAX_BYTES = 8 * KIB;
+
 /** Longest text of a filter: FILTER_MAX_BYTES in `crates/bigjson/src/prefs.rs`. */
 export const FILTER_BYTES = MIB;
 
