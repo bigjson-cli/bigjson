@@ -11,3 +11,27 @@ text = "Port {port:plain} is in use. Choose another with --port."
 [nothing_piped]
 kind = "error"
 text = "Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe"
+
+[no_token]
+kind = "error"
+text = "Open the link that bigjson printed in the terminal."
+
+[not_from_page]
+kind = "error"
+text = "This request does not come from the page of bigjson, so it is refused."
+
+[no_page]
+kind = "error"
+text = 'This bigjson was built without its page. Run "npm ci" and "npm run build" in web/, then build again.'
+
+[server_stopped]
+kind = "error"
+text = "bigjson has stopped."
+
+[not_possible]
+kind = "error"
+text = "This is not possible here."
+
+[nothing_here]
+kind = "error"
+text = "There is nothing here."
