@@ -2,7 +2,6 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::moment::moment;
@@ -404,20 +403,161 @@ fn equal_objects<O: Outside>(a: &Object<'_>, b: &Object<'_>) -> bool {
     true
 }
 
+/// The items of an array that were seen, found by a hash of their value. All are in one
+/// table: 16 bytes for each place in it, and at most one place in four is empty when it is
+/// full.
+struct Seen<'a> {
+    array: &'a [u8],
+    /// The hash, and one more than where the item begins in the text of the array. Zeros
+    /// where there is none. An item stands at the place that its hash says or at the next
+    /// one that was free.
+    slots: Vec<[u64; 2]>,
+    count: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many lists of items this thread has made, how many entries were put into them,
+    /// and how many places the largest one had.
+    static HELD: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+/// The places of the first table, and how many items must be there before the length of an
+/// array is taken from them.
+const SLOTS_FIRST: usize = 16;
+const KNOWN_FROM: usize = 1_024;
+
+impl<'a> Seen<'a> {
+    fn new(array: &'a [u8]) -> Self {
+        Self {
+            array,
+            slots: Vec::new(),
+            count: 0,
+        }
+    }
+
+    /// Adds the item at a place, unless an equal one is there: then it says so.
+    fn has_equal<O: Outside>(
+        &mut self,
+        hash: u64,
+        place: usize,
+        json: &[u8],
+        watch: &Watch<'_>,
+    ) -> bool {
+        if self.count >= self.slots.len() / 4 * 3 {
+            self.grow(place);
+        }
+        let mut at = self.home(hash);
+        while self.slots[at][1] != 0 {
+            let [other, begin] = self.slots[at];
+            if other == hash && watch.go_on(1) {
+                let other = value_at(self.array, to_place(begin - 1));
+                if equal_json::<O>(json, other, watch) {
+                    return true;
+                }
+            }
+            at = self.after(at);
+        }
+        self.slots[at] = [hash, place as u64 + 1];
+        self.count += 1;
+        #[cfg(test)]
+        HELD.with(|held| held.set([held.get()[0], held.get()[1] + 1, held.get()[2]]));
+        false
+    }
+
+    /// Where an item with this hash is looked for first.
+    fn home(&self, hash: u64) -> usize {
+        // The upper half of the product, which is below the length.
+        let home = (u128::from(hash) * self.slots.len() as u128) >> 64;
+        usize::try_from(home).unwrap_or_default()
+    }
+
+    fn after(&self, at: usize) -> usize {
+        if at + 1 == self.slots.len() {
+            0
+        } else {
+            at + 1
+        }
+    }
+
+    /// Makes a larger table. `place` is how far the array was read: a large table gets no
+    /// more places than are needed when the items to come are as long as those before.
+    fn grow(&mut self, place: usize) {
+        let mut slots = (self.slots.len() * 2).max(SLOTS_FIRST);
+        if self.count >= KNOWN_FROM {
+            let all = self.count as u128 * self.array.len() as u128 / place.max(1) as u128;
+            // A little more, because they are never all of one length.
+            let all = usize::try_from(all).unwrap_or(usize::MAX);
+            let expected = all.saturating_add(all / 16) / 3 * 4 + 4;
+            // Not at once: the first items can be the shortest ones, as in a list of numbers.
+            slots = expected.clamp(self.slots.len() / 2 * 3, self.slots.len() * 4);
+        }
+        #[cfg(test)]
+        HELD.with(|held| held.set([held.get()[0] + 1, held.get()[1], held.get()[2].max(slots)]));
+        let old = std::mem::replace(&mut self.slots, vec![[0; 2]; slots]);
+        for slot in old {
+            if slot[1] != 0 {
+                let mut at = self.home(slot[0]);
+                while self.slots[at][1] != 0 {
+                    at = self.after(at);
+                }
+                self.slots[at] = slot;
+            }
+        }
+    }
+}
+
+/// It was the place in a text in memory.
+fn to_place(place: u64) -> usize {
+    usize::try_from(place).unwrap_or(usize::MAX)
+}
+
+/// The value that begins at a place of a valid JSON text.
+fn value_at(text: &[u8], place: usize) -> &[u8] {
+    let text = &text[place..];
+    let (mut at, mut depth) = (0, 0_usize);
+    while let Some(byte) = text.get(at) {
+        match byte {
+            b'"' => at += string_length(&text[at..]),
+            b'[' | b'{' => {
+                depth += 1;
+                at += 1;
+            }
+            b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                at += 1;
+            }
+            _ if depth > 0 => {
+                at += 1;
+                continue;
+            }
+            _ => {
+                let ends = |byte: &u8| b" \t\n\r,]}".contains(byte);
+                at += text[at..].iter().position(ends).unwrap_or(text.len() - at);
+            }
+        }
+        if depth == 0 {
+            break;
+        }
+    }
+    text.get(..at).unwrap_or(text)
+}
+
 /// Whether no two items of an array are equal.
 pub(super) fn is_unique<O: Outside>(array: &Val<'_>, watch: &Watch<'_>) -> bool {
-    let Some(items) = array.items::<O>(watch) else {
+    let Val::Json(ValueKind::Array, array) = *array else {
         return false;
     };
     // Equal values have the same hash, so only items with the same hash are
     // compared.
-    let mut seen: HashMap<u64, Vec<&[u8]>> = HashMap::new();
-    let mut rounded = Vec::new();
-    let mut all = Vec::new();
-    for item in items {
-        let Val::Json(_, json) = item else {
-            continue;
-        };
+    let mut seen = Seen::new(array);
+    // An item with a double that can equal several large integers can be equal to
+    // an item with another hash. Such items are compared by the rounded values.
+    let mut doubles: Vec<(u64, usize)> = Vec::new();
+    let rounded = |json| hash::<O>(json, watch, &mut Number::rounded_key);
+    for item in O::children(array, watch) {
+        let item = item.value.span.range();
+        let (json, place) = (&array[item.clone()], item.start);
         let mut is_exact = true;
         let hash = hash::<O>(json, watch, &mut |number| {
             number.exact_key().unwrap_or_else(|| {
@@ -425,31 +565,34 @@ pub(super) fn is_unique<O: Outside>(array: &Val<'_>, watch: &Watch<'_>) -> bool 
                 number.rounded_key()
             })
         });
-        let alike = seen.entry(hash).or_default();
-        let mut others = alike.iter().take_while(|_| watch.go_on(1));
-        if others.any(|other| equal_json::<O>(json, other, watch)) {
+        if seen.has_equal::<O>(hash, place, json, watch) {
             return false;
         }
-        alike.push(json);
         if !is_exact {
-            rounded.push(all.len());
+            // The hash comes when it is needed.
+            doubles.push((0, place));
         }
-        all.push(json);
     }
-    // An item with a double that can equal several large integers can be equal to
-    // an item with another hash. Such items are compared by the rounded values.
-    let hash = |at: usize| hash::<O>(all[at], watch, &mut Number::rounded_key);
-    let mut doubles: HashMap<u64, Vec<usize>> = HashMap::new();
-    for &at in &rounded {
-        doubles.entry(hash(at)).or_default().push(at);
+    drop(seen);
+    if doubles.is_empty() {
+        return true;
     }
-    doubles.is_empty()
-        || (0..all.len()).all(|at| {
-            let alike = doubles.get(&hash(at)).map_or(&[][..], Vec::as_slice);
-            let others = alike.iter().take_while(|_| watch.go_on(1));
-            let mut others = others.filter(|&&other| other != at);
-            !others.any(|&other| equal_json::<O>(all[at], all[other], watch))
-        })
+    for (hash, place) in &mut doubles {
+        *hash = rounded(value_at(array, *place));
+    }
+    doubles.sort_unstable();
+    // To go through the array once more is no work of its own beside the hashes.
+    let again = Watch::new(watch.cancel());
+    O::children(array, &again).all(|item| {
+        let item = item.value.span.range();
+        let json = &array[item.clone()];
+        let hash = rounded(json);
+        let first = doubles.partition_point(|(other, _)| *other < hash);
+        let alike = doubles[first..].iter();
+        let alike = alike.take_while(|(other, _)| *other == hash && watch.go_on(1));
+        let mut others = alike.filter(|(_, other)| *other != item.start);
+        !others.any(|(_, other)| equal_json::<O>(json, value_at(array, *other), watch))
+    })
 }
 
 /// A number that is the same for equal values, when `key` is the same for equal
@@ -508,4 +651,236 @@ fn hash_scalar<O: Outside>(json: &[u8], key: &mut impl FnMut(Number) -> i128) ->
         _ => json.hash(&mut hasher),
     }
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::cancel::Cancel;
+    use crate::cond::outside::Core;
+
+    fn array(json: &str) -> Val<'_> {
+        Val::Json(ValueKind::Array, json.as_bytes())
+    }
+
+    fn unique(json: &str) -> bool {
+        is_unique::<Core>(&array(json), &Watch::new(&Cancel::new()))
+    }
+
+    fn numbers(count: usize) -> String {
+        let numbers: Vec<_> = (0..count).map(|at| (at * 7).to_string()).collect();
+        format!("[{}]", numbers.join(","))
+    }
+
+    /// [`is_unique`] as it was with a list for each hash.
+    fn is_unique_before<O: Outside>(array: &Val<'_>, watch: &Watch<'_>) -> bool {
+        let Some(items) = array.items::<O>(watch) else {
+            return false;
+        };
+        // Equal values have the same hash, so only items with the same hash are
+        // compared.
+        let mut seen: HashMap<u64, Vec<&[u8]>> = HashMap::new();
+        let mut rounded = Vec::new();
+        let mut all = Vec::new();
+        for item in items {
+            let Val::Json(_, json) = item else {
+                continue;
+            };
+            let mut is_exact = true;
+            let hash = hash::<O>(json, watch, &mut |number| {
+                number.exact_key().unwrap_or_else(|| {
+                    is_exact = false;
+                    number.rounded_key()
+                })
+            });
+            let alike = seen.entry(hash).or_default();
+            let mut others = alike.iter().take_while(|_| watch.go_on(1));
+            if others.any(|other| equal_json::<O>(json, other, watch)) {
+                return false;
+            }
+            alike.push(json);
+            if !is_exact {
+                rounded.push(all.len());
+            }
+            all.push(json);
+        }
+        // An item with a double that can equal several large integers can be equal to
+        // an item with another hash. Such items are compared by the rounded values.
+        let hash = |at: usize| hash::<O>(all[at], watch, &mut Number::rounded_key);
+        let mut doubles: HashMap<u64, Vec<usize>> = HashMap::new();
+        for &at in &rounded {
+            doubles.entry(hash(at)).or_default().push(at);
+        }
+        doubles.is_empty()
+            || (0..all.len()).all(|at| {
+                let alike = doubles.get(&hash(at)).map_or(&[][..], Vec::as_slice);
+                let others = alike.iter().take_while(|_| watch.go_on(1));
+                let mut others = others.filter(|&&other| other != at);
+                !others.any(|&other| equal_json::<O>(all[at], all[other], watch))
+            })
+    }
+
+    #[test]
+    fn unique_holds_little() {
+        assert_eq!(size_of::<[u64; 2]>(), 16);
+        let held = |json: &str, is_unique: bool| {
+            HELD.set([0; 3]);
+            assert_eq!(unique(json), is_unique);
+            HELD.get()
+        };
+        let many = numbers(200_000);
+        let [lists, entries, slots] = held(&many, true);
+        assert_eq!(entries, 200_000);
+        assert!(lists < 20, "{lists} lists");
+        assert!((200_000..350_000).contains(&slots), "{slots} places");
+        // Two that are equal at the beginning: nothing behind them is looked at.
+        let twice = format!("[0,{}", &many[1..]);
+        assert_eq!(held(&twice, false), [1, 1, SLOTS_FIRST]);
+        // The last two.
+        let end = format!("{},7]", &many[..many.len() - 1]);
+        assert_eq!(held(&end, false)[1], 200_000);
+
+        // The first ones are far longer than all others.
+        let long = |at: usize| format!("\"{}{at}\"", "a".repeat(2_000));
+        let long: Vec<_> = (0..2_000).map(long).collect();
+        let mixed = format!("[{},{}", long.join(","), &many[1..]);
+        let [lists, entries, slots] = held(&mixed, true);
+        assert_eq!(entries, 202_000);
+        assert!(lists < 25, "{lists} lists");
+        assert!(slots < 450_000, "{slots} places");
+    }
+
+    #[test]
+    fn unique_is_as_before() {
+        // Many that are equal in another form, and those near 2^53, where a double can
+        // equal several integers.
+        const ITEMS: [&str; 34] = [
+            "1",
+            "1.0",
+            "10e-1",
+            "-0",
+            "0",
+            "1.5",
+            "15e-1",
+            "9007199254740992",
+            "9007199254740993",
+            "9007199254740992.0",
+            "9007199254740993.5",
+            "9007199254740994",
+            "9.007199254740993e15",
+            "1e400",
+            "2e400",
+            "-1e400",
+            "18446744073709551615",
+            "18446744073709551616",
+            "18446744073709551614",
+            "\"a\"",
+            "\"\\u0061\"",
+            "\"]\"",
+            "\"\\\"\"",
+            "\"\"",
+            "null",
+            "true",
+            "false",
+            "[]",
+            "{}",
+            "[1, [2]]",
+            "[1,[2.0]]",
+            "{\"a\":1,\"b\":[\"}\"]}",
+            "{ \"b\": [\"}\"], \"a\": 1.0 }",
+            "[9007199254740993.5]",
+        ];
+        let mut seed = 7_u64;
+        let mut below = |count: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % count as u64).expect("it is small")
+        };
+        let mut found = [0, 0];
+        for _ in 0..10_000 {
+            let items: Vec<_> = (0..below(9)).map(|_| ITEMS[below(ITEMS.len())]).collect();
+            let json = format!("[ {} ]", items.join([",", " , "][below(2)]));
+            let watch = Cancel::new();
+            let before = is_unique_before::<Core>(&array(&json), &Watch::new(&watch));
+            assert_eq!(unique(&json), before, "{json}");
+            found[usize::from(before)] += 1;
+            // It costs the same, so no query reaches its limit that did not before.
+            let units = units_of(&json, is_unique::<Core>);
+            let units_before = units_of(&json, is_unique_before::<Core>);
+            assert_eq!(units, units_before, "{json}");
+        }
+        assert!(found.iter().all(|count| *count > 2_000), "{found:?}");
+        for other in ["{}", "1", "\"a\""] {
+            let kind = [ValueKind::Object, ValueKind::Number, ValueKind::String];
+            for kind in kind {
+                let value = Val::Json(kind, other.as_bytes());
+                assert!(!is_unique::<Core>(&value, &Watch::new(&Cancel::new())));
+            }
+        }
+    }
+
+    #[test]
+    fn items_with_one_hash_are_compared() {
+        let compared = |json: &str| {
+            let cancel = Cancel::new();
+            let watch = Watch::new(&cancel);
+            let mut seen = Seen::new(json.as_bytes());
+            Core::children(json.as_bytes(), &watch).any(|item| {
+                let item = item.value.span.range();
+                // The last place of every table, so that it goes on at the first one.
+                seen.has_equal::<Core>(u64::MAX, item.start, &json.as_bytes()[item], &watch)
+            })
+        };
+        assert!(!compared("[1,2,3,\"1\",[1],{\"a\":1}]"));
+        assert!(!compared(&numbers(100)));
+        assert!(compared("[1,2,3,1.0]"));
+        assert!(compared("[[1],2,3,[ 1 ]]"));
+        assert!(compared("[{\"a\":[1,\"]\"]},2,{\"a\" : [1.0, \"]\"] }]"));
+        assert!(compared("[\"a,\",2,\"\\u0061,\"]"));
+    }
+
+    /// The fewest units with which it comes to its end.
+    fn units_of(json: &str, is_unique: fn(&Val<'_>, &Watch<'_>) -> bool) -> u64 {
+        let cancel = Cancel::new();
+        let is_enough = |units: u64| {
+            let watch = Watch::limited(&cancel, units);
+            is_unique(&array(json), &watch);
+            !watch.is_spent()
+        };
+        let (mut few, mut enough) = (0, 1 << 16);
+        assert!(is_enough(enough));
+        while few + 1 < enough {
+            let middle = u64::midpoint(few, enough);
+            if is_enough(middle) {
+                enough = middle;
+            } else {
+                few = middle;
+            }
+        }
+        enough
+    }
+
+    #[test]
+    fn unique_counts_each_item() {
+        let units = |json: &str| units_of(json, is_unique::<Core>);
+        for item in ["", ".5", "000000000000000.5"] {
+            let list = |count: usize| {
+                let items: Vec<_> = (1..=count).map(|at| format!("{at}{item}")).collect();
+                format!("[{}]", items.join(","))
+            };
+            let (once, twice) = (units(&list(1_000)), units(&list(2_000)));
+            assert!(once > 1_000, "{once}");
+            // The first few of the last kind are exact, and cost less.
+            assert!((2 * once).abs_diff(twice) < once / 50, "{once}, {twice}");
+        }
+        // The signal is asked meanwhile.
+        super::super::watch::ASKED.set(0);
+        let many = numbers(200_000);
+        assert!(unique(&many));
+        let asked = super::super::watch::ASKED.get();
+        assert!(asked >= 200_000 / super::super::watch::UNITS, "{asked}");
+    }
 }
