@@ -785,6 +785,21 @@ fn a_refusal_at_the_last_moment() {
     assert_eq!(place.names(), ["a.jsonl"]);
 }
 
+#[test]
+fn a_panic_leaves_nothing() {
+    let place = Saved::new(some_file());
+    let before = state_of(&place.path);
+    let source = place.open();
+    let saved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        asked! { progress: &mut |bytes, _| assert!(bytes < 2 * MIB, "a fault in the caller") }
+            .save(&place.path, &source)
+            .map(drop)
+    }));
+    saved.expect_err("it panics");
+    assert!(state_of(&place.path) == before);
+    assert_eq!(place.names(), ["a.jsonl"]);
+}
+
 /// A file system of its own, for as long as this lives.
 #[cfg(target_os = "linux")]
 struct Mounted {

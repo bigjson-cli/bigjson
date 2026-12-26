@@ -408,10 +408,18 @@ fn only_our_leftovers_go() {
 #[cfg(unix)]
 #[test]
 fn a_second_name_of_a_crash_goes() {
-    let (folder, path) = some_folder();
-    let ours = path.with_file_name(".a.jsonl.bigjson-0123456789abcdef.tmp");
-    fs::hard_link(&path, &ours).expect("a second name");
+    let two_names = || {
+        let (folder, path) = some_folder();
+        let ours = path.with_file_name(".a.jsonl.bigjson-0123456789abcdef.tmp");
+        fs::hard_link(&path, &ours).expect("a second name");
+        (folder, path, ours)
+    };
+    let (folder, path, _) = two_names();
+    change(&path, &Unwatched).expect("it is saved");
+    assert_eq!(names(&folder), ["a.jsonl"]);
+
     // As long as its writer is there it stays, and goes later. It is no reason to refuse.
+    let (folder, path, ours) = two_names();
     let holder = OpenOptions::new().write(true).open(&ours).expect("a file");
     holder.lock().expect("a lock");
     change(&path, &Unwatched).expect("it is saved");
@@ -420,4 +428,15 @@ fn a_second_name_of_a_crash_goes() {
     drop(holder);
     change(&path, &Unwatched).expect("it is saved");
     assert_eq!(names(&folder), ["a.jsonl"]);
+
+    // A third name is somebody else's.
+    let (folder, path, _) = two_names();
+    fs::hard_link(&path, path.with_file_name("theirs")).expect("a third name");
+    let refused = change(&path, &Unwatched).map(drop);
+    let error = refused.expect_err("two names would be left");
+    assert!(
+        error.to_string().starts_with("This file has 2 names"),
+        "{error}"
+    );
+    assert_eq!(names(&folder).len(), 3);
 }
