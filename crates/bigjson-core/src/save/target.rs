@@ -831,12 +831,12 @@ impl Own {
     }
 }
 
-/// The bits of a file that has another group now. That group gets nothing. Those of the old
-/// one are among all others now, who get no more than it had.
+/// The bits of a file that has another group now. Who was in the old one is among all others
+/// now, and who is in the new one was among them. So both get what both had.
 #[cfg(unix)]
 fn without_the_group(bits: u32) -> u32 {
-    let group = (bits >> 3) & 0o7;
-    bits & 0o700 | bits & group
+    let both = (bits >> 3) & bits & 0o7;
+    bits & 0o700 | both << 3 | both
 }
 
 /// Gives a file a name that must be free. A rename would replace what has the
@@ -1040,12 +1040,12 @@ mod tests {
     fn the_bits_without_the_group() {
         for (old, new) in [
             (0o640, 0o600),
-            (0o644, 0o604),
-            (0o664, 0o604),
-            (0o666, 0o606),
+            (0o644, 0o644),
+            (0o664, 0o644),
+            (0o666, 0o666),
             (0o604, 0o600),
-            (0o775, 0o705),
-            (0o757, 0o705),
+            (0o775, 0o755),
+            (0o757, 0o755),
             (0o600, 0o600),
         ] {
             assert_eq!(without_the_group(old), new, "{old:o}");

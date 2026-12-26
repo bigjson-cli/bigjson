@@ -767,7 +767,7 @@ mod tests {
         };
         save_through(system, &path, &mut || Ok(())).expect("it is saved");
         let now = facts();
-        // It belongs to another group now, which gets nothing.
+        // It belongs to another group now, and what the old one had is not for that.
         assert_eq!((now.uid(), now.mode() & 0o7777, CALLS.get()), (0, 0o600, 2));
         // A file of root itself is given to nobody.
         chown(&path, Some(0), Some(0)).expect("root may");
