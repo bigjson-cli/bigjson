@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::cancel::Cancel;
-use crate::container::{Record, Walk, Walked};
+use crate::container::{Record, Walk, Walked, move_to_front};
 use crate::doc::marks::{KEEP_WHOLE_ABOVE_BYTES, Marks};
 use crate::doc::stream::fill;
 use crate::doc::value::Shape;
@@ -332,7 +332,7 @@ impl<'a> Window<'a> {
             return Err(Error::Cancelled);
         }
         let from = usize::try_from(keep - self.base).expect("it is in memory");
-        self.buffer.copy_within(from..self.filled, 0);
+        move_to_front(&mut self.buffer, from, self.filled);
         self.filled -= from;
         self.base = keep;
         let left = usize::try_from(self.limit - end).unwrap_or(usize::MAX);
@@ -364,7 +364,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::container::{Container, Direction, Place, Query};
+    use crate::container::{Container, Direction, MOVED_BYTES, Place, Query};
     use crate::doc::Containers;
     use crate::doc::value::Sizes;
     use crate::generated::{self, Json, json, spaces};
@@ -537,6 +537,25 @@ mod tests {
             found.push(walked.text.expect("it is small").to_vec());
         });
         assert_eq!(found, [&b"1"[..], b"2", b"[3]"]);
+    }
+
+    #[test]
+    fn a_record_in_pieces_is_not_moved() {
+        // The longest one that a window holds.
+        let long = "x".repeat(usize::try_from(KEEP_WHOLE_ABOVE_BYTES).expect("it fits") - 2);
+        let text = format!("[\"{long}\",1]");
+        let sizes = Sizes {
+            read_bytes: 1_000,
+            ..Sizes::default()
+        };
+        let root = open(text.into_bytes(), sizes);
+        let mut moved = Vec::new();
+        MOVED_BYTES.set(0);
+        walk_all(&*root, &mut |_, _| moved.push(MOVED_BYTES.get()));
+        // The first piece begins with the bracket, which goes away.
+        assert_eq!(moved.len(), 2);
+        assert!(moved[0] < 1_000, "{moved:?}");
+        assert!(moved[1] < 2_000, "{moved:?}");
     }
 
     #[test]

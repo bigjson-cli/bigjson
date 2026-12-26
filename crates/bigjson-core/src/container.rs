@@ -205,6 +205,26 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// Moves the bytes from `from` to `end` to the start of a buffer: what is before them is
+/// not needed any more.
+///
+/// The check matters. Some systems move bytes onto themselves without a look at the two
+/// places, and for a long record this is called after each piece: the work would grow with
+/// the square of its length.
+pub(crate) fn move_to_front(buffer: &mut [u8], from: usize, end: usize) {
+    if from > 0 {
+        #[cfg(test)]
+        MOVED_BYTES.with(|moved| moved.set(moved.get() + end - from));
+        buffer.copy_within(from..end, 0);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many bytes [`move_to_front`] has moved on this thread.
+    pub(crate) static MOVED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The bytes that a container covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Extent {

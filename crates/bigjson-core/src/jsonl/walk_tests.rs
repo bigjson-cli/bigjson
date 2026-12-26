@@ -12,9 +12,9 @@ use super::property_tests::{files, split};
 use super::test_sources::Watched;
 use super::{Lines, READ_BYTES, Sizes};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Record, Walk};
+use crate::container::{Chunk, Container, MOVED_BYTES, Record, Walk};
 use crate::error::{Error, ErrorCode};
-use crate::limits::{MIB, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
+use crate::limits::{KIB, MIB, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
 use crate::record::RecordNumber;
 use crate::source::{Identity, ReadAt};
 
@@ -386,6 +386,38 @@ fn a_very_large_line_is_not_read() {
     assert_eq!(seen[0].text.as_deref(), Some(&b"3"[..]));
     assert_eq!(seen[0].record.number, RecordNumber::Exact(3));
     assert!(longest.load(Ordering::Relaxed) <= size(MIB));
+}
+
+#[test]
+fn a_long_line_is_not_moved() {
+    let long = size(5 * MIB);
+    let mut bytes = vec![b'x'; long];
+    bytes.extend(b"\n2\n3\n");
+    let rest = "2\n3\n".len();
+    let lines = with_sizes(Arc::new(bytes), 0, 8 * MIB, 64 * KIB);
+    let chunk = lines.chunk(0).expect("it is known");
+    let alone = Mutex::new(());
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &alone,
+    };
+    // How many bytes were moved until each line was handed out.
+    let mut moved = Vec::new();
+    MOVED_BYTES.set(0);
+    let count = lines.walk(&chunk, how, &mut |_| {
+        moved.push(MOVED_BYTES.get());
+        Ok(())
+    });
+    assert_eq!(count.expect("it reads"), 3);
+    assert_eq!(moved[0], 0, "the long line was moved while it was read");
+    assert!(moved[2] <= rest, "{moved:?}");
+
+    // What is moved is counted: a line that is cut by the end of a piece is.
+    let lines = with_sizes(Arc::new(b"123\n5678\n".to_vec()), 0, 64, 6);
+    MOVED_BYTES.set(0);
+    let seen = walk(&lines, 0);
+    assert_eq!(seen[1].text.as_deref(), Some(&b"5678"[..]));
+    assert_eq!(MOVED_BYTES.get(), 2);
 }
 
 #[test]

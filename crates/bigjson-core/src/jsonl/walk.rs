@@ -8,7 +8,7 @@ use super::reader::{in_memory, read_whole};
 use super::search::Search;
 use super::{Claim, Lines};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Record, Walk, Walked};
+use crate::container::{Chunk, Record, Walk, Walked, move_to_front};
 use crate::error::Error;
 use crate::limits::{
     CHUNK_BYTES, INDEX_STEP, KIB, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES,
@@ -318,7 +318,7 @@ impl Reading<'_, '_> {
             if line.is_none() {
                 from = end;
             }
-            buffer.copy_within(from..end, 0);
+            move_to_front(&mut buffer, from, end);
             filled = end - from;
         }
     }
