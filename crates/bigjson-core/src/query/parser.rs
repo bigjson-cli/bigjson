@@ -6,6 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use bigjson_text::{Text, queries};
+
 use super::hint::{
     Called, FUNCTIONS, FunctionKind, META, METHODS, MethodKind, hint, is_group, is_kept,
     is_statement, kinds,
@@ -150,7 +152,7 @@ impl<'a> Parser<'a> {
         if self.take(symbol) {
             Ok(())
         } else {
-            self.misfit(format!("Missing \"{symbol}\""))
+            self.misfit(queries::missing(symbol))
         }
     }
 
@@ -159,9 +161,9 @@ impl<'a> Parser<'a> {
         (self.tokens[first].start, self.tokens[last].end)
     }
 
-    fn fail_at<T>(&self, message: impl Into<String>, (start, end): (usize, usize)) -> Parsed<T> {
+    fn fail_at<T>(&self, message: Text, (start, end): (usize, usize)) -> Parsed<T> {
         Err(Box::new(Mistake {
-            message: message.into(),
+            message,
             start,
             end,
         }))
@@ -169,7 +171,7 @@ impl<'a> Parser<'a> {
 
     /// A mistake at the next token, or at the end of the text when there is none. White
     /// space and comments at the end do not count.
-    fn fail<T>(&self, message: impl Into<String>) -> Parsed<T> {
+    fn fail<T>(&self, message: Text) -> Parsed<T> {
         let end = self.tokens.last().map_or(0, |token| token.end);
         let place = self
             .token()
@@ -179,15 +181,11 @@ impl<'a> Parser<'a> {
 
     /// The same for a token that does not fit here. Some of them have a message of their own
     /// that goes before any other.
-    fn misfit<T>(&self, message: String) -> Parsed<T> {
+    fn misfit<T>(&self, message: Text) -> Parsed<T> {
         match (self.symbol_at(self.at), self.word_at(self.at)) {
-            (Some(symbol), _) if sets(symbol) => self.fail(NOTHING_IS_SET),
-            (Some(symbol), _) if fits_nowhere(symbol) => {
-                self.fail(format!("Unexpected \"{symbol}\""))
-            }
-            (_, Some("typeof" | "instanceof")) => {
-                self.fail("Use is(x, \"string\") in place of typeof")
-            }
+            (Some(symbol), _) if sets(symbol) => self.fail(queries::NOTHING_IS_SET.clone()),
+            (Some(symbol), _) if fits_nowhere(symbol) => self.fail(queries::unexpected(symbol)),
+            (_, Some("typeof" | "instanceof")) => self.fail(queries::USE_IS_NOT_TYPEOF.clone()),
             _ => self.fail(message),
         }
     }
@@ -200,22 +198,17 @@ impl<'a> Parser<'a> {
             return self.no_statement(word);
         }
         let before = self.tokens[self.at - 1];
-        self.misfit(format!(
-            "Expected a value after \"{}\"",
-            self.source(before)
-        ))
+        self.misfit(queries::expected_value_after(self.source(before)))
     }
 
     fn no_statement<T>(&self, word: &str) -> Parsed<T> {
-        self.fail(format!(
-            "\"{word}\" is not part of this language: a query has no statements"
-        ))
+        self.fail(queries::statement(word))
     }
 
     /// Goes one level deeper, with the next token, and goes behind it.
     fn enter(&mut self) -> Parsed<()> {
         if self.depth == QUERY_MAX_DEPTH {
-            return self.fail("This query is nested too deeply");
+            return self.fail(queries::NESTED_TOO_DEEPLY.clone());
         }
         self.depth += 1;
         self.at += 1;
@@ -236,10 +229,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-const NOTHING_IS_SET: &str = "Nothing can be set in a query. Use == to compare";
-const NO_KIND: &str = "\"is\" needs a type in quotes, such as \"string\"";
-const PLAIN_NAMES: &str = "A function takes plain names, such as r => r.id";
-
 /// Whether a symbol of JavaScript sets something.
 fn sets(symbol: &str) -> bool {
     matches!(symbol, "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++" | "--")
@@ -253,10 +242,8 @@ fn fits_nowhere(symbol: &str) -> bool {
 
 impl<'a> Parser<'a> {
     fn query(&mut self) -> Parsed<Tree> {
-        const STEPS: &str = "Expected .filter(…), .map(…) or .flatMap(…)";
-
         if self.word_at(0) != Some("$") {
-            return self.fail("Expected a query such as $.map(r => r.id)");
+            return self.fail(queries::EXPECTED_QUERY.clone());
         }
         self.at = 1;
         let mut steps = Vec::new();
@@ -264,19 +251,17 @@ impl<'a> Parser<'a> {
             if self.take(".") {
                 match self.word_at(self.at) {
                     Some(name) => steps.push(self.step(name)?),
-                    None => return self.fail(STEPS),
+                    None => return self.fail(queries::EXPECTED_STEP.clone()),
                 }
             } else if steps.is_empty() {
                 break;
             } else {
                 let source = self.source(token);
-                return self.fail(format!(
-                    "Unexpected \"{source}\" after the end of the query"
-                ));
+                return self.fail(queries::after_the_end(source));
             }
         }
         if steps.is_empty() {
-            return self.fail(STEPS);
+            return self.fail(queries::EXPECTED_STEP.clone());
         }
         Ok(Tree { steps })
     }
@@ -290,14 +275,12 @@ impl<'a> Parser<'a> {
             _ => None,
         };
         let (Some(method), Some(kind)) = (method, kind) else {
-            return self.fail(format!(
-                "\"{name}\" is no step. The steps are filter, map and flatMap, and each works on one record by itself"
-            ));
+            return self.fail(queries::no_step(name));
         };
         let (start, end) = self.place(self.at, self.at);
         self.at += 1;
         if !self.is("(") {
-            return self.misfit("Missing \"(\"".to_owned());
+            return self.misfit(queries::missing("("));
         }
         self.enter()?;
         let (function, _) = self.function_and_more(method, Takes::One, (start, end))?;
@@ -347,7 +330,7 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         let (name_of_it, signature) = (called.name, called.signature);
-        self.fail_at(format!("\"{name_of_it}\" is written {signature}"), name)
+        self.fail_at(queries::function_signature(name_of_it, signature), name)
     }
 
     fn function(&mut self, takes: Takes) -> Parsed<Function> {
@@ -357,7 +340,7 @@ impl<'a> Parser<'a> {
         // The `=>`.
         self.at += 1;
         if self.is("{") {
-            return self.fail("Put ( ) around the object: r => ({ … })");
+            return self.fail(queries::OBJECT_NEEDS_PARENTHESES.clone());
         }
         let body = Box::new(self.value()?);
         let names = self.names.len() - outside;
@@ -380,7 +363,7 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 if !self.take(",") {
-                    return self.fail(PLAIN_NAMES);
+                    return self.fail(queries::PLAIN_NAMES.clone());
                 }
             }
             last = self.at - 1;
@@ -394,34 +377,31 @@ impl<'a> Parser<'a> {
         }
 
         let (range, message) = match takes {
-            Takes::One => (1..=1, "one name"),
-            Takes::Item => (1..=2, "one or two names: the item and its position"),
-            Takes::Result => (
-                2..=3,
-                "two or three names: the result so far, the item and its position",
-            ),
+            Takes::One => (1..=1, &queries::TAKES_ONE_NAME),
+            Takes::Item => (1..=2, &queries::TAKES_ITEM_NAMES),
+            Takes::Result => (2..=3, &queries::TAKES_RESULT_NAMES),
         };
         if range.contains(&(self.names.len() - outside)) {
             Ok(())
         } else {
             let place = self.place(first, last);
-            self.fail_at(format!("This function takes {message}"), place)
+            self.fail_at(message.clone(), place)
         }
     }
 
     fn function_name(&mut self, known: &mut HashSet<&'a str>) -> Parsed<()> {
         let word = self.word_at(self.at);
         let Some(word) = word.filter(|word| !word.contains('$')) else {
-            return self.fail(PLAIN_NAMES);
+            return self.fail(queries::PLAIN_NAMES.clone());
         };
         if is_statement(word) {
             return self.no_statement(word);
         }
         if is_kept(word) {
-            return self.fail(format!("\"{word}\" cannot be a name"));
+            return self.fail(queries::kept_name(word));
         }
         if !known.insert(word) {
-            return self.fail(format!("This function has the name \"{word}\" twice"));
+            return self.fail(queries::name_twice(word));
         }
         self.names.push(word);
         self.at += 1;
@@ -438,10 +418,10 @@ impl<'a> Parser<'a> {
                 behind == self.tokens.len() || matches!(self.symbol_at(behind), Some(")" | ","));
             if is_alone && FUNCTIONS.iter().any(|function| function.name == name) {
                 let place = self.place(self.at, behind - 1);
-                return self.fail_at("Write a function here, such as x => Number(x)", place);
+                return self.fail_at(queries::WRITE_A_FUNCTION.clone(), place);
             }
         }
-        self.fail("Expected a function such as r => r.id")
+        self.fail(queries::EXPECTED_FUNCTION.clone())
     }
 
     /// `Number` or `Math.floor` at this place, and how many tokens it has. Also `Number.max`,
@@ -512,7 +492,7 @@ impl Parser<'_> {
                 && (before == "??") != (operator == "??")
             {
                 let other = if before == "??" { operator } else { before };
-                return self.fail(format!("Put ( ) around \"??\" or around \"{other}\""));
+                return self.fail(queries::else_needs_parentheses(other));
             }
             before = operator;
             if operator != Some("&&") {
@@ -549,8 +529,6 @@ impl Parser<'_> {
     /// `==` and `<` with their like in one function, because every level goes through it.
     /// Each of the two levels has one operator at most.
     fn comparison(&mut self) -> Parsed<Node> {
-        const TWO: &str = "Put ( ) around one of the comparisons";
-
         let first = self.at;
         let mut before = None;
         loop {
@@ -560,14 +538,14 @@ impl Parser<'_> {
                 self.at += 1;
                 let sides = Box::new([side, self.sum()?]);
                 if self.operator(relation).is_some() {
-                    return self.fail(TWO);
+                    return self.fail(queries::COMPARISONS_NEED_PARENTHESES.clone());
                 }
                 side = self.node(first_of_side, Expr::Test(test, sides));
             }
             let operator = self.operator(equality);
             if let Some((test, left)) = before {
                 if operator.is_some() {
-                    return self.fail(TWO);
+                    return self.fail(queries::COMPARISONS_NEED_PARENTHESES.clone());
                 }
                 return Ok(self.node(first, Expr::Test(test, Box::new([left, side]))));
             }
@@ -728,7 +706,7 @@ impl Parser<'_> {
     fn member(&mut self, first: usize) -> Parsed<LinkKind> {
         let dot = self.at;
         let Some(name) = self.word_at(dot + 1) else {
-            return self.fail("Expected a name after \".\"");
+            return self.fail(queries::EXPECTED_NAME.clone());
         };
         self.at += 2;
         if self.is("(") {
@@ -747,8 +725,11 @@ impl Parser<'_> {
     fn method(&mut self, name: &str) -> Parsed<LinkKind> {
         let place = self.place(self.at - 1, self.at - 1);
         let Some(method) = METHODS.iter().find(|method| method.name == name) else {
-            let hint = hint(name, METHODS.iter().map(|method| method.name));
-            return self.fail_at(format!("Unknown method \"{name}\".{hint}"), place);
+            let message = match hint(name, METHODS.iter().map(|method| method.name)) {
+                Some(meant) => queries::unknown_method_meant(meant, name),
+                None => queries::unknown_method(name),
+            };
+            return self.fail_at(message, place);
         };
         self.enter()?;
         match method.what {
@@ -797,16 +778,14 @@ impl<'a> Parser<'a> {
 
     /// A function where a value must stand.
     fn no_function_here(&self) -> Parsed<()> {
-        const ONLY: &str =
-            "A function can stand only in map, filter, flatMap, some, every, find and reduce";
         let start = self.at;
         if let Some(&end) = self.functions.get(&start) {
             // For `()` it is the `)`.
             let place = self.place(start + 1, (end - 1).max(start + 1));
-            return self.fail_at(ONLY, place);
+            return self.fail_at(queries::FUNCTION_ONLY_IN_METHODS.clone(), place);
         }
         if self.word_at(start).is_some() && self.symbol_at(start + 1) == Some("=>") {
-            return self.fail(ONLY);
+            return self.fail(queries::FUNCTION_ONLY_IN_METHODS.clone());
         }
         Ok(())
     }
@@ -867,12 +846,11 @@ impl<'a> Parser<'a> {
             Some((token, Lexical::Word)) => self.source(token).to_owned(),
             Some((_, Lexical::Text(name))) => name.clone(),
             Some((_, Lexical::Symbol("["))) => {
-                return self
-                    .fail("The names in an object are fixed. Use Object.fromEntries for others");
+                return self.fail(queries::FIXED_NAMES.clone());
             }
             Some((token, _)) => {
                 let source = self.source(token);
-                return self.misfit(format!("Unexpected \"{source}\""));
+                return self.misfit(queries::unexpected(source));
             }
             None => return self.expect("}").map(|()| String::new()),
         };
@@ -893,9 +871,7 @@ impl<'a> Parser<'a> {
             if META.iter().any(|(meta, _)| *meta == word) {
                 let short = &word[1..];
                 self.at -= 1;
-                return self.fail(format!(
-                    "\"{word}\" needs a name here, such as {{{short}: {word}}}"
-                ));
+                return self.fail(queries::short_member_needs_name(short, word));
             }
             if word.starts_with('$') {
                 self.at -= 1;
@@ -942,7 +918,7 @@ impl<'a> Parser<'a> {
             || self.word_at(first + 2) != Some("test")
             || self.symbol_at(first + 3) != Some("(")
         {
-            return self.fail("A regular expression can stand only in /…/.test(text)");
+            return self.fail(queries::PATTERN_ONLY_IN_TEST.clone());
         }
         self.at = first + 3;
         self.enter()?;
@@ -950,7 +926,7 @@ impl<'a> Parser<'a> {
         let text = arguments.pop().filter(|_| arguments.is_empty());
         let Some(text) = text else {
             let place = self.place(first + 2, first + 2);
-            return self.fail_at("\"test\" is written /…/.test(s)", place);
+            return self.fail_at(queries::TEST_IS_WRITTEN.clone(), place);
         };
         Ok(self.node(first, Expr::Matches(pattern.clone(), Box::new(text))))
     }
@@ -964,15 +940,13 @@ impl<'a> Parser<'a> {
             // They have a message of their own, or begin no value.
             "in" | "typeof" | "instanceof" => return self.no_value(),
             "$" => {
-                return self.fail(
-                    "\"$\" stands only at the start. Inside a function use its name, such as r",
-                );
+                return self.fail(queries::DOLLAR_ONLY_AT_START.clone());
             }
             _ if is_statement(word) => return self.no_value(),
             _ if word.starts_with('$') => {
                 let Some((_, meta)) = META.iter().find(|(name, _)| *name == word) else {
                     let known = META.map(|(name, _)| name).join(", ");
-                    return self.fail(format!("Unknown field \"{word}\". Use {known}"));
+                    return self.fail(queries::unknown_field(known, word));
                 };
                 Expr::Meta(*meta)
             }
@@ -988,23 +962,27 @@ impl<'a> Parser<'a> {
         match self.names.iter().rposition(|name| *name == word) {
             Some(at) => Ok(self.literal(Expr::Name(at))),
             None => {
-                let hint = self.name_with_a_hyphen().unwrap_or_else(|| {
-                    // Those of the innermost function first, each in its order.
-                    let mut known = Vec::with_capacity(self.names.len());
-                    let mut end = self.names.len();
-                    for &outside in self.outsides.iter().rev() {
-                        known.extend(&self.names[outside..end]);
-                        end = outside;
-                    }
-                    hint(word, known.into_iter())
-                });
-                self.fail(format!("Unknown name \"{word}\".{hint}"))
+                if let Some((value, name)) = self.name_with_a_hyphen() {
+                    return self.fail(queries::unknown_name_hyphen(name, value, word));
+                }
+                // Those of the innermost function first, each in its order.
+                let mut known = Vec::with_capacity(self.names.len());
+                let mut end = self.names.len();
+                for &outside in self.outsides.iter().rev() {
+                    known.extend(&self.names[outside..end]);
+                    end = outside;
+                }
+                self.fail(match hint(word, known.into_iter()) {
+                    Some(meant) => queries::unknown_name_meant(meant, word),
+                    None => queries::unknown_name(word),
+                })
             }
         }
     }
 
-    /// What to write for `r.user-agent`: the next token is the word `agent`.
-    fn name_with_a_hyphen(&self) -> Option<String> {
+    /// The value and the name of what to write for `r.user-agent`: the next token is the
+    /// word `agent`.
+    fn name_with_a_hyphen(&self) -> Option<(&'a str, &'a str)> {
         let hyphen = *self.tokens.get(self.at.checked_sub(1)?)?;
         let member = self.member?;
         if !matches!(hyphen.kind, Lexical::Symbol("-"))
@@ -1016,9 +994,7 @@ impl<'a> Parser<'a> {
         // As it is typed. The name goes on over all that touches: `r.x-request-id`.
         let value = &self.text[member.start..member.dot];
         let name = hyphened(&self.text[member.name..]);
-        Some(format!(
-            " Write {value}[\"{name}\"] for a name with a hyphen"
-        ))
+        Some((value, name))
     }
 
     fn call(&mut self, word: &'a str) -> Parsed<Node> {
@@ -1026,12 +1002,16 @@ impl<'a> Parser<'a> {
         let (name, length) = self.name_of_a_function(word);
         let place = self.place(first, first + length - 1);
         let Some(function) = FUNCTIONS.iter().find(|function| function.name == name) else {
-            let hint = hint(&name, FUNCTIONS.iter().map(|function| function.name));
-            return self.fail_at(format!("Unknown function \"{name}\".{hint}"), place);
+            let known = FUNCTIONS.iter().map(|function| function.name);
+            let message = match hint(&name, known) {
+                Some(meant) => queries::unknown_function_meant(meant, &name),
+                None => queries::unknown_function(&name),
+            };
+            return self.fail_at(message, place);
         };
         self.at += length;
         if !self.is("(") {
-            return self.misfit("Missing \"(\"".to_owned());
+            return self.misfit(queries::missing("("));
         }
         self.enter()?;
         let mut arguments = self.arguments()?;
@@ -1054,16 +1034,19 @@ impl<'a> Parser<'a> {
         let (first, last) = self.argument;
         let place = self.place(first, last);
         let Lexical::Text(name) = &self.tokens[first].kind else {
-            return self.fail_at(NO_KIND, place);
+            return self.fail_at(queries::IS_NEEDS_TYPE.clone(), place);
         };
         if first != last {
-            return self.fail_at(NO_KIND, place);
+            return self.fail_at(queries::IS_NEEDS_TYPE.clone(), place);
         }
         let kind = Kind::ALL.into_iter().find(|kind| kind.name() == name);
         kind.map_or_else(
             || {
-                let hint = hint(name, kinds());
-                self.fail_at(format!("Unknown type \"{name}\".{hint}"), place)
+                let message = match hint(name, kinds()) {
+                    Some(meant) => queries::unknown_type_meant(meant, name),
+                    None => queries::unknown_type(name),
+                };
+                self.fail_at(message, place)
             },
             Ok,
         )
@@ -1795,7 +1778,8 @@ mod tests {
             }
             let start = "$.map(n0 => ".len() + before.len();
             let place = Some((start, start + name.len()));
-            let expected = (format!("\"{name}\" is written {}", called.signature), place);
+            let message = queries::function_signature(name, called.signature);
+            let expected = (message.to_string(), place);
             if least > 0 && !first.contains("=>") {
                 assert_eq!(error(&text(0)), expected);
             }
@@ -1829,10 +1813,10 @@ mod tests {
         let all = names.join(",");
         with_a_stack(move || {
             let place = Some((7, 7 + all.len()));
-            let one = "This function takes one name".to_owned();
+            let one = queries::TAKES_ONE_NAME.to_string();
             assert_eq!(error(&format!("$.map(({all})=>1)")), (one, place));
             // A name that comes twice goes before their number.
-            let twice = "This function has the name \"a0Z\" twice".to_owned();
+            let twice = queries::name_twice("a0Z").to_string();
             let place = Some((8 + all.len(), 11 + all.len()));
             assert_eq!(error(&format!("$.map(({all},a0Z)=>1)")), (twice, place));
         });
@@ -1845,10 +1829,10 @@ mod tests {
         let error = compile(text).err();
         let QueryError { message, span } =
             error.unwrap_or_else(|| panic!("{text} must not be read"));
-        (message, span.map(|span| (span.start, span.end)))
+        (message.into(), span.map(|span| (span.start, span.end)))
     }
 
-    const TOO_DEEP: &str = "This query is nested too deeply";
+    const TOO_DEEP: &Text = &queries::NESTED_TOO_DEEPLY;
 
     #[test]
     fn a_deep_query_fits_the_stack() {
@@ -1887,10 +1871,14 @@ mod tests {
                 drop(query);
                 let start = before.len() + open.len() * (200 - outside);
                 let expected = Some((start + token.start, start + token.end));
-                assert_eq!(error(&text(201)), (TOO_DEEP.to_owned(), expected), "{open}");
+                assert_eq!(
+                    error(&text(201)),
+                    (TOO_DEEP.to_string(), expected),
+                    "{open}"
+                );
                 assert_eq!(
                     error(&text(5_000)),
-                    (TOO_DEEP.to_owned(), expected),
+                    (TOO_DEEP.to_string(), expected),
                     "{open}"
                 );
             }
@@ -1939,13 +1927,13 @@ mod tests {
         assert!(compile(&text).is_ok());
         assert_eq!(
             error(&format!("{text} ")),
-            ("This query is too long".to_owned(), None)
+            (queries::TOO_LONG.to_string(), None)
         );
 
         let text = |count: usize| format!("$.map(r => [{}])", "/a/.test(r),".repeat(count));
         assert!(compile(&text(QUERY_PATTERNS_MAX)).is_ok());
         let start = "$.map(r => [".len() + 16 * "/a/.test(r),".len();
-        let expected = "This query has more than 16 regular expressions".to_owned();
+        let expected = queries::too_many_patterns(16).to_string();
         assert_eq!(error(&text(17)), (expected, Some((start, start + 3))));
     }
 
@@ -1964,7 +1952,7 @@ mod tests {
         let Err(QueryError { message, span }) = compile(text) else {
             return Ok(());
         };
-        prop_assert!(!message.is_empty());
+        prop_assert!(!message.as_str().is_empty());
         let span = span.expect("it has a place");
         let units = text.encode_utf16().count();
         prop_assert!(
@@ -2034,44 +2022,32 @@ mod tests {
     /// the text; `«»` at the end is the end of the text.
     #[test]
     fn errors_that_no_case_shows() {
-        let steps = "Expected .filter(…), .map(…) or .flatMap(…)";
-        let no_function = "Expected a function such as r => r.id";
-        let plain_names = "A function takes plain names, such as r => r.id";
-        let only =
-            "A function can stand only in map, filter, flatMap, some, every, find and reduce";
-        let set = "Nothing can be set in a query. Use == to compare";
-        let kind_of = "Use is(x, \"string\") in place of typeof";
-        let pattern = "A regular expression can stand only in /…/.test(text)";
-        let no_statements = |word: &str| {
-            format!("\"{word}\" is not part of this language: a query has no statements")
-        };
-        let hyphen = |name: &str, path: &str| {
-            format!("Unknown name \"{name}\". Write {path} for a name with a hyphen")
+        let steps = queries::EXPECTED_STEP.as_str();
+        let no_function = queries::EXPECTED_FUNCTION.as_str();
+        let plain_names = queries::PLAIN_NAMES.as_str();
+        let only = queries::FUNCTION_ONLY_IN_METHODS.as_str();
+        let set = queries::NOTHING_IS_SET.as_str();
+        let kind_of = queries::USE_IS_NOT_TYPEOF.as_str();
+        let pattern = queries::PATTERN_ONLY_IN_TEST.as_str();
+        let no_statements = |word: &str| queries::statement(word).to_string();
+        let hyphen = |word: &str, value: &str, name: &str| {
+            queries::unknown_name_hyphen(name, value, word).to_string()
         };
         for (text, message) in [
             // Steps.
-            (
-                "«$line».map(r => r)",
-                "Expected a query such as $.map(r => r.id)",
-            ),
+            ("«$line».map(r => r)", queries::EXPECTED_QUERY.as_str()),
             ("$«?.»map(r => r)", steps),
             ("$.«(»r => r)", steps),
-            (
-                "$.«$»(r => r)",
-                "\"$\" is no step. The steps are filter, map and flatMap, and each works on one record by itself",
-            ),
+            ("$.«$»(r => r)", queries::no_step("$").as_str()),
             (
                 "$.map(r => r)«?.»map(r => r)",
-                "Unexpected \"?.\" after the end of the query",
+                queries::after_the_end("?.").as_str(),
             ),
-            (
-                "$.map(r => r) «=» 1",
-                "Unexpected \"=\" after the end of the query",
-            ),
-            ("$.map«;»", "Unexpected \";\""),
-            ("$.map«|»", "Unexpected \"|\""),
+            ("$.map(r => r) «=» 1", queries::after_the_end("=").as_str()),
+            ("$.map«;»", queries::unexpected(";").as_str()),
+            ("$.map«|»", queries::unexpected("|").as_str()),
             ("$.map «=» r", set),
-            ("$.map «r»", "Missing \"(\""),
+            ("$.map «r»", queries::missing("(").as_str()),
             ("$.map «typeof»", kind_of),
             ("$.map(«»", no_function),
             // Functions.
@@ -2081,21 +2057,21 @@ mod tests {
             ("$.map(«Number».max)", no_function),
             (
                 "$.map(r => «Number.max»)",
-                "Unknown function \"Number.max\". Did you mean \"Number\"?",
+                queries::unknown_function_meant("Number", "Number.max").as_str(),
             ),
-            ("$.map(r => «is.a»)", "Unknown function \"is.a\"."),
+            (
+                "$.map(r => «is.a»)",
+                queries::unknown_function("is.a").as_str(),
+            ),
             ("$.map(r => r.l.map(«async» x => x))", no_function),
             ("$.map(«Number»(1))", no_function),
             ("$.map(«Math».pow)", no_function),
             ("$.map(«...»f)", no_function),
             ("$.map(«typeof» r)", no_function),
-            (
-                "$.map(«is»)",
-                "Write a function here, such as x => Number(x)",
-            ),
+            ("$.map(«is»)", queries::WRITE_A_FUNCTION.as_str()),
             (
                 "$.map(r => r.l.reduce(«Math.max», 0))",
-                "Write a function here, such as x => Number(x)",
+                queries::WRITE_A_FUNCTION.as_str(),
             ),
             ("$.map(r => r.l.map(«=» 1))", no_function),
             ("$.map(«$» => 1)", plain_names),
@@ -2105,103 +2081,145 @@ mod tests {
             ("$.map((r, «if») => 1)", &no_statements("if")),
             (
                 "$.map(r => r.l.reduce((«a, b, c, d») => a))",
-                "This function takes two or three names: the result so far, the item and its position",
+                queries::TAKES_RESULT_NAMES.as_str(),
             ),
             ("$.map(r => («)» => 1)", only),
             ("$.map(r => 1 + «x» => x)", only),
             (
                 "$.map(r => «{»a} => 1)",
-                "Put ( ) around the object: r => ({ … })",
+                queries::OBJECT_NEEDS_PARENTHESES.as_str(),
             ),
             ("$.map(r => Number(«x» => x))", only),
             // Operators.
             (
                 "$.map(r => 1 < 2 «in» r)",
-                "Put ( ) around one of the comparisons",
+                queries::COMPARISONS_NEED_PARENTHESES.as_str(),
             ),
             (
                 "$.map(r => r || r && r «??» r)",
-                "Put ( ) around \"??\" or around \"&&\"",
+                queries::else_needs_parentheses("&&").as_str(),
             ),
-            ("$.map(r => r.a -«»", "Expected a value after \"-\""),
-            ("$.map(r => «in» r)", "Expected a value after \"=>\""),
+            (
+                "$.map(r => r.a -«»",
+                queries::expected_value_after("-").as_str(),
+            ),
+            (
+                "$.map(r => «in» r)",
+                queries::expected_value_after("=>").as_str(),
+            ),
             ("$.map(r => r.a «--» r.b)", set),
             ("$.map(r => «=» 1)", set),
             ("$.map(r => r ? 1 «=» 2)", set),
-            ("$.map(r => r«.»= 1)", "Expected a name after \".\""),
-            ("$.map(r => [1 «|» 2])", "Unexpected \"|\""),
-            ("$.map(r => r.a + «;»)", "Unexpected \";\""),
+            ("$.map(r => r«.»= 1)", queries::EXPECTED_NAME.as_str()),
+            ("$.map(r => [1 «|» 2])", queries::unexpected("|").as_str()),
+            ("$.map(r => r.a + «;»)", queries::unexpected(";").as_str()),
             ("$.map(r => (r.a «typeof»))", kind_of),
             ("$.map(r => `${r «instanceof» Array}`)", kind_of),
-            ("$.map(r => r.a «if» r.b)", "Missing \")\""),
-            ("$.map(r => r.a ? «:» 1)", "Expected a value after \"?\""),
+            ("$.map(r => r.a «if» r.b)", queries::missing(")").as_str()),
+            (
+                "$.map(r => r.a ? «:» 1)",
+                queries::expected_value_after("?").as_str(),
+            ),
             // Members and methods.
-            ("$.map(r => r«?.»(1))", "Expected a name after \".\""),
-            ("$.map(r => r«.»[0])", "Expected a name after \".\""),
-            ("$.map(r => r[«»", "Expected a value after \"[\""),
-            ("$.map(r => r[0«)»)", "Missing \"]\""),
+            ("$.map(r => r«?.»(1))", queries::EXPECTED_NAME.as_str()),
+            ("$.map(r => r«.»[0])", queries::EXPECTED_NAME.as_str()),
+            (
+                "$.map(r => r[«»",
+                queries::expected_value_after("[").as_str(),
+            ),
+            ("$.map(r => r[0«)»)", queries::missing("]").as_str()),
             // Texts and patterns.
-            ("$.map(r => `${r«:»1}`)", "Missing \"}\""),
+            ("$.map(r => `${r«:»1}`)", queries::missing("}").as_str()),
             ("$.map(r => «/a/i»)", pattern),
             ("$.map(r => «/a/»?.test(r))", pattern),
             ("$.map(r => «/a/».exec(r))", pattern),
             ("$.map(r => «/a/».test)", pattern),
             (
                 "$.map(r => /a/.«test»(r, 1))",
-                "\"test\" is written /…/.test(s)",
+                queries::TEST_IS_WRITTEN.as_str(),
             ),
             // Lists and objects.
-            ("$.map(r => [...«]»)", "Expected a value after \"...\""),
-            ("$.map(r => [«»", "Expected a value after \"[\""),
-            ("$.map(r => ({a: «}»))", "Expected a value after \":\""),
+            (
+                "$.map(r => [...«]»)",
+                queries::expected_value_after("...").as_str(),
+            ),
+            (
+                "$.map(r => [«»",
+                queries::expected_value_after("[").as_str(),
+            ),
+            (
+                "$.map(r => ({a: «}»))",
+                queries::expected_value_after(":").as_str(),
+            ),
             ("$.map(r => ({a «=» 1}))", set),
             ("$.map(r => ({«=» 1}))", set),
-            ("$.map(r => ({a«(»b) {}}))", "Missing \":\""),
-            ("$.map(r => ({«x»}))", "Unknown name \"x\"."),
+            ("$.map(r => ({a«(»b) {}}))", queries::missing(":").as_str()),
+            ("$.map(r => ({«x»}))", queries::unknown_name("x").as_str()),
             (
                 "$.map(r => ({«$foo»}))",
-                "Unknown field \"$foo\". Use $line, $key, $bytes",
+                queries::unknown_field("$line, $key, $bytes", "$foo").as_str(),
             ),
-            ("$.map(r => ({\"$line\"«}»))", "Missing \":\""),
-            ("$.map(r => ({let«,» r}))", "Missing \":\""),
-            ("$.map(r => ({a: 1«»", "Missing \"}\""),
-            ("$.map(r => ({«/a/»: 1}))", "Unexpected \"/a/\""),
+            (
+                "$.map(r => ({\"$line\"«}»))",
+                queries::missing(":").as_str(),
+            ),
+            ("$.map(r => ({let«,» r}))", queries::missing(":").as_str()),
+            ("$.map(r => ({a: 1«»", queries::missing("}").as_str()),
+            (
+                "$.map(r => ({«/a/»: 1}))",
+                queries::unexpected("/a/").as_str(),
+            ),
             // Words.
-            ("$.map(r => «r»(1))", "Unknown function \"r\"."),
+            (
+                "$.map(r => «r»(1))",
+                queries::unknown_function("r").as_str(),
+            ),
             (
                 "$.map(r => «$foo»(1))",
-                "Unknown field \"$foo\". Use $line, $key, $bytes",
+                queries::unknown_field("$line, $key, $bytes", "$foo").as_str(),
             ),
-            ("$.map(r => Number«[»0])", "Missing \"(\""),
-            ("$.map(r => «Math»?.floor(1))", "Unknown function \"Math\"."),
+            ("$.map(r => Number«[»0])", queries::missing("(").as_str()),
+            (
+                "$.map(r => «Math»?.floor(1))",
+                queries::unknown_function("Math").as_str(),
+            ),
             (
                 "$.map(r => is(r, «`string`»))",
-                "\"is\" needs a type in quotes, such as \"string\"",
+                queries::IS_NEEDS_TYPE.as_str(),
             ),
             ("$.map(r => is(«x» => 1, 2, 3))", only),
-            ("$.map(r => is(r.a, «(\"string\")»))", NO_KIND),
-            ("$.map(r => is(r.a, «\"a\" + r.b»))", NO_KIND),
+            (
+                "$.map(r => is(r.a, «(\"string\")»))",
+                queries::IS_NEEDS_TYPE.as_str(),
+            ),
+            (
+                "$.map(r => is(r.a, «\"a\" + r.b»))",
+                queries::IS_NEEDS_TYPE.as_str(),
+            ),
             (
                 "$.map(r => is([is(r, \"string\")], «\"strin\"»))",
-                "Unknown type \"strin\". Did you mean \"string\"?",
+                queries::unknown_type_meant("string", "strin").as_str(),
             ),
             ("$.map(r => («{a}») => 1)", only),
-            ("$.map(r => r.trim()«(»1))", "Missing \")\""),
+            ("$.map(r => r.trim()«(»1))", queries::missing(")").as_str()),
             // Names with a hyphen.
             (
                 "$.map(r => r.x-«request»-id-2 + 1)",
-                &hyphen("request", "r[\"x-request-id-2\"]"),
+                &hyphen("request", "r", "x-request-id-2"),
             ),
-            ("$.map(r => r.l[0]?.a-«b»)", &hyphen("b", "r.l[0][\"a-b\"]")),
+            ("$.map(r => r.l[0]?.a-«b»)", &hyphen("b", "r.l[0]", "a-b")),
             (
                 "$.map(r => (r.a)\n .b-«c» -d)",
-                &hyphen("c", "(r.a)\n [\"b-c\"]"),
+                &hyphen("c", "(r.a)\n ", "b-c"),
             ),
-            ("$.map(r => r.trim()-«b»)", "Unknown name \"b\"."),
-            ("$.map(r => r.a-«b»-1.5)", &hyphen("b", "r[\"a-b-1\"]")),
-            ("$.map(r => r .a-«b»- 1)", &hyphen("b", "r [\"a-b\"]")),
-            ("$.map(r => r-«b»)", "Unknown name \"b\"."),
-            ("$.map(r => r.a- «b»)", "Unknown name \"b\"."),
+            (
+                "$.map(r => r.trim()-«b»)",
+                queries::unknown_name("b").as_str(),
+            ),
+            ("$.map(r => r.a-«b»-1.5)", &hyphen("b", "r", "a-b-1")),
+            ("$.map(r => r .a-«b»- 1)", &hyphen("b", "r ", "a-b")),
+            ("$.map(r => r-«b»)", queries::unknown_name("b").as_str()),
+            ("$.map(r => r.a- «b»)", queries::unknown_name("b").as_str()),
         ] {
             let (before, rest) = text.split_once('«').expect("a place");
             let (inside, after) = rest.split_once('»').expect("its end");
