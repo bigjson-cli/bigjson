@@ -1135,6 +1135,7 @@ describe('exports and previews', () => {
     ],
   };
 
+  // Four records use all of their steps, which takes seconds beside other jobs.
   it('records that fail are counted', async () => {
     const endless = '$.map(r => r.n == 1 || r.n == 2 ? r.l.map(a => r.l.map(b => r.l.map(c => 1))) : 1)';
     const lines = numbered(4, (n) => `{"n":${n},"l":[${Array(300).fill(0)}]}`);
@@ -1171,7 +1172,7 @@ describe('exports and previews', () => {
     const some = { ...keys, view: await viewOf(many, 'a == 1') };
     expect(await many.ask('export.preview', some)).toMatchObject({ outputs: 20, failed: 0, end: 'limit' });
     expect(await many.ask('export', some)).toMatchObject({ records: 30, failed: 1, firstFailed: 31 });
-  });
+  }, 60_000);
 
   it('a query that does not parse is refused', async () => {
     const tab = open(serverOf(numbered(3)));
