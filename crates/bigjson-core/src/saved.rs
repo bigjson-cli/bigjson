@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
 
+use bigjson_text::indexes;
 use sha2::{Digest, Sha256};
 
 use crate::error::Error;
@@ -257,7 +258,7 @@ impl IndexFolder {
                 return Ok(own);
             }
             let before = self.ask(Saved::clone).ok_or_else(|| {
-                let reason = "the state of the indexed file was not saved yet";
+                let reason = indexes::STATE_NOT_SAVED.as_str();
                 not_written(
                     &self.path.join(IDENTITY),
                     io::Error::new(io::ErrorKind::NotFound, reason),
@@ -442,7 +443,7 @@ impl IndexFolder {
             match fs::symlink_metadata(place) {
                 Ok(facts) if facts.is_dir() => {}
                 Ok(_) => {
-                    let reason = "a link or a file is in the place of its folder";
+                    let reason = indexes::FOLDER_TAKEN.as_str();
                     return Err(io::Error::new(io::ErrorKind::NotADirectory, reason));
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => make_folder(place)?,

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{CONDITION_MAX_DEPTH, MIB};
 use bigjson_core::profile::Profile;
+use bigjson_text::filters;
 use serde_json::{Value, json};
 use support::server::{OpenAtEnd, Place, Server};
 use support::tab::{Tab, window};
@@ -79,7 +80,7 @@ fn an_error_has_its_place() {
     assert_eq!(
         answer["error"],
         json!({
-            "start": 10, "end": 17, "message": "Look-around such as (?=…) is not supported",
+            "start": 10, "end": 17, "message": filters::LOOK_AROUND.as_str(),
         })
     );
 }
@@ -189,7 +190,7 @@ fn a_text_that_is_too_long_is_refused() {
     let error = tab.answer(id);
     assert_eq!(
         (&error["code"], &error["message"]),
-        (&json!("filter"), &json!("This filter is too long"))
+        (&json!("filter"), &json!(filters::TOO_LONG.as_str()))
     );
 }
 

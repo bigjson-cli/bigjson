@@ -710,13 +710,7 @@ mod tests {
             ("level == \"error", filters::MISSING_QUOTE.clone(), 9, 15),
             ("\"a\\qb\"", filters::BAD_ESCAPE.clone(), 0, 6),
             ("a matches /x", filters::MISSING_SLASH.clone(), 10, 12),
-            (
-                "a matches /(/",
-                // The words of `pattern.rs`, which l3c moves.
-                Text::data("This regular expression is not valid"),
-                10,
-                13,
-            ),
+            ("a matches /(/", filters::PATTERN_NOT_VALID.clone(), 10, 13),
             ("a # 1", filters::unexpected("#"), 2, 3),
             ("a & b", filters::unexpected("&"), 2, 3),
             (

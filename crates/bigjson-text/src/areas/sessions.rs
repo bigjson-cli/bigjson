@@ -113,6 +113,9 @@ pub fn not_utf8(error: impl Display) -> Text { Text::made(format!("it is not UTF
 /// error: The session {name} is open in another bigjson.
 pub fn open_elsewhere(name: impl Display) -> Text { Text::made(format!("The session {name} is open in another bigjson.")) }
 
+/// error: Another session was opened meanwhile, so this file was not opened
+pub static OPENED_MEANWHILE: Text = Text::fixed("Another session was opened meanwhile, so this file was not opened");
+
 /// reason: its path is not a full one
 pub static PATH_NOT_FULL: Text = Text::fixed("its path is not a full one");
 

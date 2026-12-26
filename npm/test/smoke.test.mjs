@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const smoke = fileURLToPath(new URL("../smoke.mjs", import.meta.url));
 const launcher = fileURLToPath(new URL("../launcher/bin/bigjson.js", import.meta.url));
+const texts = fileURLToPath(new URL("../launcher/bin/texts.js", import.meta.url));
 const own = `${process.platform}-${process.arch}`;
 const unix = { skip: process.platform === "win32" ? "Windows cannot run a script as bigjson.exe" : false };
 
@@ -49,6 +50,7 @@ async function packages(t, binary) {
 	);
 	const { readFile } = await import("node:fs/promises");
 	await writeFile(path.join(main, "bin", "bigjson.js"), await readFile(launcher));
+	await writeFile(path.join(main, "bin", "texts.js"), await readFile(texts));
 	const folder = path.join(root, own);
 	await mkdir(folder);
 	await writeFile(

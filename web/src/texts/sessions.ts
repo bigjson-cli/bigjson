@@ -108,6 +108,9 @@ export const notUtf8 = (error: string): Text => made(`it is not UTF-8: ${error}`
 /** error: The session {name} is open in another bigjson. */
 export const openElsewhere = (name: string): Text => made(`The session ${name} is open in another bigjson.`);
 
+/** error: Another session was opened meanwhile, so this file was not opened */
+export const openedMeanwhile: Text = /* @__PURE__ */ made(`Another session was opened meanwhile, so this file was not opened`);
+
 /** reason: its path is not a full one */
 export const pathNotFull: Text = /* @__PURE__ */ made(`its path is not a full one`);
 

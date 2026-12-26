@@ -11,6 +11,8 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{Content, Subject, compile};
 use bigjson_core::limits::{MIB, STAGE_DEPTH_MAX, STAGE_TEXTS_MAX_BYTES};
 use bigjson_core::profile::Profile;
+use bigjson_text::filters;
+use bigjson_text::stages;
 use serde_json::{Value, json};
 use support::server::{OpenPassesAtEnd, Place, Server, chunks_of_lines};
 use support::tab::{Tab, each, window};
@@ -226,8 +228,8 @@ fn too_many_links_are_refused() {
     assert_eq!(tab.counted(&longest)["matched"], 4);
     let failed = error(&mut tab, on(&file, &[&most[..], &most[..1]].concat(), ""));
     let said = (&failed["code"], &failed["message"]);
-    let expected = "A chain has at most 20 stages";
-    assert_eq!(said, (&json!("stage_refused"), &json!(expected)));
+    let expected = stages::chain_too_deep(20);
+    assert_eq!(said, (&json!("stage_refused"), &json!(expected.as_str())));
 
     // All together, and the text of the bar has a limit of its own.
     let half = format!(
@@ -240,12 +242,12 @@ fn too_many_links_are_refused() {
         on(&file, &[(&half, false), (&half, true), ("n", false)], ""),
     );
     let said = (&failed["code"], &failed["message"]);
-    let expected = "The filters of these stages are too long together";
+    let expected = stages::FILTERS_TOO_LONG_TOGETHER.as_str();
     assert_eq!(said, (&json!("filter"), &json!(expected)));
     assert_eq!(failed.get("link"), None);
     let long = " ".repeat(MIB as usize + 1);
     let failed = error(&mut tab, on(&file, &most, &long));
-    assert_eq!(failed["message"], "This filter is too long");
+    assert_eq!(failed["message"], filters::TOO_LONG.as_str());
 
     let patterns = vec!["/a/"; 60].join(" or ");
     let links = [(&*patterns, false), (&*patterns, false)];
