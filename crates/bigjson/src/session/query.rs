@@ -5,28 +5,33 @@
 //! of each at work at most, and a newer one ends the older ones.
 
 use std::collections::VecDeque;
-use std::pin::pin;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{Container, Direction, End, Found, Place, Query, Record};
-use bigjson_core::error::{Error, ErrorCode as CoreCode};
+use bigjson_core::error::Error;
+use bigjson_core::jsonl::Lines;
+use bigjson_core::kind::FileKind;
 use bigjson_core::limits::{PREVIEW_OUTPUTS_MAX, PREVIEW_RECORDS_MAX, PREVIEW_TEXT_MAX_BYTES};
-use bigjson_core::pass::{Candidate, Filtered, Search};
+use bigjson_core::pass::{Candidate, Search};
 use bigjson_core::query::{self, Analysis};
-use bigjson_core::save::{AsIs, First, Made, Maker, Matching, first_outputs};
+use bigjson_core::record::RecordNumber;
+use bigjson_core::save::{AsIs, First, Made, Maker, Matching, Preview, first_outputs};
+use bigjson_core::source::ReadAt;
+use bigjson_core::span::Span;
 use bigjson_core::table::{Form, Format, Frame, Missing};
 use tokio::time::{Instant, sleep_until};
 
 use super::analyze::{completions, tokens, track, until_replaced};
-use super::filter::Held;
+use super::export::taken_of;
 use super::requests::Context;
 use super::tab::{Call, Holder, Kind as Doing, Tab};
-use crate::export::{Plan, Settings};
+use super::windows::is_ahead;
+use crate::export::{Plan, Settings, Taken, moved};
 use crate::failure::Failure;
-use crate::files::{Files, Track, View};
+use crate::files::{Files, lock};
 use crate::prefs::check_query_length;
 use crate::protocol::{
     ExportFormat, ExportPreview, ExportPreviewAnswer, FilterError, MissingValue, PreviewEnd,
@@ -191,29 +196,37 @@ async fn previewed(
         () = time.is_over() => return Ok(nothing_yet()),
     };
 
-    let signals = Signals::default();
-    let (file, track) = (Arc::clone(&view.file), Arc::clone(&view.track));
-    let look = Look::new(files, &view, plan, &signals)?;
-    files.start_track(&track);
+    let (file, taken) = (Arc::clone(&view.file), taken_of(files, &view)?);
     // The view may end. Then this request does too.
     drop(view);
+    files.start_track(taken.track());
+    let is_gone = Gone::default();
+    let kept = Arc::new(Kept::default());
+    let look = Look::new(files, taken, plan, &is_gone.0, &kept);
+    let frame = Arc::clone(&look.frame);
     // Whoever has a place for a preview finds one here.
+    let read = Arc::clone(&file);
     let work = app.work.run(&app.work.looks, move || {
         // The next preview of the tab waits until this thread is free.
-        let _kept = (turn, place);
-        look.run()
-    });
-    let mut work = pin!(work);
-    let answer = tokio::select! {
-        biased;
-        answer = &mut work => answer?,
-        () = time.is_over() => {
-            signals.is_over.cancel();
-            work.await?
+        let _held = (turn, place);
+        let answer = look.run()?;
+        // There would be no export of it either.
+        if read.is_as_it_was_read() == Some(false) {
+            return Err(Error::Changed.into());
         }
-    };
-    context.note_change(&file, &answer);
-    answer
+        Ok(answer)
+    });
+    tokio::select! {
+        biased;
+        answer = work => {
+            let answer = answer?;
+            context.note_change(&file, &answer);
+            answer
+        }
+        // Nobody waits for the thread: it can have a record that costs much, or a drive that
+        // hangs. It ends as soon as it hears that this is over.
+        () = time.is_over() => kept.answer(&frame),
+    }
 }
 
 /// The time was up before the first record was looked at.
@@ -253,19 +266,14 @@ impl Time {
     }
 }
 
-/// How the thread of a preview hears that it is to end. Whoever drops them wants no answer
-/// any more.
+/// Tells the thread of a preview, when it is dropped, that nobody wants its answer any
+/// more: there is one, or the request has ended.
 #[derive(Default)]
-struct Signals {
-    /// Also when the time is up: what is there is the answer.
-    is_over: Cancel,
-    is_gone: Cancel,
-}
+struct Gone(Cancel);
 
-impl Drop for Signals {
+impl Drop for Gone {
     fn drop(&mut self) {
-        self.is_gone.cancel();
-        self.is_over.cancel();
+        self.0.cancel();
     }
 }
 
@@ -273,61 +281,50 @@ impl Drop for Signals {
 struct Look {
     beginning: Beginning,
     maker: Arc<dyn Maker>,
-    frame: Frame,
+    frame: Arc<Frame>,
     is_gone: Cancel,
-    /// Of the pass of the filter, if there is one: see [`Track::failure_of_pass`].
-    failures_before: Option<u64>,
+    kept: Arc<Kept>,
 }
 
 impl Look {
-    /// The caller then starts the index of the container.
-    fn new(files: &Files, view: &View, plan: Plan, signals: &Signals) -> Result<Self, Failure> {
-        let failures_before = view.track.index_failures();
+    fn new(files: &Files, taken: Taken, plan: Plan, is_gone: &Cancel, kept: &Arc<Kept>) -> Self {
         let (maker, frame): (Arc<dyn Maker>, _) = match plan {
             Plan::Made { maker, frame } => (maker, frame),
             Plan::AsTheyAre(kind) => {
                 let format = match kind {
-                    bigjson_core::kind::FileKind::Jsonl => Format::Jsonl,
-                    bigjson_core::kind::FileKind::Json => Format::Json,
+                    FileKind::Jsonl => Format::Jsonl,
+                    FileKind::Json => Format::Json,
                 };
                 let form = Form::new(format, Missing::Omit, Vec::new());
                 (Arc::new(AsIs(kind)), form.frame())
             }
         };
-        let source = match &view.filter {
-            Some(filter) => {
-                // Of a pass of its own, as an export has it: that of the view can have failed.
-                let (held, _) = filter.again(files, &view.track)?;
-                let search = held.pass.search(0, Direction::Forward, true);
-                Source::Matching {
-                    search,
-                    _held: held,
-                }
-            }
-            None => Source::Every {
-                from: Place::Offset(view.track.extent().span.start),
+        let source = taken.search().map_or_else(
+            || Source::Every {
+                from: Place::Offset(taken.track().extent().span.start),
                 inclusive: true,
             },
-        };
+            Source::Matching,
+        );
         let beginning = Beginning {
             files: files.clone(),
-            track: Arc::clone(&view.track),
             source,
+            taken,
             found: VecDeque::new(),
             is_last: false,
             needs_number: maker.needs_number(),
             given: 0,
-            is_over: signals.is_over.clone(),
+            last: 0,
             end: None,
             failure: None,
         };
-        Ok(Self {
+        Self {
             beginning,
             maker,
-            frame,
-            is_gone: signals.is_gone.clone(),
-            failures_before: view.filter.is_some().then_some(failures_before),
-        })
+            frame: Arc::new(frame),
+            is_gone: is_gone.clone(),
+            kept: Arc::clone(kept),
+        }
     }
 
     /// Blocks.
@@ -337,66 +334,154 @@ impl Look {
             maker,
             frame,
             is_gone,
-            failures_before,
+            kept,
         } = self;
-        let track = Arc::clone(&beginning.track);
-        let maker = InTime {
+        let track = Arc::clone(beginning.taken.track());
+        let maker = Keeping {
             maker: &*maker,
-            is_over: beginning.is_over.clone(),
-            is_cut: AtomicBool::new(false),
+            kept: &kept,
             begun: beginning.files.hooks().previewed.clone(),
         };
-        let most = First {
-            // `beginning` ends before that, and knows why.
-            records: u64::MAX,
-            outputs: PREVIEW_OUTPUTS_MAX,
-            bytes: PREVIEW_TEXT_MAX_BYTES,
-        };
-        let made = first_outputs(&*track, &mut beginning, &maker, &frame, most, &is_gone);
-        let preview = made.map_err(|error| {
+        let made = first_outputs(&*track, &mut beginning, &maker, &frame, MOST, &is_gone);
+        let counted = made.and_then(|preview| {
+            // It wanted no more when there is no other reason.
+            let end = beginning.end.unwrap_or(PreviewEnd::Limit);
+            let until = (end != PreviewEnd::All).then_some(beginning.last);
+            let untested = beginning.taken.untested_before(until, &is_gone)?;
+            Ok((preview, end, untested))
+        });
+        let (preview, end, untested) = counted.map_err(|error| {
             let of_index = beginning.failure.take();
-            of_index.unwrap_or_else(|| match failures_before {
-                Some(before) => track.failure_of_pass(error, before),
-                None => error.into(),
-            })
+            of_index.unwrap_or_else(|| beginning.taken.failure_of(error))
         })?;
-        let is_cut = maker.is_cut.load(Ordering::Acquire);
-        let end = match beginning.end {
-            _ if is_cut => PreviewEnd::Time,
-            Some(end) => end,
-            // It wanted no more.
-            None => PreviewEnd::Limit,
-        };
-        let is_empty_file = preview.is_all && preview.outputs == 0;
-        let text = if is_empty_file && end != PreviewEnd::All && frame.head != frame.empty {
-            // Something can follow, so this is not the whole file.
-            String::from_utf8_lossy(&frame.head).into_owned()
-        } else {
-            preview.text
-        };
+        let answer = answer_of(preview, &frame, end);
         Ok(ExportPreviewAnswer {
-            text,
-            outputs: preview.outputs,
-            looked: preview.looked - u64::from(is_cut),
-            skipped: preview.skipped,
-            failed: preview.failed,
-            end,
+            // As an export counts them. They are no records of the view, so they are not
+            // among those that were looked at.
+            failed: answer.failed + untested,
+            ..answer
         })
     }
 }
 
-/// A maker that is stopped when the time is up, whatever one record costs. The preview has
-/// what was made before then.
-struct InTime<'a> {
+/// How much a preview shows. Its records are counted by [`Beginning`], which knows why it
+/// ends.
+const MOST: First = First {
+    records: u64::MAX,
+    outputs: PREVIEW_OUTPUTS_MAX,
+    bytes: PREVIEW_TEXT_MAX_BYTES,
+};
+
+fn answer_of(preview: Preview, frame: &Frame, end: PreviewEnd) -> ExportPreviewAnswer {
+    let is_empty_file = preview.is_all && preview.outputs == 0;
+    let text = if is_empty_file && end != PreviewEnd::All && frame.head != frame.empty {
+        // Something can follow, so this is not the whole file.
+        String::from_utf8_lossy(&frame.head).into_owned()
+    } else {
+        preview.text
+    };
+    ExportPreviewAnswer {
+        text,
+        outputs: preview.outputs,
+        looked: preview.looked,
+        skipped: preview.skipped,
+        failed: preview.failed,
+        end,
+    }
+}
+
+/// What the thread of a preview has finished, for the moment when the time is up.
+#[derive(Default)]
+struct Kept(Mutex<VecDeque<(Made, Vec<u8>)>>);
+
+/// More bytes of the outputs of a record are never shown, whatever stands before them.
+const KEPT_BYTES: usize = PREVIEW_TEXT_MAX_BYTES as usize + 16;
+
+impl Kept {
+    fn add(&self, made: Made, out: &[u8]) {
+        let out = out[..out.len().min(KEPT_BYTES)].to_vec();
+        lock(&self.0).push_back((made, out));
+    }
+
+    /// The preview that these records give. The same code puts it together, from a record
+    /// for each that is not looked at.
+    fn answer(&self, frame: &Frame) -> Result<ExportPreviewAnswer, Failure> {
+        let kept = std::mem::take(&mut *lock(&self.0));
+        let looked = kept.len();
+        let nothing = Lines::new(Arc::new(b"1\n".to_vec()), 0, None);
+        let record = Record {
+            start: 0,
+            number: RecordNumber::Exact(1),
+            key: None,
+            text_start: 0,
+            text_end: Some(1),
+        };
+        let mut records = Once((looked > 0).then(|| vec![record; looked]));
+        let again = Self(Mutex::new(kept));
+        let cancel = Cancel::new();
+        let preview = first_outputs(&nothing, &mut records, &again, frame, MOST, &cancel)?;
+        // Its thread was about to say this, or was looking whether one more record follows.
+        let is_limit = !preview.is_all || looked as u64 >= PREVIEW_RECORDS_MAX;
+        let end = if is_limit {
+            PreviewEnd::Limit
+        } else {
+            PreviewEnd::Time
+        };
+        Ok(answer_of(preview, frame, end))
+    }
+}
+
+/// Gives what was kept, one after the other.
+impl Maker for Kept {
+    fn needs_number(&self) -> bool {
+        false
+    }
+
+    fn make(
+        &self,
+        _record: &Candidate<'_>,
+        out: &mut Vec<u8>,
+        _cancel: &Cancel,
+    ) -> Result<Made, Error> {
+        let (made, bytes) = lock(&self.0).pop_front().ok_or(Error::Fault)?;
+        out.extend(bytes);
+        Ok(made)
+    }
+}
+
+struct Once(Option<Vec<Record>>);
+
+impl Matching for Once {
+    fn next(&mut self, _cancel: &Cancel) -> Result<Option<Vec<Record>>, Error> {
+        Ok(self.0.take())
+    }
+}
+
+/// A maker that keeps what it has made.
+struct Keeping<'a> {
     maker: &'a dyn Maker,
-    is_over: Cancel,
-    /// The last record was not finished.
-    is_cut: AtomicBool,
+    kept: &'a Kept,
     /// Where a test counts the records.
     begun: Option<Arc<AtomicUsize>>,
 }
 
-impl Maker for InTime<'_> {
+impl Keeping<'_> {
+    fn keep(
+        &self,
+        out: &mut Vec<u8>,
+        make: impl FnOnce(&mut Vec<u8>) -> Result<Made, Error>,
+    ) -> Result<Made, Error> {
+        if let Some(begun) = &self.begun {
+            begun.fetch_add(1, Ordering::SeqCst);
+        }
+        let before = out.len();
+        let made = make(out)?;
+        self.kept.add(made, &out[before..]);
+        Ok(made)
+    }
+}
+
+impl Maker for Keeping<'_> {
     fn needs_number(&self) -> bool {
         self.maker.needs_number()
     }
@@ -405,48 +490,45 @@ impl Maker for InTime<'_> {
         &self,
         record: &Candidate<'_>,
         out: &mut Vec<u8>,
-        _cancel: &Cancel,
+        cancel: &Cancel,
     ) -> Result<Made, Error> {
-        if let Some(begun) = &self.begun {
-            begun.fetch_add(1, Ordering::SeqCst);
-        }
-        let before = out.len();
-        match self.maker.make(record, out, &self.is_over) {
-            Err(Error::Cancelled) if self.is_over.is_cancelled() => {
-                out.truncate(before);
-                self.is_cut.store(true, Ordering::Release);
-                Ok(Made::Outputs(0))
-            }
-            made => made,
-        }
+        self.keep(out, |out| self.maker.make(record, out, cancel))
+    }
+
+    fn make_beginning(
+        &self,
+        record: &Candidate<'_>,
+        text: (&dyn ReadAt, Span),
+        most: u64,
+        out: &mut Vec<u8>,
+        cancel: &Cancel,
+    ) -> Result<Made, Error> {
+        self.keep(out, |out| {
+            self.maker.make_beginning(record, text, most, out, cancel)
+        })
     }
 }
 
 /// Where the records of a preview come from.
 enum Source {
-    Every {
-        from: Place,
-        inclusive: bool,
-    },
-    Matching {
-        search: Search,
-        /// Keeps the pass and its condition.
-        _held: Held<Filtered>,
-    },
+    Every { from: Place, inclusive: bool },
+    Matching(Search),
 }
 
-/// The first records of a view, one after the other, as long as there is time.
+/// The first records of a view, one after the other.
 struct Beginning {
     files: Files,
-    track: Arc<Track>,
+    /// Dropped after what is asked of its pass.
     source: Source,
+    taken: Taken,
     found: VecDeque<Record>,
     /// Nothing follows behind `found`.
     is_last: bool,
     needs_number: bool,
     /// How many it has handed out.
     given: u64,
-    is_over: Cancel,
+    /// Where the last one of them starts.
+    last: u64,
     /// Why it has no more.
     end: Option<PreviewEnd>,
     /// Why the index has ended early, if that is the reason of an error.
@@ -455,56 +537,46 @@ struct Beginning {
 
 impl Matching for Beginning {
     fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Record>>, Error> {
-        let next = loop {
+        loop {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            let is_enough = self.given >= PREVIEW_RECORDS_MAX;
-            if self.is_over.is_cancelled() {
-                break Err(if is_enough {
-                    PreviewEnd::Limit
-                } else {
-                    PreviewEnd::Time
-                });
-            }
             if let Some(&record) = self.found.front() {
                 // It is only asked whether there is one more.
-                if is_enough {
-                    break Err(PreviewEnd::Limit);
+                if self.given >= PREVIEW_RECORDS_MAX {
+                    self.end = Some(PreviewEnd::Limit);
+                    return Ok(None);
                 }
-                if let Some(record) = self.finished(record)? {
+                if let Some(record) = self.finished(record, cancel)? {
                     self.found.pop_front();
-                    break Ok(record);
+                    self.given += 1;
+                    self.last = record.start;
+                    if let Some(gate) = &self.files.hooks().preview_gate {
+                        // As a drive that hangs: nothing stops that.
+                        gate.wait(&Cancel::new());
+                    }
+                    return Ok(Some(vec![record]));
                 }
             } else if self.is_last {
-                break Err(PreviewEnd::All);
-            } else if self.look()? {
+                self.end = Some(PreviewEnd::All);
+                return Ok(None);
+            } else if self.look(cancel)? {
                 continue;
             }
-            if let Some(failure) = self.files.index_failure(&self.track) {
+            if let Some(failure) = self.files.index_failure(self.taken.track()) {
                 self.failure = Some(failure);
                 return Err(Error::Changed);
             }
             std::thread::sleep(LOOK_INTERVAL);
-        };
-        Ok(match next {
-            Ok(record) => {
-                self.given += 1;
-                Some(vec![record])
-            }
-            Err(end) => {
-                self.end = Some(end);
-                None
-            }
-        })
+        }
     }
 }
 
 impl Beginning {
     /// Looks for the next records. Returns whether anything is new.
-    fn look(&mut self) -> Result<bool, Error> {
+    fn look(&mut self, cancel: &Cancel) -> Result<bool, Error> {
         let found = match &mut self.source {
-            Source::Matching { search, .. } => search.next(RECORDS_AT_ONCE, &self.is_over),
+            Source::Matching(search) => Some(search.next(RECORDS_AT_ONCE, cancel)?),
             Source::Every { from, inclusive } => {
                 let query = Query {
                     from: *from,
@@ -512,18 +584,15 @@ impl Beginning {
                     count: RECORDS_AT_ONCE,
                     inclusive: *inclusive,
                 };
-                let found = self.track.records(&query, &self.is_over);
-                if let Some(last) = found.as_ref().ok().and_then(|found| found.records.last()) {
+                let found = known(&**self.taken.track(), &query, cancel)?;
+                if let Some(last) = found.as_ref().and_then(|found| found.records.last()) {
                     (*from, *inclusive) = (Place::Record(last.start), false);
                 }
                 found
             }
         };
-        let Found { records, end } = match found {
-            Ok(found) => found,
-            // Whoever asked sees that the time is up.
-            Err(Error::Cancelled) if self.is_over.is_cancelled() => return Ok(true),
-            Err(error) => return Err(error),
+        let Some(Found { records, end }) = found else {
+            return Ok(false);
         };
         self.is_last = end == End::End;
         self.found.extend(records);
@@ -532,7 +601,7 @@ impl Beginning {
 
     /// The record with all that has to be known of it: its end, and its number if the
     /// query reads that. `None` when the index has to go on first.
-    fn finished(&self, record: Record) -> Result<Option<Record>, Error> {
+    fn finished(&self, record: Record, cancel: &Cancel) -> Result<Option<Record>, Error> {
         let is_finished = |record: &Record| {
             record.text_end.is_some() && (!self.needs_number || record.number.exact().is_some())
         };
@@ -545,18 +614,32 @@ impl Beginning {
             count: 1,
             inclusive: true,
         };
-        match self.track.records(&query, &self.is_over) {
-            Ok(found) => Ok(found.records.into_iter().find(is_finished)),
-            Err(Error::Cancelled) if self.is_over.is_cancelled() => Ok(None),
-            // An index from the cache was thrown away, and the new one is not there yet.
-            Err(error) if error.code() == CoreCode::BadId => Ok(None),
-            Err(error) => Err(error),
+        let found = known(&**self.taken.track(), &query, cancel)?;
+        Ok(found.and_then(|found| found.records.into_iter().find(is_finished)))
+    }
+}
+
+/// Asks for records from one on that was there. `None` when the index has to go on first: one
+/// from the cache was thrown away, and the new one has not come so far.
+fn known(
+    container: &dyn Container,
+    query: &Query,
+    cancel: &Cancel,
+) -> Result<Option<Found>, Error> {
+    let before = container.progress();
+    match (container.records(query, cancel), query.from) {
+        (Err(error), Place::Record(offset)) if is_ahead(&error, offset, before, container) => {
+            Ok(None)
         }
+        (found, _) => found.map(Some).map_err(moved),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
+
+    use bigjson_core::doc::Containers;
     use bigjson_core::kind::ContainerKind;
     use bigjson_core::limits::{MESSAGE_MAX_BYTES, QUERY_MAX_BYTES};
     use bigjson_core::path::{FieldPath, FieldStep};
@@ -573,6 +656,30 @@ mod tests {
     use crate::server::testing::{Hooks, runtime};
 
     const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// A document whose index from the cache was thrown away knows its records again only when
+    /// the new one has come there. In a file of lines such a record is gone.
+    #[test]
+    fn a_record_that_is_gone_or_not_there_yet() {
+        let ask = |container: &dyn Container| {
+            let query = Query {
+                from: Place::Record(2),
+                direction: Direction::Forward,
+                count: 1,
+                inclusive: true,
+            };
+            known(container, &query, &Cancel::new())
+        };
+        let text = b"[ 1, 2]".to_vec();
+        let source: Arc<dyn ReadAt> = Arc::new(text.clone());
+        let document = Containers::new().document(source, 0).expect("it opens");
+        assert!(matches!(ask(&*document), Ok(None)));
+        document.index(&Cancel::new()).expect("it is JSON");
+        let found = ask(&*document).expect("it is there").expect("it is known");
+        assert_eq!(found.records.len(), 1);
+        let lines = Lines::new(Arc::new(text), 0, None);
+        assert!(matches!(ask(&lines), Err(Error::Changed)));
+    }
 
     /// Neither the tokens, nor the offers, nor the columns can take more than a message may.
     #[test]

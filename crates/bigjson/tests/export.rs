@@ -1378,3 +1378,61 @@ fn records_that_the_filter_cannot_test_are_counted() {
         }
     }
 }
+
+/// The bytes that the open file has now are not those from before. A mixture of both is no
+/// export, although nothing of it is broken.
+#[test]
+fn a_file_that_is_rewritten_meanwhile_is_not_exported() {
+    let (gate, flush) = (PassGate::new(), Gate::new());
+    for query in [None, Some("$.map(r => r.n)")] {
+        for filter in [None, Some("n > 0")] {
+            flush.close();
+            gate.open();
+            let hooks = Hooks {
+                no_watcher: true,
+                pass_gate: Some(gate.clone()),
+                flush_gate: Some(flush.clone()),
+                ..hooks()
+            };
+            let content = numbered_lines(90);
+            let (server, mut tab, file) = opened("a.jsonl", &content, hooks);
+            let _opened = OpenAtEnd(flush.clone());
+            let view = match filter {
+                None => tab.view(&file),
+                Some(filter) => tab.filter(&file, filter),
+            };
+            let mut fields = to(&view, "jsonl", "out/a.jsonl");
+            if let Some(query) = query {
+                fields = with(fields, query);
+            }
+            let id = tab.send("export", fields.clone());
+            wait_until("the export", || flush.waiting() == 1);
+            // Of the same size, with the same places of the lines.
+            fs::write(server.path("in/a.jsonl"), content.replace('1', "7")).expect("a file");
+            flush.open();
+            let error = tab.answer(id);
+            assert_eq!(error["code"], "changed", "{error}");
+            tab.next_that("file.changed", |message| {
+                message["ev"] == "file.changed" && message["what"] == "changed"
+            });
+            assert!(is_empty(&server.path("out")));
+            // Read again, it is a file like any other.
+            let file = tab.ask("file.reload", json!({ "file": file["id"] }))["file"].take();
+            let view = tab.view(&file);
+            let answer = tab.ask("export", to(&view, "jsonl", "out/a.jsonl"));
+            assert_eq!(answer["records"], 90);
+        }
+    }
+}
+
+/// The open file is read, and not what lies at its path now.
+#[test]
+fn a_file_that_was_replaced_is_still_exported() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks());
+    let view = tab.view(&file);
+    let other = server.path("in/b.jsonl");
+    fs::write(&other, "7\n").expect("a file");
+    fs::rename(&other, server.path("in/a.jsonl")).expect("it takes its place");
+    let answer = tab.ask("export", to(&view, "jsonl", "out/a.jsonl"));
+    assert_eq!(answer["records"], 9);
+}

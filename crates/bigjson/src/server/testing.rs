@@ -49,6 +49,9 @@ pub struct Hooks {
     pub flush_gate: Option<Gate>,
     /// A download that is written waits here before it is offered.
     pub offer_gate: Option<Gate>,
+    /// No preview reads a record before this gate lets it through, and nothing stops it
+    /// there: a drive that hangs.
+    pub preview_gate: Option<PassGate>,
     /// Counts the records that previews have begun to work on.
     pub previewed: Option<Arc<AtomicUsize>>,
     /// Changes on disk are noticed only when the page gets the focus.
@@ -178,6 +181,13 @@ pub fn lists_told(server: &Running) -> u64 {
 #[must_use]
 pub fn running_previews(server: &Running) -> usize {
     server.app.work.previewing()
+}
+
+/// How many previews were asked for and have not ended, in all tabs. The time of each has
+/// begun.
+#[must_use]
+pub fn asked_previews(server: &Running) -> usize {
+    server.app.work.asked_previews()
 }
 
 /// How many exports have their query compiled, those that run included.

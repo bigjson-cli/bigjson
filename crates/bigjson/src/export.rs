@@ -5,6 +5,7 @@
 //! records and writes them.
 
 use std::num::NonZeroUsize;
+use std::ops::ControlFlow;
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +15,7 @@ use bigjson_core::container::{Container, Direction, End, Place, Query, Record, W
 use bigjson_core::error::Error;
 use bigjson_core::kind;
 use bigjson_core::limits::QUERY_MAX_BYTES;
-use bigjson_core::pass::{Candidate, Filtered, InOrder, RecordTest};
+use bigjson_core::pass::{Candidate, Filtered, InOrder, RecordTest, Search};
 use bigjson_core::profile::Profile;
 use bigjson_core::query::{self, Outputs};
 use bigjson_core::save::{
@@ -280,33 +281,72 @@ impl Taken {
     /// The records that the filter could not test for their size, when its pass has tested
     /// all of them.
     fn untested(&self, cancel: &Cancel) -> Result<Untested, Error> {
-        let Some(Matches { held, test, .. }) = &self.matches else {
-            return Ok(Untested::default());
+        let count = self.untested_count();
+        let mut first = None;
+        self.each_untested(u64::MAX, cancel, &mut |number| {
+            first.get_or_insert(number);
+            ControlFlow::Break(())
+        })?;
+        Ok(Untested { count, first })
+    }
+
+    /// How many records the filter could not test, of those that its pass has come to.
+    fn untested_count(&self) -> u64 {
+        let matches = self.matches.as_ref();
+        matches.map_or(0, |matches| matches.held.pass.count().too_large)
+    }
+
+    /// The same for a preview: of those before the offset `end`, or of all when there is none.
+    /// The pass has tested every record there. Blocks, as [`write`](Self::write).
+    pub fn untested_before(&self, end: Option<u64>, cancel: &Cancel) -> Result<u64, Error> {
+        let Some(end) = end else {
+            return Ok(self.untested_count());
         };
-        let count = held.pass.count().too_large;
-        if count == 0 {
-            return Ok(Untested::default());
+        let mut count = 0;
+        self.each_untested(end, cancel, &mut |_| {
+            count += 1;
+            ControlFlow::Continue(())
+        })?;
+        Ok(count)
+    }
+
+    /// Gives the numbers of these records before the offset `end`, in their order, until
+    /// `each` wants no more.
+    fn each_untested(
+        &self,
+        end: u64,
+        cancel: &Cancel,
+        each: &mut dyn FnMut(u64) -> ControlFlow<()>,
+    ) -> Result<(), Error> {
+        let Some(Matches { held, test, .. }) = &self.matches else {
+            return Ok(());
+        };
+        if self.untested_count() == 0 {
+            return Ok(());
         }
         // The pass knows how many there are and not which. It tells the matches of every
-        // chunk but those that have one, so only the first of these is read again.
+        // chunk but those that have one, so only these are read again.
         let mut before = 0;
         for index in 0..self.track.chunks().known {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
             let chunk = self.track.chunk(index).ok_or(Error::Changed)?;
+            if chunk.span.start >= end {
+                break;
+            }
             if let Some(tested) = held.pass.tested(&chunk) {
                 before += u64::from(tested.records);
                 continue;
             }
-            let mut first = None;
+            let mut next = ControlFlow::Continue(());
             let alone = Mutex::new(());
             let how = Walk {
                 cancel,
                 alone: &alone,
             };
             let records = self.track.walk(&chunk, how, &mut |walked| {
-                if first.is_some() || walked.text.is_some() {
+                if next.is_break() || walked.text.is_some() || walked.record.start >= end {
                     return Ok(());
                 }
                 let record = Candidate {
@@ -316,17 +356,26 @@ impl Taken {
                     key: walked.key.as_deref(),
                 };
                 if test.test(&record, cancel)?.truth == Truth::Unknown {
-                    first = Some(before + u64::from(walked.position) + 1);
+                    next = each(before + u64::from(walked.position) + 1);
                 }
                 Ok(())
             })?;
-            if first.is_some() {
-                return Ok(Untested { count, first });
+            if next.is_break() {
+                break;
             }
-            // The file has grown since the chunk was tested.
             before += u64::from(records);
         }
-        Ok(Untested { count, first: None })
+        Ok(())
+    }
+
+    /// Looks for the matches from the first record on. `None` when every record is taken.
+    pub fn search(&self) -> Option<Search> {
+        let matches = self.matches.as_ref()?;
+        Some(matches.held.pass.search(0, Direction::Forward, true))
+    }
+
+    pub fn track(&self) -> &Arc<Track> {
+        &self.track
     }
 
     /// What to tell of an error of [`write`](Self::write).
@@ -423,6 +472,15 @@ impl Matching for AsTheyAre<'_> {
     }
 }
 
+/// A record from which somebody goes on was there. When it is not any more, the file was
+/// changed in place, and the user has never named it.
+pub(crate) fn moved(error: Error) -> Error {
+    match error {
+        Error::BadId { .. } => Error::Changed,
+        error => error,
+    }
+}
+
 /// All records of a container whose records are all known.
 struct EveryRecord {
     track: Arc<Track>,
@@ -448,7 +506,7 @@ impl Matching for EveryRecord {
             count: RECORDS_AT_ONCE,
             inclusive: self.inclusive,
         };
-        let found = self.track.records(&query, cancel)?;
+        let found = self.track.records(&query, cancel).map_err(moved)?;
         let Some(last) = found.records.last() else {
             return match found.end {
                 End::End => Ok(None),
@@ -459,5 +517,94 @@ impl Matching for EveryRecord {
         self.from = Place::Record(last.start);
         self.inclusive = false;
         Ok(Some(found.records))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::browse::Access;
+    use crate::folders::Folders;
+    use crate::server::testing::{Hooks, runtime};
+    use crate::server::work::Work;
+
+    /// The record that it goes on from is gone. Nobody has asked for that one.
+    #[test]
+    fn records_that_have_moved_are_a_change() {
+        runtime().expect("a runtime").block_on(async {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let path = folder.path().join("a.jsonl");
+            let content = "1\n".repeat(2 * RECORDS_AT_ONCE);
+            std::fs::write(&path, &content).expect("it is written");
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let hooks = Hooks {
+                no_watcher: true,
+                ..Hooks::default()
+            };
+            let files = Files::new(folders, access, false, Work::new(), hooks);
+            let file = files.open(&path, None).expect("it opens");
+            let all = crate::protocol::ContainerPath(Vec::new());
+            let track = file.track(&all, &Cancel::new()).expect("a container");
+            let mut records = EveryRecord::new(&track);
+            let first = records.next(&Cancel::new()).expect("it is as before");
+            assert_eq!(first.expect("records").len(), RECORDS_AT_ONCE);
+            // Of the same size.
+            std::fs::write(&path, "1".repeat(content.len())).expect("it is written");
+            let next = records.next(&Cancel::new());
+            assert!(matches!(next, Err(Error::Changed)), "{next:?}");
+            files.stop();
+        });
+    }
+
+    /// Whoever stopped an export before its index failed hears that, and not the other.
+    #[test]
+    fn the_first_reason_is_told() {
+        runtime().expect("a runtime").block_on(async {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let path = folder.path().join("a.json");
+            std::fs::write(&path, "[1]").expect("it is written");
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let hooks = Hooks {
+                no_watcher: true,
+                index_failure: Some(std::io::ErrorKind::TimedOut),
+                ..Hooks::default()
+            };
+            let files = Files::new(folders, access, false, Work::new(), hooks);
+            let file = files.open(&path, None).expect("it opens");
+            let all = crate::protocol::ContainerPath(Vec::new());
+            let track = file.track(&all, &Cancel::new()).expect("a container");
+            for (is_stopped, code) in [(true, ErrorCode::Cancelled), (false, ErrorCode::ReadFailed)]
+            {
+                let cancel = Cancel::new();
+                if is_stopped {
+                    cancel.cancel();
+                }
+                // It ends only when the index has failed: that sets the signal.
+                let (index, ended) = tokio::sync::oneshot::channel::<()>();
+                let export = async {
+                    if is_stopped {
+                        let _ = ended.await;
+                    }
+                    while !cancel.is_cancelled() {
+                        tokio::task::yield_now().await;
+                    }
+                    Err::<(), _>(Failure::from(Error::Cancelled))
+                };
+                let fails = async {
+                    if is_stopped {
+                        index_failure(&files, &track).await;
+                    }
+                    drop(index);
+                };
+                let both =
+                    async { tokio::join!(beside_index(&files, &track, &cancel, export), fails) };
+                let both = tokio::time::timeout(Duration::from_secs(20), both).await;
+                let (told, ()) = both.expect("in time");
+                assert_eq!(told.expect_err("it has failed").code, code);
+            }
+            files.stop();
+        });
     }
 }

@@ -845,9 +845,9 @@ impl File {
         is_same != Some(false)
     }
 
-    /// Whether the bytes that a build has read are still those of the open file. More at its
+    /// Whether the bytes that a build or an export has read are still those of the open file. More at its
     /// end changes nothing. `None` when the disk does not say. Blocks.
-    fn is_as_it_was_read(&self) -> Option<bool> {
+    pub(crate) fn is_as_it_was_read(&self) -> Option<bool> {
         let source = Arc::clone(&lock(&self.disk).source);
         // The open handle is what is read, also when something else lies at the path now.
         if source.is_intact().ok()? {
