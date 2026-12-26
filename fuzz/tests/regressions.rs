@@ -137,6 +137,23 @@ fn the_oracles_can_fail() {
                 bigjson_fuzz::conditions_with(chain, Some(fault));
             });
         }
+        for (sentence, input, fault) in [
+            (
+                "sound links are refused only for their regular expressions",
+                &chain[..],
+                Conditions::Refused,
+            ),
+            (
+                "a chain with a broken link is refused at it",
+                b"a == 1\0(",
+                Conditions::Broken,
+            ),
+        ] {
+            bigjson_fuzz::conditions_with(input, None);
+            fails(sentence, || {
+                bigjson_fuzz::conditions_with(input, Some(fault));
+            });
+        }
         let query = b"$.map(r => r.a)";
         bigjson_fuzz::queries_with(query, None);
         fails("analyze has an error when compile has one", || {
@@ -146,6 +163,7 @@ fn the_oracles_can_fail() {
         for (sentence, fault) in [
             ("an output is valid JSON", QueryRun::Valid),
             ("twice the same bytes", QueryRun::Twice),
+            ("the longer query compiles", QueryRun::Longer),
             ("one more map changes nothing", QueryRun::Map),
         ] {
             bigjson_fuzz::query_run_with(run, None);

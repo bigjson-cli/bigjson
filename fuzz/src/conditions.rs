@@ -4,7 +4,8 @@
 //! rest.
 
 use bigjson_core::cond::{
-    Condition, ConditionError, Content, Link, Subject, analyze, compile, compile_chain, joined_text,
+    ChainError, Condition, ConditionError, Content, Link, Subject, analyze, compile, compile_chain,
+    joined_text,
 };
 use bigjson_core::kind::ContainerKind;
 use bigjson_core::limits::TESTED_RECORD_MAX_BYTES;
@@ -20,6 +21,11 @@ pub enum Conditions {
     Links,
     /// A chain equals its joined text.
     Joined,
+    /// A chain of links that all compile is refused only for too many regular
+    /// expressions, and only when its links can hold them.
+    Refused,
+    /// A chain with a link that does not compile is refused at that link.
+    Broken,
 }
 
 /// The eight records: valid, broken, empty, not UTF-8, too large.
@@ -83,15 +89,35 @@ pub fn conditions_with(data: &[u8], fault: Option<Conditions>) {
         .collect();
 
     let alone: Vec<_> = links.iter().map(|link| one(link.text, fault)).collect();
-    let Ok(alone) = alone.into_iter().collect::<Result<Vec<_>, _>>() else {
+    let mut chain = compile_chain(&links);
+    if let Some(first) = alone.iter().position(Result::is_err) {
+        let refused = chain.err().filter(|_| fault != Some(Conditions::Broken));
+        let is_at_it = refused.as_ref().is_some_and(|refused| {
+            // The limit of the whole chain can be met before that link, or in it.
+            (refused.link == first && alone[first].as_ref().err() == Some(&refused.error))
+                || (refused.link <= first && is_of_too_many_patterns(text, &refused.error))
+        });
+        assert!(
+            is_at_it,
+            "a chain with a broken link is refused at it: link {first}, {refused:?}"
+        );
         return;
-    };
-
-    let chain = match compile_chain(&links) {
+    }
+    let alone: Vec<_> = alone.into_iter().flatten().collect();
+    if fault == Some(Conditions::Refused) {
+        let deep = compile(&"(".repeat(1000)).err().expect("it is too deep");
+        chain = Err(ChainError {
+            link: 0,
+            error: deep,
+        });
+    }
+    let chain = match chain {
         Ok(chain) => chain,
-        Err(error) => {
-            // Only the limit for the whole chain is left.
-            assert!(is_a_limit(&error.error), "a chain is its links: {error:?}");
+        Err(refused) => {
+            assert!(
+                is_of_too_many_patterns(text, &refused.error),
+                "sound links are refused only for their regular expressions: {refused:?}"
+            );
             return;
         }
     };
@@ -102,7 +128,7 @@ pub fn conditions_with(data: &[u8], fault: Option<Conditions>) {
         Ok(joined) => Some(joined),
         Err(error) => {
             assert!(
-                is_a_limit(&error),
+                is_a_limit_of_one_text(&error),
                 "a chain is its joined text: {error:?} in {joined:?}"
             );
             None
@@ -162,12 +188,19 @@ fn cannot_match(condition: &Condition, fault: Option<Conditions>) {
     }
 }
 
-/// Whether a condition was refused for a limit that a chain or a joined text can pass.
-fn is_a_limit(error: &ConditionError) -> bool {
+/// Whether a chain was refused for the limit of its regular expressions, rightly: a
+/// regular expression stands between two `/`.
+fn is_of_too_many_patterns(text: &str, error: &ConditionError) -> bool {
+    error.to_string() == "These stages have more than 100 regular expressions"
+        && text.matches('/').count() > 200
+}
+
+/// Whether a joined text was refused for a limit that the links of its chain keep, each
+/// alone.
+fn is_a_limit_of_one_text(error: &ConditionError) -> bool {
     let message = error.to_string();
     message == "This condition is nested too deeply"
         || message.starts_with("This filter has more than ")
-        || message.starts_with("These stages have more than ")
 }
 
 /// White space as the language has it (Conditions reference, section 2).

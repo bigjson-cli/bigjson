@@ -21,6 +21,7 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 name = "bigjson-core"
 version = "0.0.0"
 dependencies = [
+ "bigjson-text",
  "memchr",
  "rayon",
  "regex",
@@ -37,6 +38,10 @@ dependencies = [
  "libfuzzer-sys",
  "serde_json",
 ]
+
+[[package]]
+name = "bigjson-text"
+version = "0.0.0"
 
 [[package]]
 name = "block-buffer"

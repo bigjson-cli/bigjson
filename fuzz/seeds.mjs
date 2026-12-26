@@ -37,6 +37,8 @@ const edges = [
   '1e999',
   '{"$serde_json::private::Number":"x"}',
   `${'['.repeat(200)}${']'.repeat(200)}`,
+  // One level deeper than the border at 64 in the scanner.
+  `${'{"a":'.repeat(65)}1${'}'.repeat(65)}`,
   '\ufeff[1]',
   '[1,2',
   '{"a":1,}',
@@ -69,6 +71,8 @@ for (const condition of [
   '"level" and "absent" or a == 1',
   '$raw contains "items" or $raw contains "absent"',
   '("error") or ("absent") or ("none")',
+  // True on the record that is not UTF-8, as it is read.
+  '$raw contains "\ufffd"',
 ]) {
   seed('conditions', condition);
   seed('conditions', `${condition}\0!level == "absent"`);

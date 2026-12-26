@@ -16,7 +16,9 @@ pub enum QueryRun {
     Valid,
     /// Twice the same bytes.
     Twice,
-    /// A query that ends in `.map(r => r)` more has the same outputs.
+    /// The same query with `.map(r => r)` more compiles.
+    Longer,
+    /// And has the same outputs.
     Map,
 }
 
@@ -60,17 +62,17 @@ pub fn query_run_with(data: &[u8], fault: Option<QueryRun>) {
     assert_eq!((made, &out), (made_again, &again), "twice the same bytes");
 
     // On a line of its own, so that a comment at the end does not take it.
-    let Some(longer) = maker(&format!("{text}\n.map(r => r)")) else {
-        return;
-    };
-    let (made_longer, mut longer) = run(&longer, record);
+    let longer = maker(&format!("{text}\n.map(r => r)"))
+        .filter(|_| fault != Some(QueryRun::Longer))
+        .expect("the longer query compiles");
+    let (made_longer, mut out_longer) = run(&longer, record);
     if fault == Some(QueryRun::Map) {
-        longer.push(b' ');
+        out_longer.push(b' ');
     }
-    // One more step is more work, so only two runs that reached their end are compared.
-    if matches!(made, Made::Outputs(_)) && matches!(made_longer, Made::Outputs(_)) {
-        assert!(out == longer, "one more map changes nothing");
-    }
+    assert!(
+        made == made_longer && out == out_longer,
+        "one more map changes nothing: {made:?} and {made_longer:?}"
+    );
 }
 
 fn maker(text: &str) -> Option<Outputs> {
