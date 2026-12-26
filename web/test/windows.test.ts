@@ -1338,6 +1338,21 @@ describe('records of another change state', () => {
     expect(found.mock.lastCall).toMatchObject([{ id: '500' }]);
   });
 
+  it('an answer that a second jump drops has brought nothing', async () => {
+    const { list, windows, text } = await show();
+    list.step('0', 'new');
+    const found = vi.fn();
+    // Both come before the event. The first answer knows the change, but nobody waits for it.
+    windows.seek({ fraction: 0 }, 1, nothing);
+    windows.seek({ id: '500' }, 1, found);
+    await until(() => found.mock.calls.length > 0, 'the second place');
+    windows.refresh(1, ['0']);
+    await settle();
+    expect(text('500')).toBeDefined();
+    // It is asked for when somebody looks there. The old one would stay.
+    expect(text('0')).toBeUndefined();
+  });
+
   it('a server that stays behind', async () => {
     const { list, windows, asked, text, look } = await show();
     list.rows = list.rows.map((row) => ({ ...row, text: 'behind' }));

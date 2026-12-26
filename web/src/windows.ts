@@ -1144,10 +1144,14 @@ export class Windows {
     return running;
   }
 
-  /** An answer was faster than the event of its change state. All that it did not bring is older. */
+  /**
+   * An answer was faster than the event of its change state. All that it did not bring is older.
+   * It counts for what stands here now: nobody may have waited for it any more.
+   */
   #outdateOthers(read: readonly ViewRecord[]): void {
-    const ids = new Set(read.map(({ id }) => id));
-    if (!this.#isOver && this.#records.some(({ id }) => !ids.has(id))) this.#outdate(null);
+    if (this.#isOver) return;
+    const newest = new Set(this.#taken(read));
+    if (this.#records.some((record) => !newest.has(record))) this.#outdate(null);
   }
 
   /** Called after records, texts, `view` or `syntaxError` changed, and when a search has ended. */
