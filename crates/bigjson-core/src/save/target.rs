@@ -4,7 +4,7 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use super::not_written;
 use crate::error::Error;
@@ -17,20 +17,40 @@ const NAME_PART_MAX_BYTES: usize = 100;
 const NAMES_MAX: usize = 100;
 
 /// The temporary files of this process that are still there.
-static UNFINISHED: Mutex<Vec<(PathBuf, Arc<Own>)>> = Mutex::new(Vec::new());
+static UNFINISHED: Mutex<Vec<Arc<Unfinished>>> = Mutex::new(Vec::new());
+
+/// What [`delete_unfinished`] has found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Left {
+    /// Nothing: no export has begun its file, or all have ended.
+    Nothing,
+    /// Unfinished files, which are gone now. Their exports fail.
+    Deleted,
+    /// An export is just giving its file the name, on a disk that takes long. It can have
+    /// it already, so it was left alone.
+    Finishing,
+}
 
 /// Deletes every file that an export of this process has not finished. For a program that
 /// ends at once: an export that brings its last bytes to the disk, or works on a large
 /// record, does not hear its signal before that is done.
 ///
-/// An export that goes on after this fails. One that has given the new file its name is
-/// done, and the file stays.
-///
-/// Whether there was one to delete.
-pub fn delete_unfinished() -> bool {
-    let unfinished = UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner);
-    let deleted = unfinished.iter().filter(|(path, own)| own.delete(path));
-    deleted.count() > 0
+/// It never waits for an export.
+pub fn delete_unfinished() -> Left {
+    let unfinished = lock(&UNFINISHED);
+    let mut left = Left::Nothing;
+    for one in &*unfinished {
+        // Held while the file gets its name. It gets none after this.
+        if let Err(TryLockError::WouldBlock) = one.naming.try_lock().map(|_naming| one.delete()) {
+            return Left::Finishing;
+        }
+        left = Left::Deleted;
+    }
+    left
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Where a new file is to go.
@@ -119,7 +139,9 @@ impl<'a> Target<'a> {
     /// Others can have a right to write to the folder. So the temporary name is
     /// not trusted: what has it now must still be the file that was written.
     pub fn finish(&self, temporary: Temporary, size: u64) -> Result<(), Error> {
-        let Temporary { path, own } = &temporary;
+        let Unfinished { path, own, naming } = &*temporary.0;
+        // Until this returns. Whoever deletes what is unfinished has done so before.
+        let naming = lock(naming);
         let give_name = if self.overwrite {
             |from: &Path, to: &Path| fs::rename(from, to)
         } else {
@@ -133,8 +155,10 @@ impl<'a> Target<'a> {
                 not_written(self.path, error)
             }
         })?;
-        drop(temporary);
+        own.delete(path);
         self.sync_folder();
+        temporary.0.forget();
+        drop(naming);
         Ok(())
     }
 
@@ -181,25 +205,41 @@ impl<'a> Target<'a> {
 
 /// The temporary file. Dropped, it is deleted; once it has another name, nothing
 /// is there to delete.
-pub(super) struct Temporary {
+pub(super) struct Temporary(Arc<Unfinished>);
+
+struct Unfinished {
     path: PathBuf,
-    own: Arc<Own>,
+    own: Own,
+    /// Held while the file gets its name.
+    naming: Mutex<()>,
+}
+
+impl Unfinished {
+    fn delete(&self) {
+        self.own.delete(&self.path);
+    }
+
+    fn forget(&self) {
+        lock(&UNFINISHED).retain(|one| !std::ptr::eq(&**one, self));
+    }
 }
 
 impl Temporary {
     fn new(path: PathBuf, own: Own) -> Self {
-        let own = Arc::new(own);
-        let mut unfinished = UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner);
-        unfinished.push((path.clone(), Arc::clone(&own)));
-        Self { path, own }
+        let one = Arc::new(Unfinished {
+            path,
+            own,
+            naming: Mutex::new(()),
+        });
+        lock(&UNFINISHED).push(Arc::clone(&one));
+        Self(one)
     }
 }
 
 impl Drop for Temporary {
     fn drop(&mut self) {
-        self.own.delete(&self.path);
-        let mut unfinished = UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner);
-        unfinished.retain(|(_, own)| !Arc::ptr_eq(own, &self.own));
+        self.0.delete();
+        self.0.forget();
     }
 }
 
@@ -243,9 +283,11 @@ impl Own {
         })
     }
 
-    /// Deletes the file, if it still has this name. Whether it did.
-    fn delete(&self, path: &Path) -> bool {
-        self.is_at(path, None) && fs::remove_file(path).is_ok()
+    /// Deletes the file, if it still has this name.
+    fn delete(&self, path: &Path) {
+        if self.is_at(path, None) {
+            let _ = fs::remove_file(path);
+        }
     }
 
     /// Whether the path leads to this file after it was given this name.
@@ -419,19 +461,31 @@ mod tests {
             temporary
         });
         targets[1].finish(done, 3).expect("it gets its name");
-        let theirs = taken.path.clone();
+        let theirs = taken.0.path.clone();
         fs::remove_file(&theirs).expect("it is there");
         fs::write(&theirs, "theirs").expect("another file");
 
-        assert!(delete_unfinished());
-        assert!(!left.path.exists());
-        assert!(!delete_unfinished());
+        assert_eq!(delete_unfinished(), Left::Deleted);
+        assert!(!left.0.path.exists());
+        // Its export has not heard of it yet.
+        assert_eq!(delete_unfinished(), Left::Deleted);
         targets[0].finish(left, 3).expect_err("it is gone");
         assert!(!paths[0].exists());
         assert_eq!(fs::read_to_string(&paths[1]).expect("a file"), "new");
         assert_eq!(fs::read_to_string(&theirs).expect("a file"), "theirs");
         drop(taken);
-        assert!(UNFINISHED.lock().expect("no panic").is_empty());
+        assert_eq!(delete_unfinished(), Left::Nothing);
+
+        // One that gets its name at this moment is left alone, whatever name it has.
+        let path = folder.path().join("late");
+        let late = Target::look_at(&path, false).expect("nothing is there");
+        let (_, temporary) = late.begin().expect("a temporary file");
+        let naming = lock(&temporary.0.naming);
+        assert_eq!(delete_unfinished(), Left::Finishing);
+        name_new(&temporary.0.path, &path).expect("it gets its name");
+        assert_eq!(delete_unfinished(), Left::Finishing);
+        assert!(path.exists());
+        drop(naming);
     }
 
     /// What a link leads to would never get a byte, and the link would be gone.
@@ -471,7 +525,7 @@ mod tests {
                 let (mut file, temporary) = target.begin().expect("a temporary file");
                 file.write_all(b"new").expect("it is written");
                 drop(file);
-                let named = target.name(&temporary.path, &temporary.own, 3, |from, to| {
+                let named = target.name(&temporary.0.path, &temporary.0.own, 3, |from, to| {
                     fs::remove_file(from)?;
                     fs::write(from, theirs)?;
                     fs::rename(from, to)

@@ -120,7 +120,9 @@ fn session_name(name: &str) -> Result<String, String> {
 #[derive(Clone, Debug, PartialEq, Eq, clap::Parser)]
 #[command(name = "bigjson export", bin_name = "bigjson export", version)]
 pub struct ExportOptions {
-    /// The file to read, or - for standard input, which is read to its end first
+    /// The file to read, or - for standard input. That is first copied to the disk,
+    /// to its end, and the copy is deleted when the command ends. One line alone
+    /// is read as a document: for a log, give --as jsonl
     pub file: PathBuf,
 
     /// Only the records that match this filter, written as in the filter bar.

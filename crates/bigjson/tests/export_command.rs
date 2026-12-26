@@ -138,6 +138,22 @@ impl Drop for Export {
     }
 }
 
+/// Within a second, as the plan says, and some more for a machine that is busy.
+#[cfg(unix)]
+const SOON: Duration = Duration::from_secs(5);
+
+#[cfg(unix)]
+impl Export {
+    /// How it ends after a signal, which it has to do soon.
+    fn stopped_by(self, signal: &str) -> Ended {
+        let begun = Instant::now();
+        self.signal(signal);
+        let ended = self.end();
+        assert!(begun.elapsed() < SOON, "{signal}: {:?}", begun.elapsed());
+        ended
+    }
+}
+
 /// Reads on a thread, so that a wait has an end.
 fn all_of(mut stream: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
     let (sender, receiver) = channel();
@@ -497,7 +513,24 @@ fn what_is_wrong_is_told_with_its_place() {
     // It is told before the file is looked at.
     let ended = export(&place, &["none.jsonl", "--query", "$.x"]);
     assert_eq!(ended.refused().0, Some(2));
+    // The longest one that there can be, and one byte more.
+    for (bytes, code) in [(most, 0), (most + 1, 2)] {
+        let query = "$.map(r => r)";
+        let query = format!("\u{feff}{query}{}", " ".repeat(bytes - query.len()));
+        place.write("most.txt", query);
+        let ended = export(&place, &["a.jsonl", "--query-file", "most.txt"]);
+        assert_eq!(ended.code, Some(code), "{bytes}: {}", ended.errors);
+    }
     // A long message is cut.
+    let long = "x".repeat(100_000);
+    place.write("b.json", "{}");
+    let ended = export(&place, &["b.json", "--in", &long]);
+    let said = ended.refused().1;
+    assert!(said.chars().count() < 1_100);
+    assert!(
+        said.ends_with("… leads to no list and no object in b.json"),
+        "{said}"
+    );
     let long = format!("$.map(r => {})", "x".repeat(100_000));
     let ended = export(&place, &["a.jsonl", "--query", &long]);
     assert!(ended.refused().1.chars().count() < 1_100);
@@ -592,7 +625,7 @@ fn a_target_that_cannot_be_written() {
         (
             "/dev/null",
             1,
-            "null is not a regular file, so it cannot be replaced",
+            "null is not a regular file, so it cannot be replaced. To write to standard output",
         ),
     ] {
         for extra in [&[][..], &["--overwrite"]] {
@@ -604,6 +637,45 @@ fn a_target_that_cannot_be_written() {
     }
     export(&place, &["a.jsonl", "-o", "./-"]).done("Wrote 1 record.");
     assert_eq!(names(&place.path("")), ["-", "a.jsonl", "folder"]);
+}
+
+/// `/dev/stdout` is a link to a link to the pipe. Nothing would come out of that, and the
+/// link would be a file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_to_no_regular_file_is_not_replaced() {
+    let place = Place::new();
+    place.write("a.jsonl", "1\n");
+    let fifo = Command::new("mkfifo").arg(place.path("fifo")).status();
+    assert!(fifo.expect("mkfifo is there").success());
+    let links = [
+        ("stdout", "/proc/self/fd/1"),
+        ("chain", "stdout"),
+        ("to-fifo", "fifo"),
+        ("null", "/dev/null"),
+    ];
+    for (link, to) in links {
+        std::os::unix::fs::symlink(to, place.path(link)).expect("a link");
+    }
+    for (link, to) in links {
+        for extra in [&[][..], &["--overwrite"]] {
+            let ended = export(&place, &[&["a.jsonl", "-o", link], extra].concat());
+            let said = format!(
+                "{link} is not a regular file, so it cannot be replaced. To write to standard \
+                 output, leave --out away."
+            );
+            assert_eq!(ended.refused(), (Some(1), said.as_str()));
+            assert_eq!(
+                fs::read_link(place.path(link)).expect("a link"),
+                Path::new(to)
+            );
+        }
+    }
+    // One that leads nowhere is replaced itself, as in the page.
+    std::os::unix::fs::symlink("none", place.path("nowhere")).expect("a link");
+    let ended = export(&place, &["a.jsonl", "-o", "nowhere", "--overwrite"]);
+    ended.done("Wrote 1 record.");
+    assert_eq!(read(&place, "nowhere"), "1\n");
 }
 
 #[test]
@@ -636,12 +708,12 @@ fn broken_and_failed_records_are_told() {
     let good = "{\"l\":[1]}\n";
     place.write("a.jsonl", format!("{good}{{\n\n{large}]\n{good}"));
     let ended = export(&place, &["a.jsonl", "--query", endless]);
-    let said = "Wrote 2 records. Left out 3 broken ones and 1 that the query could not finish: \
-                it is record 4.";
+    let said = "Wrote 2 records. Left out 3 broken ones and 1 that is too large or took too much \
+                work: it is record 4.";
     assert_eq!(ended.done(said), "[0,0]\n[0,0]\n");
     place.write("b.jsonl", format!("{good}{large}{large}"));
     let ended = export(&place, &["b.jsonl", "--query", endless]);
-    let said = "Wrote 1 record. Left out 2 that the query could not finish: \
+    let said = "Wrote 1 record. Left out 2 that are too large or took too much work: \
                 the first is record 2.";
     assert_eq!(ended.done(said), "[0,0]\n");
     // Without a query section 11 holds.
@@ -930,6 +1002,29 @@ fn standard_input_is_exported() {
     assert!(is_empty(&copies));
 }
 
+/// They can be uploads of a server that runs. The next start of bigjson looks after them.
+#[test]
+fn old_copies_of_others_stay() {
+    let place = Place::new();
+    let copies = place.folders().copies;
+    fs::create_dir_all(&copies).expect("a folder");
+    let old = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    for name in [
+        "upload.jsonl",
+        "upload.jsonl.name",
+        "pipe",
+        "pipe.name",
+        "pipe.lock",
+    ] {
+        fs::write(copies.join(name), "1\n").expect("a file");
+        let file = fs::OpenOptions::new().write(true).open(copies.join(name));
+        file.expect("a file").set_modified(old).expect("a time");
+    }
+    let before = names(&copies);
+    fed(&place, &["-"], b"1\n").done("Wrote 1 record.");
+    assert_eq!(names(&copies), before);
+}
+
 /// What a program has written until it was killed is its output, as for everything that
 /// reads a pipe.
 #[cfg(unix)]
@@ -1067,12 +1162,15 @@ fn a_signal_leaves_nothing() {
         pipe.write_all(b"1\n").expect("it reads");
         let copies = place.folders().copies;
         wait_until("the copy", || !is_empty(&copies));
-        export.signal(signal);
         let said = match out {
             Some(_) => "Stopped. Nothing was written.",
             None => "Stopped.",
         };
-        assert_eq!(export.end().refused(), (Some(1), said), "{signal}");
+        assert_eq!(
+            export.stopped_by(signal).refused(),
+            (Some(1), said),
+            "{signal}"
+        );
         drop(pipe);
         assert!(is_empty(&copies) && is_empty(&place.path("")), "{signal}");
     }
@@ -1093,9 +1191,8 @@ fn a_signal_while_it_writes() {
                 .iter()
                 .any(|name| name.ends_with(".tmp"))
         });
-        export.signal("INT");
         let said = "Stopped. Nothing was written.";
-        assert_eq!(export.end().refused(), (Some(1), said));
+        assert_eq!(export.stopped_by("INT").refused(), (Some(1), said));
         assert_eq!(names(&place.path("")), before);
         assert_eq!(read(&place, "old.jsonl"), "old");
     }
@@ -1119,8 +1216,7 @@ fn a_signal_ends_it_when_nobody_reads() {
             drop(export);
             // Then it writes, and soon the pipe is full.
             reader.read_exact(&mut [0]).expect("it writes");
-            running.signal("INT");
-            let ended = running.end();
+            let ended = running.stopped_by("INT");
             assert_eq!(ended.code, Some(1));
             let said = if is_shared { "" } else { "Stopped.\n" };
             assert_eq!(ended.errors, said);

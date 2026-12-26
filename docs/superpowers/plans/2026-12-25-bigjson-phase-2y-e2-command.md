@@ -24,7 +24,7 @@ The work on a record, and bringing a large file to the disk, can go on after Ctr
 
 | Test (`save/target.rs`) | Input | Result |
 |---|---|---|
-| `what_is_unfinished_can_be_deleted` | a temporary file that is being written, one that has its name, one that another file has replaced | the first is gone and gets no name; the others stay |
+| `what_is_unfinished_can_be_deleted` | a temporary file that is being written, one that has its name, one that another file has replaced | the first is gone and gets no name; the others stay, and so does one that is just getting its name |
 
 - [x] Commit: `feat: delete the unfinished files of a program that ends at once`
 
@@ -88,7 +88,9 @@ By hand: the launcher (`the_launcher_hands_it_on`), and 2 GiB into `| head -1`, 
 - **`--excel` and `--no-guard`** change nothing for JSONL and JSON. A `--missing` that is no JSON is refused also where it changes nothing, as in the page.
 - **With `-`, `--out` is looked at before standard input is read,** too: nobody shall wait for 3 GiB to hear that the file exists.
 - **Standard input that breaks off with an error** of the system exports nothing, code 1. That a writer was killed cannot be seen: its data ends there.
-- **Copies that a crash has left** are deleted after 7 days by the next start of bigjson; an export that makes a copy does that, too.
+- **An export deletes no copy but its own.** One that a crash has left goes after 7 days, at the next start of bigjson; it could be an upload of a server that runs.
+- **A link to a pipe or a device,** such as `/dev/stdout`, is refused as a target, also with `--overwrite`: the link would be replaced, and no byte would come out. The core refuses it, too, for the page.
+- **Records that were left out** for their size or their work are told in one sentence that is true with and without a query: `2 that are too large or took too much work: the first is record 17`. The plan had "that the query could not finish".
 - **A document that is broken in the middle** is exported up to there, as in the page, and a sentence says so. The code is 0, as for broken records.
 - **A file that was changed in place** while it was read ends the export with code 1, because the output can hold a part of each state. For `--out` that is found out before the new file gets its name. A log that goes on is no change, and neither is another file that got the name.
 - **Bringing a large file to the disk** is work of the system that no signal ends. The sentence comes in time and the unfinished file is gone, but the program itself is there until the system lets it go.

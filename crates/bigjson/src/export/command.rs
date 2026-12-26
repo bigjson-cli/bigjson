@@ -16,7 +16,7 @@ use std::pin::pin;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::field_path;
@@ -27,7 +27,7 @@ use bigjson_core::limits::QUERY_MAX_BYTES;
 use bigjson_core::path::{self, FieldPath, FieldStep};
 use bigjson_core::profile::Profile;
 use bigjson_core::query::line_and_column;
-use bigjson_core::save::{Counted, To, delete_unfinished};
+use bigjson_core::save::{Counted, Left, To, delete_unfinished};
 use bigjson_core::scan::validate;
 use bigjson_core::source::{DiskState, SourceFile, compare};
 use same_file::Handle;
@@ -56,8 +56,12 @@ use crate::session::filter::{CompiledFilter, Filter};
 /// It usually needs a few milliseconds. All waits together stay below a second.
 const STOP_TIME_MAX: Duration = Duration::from_millis(400);
 
+/// How long it then waits for the answer of an export that has nothing unfinished any more,
+/// or is just giving its file the name.
+const ANSWER_TIME_MAX: Duration = Duration::from_millis(100);
+
 /// How long the last line may take after a signal. Nobody may read it.
-const SAY_TIME_MAX: Duration = Duration::from_millis(200);
+const SAY_TIME_MAX: Duration = Duration::from_millis(150);
 
 /// How long the end waits until the index of the file is in the cache.
 const CACHE_TIME_MAX: Duration = Duration::from_millis(700);
@@ -111,6 +115,15 @@ fn cannot_start(error: &io::Error) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// The beginning of a text that is too long to be repeated.
+fn cut(mut text: String) -> String {
+    if let Some((end, _)) = text.char_indices().nth(MESSAGE_MAX) {
+        text.truncate(end);
+        text.push('…');
+    }
+    text
+}
+
 /// Why there is no export.
 struct Refused {
     code: u8,
@@ -144,11 +157,7 @@ impl Refused {
         if !is_about_text {
             return failure.into();
         }
-        let mut message = failure.message;
-        if let Some((end, _)) = message.char_indices().nth(MESSAGE_MAX) {
-            message.truncate(end);
-            message.push('…');
-        }
+        let message = cut(failure.message);
         let place = failure.span.map(|span| {
             let at = usize::try_from(span.start).unwrap_or(usize::MAX);
             let (line, column) = line_and_column(text, at);
@@ -164,7 +173,7 @@ impl From<Failure> for Refused {
         match failure.code {
             // Somebody was faster: the target was not there at the beginning.
             ErrorCode::Exists => Self::file(exists(&failure.message)),
-            _ => Self::file(failure.message),
+            _ => Self::file(cut(failure.message)),
         }
     }
 }
@@ -199,8 +208,6 @@ struct Shared {
     cancel: Cancel,
     /// The writing has begun, so it may have something to take back.
     is_writing: Arc<AtomicBool>,
-    /// No record is left to write, and the new file is about to get its name.
-    is_finishing: Arc<AtomicBool>,
     progress: Progress,
 }
 
@@ -216,33 +223,35 @@ async fn run(options: ExportOptions) -> ExitCode {
         ..Shared::default()
     };
     let is_file = options.out.is_some();
-    let (ended, is_stopped) = {
+    let (ended, left) = {
         let mut export = pin!(export(options, &shared, &copy.0));
         tokio::select! {
             biased;
-            ended = &mut export => (Some(ended), false),
+            ended = &mut export => (Some(ended), None),
             () = interrupts.next() => {
                 shared.cancel.cancel();
-                let ended = if shared.is_writing.load(Ordering::Acquire) {
-                    timeout(STOP_TIME_MAX, export).await.ok()
-                } else {
-                    None
-                };
-                (ended, true)
+                let is_writing = shared.is_writing.load(Ordering::Acquire);
+                let mut ended = None;
+                if is_writing {
+                    ended = timeout(STOP_TIME_MAX, &mut export).await.ok();
+                }
+                let left = delete_unfinished();
+                if is_writing && ended.is_none() && left != Left::Deleted {
+                    ended = timeout(ANSWER_TIME_MAX, export).await.ok();
+                }
+                (ended, Some(left))
             }
         }
     };
-    let has_deleted = delete_unfinished();
     drop(copy);
-    // Nobody knows only of a new file that was about to get its name and is gone from its
-    // first one, on a disk that does not answer.
-    let is_known = ended.is_some() || has_deleted || !shared.is_finishing.load(Ordering::Acquire);
-
-    let (lines, code) = match ended {
+    let is_stopped = left.is_some();
+    let (lines, code) = match (ended, left) {
         // Also after a signal, when that came at the last moment.
-        Some(Ok(done)) => (sentences(done), 0),
-        Some(Err(refused)) if !is_stopped => (vec![refused.message], refused.code),
-        _ if is_file && is_known => (vec!["Stopped. Nothing was written.".to_owned()], 1),
+        (Some(Ok(done)), _) => (sentences(done), 0),
+        (Some(Err(refused)), None) => (vec![refused.message], refused.code),
+        // The new file may have its name or not: the disk does not answer.
+        (None, Some(Left::Finishing)) => (vec!["Stopped.".to_owned()], 1),
+        _ if is_file => (vec!["Stopped. Nothing was written.".to_owned()], 1),
         _ => (vec!["Stopped.".to_owned()], 1),
     };
     let progress = shared.progress.clone();
@@ -308,7 +317,11 @@ fn sentence(counted: &Counted) -> String {
         });
         let first = first.unwrap_or_default();
         let failed = grouped(failed);
-        left_out.push(format!("{failed} that the query could not finish{first}"));
+        // With a filter, or without a query, the size alone can be the reason.
+        let are = if counted.failed == 1 { "is" } else { "are" };
+        left_out.push(format!(
+            "{failed} that {are} too large or took too much work{first}"
+        ));
     }
     if !left_out.is_empty() {
         text.push_str(&format!(" Left out {}.", left_out.join(" and ")));
@@ -440,7 +453,7 @@ async fn export(options: ExportOptions, shared: &Shared, copy: &Place) -> Result
         None => None,
     };
 
-    let (file, input) = open(&options, &files, folders, &access, copy, &shared.cancel).await?;
+    let (file, input) = open(&options, &files, &folders, &access, copy, &shared.cancel).await?;
     let track = track_at(&files, &file, names, options.container.as_deref(), shared).await?;
     let target = target_of(&options, &files, &access, &file).await?;
 
@@ -532,7 +545,7 @@ async fn query_of(options: &ExportOptions) -> Result<(&'static str, Option<Strin
     let Some(path) = options.query_file.clone() else {
         return Ok(("--query", options.query.clone()));
     };
-    let name = shown_path(&path);
+    let name = cut(shown_path(&path));
     let read = blocking(move || {
         // One byte more than a query may have tells that it is too long.
         let most = QUERY_MAX_BYTES + MARK.len() as u64 + 1;
@@ -605,7 +618,7 @@ fn format_of(options: &ExportOptions) -> ExportFormat {
 async fn open(
     options: &ExportOptions,
     files: &Files,
-    folders: Folders,
+    folders: &Folders,
     access: &Access,
     copy: &Place,
     cancel: &Cancel,
@@ -626,11 +639,7 @@ async fn open(
         }
         let browser = Browser::new(folders.clone(), access.clone());
         let place = copy.clone();
-        let copied = blocking(move || {
-            // A bigjson that crashed can have left one, and the next one deletes it.
-            folders.remove_old_copies(SystemTime::now());
-            copy_all(io::stdin().lock(), kind, &browser, &place)
-        });
+        let copied = blocking(move || copy_all(io::stdin().lock(), kind, &browser, &place));
         let (copied, its_kind) = copied.await??;
         files.set_own_copy(&copied, copy.clone());
         (path, kind, origin) = (copied, Some(its_kind), Origin::Pipe);
@@ -707,7 +716,7 @@ async fn track_at(
     })
     .await?;
     let gone = || {
-        let given = given.unwrap_or_default();
+        let given = cut(given.unwrap_or_default().to_owned());
         let name = file.name();
         Refused::option(format!(
             "--in: {given} leads to no list and no object in {name}"
@@ -792,9 +801,17 @@ fn free_target(access: &Access, out: &Path, overwrite: bool) -> Result<PathBuf, 
     if facts.is_dir() {
         return Err(Refused::file(format!("{name} is a folder")));
     }
-    if !facts.is_file() && !facts.is_symlink() {
+    // A link that stays here leads to nothing, or to something that has no path, such as the
+    // pipe behind `/dev/stdout`. The bytes would not go there: the link would be replaced.
+    let there = if facts.is_symlink() {
+        fs::metadata(&target).ok()
+    } else {
+        Some(facts)
+    };
+    if there.is_some_and(|facts| !facts.is_file()) {
         return Err(Refused::file(format!(
-            "{name} is not a regular file, so it cannot be replaced"
+            "{name} is not a regular file, so it cannot be replaced. To write to standard \
+             output, leave --out away."
         )));
     }
     if !overwrite {
@@ -843,13 +860,8 @@ impl Job {
                 To::Stream(&mut stdout)
             }
         };
-        let is_finishing = &self.shared.is_finishing;
         let check = || self.input.as_ref().map_or(Ok(()), Input::check);
-        let before_finish = &mut || {
-            check()?;
-            is_finishing.store(true, Ordering::Release);
-            Ok(())
-        };
+        let before_finish = &mut || check();
         let cancel = &self.shared.cancel;
         let written = self
             .taken
@@ -898,16 +910,147 @@ mod tests {
             ),
             (
                 counted(1_204, 3, 2, Some(17)),
-                "Wrote 1,204 records. Left out 3 broken ones and 2 that the query could not \
-                 finish: the first is record 17.",
+                "Wrote 1,204 records. Left out 3 broken ones and 2 that are too large or took too much \
+                 work: the first is record 17.",
             ),
             (
                 counted(100, 0, 1, Some(1_000)),
-                "Wrote 100 records. Left out 1 that the query could not finish: it is record \
-                 1,000.",
+                "Wrote 100 records. Left out 1 that is too large or took too much work: it is \
+                 record 1,000.",
             ),
         ] {
             assert_eq!(text, expected);
         }
+    }
+
+    /// A file in a folder of its own, what an export needs for it, and a target that is
+    /// there already.
+    struct Prepared {
+        folder: tempfile::TempDir,
+        files: Files,
+        file: Arc<OpenFile>,
+        target: PathBuf,
+    }
+
+    fn prepared() -> Prepared {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        fs::write(&path, "1\n2\n").expect("a file");
+        let target = folder.path().join("b.jsonl");
+        fs::write(&target, "old").expect("a file");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+        let file = files.open(&path, None).expect("it opens");
+        Prepared {
+            folder,
+            files,
+            file,
+            target,
+        }
+    }
+
+    /// Other bytes of the same length, so that reading them gives no error.
+    fn write_over(file: &OpenFile) {
+        let time = fs::metadata(file.path()).and_then(|facts| facts.modified());
+        let time = time.expect("the time of the file");
+        fs::write(file.path(), "3\n4\n").expect("it is written");
+        let file = File::options().write(true).open(file.path());
+        // Also where the clock of the file system is not exact.
+        let later = time + Duration::from_secs(1);
+        file.expect("a file").set_modified(later).expect("a time");
+    }
+
+    #[test]
+    fn a_file_that_was_changed_replaces_nothing() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        for query in [None, Some("$.map(r => r)".to_owned())] {
+            for is_changed in [false, true] {
+                let prepared = prepared();
+                let track = prepared
+                    .file
+                    .track(&ContainerPath(Vec::new()), &Cancel::new());
+                let settings = Settings {
+                    format: ExportFormat::Jsonl,
+                    query: query.clone(),
+                    missing: MissingValue::Omit,
+                    guard: true,
+                    excel: false,
+                };
+                let job = Job {
+                    taken: Taken::every(track.expect("the file itself")),
+                    plan: settings.plan(None).expect("a plan"),
+                    target: Some(prepared.target.clone()),
+                    overwrite: true,
+                    input: Some(Input::of(&prepared.file).expect("it is as it was")),
+                    shared: Shared::default(),
+                };
+                if is_changed {
+                    write_over(&prepared.file);
+                }
+                let code = runtime
+                    .block_on(async { spawn_blocking(move || job.run()).await })
+                    .expect("no panic")
+                    .map(|counted| counted.map(|counted| counted.outputs))
+                    .map_err(|failure| failure.code);
+                let now = fs::read_to_string(&prepared.target).expect("the target");
+                if is_changed {
+                    assert_eq!((code, now.as_str()), (Err(ErrorCode::Changed), "old"));
+                } else {
+                    assert_eq!((code, now.as_str()), (Ok(Some(2)), "1\n2\n"));
+                }
+                prepared.files.stop();
+                drop(prepared.folder);
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_that_changes_while_it_is_opened() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let prepared = prepared();
+        write_over(&prepared.file);
+        let refused = Input::of(&prepared.file).map(drop);
+        assert!(matches!(refused, Err(Error::Changed)), "{refused:?}");
+        prepared.files.stop();
+    }
+
+    /// In a process of its own: what it does holds for the whole process.
+    #[test]
+    fn a_panic_tells_no_content() {
+        const OWN_PROCESS: &str = "BIGJSON_TEST_PANIC";
+        if std::env::var_os(OWN_PROCESS).is_some() {
+            let words = ["bigjson", "export", "no such file"].map(OsString::from);
+            let Ok(Command::Export(options)) = Command::try_from_words(words) else {
+                panic!("the words are right");
+            };
+            let _ = run_export(options);
+            let _ = std::thread::spawn(|| panic!("a secret of a record")).join();
+            return;
+        }
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let run = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args([
+                "--exact",
+                "export::command::tests::a_panic_tells_no_content",
+            ])
+            .arg("--nocapture")
+            .env(OWN_PROCESS, "1")
+            .env("BIGJSON_DATA_DIR", folder.path())
+            .output()
+            .expect("it starts");
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert!(said.contains("No file at "), "{said}");
+        assert!(
+            said.contains("Something went wrong inside bigjson, at "),
+            "{said}"
+        );
+        assert!(!said.contains("secret"), "{said}");
     }
 }

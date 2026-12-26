@@ -883,4 +883,71 @@ mod tests {
         assert!(place.make(&browser, None).is_err());
         assert!(!folders.copies.exists());
     }
+
+    /// Gives one part at each reading, and then does something.
+    struct Parts<'a> {
+        parts: &'a [&'a [u8]],
+        after: &'a dyn Fn(usize),
+        given: usize,
+    }
+
+    impl Read for Parts<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let Some(part) = self.parts.get(self.given) else {
+                return Ok(0);
+            };
+            buffer[..part.len()].copy_from_slice(part);
+            self.given += 1;
+            (self.after)(self.given);
+            Ok(part.len())
+        }
+    }
+
+    fn browser(folder: &Path) -> Browser {
+        let folders = Folders::under(&folder.join("data"), folder);
+        let access = Access::new(&[], &folders).expect("no roots");
+        Browser::new(folders, access)
+    }
+
+    /// What is no text is known at once, and what comes later says nothing else.
+    #[test]
+    fn a_kind_that_is_known_stays() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let place = DeletedAtEnd::default();
+        let parts: &[&[u8]] = &[b"\xff\xfe1\0", b"{\"a\"", b":1}"];
+        let input = Parts {
+            parts,
+            after: &|_| (),
+            given: 0,
+        };
+        let copied = copy_all(input, None, &browser(folder.path()), &place.0);
+        let (path, kind) = copied.expect("it is copied");
+        assert_eq!(kind, FileKind::Jsonl);
+        assert_eq!(std::fs::read(&path).expect("the copy"), parts.concat());
+        drop(place);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_copy_that_nobody_needs_ends() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let place = Place::default();
+        // Without an end.
+        let parts = [&b"1\n"[..]; 1_000];
+        let read = std::cell::Cell::new(0);
+        let after = |given| {
+            read.set(given);
+            if given == 3 {
+                place.end();
+            }
+        };
+        let input = Parts {
+            parts: &parts,
+            after: &after,
+            given: 0,
+        };
+        let copied = copy_all(input, None, &browser(folder.path()), &place);
+        let code = copied.map(drop).map_err(|failure| failure.code);
+        assert_eq!((code, read.get()), (Err(ErrorCode::Cancelled), 3));
+    }
 }
