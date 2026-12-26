@@ -273,6 +273,7 @@ fn save_with(
         state,
         steps,
         target,
+        system,
         follows: true,
     }
     .write(new, how)
@@ -324,6 +325,7 @@ pub fn save_as(
         state,
         steps,
         target: place,
+        system: System::default(),
         follows: false,
     }
     .write(new, how)
@@ -348,6 +350,7 @@ struct Work<'a> {
     state: Facts,
     steps: Steps<'a>,
     target: Target<'a>,
+    system: System,
     /// Whether the new file takes the place of the old one, with its rights and with the
     /// lines that come meanwhile.
     follows: bool,
@@ -361,6 +364,7 @@ impl Work<'_> {
             mut state,
             steps,
             target,
+            system,
             follows,
         } = self;
         let NewContent {
@@ -402,7 +406,7 @@ impl Work<'_> {
                 target.take_bits(temporary)
             }
         };
-        let mut ready = new.bring_to_disk(rights)?;
+        let mut ready = new.bring_to_disk(rights, system.sync)?;
 
         let mut rounds = 0;
         loop {
@@ -412,7 +416,7 @@ impl Work<'_> {
                 rounds += 1;
                 state = look.facts;
                 copy.go_on(state.size, &mut new)?;
-                ready = new.bring_to_disk(rights)?;
+                ready = new.bring_to_disk(rights, system.sync)?;
                 continue;
             }
             if rounds > 0 || look.what != What::Same {
@@ -441,7 +445,7 @@ impl Work<'_> {
         }
         if follows && look.facts.size > copy.at() {
             copy.go_on(look.facts.size, &mut new)?;
-            ready = new.bring_to_disk(rights)?;
+            ready = new.bring_to_disk(rights, system.sync)?;
         }
         let last_look = LastLook {
             size: look.facts.size,
@@ -630,6 +634,39 @@ mod tests {
         assert_eq!(count(&folder), 2);
         assert_eq!(fs::read(&left).expect("it stays"), b"left");
         save_through(System::default(), &path, &mut || Ok(())).expect("it is saved");
+        assert_eq!(count(&folder), 1);
+    }
+
+    /// Whoever tears the plug out finds the old file or the whole new one. This holds only if
+    /// all of it is on the disk before it gets the name.
+    #[test]
+    fn all_is_on_the_disk_before_the_name() {
+        thread_local!(static SIZES: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) });
+        let (folder, path) = some_file(b"1\n");
+        let system = System {
+            sync: |file| {
+                let size = file.metadata()?.len();
+                SIZES.with_borrow_mut(|sizes| sizes.push(size));
+                Ok(())
+            },
+            ..System::default()
+        };
+        save_through(system, &path, &mut || {
+            let mut file = OpenOptions::new().append(true).open(&path)?;
+            Ok(file.write_all(b"22\n")?)
+        })
+        .expect("it is saved");
+        // Once, and once more for the line that came at the last moment.
+        assert_eq!(SIZES.take(), [2, 5]);
+
+        // Some systems say only now that the disk is full.
+        let system = System {
+            sync: |_| Err(io::ErrorKind::StorageFull.into()),
+            ..System::default()
+        };
+        let result = save_through(system, &path, &mut || Ok(())).map(drop);
+        assert!(matches!(result, Err(Error::NoSpace { .. })), "{result:?}");
+        assert_eq!(fs::read(&path).expect("a file"), b"1\n22\n");
         assert_eq!(count(&folder), 1);
     }
 

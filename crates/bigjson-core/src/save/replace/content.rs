@@ -402,13 +402,14 @@ impl<'a> NewFile<'a> {
     pub fn bring_to_disk(
         &mut self,
         take_rights: impl FnOnce(&Temporary) -> io::Result<()>,
+        sync: impl FnOnce(&File) -> io::Result<()>,
     ) -> Result<SourceFile, Error> {
         self.empty_buffer()?;
         self.steps.begin(SaveStep::Sync)?;
         let failed = |error| not_written(self.steps.target, error);
         take_rights(&self.temporary).map_err(failed)?;
         if let Some(file) = &self.file {
-            file.sync_all().map_err(failed)?;
+            sync(file).map_err(failed)?;
         }
         // Windows writes the time of a file when it is closed, and that is a part of its
         // identity.

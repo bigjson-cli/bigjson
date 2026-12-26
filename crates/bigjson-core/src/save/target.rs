@@ -38,6 +38,8 @@ pub(super) struct System {
     /// Takes the lock of a file, without waiting for it.
     #[cfg_attr(not(unix), expect(dead_code, reason = "Windows has none of this"))]
     pub try_lock: fn(&File) -> Result<(), NoLock>,
+    /// Returns when all of a file is on the disk.
+    pub sync: fn(&File) -> io::Result<()>,
     /// Waits before a further look.
     pub pause: fn(Duration),
 }
@@ -54,6 +56,7 @@ impl Default for System {
             #[cfg(not(unix))]
             give_owner: |_, _, _| Ok(()),
             try_lock: File::try_lock,
+            sync: File::sync_all,
             pause: std::thread::sleep,
         }
     }
