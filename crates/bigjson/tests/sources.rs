@@ -189,6 +189,7 @@ fn the_kind_of_an_entry_wins() {
 fn faults() -> [(&'static [&'static str], String); 13] {
     let text = str::to_owned;
     let no_files = paths::no_json_files("folder").to_string();
+    let [none, text_file] = ["none", "text.txt"].map(|path| paths::not_a_folder(path).to_string());
     [
         (&["--from-file", "none.json"], text("No file at none.json")),
         (
@@ -217,11 +218,8 @@ fn faults() -> [(&'static [&'static str], String); 13] {
         ),
         (&["--from-file", "missing.json"], text("No file at")),
         (&["--from-file", "folders.json"], text("is a folder")),
-        (&["--from-dir", "none"], text("none is not a folder")),
-        (
-            &["--from-dir", "text.txt"],
-            text("text.txt is not a folder"),
-        ),
+        (&["--from-dir", "none"], none),
+        (&["--from-dir", "text.txt"], text_file),
         (&["--from-dir", "folder"], no_files.clone()),
         (&["--from-dir", "folder", "--recursive"], no_files),
     ]
