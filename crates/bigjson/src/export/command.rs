@@ -29,6 +29,7 @@ use bigjson_core::profile::Profile;
 use bigjson_core::query::line_and_column;
 use bigjson_core::save::{Counted, To, delete_unfinished};
 use bigjson_core::scan::validate;
+use bigjson_core::source::{DiskState, SourceFile, compare};
 use same_file::Handle;
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
@@ -38,7 +39,7 @@ use crate::browse::{Access, Browser, shown_path};
 use crate::cli::{Command, ExportOptions};
 use crate::failure::Failure;
 use crate::files::conditions::List;
-use crate::files::{File as OpenFile, Files, Track, Waiter, lock};
+use crate::files::{File as OpenFile, Files, Track, Waiter, lock, to_core};
 use crate::folders::Folders;
 use crate::pipe::{DeletedAtEnd, Place, copy_all};
 use crate::prefs::check_query_length;
@@ -412,8 +413,7 @@ async fn export(options: ExportOptions, shared: &Shared, copy: &Place) -> Result
     let folders = Folders::find()?;
     let access = Access::new(&[], &folders)?;
     let hooks = Hooks {
-        // A page would be told of changes. Here a file that gets shorter is noticed when it
-        // is read.
+        // Nobody looks at the file while it changes. See `Input`.
         no_watcher: true,
         ..Hooks::default()
     };
@@ -440,7 +440,7 @@ async fn export(options: ExportOptions, shared: &Shared, copy: &Place) -> Result
         None => None,
     };
 
-    let file = open(&options, &files, folders, &access, copy, &shared.cancel).await?;
+    let (file, input) = open(&options, &files, folders, &access, copy, &shared.cancel).await?;
     let track = track_at(&files, &file, names, options.container.as_deref(), shared).await?;
     let target = target_of(&options, &files, &access, &file).await?;
 
@@ -471,6 +471,7 @@ async fn export(options: ExportOptions, shared: &Shared, copy: &Place) -> Result
         plan,
         target,
         overwrite: options.overwrite,
+        input,
         shared: shared.clone(),
     };
     let written = async { work.run(&work.exports, move || job.run()).await? };
@@ -608,7 +609,7 @@ async fn open(
     access: &Access,
     copy: &Place,
     cancel: &Cancel,
-) -> Result<Arc<OpenFile>, Refused> {
+) -> Result<(Arc<OpenFile>, Option<Input>), Refused> {
     let (mut path, mut kind) = (options.file.clone(), options.kind);
     let mut origin = Origin::Named;
     if is_dash(&path) {
@@ -635,8 +636,49 @@ async fn open(
         (path, kind, origin) = (copied, Some(its_kind), Origin::Pipe);
     }
     let (files, cancel) = (files.clone(), cancel.clone());
-    let added = blocking(move || files.add(&path, kind, origin, &cancel)).await?;
-    Ok(added?.0)
+    let opened = blocking(move || {
+        let is_own = matches!(origin, Origin::Pipe);
+        let (file, _) = files.add(&path, kind, origin, &cancel)?;
+        let input = (!is_own).then(|| Input::of(&file)).transpose()?;
+        Ok((file, input))
+    });
+    opened.await?
+}
+
+/// The file that is read, to find out whether it was changed meanwhile: then the export can
+/// hold a part of each state. One that gets shorter is noticed earlier.
+struct Input {
+    source: SourceFile,
+    path: PathBuf,
+    kind: FileKind,
+}
+
+impl Input {
+    fn of(file: &OpenFile) -> Result<Self, Error> {
+        let source = SourceFile::open(file.path())?;
+        if *source.identity() != file.identity() {
+            return Err(Error::Changed);
+        }
+        Ok(Self {
+            source,
+            path: file.path().to_owned(),
+            kind: file.info().kind,
+        })
+    }
+
+    /// # Errors
+    ///
+    /// `Changed`. Not when another file has the name now, and not for a log that goes on:
+    /// the records from before are as they were.
+    fn check(&self) -> Result<(), Error> {
+        if self.source.is_intact()? {
+            return Ok(());
+        }
+        match compare(&self.path, self.source.identity(), to_core(self.kind))? {
+            DiskState::Same | DiskState::Grown(_) => Ok(()),
+            DiskState::Changed | DiskState::Gone => Err(Error::Changed),
+        }
+    }
 }
 
 /// The list that these names lead to, or the file itself.
@@ -781,6 +823,8 @@ struct Job {
     /// `None`: standard output.
     target: Option<PathBuf>,
     overwrite: bool,
+    /// `None` for a copy of standard input.
+    input: Option<Input>,
     shared: Shared,
 }
 
@@ -800,7 +844,9 @@ impl Job {
             }
         };
         let is_finishing = &self.shared.is_finishing;
+        let check = || self.input.as_ref().map_or(Ok(()), Input::check);
         let before_finish = &mut || {
+            check()?;
             is_finishing.store(true, Ordering::Release);
             Ok(())
         };
@@ -808,6 +854,11 @@ impl Job {
         let written = self
             .taken
             .write(&self.plan, to, progress, before_finish, cancel);
+        // A stream has all of it already.
+        let written = match written {
+            Ok(counted) if self.target.is_none() => check().map(|()| counted),
+            written => written,
+        };
         match written {
             Ok(counted) => Ok(Some(counted)),
             Err(Error::Write { reason, .. })

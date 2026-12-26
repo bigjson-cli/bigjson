@@ -766,6 +766,73 @@ fn ports_of(process: u32) -> Vec<String> {
     all.lines().filter(is_own).map(str::to_owned).collect()
 }
 
+/// Something that happens to the file.
+type Change<'a> = &'a dyn Fn(&Place);
+
+/// The writer is held by a pipe that is full, long before the end of the file.
+#[test]
+fn a_file_that_changes_meanwhile() {
+    let line = |n: u32| format!("{{\"n\":{}}}\n", 10_000_000 + n);
+    let content: String = (0..2_500_000).map(line).collect();
+    let rename = |place: &Place| {
+        place.write("new.jsonl", "1\n");
+        fs::rename(place.path("new.jsonl"), place.path("a.jsonl")).expect("a new name");
+    };
+    let write = |place: &Place, append: bool, text: &str| {
+        let mut file = fs::OpenOptions::new();
+        let file = file.write(true).append(append).open(place.path("a.jsonl"));
+        file.expect("a file")
+            .write_all(text.as_bytes())
+            .expect("it is written");
+    };
+    let shorten = |place: &Place| {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(place.path("a.jsonl"));
+        file.expect("a file").set_len(100).expect("it is shorter");
+    };
+    let changes: [(Change<'_>, bool); 4] = [
+        (&shorten, false),
+        (&|place| write(place, false, "{\"n\":9"), false),
+        (&|place| write(place, true, "{\"n\":1}\n"), true),
+        // Not on Windows, where the name of an open file is not free.
+        (if cfg!(unix) { &rename } else { &|_| () }, true),
+    ];
+    for query in ["", "$.map(r => ({n: r.n}))"] {
+        for (at, (change, is_fine)) in changes.iter().enumerate() {
+            let place = Place::new();
+            place.write("a.jsonl", &content);
+            let mut export = command(&place, &["a.jsonl", "--query", query]);
+            let mut child = export.spawn().expect("it starts");
+            let mut out = child.stdout.take().expect("it is piped");
+            let mut first = [0; 1];
+            out.read_exact(&mut first).expect("it writes");
+            change(&place);
+            let export = Export {
+                out: Some(all_of(out)),
+                errors: child.stderr.take().map(all_of),
+                child,
+            };
+            let ended = export.end();
+            let what = format!("{at} {query:?} {}", ended.errors);
+            if *is_fine {
+                assert_eq!(ended.code, Some(0), "{what}");
+                assert!(
+                    [&first, &ended.out[..]].concat() == content.as_bytes(),
+                    "{what}"
+                );
+            } else {
+                let said = "The file changed since it was opened";
+                assert_eq!(
+                    (ended.code, ended.errors.trim_end()),
+                    (Some(1), said),
+                    "{what}"
+                );
+            }
+        }
+    }
+}
+
 /// The indexes in the cache.
 fn cached(place: &Place) -> Vec<PathBuf> {
     let entries = fs::read_dir(place.folders().index).into_iter().flatten();
@@ -802,6 +869,11 @@ fn the_index_is_kept_and_used() {
     assert_eq!(time(), old);
     sum(&[]);
     assert!(time() > old);
+    assert_eq!(cached(&place), index);
+    // Nobody reads a copy again.
+    let input = fs::File::open(place.path("a.jsonl")).expect("a file");
+    let mut piped = command(&place, &["-", "--filter", "$line == 0"]);
+    start(piped.stdin(input)).end().done("Wrote 0 records.");
     assert_eq!(cached(&place), index);
 }
 
