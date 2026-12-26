@@ -8,6 +8,9 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// help: Add a filter with "and"
+pub static ADD_WITH_AND: Text = Text::fixed("Add a filter with \"and\"");
+
 /// help: Apply the new JSON of a record
 pub static APPLY_RECORD: Text = Text::fixed("Apply the new JSON of a record");
 
@@ -31,3 +34,9 @@ pub static LEAVE_RECORD: Text = Text::fixed("Leave the record as it is");
 
 /// help: Leave the value as it is
 pub static LEAVE_VALUE: Text = Text::fixed("Leave the value as it is");
+
+/// help: Next, previous value of a record
+pub static NEXT_VALUE: Text = Text::fixed("Next, previous value of a record");
+
+/// help: Unfold a record fully
+pub static UNFOLD_RECORD: Text = Text::fixed("Unfold a record fully");

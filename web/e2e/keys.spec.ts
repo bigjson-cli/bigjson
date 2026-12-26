@@ -33,6 +33,7 @@ const LISTED = [
   'N',
   /Enter$/,
   '↑ ↓',
+  '. ,',
   'Space',
   'PgUp PgDn',
   'Home End',
@@ -40,6 +41,7 @@ const LISTED = [
   'Backspace',
   'T',
   '→ ←',
+  'Shift →',
   /click$/,
   'Enter',
   'Double-click',
@@ -57,12 +59,14 @@ const LISTED = [
   'I',
   '?',
   'Shift click',
+  'Shift Enter',
   'Esc',
   '↑ ↓ Home End',
   '→ ←',
 ];
 
 const current = (page: Page) => page.locator('#viewport .flow .row.current');
+const picked = (page: Page) => page.locator('#viewport .flow .picked');
 const top = (page: Page) => rows(page).first().locator('.num');
 
 test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
@@ -164,6 +168,15 @@ test('every shortcut', async ({ page, run }) => {
     await expect(rows(page)).toHaveCount(before);
   });
 
+  await test.step('. , go through the values of a record', async () => {
+    await press('.');
+    await expect(picked(page)).toHaveText(['700000']);
+    await press('.');
+    await expect(picked(page)).not.toHaveText(['700000']);
+    await press(',');
+    await expect(picked(page)).toHaveText(['700000']);
+  });
+
   for (const [down, up] of [
     ['Space', 'Shift+Space'],
     ['PageDown', 'PageUp'],
@@ -190,6 +203,18 @@ test('every shortcut', async ({ page, run }) => {
     await expect(dialog('Go to')).toBeVisible();
     await press('Escape');
     await expect(dialog('Go to')).toHaveCount(0);
+  });
+
+  await test.step('Shift → unfolds a record fully', async () => {
+    const inside = rows(page).filter({ hasText: /^\s*"sku":/ });
+    await press('ArrowDown');
+    await press('ArrowRight');
+    await expect(rows(page).nth(1)).toContainText('"id": 700000');
+    await expect(inside).toHaveCount(0);
+    await press('Shift+ArrowRight');
+    await expect(inside.first()).toBeVisible();
+    await press('ArrowLeft');
+    await expect(rows(page).nth(1)).toContainText('700001');
   });
 
   await test.step('Alt click unfolds a record fully', async () => {
@@ -307,6 +332,20 @@ test('every shortcut', async ({ page, run }) => {
     const text = (await chip.locator('.text').textContent()) ?? '';
     await chip.click({ modifiers: ['Shift'] });
     await expect(input).toHaveValue(`${applied} and ${text}`);
+    await page.locator('#filter-clear').click();
+    await expect(count(page)).toBeHidden();
+  });
+
+  await test.step('Shift Enter adds a condition with "and"', async () => {
+    const chips = page.locator('#chips button.chip', { has: page.locator('.text') });
+    const [first, second] = [chips.nth(0), chips.nth(1)];
+    const texts = [await first.locator('.text').textContent(), await second.locator('.text').textContent()];
+    await first.focus();
+    await press('Enter');
+    await expect(input).toHaveValue(texts[0] ?? '');
+    await second.focus();
+    await press('Shift+Enter');
+    await expect(input).toHaveValue(texts.join(' and '));
     await page.locator('#filter-clear').click();
     await expect(count(page)).toBeHidden();
   });
