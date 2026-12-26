@@ -1365,14 +1365,16 @@ describe('the record of the editor goes away', () => {
   const open = async (isNew: boolean) => {
     const page = await show();
     const { changes, answers, updated, backend } = page;
-    changes.openEditor('0+1', 'typed', isNew);
     answers['record.get'] = () => ({ rev: 4, text: '{}', bytes: 2, valid: true });
+    const asked = () => backend.requests('record.get').filter(({ record }) => record === '0+1').length;
+    changes.openEditor('0+1', 'typed', isNew);
+    const before = asked();
     // Something else has changed: nothing is asked.
     updated(3, 2, ['30']);
     await settle();
-    expect(backend.requests('record.get').filter(({ record }) => record === '0+1')).toEqual([]);
+    expect(asked()).toBe(before);
     updated(4, 2, ['0+1']);
-    await until(() => backend.count('record.get') > 0);
+    await until(() => asked() > before);
     await settle();
     expect(page.one.place.editor).toMatchObject({ text: 'typed' });
     return page;
@@ -1386,6 +1388,28 @@ describe('the record of the editor goes away', () => {
     updated(5, 0, null);
     await until(() => one.place.editor === null, 'the end of the draft');
     expect(notices).toEqual([editing.draftLost]);
+  });
+  it('it had gone when the editor was opened', async () => {
+    const { one, changes, answers, updated, backend, notices } = await show();
+    const asked = () => backend.requests('record.get').filter(({ record }) => record === '0');
+    changes.openEditor('0', 'typed', false);
+    expect(asked()).toEqual([]); // the row is that of now
+    answers['record.get'] = () => failure('bad_id');
+    updated(5, 0, ['0']);
+    changes.closeEditor();
+    await settle();
+    expect(notices).toEqual([]);
+    // The event was here, but the row stays until the new ones are there.
+    answers['view.window'] = () => 'hold' as never;
+    updated(6, 0, ['0']);
+    expect(one.place.windows?.isOutdated).toBe(true);
+    changes.openEditor('0', 'typed', false);
+    await until(() => one.place.editor === null, 'the end of the draft');
+    expect(notices).toEqual([editing.draftLost]);
+    // The same for one that is not among the rows any more.
+    delete answers['view.window'];
+    changes.openEditor('0+9', 'typed', false);
+    await until(() => one.place.editor === null, 'the end of the second draft');
   });
   it('another editor is open by then, or it cannot be read', async () => {
     const { one, changes, answers, updated, backend, notices } = await open(false);

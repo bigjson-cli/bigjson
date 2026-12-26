@@ -639,6 +639,10 @@ export class Changes {
     // Another tab can save at any moment, and only the server can say where the record is then.
     this.#host.hint(place.file);
     this.#host.changed(place.file);
+    // The event that took the record away can have come before, while its row was still there.
+    const { windows } = place;
+    const isShown = id !== null && windows?.record(id) && !windows.isOutdated;
+    if (!isShown) void this.#lookForEdited(place.file, null);
   }
 
   closeEditor(): void {
