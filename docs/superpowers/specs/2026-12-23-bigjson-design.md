@@ -601,6 +601,8 @@ A bulk change is an action plus its frozen set: the records that matched the app
 | rename | Renames the member in place. Another member that already has the new name is removed. |
 | delete | Marks the record deleted |
 
+When a name occurs more than once in an object, set changes the last member with it, remove takes out all of them, and rename renames all of them, each in its place.
+
 A path with `[]`, such as `items[].price`, applies to each item. An added member takes the spacing of the member before it. These rules are the preview's. Set, remove and rename leave broken records as they are; delete works on them.
 
 ### Undo and redo
