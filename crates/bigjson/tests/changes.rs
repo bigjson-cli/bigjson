@@ -659,12 +659,14 @@ fn a_change_needs_a_view_of_this_state() {
     let find = json!({ "file": id, "container": [], "record": "0", "path": [] });
     let nowhere = json!({ "kind": "delete", "container": ["99"], "id": "0" });
     let nowhere = json!({ "file": id, "change": nowhere });
+    let find_nowhere = json!({ "file": id, "container": ["99"], "record": "0", "path": [] });
     let requests = [
         ("change.add", change.clone()),
         ("change.revert", revert.clone()),
         ("container.find", find),
         // Before anybody looks whether the list is there.
         ("change.add", nowhere),
+        ("container.find", find_nowhere),
     ];
     let sentence = text_of(&files::LIST_NOT_OPEN);
     let refuse = |page: &mut Page| {
@@ -698,6 +700,44 @@ fn a_change_needs_a_view_of_this_state() {
     // That of another tab neither.
     other.view(&file);
     assert_eq!(page.tab.refused("change.add", change), "not_open");
+}
+
+/// The page sends a change, and the view that it opens is there first: both requests were on
+/// their way when the file was read again. The page had not seen a record of the view.
+#[test]
+fn a_change_from_before_the_answer_is_refused() {
+    for is_view_first in [false, true] {
+        let gates = ["view.open", "change.add"].map(|op| (op, Gate::new()));
+        let held = gates.clone();
+        let hooks = Hooks {
+            before_request: Some(Arc::new(move |op| {
+                if let Some((_, gate)) = held.iter().find(|(name, _)| *name == op) {
+                    gate.wait(&bigjson_core::cancel::Cancel::new());
+                }
+            })),
+            ..Hooks::default()
+        };
+        let server = Place::new().start_with(&[], hooks);
+        let _opened = gates.clone().map(|(_, gate)| OpenAtEnd(gate));
+        let path = server.write("a.jsonl", "1\n2\n");
+        let mut tab = server.tab();
+        let file = tab.open(&path);
+        let view = json!({ "file": file["id"], "container": [], "spec": null });
+        let change = json!({ "file": file["id"], "change": delete("0") });
+        let (view, early) = if is_view_first {
+            let view = tab.send("view.open", view);
+            (view, tab.send("change.add", change.clone()))
+        } else {
+            let early = tab.send("change.add", change.clone());
+            (tab.send("view.open", view), early)
+        };
+        let [(_, view_gate), (_, change_gate)] = &gates;
+        view_gate.open();
+        assert_eq!(tab.answer(view).get("code"), None);
+        change_gate.open();
+        assert_eq!(tab.answer(early)["code"], "not_open", "{is_view_first}");
+        assert_eq!(tab.ask("change.add", change)["seq"], 1);
+    }
 }
 
 /// One change is a change of each list around it.
