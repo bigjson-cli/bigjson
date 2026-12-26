@@ -14,21 +14,21 @@ mod style;
 mod walk;
 
 /// What is done to the values that a path leads to. When a name occurs more than once in an
-/// object, a path leads to the last member with it.
+/// object, a path leads to the last member with it. [`Remove`](Self::Remove) and
+/// [`Rename`](Self::Rename) change all of them, so that the path leads to nothing then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act<'a> {
     /// Puts this JSON in their place. A member that is not there is added at the end of
     /// its object, if there is one, spaced like the member before it. A value that differs
-    /// only in spacing stays.
+    /// only in spacing stays, and so do earlier members with the name.
     ///
     /// The text goes in unchecked and as it is spaced. So it must be one valid JSON value, and
     /// one that [`respaced`] has given: a line end in it would break a file of lines.
     Set(&'a [u8]),
-    /// Takes the member out, and the hidden ones with its name: the path leads to nothing
-    /// then. An item of an array stays.
+    /// Takes out all members with the name. An item of an array stays.
     Remove,
-    /// Gives the member this name, unescaped. Other members with it go, and so do the hidden
-    /// ones with the old name.
+    /// Gives all members with the name this one, unescaped, each in its place. Those that had
+    /// it before go.
     Rename(&'a str),
 }
 

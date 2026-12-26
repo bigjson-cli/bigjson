@@ -14,8 +14,8 @@
 
 The plan and the spec leave these open. Each has a case in `cases.json`.
 
-- **One reading.** `act` checks the text and finds the places in one pass, whatever the length of the path, because a path from a request can have thousands of steps. Only a rename that has another member to take out reads that one object a second time, and a path with a position from the end (`items[-1]`) counts the items of its arrays first.
-- **A name that is doubled.** A path leads to the last member with the name. `Set` changes that one and leaves the others. `Remove` takes all of them out: otherwise an older value, which nobody saw, comes up in the place of the removed one. `Rename` keeps the last one and takes out the earlier ones, for the same reason.
+- **One reading.** `act` checks the text and finds the places in one pass, whatever the length of the path, because a path from a request can have thousands of steps. Only a rename in an object with a doubled name, or with a member to take out, reads that one object a second time, and a path with a position from the end (`items[-1]`) counts the items of its arrays first.
+- **A name that is doubled.** A path leads to the last member with the name. `Set` changes that one and leaves the others. `Remove` takes all of them out: otherwise an older value, which nobody saw, comes up in the place of the removed one. `Rename` gives all of them the new name, each in its place, and takes out only the members that had the new name before. The owner has decided this rule.
 - **The spacing of an added member.** What stands between the last two members, comma and white space, and what stands around the last `:`. With one member: a comma and the white space before that member; if there is none, a space when one follows its `:`. In an empty object: compact, and the white space inside stays in front and behind.
 - **An object without its last member** is `{}`: the white space inside goes, too.
 - **A new value that differs from the old one only in spacing** gives no splice, as the spec says of a change.
@@ -28,7 +28,7 @@ The plan and the spec leave these open. Each has a case in `cases.json`.
 ## Task 1: one value
 
 - [x] `every_case_is_in_a_known_form`: the fields of each case, `do`, a group with a test
-- [x] The groups of `cases.json`, each a test of the same name: `set_replaces_only_the_value`, `set_adds_a_member_at_the_end`, `set_goes_to_the_last_of_doubled_names`, `a_name_with_escapes_is_found`, `remove_takes_one_comma`, `remove_leaves_items`, `rename_drops_the_other`, `rename_to_itself_changes_nothing`, `a_path_with_brackets_takes_each_item`, `what_is_not_one_value_stays` (what is not UTF-8 stands in the test, as JSON cannot hold it)
+- [x] The groups of `cases.json`, each a test of the same name: `set_replaces_only_the_value`, `set_adds_a_member_at_the_end`, `set_goes_to_the_last_of_doubled_names`, `rename_takes_all_of_doubled_names`, `a_name_with_escapes_is_found`, `remove_takes_one_comma`, `remove_leaves_items`, `rename_drops_the_other`, `rename_to_itself_changes_nothing`, `a_path_with_brackets_takes_each_item`, `what_is_not_one_value_stays` (what is not UTF-8 stands in the test, as JSON cannot hold it)
 - [x] added, the group `a_position_counts_from_both_ends` and `a_position_far_from_the_end_is_nothing`: `[0]`, `[-1]`, one too far, nested, `i64::MIN`; the item, or nothing
 - [x] added, `a_name_is_written_as_json`: quotes, backslash, control characters, U+2028; read back it is the same
 - [x] added, `a_set_has_at_most_so_many_splices`, the same for `a_remove`, `a_rename` and `an_object`: 1,000,000 items and one more; taken; `TooLarge`; one more in a doubled member that does not count; one more in a broken text

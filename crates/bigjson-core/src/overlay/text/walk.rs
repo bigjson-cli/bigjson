@@ -153,8 +153,8 @@ struct Owner {
     end_before: Option<u64>,
     /// The last member with the name.
     found: Option<Member>,
-    /// A member that a rename takes out: an earlier one with the name, or one that has the
-    /// new name.
+    /// A rename has more to do than to change the name of `found`: there is an earlier member
+    /// with the old name, or one that has the new name and goes.
     has_other: bool,
     gone: Gone,
 }
@@ -386,11 +386,11 @@ impl Owner {
             }
             (Act::Rename(_), None) => {}
             (Act::Rename(_), Some(member)) if !self.has_other => sink.rename(member.name),
-            (Act::Rename(to), Some(member)) => {
+            (Act::Rename(to), Some(_)) => {
                 let Some(FieldStep::Key(from)) = path.last() else {
                     return Ok(());
                 };
-                rename_alone(object, member, [from, to], sink, stop)?;
+                rename_all(object, from, to, sink, stop)?;
             }
         }
         Ok(())
@@ -404,24 +404,25 @@ fn value_after(text: &[u8], at: u64) -> u64 {
     at + between.take_while(is_between).count() as u64
 }
 
-/// Reads an object once more: `kept` gets the new name, and all others with one of these
-/// names go.
-fn rename_alone(
+/// Reads an object once more: all members with the old name get the new one, and those that
+/// had it go.
+fn rename_all(
     object: Span,
-    kept: Member,
-    names: [&str; 2],
+    from: &str,
+    to: &str,
     sink: &mut Sink<'_>,
     stop: &mut Stop<'_>,
 ) -> Result<(), Halt> {
     let text = &sink.record[..index(object.end)];
     let mut reader = Reader::new(text, object.start, stop);
     let mut gone = Gone::default();
-    let (mut name, mut goes) = (Span::default(), false);
+    let (mut name, mut is_old, mut goes) = (Span::default(), false, false);
     while let Some(step) = reader.next()? {
         let end = match step {
             Step::Key { span, depth: 1 } => {
                 name = span;
-                goes = span != kept.name && names.iter().any(|name| reader.is_name(span, name));
+                is_old = reader.is_name(span, from);
+                goes = reader.is_name(span, to);
                 let Some(end) = reader.skip() else {
                     continue;
                 };
@@ -437,7 +438,7 @@ fn rename_alone(
         if let Some(span) = gone.member(Member { name, end }, goes) {
             sink.take_out(span);
         }
-        if name == kept.name {
+        if is_old {
             sink.rename(name);
         }
     }

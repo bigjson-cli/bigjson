@@ -30,7 +30,7 @@ fn cases() -> Vec<Value> {
 }
 
 /// Each has a test of its name.
-const GROUPS: [&str; 16] = [
+const GROUPS: [&str; 17] = [
     "a_line_keeps_its_habit",
     "a_name_with_escapes_is_found",
     "a_new_value_with_line_ends_is_one_line",
@@ -42,6 +42,7 @@ const GROUPS: [&str; 16] = [
     "remove_leaves_items",
     "remove_takes_one_comma",
     "rename_drops_the_other",
+    "rename_takes_all_of_doubled_names",
     "rename_to_itself_changes_nothing",
     "set_adds_a_member_at_the_end",
     "set_goes_to_the_last_of_doubled_names",
@@ -153,6 +154,7 @@ groups! { run:
     remove_leaves_items
     remove_takes_one_comma
     rename_drops_the_other
+    rename_takes_all_of_doubled_names
     rename_to_itself_changes_nothing
     set_adds_a_member_at_the_end
     set_goes_to_the_last_of_doubled_names

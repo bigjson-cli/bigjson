@@ -216,14 +216,13 @@ fn edit_members(value: &mut Json, path: &[FieldStep], doing: &Doing) {
                     members.push((name, value.clone()));
                 }
                 (Doing::Remove, _) => members.retain(|(other, _)| decoded(other) != *name),
-                (Doing::Rename(to), Some(last)) if to != name => {
-                    let new = serde_json::to_string(to).expect("a name is a text");
-                    members[last].0 = new;
-                    let mut at = 0;
-                    members.retain(|(other, _)| {
-                        at += 1;
-                        at == last + 1 || ![name, to].contains(&&decoded(other))
-                    });
+                (Doing::Rename(to), Some(_)) if to != name => {
+                    members.retain(|(other, _)| decoded(other) != *to);
+                    for (other, _) in members {
+                        if decoded(other) == *name {
+                            *other = serde_json::to_string(to).expect("a name is a text");
+                        }
+                    }
                 }
                 (Doing::Rename(_), _) => {}
             }
@@ -346,15 +345,13 @@ fn every_other_byte_stays() {
                 }
                 Doing::Remove | Doing::Rename(_) => {
                     prop_assert_eq!(new, "");
-                    let other = match &case.doing {
+                    let gone = match &case.doing {
                         Doing::Rename(to) => to,
                         _ => &name,
                     };
                     let names = names_in(old);
                     prop_assert!(!names.is_empty());
-                    for gone in names {
-                        prop_assert!(gone == name || gone == *other, "{gone:?}");
-                    }
+                    prop_assert!(names.iter().all(|name| name == gone), "{names:?}");
                 }
             }
         }
