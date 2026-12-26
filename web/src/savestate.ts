@@ -4,6 +4,12 @@ import type { Anchor, FileTab, Place, TabPlace } from './files.ts';
 import { SESSION_PLACES_MAX } from './limits.ts';
 import type { SessionPlace, SessionStage, SessionView, Stage } from './protocol/index.ts';
 
+/**
+ * The most that the places of a view take in a message. It stays well below what the server
+ * takes (`hello.limits.message`): the message says more than the places.
+ */
+export const SESSION_VIEW_MAX_BYTES = 32 * 1024 * 1024;
+
 /** Whether a place is another one than that of a container nobody has looked at. */
 const isMoved = ({ anchor, filter, query, fraction, stages }: Place) =>
   anchor !== null || filter !== null || query !== null || fraction !== 0 || stages.length > 0;
@@ -46,9 +52,38 @@ function placesOf({ info, place: shown, places }: FileTab): SessionPlace[] {
   return stay.map((place) => saved(place, info.path));
 }
 
-/** What `session.save` sends: from what the tab knows of its files. */
+const encoder = new TextEncoder();
+
+/** What a place takes in the message, with its comma. */
+const bytesOf = (place: SessionPlace): number => encoder.encode(JSON.stringify(place)).length + 1;
+
+/**
+ * What `session.save` sends: from what the tab knows of its files. When that is more than a
+ * message takes, the file on the screen comes first, and others are not named at all: of them the
+ * session keeps what it has. Of the file on the screen the list that it shows comes first, then
+ * those without stages, because the session keeps the trees of lists that are not named.
+ */
 export function viewOf(files: readonly FileTab[], active: FileTab | null): SessionView {
-  return { active: active?.info.path ?? null, places: files.flatMap(placesOf) };
+  let room = SESSION_VIEW_MAX_BYTES;
+  const take = (places: readonly SessionPlace[]): boolean => {
+    const bytes = places.reduce((sum, place) => sum + bytesOf(place), 0);
+    if (bytes > room) return false;
+    room -= bytes;
+    return true;
+  };
+  const ofActive = active ? placesOf(active) : [];
+  const [shown] = ofActive;
+  const byWorth = ofActive.toSorted((one, other) => {
+    const worth = (place: SessionPlace) => (place === shown ? 0 : place.stages ? 2 : 1);
+    return worth(one) - worth(other);
+  });
+  const named = new Set(byWorth.filter((place) => take([place])));
+  const places = files.flatMap((file) => {
+    if (file === active) return ofActive.filter((place) => named.has(place));
+    const all = placesOf(file);
+    return take(all) ? all : [];
+  });
+  return { active: active?.info.path ?? null, places };
 }
 
 /** The places of each view by their file. A session can have thousands of files. */

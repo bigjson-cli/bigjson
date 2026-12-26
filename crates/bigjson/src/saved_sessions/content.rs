@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use bigjson_core::limits::{FIELD_INDEXES_MAX, MIB, SESSION_FILES_MAX, SESSION_PLACES_MAX};
@@ -523,14 +524,7 @@ impl Content {
             // The filters first: a query is longer to write again.
             drop_oldest(&mut state.history, &mut over, |entry| !entry.starred);
             drop_oldest(&mut state.queries, &mut over, |entry| !entry.starred);
-            // A tree is work of the user, and a place alone is not. The list that a file with
-            // a tree shows goes with it, or the file would show another one.
-            let shown = shown_beside_trees(&state.view.places);
-            drop_oldest(&mut state.view.places, &mut over, |place| {
-                place.stages.is_empty()
-                    && !shown.contains(&(place.file.clone(), place.container.clone()))
-            });
-            drop_oldest(&mut state.view.places, &mut over, |_| true);
+            drop_oldest_places(&mut state.view, &mut over);
             drop_names(state, context);
             if entries(state) + state.named.len() < before {
                 continue;
@@ -947,6 +941,24 @@ fn cut(state: &mut State) -> LostTrees {
     lost
 }
 
+/// What something takes as JSON.
+pub(crate) fn length_of(value: &impl Serialize) -> usize {
+    struct Length(usize);
+    impl io::Write for Length {
+        fn write(&mut self, part: &[u8]) -> io::Result<usize> {
+            self.0 += part.len();
+            Ok(part.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut length = Length(0);
+    // Nothing here fails: see `text_of` in `session/tab.rs`.
+    let _ = serde_json::to_writer(&mut length, value);
+    length.0
+}
+
 /// JSON has no number that is not finite.
 fn make_right(fraction: &mut f64, anchor: &mut Option<SessionAnchor>) {
     // `clamp` keeps it.
@@ -979,6 +991,62 @@ fn drop_names(state: &mut State, context: Context) {
     state
         .named
         .retain(|named| used.contains(&(&named.file, &named.container)));
+}
+
+/// Drops places from a view until it takes at most so many bytes as JSON. Gives the files and
+/// lists of those that went.
+///
+/// For a message, not for the state. So the order is another one: a page can ask for the
+/// stages of a list, and not for the filter and the place in it. Places with stages go first,
+/// but the list that a file shows after the other ones, and the file on the screen last.
+pub(crate) fn hold_view(view: &mut SessionView, most: usize) -> HashSet<(String, ContainerPath)> {
+    let mut over = Over {
+        bytes: length_of(view).saturating_sub(most),
+        values: 0,
+    };
+    if over.is_none() {
+        return HashSet::new();
+    }
+    let list = |place: &SessionPlace| (place.file.clone(), place.container.clone());
+    let mut gone: HashSet<_> = view.places.iter().map(list).collect();
+    let mut files = HashSet::new();
+    let shown = view.places.iter().filter(|place| files.insert(&place.file));
+    let shown: HashSet<_> = shown.map(list).collect();
+    let is_active = |place: &SessionPlace| view.active.as_ref() == Some(&place.file);
+    let has_tree = |place: &SessionPlace| !place.stages.is_empty();
+    let is_shown = |place: &SessionPlace| shown.contains(&list(place));
+    let places = &mut view.places;
+    drop_oldest(places, &mut over, |it| {
+        has_tree(it) && !is_shown(it) && !is_active(it)
+    });
+    drop_oldest(places, &mut over, |it| has_tree(it) && !is_shown(it));
+    drop_oldest(places, &mut over, |it| has_tree(it) && !is_active(it));
+    drop_oldest(places, &mut over, |it| !is_active(it));
+    drop_oldest(places, &mut over, |_| true);
+    for place in &view.places {
+        gone.remove(&list(place));
+    }
+    gone
+}
+
+/// Drops the oldest places without a tree of stages, then the other ones, until there is not
+/// too much any more. A tree is work of the user, and a place alone is not. The list that a
+/// file with a tree shows goes with it, or the file would show another one. The file on the
+/// screen comes last, and of it the list that it shows.
+fn drop_oldest_places(view: &mut SessionView, over: &mut Over) {
+    let shown = shown_beside_trees(&view.places);
+    let is_active = |place: &SessionPlace| view.active.as_ref() == Some(&place.file);
+    let first = view.places.iter().find(|place| is_active(place));
+    let on_screen = first.map(|place| place.container.clone());
+    let places = &mut view.places;
+    drop_oldest(places, over, |place| {
+        let is_on_screen = is_active(place) && on_screen.as_ref() == Some(&place.container);
+        place.stages.is_empty()
+            && !is_on_screen
+            && !shown.contains(&(place.file.clone(), place.container.clone()))
+    });
+    drop_oldest(places, over, |place| !is_active(place));
+    drop_oldest(places, over, |_| true);
 }
 
 /// Drops entries from the end, until there is not too much any more.

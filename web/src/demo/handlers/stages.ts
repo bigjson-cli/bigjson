@@ -1,5 +1,6 @@
 import { type Handlers, Refusal } from '../handler.ts';
-import { conditionOf, joinedText } from '../stages.ts';
+import { checkChain, conditionOf, joinedText, noFilter } from '../stages.ts';
+import { follow } from './view.ts';
 
 export default {
   'stages.get': ({ file, container }, { server }) => ({
@@ -9,7 +10,7 @@ export default {
   'stages.change': ({ file: id, container, change }, { server, tab }) => {
     const file = server.file(id);
     const before = server.stages.get(file, container);
-    const answer = server.stages.change(file, container, change);
+    const answer = server.stages.change(file, container, change, () => follow(file.root, container));
     if (server.stages.get(file, container) !== before) {
       const { stages } = answer;
       for (const other of server.tabs) {
@@ -20,6 +21,8 @@ export default {
   },
 
   'stages.text': ({ within }) => {
+    checkChain(within);
+    if (within.length === 0) throw noFilter();
     const text = joinedText(within);
     try {
       conditionOf(text, []);

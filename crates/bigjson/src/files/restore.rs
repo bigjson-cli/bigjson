@@ -219,7 +219,7 @@ impl Files {
     /// The open session as the pages know it. None during a switch, as there is no file.
     pub(crate) fn session_in(&self, hub: &Hub) -> Option<OpenSession> {
         let current = self.current().filter(|_| !hub.is_switching())?;
-        Some(current.open_session())
+        Some(current.session_to_send(&hub.list()))
     }
 
     /// `session.updated`, for all tabs. The caller has just told them the files.

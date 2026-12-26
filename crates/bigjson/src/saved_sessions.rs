@@ -40,6 +40,7 @@ use bigjson_core::saved::Seal;
 use directories::UserDirs;
 
 use self::content::{Content, Context, Damaged, is_sealed, not_saved, sealed, split, tidy};
+pub(crate) use self::content::{hold_view, length_of};
 use self::disk::Disk;
 use self::lock::{Lock, Share, TryLock};
 pub(crate) use self::locked::Locked;

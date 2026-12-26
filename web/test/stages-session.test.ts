@@ -2524,3 +2524,23 @@ it('a server without a page keeps the tree', () => {
   answer.stages.pop();
   expect(server.stages.get(server.file(1), [])).toHaveLength(1);
 });
+
+it('the stages of a list that the session did not tell of come when the user goes there', async () => {
+  const lists = '/lists.json';
+  const session = { name: 'work', files: [FILE, lists], state: 'open' as const };
+  const shown = await show([], { sessions: [session] });
+  const { backend } = shown;
+  const [, file] = shown.session.files as [FileTab, FileTab];
+  const { id } = backend.server.file(file.info.id).root.record(1);
+  await shown.other.ask('stages.change', {
+    ...{ file: file.info.id, container: [id] },
+    change: add('. > 5'),
+  });
+  expect(shown.session.saved?.view.places).toEqual([]);
+  shown.session.activate(file);
+  shown.session.zoomTo([id]);
+  await until(() => shown.session.place?.stages.length === 1, 'the stages');
+  expect(shown.session.place).toMatchObject({ path: [id], stage: null });
+  await shown.session.stages.show(1);
+  expect(shown.session.place).toMatchObject({ stage: 1, count: { matched: 1 } });
+});
