@@ -39,7 +39,10 @@ fn every_text_keeps_to_the_dictionary() {
     let wrong = new_faults(&Words::load().wrong(&catalogue()), &old());
     assert!(
         wrong.is_empty(),
-        "{}\nWords: crates/bigjson-text/words.toml, plain.txt",
+        "{}\n\
+         A new text: use the words of crates/bigjson-text/words.toml and plain.txt.\n\
+         A text that was moved as it was: change no word, put its id into \
+         crates/bigjson-text/old.txt, sorted. Add no plain word for it.",
         wrong.join("\n")
     );
 
@@ -166,22 +169,33 @@ fn log_lines(code: &str) -> Vec<String> {
     lines.map(|found| found[1].to_owned()).collect()
 }
 
-/// The hits that are more than the list of old ones has, each with its number.
-fn more_than_known(hits: Vec<String>, known: &str) -> Vec<String> {
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+/// Where the hits and the list of old ones differ, each with its number.
+fn not_as_listed(hits: Vec<String>, list: &str) -> Vec<String> {
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
     for hit in hits {
-        *counts.entry(hit).or_default() += 1;
+        *found.entry(hit).or_default() += 1;
     }
-    let known: BTreeMap<&str, usize> = known
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .map(|(count, what)| (what, count.parse().expect("a number")))
-        .collect();
-    counts
-        .iter()
-        .filter(|(what, count)| **count > known.get(what.as_str()).copied().unwrap_or(0))
-        .map(|(what, count)| format!("{count} {what}"))
-        .collect()
+    let listed = list.lines().map(|line| {
+        let (count, what) = line.split_once(' ').expect("a number and a hit");
+        (what, count.parse().expect("a number"))
+    });
+    let listed: Vec<(&str, usize)> = listed.collect();
+    let number = |what: &str| {
+        let line = listed.iter().find(|(one, _)| *one == what);
+        line.map_or(0, |(_, count)| *count)
+    };
+    let more = found.iter().filter(|(what, count)| **count > number(what));
+    let more = more.map(|(what, count)| format!("{count} {what}"));
+    let fewer = listed.iter().filter_map(|(what, count)| {
+        let now = found.get(*what).copied().unwrap_or(0);
+        let mend = if now == 0 {
+            "take this line out".to_owned()
+        } else {
+            format!("lower this line to {now}")
+        };
+        (now < *count).then(|| format!("old-elsewhere.txt: {mend}: {count} {what}"))
+    });
+    more.chain(fewer).collect()
 }
 
 /// Neither the README nor a log line is in the catalogue. They keep to its words.
@@ -204,17 +218,17 @@ fn the_readme_and_the_log_have_no_forbidden_word() {
         wrong.extend(log(&name, &code));
     }
     assert!(lines > 30, "only {lines} log lines were found");
-    let more = more_than_known(wrong, &read(&root().join("old-elsewhere.txt")));
-    assert!(more.is_empty(), "{}", more.join("\n"));
+    let wrong = not_as_listed(wrong, &read(&root().join("old-elsewhere.txt")));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 
     let one = "1 README.md: `condition`: say filter (condition)\n";
-    let known = |text: &str| more_than_known(readme(text), one);
+    let known = |text: &str| not_as_listed(readme(text), one);
     assert!(known("Type a condition. Then `a condition`.\n").is_empty());
     let two = ["2 README.md: `condition`: say filter (condition)"];
     assert_eq!(known("Type a condition.\n\n- A condition\n"), two);
     assert_eq!(known("Type a condition, or a condition.\n"), two);
     assert_eq!(
-        more_than_known(readme("Closing a file takes it\n  out of the list.\n"), ""),
+        not_as_listed(readme("Closing a file takes it\n  out of the list.\n"), ""),
         ["1 README.md: `takes it out`: say remove (take-out)"]
     );
     assert_eq!(
@@ -222,9 +236,21 @@ fn the_readme_and_the_log_have_no_forbidden_word() {
         [""; 0],
         "two items"
     );
+    // The list only shrinks: what is mended leaves it.
+    let hits = || readme("One tree. Two trees. A tree.\n");
+    let list = "9 README.md: `tree`: say stages (chain)\n\
+                1 README.md: `trees`: say stages (chain)\n\
+                1 README.md: `stored`: say save (store)\n";
+    assert_eq!(
+        not_as_listed(hits(), list),
+        [
+            "old-elsewhere.txt: lower this line to 2: 9 README.md: `tree`: say stages (chain)",
+            "old-elsewhere.txt: take this line out: 1 README.md: `stored`: say save (store)",
+        ]
+    );
     let code = "warn!(\n  target: X,\n  \"It could not be read: {error}\",\n);";
     assert_eq!(
-        more_than_known(log("a.rs", code), ""),
+        not_as_listed(log("a.rs", code), ""),
         ["1 a.rs: `could not`: say cannot (could-not)"]
     );
 }

@@ -47,4 +47,9 @@ File: `docs/superpowers/specs/2026-12-26-bigjson-style-guide.md`.
 
 - [x] Each of the 29 rules and each rule of style taken out by hand: a test fails
 - [x] `origin/main` merged; messages of the movers that break a rule go into `old.txt`
-- [ ] All checks on the merged tree, then the one push
+- [x] All checks on the merged tree, then the one push
+
+## After the first review
+
+- [x] The failure of `every_text_keeps_to_the_dictionary` says what to do with a text that was moved: change no word, put its id into `old.txt`. The style guide has the same as a step
+- [x] `old-elsewhere.txt` only shrinks: `the_readme_and_the_log_have_no_forbidden_word` fails when a number is higher than what is found, and when a line has no hit

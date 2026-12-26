@@ -10,7 +10,7 @@ For everybody who writes something that a user can see: a button, a tooltip, an 
 | `plain.txt` | Plain words that a text may use beside the terms |
 | `texts/<area>.toml` | The catalogue: every text, once |
 | `old.txt` | Ids of texts that were moved from the code as they were and still break a rule. Only a move adds one; a new text never |
-| `old-elsewhere.txt` | The same for the README and the log lines, with numbers |
+| `old-elsewhere.txt` | The hits in the README and the log lines, with their numbers. Who mends one lowers its number or takes its line out: the test asks for it |
 
 `cargo test -p bigjson-text-tools` holds every text to them. A failure names the message, the word, what to say in its place and the rule.
 
@@ -21,6 +21,8 @@ For everybody who writes something that a user can see: a button, a tooltip, an 
 3. Run `cargo texts` and commit the TOML file together with what it wrote. Never edit a written file by hand.
 4. Show it through a door that takes a `Text`.
 5. The test does not know a word? Look for a term that says the same. If there is none and it is a plain word, put it into `plain.txt` at its place, and name it with its sentence in your report: a reviewer says yes or no. A thing of the product needs a term, and the owner.
+
+**A text that moves from the code into the catalogue is not new.** Change no word of it. If the test names it, put its id into `old.txt`, sorted. The same holds when its only fault is a word that the test does not know: a mover adds no word to `plain.txt`. Its words change later, all at once.
 
 ## The rules
 
