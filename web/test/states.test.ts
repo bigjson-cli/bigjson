@@ -3,7 +3,7 @@
 // found, faults, and that the place stays. The view has 20 lines.
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SampleFile } from '../src/demo/data.ts';
+import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, Stepper } from '../src/demo/server.ts';
 import type { ViewCount } from '../src/protocol/index.ts';
 import { failure, type TestBackend, until } from './backend.ts';
@@ -18,6 +18,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+const ORDERS = SAMPLE_FILES.find(({ name }) => name === 'orders.json') as SampleFile;
 
 /** Lines with the numbers from 0 in `n`. */
 const numbered = (count: number): SampleFile =>
@@ -368,4 +370,125 @@ it('the way back names a stage without the marks that turn text around', async (
   await until(() => message()?.querySelector('button') != null, 'the message');
   expect(message()?.querySelector('button')?.textContent).toBe('Back to \ufffdgnp.x');
   expect(message()?.querySelector('button bdi')?.textContent).toBe('\ufffdgnp.x');
+});
+
+describe('the keys of the current line', () => {
+  const long = 'x'.repeat(5_000);
+  const NESTED = '{"a":{"b":{"c":[1,{"d":2}]}},"n":3}';
+  /** The lines of NESTED, all open. */
+  const ALL_OPEN = [
+    '{',
+    '"a": {',
+    '"b": {',
+    '"c": [',
+    '1,',
+    '{',
+    '"d": 2',
+    '}',
+    ']',
+    '}',
+    '},',
+    '"n": 3',
+    '}',
+  ];
+
+  /** `↓` until the current line is this one. */
+  async function goDown({ session, host, key }: Awaited<ReturnType<typeof show>>, text: string) {
+    const current = () => host.querySelector('.row.current .code')?.textContent ?? null;
+    for (let i = 0; i < 40 && !current()?.startsWith(text); i++) {
+      key('ArrowDown');
+      await settle();
+    }
+    expect(current()).toMatch(text);
+    return session.place?.current;
+  }
+
+  it('Shift → unfolds a record fully', async () => {
+    const shown = await show(fileOf([NESTED, `{"big":{"t":"${long}"},"o":{"p":{"q":1}}}`, '5', '{"n":4}']));
+    const { key, texts, host } = shown;
+    const right = async () => {
+      key('ArrowRight', { shiftKey: true });
+      await settle();
+    };
+    const isCurrent = (text: string) =>
+      expect(host.querySelector('.row.current .code')?.textContent).toBe(text);
+
+    // A closed record. `→` alone would leave `b` folded.
+    await goDown(shown, '{"a"');
+    await right();
+    await until(() => texts().length > 4, 'the lines');
+    expect(texts().slice(0, ALL_OPEN.length)).toEqual(ALL_OPEN);
+    isCurrent('{');
+    // It never folds.
+    await right();
+    expect(texts().slice(0, ALL_OPEN.length)).toEqual(ALL_OPEN);
+
+    // A record without members has nothing to unfold.
+    await goDown(shown, '5');
+    const before = texts();
+    await right();
+    expect(texts()).toEqual(before);
+    isCurrent('5');
+  });
+
+  it('Shift → on a line inside unfolds its record around it', async () => {
+    const filler = Array.from({ length: 30 }, (_, n) => `{"n":${n}}`);
+    const shown = await show(fileOf([...filler, NESTED, ...filler]));
+    const { session, key, texts } = shown;
+    session.goTo({ number: 31 });
+    await settle();
+    shown.wheel(-6 * LINE);
+    await settle();
+    key('ArrowRight');
+    await settle();
+    expect(texts()).toContain('"b": {…}1 key');
+    await goDown(shown, '"n": 3');
+    const line = session.place?.current;
+    if (!line) throw new Error('no current line');
+    const y = shown.y(line);
+    key('ArrowRight', { shiftKey: true });
+    await settle();
+    expect(texts()).toContain('"d": 2');
+    expect(session.place?.current).toEqual(line);
+    expect(shown.y(line)).toBe(y);
+  });
+
+  it('Shift → on a broken record opens it, and on a list it zooms in', async () => {
+    const broken = await show(fileOf([`{"a":"${long}`], false));
+    broken.key('ArrowDown');
+    for (let i = 0; i < 2; i++) {
+      broken.key('ArrowRight', { shiftKey: true });
+      await settle();
+      expect(broken.texts()[0]).toHaveLength(5_006);
+    }
+    const lists = await show(ORDERS);
+    const zoomIn = vi.spyOn(lists.session, 'zoomIn').mockImplementation(() => {});
+    const line = await goDown(lists, '"orders"');
+    expect(line?.kind).toBe('lazy');
+    lists.key('ArrowRight', { shiftKey: true });
+    expect(zoomIn).toHaveBeenCalledExactlyOnceWith(line);
+  });
+
+  it('Shift → on a record with a stub does as Alt click', async () => {
+    const stub = { path: ['big'], kind: 'object' as const, bytes: 9_000, children: 2 };
+    const outline = { parts: ['{"big":', stub, ',"o":{"p":{"q":1}}}'], cut: false };
+    const answer = { rev: 0, bytes: 9_000, valid: true, outline };
+    const linesAfter = async (unfold: (shown: Awaited<ReturnType<typeof show>>) => void) => {
+      const shown = await show(fileOf([`{"big":"${long}"}`]));
+      shown.backend.reply = ({ op }) => (op === 'record.get' ? answer : undefined);
+      shown.key('ArrowDown');
+      unfold(shown);
+      await until(() => shown.texts().length > 3, 'the lines');
+      await settle();
+      expect(shown.backend.count('record.get')).toBe(1); // the stub is not asked for
+      return shown.texts();
+    };
+    const byKey = await linesAfter(({ key }) => key('ArrowRight', { shiftKey: true }));
+    const byClick = await linesAfter(({ click, host }) =>
+      click(host.querySelector('.gut .fold'), { altKey: true }),
+    );
+    expect(byKey).toEqual(byClick);
+    expect(byKey).toContain('"q": 1');
+    expect(byKey[1]).toContain('"big": {…}');
+  });
 });

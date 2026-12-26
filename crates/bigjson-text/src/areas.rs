@@ -13,6 +13,7 @@ pub mod index_panel;
 pub mod json;
 pub mod paths;
 pub mod pending;
+pub mod records;
 pub mod saving;
 pub mod status_bar;
 pub mod storage;

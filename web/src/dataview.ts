@@ -587,6 +587,16 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     else if (line.foldable && !line.isOpen) fold(line);
   }
 
+  /** As a click with `Alt` on the arrow of the record, from each of its lines. It never folds. */
+  function unfoldFully(line: Line): void {
+    if (!rows || line.kind === 'syntax-error') return;
+    const [first] = rows.lines(line.id);
+    if (!first?.foldable) return;
+    rows.forgetFailure(first);
+    if (first.kind === 'lazy' || first.kind === 'raw') right(first);
+    else update(() => place?.folds.openFully(line.id), line);
+  }
+
   /** Folds an open line; from any other it goes to the line that holds it. */
   function left(line: Line): void {
     const holder = scroller.holderOf(line);
@@ -595,8 +605,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   }
 
   /** For the current line, unless the rows are out of date. */
-  const ofCurrent = (run: (line: Line) => void) => () => {
-    if (scroller.current && !isOff()) run(scroller.current);
+  const ofCurrent = (run: (line: Line, event: KeyboardEvent) => void) => (event: KeyboardEvent) => {
+    if (scroller.current && !isOff()) run(scroller.current, event);
   };
   const toNeighbour = (dir: Direction) => () => {
     if (!isOff()) scroller.selectNeighbour(dir);
@@ -604,7 +614,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   const keys: Record<string, (event: KeyboardEvent) => void> = {
     ArrowDown: toNeighbour(1),
     ArrowUp: toNeighbour(-1),
-    ArrowRight: ofCurrent(right),
+    ArrowRight: ofCurrent((line, { shiftKey }) => (shiftKey ? unfoldFully(line) : right(line))),
     ArrowLeft: ofCurrent(left),
     PageDown: () => scroller.page(1),
     PageUp: () => scroller.page(-1),

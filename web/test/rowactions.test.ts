@@ -14,6 +14,7 @@ import { mountPanels } from '../src/panels.ts';
 import type { ValuePath } from '../src/protocol/index.ts';
 import { isFilled } from '../src/rowactions.ts';
 import { Session } from '../src/session.ts';
+import * as records from '../src/texts/records.ts';
 import { TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
@@ -227,6 +228,31 @@ it('the picked value has the accent outline', async () => {
   expect([...row.querySelectorAll('.picked')].map((value) => value.textContent)).toEqual(['5']);
   const css = await readFile('src/styles/panels.css', 'utf8');
   expect(/\.picked \{([^}]*)\}/.exec(css)?.[1]).toMatch(/outline: 1px solid var\(--accent\)/);
+});
+
+it('the menu unfolds a record fully', async () => {
+  const entryOf = (items: HTMLElement[]) =>
+    items.find((item) => item.querySelector('.text')?.textContent === records.unfoldFully);
+  for (const kind of ['compact', 'open', 'close'] as const) {
+    const { session, id, hover, menu } = await withRow(kind);
+    const toggleFold = vi.spyOn(session, 'toggleFold').mockImplementation(() => {});
+    hover();
+    entryOf(menu())?.click();
+    expect(toggleFold).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id, path: [] }), true);
+    expect(document.activeElement).toBe($('viewport'));
+    closePages();
+  }
+  // A record that is a plain value, one that is broken, and a list to zoom into.
+  for (const kind of ['value', 'raw', 'lazy'] as const) {
+    const { hover, menu } = await withRow(kind);
+    hover();
+    expect(entryOf(menu())).toBeUndefined();
+    closePages();
+  }
+  // With a picked value the menu is about that value.
+  const { pick, menu } = await withRow();
+  pick(['n']);
+  expect(entryOf(menu())).toBeUndefined();
 });
 
 /** The rows of the real data view under the panels. */
@@ -449,6 +475,23 @@ it('show in context flashes', async () => {
   await vi.advanceTimersByTimeAsync(900);
   expect(still?.classList.contains('found')).toBe(false);
   vi.useRealTimers();
+});
+
+it('the menu unfolds all levels, and not a line inside', async () => {
+  const { rows, pick, items } = await withRecords(fileOf(['{"a":{"b":{"c":1}}}', '5']));
+  const open = async (row: number) => {
+    await pick(row);
+    button('More', $('viewport')).click();
+    return items().find(({ textContent }) => textContent === records.unfoldFully);
+  };
+  expect(await open(1)).toBeUndefined();
+  (await open(0))?.click();
+  await settle();
+  const texts = rows().map((row) => row.querySelector('.code')?.textContent);
+  expect(texts).toEqual(['{', '"a": {', '"b": {', '"c": 1', '}', '}', '}', '5']);
+  expect(await open(1)).toBeUndefined();
+  expect(await open(0)).toBeDefined();
+  expect(await open(6)).toBeDefined();
 });
 
 it('show in context needs a filter', async () => {

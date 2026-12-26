@@ -2,6 +2,7 @@
 // the current line. The data view handles everything else in a row.
 import { conditionsFor, type Picked } from './conditions.ts';
 import { $, h, icon } from './dom.ts';
+import type { StrictItem } from './doors.ts';
 import type { LineKind, LineRef } from './files.ts';
 import { keyOf } from './folds.ts';
 import { type Token, tokensOf } from './jsontext.ts';
@@ -10,6 +11,7 @@ import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { OutlinePart, Stub, ValuePath } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import * as records from './texts/records.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** So long without scrolling before the actions come back. */
@@ -19,6 +21,9 @@ const SETTLE = 140;
 const NO_VALUE: ReadonlySet<LineKind> = new Set(['waiting', 'more', 'gone', 'syntax-error']);
 /** Lines that only an array or object with something in it has. */
 const FILLED: ReadonlySet<LineKind> = new Set(['open', 'close', 'folded', 'lazy']);
+
+/** Lines of a record with something to unfold. In a line with a path it is a value inside. */
+const UNFOLDS: ReadonlySet<LineKind> = new Set(['compact', 'open', 'close']);
 
 const TOKEN = /\s*("(?:[^"\\]|\\.)*"?|[{}[\]:,]|[^\s{}[\]:,"]+)/y;
 
@@ -285,6 +290,14 @@ export function mountRowActions(session: Session): void {
       },
     ];
     const views: MenuItem[] = [];
+    if (path.length === 0 && UNFOLDS.has(line.kind)) {
+      const unfold = () => {
+        session.view.focus();
+        session.toggleFold(line, true);
+      };
+      const item: StrictItem = { label: records.unfoldFully, run: unfold };
+      views.push(item);
+    }
     if (canZoom(line, path)) {
       const zoomed: LineRef = {
         id: line.id,
