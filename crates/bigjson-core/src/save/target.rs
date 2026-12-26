@@ -124,7 +124,6 @@ pub(super) struct Target<'a> {
     /// no new file has. `None`: those of every new file.
     #[cfg_attr(not(unix), expect(dead_code, reason = "Windows has none of this"))]
     bits: Option<u32>,
-    #[cfg_attr(not(unix), expect(dead_code, reason = "Windows has none of this"))]
     system: System,
 }
 
