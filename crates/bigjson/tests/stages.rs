@@ -1244,7 +1244,8 @@ fn a_page_gets_a_session_full_of_trees() {
     let trees = |hello: &Value| {
         let places = hello["session"]["view"]["places"].as_array();
         let places = places.expect("a list").iter();
-        let trees = places.filter(|place| place.get("stages").is_some());
+        let has_text = |stage: &Value| stage["text"].as_str().is_some_and(|text| !text.is_empty());
+        let trees = places.filter(|place| place.pointer("/stages/0").is_some_and(has_text));
         trees
             .map(|place| place["container"].clone())
             .collect::<Vec<_>>()
