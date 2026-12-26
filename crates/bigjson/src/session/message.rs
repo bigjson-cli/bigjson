@@ -1,6 +1,7 @@
 //! Reads a message of a page. Nothing in it is to be trusted.
 
 use bigjson_core::limits::MIB;
+use bigjson_text::terminal;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -60,15 +61,9 @@ fn changes_something(op: &str) -> bool {
 
 /// For a request that would write something. An `export` does so only with a path.
 pub(super) fn refused_in_read_only() -> Failure {
-    Failure::new(
-        ErrorCode::ReadOnly,
-        "bigjson was started with --read-only, so nothing can be changed",
-    )
+    Failure::said(ErrorCode::ReadOnly, terminal::READ_ONLY.clone())
 }
 
 pub(super) fn bad_request(reason: &str) -> Failure {
-    Failure::new(
-        ErrorCode::BadRequest,
-        format!("The message cannot be read: {reason}"),
-    )
+    Failure::said(ErrorCode::BadRequest, terminal::message_unreadable(reason))
 }

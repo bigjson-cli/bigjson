@@ -6,7 +6,7 @@ use bigjson_core::cond::ConditionError;
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::query::QueryError;
 
-use bigjson_text::Text;
+use bigjson_text::{Text, exporting, terminal};
 
 use crate::browse::shown_path;
 use crate::protocol::{self, TextRange};
@@ -44,10 +44,7 @@ impl Failure {
 
     /// For what comes in a later phase.
     pub(crate) fn not_yet() -> Self {
-        Self::new(
-            protocol::ErrorCode::Internal,
-            "This version of bigjson cannot do this yet.",
-        )
+        Self::said(protocol::ErrorCode::Internal, terminal::NOT_YET.clone())
     }
 
     /// Why an export that becomes a download failed. Its file lies in a folder
@@ -56,19 +53,19 @@ impl Failure {
     #[must_use]
     pub fn of_download(error: Error) -> Self {
         let not_written = |reason: &dyn Display| {
-            Self::new(
+            Self::said(
                 protocol::ErrorCode::WriteFailed,
-                format!("The download cannot be written: {reason}"),
+                exporting::download_not_written(reason),
             )
         };
         match error {
-            Error::NoSpace { .. } => Self::new(
+            Error::NoSpace { .. } => Self::said(
                 protocol::ErrorCode::NoSpace,
-                "There is not enough space for the download",
+                exporting::NO_SPACE_FOR_DOWNLOAD.clone(),
             ),
             Error::Write { reason, .. } => not_written(&reason),
             // Nobody is to be asked whether to replace it.
-            Error::Exists { .. } => not_written(&"its name is taken"),
+            Error::Exists { .. } => not_written(&exporting::NAME_TAKEN.as_str()),
             error => error.into(),
         }
     }
@@ -97,12 +94,14 @@ impl From<Error> for Failure {
 impl From<ConditionError> for Failure {
     fn from(error: ConditionError) -> Self {
         let span = error.span();
+        let (ConditionError::Syntax { message, .. } | ConditionError::Pattern { message, .. }) =
+            &error;
         Self {
             span: Some(TextRange {
                 start: span.start as u64,
                 end: span.end as u64,
             }),
-            ..Self::new(from_core(error.code()), error.to_string())
+            ..Self::said(from_core(error.code()), message.clone())
         }
     }
 }
@@ -116,7 +115,7 @@ impl From<QueryError> for Failure {
         });
         Self {
             span,
-            ..Self::new(from_core(error.code()), error.message)
+            ..Self::said(from_core(error.code()), error.message)
         }
     }
 }
@@ -150,7 +149,7 @@ fn from_core(code: ErrorCode) -> protocol::ErrorCode {
 mod tests {
     use bigjson_core::cond::compile;
     use bigjson_core::query::TextSpan;
-    use bigjson_text::Text;
+    use bigjson_text::{Text, exporting, files};
 
     use super::*;
 
@@ -168,7 +167,7 @@ mod tests {
             path: "a.jsonl".into(),
         });
         assert_eq!(failure.code, protocol::ErrorCode::NotFound);
-        assert_eq!(failure.message, "No file at a.jsonl");
+        assert_eq!(failure.message, files::not_found("a.jsonl").as_str());
         assert_eq!(failure.to_string(), failure.message);
         assert_eq!(failure.span, None);
     }
@@ -187,14 +186,11 @@ mod tests {
         assert_eq!(failure.code, protocol::ErrorCode::WriteFailed);
         assert_eq!(
             failure.message,
-            format!("{shown} cannot be written: the disk is gone")
+            files::cannot_be_written(shown, "the disk is gone").as_str()
         );
         let failure = Failure::from(Error::NoSpace { path: path.into() });
         assert_eq!(failure.code, protocol::ErrorCode::NoSpace);
-        assert_eq!(
-            failure.message,
-            format!("There is not enough space for {shown}")
-        );
+        assert_eq!(failure.message, files::no_space(shown).as_str());
     }
 
     #[test]
@@ -204,7 +200,7 @@ mod tests {
             (
                 Error::NoSpace { path: path() },
                 protocol::ErrorCode::NoSpace,
-                "There is not enough space for the download",
+                exporting::NO_SPACE_FOR_DOWNLOAD.clone(),
             ),
             (
                 Error::Write {
@@ -212,17 +208,17 @@ mod tests {
                     reason: std::io::Error::other("the disk is gone"),
                 },
                 protocol::ErrorCode::WriteFailed,
-                "The download cannot be written: the disk is gone",
+                exporting::download_not_written("the disk is gone"),
             ),
             (
                 Error::Exists { path: path() },
                 protocol::ErrorCode::WriteFailed,
-                "The download cannot be written: its name is taken",
+                exporting::download_not_written(exporting::NAME_TAKEN.as_str()),
             ),
             (
                 Error::Changed,
                 protocol::ErrorCode::Changed,
-                "The file changed since it was opened",
+                files::CHANGED.clone(),
             ),
         ] {
             let failure = Failure::of_download(error);

@@ -408,8 +408,7 @@ impl<'a> Lexer<'a> {
             // To read such a one can take more than a gigabyte.
             Err(queries::PATTERN_TOO_LARGE.clone())
         } else {
-            // `pattern.rs` gives its sentences as a `String` until l3c has moved them.
-            Pattern::new(&rest[1..body - 1], &rest[body..length]).map_err(Text::data)
+            Pattern::new(&rest[1..body - 1], &rest[body..length])
         };
         match read {
             Ok(pattern) => self.push(length, Lexical::Pattern(pattern)),
@@ -629,6 +628,8 @@ fn code(text: &str) -> Result<(u32, usize), usize> {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+
+    use bigjson_text::filters;
 
     use super::*;
 
@@ -900,8 +901,7 @@ mod tests {
             ("\"a\\\r\nb", line.clone(), "\"a\\", Some("word:b")),
             (
                 "/(/ / b",
-                // The words of `pattern.rs`, which l3c moves.
-                Text::data("This regular expression is not valid"),
+                filters::PATTERN_NOT_VALID.clone(),
                 "/(/",
                 Some("word:b"),
             ),
@@ -971,9 +971,12 @@ mod tests {
         let text = "/a/, /(/, /b/, /(/g, `${/c/}`, /d/";
         assert_eq!(
             all(text, &tokens(text)),
-            "pattern:/a/ symbol:, bad:/(/|/(/|This regular expression is not valid symbol:, \
-             left:/b/ symbol:, left:/(/g symbol:, characters:` symbol:${ left:/c/ symbol:} \
-             characters:` symbol:, left:/d/"
+            format!(
+                "pattern:/a/ symbol:, bad:/(/|/(/|{} symbol:, left:/b/ symbol:, left:/(/g \
+                 symbol:, characters:` symbol:${{ left:/c/ symbol:}} characters:` symbol:, \
+                 left:/d/",
+                filters::PATTERN_NOT_VALID.as_str()
+            )
         );
         // Another mistake stops nothing: there the rest still gets its colours.
         assert_eq!(

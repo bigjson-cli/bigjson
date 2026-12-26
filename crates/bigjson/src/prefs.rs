@@ -12,6 +12,7 @@ use bigjson_core::limits::{
     FILTER_HISTORY_MAX, MIB, QUERY_HISTORY_MAX, QUERY_MAX_BYTES, RECENT_FILES_MAX,
 };
 use bigjson_core::query;
+use bigjson_text::{Text, files, filters, queries};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
@@ -85,12 +86,8 @@ impl Store {
                 ..State::default()
             }),
         };
-        let failure = problem.map(|reason| {
-            Failure::new(
-                ErrorCode::Internal,
-                format!("Your settings cannot be read, so the defaults are used: {reason}"),
-            )
-        });
+        let failure = problem
+            .map(|reason| Failure::said(ErrorCode::Internal, files::settings_unreadable(reason)));
         (store, failure)
     }
 
@@ -132,11 +129,11 @@ impl Store {
     fn set_value(&self, change: &PrefsSet) -> Result<(), Failure> {
         // The protocol writes a change as its key and its value.
         let Ok(Value::Object(mut change)) = serde_json::to_value(change) else {
-            return Err(not_stored("it cannot be written as JSON"));
+            return Err(not_stored(&files::SETTING_NOT_JSON));
         };
         let (Some(Value::String(key)), Some(new)) = (change.remove("key"), change.remove("value"))
         else {
-            return Err(not_stored("it has no key and value"));
+            return Err(not_stored(&files::SETTING_NO_KEY));
         };
         self.change(&key, |_| new)
     }
@@ -220,7 +217,7 @@ impl Store {
         // A file that is there and cannot be read may be fine: it stays.
         stored
             .and_then(|()| self.write(&state.content))
-            .map_err(|error| not_stored(&error.to_string()))?;
+            .map_err(|error| not_stored(&Text::data(error)))?;
         state.unsaved.clear();
         state.unsaved_steps.clear();
         Ok(())
@@ -273,7 +270,7 @@ impl Store {
 /// `filter`.
 pub(crate) fn check_length(filter: &str) -> Result<(), Failure> {
     if filter.len() > FILTER_MAX_BYTES {
-        return Err(Failure::new(ErrorCode::Filter, "This filter is too long"));
+        return Err(Failure::said(ErrorCode::Filter, filters::TOO_LONG.clone()));
     }
     Ok(())
 }
@@ -285,7 +282,7 @@ pub(crate) fn check_length(filter: &str) -> Result<(), Failure> {
 /// `query`.
 pub(crate) fn check_query_length(text: &str) -> Result<(), Failure> {
     if text.len() as u64 > QUERY_MAX_BYTES {
-        return Err(Failure::new(ErrorCode::Query, "This query is too long"));
+        return Err(Failure::said(ErrorCode::Query, queries::TOO_LONG.clone()));
     }
     Ok(())
 }
@@ -373,14 +370,8 @@ impl List {
 
     fn is_full(self) -> Failure {
         match self {
-            Self::Filters => Failure::new(
-                ErrorCode::Filter,
-                "The filter history is full. Remove a starred filter first.",
-            ),
-            Self::Queries => Failure::new(
-                ErrorCode::Query,
-                "The query history is full. Remove a starred query first.",
-            ),
+            Self::Filters => Failure::said(ErrorCode::Filter, filters::HISTORY_FULL.clone()),
+            Self::Queries => Failure::said(ErrorCode::Query, queries::HISTORY_FULL.clone()),
         }
     }
 }
@@ -558,11 +549,8 @@ fn bytes_with_star(history: &[HistoryEntry]) -> usize {
     starred.map(|entry| entry.text.len()).sum()
 }
 
-fn not_stored(reason: &str) -> Failure {
-    Failure::new(
-        ErrorCode::Internal,
-        format!("The setting could not be stored: {reason}"),
-    )
+fn not_stored(reason: &Text) -> Failure {
+    Failure::said(ErrorCode::Internal, files::setting_not_stored(reason))
 }
 
 fn read(file: &Path) -> io::Result<Stored> {

@@ -14,6 +14,7 @@ use bigjson::server::testing::{
 use bigjson_core::limits::{PREVIEW_TEXT_MAX_BYTES, QUERY_MAX_BYTES};
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
+use bigjson_text::queries;
 use serde_json::{Value, json};
 use support::server::{
     LINES_PER_CHUNK, OpenAtEnd, OpenPassesAtEnd, Place, Server, chunks_of_lines, is_empty,
@@ -98,7 +99,7 @@ fn a_wrong_query_is_refused_before_a_file_is_made() {
             "Two columns have the name \"a.b\"",
             Some((2, 5)),
         ),
-        ("jsonl", &long, "This query is too long", None),
+        ("jsonl", &long, queries::TOO_LONG.as_str(), None),
     ] {
         let expected = span.map(|(start, end)| json!({ "start": start, "end": end }));
         let fields = on(&view, format, query);
@@ -803,7 +804,7 @@ fn a_query_is_analysed() {
     assert_eq!(labels(&answer)[..2], ["level", "user"]);
     let answer = analyzed(&mut tab, &file, all.clone(), "", "jsonl");
     assert_eq!(answer["error"], json!(null));
-    assert_eq!(labels(&answer)[0], "Start from the fields");
+    assert_eq!(labels(&answer)[0], queries::START_FROM_FIELDS.as_str());
     assert!(
         !labels(&analyzed(
             &mut tab,
@@ -818,7 +819,7 @@ fn a_query_is_analysed() {
     // Above the limit nobody looks at it, as in the demo.
     let long = format!("$.map(r => r){}", " ".repeat(QUERY_MOST));
     let answer = analyzed(&mut tab, &file, all, &long, "jsonl");
-    let error = json!({ "start": 0, "end": 0, "message": "This query is too long" });
+    let error = json!({ "start": 0, "end": 0, "message": queries::TOO_LONG.as_str() });
     assert_eq!((&answer["error"], &answer["tokens"]), (&error, &json!([])));
 
     // The members of an object have names. And without a profile there are no fields.

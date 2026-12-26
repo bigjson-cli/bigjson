@@ -1,0 +1,49 @@
+# Indexes of fields: why one cannot be made or kept.
+
+[not_in_a_session]
+kind = "error"
+code = "index_refused"
+text = "Indexes are kept in a session."
+
+[file_is_small]
+kind = "error"
+code = "index_refused"
+text = "This file is small: filters on it are fast without an index."
+
+[list_in_record]
+kind = "error"
+code = "index_refused"
+text = "A list inside a record cannot be indexed. Go back to the file."
+
+[file_not_in_session]
+kind = "error"
+code = "index_refused"
+text = "This file is not in the session, so its indexes have no place there."
+
+[too_many]
+kind = "error"
+code = "index_refused"
+text = "{max:plain} fields are indexed. Delete one to add another."
+
+[no_space]
+kind = "error"
+code = "no_space"
+text = "There is not enough space for the index"
+
+[cannot_be_written]
+kind = "error"
+code = "write_failed"
+text = "The index cannot be written: {reason:system}"
+
+[fault]
+kind = "error"
+code = "internal"
+text = "This is a fault of bigjson"
+
+[state_not_saved]
+kind = "reason"
+text = "the state of the indexed file was not saved yet"
+
+[folder_taken]
+kind = "reason"
+text = "a link or a file is in the place of its folder"

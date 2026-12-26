@@ -8,6 +8,7 @@ use std::sync::{Arc, MutexGuard};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{self, ChainError, Link, joined_text};
+use bigjson_text::stages;
 
 use super::chain::Chain;
 use super::requests::Context;
@@ -345,8 +346,8 @@ fn copy_of(within: Vec<StageFilter>) -> Result<String, Failure> {
         ..error.into()
     })?;
     if !is_one_filter(&text, |text| cond::compile(text).is_ok()) {
-        let message = "This chain is too long for one filter";
-        return Err(Failure::new(ErrorCode::Filter, message));
+        let message = stages::TOO_LONG_FOR_ONE_FILTER.clone();
+        return Err(Failure::said(ErrorCode::Filter, message));
     }
     Ok(text)
 }
