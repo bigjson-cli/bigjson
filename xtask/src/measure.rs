@@ -264,6 +264,7 @@ fn measure(args: &Args) -> Result<bool, Failed> {
         println!("{name}: begins");
         let taken = group(&bench);
         bench.clear()?;
+        bench.make_room();
         match taken {
             Ok(taken) => {
                 for row in &taken {
@@ -391,6 +392,14 @@ impl Bench {
             fs::remove_dir_all(&self.data).map_err(failed("the old data cannot be deleted"))?;
         }
         Ok(())
+    }
+
+    /// Takes every file out of memory, so that the one of the next group has room there.
+    /// Each group sees for itself where its file is, so it does not matter when this fails.
+    fn make_room(&self) {
+        for path in files_below(&self.folder).unwrap_or_default() {
+            let _ = cool(&path);
+        }
     }
 
     // ------------------------------------------------------------------- files
@@ -707,11 +716,13 @@ impl Bench {
         // Only a tab with a view on the container is told how the indexes go.
         page.view_all(&file, &json!([]))?;
         let of = json!({ "file": file["id"], "container": [], "fields": [name] });
-        let before = page.read_from_disk();
         let (mut reading, mut building, mut shares) = (Vec::new(), Vec::new(), Vec::new());
         let (mut memory, mut for_each) = (Vec::new(), Vec::new());
         let mut answered = vec![Vec::new(); field.answered.len()];
         for run in 0..self.runs {
+            // What the index before this one has written took room in memory.
+            warm(&path)?;
+            let before = page.read_from_disk();
             let read = page.count(&file, &json!([]), &(field.read)(run))?;
             if read.from_index > 0.0 {
                 return Err(Failed("an index had a part in the filter".to_owned()).into());
@@ -733,9 +744,9 @@ impl Bench {
             reading.push(read.took.as_secs_f64());
             building.push(built.as_secs_f64());
             shares.push(read.took.as_secs_f64() / built.as_secs_f64());
+            page.check_reads(before, size_of(&path)?, false)?;
             page.ask("index.delete", of.clone())?;
         }
-        page.check_reads(before, size_of(&path)?, false)?;
         let mut rows = vec![
             plain(format!("A filter that reads `{name}`"), "s", reading),
             plain(format!("Building the index on `{name}`"), "s", building),
