@@ -83,9 +83,9 @@
 13 web/src/demo/queries/lexer.ts
 42 web/src/demo/queries/parser.ts
 5 web/src/demo/queries/pattern.ts
-4 web/src/demo/queries/run.ts
+6 web/src/demo/queries/run.ts
 8 web/src/demo/queries/table.ts
-59 web/src/demo/query.ts
+60 web/src/demo/query.ts
 14 web/src/demo/server.ts
 26 web/src/demo/sessions.ts
 24 web/src/demo/stages.ts
