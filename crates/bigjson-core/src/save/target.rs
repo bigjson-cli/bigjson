@@ -572,8 +572,9 @@ pub(super) fn clear(target: &Path, system: System) {
 /// program ends. A lock that cannot be had, for whatever reason, means: leave it.
 #[cfg(unix)]
 fn delete_unused(path: &Path, system: System) {
-    // Some network drives give a lock only to those who may write.
-    let Ok(file) = OpenOptions::new().read(true).write(true).open(path) else {
+    // Some network drives give a lock only to those who may write. But the file can have got
+    // the bits of one that can only be read.
+    let Ok(file) = (system.open_to_append)(path).or_else(|_| File::open(path)) else {
         return;
     };
     if (system.try_lock)(&file).is_ok() {
@@ -982,6 +983,21 @@ mod tests {
         assert_eq!(fs::read_to_string(&left).expect("it stays"), "another");
         clear(&target, System::default());
         assert!(!left.exists() && link.is_symlink() && elsewhere.exists());
+    }
+
+    /// Its writer had given it the bits of a file that can only be read. Root opens it all
+    /// the same, so the refusal is made here.
+    #[test]
+    fn a_leftover_that_can_only_be_read_goes() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let left = folder.path().join(".a.bigjson-0123456789abcdef.tmp");
+        fs::write(&left, "left").expect("a file");
+        let system = System {
+            open_to_append: |_| Err(io::ErrorKind::PermissionDenied.into()),
+            ..System::default()
+        };
+        clear(&folder.path().join("a"), system);
+        assert!(!left.exists());
     }
 
     /// The files of the system can lie elsewhere, too. There, only one that has lost its
