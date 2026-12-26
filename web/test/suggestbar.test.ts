@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { Field, ProfileGetAnswer, Suggestion, SuggestionGroup } from '../src/protocol/index.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
+import * as suggested from '../src/texts/suggestions.ts';
 import { until } from './backend.ts';
 import { closePages, openPage } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -39,7 +41,8 @@ const conditions = () => chips().filter((chip) => !chip.classList.contains('more
 const textOf = (chip: Element) => chip.querySelector('.text')?.textContent;
 const estimateOf = (chip: Element) => chip.querySelector('.est')?.textContent;
 const shown = () => until(() => chips().length > 0, 'the chips');
-const popover = () => document.querySelector<HTMLElement>('.popover[aria-label="All suggestions"]');
+const popover = () =>
+  document.querySelector<HTMLElement>(`.popover[aria-label="${suggested.allSuggestions}"]`);
 const click = (element: Element | null | undefined, shiftKey = false) =>
   element?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey }));
 
@@ -63,8 +66,8 @@ it('at most fourteen, one group in turn', async () => {
     'a == 2',
     'missing(f2)',
   ]);
-  expect(chips().at(-1)?.textContent).toBe('More…');
-  expect(conditions()[0]?.title).toBe('Click to use, Shift-click to add with "and"');
+  expect(chips().at(-1)?.textContent).toBe(suggested.moreSuggestions);
+  expect(conditions()[0]?.title).toBe(filterBar.clickToUse);
 });
 
 it('more shows all by group', async () => {
@@ -73,9 +76,9 @@ it('more shows all by group', async () => {
   click(chips().at(-1));
   const sections = [...(popover()?.querySelectorAll('section') ?? [])];
   expect(sections.map((section) => section.querySelector('h3')?.textContent)).toEqual([
-    'Values',
-    'Missing fields',
-    'Broken lines',
+    suggested.values,
+    suggested.missingFields,
+    suggested.brokenLines,
   ]);
   expect(sections.map((section) => section.querySelectorAll('button.example').length)).toEqual([12, 3, 1]);
   // The arrow keys walk them.
@@ -122,9 +125,9 @@ it('the strip folds and stays folded', async () => {
     fold.getAttribute('aria-expanded'),
     fold.title,
   ];
-  expect(state()).toEqual([false, 'true', 'Hide suggestions']);
+  expect(state()).toEqual([false, 'true', suggested.hideSuggestions]);
   fold.click();
-  expect(state()).toEqual([true, 'false', 'Show suggestions']);
+  expect(state()).toEqual([true, 'false', suggested.showSuggestions]);
   await until(() => backend.count('prefs.set') === 1, 'the preference');
   expect(backend.requests('prefs.set')[0]).toMatchObject({ key: 'stripFolded', value: true });
   expect(session.isStripFolded).toBe(true);
@@ -142,13 +145,13 @@ it('the strip folds and stays folded', async () => {
 it('an object offers to zoom', async () => {
   const { session } = await openPage({ samples: [orders] });
   await shown();
-  const zooms = () => chips().filter((chip) => chip.textContent?.endsWith('Zoom in'));
+  const zooms = () => chips().filter((chip) => chip.textContent?.endsWith(suggested.zoomIn));
   const members = session.place?.profile?.members?.filter(
     ({ type }) => type === 'array' || type === 'object',
   );
   expect(members?.length).toBeGreaterThan(0);
   expect(zooms().map((chip) => [textOf(chip), estimateOf(chip)])).toEqual(
-    members?.map(({ key, children }) => [key, `${children?.toLocaleString('en-US')} items · Zoom in`]),
+    members?.map(({ key, children }) => [key, suggested.itemsZoomIn(children ?? 0)]),
   );
   // The suggestions come after them.
   const others = conditions().filter((chip) => !zooms().includes(chip));
@@ -163,7 +166,7 @@ it('waits for the sample', async () => {
   await openPage({ samples: [few()] }, (backend) => {
     backend.reply = ({ op }) => (op === 'profile.get' ? 'hold' : undefined);
   });
-  expect($('chips').textContent).toBe('Reading a sample…');
+  expect($('chips').textContent).toBe(suggested.readingSample);
 });
 
 it('a chip is applied, with shift added', async () => {
@@ -198,7 +201,7 @@ it('very many suggestions are cut', async () => {
   expect(set).toHaveBeenLastCalledWith(long);
   click(chips().at(-1));
   expect(popover()?.querySelectorAll('button.example')).toHaveLength(1_000);
-  expect(popover()?.textContent).toContain('99,001 more are not listed.');
+  expect(popover()?.textContent).toContain(suggested.notListed(99_001));
 });
 
 it('every group has its share of the popover', async () => {
@@ -219,10 +222,10 @@ it('every group has its share of the popover', async () => {
       section.querySelectorAll('button.example').length,
     ]),
   ).toEqual([
-    ['Values', 499],
-    ['Missing fields', 2],
-    ['Numbers', 498],
-    ['Broken lines', 1],
+    [suggested.values, 499],
+    [suggested.missingFields, 2],
+    [suggested.numbers, 498],
+    [suggested.brokenLines, 1],
   ]);
-  expect(popover()?.textContent).toContain('104,003 more are not listed.');
+  expect(popover()?.textContent).toContain(suggested.notListed(104_003));
 });

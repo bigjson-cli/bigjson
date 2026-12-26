@@ -1,0 +1,69 @@
+# The dialog `Storage`.
+
+[unused_indexes]
+kind = "label"
+text = "Indexes not used for 30 days"
+
+[cache_without_session]
+kind = "label"
+text = "Index cache of files without a session"
+
+[copies_outside]
+kind = "label"
+text = "Copies outside of sessions"
+
+[adding_up]
+kind = "status"
+text = "Adding up…"
+
+[sessions]
+kind = "label"
+text = "Sessions"
+
+[clear]
+kind = "action"
+text = "Clear"
+
+[title]
+kind = "title"
+text = "Storage"
+
+[delete_copies_title]
+kind = "question"
+text = "Delete the copies ({size:bytes})?"
+
+[delete_copies_warning]
+kind = "warning"
+text = "Copies of dropped files are deleted. Your own files stay as they are."
+
+[freed]
+kind = "notification"
+text = "Freed {size:bytes}"
+
+[clearing]
+kind = "status"
+text = "Clearing…"
+
+[delete_session]
+kind = "action"
+text = "Delete…"
+
+[open_session]
+kind = "action"
+text = "Open"
+
+[row_indexes]
+kind = "label"
+text = "indexes {size}"
+
+[row_copies]
+kind = "label"
+text = "copies {size}"
+
+[field_indexes]
+kind = "label"
+text = "Indexes on fields: {used:bytes} of {max:bytes}"
+
+[in_folder]
+kind = "label"
+text = "In {path}"
