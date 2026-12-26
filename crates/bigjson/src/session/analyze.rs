@@ -17,9 +17,10 @@ use crate::failure::Failure;
 use crate::files::{Files, Track, convert};
 use crate::prefs::check_length;
 use crate::protocol::{
-    Analyze, AnalyzeAnswer, Completion, CompletionKind, ErrorCode, FilterError, Token, TokenKind,
+    Analyze, AnalyzeAnswer, Completion, CompletionKind, ContainerPath, ErrorCode, FileId,
+    FilterError, Token, TokenKind,
 };
-use crate::server::work::{Typed, Work};
+use crate::server::work::{Kind, Typed, Work};
 
 /// The most tokens in an answer. What stands behind them has no colour. No
 /// person types such a text, and its tokens would need more than a message.
@@ -34,16 +35,29 @@ pub(super) async fn answer(context: &Context, request: Analyze) -> Result<(), Fa
     work_off(&app.files, &app.work, &context.tab, &context.call, request).await
 }
 
-/// Ends when the request is answered, when a newer one has come, or when the tab
-/// is gone.
-async fn work_off(
+pub(super) async fn work_off(
     files: &Files,
     work: &Work,
     tab: &Tab,
     call: &Call,
     request: Analyze,
 ) -> Result<(), Failure> {
-    let typed = work.typed(tab.id, call.id());
+    let typed = work.typed(tab.id, Kind::Filter, call.id());
+    let answer = async {
+        let answer = analysed(files, work, &typed, call, request).await?;
+        tab.answer(call, &answer);
+        Ok(())
+    };
+    until_replaced(&typed, call, answer).await
+}
+
+/// Ends when the request is answered, when a newer one has come, or when the tab
+/// is gone.
+pub(super) async fn until_replaced(
+    typed: &Typed,
+    call: &Call,
+    answer: impl Future<Output = Result<(), Failure>>,
+) -> Result<(), Failure> {
     tokio::select! {
         biased;
         () = call.ended() => Ok(()),
@@ -52,10 +66,7 @@ async fn work_off(
             call.cancel.cancel();
             Err(Error::Cancelled.into())
         }
-        answer = analysed(files, work, &typed, call, request) => {
-            tab.answer(call, &answer?);
-            Ok(())
-        }
+        answered = answer => answered,
     }
 }
 
@@ -67,7 +78,7 @@ async fn analysed(
     request: Analyze,
 ) -> Result<AnalyzeAnswer, Failure> {
     check_length(&request.text)?;
-    let track = track(files, work, call, &request).await?;
+    let track = track(files, work, call, request.file, &request.container).await?;
     let files = files.clone();
     typed
         .run(move || {
@@ -81,22 +92,19 @@ async fn analysed(
 
 /// The container that the request names. A tab has one such request at a time,
 /// so this takes no turn of the tab, which a record could need.
-async fn track(
+pub(super) async fn track(
     files: &Files,
     work: &Work,
     call: &Call,
-    request: &Analyze,
+    file: FileId,
+    path: &ContainerPath,
 ) -> Result<Arc<Track>, Failure> {
-    let file = files.get(request.file)?;
-    if request.container.0.is_empty() {
+    let file = files.get(file)?;
+    if path.0.is_empty() {
         // It is there: nothing is read.
-        return file.track(&request.container, &call.cancel);
+        return file.track(path, &call.cancel);
     }
-    let (of, path, cancel) = (
-        Arc::clone(&file),
-        request.container.clone(),
-        call.cancel.clone(),
-    );
+    let (of, path, cancel) = (Arc::clone(&file), path.clone(), call.cancel.clone());
     let track = work.run(&work.records, move || of.track(&path, &cancel));
     let track = track.await?;
     if let Err(failure) = &track
@@ -108,17 +116,30 @@ async fn track(
 }
 
 fn converted(analysis: Analysis) -> AnalyzeAnswer {
-    let tokens = analysis.tokens.iter().take(TOKENS_MAX).map(|token| Token {
+    AnalyzeAnswer {
+        tokens: tokens(&analysis.tokens),
+        error: analysis.error.map(|error| FilterError {
+            start: error.span().start as u64,
+            end: error.span().end as u64,
+            message: error.to_string(),
+        }),
+        completions: completions(analysis.completions),
+    }
+}
+
+/// As many as may be in an answer.
+pub(super) fn tokens(tokens: &[cond::Token]) -> Vec<Token> {
+    let tokens = tokens.iter().take(TOKENS_MAX).map(|token| Token {
         start: token.span.start as u64,
         end: token.span.end as u64,
         kind: token_kind(token.kind),
     });
-    let error = analysis.error.map(|error| FilterError {
-        start: error.span().start as u64,
-        end: error.span().end as u64,
-        message: error.to_string(),
-    });
-    let completions = analysis.completions.into_iter().map(|offer| Completion {
+    tokens.collect()
+}
+
+/// As many as may be in an answer.
+pub(super) fn completions(completions: Vec<cond::Completion>) -> Vec<Completion> {
+    let completions = completions.into_iter().map(|offer| Completion {
         label: offer.label,
         kind: completion_kind(offer.kind),
         detail: offer.detail,
@@ -126,11 +147,7 @@ fn converted(analysis: Analysis) -> AnalyzeAnswer {
         from: offer.replace.start as u64,
         to: offer.replace.end as u64,
     });
-    AnalyzeAnswer {
-        tokens: tokens.collect(),
-        error,
-        completions: convert::first_that_fit(completions, COMPLETIONS_MAX_BYTES).0,
-    }
+    convert::first_that_fit(completions, COMPLETIONS_MAX_BYTES).0
 }
 
 fn token_kind(kind: cond::TokenKind) -> TokenKind {
@@ -182,7 +199,6 @@ mod tests {
     use super::*;
     use crate::browse::Access;
     use crate::folders::Folders;
-    use crate::protocol::{ContainerPath, FileId};
     use crate::server::testing::{Hooks, runtime};
 
     /// The same as in the tests of the server.
@@ -391,6 +407,8 @@ mod tests {
             (cond::TokenKind::Regex, "regex"),
             (cond::TokenKind::Operator, "op"),
             (cond::TokenKind::Punctuation, "punct"),
+            (cond::TokenKind::Name, "name"),
+            (cond::TokenKind::Comment, "comment"),
             (cond::TokenKind::Error, "error"),
         ];
         for (kind, name) in tokens {
@@ -403,6 +421,8 @@ mod tests {
             (cond::CompletionKind::Operator, "operator"),
             (cond::CompletionKind::Value, "value"),
             (cond::CompletionKind::Type, "type"),
+            (cond::CompletionKind::Method, "method"),
+            (cond::CompletionKind::Query, "query"),
         ];
         for (kind, name) in offers {
             assert_eq!(json!(completion_kind(kind)), name);

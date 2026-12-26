@@ -563,14 +563,6 @@ fn requests_of_later_phases_are_refused() {
     let id = file["id"].clone();
     let action = json!({ "op": "delete" });
     let change = json!({ "kind": "delete", "container": [], "id": "0" });
-    let view = tab.view(&file)["id"].clone();
-    let target = server.path("new.jsonl");
-    // Ignored, such a field would give the wrong file without a word.
-    let export = |field: &str, value: Value| {
-        let mut fields = json!({ "view": view, "format": "jsonl", "path": target });
-        fields[field] = value;
-        fields
-    };
     for (op, fields) in [
         ("change.add", json!({ "file": id, "change": change })),
         ("change.undo", json!({ "file": id })),
@@ -583,19 +575,6 @@ fn requests_of_later_phases_are_refused() {
         ("save", json!({ "file": id })),
         ("save.as", json!({ "file": id, "path": "b.jsonl" })),
         ("schema.infer", json!({ "file": id, "container": [] })),
-        (
-            "query.analyze",
-            json!({ "file": id, "container": [], "text": "$", "cursor": 1 }),
-        ),
-        ("export.preview", json!({ "view": view, "format": "jsonl" })),
-        ("export", export("format", json!("csv"))),
-        ("export", export("format", json!("tsv"))),
-        ("export", export("query", json!("$.map(r => r)"))),
-        ("export", export("query", json!("$"))),
-        ("export", export("missing", json!("omit"))),
-        ("export", export("missing", json!({ "value": "null" }))),
-        ("export", export("guard", json!(true))),
-        ("export", export("excel", json!(true))),
     ] {
         let request = tab.send(op, fields);
         let error = tab.answer(request);
@@ -605,7 +584,6 @@ fn requests_of_later_phases_are_refused() {
             "This version of bigjson cannot do this yet."
         );
     }
-    assert!(!target.exists());
 }
 
 /// The fields of sessions and of indexes on fields are left out, not `null` or 0.

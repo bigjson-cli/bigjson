@@ -49,6 +49,8 @@ pub struct Hooks {
     pub flush_gate: Option<Gate>,
     /// A download that is written waits here before it is offered.
     pub offer_gate: Option<Gate>,
+    /// Counts the records that previews have begun to work on.
+    pub previewed: Option<Arc<AtomicUsize>>,
     /// Changes on disk are noticed only when the page gets the focus.
     pub no_watcher: bool,
     /// A panic in it is a panic in the work of the request.
@@ -58,7 +60,7 @@ pub struct Hooks {
     pub upload_pause_max: Option<Duration>,
     /// How long the browser may take nothing of a download.
     pub download_pause_max: Option<Duration>,
-    /// Decides when the open session is written.
+    /// Decides when the open session is written, and when the time of a preview is over.
     pub clock: Option<Clock>,
     /// The system gives no more handles for files than these.
     pub handles: Option<Handles>,
@@ -170,6 +172,18 @@ pub fn waiting_for_profiles(server: &Running) -> usize {
 #[must_use]
 pub fn lists_told(server: &Running) -> u64 {
     server.app.files.hub().lists_told()
+}
+
+/// How many threads look at records for previews.
+#[must_use]
+pub fn running_previews(server: &Running) -> usize {
+    server.app.work.previewing()
+}
+
+/// How many exports have their query compiled, those that run included.
+#[must_use]
+pub fn planned_exports(server: &Running) -> usize {
+    server.app.work.planned()
 }
 
 /// How many files are being opened or read again.

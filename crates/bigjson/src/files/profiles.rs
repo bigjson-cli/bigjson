@@ -43,6 +43,9 @@ pub(crate) struct ProfileState {
     /// The `profile.get` that wait for the first one. Taken out in the step that
     /// sets `latest`, because a page either gets an answer or an event.
     waiting: Vec<Waiting>,
+    /// Those that wait for a profile that is not provisional. Taken out when there is
+    /// one, and when none will come.
+    waiting_for_final: Vec<oneshot::Sender<Result<(), Failure>>>,
     /// Held while an answer is written and put in line, and while the pages are
     /// told of a new profile. So no old profile arrives after the news of a
     /// better one, and the hub is not held for a long answer.
@@ -52,7 +55,8 @@ pub(crate) struct ProfileState {
 /// A `profile.get` that waits. It is told whether there is a profile now, and
 /// then answers for itself.
 struct Waiting {
-    tab: u64,
+    /// `None` for a preview: its tab hears of the profile by the event.
+    tab: Option<u64>,
     news: oneshot::Sender<Result<(), Failure>>,
 }
 
@@ -92,7 +96,8 @@ fn is_outdated(then: u64, now: u64, is_small: bool) -> bool {
 impl ProfileState {
     pub fn waiting(&self) -> usize {
         let all = self.waiting.iter();
-        all.filter(|waiting| !waiting.news.is_closed()).count()
+        all.filter(|waiting| waiting.tab.is_some() && !waiting.news.is_closed())
+            .count()
     }
 
     fn latest(&mut self, container: &dyn Container) -> Option<&Latest> {
@@ -139,7 +144,7 @@ impl Files {
         let (tab, call) = (Arc::clone(tab), Arc::clone(call));
         self.shared.runtime.spawn(async move {
             let work = async {
-                files.first_profile(&tab, &job).await?;
+                files.first_profile(Some(tab.id), &job).await?;
                 files.send_profile(&tab, &call, &job).await
             };
             tokio::select! {
@@ -153,7 +158,7 @@ impl Files {
     }
 
     /// Returns when there is a profile.
-    async fn first_profile(&self, tab: &Tab, job: &Arc<Job>) -> Result<(), Failure> {
+    async fn first_profile(&self, tab: Option<u64>, job: &Arc<Job>) -> Result<(), Failure> {
         let news = {
             let mut state = lock(&job.profile);
             if state.latest.is_some() {
@@ -162,10 +167,7 @@ impl Files {
             let (sender, news) = oneshot::channel();
             // Those that were stopped.
             state.waiting.retain(|waiting| !waiting.news.is_closed());
-            state.waiting.push(Waiting {
-                tab: tab.id,
-                news: sender,
-            });
+            state.waiting.push(Waiting { tab, news: sender });
             news
         };
         self.start_profile(job);
@@ -219,13 +221,74 @@ impl Files {
     }
 }
 
+impl Files {
+    /// The profile that is there at this moment, or the first one, which can be
+    /// provisional.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be taken, and `not_open` when the file is closed.
+    pub(crate) async fn some_profile(&self, track: &Track) -> Result<Arc<Profile>, Failure> {
+        self.first_profile(None, track.job()).await?;
+        // Nobody takes a profile away.
+        self.latest_profile(track).ok_or_else(internal)
+    }
+
+    /// The profile of a container that holds all that a sample can: waits while it is
+    /// taken, and for the better one when the first is provisional. That can take as
+    /// long as the index of the container.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be taken, also why the index has ended early, and `not_open` when
+    /// the file is closed.
+    pub(crate) async fn final_profile(&self, track: &Track) -> Result<Arc<Profile>, Failure> {
+        let job = track.job();
+        let news = {
+            let mut state = lock(&job.profile);
+            if let Some(latest) = state.latest(job.container())
+                && !latest.profile.provisional
+            {
+                return Ok(Arc::clone(&latest.profile));
+            }
+            let (sender, news) = oneshot::channel();
+            // Those that were stopped.
+            state.waiting_for_final.retain(|other| !other.is_closed());
+            state.waiting_for_final.push(sender);
+            // Also when the better one has failed: this is a new attempt.
+            if !state.is_running {
+                self.run_profile(job, &mut state);
+            }
+            news
+        };
+        news.await.map_err(|_| internal())??;
+        self.latest_profile(track).ok_or_else(internal)
+    }
+
+    /// Why the index of a container has ended early, if it has: what waits for it on a
+    /// thread waits in vain then. One that was thrown away runs again after this.
+    pub(crate) fn index_failure(&self, track: &Track) -> Option<Failure> {
+        let failure = track.job().failure();
+        if failure.is_none() {
+            track.job().keep_indexing(self);
+        }
+        failure
+    }
+}
+
 async fn run(files: Files, job: Arc<Job>) {
     let result = take_all(&files, &job).await;
-    let waiting = {
+    let (waiting, waiting_for_final) = {
         let mut state = lock(&job.profile);
         state.is_running = false;
-        std::mem::take(&mut state.waiting)
+        (
+            std::mem::take(&mut state.waiting),
+            std::mem::take(&mut state.waiting_for_final),
+        )
     };
+    for waiting in waiting_for_final {
+        let _ = waiting.send(result.clone());
+    }
     // Whoever still waits has waited for a profile that does not come. The next
     // `profile.get` tries again.
     let Err(failure) = result else {
@@ -318,7 +381,7 @@ async fn store(files: &Files, job: &Job, latest: Latest) -> bool {
     for waiting in waiting {
         // One that was stopped has had its last message.
         if waiting.news.send(Ok(())).is_ok() {
-            answered.push(waiting.tab);
+            answered.extend(waiting.tab);
         }
     }
     hub.tell_all_but(&job.profile_ready(), &answered);
@@ -327,7 +390,104 @@ async fn store(files: &Files, job: &Job, latest: Latest) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use bigjson_core::cancel::Cancel;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tokio::time::timeout;
+
     use super::*;
+    use crate::browse::Access;
+    use crate::folders::Folders;
+    use crate::server::testing::{Gate, Hooks, runtime};
+    use crate::server::work::Work;
+
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// The first profile is provisional, the second one fails, and the third one waits.
+    #[test]
+    fn the_better_profile_is_waited_for() {
+        let runtime = runtime().expect("a runtime");
+        let gate = Gate::new();
+        runtime.block_on(async {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let path = folder.path().join("a.jsonl");
+            std::fs::write(&path, "1\n").expect("it is written");
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let taken = AtomicUsize::new(0);
+            let third = gate.clone();
+            let hooks = Hooks {
+                no_watcher: true,
+                profile: Some(Arc::new(move |_, cancel| {
+                    let at = taken.fetch_add(1, Ordering::SeqCst);
+                    if at == 1 {
+                        return Err(Error::Fault);
+                    }
+                    if at >= 3 {
+                        third.wait(cancel);
+                    }
+                    Ok(Profile {
+                        provisional: at != 3,
+                        sampled: at as u64,
+                        ..Profile::default()
+                    })
+                })),
+                ..Hooks::default()
+            };
+            let files = Files::new(folders, access, false, Work::new(), hooks);
+            let file = files.open(&path, None).expect("it opens");
+            let track = file.track(&crate::protocol::ContainerPath(Vec::new()), &Cancel::new());
+            let track = track.expect("a container");
+
+            let failed = timeout(PATIENCE, files.final_profile(&track)).await;
+            let failed = failed.expect("in time");
+            assert_eq!(failed.err(), Some(Failure::from(Error::Fault)));
+            // The provisional one stays, and is no answer. Another attempt is.
+            assert!(files.latest_profile(&track).expect("the first").provisional);
+            let mut waits = Box::pin(files.final_profile(&track));
+            let until = std::time::Instant::now() + PATIENCE;
+            while gate.waiting() == 0 {
+                assert!((&mut waits).now_or_never().is_none());
+                assert!(std::time::Instant::now() < until, "no other attempt");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            gate.open();
+            let last = timeout(PATIENCE, waits).await.expect("in time");
+            let last = last.expect("a profile");
+            assert_eq!((last.provisional, last.sampled), (false, 3));
+            files.stop();
+        });
+        gate.open();
+    }
+
+    #[test]
+    fn whoever_waits_hears_that_the_file_is_closed() {
+        let runtime = runtime().expect("a runtime");
+        let gate = Gate::new();
+        runtime.block_on(async {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let path = folder.path().join("a.jsonl");
+            std::fs::write(&path, "1\n").expect("it is written");
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let hooks = Hooks {
+                no_watcher: true,
+                index_gate: Some(gate.clone()),
+                ..Hooks::default()
+            };
+            let files = Files::new(folders, access, false, Work::new(), hooks);
+            let file = files.open(&path, None).expect("it opens");
+            let mut waits = Box::pin(files.final_profile(&file.root));
+            assert!((&mut waits).now_or_never().is_none());
+            files.close(file.id()).expect("it is open");
+            let failed = tokio::time::timeout(PATIENCE, waits)
+                .await
+                .expect("in time");
+            let code = failed.err().map(|failure| failure.code);
+            assert_eq!(code, Some(crate::protocol::ErrorCode::NotOpen));
+            files.stop();
+        });
+    }
 
     /// Every record of a file can be read although it has hundreds of megabytes.
     #[test]

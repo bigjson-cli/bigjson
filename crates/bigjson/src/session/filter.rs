@@ -10,9 +10,7 @@ use bigjson_core::cond::{self, Condition, Content, MetaField, Subject};
 use bigjson_core::container::{Chunk, Container, Direction, Walk};
 use bigjson_core::error::Error;
 use bigjson_core::limits::PROGRESS_EVENTS_PER_SECOND;
-use bigjson_core::pass::{
-    Answered, Candidate, Count, Filtered, InOrder, News, RecordTest, Search, Verdict,
-};
+use bigjson_core::pass::{Answered, Candidate, Count, Filtered, News, RecordTest, Search, Verdict};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 
@@ -57,7 +55,7 @@ fn is_space(character: char) -> bool {
 }
 
 /// A filter that compiles.
-pub(super) struct CompiledFilter {
+pub(crate) struct CompiledFilter {
     /// Two filters with one name give the same results.
     name: String,
     condition: Placed,
@@ -185,6 +183,10 @@ fn highlight(highlight: &cond::Highlight) -> Highlight {
 
 /// The filter of an open view.
 pub(crate) struct Filter {
+    /// These three name its pass: see [`again`](Self::again).
+    name: String,
+    test: Arc<ByCondition>,
+    rev: u64,
     highlights: Vec<Highlight>,
     /// See [`View::unindexed`](crate::protocol::View::unindexed).
     unindexed: Vec<String>,
@@ -206,7 +208,7 @@ pub(crate) struct Filter {
 /// The condition is dropped after `pass`, which stops the pass if nobody else needs
 /// it. The other way round, a thread at work would miss the condition in a pass that
 /// nobody has stopped: a fault, and the result would not be kept.
-pub(super) struct Held<T> {
+pub(crate) struct Held<T> {
     pub pass: T,
     condition: Placed,
     in_use: InUse,
@@ -227,7 +229,11 @@ enum Told {
 
 impl Filter {
     /// Opens a pass. The caller then starts the index of the container.
-    pub(super) fn open(
+    ///
+    /// # Errors
+    ///
+    /// Those of [`PassThreads::open`](crate::files::PassThreads::open).
+    pub(crate) fn open(
         files: &Files,
         track: &Arc<Track>,
         filter: CompiledFilter,
@@ -252,14 +258,18 @@ impl Filter {
         });
         let passes = files.passes();
         let test = Arc::new(ByCondition::new(&condition, files.reader_for(track)));
+        let asked = Arc::<ByCondition>::clone(&test);
         let unindexed = files.unindexed(track, condition.condition().reads());
         let failures_before = track.index_failures();
         let held = Held {
-            pass: passes.open(track, &name, test, rev, tell)?,
+            pass: passes.open(track, &name, asked, rev, tell)?,
             condition,
             in_use: passes.hold(),
         };
         Ok(Self {
+            name,
+            test,
+            rev,
             highlights,
             unindexed,
             failures_before,
@@ -320,18 +330,41 @@ impl Filter {
         self.part(|filtered| filtered.search(from, direction, inclusive))
     }
 
-    /// All matches. They can be asked for also after the view has ended.
-    pub(super) fn in_order(&self) -> Result<Held<InOrder>, Failure> {
-        self.part(Filtered::in_order)
+    /// Its pass once more, and the test, for somebody who goes on when the view has
+    /// ended. He needs no count, so the pass tests for him only what he asks for. One
+    /// that has failed begins anew. The caller then starts the index of the container.
+    ///
+    /// # Errors
+    ///
+    /// `not_open` when the view has ended; those of
+    /// [`PassThreads::open`](crate::files::PassThreads::open).
+    pub(crate) fn again(
+        &self,
+        files: &Files,
+        track: &Arc<Track>,
+    ) -> Result<(Held<Filtered>, Arc<dyn RecordTest>), Failure> {
+        // Not under the lock: opening a pass can end others.
+        let (condition, in_use) = {
+            let held = lock(&self.held);
+            let held = held.as_ref().ok_or_else(|| not_open("list"))?;
+            (held.condition.clone(), held.in_use.clone())
+        };
+        let test: Arc<dyn RecordTest> = Arc::<ByCondition>::clone(&self.test);
+        let asked = Arc::clone(&test);
+        let passes = files.passes();
+        let pass = passes.open(track, &self.name, asked, self.rev, Arc::new(|| ()))?;
+        pass.stop_counting();
+        let held = Held {
+            pass,
+            condition,
+            in_use,
+        };
+        Ok((held, test))
     }
 
     /// Changes when a search may have a new answer.
     pub(super) fn news(&self) -> watch::Receiver<()> {
         self.news.clone()
-    }
-
-    pub(super) fn failures_before(&self) -> u64 {
-        self.failures_before
     }
 
     /// Why its pass, or a question about it, has failed.

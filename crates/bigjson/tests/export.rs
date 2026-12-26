@@ -4,14 +4,18 @@
 mod support;
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bigjson::server::testing::{Gate, Hooks, PassGate, load};
+use bigjson::server::testing::{Gate, Hooks, PassGate, load, planned_exports};
 use bigjson_core::limits::MIB;
-use bigjson_core::profile::Profile;
+use bigjson_core::path::{FieldPath, FieldStep};
+use bigjson_core::profile::{Field, Profile, SeenType};
 use serde_json::{Value, json};
+use support::indexes::{LOGS_PER_CHUNK, gated, index, logs, pass_threads, with_logs};
 use support::server::{
     LINES_PER_CHUNK, OpenAtEnd, OpenPassesAtEnd, Place, Server, chunks_of_lines, is_empty,
     numbered_lines, wait_until,
@@ -314,7 +318,7 @@ fn an_export_as_a_download() {
             "my.data.filtered.json",
             "[\n{\"n\":8},\n{\"n\":9}\n]\n",
         ),
-        (&all, "jsonl", "my.data.jsonl", &numbered_lines(9)),
+        (&all, "jsonl", "my.data.export.jsonl", &numbered_lines(9)),
     ] {
         let fields = json!({ "view": view["id"], "format": format });
         let answer = tab.ask("export", fields);
@@ -599,4 +603,722 @@ fn a_large_export_is_complete() {
     let text = fs::read_to_string(server.path("out/b.jsonl")).expect("a file");
     let wanted: String = (0..200).step_by(2).map(line).collect();
     assert!(text == wanted, "it is not what was asked for");
+}
+
+// ------------------------------------------------------------------ with a query
+
+/// The same fields and a query.
+fn with(mut fields: Value, query: &str) -> Value {
+    fields["query"] = query.into();
+    fields
+}
+
+/// Exports without a path, and gives the answer, what the browser calls the file, and its
+/// bytes.
+fn downloaded(server: &Server, tab: &mut Tab, view: &Value, fields: Value) -> (Value, String) {
+    let mut fields = fields;
+    fields["view"] = view["id"].clone();
+    let answer = tab.ask("export", fields);
+    let id = answer["download"].as_str().expect("an id");
+    let download = server.get(&format!("/download/{id}"), &[&server.own_cookie()]);
+    assert_eq!(download.status, 200);
+    let text = String::from_utf8(download.body.clone()).expect("UTF-8");
+    (answer, text)
+}
+
+fn numbers(answer: &Value) -> [&Value; 3] {
+    [&answer["records"], &answer["skipped"], &answer["failed"]]
+}
+
+#[test]
+fn a_query_writes_its_outputs() {
+    let content =
+        "{\"n\":1,\"s\":\"a,b\"}\n{\"n\":2,\"s\":\"=x\"}\n{\"n\":3\n{\"n\":4,\"s\":\"t\\tu\"}\n";
+    let (server, mut tab, file) = opened("a.jsonl", content, hooks());
+    let view = tab.filter(&file, "n > 1 or not $valid");
+    let query = "$.map(r => ({n: r.n, s: r.s}))";
+    for (format, expected) in [
+        (
+            "jsonl",
+            "{\"n\":2,\"s\":\"=x\"}\n{\"n\":4,\"s\":\"t\\tu\"}\n",
+        ),
+        (
+            "json",
+            "[\n{\"n\":2,\"s\":\"=x\"},\n{\"n\":4,\"s\":\"t\\tu\"}\n]\n",
+        ),
+        ("csv", "n,s\r\n2,'=x\r\n4,t\tu\r\n"),
+        ("tsv", "n\ts\n2\t'=x\n4\tt\\tu\n"),
+    ] {
+        let path = format!("out/a.{format}");
+        let answer = tab.ask("export", with(to(&view, format, &path), query));
+        let path = server.path(&path);
+        assert_eq!(answer["path"], bigjson::browse::shown_path(&path));
+        assert_eq!(numbers(&answer), [&json!(2), &json!(1), &json!(0)]);
+        assert_eq!(answer.get("firstFailed"), None);
+        assert_eq!(fs::read_to_string(path).expect("a file"), expected);
+
+        let fields = json!({ "format": format, "query": query });
+        let (answer, text) = downloaded(&server, &mut tab, &view, fields);
+        assert_eq!(numbers(&answer), [&json!(2), &json!(1), &json!(0)]);
+        assert_eq!(text, expected);
+    }
+    assert_eq!(unfinished(&server.path("out")), 0);
+}
+
+#[test]
+fn every_setting_reaches_the_file() {
+    let content = "{\"a\":1,\"t\":\"=1\"}\n{\"t\":\"x\"}\n";
+    let (server, mut tab, file) = opened("a.jsonl", content, hooks());
+    let view = tab.view(&file);
+    let query = "$.map(r => ({a: r.a, t: r.t}))";
+    for (settings, expected) in [
+        (
+            json!({ "format": "jsonl", "missing": "omit" }),
+            "{\"a\":1,\"t\":\"=1\"}\n{\"t\":\"x\"}\n",
+        ),
+        (
+            json!({ "format": "jsonl", "missing": { "value": "null" } }),
+            "{\"a\":1,\"t\":\"=1\"}\n{\"a\":null,\"t\":\"x\"}\n",
+        ),
+        (
+            json!({ "format": "jsonl", "missing": { "value": " [1.0] " } }),
+            "{\"a\":1,\"t\":\"=1\"}\n{\"a\":[1.0],\"t\":\"x\"}\n",
+        ),
+        (json!({ "format": "csv" }), "a,t\r\n1,'=1\r\n,x\r\n"),
+        (
+            json!({ "format": "csv", "guard": true }),
+            "a,t\r\n1,'=1\r\n,x\r\n",
+        ),
+        (
+            json!({ "format": "csv", "guard": false }),
+            "a,t\r\n1,=1\r\n,x\r\n",
+        ),
+        (
+            json!({ "format": "tsv", "excel": true }),
+            "\u{feff}a\tt\n1\t'=1\n\tx\n",
+        ),
+        (
+            json!({ "format": "tsv", "excel": false, "missing": { "value": "\"-\"" } }),
+            "a\tt\n1\t'=1\n-\tx\n",
+        ),
+    ] {
+        let fields = with(settings.clone(), query);
+        let (_, text) = downloaded(&server, &mut tab, &view, fields);
+        assert_eq!(text, expected, "{settings}");
+    }
+}
+
+#[test]
+fn a_dollar_is_no_query() {
+    let content = "{\"a\": 1}\n{\"a\":\n{ \"b\" : 2 }\n";
+    let (server, mut tab, file) = opened("a.jsonl", content, hooks());
+    let view = tab.view(&file);
+    for query in ["$", " ", "// all", "$ // all\n"] {
+        for format in ["jsonl", "json"] {
+            let (wanted, without) =
+                downloaded(&server, &mut tab, &view, json!({ "format": format }));
+            let fields = json!({ "format": format, "query": query });
+            let (answer, text) = downloaded(&server, &mut tab, &view, fields);
+            assert_eq!(text, without, "{query}");
+            assert_eq!(numbers(&answer), numbers(&wanted), "{query}");
+            if format == "jsonl" {
+                assert_eq!(text, content);
+            }
+        }
+    }
+}
+
+/// Fields that no profile of a real file has.
+fn fields_named(names: &[&str], provisional: bool) -> Profile {
+    let field = |name: &&str| Field {
+        path: FieldPath(vec![FieldStep::Key((*name).to_owned())]),
+        presence: 1.0,
+        types: vec![(SeenType::Null, 1.0)],
+        values: Vec::new(),
+        numbers: None,
+        format: None,
+    };
+    Profile {
+        fields: names.iter().map(field).collect(),
+        provisional,
+        ..Profile::default()
+    }
+}
+
+#[test]
+fn a_table_without_a_query() {
+    let (server, mut tab, file) = opened(
+        "a.jsonl",
+        "{\"id\":1,\"who\":{\"a\":1}}\n{\"id\":2,\"odd name\":\"x\"}\n",
+        Hooks::default(),
+    );
+    let view = tab.view(&file);
+    for fields in [
+        json!({ "format": "csv" }),
+        json!({ "format": "csv", "query": "$" }),
+    ] {
+        let (answer, text) = downloaded(&server, &mut tab, &view, fields);
+        assert_eq!(text, "id,who,odd name\r\n1,\"{\"\"a\"\":1}\",\r\n2,,x\r\n");
+        assert_eq!(answer["records"], 2);
+    }
+
+    // Lists in a document, and an object: its members are the records.
+    let path = server.write(
+        "in/b.json",
+        "{\"list\": [{\"a\": 1}, {\"a\": 2, \"b\": 3}], \"one\": {\"x\": {\"c\": 1}, \"y\": {\"c\": 2}}}",
+    );
+    let file = tab.open(&path);
+    tab.indexed(&file);
+    for (container, expected) in [
+        (json!(["1"]), "a\tb\n1\t\n2\t3\n"),
+        (json!(["39"]), "c\n1\n2\n"),
+    ] {
+        let view = tab.view_in(&file, container);
+        let (_, text) = downloaded(&server, &mut tab, &view, json!({ "format": "tsv" }));
+        assert_eq!(text, expected);
+    }
+    // Nothing is known of numbers.
+    let path = server.write("in/c.jsonl", "1\n2\n");
+    let file = tab.open(&path);
+    let view = tab.view(&file);
+    let refused = failure(&mut tab, to(&view, "csv", "out/c.csv"));
+    let unknown = "The fields of these records are not known. \
+                   Write a query that ends in {…} with fixed names.";
+    assert_eq!(refused, ("query".to_owned(), unknown.to_owned()));
+    assert!(is_empty(&server.path("out")));
+}
+
+/// The columns are those of the last profile and not of the first one.
+#[test]
+fn a_table_waits_for_the_better_profile() {
+    let better = Gate::new();
+    let taken = AtomicUsize::new(0);
+    let hooks = Hooks {
+        profile: {
+            let better = better.clone();
+            Some(Arc::new(move |_, cancel| {
+                if taken.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Ok(fields_named(&["a"], true));
+                }
+                better.wait(cancel);
+                Ok(fields_named(&["a", "b"], false))
+            }))
+        },
+        ..Hooks::default()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", "{\"a\":1,\"b\":2}\n", hooks);
+    let _opened = OpenAtEnd(better.clone());
+    let view = tab.view(&file);
+    let id = tab.send("export", to(&view, "csv", "out/a.csv"));
+    wait_until("the second profile", || better.waiting() == 1);
+    tab.settle();
+    assert!(is_empty(&server.path("out")));
+    better.open();
+    assert_eq!(tab.answer(id)["records"], 1);
+    let text = fs::read_to_string(server.path("out/a.csv")).expect("a file");
+    assert_eq!(text, "a,b\r\n1,2\r\n");
+}
+
+#[test]
+fn a_table_with_too_many_fields_is_refused() {
+    let names: Vec<String> = (0..1_001).map(|n| format!("f{n}")).collect();
+    let hooks = Hooks {
+        profile: Some(Arc::new(move |_, _| {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            Ok(fields_named(&names, false))
+        })),
+        ..Hooks::default()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", "{}\n", hooks);
+    let view = tab.view(&file);
+    let refused = failure(&mut tab, to(&view, "tsv", "out/a.tsv"));
+    let many = "These records have more than 1,000 fields. Write a query with those that you want.";
+    assert_eq!(refused, ("query".to_owned(), many.to_owned()));
+    assert!(is_empty(&server.path("out")));
+}
+
+#[test]
+fn records_that_fail_are_counted() {
+    // Its text would have two brackets for each of 2^40 lists.
+    let endless = "$.map(r => r.l.reduce((a, x) => [a, a], 0))";
+    let content = format!(
+        "{{\"l\":[1]}}\n{{\"l\":[{}1]}}\n{{\"l\":[],\"big\":\"{}\"}}\n{{\"l\":[]}}\n",
+        "1,".repeat(39),
+        "x".repeat(64 * MIB as usize)
+    );
+    let (server, mut tab, file) = opened("a.jsonl", content, hooks());
+    for view in [tab.view(&file), tab.filter(&file, "len(l) >= 0")] {
+        let fields = json!({ "format": "jsonl", "query": endless });
+        let (answer, text) = downloaded(&server, &mut tab, &view, fields);
+        assert_eq!(text, "[0,0]\n0\n");
+        assert_eq!(numbers(&answer), [&json!(2), &json!(0), &json!(2)]);
+        assert_eq!(answer["firstFailed"], 2);
+    }
+}
+
+/// Whatever the pass has done so far, the bytes are the same.
+#[test]
+fn the_filter_is_applied_first() {
+    let chunks = 6;
+    let query = "$.map(r => r.n)";
+    let lines = chunks * LINES_PER_CHUNK;
+    let expected: String = (3..=lines).step_by(3).map(|n| format!("{n}\n")).collect();
+    let filter = "n % 3 == 0";
+
+    // Counted: only the matches are read once more, and no chunk.
+    let (gate, server, mut tab, file, _opened) = held(chunks);
+    gate.open();
+    let view = tab.filter(&file, filter);
+    tab.counted(&view);
+    assert_eq!(gate.read(), chunks);
+    tab.ask("export", with(to(&view, "jsonl", "out/a.jsonl"), query));
+    assert_eq!(gate.read(), chunks);
+    let written = |server: &Server| fs::read_to_string(server.path("out/a.jsonl"));
+    assert_eq!(written(&server).expect("a file"), expected);
+
+    // Half counted. Another filter, so that no result is kept.
+    let (gate, server, mut tab, file, _opened) = held(chunks);
+    gate.let_through(chunks / 2);
+    let view = tab.filter(&file, filter);
+    wait_until("half of the count", || gate.read() == chunks / 2);
+    let id = tab.send("export", with(to(&view, "jsonl", "out/a.jsonl"), query));
+    wait_until("the export", || unfinished(&server.path("out")) == 1);
+    gate.open();
+    assert_eq!(tab.answer(id)["records"], lines / 3);
+    assert_eq!(written(&server).expect("a file"), expected);
+
+    // Stopped before anything was counted, but for the chunks that wait at the gate.
+    let (gate, server, mut tab, file, _opened) = held(chunks);
+    let id = tab.send("view.open", with_filter(&file, json!([]), filter));
+    let view = tab.answer(id)["view"].take();
+    tab.ask("cancel", json!({ "target": id }));
+    tab.count_that(&view, "the end", |count| count["cancelled"] == true);
+    gate.open();
+    tab.ask("export", with(to(&view, "jsonl", "out/a.jsonl"), query));
+    assert_eq!(written(&server).expect("a file"), expected);
+}
+
+/// Nobody needs the count of a pass that only an export holds.
+#[test]
+fn an_export_that_waits_counts_nothing() {
+    let (gate, flush) = (PassGate::new(), Gate::new());
+    let hooks = Hooks {
+        pass_gate: Some(gate.clone()),
+        flush_gate: Some(flush.clone()),
+        ..hooks()
+    };
+    let chunks = 16;
+    let (server, mut tab, file) = opened("a.jsonl", chunks_of_lines(chunks), hooks);
+    let _opened = (OpenPassesAtEnd(gate.clone()), OpenAtEnd(flush.clone()));
+    let one = server.write("in/one.jsonl", "1\n");
+    let one = tab.open(&one);
+    let small = tab.view(&one);
+    let others = ["a", "b"].map(|name| {
+        let path = format!("out/{name}.jsonl");
+        tab.send("export", to(&small, "jsonl", &path))
+    });
+    wait_until("both exports", || flush.waiting() == 2);
+
+    let id = tab.send("view.open", with_filter(&file, json!([]), "n % 3 == 0"));
+    let view = tab.answer(id)["view"].take();
+    tab.ask("cancel", json!({ "target": id }));
+    let query = with(to(&view, "jsonl", "out/c.jsonl"), "$.map(r => r.n)");
+    let third = tab.send("export", query);
+    wait_until("its pass", || load(server.running()).passes == 2);
+    tab.ask("view.close", json!({ "view": view["id"] }));
+    // Another pass is counted beside it. If that of the export counted too, the threads
+    // would work for both.
+    let other = tab.filter(&file, "n > 0");
+    gate.open();
+    tab.counted(&other);
+    // What was at work before goes on.
+    let most = chunks + pass_threads();
+    assert!(gate.read() <= most, "{} chunks", gate.read());
+    flush.open();
+    for id in others {
+        assert_eq!(tab.answer(id)["records"], 1);
+    }
+    assert_eq!(tab.answer(third)["records"], chunks * LINES_PER_CHUNK / 3);
+}
+
+/// The index answers what the filter asks, also in the threads of the export.
+#[test]
+fn an_index_on_a_field_answers_for_an_export() {
+    let chunks = 4;
+    let (hooks, gate) = gated();
+    let (server, mut tab, file) = with_logs(&logs(chunks), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    gate.open();
+    index(&mut tab, &file, &["user.id"]);
+    let id = tab.send(
+        "view.open",
+        with_filter(&file, json!([]), "user.id == \"u7\""),
+    );
+    let view = tab.answer(id)["view"].take();
+    let read = gate.read();
+    tab.ask("cancel", json!({ "target": id }));
+    let fields = json!({ "format": "tsv", "query": "$.map(r => ({n: r.n}))" });
+    let (answer, text) = downloaded(&server, &mut tab, &view, fields);
+    let found: Vec<u64> = (7..=chunks * LOGS_PER_CHUNK).step_by(50).collect();
+    let expected: String = found.iter().map(|n| format!("{n}\n")).collect();
+    assert_eq!(text, format!("n\n{expected}"));
+    assert_eq!(answer["records"], found.len());
+    // The last chunk can still change, so it has no index: the count and the export can
+    // each have read it.
+    assert!(gate.read() <= read + 2, "{} chunks were read", gate.read());
+}
+
+/// Point 6 of the acceptance.
+#[test]
+fn every_record_gives_a_line() {
+    let line = |n: u32| match n % 13 {
+        5 => format!("{{\"n\":{n}\n"),
+        _ => format!("{{\"n\":{n}}}\n"),
+    };
+    let content: String = (1..=96).map(line).collect();
+    assert_eq!(
+        content.lines().filter(|line| !line.ends_with('}')).count(),
+        8
+    );
+    let content = content.trim_start_matches("{\"n\":1}\n").to_owned();
+    let content = content.replacen("{\"n\":5\n", "{\"n\":5}\n", 1);
+    let (server, mut tab, file) = opened("a.jsonl", &content, hooks());
+    for filter in [None, Some("n > 50 or not $valid")] {
+        let (view, count) = match filter {
+            None => (tab.view(&file), 95),
+            Some(text) => {
+                let view = tab.filter(&file, text);
+                let count = tab.counted(&view)["matched"].as_u64();
+                (view, count.expect("a number"))
+            }
+        };
+        let answer = tab.ask(
+            "export",
+            with(over(&view, "jsonl", "out/a.jsonl"), "$.map(r => r)"),
+        );
+        assert_eq!(answer["skipped"], 7);
+        assert_eq!(answer["records"], count - 7);
+        assert_eq!(answer["failed"], 0);
+        assert_eq!(answer["records"], lines_of(&server.path("out/a.jsonl")));
+    }
+}
+
+#[test]
+fn a_target_that_was_opened_is_kept() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        flush_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    for view in [tab.filter(&file, "n > 2"), tab.view(&file)] {
+        for query in [None, Some("$.map(r => r.n)")] {
+            gate.close();
+            let target = server.write("out/b.jsonl", "1\n");
+            let mut fields = over(&view, "jsonl", "out/b.jsonl");
+            if let Some(query) = query {
+                fields = with(fields, query);
+            }
+            let id = tab.send("export", fields);
+            wait_until("the export", || gate.waiting() == 1);
+            let open = tab.open(&target);
+            gate.open();
+            let error = tab.answer(id);
+            assert_eq!(error["code"], "write_failed", "{error}");
+            assert_eq!(
+                error["message"],
+                "b.jsonl is open here. Choose another name."
+            );
+            assert_eq!(names(&server.path("out")), ["b.jsonl"]);
+            let kept = fs::read(server.path("out/b.jsonl")).expect("a file");
+            assert_eq!(kept, b"1\n");
+            tab.ask("file.close", json!({ "file": open["id"] }));
+        }
+    }
+}
+
+#[test]
+fn the_name_of_a_download() {
+    let (server, mut tab, file) = opened("x.jsonl", numbered_lines(3), hooks());
+    let (all, some) = (tab.view(&file), tab.filter(&file, "n > 1"));
+    for (view, what) in [(&all, "export"), (&some, "filtered")] {
+        for format in ["jsonl", "json", "csv", "tsv"] {
+            let fields = json!({
+                "view": view["id"], "format": format, "query": "$.map(r => ({n: r.n}))",
+            });
+            let answer = tab.ask("export", fields);
+            let id = answer["download"].as_str().expect("an id");
+            let download = server.get(&format!("/download/{id}"), &[&server.own_cookie()]);
+            let header = download.header("content-disposition").expect("a name");
+            let name = format!("x.{what}.{format}");
+            assert!(header.contains(&format!("\"{name}\"")), "{header}");
+        }
+    }
+}
+
+#[test]
+fn the_view_may_close_meanwhile() {
+    let (gate, server, mut tab, file, _opened) = held(4);
+    let out = server.path("out");
+    let query = "$.map(r => r.n)";
+    let view = tab.filter(&file, "n > 2");
+    let first = tab.send("export", with(to(&view, "jsonl", "out/a.jsonl"), query));
+    wait_until("the export", || unfinished(&out) == 1);
+    let all = tab.view(&file);
+    let second = tab.send("export", with(to(&all, "jsonl", "out/b.jsonl"), query));
+    wait_until("both exports", || unfinished(&out) == 2);
+    tab.ask("view.close", json!({ "view": view["id"] }));
+    tab.ask("view.close", json!({ "view": all["id"] }));
+    // The passes are dropped with the view, and another one begins.
+    tab.filter(&file, "n > 5");
+    gate.open();
+    let lines = 4 * LINES_PER_CHUNK;
+    for (id, name, records) in [(first, "a", lines - 2), (second, "b", lines)] {
+        assert_eq!(tab.answer(id)["records"], records);
+        let path = server.path(&format!("out/{name}.jsonl"));
+        assert_eq!(lines_of(&path), records);
+    }
+}
+
+#[test]
+fn a_query_export_can_be_stopped() {
+    let (_gate, server, mut tab, file, opened) = held(4);
+    let out = server.path("out");
+    let query = "$.map(r => r.n)";
+    let begin = |tab: &mut Tab| {
+        let view = tab.view(&file);
+        let id = tab.send("export", with(to(&view, "jsonl", "out/a.jsonl"), query));
+        wait_until("the export", || unfinished(&out) == 1);
+        id
+    };
+    let id = begin(&mut tab);
+    tab.ask("cancel", json!({ "target": id }));
+    assert_eq!(tab.answer(id)["code"], "cancelled");
+    wait_until("the end of the export", || is_empty(&out));
+
+    // The end of the server.
+    begin(&mut tab);
+    let place = server.stop();
+    assert!(is_empty(&place.path("out")));
+    drop(opened);
+}
+
+#[test]
+fn another_session_stops_a_query_export() {
+    let gate = PassGate::new();
+    let hooks = Hooks {
+        pass_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", chunks_of_lines(4), hooks);
+    let _opened = OpenPassesAtEnd(gate);
+    let view = tab.view(&file);
+    let query = "$.map(r => r.n)";
+    let id = tab.send("export", with(to(&view, "jsonl", "out/a.jsonl"), query));
+    let out = server.path("out");
+    wait_until("the export", || unfinished(&out) == 1);
+    let mut new = json!({ "name": "x", "files": "none" });
+    assert_eq!(tab.refused("session.create", new.clone()), "busy");
+    new["force"] = true.into();
+    tab.ask("session.create", new);
+    assert_eq!(tab.answer(id)["code"], "cancelled");
+    wait_until("the end of the export", || is_empty(&out));
+}
+
+/// Without its index a document has no chunks, so the export would wait for ever.
+#[test]
+fn an_index_that_fails_ends_a_query_export() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        index_failure: Some(std::io::ErrorKind::TimedOut),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.json", "[1,2,3]", hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let out = server.path("out");
+    let (all, some) = (tab.view(&file), tab.filter(&file, ". > 1"));
+    // One without a query hears it from the pass.
+    for (view, query) in [
+        (&all, "$.map(r => r)"),
+        (&some, "$.map(r => r)"),
+        (&some, "$"),
+    ] {
+        gate.close();
+        let id = tab.send("export", with(to(view, "jsonl", "out/a.jsonl"), query));
+        wait_until("the export", || unfinished(&out) == 1);
+        gate.open();
+        let error = tab.answer(id);
+        assert_eq!(error["code"], "read_failed", "{error}");
+        assert!(is_empty(&out));
+    }
+}
+
+/// A compiled query can take much memory, so only few exports have one.
+#[test]
+fn few_queries_wait_for_an_export() {
+    let (gate, server, mut tab, file, _opened) = held(4);
+    let out = server.path("out");
+    let view = tab.view(&file);
+    let query = "$.map(r => r.n)";
+    let mut ids: Vec<u64> = (0..7)
+        .map(|n| {
+            tab.send(
+                "export",
+                with(to(&view, "jsonl", &format!("out/{n}.jsonl")), query),
+            )
+        })
+        .collect();
+    wait_until("two exports", || unfinished(&out) == 2);
+    wait_until("the queries", || planned_exports(server.running()) == 4);
+    // One that is too long is refused at once.
+    let long = with(
+        to(&view, "jsonl", "out/long.jsonl"),
+        &" ".repeat(256 * 1024 + 1),
+    );
+    assert_eq!(failure(&mut tab, long).0, "query");
+    // One without a query needs no place for it, and is not held up by these.
+    let plain = tab.send("export", to(&view, "jsonl", "out/plain.jsonl"));
+    tab.settle();
+    assert_eq!(planned_exports(server.running()), 4);
+    assert_eq!(names(&out).len(), 2);
+    let last = ids.pop().expect("seven");
+    tab.ask("cancel", json!({ "target": last }));
+    assert_eq!(tab.answer(last)["code"], "cancelled");
+    gate.open();
+    ids.push(plain);
+    for id in ids {
+        assert_eq!(tab.answer(id)["records"], 4 * LINES_PER_CHUNK);
+    }
+    assert_eq!(names(&out).len(), 7);
+    wait_until("the end of the queries", || {
+        planned_exports(server.running()) == 0
+    });
+}
+
+#[test]
+fn a_stage_is_exported_as_any_view() {
+    let content = "{\"n\":1,\"a\":1}\n{\"n\":2,\"a\":2}\n{\"n\":3\n{\"n\":4,\"a\":1}\n{\"n\":5}\n";
+    let (server, mut tab, file) = opened("a.jsonl", content, hooks());
+    let query = "$.map(r => ({n: r.n}))";
+    for (rest, bar, skipped, outputs, plain) in [
+        (
+            false,
+            "",
+            0,
+            vec![1, 4],
+            "{\"n\":1,\"a\":1}\n{\"n\":4,\"a\":1}\n",
+        ),
+        (false, "n > 1", 0, vec![4], "{\"n\":4,\"a\":1}\n"),
+        // The rest has what the filter does not show, broken lines included.
+        (
+            true,
+            "",
+            1,
+            vec![2, 5],
+            "{\"n\":2,\"a\":2}\n{\"n\":3\n{\"n\":5}\n",
+        ),
+        (true, "n > 2", 0, vec![5], "{\"n\":5}\n"),
+    ] {
+        let spec = json!({
+            "mode": "filter", "text": bar, "within": [{ "text": "a == 1", "rest": rest }],
+        });
+        let fields = json!({ "file": file["id"], "container": [], "spec": spec });
+        let view = tab.ask("view.open", fields)["view"].take();
+        let fields = json!({ "format": "csv", "query": query });
+        let (answer, text) = downloaded(&server, &mut tab, &view, fields);
+        let lines: String = outputs.iter().map(|n| format!("{n}\r\n")).collect();
+        assert_eq!(text, format!("n\r\n{lines}"), "{rest} {bar}");
+        assert_eq!(
+            numbers(&answer),
+            [&json!(outputs.len()), &json!(skipped), &json!(0)]
+        );
+        let (_, text) = downloaded(&server, &mut tab, &view, json!({ "format": "jsonl" }));
+        assert_eq!(text, plain, "{rest} {bar}");
+    }
+}
+
+/// `$line` needs the index, which runs beside the export.
+#[test]
+fn a_query_with_numbers_does_not_wait_for_the_whole_index() {
+    let (gate, server, mut tab, file, _opened) = held(3);
+    let view = tab.filter(&file, "n % 2 == 0");
+    let fields = with(to(&view, "jsonl", "out/a.jsonl"), "$.map(r => $line - r.n)");
+    let id = tab.send("export", fields);
+    gate.open();
+    let records = 3 * LINES_PER_CHUNK / 2;
+    assert_eq!(tab.answer(id)["records"], records);
+    let text = fs::read_to_string(server.path("out/a.jsonl")).expect("a file");
+    assert_eq!(text, "0\n".repeat(records));
+}
+
+/// Whatever happens to the file, nothing of it is mixed up.
+#[test]
+fn a_file_that_changes_while_a_query_is_exported() {
+    let query = "$.map(r => r.n)";
+    let lines = 4 * LINES_PER_CHUNK;
+    let numbers: String = (1..=lines).map(|n| format!("{n}\n")).collect();
+    for filter in [None, Some("n > 0")] {
+        // It grows: the records that were there are written.
+        let (gate, server, mut tab, file, _opened) = held(4);
+        let source = server.path("in/a.jsonl");
+        let of_all = match filter {
+            Some(filter) => tab.filter(&file, filter),
+            None => tab.view(&file),
+        };
+        let id = tab.send("export", with(to(&of_all, "jsonl", "out/a.jsonl"), query));
+        wait_until("the threads", || gate.waiting() > 0);
+        let grown = fs::OpenOptions::new().append(true).open(&source);
+        let mut grown = grown.expect("the file");
+        grown.write_all(b"{\"n\":1000}\n").expect("it grows");
+        gate.open();
+        assert_eq!(tab.answer(id)["records"], lines);
+        let text = fs::read_to_string(server.path("out/a.jsonl")).expect("a file");
+        assert_eq!(text, numbers);
+
+        // It gets shorter: there is no export.
+        let (gate, server, mut tab, file, _opened) = held(4);
+        let source = server.path("in/a.jsonl");
+        let of_all = match filter {
+            Some(filter) => tab.filter(&file, filter),
+            None => tab.view(&file),
+        };
+        let id = tab.send("export", with(to(&of_all, "jsonl", "out/a.jsonl"), query));
+        wait_until("the threads", || gate.waiting() > 0);
+        fs::write(&source, "{\"n\":7}\n").expect("it is shorter");
+        gate.open();
+        let error = tab.answer(id);
+        assert_eq!(error["code"], "changed", "{error}");
+        // The page hears it, too.
+        tab.next_that("file.changed", |message| {
+            message["ev"] == "file.changed" && message["what"] == "changed"
+        });
+        assert!(is_empty(&server.path("out")));
+    }
+}
+
+#[test]
+fn exports_that_wait_for_an_index_take_no_place() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.json", "[1,2]", hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let view = tab.view(&file);
+    let waiting: Vec<u64> = (0..3)
+        .map(|n| tab.send("export", to(&view, "jsonl", &format!("out/{n}.jsonl"))))
+        .collect();
+    let path = server.write("in/b.jsonl", "1\n");
+    let file = tab.open(&path);
+    let view = tab.view(&file);
+    // The lines of a file are found without an index.
+    let answer = tab.ask("export", to(&view, "jsonl", "out/b.jsonl"));
+    assert_eq!(answer["records"], 1);
+    gate.open();
+    for id in waiting {
+        assert_eq!(tab.answer(id)["records"], 2);
+    }
 }
