@@ -1378,6 +1378,72 @@ fn a_full_disk() {
     }
 }
 
+/// Whether a process ignores `SIGHUP`, as the system tells it.
+#[cfg(target_os = "linux")]
+fn ignores_hangup(process: &str) -> bool {
+    let facts = fs::read(format!("/proc/{process}/status")).expect("it runs");
+    let facts = String::from_utf8_lossy(&facts);
+    let mask = facts.lines().find_map(|line| line.strip_prefix("SigIgn:"));
+    let mask = mask.expect("the signals that it ignores").trim();
+    u128::from_str_radix(mask, 16).expect("a number") & 1 == 1
+}
+
+/// Whether an export that these tests start is ended by `SIGHUP`. Not when they run under
+/// `nohup` themselves: it is handed on.
+#[cfg(unix)]
+fn hangup_ends_it() -> bool {
+    #[cfg(target_os = "linux")]
+    if ignores_hangup("self") {
+        eprintln!("left out: these tests were started with SIGHUP ignored");
+        return false;
+    }
+    true
+}
+
+/// `nohup` starts a program with this signal ignored, and the system sends it when the
+/// terminal closes. Only Linux tells a program how it was started.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_export_survives_its_terminal() {
+    let nohup = "trap '' HUP; exec \"$0\" \"$@\"";
+    for (starts_with, signal, is_ended) in [
+        (nohup, "HUP", false),
+        // It hears of the others.
+        (nohup, "INT", true),
+        (nohup, "TERM", true),
+        ("exec \"$0\" \"$@\"", "HUP", true),
+    ] {
+        if signal == "HUP" && is_ended && !hangup_ends_it() {
+            continue;
+        }
+        let place = Place::new();
+        let mut shell = Command::new("sh");
+        shell.args(["-c", starts_with, env!("CARGO_BIN_EXE_bigjson")]);
+        shell.args(["export", "-", "-o", "b.jsonl"]);
+        let mut export = start(at(&place, shell).stdin(Stdio::piped()));
+        let mut pipe = export.child.stdin.take().expect("it is piped");
+        pipe.write_all(b"1\n").expect("it reads");
+        // By then it has said which signals it wants to hear.
+        let copies = place.folders().copies;
+        wait_until("the copy", || !is_empty(&copies));
+        let process = export.child.id().to_string();
+        assert_eq!(ignores_hangup(&process), starts_with == nohup);
+        if is_ended {
+            let ended = export.stopped_by(signal);
+            let said = "Stopped. Nothing was written.";
+            assert_eq!(ended.refused(), (Some(1), said), "{signal}");
+            assert!(is_empty(&place.path("")), "{signal}");
+        } else {
+            export.signal(signal);
+            pipe.write_all(b"2\n").expect("it goes on");
+            drop(pipe);
+            assert_eq!(export.end().done("Wrote 2 records."), "");
+            assert_eq!(read(&place, "b.jsonl"), "1\n2\n");
+        }
+        assert!(is_empty(&copies), "{signal}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_signal_leaves_nothing() {
@@ -1388,6 +1454,9 @@ fn a_signal_leaves_nothing() {
         ("HUP", Some("b.jsonl")),
         ("QUIT", None),
     ] {
+        if signal == "HUP" && !hangup_ends_it() {
+            continue;
+        }
         let place = Place::new();
         let to: Vec<&str> = out.iter().flat_map(|out| ["-o", out]).collect();
         let mut export = command(&place, &[&["-"], &to[..]].concat());

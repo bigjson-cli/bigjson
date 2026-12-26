@@ -88,11 +88,13 @@ pub fn run_export(options: ExportOptions) -> ExitCode {
 #[must_use]
 pub fn run_export_with(options: ExportOptions, hooks: Hooks) -> ExitCode {
     hide_panics();
+    // Before the runtime takes any signals.
+    let hears_hangup = !Interrupts::is_hangup_ignored();
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(error) => return cannot_start(&error),
     };
-    let code = runtime.block_on(run(options, hooks));
+    let code = runtime.block_on(run(options, hooks, hears_hangup));
     runtime.shutdown_timeout(END_TIME_MAX);
     code
 }
@@ -229,9 +231,9 @@ struct Shared {
     progress: Progress,
 }
 
-async fn run(options: ExportOptions, hooks: Hooks) -> ExitCode {
+async fn run(options: ExportOptions, hooks: Hooks, hears_hangup: bool) -> ExitCode {
     // First, so that no signal ends the program without the cleaning.
-    let mut interrupts = match Interrupts::listen() {
+    let mut interrupts = match Interrupts::listen_to(hears_hangup) {
         Ok(interrupts) => interrupts,
         Err(error) => return cannot_start(&error),
     };
