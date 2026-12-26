@@ -8,7 +8,7 @@ use crate::cancel::Cancel;
 use crate::error::Error;
 use crate::overlay::Splice;
 use crate::path::FieldPath;
-use crate::scan::JsonError;
+use crate::scan::{JsonError, validate};
 
 mod style;
 mod walk;
@@ -20,6 +20,9 @@ pub enum Act<'a> {
     /// Puts this JSON in their place. A member that is not there is added at the end of
     /// its object, if there is one, spaced like the member before it. A value that differs
     /// only in spacing stays.
+    ///
+    /// The text goes in unchecked and as it is spaced. So it must be one valid JSON value, and
+    /// one that [`respaced`] has given: a line end in it would break a file of lines.
     Set(&'a [u8]),
     /// Takes the member out, and the hidden ones with its name: the path leads to nothing
     /// then. An item of an array stays.
@@ -45,6 +48,10 @@ pub fn act(
     act: Act<'_>,
     cancel: &Cancel,
 ) -> Result<Vec<Splice>, Error> {
+    debug_assert!(
+        !matches!(act, Act::Set(text) if validate(text).is_err()),
+        "the new value is not JSON"
+    );
     walk::splices(record, &path.0, act, &mut |_| cancel.is_cancelled())
 }
 
