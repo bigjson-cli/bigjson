@@ -15,8 +15,6 @@
 //  6. Integers above 2^53 are compared as doubles.
 //  7. `is integer` judges the number after rounding: `9007199254740992.5` is one, `1e400` is not.
 //  8. Texts are ordered by UTF-16 units, not by code points.
-//  9. No `$key`: it is an error, and not offered.
-// 10. The message for an unknown `$` name lists four names, without `$key`.
 // 11. Patterns have the syntax of the browser, with look-around and back-references.
 // 12. The flags are `i m s u v d`; `g` and `y` are ignored, and `x` is an error.
 // 13. In patterns a character is a UTF-16 unit, and `\d` and `\w` are ASCII.
@@ -33,11 +31,8 @@
 // 23. `is date` and `is date-time` accept 31 days in every month, and any zone.
 // 24. `is ipv4` accepts `01.2.3.4`.
 // 25. There are no inserted records, so `$line` is never missing.
-// 26. A record of which the demo has only the start counts as too large to test. That is
-//     every list above 1 MiB in a document; for the engine it is a record above 64 MiB.
 //
-// Beside that list: more than 100 patterns are not refused, and in an object container
-// completion knows no fields.
+// Beside that list: more than 100 patterns are not refused.
 import { formatPercent, formatShare } from '../format.ts';
 import type {
   Completion,
@@ -47,6 +42,7 @@ import type {
   Token,
   TokenKind,
   ValueType,
+  ViewKind,
 } from '../protocol/index.ts';
 import { CONDITION_DEPTH } from './limits.ts';
 
@@ -75,6 +71,7 @@ const META_DETAIL = {
   $bytes: 'size of the record',
   $valid: 'false for broken lines',
   $raw: 'the raw text',
+  $key: 'name of the member',
 };
 const META_FIELDS = Object.keys(META_DETAIL);
 const TEXT_OPS = ['contains', 'icontains', 'startswith', 'endswith', 'matches'];
@@ -247,7 +244,7 @@ export function tokenize(text: string): Lexeme[] {
 
 export type CompareOp = '==' | '!=' | '>' | '>=' | '<' | '<=';
 export type TextOp = 'contains' | 'icontains' | 'startswith' | 'endswith' | 'matches';
-export type MetaName = 'line' | 'bytes' | 'valid' | 'raw';
+export type MetaName = 'line' | 'bytes' | 'valid' | 'raw' | 'key';
 export type Literal = string | number | boolean | null | Moment;
 
 export type Node =
@@ -581,8 +578,8 @@ export const parse = (text: string): Node => new Parser(text).parse();
 
 // --------------------------------------------------------------- completion
 
-/** What completion needs of a profile. */
-export type Known = Pick<ProfileGetAnswer, 'fields' | 'whole'>;
+/** What completion needs of a profile, and of the container: only a member has a `$key`. */
+export type Known = Pick<ProfileGetAnswer, 'fields' | 'whole'> & { kind: ViewKind };
 
 const PATH_TOKENS = new Set<TokenKind>(['field', 'dot', 'meta', 'func', 'keyword', 'bool', 'null', 'kind']);
 const VALUE_TOKENS = new Set<TokenKind>(['string', 'number', 'bool', 'null', 'date', 'regex', 'kind']);
@@ -805,7 +802,10 @@ function operands(needle: string, scope: string, profile: Known, space: string):
   );
   const functions = Object.entries(FUNCTIONS).filter(([name]) => starts(name));
   const meta = Object.entries(META_DETAIL).filter(
-    ([name]) => name !== needle && (starts(name) || starts(name.slice(1))),
+    ([name]) =>
+      (name !== '$key' || profile.kind === 'object') &&
+      name !== needle &&
+      (starts(name) || starts(name.slice(1))),
   );
   return [
     // Those that start with the typed text come before those with a later part that does.
@@ -844,6 +844,7 @@ function operatorsFor(field: Field | undefined, path: string): string[] {
   if (path === '$valid') return ['==', '!='];
   if (path === '$line' || path === '$bytes') return ['>', '>=', '<', '<=', '==', '!=', 'in'];
   if (path === '$raw') return ['contains', 'matches', 'startswith', 'endswith'];
+  if (path === '$key') return ['==', '!=', 'contains', 'startswith', 'endswith', 'matches', 'in'];
   const types = new Set<ValueType>(field?.types.map(({ type }) => type) ?? ['string', 'number']);
   const isNumber = types.has('number') || types.has('integer');
   const isText = types.has('string');

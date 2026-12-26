@@ -1,6 +1,6 @@
 // `export` and `export.preview`. Nothing is written in truth: an export only counts.
 import type { ExportAnswer, ExportPreviewAnswer, PreviewEnd } from '../../protocol/index.ts';
-import type { DemoRecord } from '../containers.ts';
+import { type DemoRecord, wholeText } from '../containers.ts';
 import { type Call, type Handlers, Refusal } from '../handler.ts';
 import { PREVIEW_OUTPUTS, PREVIEW_RECORDS, PREVIEW_TEXT_BYTES } from '../limits.ts';
 import { matches } from '../passes.ts';
@@ -39,12 +39,12 @@ function planOf(settings: ExportSettings): Plan {
   const isPlain = hasNoQuery(settings) && !isTable(settings);
   const { outputsOf, textOf } = refusing(() => openExport(settings));
   const outcomeOf = (record: DemoRecord, number: number): Outcome => {
-    const { text, key, valid } = record;
-    // It is known which ones are broken, and of a long list only the start is here.
-    if (isPlain && settings.format === 'json') return valid === false ? 'broken' : [text];
-    const outcome = outputsOf({ text, number, ...(key !== undefined && { key }) });
-    // What is not broken and cannot be read is known in part only.
-    return outcome === 'broken' && valid !== false ? 'failed' : outcome;
+    const { key, valid } = record;
+    const text = wholeText(record);
+    // As it is, a record is written whatever its size is.
+    if (isPlain && settings.format === 'json') return valid === false ? 'broken' : [text ?? record.text];
+    if (text === null) return isPlain ? [record.text] : 'failed';
+    return outputsOf({ text, number, ...(key !== undefined && { key }) });
   };
   return { outcomeOf, textOf, isPlain };
 }

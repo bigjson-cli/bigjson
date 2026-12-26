@@ -127,9 +127,15 @@ describe('the editor', () => {
     expect((await analyze('$.map(r => r)', 'csv')).error).toEqual({
       ...{ start: 2, end: 5, message: 'A table needs a query that ends in {…} with fixed names.' },
     });
-    // The members of an object have their names, and no fields in common.
+    // The members of an object have their names, and the fields of those that are objects.
     const orders = { file: 2, container: [], text: '$.map(r => $k', cursor: 13 };
     expect((await tab.ask('query.analyze', orders)).completions.map(({ label }) => label)).toEqual(['$key']);
+    const { completions } = await tab.ask('query.analyze', {
+      ...orders,
+      text: '$.map(r => r.so',
+      cursor: 15,
+    });
+    expect(completions.map(({ label }) => label)).toEqual(['source']);
     const gone = tab.ask('query.analyze', { file: 1, container: ['5'], text: '', cursor: 0 });
     await expect(gone).rejects.toMatchObject({ code: 'container_gone' });
   });
@@ -1130,7 +1136,7 @@ describe('exports and previews', () => {
     expect(await tab.ask('export', settings)).toMatchObject({ records: 2, failed: 2, firstFailed: 2 });
     expect(await tab.ask('export.preview', settings)).toMatchObject({ text: '1\n1\n', failed: 2, looked: 4 });
 
-    // Of the long list only the beginning is here: nobody can say more of it.
+    // The long list has 312 MB, so nobody reads it.
     const orders = open(new DemoServer({ samples: [ORDERS] }));
     const root = await viewOf(orders);
     const keys = { view: root, format: 'jsonl', query: '$.map(r => $key)' } as const;
@@ -1205,8 +1211,14 @@ describe('exports and previews', () => {
     expect(await tab.ask('export', { view, format: 'tsv', query: '$' })).toMatchObject({ records: 30 });
 
     const { view: root } = await tab.ask('view.open', { file: 2, container: [], spec: null });
+    // Of the members of a document, those that are objects have fields.
+    expect((await tab.ask('export.preview', { view: root.id, format: 'csv' })).text).toBe(
+      'source,currency,count,schema_version\r\n,,,\r\nshop-db,USD,250000,3\r\n',
+    );
+    const plain = open(serverOf(numbered(3, (n) => `${n}`)));
+    const numbers = await viewOf(plain);
     for (const op of ['export', 'export.preview'] as const) {
-      await expect(tab.ask(op, { view: root.id, format: 'csv' })).rejects.toMatchObject({
+      await expect(plain.ask(op, { view: numbers, format: 'csv' })).rejects.toMatchObject({
         ...{ code: 'query', message: NO_FIELDS },
       });
     }

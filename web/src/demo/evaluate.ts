@@ -17,7 +17,7 @@ import {
 
 /** What a condition looks at. */
 export interface Tested {
-  /** `large`: the record is not read, so only `line` and `bytes` are known. */
+  /** `large`: the record is not read, so only `line`, `bytes` and `key` are known. */
   state: 'valid' | 'broken' | 'large';
   /** Only of a `valid` record. */
   value?: unknown;
@@ -25,6 +25,8 @@ export interface Tested {
   line: number;
   bytes: number;
   raw: string;
+  /** The name of a member. */
+  key?: string | undefined;
 }
 
 export interface Condition {
@@ -258,6 +260,7 @@ const META: Record<MetaName, (record: Tested) => unknown> = {
   bytes: ({ bytes }) => bytes,
   valid: ({ state }) => state === 'valid',
   raw: ({ raw }) => raw,
+  key: ({ key }) => key,
 };
 
 /** The text in which a text or a pattern alone is looked for. */
@@ -347,7 +350,7 @@ function build(node: Node, marks: Highlight[]): Run {
 // A broken record has no fields, so a test that reads one says nothing about it,
 // not even `missing`. It is `null`, and stays so through `not`.
 
-/** A record that is too large has only its place and its size. */
+/** A record that is too large has only its place, its size and its name. */
 const isUnknownOfLarge = (node: Node) =>
   node.type === 'path' ||
   node.type === 'search' ||

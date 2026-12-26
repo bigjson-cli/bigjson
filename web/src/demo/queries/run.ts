@@ -3,7 +3,7 @@
 import type { Fields } from '../../transport.ts';
 import { FORMATS } from '../evaluate.ts';
 import { Refusal } from '../handler.ts';
-import { QUERY_OUTPUT_BYTES } from '../limits.ts';
+import { QUERY_OUTPUT_BYTES, TESTED_BYTES } from '../limits.ts';
 import { utf8Length } from '../text.ts';
 import { QueryError } from './lexer.ts';
 import {
@@ -70,9 +70,6 @@ import {
   type Value,
   WrittenNumber,
 } from './values.ts';
-
-/** A record above this size is not read: TESTED_RECORD_MAX_BYTES of the program. */
-const RECORD_BYTES = 64 * 1024 * 1024;
 
 /** A record as the demo has it. */
 export interface QueryRecord {
@@ -891,9 +888,9 @@ function runOn(
   missing: string | null,
   write: Write,
 ): Outcome {
-  if (record.text.length > RECORD_BYTES) return 'failed';
+  if (record.text.length > TESTED_BYTES) return 'failed';
   const bytes = utf8Length(record.text);
-  if (bytes > RECORD_BYTES) return 'failed';
+  if (bytes > TESTED_BYTES) return 'failed';
   const read = readJson(record.text);
   if (!read) return 'broken';
   try {

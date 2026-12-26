@@ -457,6 +457,45 @@ describe('the editor and the preview', () => {
     expect([...ends].toSorted()).toEqual(['all', 'limit']);
   });
 
+  it('a document whose top is an object is equal', async () => {
+    // Its members are the records, and the last one is a list of 2,000 orders.
+    const settings: ExportSettings[] = [
+      { format: 'csv' },
+      { format: 'tsv', query: '$', missing: { value: '"-"' } },
+      { format: 'jsonl', query: '$.map(r => ({key: $key, n: r.length, rate: r.currency}))' },
+      { format: 'json', query: '$.filter(r => $key == "orders").flatMap(r => r.slice(1990)).map(o => o.id)' },
+      { format: 'csv', query: '$.map(r => ({key: $key, count: r.count, first: r[0].id}))' },
+      { format: 'jsonl', query: '$.map(r => is(r, "array") ? r.map(o => o.lines.length) : r)' },
+    ];
+    const filters = ['', '$key != "meta"', 'currency == "USD"', '$raw contains "Osaka"', 'count > 5'];
+    const told: unknown[] = [];
+    for (const filter of filters) {
+      for (const one of settings) {
+        const answer = await same(async (tab) => {
+          const file = await tab.open('orders');
+          const view = filter ? await tab.filtered(file, [], filter) : await tab.view(file, []);
+          const path = join(folder, 'top');
+          const asked = { view: view.id, ...one };
+          const preview = await tab.ask('export.preview', asked);
+          const exported = await tab.ask('export', { ...asked, path, overwrite: true });
+          return { filter, one, preview: { ...preview, re: 0 }, exported: { ...exported, re: 0 } };
+        });
+        told.push(answer.exported);
+      }
+    }
+    expect(told).toContainEqual({ re: 0, records: 10, skipped: 0, failed: 0, path: join(folder, 'top') });
+    for (const text of ['', '$.map(r => r.', '$.map(r => r["', '$.map(r => ', '$.filter(r => r.source == ']) {
+      const { labels } = await same(async (tab) => {
+        const file = await tab.open('orders');
+        await tab.view(file, []);
+        const place = { file, container: [], cursor: text.length };
+        const { completions, error } = await tab.ask('query.analyze', { ...place, text, format: 'csv' });
+        return { error, labels: completions.map(({ label, detail, insert }) => ({ label, detail, insert })) };
+      });
+      expect(labels.length, text).toBeGreaterThan(0);
+    }
+  });
+
   it('a query that cannot be read is refused in the same way', async () => {
     const refused: ExportSettings[] = [
       { format: 'jsonl', query: '$.map(r => x)' },
