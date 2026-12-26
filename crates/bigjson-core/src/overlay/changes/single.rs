@@ -216,8 +216,6 @@ pub(super) struct Change {
     pub after: Box<str>,
     /// The bytes around it when it was made.
     pub seen: Option<Seen>,
-    /// See [`Put::tail`].
-    pub tail: Option<u64>,
     /// A copy of a new record: the two share one text.
     pub is_text_shared: bool,
 }
@@ -525,10 +523,6 @@ impl Maker<'_> {
                 before: edited.before,
                 after,
                 seen: edited.seen,
-                tail: match &target {
-                    Target::File { start, .. } => self.tail.holds(*start),
-                    Target::New { .. } => None,
-                },
                 is_text_shared: false,
             },
             difference: edited.difference,
@@ -799,11 +793,6 @@ impl Maker<'_> {
     /// goes are compared first: nobody looks at them any more.
     fn seen_of(&self, file: &dyn ReadAt, taken: &Difference, span: Span) -> Result<Seen, Error> {
         if let Difference::Parts { puts, gone, slots } = taken {
-            if let [put] = &*puts.out
-                && put.span == span
-            {
-                return Ok(put.seen.clone());
-            }
             let of_puts = puts.out.iter().map(|put| &put.seen);
             let of_gone = gone.out.iter().map(|gone| &gone.seen);
             let of_slots = slots.iter().map(|slots| &slots.gap.seen);
@@ -1121,7 +1110,6 @@ impl Maker<'_> {
                 before: Box::default(),
                 after: cut_bytes(&text),
                 seen: Some(gap.seen.clone()),
-                tail: gap.tail,
                 is_text_shared,
                 does: Does::Insert {
                     gap,
@@ -1272,10 +1260,6 @@ impl Maker<'_> {
     /// Makes a change once more on top of another state. The caller has compared the bytes
     /// around it.
     pub fn again(&self, change: &Change) -> Result<Option<Difference>, Refused> {
-        // Its line has gone on since.
-        if change.tail.is_some_and(|size| size != self.tail.size) {
-            return Err(Error::Changed.into());
-        }
         self.check_list(change.list)?;
         if let Some(target) = &change.target {
             self.check_target(target)?;

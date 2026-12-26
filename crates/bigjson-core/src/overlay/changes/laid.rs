@@ -188,14 +188,13 @@ impl Holders {
             let Some(record) = self.holder(*touch, cancel)? else {
                 continue;
             };
-            if !chunk.span.contains(record.start) {
-                continue;
-            }
-            let number = record.number.exact();
-            let Some(position) = number.and_then(|number| number.checked_sub(first)) else {
+            let Some(number) = record.number.exact() else {
                 return Ok(None);
             };
-            bits.set(position);
+            // One that starts in an earlier chunk only goes on here.
+            if let Some(position) = number.checked_sub(first) {
+                bits.set(position);
+            }
         }
         Ok(Some(bits))
     }
@@ -627,13 +626,14 @@ mod tests {
         let mut first = 0;
         for index in 0..container.chunks().known {
             let chunk = container.chunk(index).expect("it is known");
+            // Before the walk, which indexes the chunk on its way.
+            let words = of(&chunk).unwrap_or_default();
             let alone = Mutex::new(());
             let how = Walk {
                 cancel: &Cancel::new(),
                 alone: &alone,
             };
             let count = container.walk(&chunk, how, &mut |_| Ok(()));
-            let words = of(&chunk).unwrap_or_default();
             let set = |at: &u64| {
                 words
                     .get(*at as usize / 64)
@@ -681,6 +681,18 @@ mod tests {
                 let lines = Lines::with_chunks(bytes, 0, chunk_bytes, 16);
                 if case % 3 == 1 {
                     lines.index(&Cancel::new()).expect("an index");
+                } else {
+                    // The index knows the first chunks, or none.
+                    for index in 0..numbers(&mut chance, 4) {
+                        let Some(chunk) = lines.chunk(index) else {
+                            break;
+                        };
+                        let how = Walk {
+                            cancel: &Cancel::new(),
+                            alone: &Mutex::new(()),
+                        };
+                        lines.walk(&chunk, how, &mut |_| Ok(())).expect("lines");
+                    }
                 }
                 (FileKind::Jsonl, Arc::new(lines))
             };

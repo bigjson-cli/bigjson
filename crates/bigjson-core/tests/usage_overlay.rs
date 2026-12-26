@@ -808,6 +808,13 @@ fn a_new_text_is_spaced_like_its_place() {
     let around = format!("[\n    {after},\n    {new},\n    {last}\n  ]");
     assert_eq!(open.seen(&root)[0], edited(&around));
 
+    // Each record on a line of its own, and nothing more: there are no levels to take over.
+    let flat_text = "[\n{\"a\":1},\n7\n]";
+    let mut flat = document(flat_text);
+    let flat_root = flat.root();
+    flat.change(&flat_root, find(flat_text, "7"), replace(object));
+    assert_eq!(flat.seen(&flat_root)[1], edited("{\"x\":[1,2]}"));
+
     // Only the spacing is another one: that is no change.
     let same = "[ {\"a\":{\"x\":[1,2]}} , {\"x\":[1,2]} , {\"y\":0} ]";
     let place = Some(RecordId::File(find(text, "\"list")));
@@ -899,6 +906,92 @@ fn an_object_above_64_mib_can_be_renamed() {
     assert_eq!(ends(&open), after("{\"d\":7,\"b\"", ",\"d\":2,\"c\":3}"));
     let refused = open.add(&root, first, set(&[key("a")], "1"));
     assert_eq!(code(refused), ErrorCode::BadId);
+    // For a row only the beginning is looked at.
+    let splices = |look| {
+        let laid = open.changes.overlay().over(&root);
+        let now = laid.now(&records(&root)[0], look, &Cancel::new());
+        let now = now.expect("the file can be read").expect("it is edited");
+        now.text.splices().len()
+    };
+    assert_eq!((splices(Look::Whole), splices(Look::Beginning)), (3, 2));
+    // The long value goes. It is larger than what is read to look whether it is the same.
+    open.change(
+        &root,
+        0,
+        set(&[key("b")], &format!("\"{}\"", "x".repeat(100))),
+    );
+    let after = format!("{{\"d\":7,\"b\":\"{}\",\"d\":2,\"c\":3}}", "x".repeat(100));
+    assert_eq!(open.seen(&root)[0], edited(&after));
+    // Now it is a small one, and the last of doubled names counts.
+    open.change(&root, 0, set(&[key("d")], "8"));
+    let after = after.replace("\"d\":2", "\"d\":8");
+    assert_eq!(open.seen(&root)[0], edited(&after));
+}
+
+/// What stands between two records is taken over with a new one, up to a limit.
+#[test]
+fn white_space_is_not_copied_without_end() {
+    for (space, is_copied) in [(4_095, true), (4_096, false)] {
+        let space = " ".repeat(space);
+        let mut open = lines(&format!("[1,{space}2]\n[{space} ]\n"));
+        let root = open.root();
+        let two = open.inside(0, &[]);
+        open.new_record(&two, Some(RecordId::File(1)), insert("9"));
+        let copied = if is_copied { space.as_str() } else { "" };
+        let after = format!("[1,{copied}9,{space}2]");
+        assert_eq!(open.seen(&root)[0], edited(&after));
+        let empty = open.inside(space.len() as u64 + 6, &[]);
+        open.new_record(&empty, None, insert("9"));
+        let behind = if is_copied {
+            format!("{space} ")
+        } else {
+            String::new()
+        };
+        assert_eq!(open.seen(&root)[1], edited(&format!("[{space} 9{behind}]")));
+    }
+}
+
+/// A list ends before a fault in it. What stands from there on stays as it is.
+#[test]
+fn a_fault_stays_as_it_is() {
+    let text = "[1, 2,x\n";
+    let deleted_two = |also_first: bool| {
+        let mut open = lines(text);
+        let (root, list) = (open.root(), open.inside(0, &[]));
+        assert_eq!(records(&list).len(), 2);
+        open.change(&list, 4, NewChange::Delete);
+        if also_first {
+            open.change(&list, 1, NewChange::Delete);
+        }
+        open.seen(&root)
+    };
+    assert_eq!(deleted_two(false), [edited("[1,x")]);
+    assert_eq!(deleted_two(true), [edited("[,x")]);
+    let mut open = lines(text);
+    let (root, list) = (open.root(), open.inside(0, &[]));
+    open.new_record(&list, Some(RecordId::File(4)), insert("9"));
+    open.change(&list, 1, replace("10"));
+    assert_eq!(open.seen(&root), [edited("[10, 2, 9,x")]);
+    // Nobody can say which value of a broken record it was.
+    let overlay = open.changes.overlay();
+    let line = now(&overlay, &root, &records(&root)[0]).expect("it is edited");
+    assert_eq!(line.changed, [Vec::new()]);
+
+    // The names of an object up to its fault are those that are there.
+    let text = "{\"a\":1,\"b\":2,\"a\":3,x}";
+    let mut open = document(text);
+    let root = open.root();
+    assert_eq!(records(&root).len(), 3);
+    let refused = open.add(&root, Some(RecordId::File(1)), rename(&[], "b"));
+    assert!(matches!(refused, Err(Refused::NameTaken)), "{refused:?}");
+    open.change(&root, 1, rename(&[], "c"));
+    let overlay = open.changes.overlay();
+    let names = records(&root)
+        .iter()
+        .map(|record| now(&overlay, &root, record).and_then(|now| now.key))
+        .collect::<Vec<_>>();
+    let c = Some("c".to_owned());
+    assert_eq!(names, [c.clone(), None, c]);
 }
 
 /// A page can send anything.
@@ -1486,6 +1579,8 @@ fn what_differs_is_what_was_changed() {
     assert_eq!(since(&root), Some(vec![RecordId::File(0)]));
     assert_eq!(since(&outer), Some(vec![RecordId::File(1)]));
     assert_eq!(since(&inner), Some(vec![new]));
+    let none = after.touched_since(&before, &inner, 0, &Cancel::new());
+    assert_eq!(none.expect("the file can be read"), None);
     assert_eq!(named(&outer, &*after.differs_from(&before, &outer)), [1]);
     assert!(named(&inner, &*after.differs_from(&before, &inner)).is_empty());
     open.change(&outer, 1, NewChange::Delete);

@@ -585,6 +585,43 @@ mod tests {
         }
     }
 
+    /// A file that ends before the size that it had when it was opened.
+    #[test]
+    fn a_file_that_was_cut_is_another_one() {
+        struct Cut(Vec<u8>);
+        impl ReadAt for Cut {
+            fn size(&self) -> u64 {
+                self.0.len() as u64 + 1
+            }
+
+            fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+                self.0.read_at(offset, buffer)
+            }
+        }
+        let file = Cut(b"[1,2]".to_vec());
+        let all = |end| read(&file, Span::new(0, end), &Cancel::new());
+        assert_eq!(all(5).expect("this much is there"), b"[1,2]");
+        assert!(matches!(all(6), Err(Error::Changed)));
+    }
+
+    /// A name that is too long for a way is not read once more to find that out.
+    #[test]
+    fn a_long_name_is_read_once() {
+        const NAME: usize = 8 << 20;
+        let beginning = format!(r#"{{"{}":1}}"#, "n".repeat(NAME)).into_bytes();
+        let size = beginning.len() as u64;
+        let text = Long {
+            beginning,
+            size,
+            read: Default::default(),
+        };
+        let mark = Span::new(size - 2, size - 1);
+        let paths = paths_to(&text, &[mark], &Cancel::new()).expect("a text");
+        assert_eq!(paths, [Vec::new()]);
+        let bytes = text.read.into_inner();
+        assert!(bytes < size + size / 4, "{bytes} of {size}");
+    }
+
     /// Of a record above the limit only so much is read as decides what the path means.
     #[test]
     fn a_large_record_is_not_read_to_its_end() {

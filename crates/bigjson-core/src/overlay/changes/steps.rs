@@ -364,19 +364,16 @@ impl Steps {
 
     /// The part of the file in which a change can be noticed, by whatever way.
     fn reach_around(&self, reach: Reach) -> Reach {
-        let mut reach = reach;
-        loop {
-            let mut all = reach;
-            for change in &self.list {
-                if change.reach.meets(all) {
-                    all = all.with(change.reach);
-                }
+        // One that meets the largest of them holds it or lies in it. So whatever is larger
+        // than this change meets it, and all are found in one go.
+        let meets = |all: Reach, change: &Arc<Change>| {
+            if change.reach.meets(all) {
+                all.with(change.reach)
+            } else {
+                all
             }
-            if all == reach {
-                return all;
-            }
-            reach = all;
-        }
+        };
+        self.list.iter().fold(reach, meets)
     }
 
     /// Takes in a step. One that was not prepared on the present moment does nothing.
