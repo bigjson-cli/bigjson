@@ -28,7 +28,7 @@ const MAX_LEN_BYTES: u32 = 4096;
 const TIMEOUT_SECONDS: u32 = 10;
 
 /// That time for `query_run`: its kept input of 24 doublings, which writes the 64 MiB of a
-/// record, takes under 1 s in the normal build and near 10 s in the build of the fuzzer.
+/// record, takes under 2 s in the normal build and about 9 s in the build of the fuzzer.
 const QUERY_RUN_TIMEOUT_SECONDS: u32 = 30;
 
 /// Memory above which a run is a find.
@@ -131,7 +131,7 @@ fn fuzz(args: &Args) -> Result<bool, String> {
         "{}- Fuzzer: cargo-fuzz {CARGO_FUZZ} with {TOOLCHAIN}, no sanitizer, inputs up to \
          {MAX_LEN_BYTES} bytes, at most {TIMEOUT_SECONDS} s and {MEMORY_MB} MB for each \
          (query_run: {QUERY_RUN_TIMEOUT_SECONDS} s, because its kept input of 24 doublings \
-         takes near 10 s in this build and under 1 s in the normal one)\n",
+         takes about 9 s in this build and under 2 s in the normal one)\n",
         head("Fuzzing", None)
     );
     succeed(
