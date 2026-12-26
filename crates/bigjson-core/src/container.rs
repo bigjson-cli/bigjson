@@ -530,8 +530,9 @@ mod tests {
             .collect();
         assert_eq!(shared.0.2.taken(), LONG_RECORDS_AT_ONCE);
         // One that is not long needs none.
-        let short = how.hold_for(LONG_RECORD_ABOVE_BYTES).expect("no place");
-        assert!(!short.is_long());
+        let short = shared.hold(LONG_RECORD_ABOVE_BYTES);
+        let short = short.recv_timeout(PATIENCE).expect("it needs no place");
+        assert!(!short.expect("nobody stopped it"));
         let fifth = shared.hold(LONG_RECORD_ABOVE_BYTES + 1);
         held.pop();
         let fifth = fifth.recv_timeout(PATIENCE).expect("it has its place");
