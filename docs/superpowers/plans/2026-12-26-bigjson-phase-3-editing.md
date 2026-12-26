@@ -10,21 +10,29 @@
 
 ## What was tried before this plan was written
 
-The seams were built in a scratch copy of `main` as of `5222624` (it has PR 118) with the pull requests 119 (`c19ec1f`) and 120 (`e8f2637`) merged in. The copy is thrown away. "Run" means that the code did its work and the result was looked at; "compiled" means only that.
+The seams were built in a scratch copy of `main` as of `cc5cb28` (it has PRs 118 and 119) with the pull request 120 (`e8f2637`) merged in. The last commits of PR 119 came after the long runs below; with them clippy was run again, and the tests of files, saves, exports, queries, requests and sessions, which pass. The copy is thrown away. After a review of the plan the seams were changed and all of this was done again. "Run" means that the code did its work and the result was looked at; "compiled" means only that.
 
 | What | Result |
 |---|---|
 | `cargo clippy --workspace --all-targets -- -D warnings` with all Rust seams, unused stubs allowed | clean |
 | The same clippy for `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`, without the tests | clean. **Compiled only**: nothing ran on Windows or macOS |
 | `cargo protocol-types`; in `web/` `npm run typecheck` and `npm run check` with all TypeScript seams | clean |
-| The Rust tests that exist, on the tree with the seams | 1,954 pass, 4 fail: `the_list_of_changes`, `the_requests_are_those_of_the_spec`, `every_request_has_an_example` and `the_code_of_a_query_is_spelled_as_in_the_spec`. They are closed lists of messages and codes, which s1 makes longer |
-| The page tests that exist, on the tree with the seams | 2,363 of 2,365 pass; the two others, in `scroller.test.ts`, failed under load and passed alone. After that the hook `attachEditors` was added: 346 tests of 7 files were run again and pass, and one in `layout.test.ts` fails, because its hand-made session lacks the hook (package s2) |
+| The Rust tests that exist, on the tree with the seams | 1,953 pass, 5 fail. Four are closed lists of messages and codes, which s1 makes longer: `the_list_of_changes`, `the_requests_are_those_of_the_spec`, `every_request_has_an_example`, `the_code_of_a_query_is_spelled_as_in_the_spec`. The fifth, `an_export_ends_with_its_file`, met a race that is on `main` (package s1, task 5) and passed 12 times alone; after two lines were put in the other order, 440 tests of 5 groups were run again and pass, that one among them |
+| The page tests that exist, on the tree with the seams | 2,364 of 2,365 pass. `every way leads to its place` (`layout.test.ts`) makes a session by hand, which lacks the new hook `attachEditors` (package s2) |
 | `Current::read_at`, the text of a record with its splices, against the text written out: 20,000 random texts, each read from every offset in parts of 1 to 6 bytes | run, no difference. The body and its test are under "Seams" |
 | A prototype that joins edits of edited text into splices of the original bytes, against plain string editing: 300,000 random cases of 1 to 6 edits | run, no difference |
 | A prototype writer that ends its own process (`abort`) before or after each of 8 steps of a save | run: the file is the old one at every step before the rename, and the complete new one after it. From "create" on one temporary file is left. Its lock is free, so the next program can tell that nobody writes it |
 | The same writer on a full disk (a `tmpfs` of 8 MB, a file of 5 MB) | run: the write fails with "storage full", the old file is whole, the temporary file is gone |
 | Linux: a handle that was open before the rename | run: it goes on reading the old bytes. So nothing has to wait for the swap |
-| Linux: the identity (size, time, inode) taken from the open temporary file **before** the rename | run: the same after it. So nothing that can fail is left after the rename |
+| Linux: the identity (size, time, inode) taken from the open temporary file **before** the rename | run: the same after it. So nothing that can fail is left after the rename. This is the prototype's own notion of identity: `Identity` in `source.rs` has **no** inode, only size, time and the hashes of both ends |
+| The order of a save as it stands in package d now, in a second prototype | run on Linux, below |
+| … the file is changed in place while `last_moment` waits | found; the bytes of the other program stay; no temporary file is left |
+| … 8 bytes in the middle are changed and the time is put back, while the save writes; another file of the same size and time takes the name, before and during the save | found each time, by the time of the entry (`ctime`) and by device and inode |
+| … the same 8 bytes, but **before** the save begins | **not** found by any look; the save takes the new bytes along, because it copies from the open file |
+| … a leftover of a crash, and room for one more copy | with the clearing up behind the look at the room: refused each time. Before it: saved |
+| … two threads make 40,000 temporary files while a third clears up | without the look after the lock 14,759 were taken away from their writer; with it none |
+| … a program that never rests appends to the file, 15 saves of 20 MB | each new file is the exact start of the old one. 2,912 bytes were missing at once after the rename and 83,144 after 0.2 s, all 15 times, because that program goes on writing to the old file. **No order prevents this**; it is found by a look at the old handle, at once in 3 of 15 cases and after 0.2 s in all |
+| … `fchown` on the open file as root | run |
 | Linux: `File::try_lock` on a temporary file; opening a file for appending without writing | run: the lock ends with its holder; the time of the file does not change |
 | Bulk `set user.plan` on 1 GB of events: 2,953,052 records, 2,951,523 changed, applied while the file is written | run: 3.7 s and 14 MB with 1 thread, 1.4 s and 30 MB with 3 (1.8 s with the flush to the disk); a plain copy took 0.3 s. The first 250,000 lines were compared by an independent reader: no fault |
 | 1 GB, warm in memory, three rounds each, until the flush to the disk is done: `cp` with a flush; a prototype that copies and counts the lines on the way; the same with a bulk change in nearly every record, 3 threads | run: 0.71 to 0.75 s; 0.69 to 0.82 s; 1.67 to 1.76 s. **Prototypes, not the writer of this plan** |
@@ -33,7 +41,7 @@ The seams were built in a scratch copy of `main` as of `5222624` (it has PR 118)
 | Chromium: `Ctrl S` in a text area can be taken by the page; `Ctrl Z` there is the browser's own undo; `beforeunload` asks only after the user has touched the page | run |
 | Chromium: an input that is taken out of the document while it has the focus | run: `blur` fires **before** it is gone. So a row that is drawn again would commit a half-typed value: see package h, "Pitfalls" |
 
-**Not tried:** a pass that is derived from another one; the list of changes with undo, redo and revert; the refresh of the page; `rename` on Windows while another program holds the file; Save as; anything above 1 GB. The bodies of the packages are new work.
+**Not tried:** anything of Save on Windows or macOS, where all of it is compiled only; the requests that wait for each other in `requests.rs` with real steps; a pass that is derived from another one; the list of changes with undo, redo and revert; the refresh of the page; `rename` on Windows while another program holds the file; Save as; anything above 1 GB. The bodies of the packages are new work.
 
 ## Global Constraints
 
@@ -60,7 +68,7 @@ The seams were built in a scratch copy of `main` as of `5222624` (it has PR 118)
 - **First you write your own task list**, then you work through it test-first.
 - **Your work ends with a pushed branch and a report.** You open no pull request. The coordinator opens it, has it reviewed on Opus, sends findings back, and merges it with a merge commit.
 - "Spec" is the design spec. "2x plan" and "2z plan" are the plans of 2026-12-24 (sessions and indexes) and 2026-12-25 (stages).
-- PR 119 and 120 were open when this plan was written, and so were the closing package of phase 2y and package q of phase 2z. "After PR 119" means: the file or function comes with it. If one of them was merged in another form, take the form of `main` and say so in your report.
+- PR 120 was open when this plan was written, and so were the closing package of phase 2y and package q of phase 2z. If one of them was merged in another form, take the form of `main` and say so in your report.
 
 **Words of this plan**
 
@@ -81,22 +89,25 @@ The seams were built in a scratch copy of `main` as of `5222624` (it has PR 118)
 
 ## Map
 
-`CORE` is `crates/bigjson-core`, `PROG` is `crates/bigjson`. A name with a slash at its end is a folder with all that is in it. **Every file has one owner.** s1 and s2 write "seam lines" into files that others own; when they are merged, the file belongs to its owner alone.
+`CORE` is `crates/bigjson-core`, `PROG` is `crates/bigjson`. A name with a slash at its end is a folder with all that is in it. **Every file has one owner.** s1 and s2 write "seam lines" into files that others own; when they are merged, the file belongs to its owner alone. Three helpers of the page tests, `web/test/{backend,view,panels-page}.ts`, have none on purpose: nobody changes them after s2, and a helper that a package needs goes into its own test.
 
 <!-- owners:begin -->
 | Package | Files it owns |
 |---|---|
-| **s1** Seams in Rust | `Cargo.toml`, `Cargo.lock`, `CORE/Cargo.toml`, `CORE/src/{overlay,lib,limits,error,jsonl}.rs`, `CORE/tests/{limits,errors,interfaces}.rs`, `PROG/src/protocol/`, `PROG/tests/protocol/`, `PROG/tests/typescript/`, `web/src/protocol/`, `PROG/src/{failure,files,session}.rs`, `PROG/src/files/{hub,track,indexes}.rs`, `PROG/src/session/{requests,tab,indexes}.rs`, `PROG/tests/support/`, `PROG/tests/indexes.rs` |
+| **s1** Seams in Rust | `Cargo.toml`, `Cargo.lock`, `CORE/Cargo.toml`, `CORE/src/{overlay,lib,limits,error,jsonl}.rs`, `CORE/tests/{limits,errors,interfaces}.rs`, `PROG/src/protocol/`, `PROG/tests/protocol/`, `PROG/tests/typescript/`, `web/src/protocol/`, `PROG/src/{failure,files,session}.rs`, `PROG/src/files/{track,indexes}.rs`, `PROG/src/session/{requests,message,indexes,analyze,stages}.rs`, `PROG/tests/support/`, `PROG/tests/indexes.rs` |
 | **s2** Seams in the page | `web/index.html`, `web/demo.html`, `web/src/{layout,panels,help,client,limits,savestate,drawers}.ts`, `web/test/{layout,help,limits,savestate,drawers}.test.ts` |
 | **a** Edits of a text | `CORE/src/overlay/text.rs`, `CORE/src/overlay/text/`, `CORE/tests/edits/`, `CORE/tests/{edits,edits_property}.rs` |
-| **b** The list of changes | `CORE/src/overlay/changes.rs`, `CORE/src/overlay/changes/`, `CORE/tests/{usage_overlay,overlay_property}.rs`, `CORE/benches/overlay.rs` |
+| **b1** Single changes and steps | `CORE/src/overlay/changes.rs`, `CORE/src/overlay/changes/{join,steps}.rs`, `CORE/tests/usage_overlay.rs` |
+| **b2** Bulk changes and the whole file | `CORE/src/overlay/changes/{bulk,edits,paths}.rs`, `CORE/tests/{usage_bulk,overlay_property}.rs`, `CORE/benches/overlay.rs` |
 | **c** The pass with changes | `CORE/src/pass.rs`, `CORE/src/pass/`, `CORE/tests/{usage_pass,pass_property,pass_changes}.rs`, `CORE/tests/pass_support/`, `CORE/benches/pass.rs` |
 | **d** The writer | `CORE/src/save.rs`, `CORE/src/save/{replace,target,sink}.rs`, `CORE/src/save/replace/`, `CORE/src/jsonl/counted.rs`, `CORE/tests/{usage_save,usage_replace,replace_kill}.rs`, `CORE/benches/save.rs` |
 | **e** Exports and the profile in the core | `CORE/src/save/{ordered,records}.rs`, `CORE/src/save/ordered/`, `CORE/src/profile.rs`, `CORE/src/profile/`, `CORE/tests/{usage_ordered,usage_profile,profile_sample,queries}.rs`, `CORE/tests/ordered_support/`, `CORE/benches/{export,query}.rs` |
 | **r** Rows | `CORE/src/rows.rs`, `CORE/src/rows/`, `CORE/src/doc.rs`, `CORE/src/doc/show.rs`, `CORE/tests/{usage_rows,rows_property,usage_doc}.rs` |
-| **f** Changes in the server | `PROG/src/files/{pending,passes,convert}.rs`, `PROG/src/session/{changes,filter,windows,records}.rs`, `PROG/tests/{changes,filter,windows,requests}.rs` |
+| **f1** The requests of changes | `PROG/src/files/pending.rs`, `PROG/src/session/{changes,tab}.rs`, `PROG/tests/{changes,requests}.rs` |
+| **f2** Views follow changes | `PROG/src/files/{hub,passes,convert}.rs`, `PROG/src/session/{filter,windows,records}.rs`, `PROG/tests/{changed_views,filter,windows}.rs` |
 | **p** Bulk preview, exports and the profile in the server | `PROG/src/session/{bulk,query,export}.rs`, `PROG/src/files/profiles.rs`, `PROG/src/export.rs`, `PROG/src/export/`, `PROG/tests/{bulk,export,queries,export_command}.rs` |
-| **g** Save in the server | `PROG/src/files/{save,watch,restore}.rs`, `PROG/src/session/save.rs`, `PROG/src/server/{work,testing}.rs`, `PROG/tests/{saving,watch}.rs` |
+| **g1** Save in the server | `PROG/src/files/{save,watch}.rs`, `PROG/src/session/save.rs`, `PROG/src/server/{work,testing}.rs`, `PROG/tests/{saving,watch}.rs` |
+| **g2** Save as, copies and sessions | `PROG/src/files/{save_as,restore}.rs`, `PROG/src/session/save_as.rs`, `PROG/tests/save_as.rs` |
 | **q** Quitting and leaving | `PROG/src/server.rs`, `PROG/src/server/program.rs`, `PROG/src/files/switch.rs`, `PROG/src/session/{switch,saved}.rs`, `PROG/src/session/saved/`, `PROG/tests/{quitting,start,switching}.rs` |
 | **w** Tab state | `web/src/{changes,windows,session,files}.ts`, `web/test/{changes,changes-random,windows,windows-growth,session,files,session-files}.test.ts` |
 | **v** The demo server | `web/src/demo/`, `web/test/{demo-changes,demo-save,demo-panels,demo-record,demo-sessions}.test.ts` |
@@ -109,23 +120,26 @@ The seams were built in a scratch copy of `main` as of `5222624` (it has PR 118)
 
 | Package | Needs on `main` | Model | Branch |
 |---|---|---|---|
-| **s1** | PRs 119, 120 | Opus: all others build on it | `claude/p3-s1-seams` |
+| **s1** | PR 120 | Opus: all others build on it | `claude/p3-s1-seams` |
 | **s2** | s1 | Opus: it touches the core of the page | `claude/p3-s2-page` |
 | **a** | s1 | Opus: a wrong splice is a wrong file | `claude/p3-a-text` |
-| **b** | a | Opus: the list decides what is written | `claude/p3-b-changes` |
+| **b1** | a | Opus: the list decides what is written | `claude/p3-b1-changes` |
+| **b2** | b1 | Opus: the same, for a million records at once | `claude/p3-b2-bulk` |
 | **c** | s1 | Opus: a wrong count freezes a wrong set | `claude/p3-c-pass` |
 | **d** | s1 | Opus: it writes the user's file | `claude/p3-d-writer` |
 | **e** | c | Opus: a query meets four kinds of records | `claude/p3-e-export` |
 | **r** | c | Opus: order and borders in both directions | `claude/p3-r-rows` |
-| **f** | b, r | Opus: tabs, views and steps meet here | `claude/p3-f-server` |
-| **p** | f, e | Opus: exports run while changes come | `claude/p3-p-outputs` |
-| **g** | f, d | Opus: a fault loses data | `claude/p3-g-save` |
-| **q** | g | Opus: a fault loses data without a word | `claude/p3-q-quitting` |
+| **f1** | b1 | Opus: locks, order and memory | `claude/p3-f1-requests` |
+| **f2** | f1, b2, r | Opus: tabs, views and steps meet here | `claude/p3-f2-views` |
+| **p** | f2, e | Opus: exports run while changes come | `claude/p3-p-outputs` |
+| **g1** | f2, d | Opus: a fault loses data | `claude/p3-g1-save` |
+| **g2** | g1 | Opus: a save into a copy that goes away loses data | `claude/p3-g2-save-as` |
+| **q** | g1 | Opus: a fault loses data without a word | `claude/p3-q-quitting` |
 | **w** | s2 | Opus: answers and events cross in every order | `claude/p3-w-tabs` |
 | **v** | s2, a | Opus: the page is built against it | `claude/p3-v-demo` |
 | **h** | w, v | Opus: focus, drawing and typing meet | `claude/p3-h-rows` |
 | **m** | h | Sonnet: one form in one place | `claude/p3-m-editor` |
-| **i** | w, v | Sonnet: plain page work against the demo server | `claude/p3-i-pending` |
+| **i** | w, v | Opus: it asks the questions before something is lost | `claude/p3-i-pending` |
 | **k** | w, v | Sonnet: four dialogs of one kind | `claude/p3-k-bulk` |
 | **j** | all | Opus: its faults lie between threads, tabs and two programs | `claude/p3-j-joining` |
 
@@ -138,27 +152,33 @@ The seams were built in a scratch copy of `main` as of `5222624` (it has PR 118)
       +--> c   the pass with changes      (s1)
       +--> d   the writer                 (s1)
       |  WAVE 3
-      +--> b   the list of changes        (a)
+      +--> b1  single changes and steps   (a)
       +--> e   exports and the profile    (c)
       +--> r   rows                       (c)
       +--> w   tab state                  (s2)
       +--> v   the demo server            (s2, a)
       |  WAVE 4
-      +--> f   changes in the server      (b, r)
+      +--> b2  bulk changes, whole file   (b1)
+      +--> f1  the requests of changes    (b1)
       +--> h   editing in the rows        (w, v)
-      +--> i   pending bar, drawer        (w, v)
+      +--> i   pending bar, questions     (w, v)
       +--> k   bulk edit                  (w, v)
       |  WAVE 5
-      +--> p   preview, exports, profile  (f, e)
-      +--> g   save in the server         (f, d)
+      +--> f2  views follow changes       (f1, b2, r)
       +--> m   the JSON editor            (h)
       |  WAVE 6
-      +--> q   quitting and leaving       (g)
+      +--> p   preview, exports, profile  (f2, e)
+      +--> g1  save in the server         (f2, d)
       |  WAVE 7
+      +--> g2  Save as, copies, sessions  (g1)
+      +--> q   quitting and leaving       (g1)
+      |  WAVE 8
       +--> j   joining, acceptance        (all)
 ```
 
-The packages of one wave run side by side; so do all others whose "Needs" are met. The six packages of the spec became nineteen, so that each is the work of one session: 3a is a and b; 3b is d; 3c is c, e and r; 3d is f, p, g and q; 3e is h and m; 3f is i and k. The seams, the tab state, the demo server and the joining are added.
+**New files**, not on `main` today. A folder is made only if its owner wants one. s2: `web/src/drawers.ts`, `web/test/drawers.test.ts`; a: `CORE/src/overlay/text.rs`, `CORE/src/overlay/text/`, `CORE/tests/edits/`, `CORE/tests/edits.rs`, `CORE/tests/edits_property.rs`; b1: `CORE/src/overlay/changes.rs`, `CORE/src/overlay/changes/join.rs`, `CORE/src/overlay/changes/steps.rs`, `CORE/tests/usage_overlay.rs`; b2: `CORE/src/overlay/changes/bulk.rs`, `CORE/src/overlay/changes/edits.rs`, `CORE/src/overlay/changes/paths.rs`, `CORE/tests/usage_bulk.rs`, `CORE/tests/overlay_property.rs`, `CORE/benches/overlay.rs`; c: `CORE/tests/pass_changes.rs`; d: `CORE/src/save/replace.rs`, `CORE/src/save/replace/`, `CORE/src/jsonl/counted.rs`, `CORE/tests/usage_replace.rs`, `CORE/tests/replace_kill.rs`, `CORE/benches/save.rs`; r: `CORE/src/rows.rs`, `CORE/src/rows/`, `CORE/tests/usage_rows.rs`, `CORE/tests/rows_property.rs`; f1: `PROG/src/files/pending.rs`, `PROG/src/session/changes.rs`, `PROG/tests/changes.rs`; f2: `PROG/tests/changed_views.rs`; p: `PROG/src/session/bulk.rs`, `PROG/tests/bulk.rs`; g1: `PROG/src/files/save.rs`, `PROG/src/session/save.rs`, `PROG/tests/saving.rs`; g2: `PROG/src/files/save_as.rs`, `PROG/src/session/save_as.rs`, `PROG/tests/save_as.rs`; q: `PROG/tests/quitting.rs`; w: `web/src/changes.ts`, `web/test/changes.test.ts`, `web/test/changes-random.test.ts`; v: `web/test/demo-changes.test.ts`, `web/test/demo-save.test.ts`; h: `web/src/editing.ts`, `web/src/styles/editing.css`, `web/test/editing.test.ts`; m: `web/src/recordeditor.ts`, `web/src/styles/recordeditor.css`, `web/test/recordeditor.test.ts`; i: `web/src/pending.ts`, `web/src/saveas.ts`, `web/src/styles/pending.css`, `web/test/pending.test.ts`, `web/test/saveas.test.ts`; k: `web/src/bulkedit.ts`, `web/src/styles/bulkedit.css`, `web/test/bulkedit.test.ts`; j: `web/contract/changes.test.ts`, `web/e2e/editing.spec.ts`, `web/e2e/saving.spec.ts`, `web/e2e/bulk.spec.ts`. s1 also makes the stubs of the new files in `CORE/src` and `PROG/src`, s2 those in `web/src`.
+
+The packages of one wave run side by side, at most five; so do all others whose "Needs" are met. The six packages of the spec became twenty-two, so that each is the work of one session: 3a is a, b1 and b2; 3b is d; 3c is c, e and r; 3d is f1, f2, p, g1, g2 and q; 3e is h and m; 3f is i and k. The seams, the tab state, the demo server and the joining are added.
 
 **Between two waves** the coordinator merges the pull requests, each after its review, and has all checks of "Global Constraints" run once on `main`. If one fails, a repair session gets the branch `claude/p3-repair-<n>`. **No release is made from `main` while a package is missing.** After s1 the requests of this phase answer `internal`, "This version of bigjson cannot do this yet."
 
@@ -168,9 +188,9 @@ The last package of phase 4, "a bulk change on the records of one kind", is buil
 
 | What it asks for | Here |
 |---|---|
-| The frozen set comes from the finished `Filtered` of the view that the request names, whatever its test is | So: `Filtered::freeze` knows no filter, only matches. f takes the view's `Filtered` and never looks at its spec. Test `a_set_of_any_test` (c) |
-| A changed record is tested again through `RecordTest::test_noting` | **Different.** That method and `Notes` are not on `main`; phase 4 adds them. This phase tests with `RecordTest::test`, and calls it in **one** function of `pass/`, for chunks, touched records and new ones alike. While a pass is derived, that function can reach the old `Laid` as well as the new one. So phase 4 changes the call in one place, and takes the kinds of the old text out by testing the old text once more. Test `every_record_is_asked_in_one_place` (c) |
-| `change.add` of a bulk change names a `view`; `change.list` gives `where` as `BulkWhere` | So. f makes the `BulkWhere` from the spec of the view and gives it to the core as the `label`, written as JSON; the core does not read it. `Schema` gets its values in phase 4, and until then no view has such a spec |
+| The frozen set comes from the finished `Filtered` of the view that the request names, whatever its test is | So: `Filtered::freeze` knows no filter, only matches. f2 takes the view's `Filtered` and never looks at its spec. Test `a_set_of_any_test` (c) |
+| A changed record is tested again through `RecordTest::test_noting` | **Different.** That method and `Notes` are not on `main`; phase 4 adds them. This phase tests with `RecordTest::test`, and calls it in **one** place, `Job::ask` in `pass/chunk.rs`, for chunks, touched records and new ones alike. That is where phase 4 puts `test_noting`. While a pass is derived, that function can reach the old `Laid` as well as the new one. So phase 4 changes the call in one place, and takes the kinds of the old text out by testing the old text once more. Test `every_record_is_asked_in_one_place` (c) |
+| `change.add` of a bulk change names a `view`; `change.list` gives `where` as `BulkWhere` | So. f2 makes the `BulkWhere` from the spec of the view and gives it to the core as the `label`, written as JSON; the core does not read it. Both `Filter` and `Schema` have `within?`, so that a change says its stage. `Schema` gets its values in phase 4, and until then no view has such a spec |
 | `bulk.preview` takes any view with a finished count | So, and it also takes one that is still counting, with `complete: false`, because the dialog shows the first three before the count is done |
 | The line "Where …" comes from the view | So: k moves the lines that `bulk.ts` makes for the export into one function there, which takes the place, and all five dialogs call it |
 | One module shares the element `#drawer` | So: `web/src/drawers.ts`, with the names that the plan of phase 4 gives. s2 writes it whole and moves `Indexes` into it; `Changes` is its second panel, `Schema` can be the third |
@@ -178,7 +198,7 @@ The last package of phase 4, "a bulk change on the records of one kind", is buil
 **Phase 5 measures Save** and wants "at most twice as long as copying the file".
 
 - **What to expect.** One changed value: about as long as `cp` with a flush (1.0 to 1.1 times in the prototype), so the goal can be met. A bulk change in nearly every record: about 2.4 times with 3 threads, so it misses that goal, which does not speak of bulk changes; with one thread it takes longer still. All on 1 GB that was in memory; on a slower disk the disk decides and both come nearer to 1. A copy **without** a flush is no fair measure: it took 0.3 s here, and Save must flush.
-- **Where to measure.** `CORE/benches/save.rs` (d) calls `save` on a file of 1 GB with one change and with one in every record, beside `cp` with a flush, and prints the time of each step of a save: it has its own `SaveWatch`, whose `before` notes the time. `CORE/benches/overlay.rs` (b) measures `edits` alone. In the server, `Hooks::save_watch` gives the same times for a save from the page.
+- **Where to measure.** `CORE/benches/save.rs` (d) calls `save` on a file of 1 GB with one change and with one in every record, beside a plain copy of the same file with the same flush, which is the base for "twice as long", and prints the time of each step of a save: it has its own `SaveWatch`, whose `before` notes the time. `CORE/benches/overlay.rs` (b2) measures `edits` alone. In the server, `Hooks::save_watch` gives the same times for a save from the page.
 
 The plan of phase 5 has the length check for the query of a place too. Whichever package comes first does it; the other one finds the test there.
 
@@ -231,8 +251,8 @@ The spec leaves these open, or says them in one line. Those marked **(Q n)** are
 **Bulk changes**
 
 15. **The set** is what the count counts: matching records as they look now, new ones included, deleted ones not. It can be taken only when the count is done, and exactly then. Otherwise `counting`.
-16. **Without a filter there is no bulk change.** A view of all records has no pass, and "delete everything" by mistake is too close. The button is off and says "Apply a filter first". A stage with an empty bar has a filter. **(Q 8)**
-17. **Records above 64 MiB** cannot match a filter that reads their content. In the rest of a stage they can be in the set. Set, remove and rename leave them as they are, as broken ones; delete works. The dialog says how many. **(Q 7)**
+16. **Without a filter there is no bulk change.** A view of all records has no pass, and "delete everything" by mistake is too close. The button is off and says "Apply a filter first". A stage with an empty bar has a filter. **(Q 13)**
+17. **Records above 64 MiB** cannot match a filter that reads their content. In the rest of a stage they can be in the set. Set, remove and rename leave them as they are, as broken ones; delete works. The dialog says how many. **(Q 12)**
 18. **The preview** computes the first three records of the set with the same function that Save uses.
 
 **Views, counts, filters**
@@ -244,52 +264,57 @@ The spec leaves these open, or says them in one line. Those marked **(Q n)** are
 23. **Field indexes** answer for the untouched records of a chunk; the touched ones are read. No edit changes an index (spec 8a). A filter whose answer comes from an index keeps the words `· index`.
 24. **Kept results** of earlier filters are not used across a `rev`. Undo does not bring them back.
 25. **The profile** is taken again after a bulk change, after an undo, redo, revert or discard that takes one away or brings one back, and after Save. `profile.ready` tells it. Single edits do not start it.
-26. **An export and a query** take the overlay of the moment at which they start. Changes made meanwhile do not reach them.
+26. **An export and a query** take the overlay of the moment at which they start. Changes made meanwhile do not reach them. **A running export goes on over a save**, because the old file is still open and whole; with a reload it ends, as today.
 27. **The command `bigjson export`** reads the file on the disk. It knows no pending changes and needs no code for them.
 
 **The server**
 
-28. **Two halves of a step.** The slow half reads the file and holds `steps` of this one file. The fast half runs under the hub: the new overlay, the views, the answer, the events, in this order. Lock order: `in_one_step`, `steps`, `trees_turn`, hub, state, `now`. No thread waits for `steps` while it holds one that stands behind it.
-29. **While a save runs** every step is refused with `saving`. A step that is being made when Save comes is waited for.
-30. **Nothing is lost without a word.** Closing, reloading, "Reopen as", rebuilding: the request carries `drop`, the `rev` that the user was asked about. If changes are pending and `drop` is missing or older, the answer is `busy` and nothing has happened. A tab that is behind therefore cannot drop a change that its user never saw. **(Q 5)**
-31. **Leaving a session** is refused with `busy` and the names of the files until `force` comes. The dialog that exists asks with the server's text.
+28. **Two halves of a step.** The slow half reads the file and holds `steps` of this one file. It looks whether a save runs as soon as it has `steps`, before it reads anything, and once more under the hub. The fast half runs under the hub: the new overlay, the views, the answer, the events, in this order. Lock order: `in_one_step`, `steps`, `trees_turn`, hub, state, `now`. No thread waits for `steps` while it holds one that stands behind it, and no thread of the async runtime ever waits for `steps`. Whoever closes, reads again or leaves a file stops the step that is being prepared first, when the changes may be lost.
+29. **While a save runs** every step is refused with `saving`. A step that is being made when Save comes is waited for. **The order of requests:** what changes, saves, closes or reads again one file is worked off for each tab in the order in which it came, as `prefs.*` are today. A save lets the next one begin as soon as it is noted, so that one hears `saving`.
+30. **Nothing is lost without a word.** Closing, reloading, "Reopen as", rebuilding: the request carries `drop`, the `rev` that the user was asked about. If changes are pending and `drop` is missing or older, the answer is `busy` and nothing has happened. A tab that is behind therefore cannot drop a change that its user never saw. **(Q 8)**
+31. **Leaving a session** is refused with `busy` and the names of the files until `force` comes. `force` says yes to the question that this tab was asked, and to no other: the server keeps the files and their `rev` of the last question of each tab. When another tab has changed something since, the answer is `busy` again, with the new sentence. When the session cannot be written, the code is `unsaved` and no longer `busy`, so the page need not look for words in the message.
 32. **`changes.updated` for a slow tab** are merged while they wait: the newest numbers, and the union of `touched`; above 1,000 ids it is `null`, "any record". So a tab that reads nothing costs one event for each file.
-33. **Limits.** 100,000 changes in a file; 512 MiB for all pending changes of all files with undo and redo; 1 MiB for a text, 16 MiB for a duplicate. Above them the step is refused with a sentence. **(Q 6)**
+33. **Limits.** 100,000 changes in a file, of them 1,000 bulk changes, because each read of a record goes through all of these; 512 MiB for all pending changes of all files with undo and redo; 1 MiB for a text, 16 MiB for a duplicate. Above them the step is refused with a sentence. **(Q 6, Q 9)**
 
 **Saving**
 
-34. **The order of the steps** is that of the spec, with one difference: bigjson does not close its handles on the original before the rename (spec 11, step 8). It opens the new file for reading and takes its identity while it still has its temporary name. So nothing that can fail comes after the rename, requests go on reading the old bytes meanwhile, and nobody waits. On Windows this rests on two things that were not run: that Rust opens files so that they can be renamed while they are open, and that its `rename` replaces a file that is open here. If one of them is wrong, the user gets `locked` and Save as, and his file is whole.
-35. **A second look right before the rename**, as in the spec. What remains is the time between that look and the rename, some microseconds; no portable call closes it. The limit is written down in "Points about the spec".
-36. **A file that has grown** since it was opened: Save asks first, "`<name>` is still being written to…", because the program that writes to it holds the old file and what it writes after the swap is lost. The request answers `busy` until `force` comes. With `force` the lines that were appended until the last look are saved, too. **(Q 1)**
+34. **The order of the steps** is that of the spec, with one difference: bigjson does not close its handles on the original before the rename (spec 11, step 8). It also clears up before it asks for the free space. It opens the new file for reading and takes its identity while it still has its temporary name. So nothing that can fail comes after the rename, requests go on reading the old bytes meanwhile, and nobody waits. On Windows this rests on two things that were not run: that Rust opens files so that they can be renamed while they are open, and that its `rename` replaces a file that is open here. If one of them is wrong, the user gets `locked` and Save as, and his file is whole.
+35. **The last look** is the last thing before the rename, after every wait. It asks for more than `compare` does today: on Unix the path and the open handle must lead to the same device and inode, and the time of the entry (`ctime`) must not have moved since the save began, unless the file has grown. That finds a change in the middle whose time was put back, and another file of the same size and time. What was changed **before** the save began and kept size, time and both ends is not found by looking; for that each change remembers a hash of the bytes around it (`Seen`), and a save whose places do not look as they did is refused with `changed`. **What another program writes between the last look and the rename, and afterwards into the old file, is lost to the new one. No call closes that gap, so it is told:** the save looks at the old handle right after the rename and g1 once more 10 seconds later. If something came, all tabs show "Another program still writes to the old `<name>`. What it writes is not in the saved file."
+36. **A file that has grown** since it was opened: Save asks first, "`<name>` is still being written to…", because the program that writes to it can hold the old file. The request answers `busy` until `force` comes. With `force` the lines that were appended until the last look are saved, too. A log that rests just then is not asked about; for it there is the notice of decision 35. **(Q 1)**
 37. **Growth and the last record.** If the last record had no line end and it, or the place behind it, is touched, the grown file counts as changed (spec 6). Any other growth keeps the changes.
-38. **What cannot be replaced**: more than one hard link, a folder that takes no new file, a target that is no regular file (Save as also refuses a link to a pipe or a device, as exports do since PR 118: both go through `Target::look_at`), a file that is write-protected. The last is not in the spec: a rename would replace it, and the user protected it. All lead to Save as. **(Q 4)** On Windows the number of links is known only to unstable or `unsafe` code, so it is not looked at there.
-39. **Left behind by a crash.** While a temporary file is written it is locked. The next save or export of a file of the same name deletes those files whose name has the form of bigjson's and whose lock is free. **(Q 2)**
-40. **Free space** comes from the crate `fs4` 1.1.1 (MIT or Apache-2.0; `default-features = false`, `sync`; it brings no other new package). The standard library has no call for it, and the spec wants both numbers before anything is written. If the system does not tell it, Save goes on and step "write" fails cleanly.
+38. **What cannot be replaced**: more than one hard link, a folder that takes no new file, a target that is no regular file (Save as also refuses a link to a pipe or a device, as exports do since PR 118: both go through `Target::look_at`), a file that is write-protected or that this user may not write. The last is tried by opening it for appending, which changes nothing; a rename would get around it. All lead to Save as. **(Q 4)** **Owner and group:** when root saves the file of somebody else, the new file gets the old owner and group (`std::os::unix::fs::fchown`); where the system refuses, it stays as it is. **(Q 7)**
+39. **Left behind by a crash.** While a temporary file is written it is locked, on Linux and macOS. Before the free space is asked for, a save deletes the files whose name has the form of bigjson's for this file and whose lock it gets. A lock that cannot be had, for whatever reason, also "not supported", means: leave it. After a new temporary file is locked, the writer looks whether the name still leads to it, and takes another name if not. **(Q 2)**
+40. **Free space** comes from the crate `fs4` 1.1.1 (MIT or Apache-2.0; `default-features = false`, `sync`; it brings no other new package). The standard library has no call for it, and the spec wants both numbers before anything is written. If the system does not tell it, Save goes on and step "write" fails cleanly. **(Q 16)**
 41. **Save as** is the same writer with another target. The open file keeps its id and takes the new path; the old one is closed. It is refused onto the path of the file itself ("Use Save") and onto a file that is open here. In a session the entry moves to the new path with its places and stages.
-42. **Save on a copy.** Piped data without a session: the copy goes when bigjson ends, so Save answers `cannot_replace` with "This is a copy of piped data…" and the page opens Save as. **(Q 3)** A copy that a session holds, and a dropped file's copy, are saved like any file; the question before quitting names a copy with pending changes like any other file.
+42. **Save into a copy that bigjson will delete** would lose the saved work without a word. So Save answers `cannot_replace` for **every copy that bigjson has made** (`Files::is_copy`): a dropped file without a session (deleted after 7 days, or by "Clear the copies" of another bigjson), a dropped file in a session (deleted when it is closed, and nobody asks), piped data without a session, and a file whose session has a copy of its own (`stand_in`). The page opens Save as with the reason. The one exception is piped data that a session holds as its own copy, after the input has ended. The place of the file is looked at again in `last_moment`: a session can be made while the save writes. **(Q 3)**
 43. **After Save** the views are gone, as after a reload. The page opens them again from the anchors of the answer or of the last `save.progress`. The lines are counted while they are written, so a JSONL file has its index at once; a document is indexed again.
 44. **Which places are translated**: the views of the moment, with their anchor and up to 1,000 ids of `keep`. Every other place that a tab remembers keeps its share of the bytes. Stages follow their list through `path_after`.
-45. **Cancel** works until the second look. A cancelled save leaves nothing.
-46. **No backup copy** is kept. The old file is gone after the swap. **(Q 9)**
+45. **Cancel** works until the last look. `cancel` tells the save, and only the save answers: with `cancelled`, or with its result when the rename was faster. A cancelled save leaves nothing. **A save goes on when its tab closes** or loads the page again; when bigjson ends, `stop_saves` stops it. **(Q 10)**
+46. **No backup copy** is kept. The old file is gone after the swap; this rests on decisions 34 to 36. **Save with nothing pending** writes nothing and answers with the file as it is; the page does not even ask. **(Q 11)**
 
 **Quitting**
 
 47. **The first Ctrl+C** with pending changes prints the names and asks: "a.jsonl has pending changes. Press Ctrl+C again to quit without saving them." During a save: "a.jsonl is being saved. Press Ctrl+C again to stop that and quit." The second one cancels the save, takes the temporary file away and quits. Without either, the first one quits, as now.
 48. **Two that are one.** Without a terminal the npm launcher passes on an interrupt that the program got already. So an interrupt within 500 ms after the question was printed counts as the same one. The clock comes from outside, so the test turns it.
-49. **SIGTERM, a closed terminal and Ctrl+Break** end bigjson at once: nobody is there to answer. A save that runs is stopped and its temporary file deleted. Ctrl+\ counts as Ctrl+C. **(Q 10)**
+49. **SIGTERM, a closed terminal and Ctrl+Break** end bigjson at once: nobody is there to answer. A save that runs is stopped and its temporary file deleted. Ctrl+\ counts as Ctrl+C. **(Q 14)**
 
 **The page**
 
 50. **`Bulk edit`** is a button of its own beside `Export…`. Its menu has the four actions, a divider, and `Export matching records…`.
 51. **Keys**: `⌘S`/`Ctrl S` also while typing; `⌘Z`, `⇧⌘Z`, `⌘Y` not while typing, because there they are the browser's; `Enter` and double-click edit.
-52. **`⌘S` while a value is being typed** commits the value first when it is valid. When it is not, nothing is saved and the note stays.
-53. **The browser's question** before the page is left comes in every tab, because a page cannot know whether it is the last one. The changes stay in the server, and the text of the question is the browser's. **(Q 11)**
+52. **`⌘S` while a value is being typed** commits the value first, waits for the answer, then saves (`Editing.commit`). When the text is not valid or was refused, nothing is saved and the note stays.
+53. **The browser's question** before the page is left comes in every tab, because a page cannot know whether it is the last one. The changes stay in the server, and the text of the question is the browser's. **(Q 15)**
 54. **The Changes drawer** asks for the newest 1,000 entries and has "Show older".
 55. **Read-only**: no control of this phase is in the page, `Enter` and double-click do nothing, `⌘S` does nothing. The server refuses anyway.
 
+**What the program does not promise**
+
+56. **Save on Windows** answers `cannot_replace`, "Saving in place was never tried on Windows. Use Save as.", until somebody has run the tests of d and g1 there. One constant, `IS_SAVE_TRIED`, in `files/save.rs` switches it. The README and the release notes say that Save was compiled for Windows and macOS and never run there. **(Q 5)**
+57. **Reading.** With `Grown` the middle of a file is not compared (spec 6). A change in the middle **and** at the end is therefore taken as growth. The save copies what is in the file, so that change is kept; `Seen` finds it when it moved the bytes of a pending change.
+
 ## Seams
 
-Everything here is on `main` after s1 and s2. It is the scratch copy that compiled, as it stands; bodies that say `Err(Error::Fault)`, `None`, `not_yet()` or `{}` are stubs, and the owner of the file writes them. The blocks marked `diff` are edits in files that exist, made on a `main` with the pull requests 119 and 120.
+Everything here is on `main` after s1 and s2. It is the scratch copy that compiled, as it stands; bodies that say `Err(Error::Fault)`, `None`, `not_yet()` or `{}` are stubs, and the owner of the file writes them. The blocks marked `diff` are edits in files that exist, made on a `main` with the pull request 120.
 
 ### Limits (written by s1)
 
@@ -303,6 +328,13 @@ Everything here is on `main` after s1 and s2. It is the scratch copy that compil
 +
 +/// Most pending changes of a file. A bulk change is one.
 +pub const PENDING_CHANGES_MAX: usize = 100_000;
++
++/// Most bulk changes that are pending in a file.
++pub const BULK_CHANGES_MAX: usize = 1_000;
++
++/// Most bytes around a change that a save compares with those of the moment at which the
++/// change was made.
++pub const SEEN_MAX_BYTES: u64 = 4 * KIB;
 +
 +/// Most memory for the pending changes of all files together, those for undo and redo
 +/// included.
@@ -631,6 +663,18 @@ pub trait Laid: Send + Sync {
     fn deleted(&self) -> u64;
 }
 
+/// The records of a container that are not the same at two moments: touched, let go or
+/// changed once more between them. Kept by what lies between the two, so that one edit is
+/// one record, however many are touched.
+pub trait Differs: Send + Sync {
+    /// Those of a chunk, as bits like [`Marks`]. `None`: none of them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Laid::marks`].
+    fn in_chunk(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Option<Arc<Vec<u64>>>, Error>;
+}
+
 /// No pending changes.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Untouched;
@@ -668,9 +712,22 @@ impl Laid for Untouched {
 pub struct Edit {
     /// The change.
     pub splice: Splice,
+    /// For a change that was made of these bytes earlier: they must still be the same.
+    pub seen: Option<Seen>,
     /// The inserted records in its text, with the offset in it at which each will start as
     /// a record of the file.
     pub records: Vec<(RecordId, u64)>,
+}
+
+/// A part of the file around a change, and what was in it when the change was made. It is
+/// how a save finds that the bytes have moved or changed although size and time say no.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    /// The changed bytes and some around them, at most
+    /// [`SEEN_MAX_BYTES`](crate::limits::SEEN_MAX_BYTES).
+    pub span: Span,
+    /// Their SHA-256.
+    pub hash: [u8; 32],
 }
 
 /// All splices of a file from its start to its end, those that take out deleted records and
@@ -859,7 +916,7 @@ pub fn name_text(name: &str) -> String {
 }
 ```
 
-### Core: the list of changes (`overlay/changes.rs`; bodies by b)
+### Core: the list of changes (`overlay/changes.rs`; bodies by b1 and, in modules of their own, b2)
 
 ```rust
 //! The list of pending changes of a file (design spec, section 10, "The overlay" and "Undo
@@ -873,10 +930,10 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use crate::cancel::Cancel;
-use crate::container::Container;
+use crate::container::{Chunk, Container};
 use crate::error::Error;
 use crate::kind::FileKind;
-use crate::overlay::{Edit, Edits, Frozen, Laid, Untouched};
+use crate::overlay::{Differs, Edit, Edits, Frozen, Laid, Untouched};
 use crate::path::{ContainerPath, FieldPath, PathStep};
 use crate::record::RecordId;
 use crate::scan::JsonError;
@@ -1009,6 +1066,10 @@ pub enum Refused {
     /// The change of this number is not pending.
     #[error("This change is no longer pending")]
     NoSuchChange,
+    /// One more than [`BULK_CHANGES_MAX`](crate::limits::BULK_CHANGES_MAX): each read of a
+    /// record goes through all of them.
+    #[error("There are too many bulk changes. Save, or discard some.")]
+    TooManyBulk,
     /// More than [`PENDING_CHANGES_MAX`](crate::limits::PENDING_CHANGES_MAX), or they take
     /// more than the caller allows.
     #[error("There is no room for more pending changes. Save, or discard some.")]
@@ -1179,6 +1240,13 @@ impl Overlay {
         Arc::new(Untouched)
     }
 
+    /// What differs between this moment and an earlier one of the same file. Costs what was
+    /// changed between them.
+    #[must_use]
+    pub fn differs_from(self: &Arc<Self>, _before: &Arc<Self>, _place: &Place) -> Arc<dyn Differs> {
+        Arc::new(NothingDiffers)
+    }
+
     /// The records of an open container that differ between two moments of one file. `None`
     /// when there are more than `most`.
     ///
@@ -1247,6 +1315,14 @@ impl Overlay {
     }
 }
 
+struct NothingDiffers;
+
+impl Differs for NothingDiffers {
+    fn in_chunk(&self, _chunk: &Chunk, _cancel: &Cancel) -> Result<Option<Arc<Vec<u64>>>, Error> {
+        Ok(None)
+    }
+}
+
 struct NoEdits;
 
 impl Edits for NoEdits {
@@ -1265,7 +1341,7 @@ What is not said by the types: for a pass that was opened over changes, `Search`
 @@
  use crate::error::Error;
  use crate::limits::KEPT_RESULTS_MAX_BYTES;
-+use crate::overlay::{Frozen, Laid, Untouched};
++use crate::overlay::{Differs, Frozen, Laid, Untouched};
 +use crate::record::RecordId;
  use crate::truth::Truth;
 
@@ -1335,7 +1411,7 @@ What is not said by the types: for a pass that was opened over changes, `Search`
 
 +    /// The same view after a change of the file: a pass of its own for `rev`, or the one that
 +    /// another view has got already. What this one has found out is taken over, and only the
-+    /// records that differ between the two `laid` are tested again. This one goes on for those
++    /// records that `differs` names are read and tested again. This one goes on for those
 +    /// who hold it, such as an export.
 +    ///
 +    /// A record that this view listed, and that does not match any more, stays listed in the
@@ -1344,6 +1420,7 @@ What is not said by the types: for a pass that was opened over changes, `Search`
 +    pub fn after_change(
 +        &self,
 +        _laid: Arc<dyn Laid>,
++        _differs: Arc<dyn Differs>,
 +        _rev: u64,
 +        _is_settled: bool,
 +        news: News,
@@ -1700,6 +1777,8 @@ pub enum SaveStep {
     Compare,
     /// Links, rights and the kind of the target are looked at.
     Allow,
+    /// What a crash has left of an earlier save of this file is deleted.
+    Clear,
     /// The free space is asked for.
     Room,
     /// The temporary file is made.
@@ -1712,25 +1791,33 @@ pub enum SaveStep {
     Reopen,
     /// The identity of the old file is compared again.
     CompareAgain,
+    /// `last_moment` has returned, and the old file is looked at once more.
+    LastLook,
     /// It gets the name.
     Rename,
     /// The entry in the folder is flushed. An error here is no failure of the save.
     SyncFolder,
+    /// The old handle is asked whether somebody has written to it since the last look.
+    /// An error here is no failure of the save.
+    LookBack,
 }
 
 impl SaveStep {
     /// One of each, for tests that go through all.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::Compare,
         Self::Allow,
+        Self::Clear,
         Self::Room,
         Self::Create,
         Self::Write(0),
         Self::Sync,
         Self::Reopen,
         Self::CompareAgain,
+        Self::LastLook,
         Self::Rename,
         Self::SyncFolder,
+        Self::LookBack,
     ];
 }
 
@@ -1782,8 +1869,9 @@ pub struct NewContent<'a> {
 pub struct SaveHow<'a> {
     /// Told how many bytes are written, and about how many there will be.
     pub progress: &'a mut dyn FnMut(u64, u64),
-    /// Asked once, right before the rename: the last moment to refuse. From then on
-    /// `cancel` is not looked at.
+    /// Called once, after all that takes long: the last moment to refuse. From then on
+    /// `cancel` is not looked at. It can wait for locks and hold them until the save returns;
+    /// so the old file is looked at once more after it.
     pub last_moment: &'a mut dyn FnMut() -> Result<(), Error>,
     /// See [`SaveWatch`].
     pub watch: &'a dyn SaveWatch,
@@ -1801,6 +1889,31 @@ pub struct Written {
     pub records: Vec<(RecordId, u64)>,
     /// The index of its lines. `None` for a document.
     pub lines: Option<Counted>,
+    /// How the old file was at the last look before the rename.
+    pub last_look: LastLook,
+    /// Somebody has written to the old file since then. Those bytes are not in the new one.
+    pub is_late: bool,
+}
+
+/// The size and time of an open file at one moment. Not when its entry was changed: the
+/// rename does that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastLook {
+    /// In bytes, as the system says it now and not as it was opened.
+    pub size: u64,
+    /// The modification time.
+    pub modified: std::time::SystemTime,
+}
+
+impl LastLook {
+    /// Looks now.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Read`].
+    pub fn at(_source: &SourceFile) -> Result<Self, Error> {
+        Err(Error::Fault)
+    }
 }
 
 /// Writes the file with its changes into its own place. `path` is canonical: links in it
@@ -2063,6 +2176,15 @@ impl Counter {
      },
      Schema {
 @@
+         #[ts(optional)]
+         kind: Option<String>,
++        /// As for a filter.
++        #[serde(default, skip_serializing_if = "Vec::is_empty")]
++        #[ts(as = "Option<Vec<StageFilter>>", optional)]
++        within: Vec<StageFilter>,
+     },
+ }
+@@
  pub struct Save {
      pub file: FileId,
 +    /// Save although the file has grown since it was opened. Absent: error `busy` then.
@@ -2095,6 +2217,13 @@ impl Counter {
  #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 --- PROG/src/protocol/events.rs
 @@
+     #[serde(rename = "save.progress")]
+     SaveProgress(SaveProgress),
++    #[serde(rename = "save.late")]
++    SaveLate(SaveLate),
+     #[serde(rename = "session.updated")]
+     SessionUpdated(SessionUpdated),
+@@
      pub total: u64,
      pub done: bool,
 -    /// One for each view of the receiving tab on the file. Only with `done`.
@@ -2108,16 +2237,32 @@ impl Counter {
      #[serde(default, skip_serializing_if = "Option::is_none")]
      #[ts(optional)]
 @@
+ }
+
++/// `save.late`: another program has written to the old state of a file after a save had
++/// taken its place. What it wrote is not in the saved file. Sent to all tabs, at most once
++/// for each save. Phase 3.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
++pub struct SaveLate {
++    pub file: FileId,
++}
++
+ /// `error`: a request failed, or something went wrong by itself. Phase 1.
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+@@
  /// - `bad_name`: a session cannot have this name.
  /// - `index_refused`: an index cannot be made or kept.
 +/// - `change_refused`: a change cannot be made: the new text is not JSON, the record is
 +///   marked deleted or broken, there is no room.
++/// - `unsaved`: the open session cannot be written, so what has changed in it would be lost.
++///   The answer that asks for `force`, as `busy` does.
  /// - `stage_refused`: a stage cannot be added or changed, or is no longer there.
  #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 @@
      IndexRefused,
      StageRefused,
 +    ChangeRefused,
++    Unsaved,
  }
 --- PROG/src/protocol/files.rs
 @@
@@ -2175,12 +2320,13 @@ The codes of this phase:
 | `counting` | A bulk change before the count is done | "Still counting" on the button |
 | `busy` | Changes would be lost and `drop` does not say that this is known; Save of a file that has grown | Asks, then sends the request again with `drop` or `force` |
 | `too_large` | A text above 1 MiB, a duplicate above 16 MiB, a record with more than 1,000,000 changed places | The sentence |
+| `unsaved` (new) | The open session cannot be written, and it is to be left | Its own dialog; `force` |
 | `changed` | Save or an edit after the file was changed in place | "The file changed since it was opened", Reload, Export pending changes |
 | `no_space`, `cannot_replace`, `locked` | Save | The sentence, and Save as |
 | `write_failed` | Save | The reason, "Your file is unchanged and your changes are still pending" |
 | `read_only` | Every request of this phase that changes or saves | Never seen: no controls |
 
-### Server (hooks written by s1; bodies by f, p and g)
+### Server (hooks written by s1; bodies by f1, f2, p, g1 and g2)
 
 `files/pending.rs`:
 
@@ -2193,7 +2339,7 @@ The codes of this phase:
 
 #![allow(dead_code, reason = "packages f and g fill it in")]
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
@@ -2210,6 +2356,8 @@ pub(super) struct FilePending {
     /// Held while a step is prepared and taken in, and by a save while it begins. Never
     /// waited for under the hub.
     steps: Mutex<Changes>,
+    /// Stops the step that is being prepared.
+    preparing: Mutex<Option<Cancel>>,
     /// Changed only under the hub.
     now: Mutex<PendingNow>,
 }
@@ -2234,6 +2382,7 @@ impl FilePending {
         let overlay = changes.overlay();
         Self {
             steps: Mutex::new(changes),
+            preparing: Mutex::default(),
             now: Mutex::new(PendingNow {
                 overlay,
                 rev,
@@ -2246,14 +2395,53 @@ impl FilePending {
     }
 }
 
+/// As long as it is there, no step of the file is made.
+pub(crate) struct NoStep<'a>(
+    #[expect(dead_code, reason = "it is only held")] MutexGuard<'a, Changes>,
+);
+
 impl File {
     pub(crate) fn pending_now(&self) -> PendingNow {
         lock(&self.pending.now).clone()
     }
 
-    /// As long as it is held, no step is made. Taken before the hub.
-    pub(crate) fn no_step(&self) -> impl Drop + '_ {
-        lock(&self.pending.steps)
+    /// Before the file goes: stops the step that is being prepared, if the changes that are
+    /// there may be lost, and lets no other one in as long as the result is held. Taken before
+    /// the hub. Blocks, so never on a thread of the runtime.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`may_be_dropped`](Self::may_be_dropped).
+    pub(crate) fn last_step(&self, dropped: Option<u64>) -> Result<NoStep<'_>, Failure> {
+        if let Some(steps) = self.last_step_now(dropped)? {
+            return Ok(steps);
+        }
+        if let Some(step) = &*lock(&self.pending.preparing) {
+            step.cancel();
+        }
+        let steps = lock(&self.pending.steps);
+        // The step can have been faster.
+        self.may_be_dropped(dropped)?;
+        Ok(NoStep(steps))
+    }
+
+    /// The same without waiting. `None`: a step is being made.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`may_be_dropped`](Self::may_be_dropped).
+    pub(crate) fn last_step_now(
+        &self,
+        dropped: Option<u64>,
+    ) -> Result<Option<NoStep<'_>>, Failure> {
+        self.may_be_dropped(dropped)?;
+        let steps = match self.pending.steps.try_lock() {
+            Ok(steps) => steps,
+            Err(TryLockError::Poisoned(steps)) => steps.into_inner(),
+            Err(TryLockError::WouldBlock) => return Ok(None),
+        };
+        self.may_be_dropped(dropped)?;
+        Ok(Some(NoStep(steps)))
     }
 
     /// This is the new state of an open file, which is not in the hub yet: its `rev` is
@@ -2281,7 +2469,7 @@ impl File {
     }
 
     /// Whether the pending changes may be lost: there are none, or `rev` says that the user
-    /// was asked about just these. The caller holds [`no_step`](Self::no_step) until they are.
+    /// was asked about just these. [`last_step`](Self::last_step) asks it.
     ///
     /// # Errors
     ///
@@ -2321,6 +2509,10 @@ impl Files {
     ) -> Result<(), Failure> {
         let file = self.get(id)?;
         let _steps = lock(&file.pending.steps);
+        // Before anything is read, and again under the hub.
+        if file.pending_now().saving.is_some() {
+            return Err(saving());
+        }
         self.profile_again(&file);
         Err(Failure::not_yet())
     }
@@ -2364,6 +2556,7 @@ pub(crate) fn refused(refused: Refused) -> Failure {
         | Refused::IsObject
         | Refused::IsOneValue
         | Refused::NoSuchChange
+        | Refused::TooManyBulk
         | Refused::NoRoom => ErrorCode::ChangeRefused,
     };
     Failure::new(code, refused.to_string())
@@ -2373,11 +2566,10 @@ pub(crate) fn refused(refused: Refused) -> Failure {
 `files/save.rs`:
 
 ```rust
-//! Save and Save as of an open file (design spec, section 11).
+//! Save of an open file (design spec, section 11).
 
-#![allow(dead_code, reason = "packages f and g fill it in")]
+#![allow(dead_code, reason = "packages f2 and g1 fill it in")]
 
-use std::path::Path;
 use std::sync::Arc;
 
 use bigjson_core::cancel::Cancel;
@@ -2385,15 +2577,6 @@ use bigjson_core::cancel::Cancel;
 use super::{File, Files};
 use crate::failure::Failure;
 use crate::protocol::{Anchor, FileId, RecordId, ViewId};
-
-/// Where a save goes.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum SaveTo<'a> {
-    /// Into the place of the file. `force`: also when it has grown since it was opened.
-    Itself { force: bool },
-    /// To another path, which then takes the place of the file here.
-    Other { path: &'a Path, overwrite: bool },
-}
 
 /// What a view wants to have translated: the last `view.hint`.
 #[derive(Clone, Debug, Default)]
@@ -2411,7 +2594,7 @@ pub(crate) struct Saved {
 
 impl Files {
     /// Writes the file and puts the new one into its place, in one step with the answer and
-    /// the events. Blocks for as long as it takes to write the file.
+    /// the events. `force`: also when it has grown since it was opened. Blocks for as long as it takes to write the file.
     ///
     /// # Errors
     ///
@@ -2421,7 +2604,7 @@ impl Files {
         &self,
         id: FileId,
         _asker: u64,
-        _to: SaveTo<'_>,
+        _force: bool,
         _answer: impl FnOnce(&Saved),
         _cancel: &Cancel,
     ) -> Result<(), Failure> {
@@ -2453,20 +2636,60 @@ impl Files {
 pub(crate) type Hints = Vec<(ViewId, Hinted)>;
 ```
 
-The files of the handlers have one function for each request, all of this form until their owners fill them in. `session/changes.rs` (f) has `add`, `undo`, `redo`, `discard`, `revert`, `list` and `find`; `session/bulk.rs` (p) has `preview` and `export`; `session/save.rs` (g) has `save` and `save_as`.
+`files/save_as.rs`:
 
 ```rust
-//! `save` and `save.as` (design spec, sections 11 and 12).
+//! Save as of an open file, and what may not be saved in its place (design spec, sections 11
+//! and 14).
+
+#![allow(dead_code, reason = "packages g1 and g2 fill it in")]
+
+use std::path::Path;
+
+use bigjson_core::cancel::Cancel;
+
+use super::save::Saved;
+use super::{File, Files};
+use crate::failure::Failure;
+use crate::protocol::FileId;
+
+impl Files {
+    /// Writes the file with its changes to another path, which then takes its place here. The
+    /// old file is closed as it is. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`save_file`](Self::save_file) and `exists`.
+    pub(crate) fn save_file_as(
+        &self,
+        id: FileId,
+        _asker: u64,
+        _target: (&Path, bool),
+        _answer: impl FnOnce(&Saved),
+        _cancel: &Cancel,
+    ) -> Result<(), Failure> {
+        self.get(id)?;
+        Err(Failure::not_yet())
+    }
+
+    /// Why a file cannot be saved in its place whatever is on the disk: it is a copy that
+    /// bigjson has made and will delete. The caller holds `in_one_step`.
+    pub(super) fn no_place_to_save(&self, _file: &File) -> Option<Failure> {
+        None
+    }
+}
+```
+
+The files of the handlers have one function for each request, all of this form until their owners fill them in. `session/changes.rs` (f1) has `add`, `undo`, `redo`, `discard`, `revert`, `list` and `find`; `session/bulk.rs` (p) has `preview` and `export`; `session/save.rs` (g1) has `save`; `session/save_as.rs` (g2) has `save_as`.
+
+```rust
+//! `save` (design spec, sections 11 and 12).
 
 use super::requests::Context;
 use crate::failure::Failure;
-use crate::protocol::{Save, SaveAs};
+use crate::protocol::Save;
 
 pub(super) async fn save(_context: &Context, _request: Save) -> Result<(), Failure> {
-    Err(Failure::not_yet())
-}
-
-pub(super) async fn save_as(_context: &Context, _request: SaveAs) -> Result<(), Failure> {
     Err(Failure::not_yet())
 }
 ```
@@ -2480,6 +2703,7 @@ pub(super) async fn save_as(_context: &Context, _request: SaveAs) -> Result<(), 
  mod profiles;
  mod restore;
 +pub(crate) mod save;
++pub(crate) mod save_as;
  mod switch;
  mod track;
 @@
@@ -2505,7 +2729,8 @@ pub(super) async fn save_as(_context: &Context, _request: SaveAs) -> Result<(), 
      /// `not_open`.
      pub fn close(&self, id: FileId) -> Result<(), Failure> {
 -        let gone = self.take_out(id, || ())?;
-+        let gone = self.take_out(id, self.get(id)?.rev().into(), || ())?;
++        let dropped = Some(self.get(id)?.rev());
++        let gone = self.take_out(id, dropped, || ())?;
          self.hub().tell_files();
          self.closed(gone);
 @@
@@ -2521,12 +2746,44 @@ pub(super) async fn save_as(_context: &Context, _request: SaveAs) -> Result<(), 
 +        answer: impl FnOnce(),
 +    ) -> Result<hub::Gone, Failure> {
          let _step = self.in_one_step();
-+        // Until the file is gone: no step comes between the question and its loss.
 +        let file = self.get(id)?;
-+        let _changes = file.no_step();
-+        file.may_be_dropped(dropped)?;
++        let no_step = file.last_step(dropped)?;
++        self.take_out_now(&file, &no_step, answer)
++    }
++
++    /// The same on a thread that must not wait. `None`: a step of the file is being made, and
++    /// nothing has changed.
++    ///
++    /// # Errors
++    ///
++    /// Those of [`take_out`](Self::take_out).
++    pub(crate) fn try_to_take_out(
++        &self,
++        id: FileId,
++        dropped: Option<u64>,
++        answer: impl FnOnce(),
++    ) -> Result<Option<hub::Gone>, Failure> {
++        let _step = self.in_one_step();
++        let file = self.get(id)?;
++        let Some(no_step) = file.last_step_now(dropped)? else {
++            return Ok(None);
++        };
++        self.take_out_now(&file, &no_step, answer).map(Some)
++    }
++
++    /// Until the file is gone, no step comes between the question and its loss.
++    fn take_out_now(
++        &self,
++        file: &File,
++        _no_step: &pending::NoStep<'_>,
++        answer: impl FnOnce(),
++    ) -> Result<hub::Gone, Failure> {
++        let id = file.id();
          // Before the answer: whoever hears it can rely on it.
-         self.forget(&*self.get(id)?);
+-        self.forget(&*self.get(id)?);
++        self.forget(file);
+         let mut hub = self.hub();
+         let gone = hub.remove_file(id)?;
 @@
          loop {
              let read = self.read_again(id, kind, &Cancel::new())?;
@@ -2551,8 +2808,7 @@ pub(super) async fn save_as(_context: &Context, _request: SaveAs) -> Result<(), 
          let gone = {
              let _step = self.in_one_step();
 +            let before = self.get(file.id)?;
-+            let _changes = before.no_step();
-+            before.may_be_dropped(dropped)?;
++            let _changes = before.last_step(dropped)?;
              let session = read.session.as_ref();
              // Until the state has the lists where they are now, too.
 @@
@@ -2634,6 +2890,187 @@ pub(super) async fn save_as(_context: &Context, _request: SaveAs) -> Result<(), 
 +
  #[cfg(test)]
  mod tests {
+--- PROG/src/files/hub.rs
+@@
+ use std::sync::atomic::{AtomicU64, Ordering};
+
++use bigjson_core::overlay::changes::Applied;
++
+ use super::{File, Track, lock, not_open};
+ use crate::failure::Failure;
+@@
+     }
+
++    /// A step was made: each view of the file gets its pass for the new `rev`. The caller has
++    /// put the new state into the file, and tells the tabs afterwards.
++    #[allow(dead_code, reason = "package f1 calls it")]
++    pub(super) fn follow_change(&mut self, _file: &Arc<File>, _applied: &Applied) {
++        let _ = self.views.len();
++    }
++
++    /// The same after a save: the bytes of the old state are still there, so its exports go
++    /// on to their end.
++    #[allow(dead_code, reason = "package g1 calls it")]
++    pub fn replace_saved(&mut self, new: Arc<File>) -> Result<Gone, Failure> {
++        self.replace_file(new)
++    }
++
+     fn end_file(&mut self, file: Arc<File>, is_read_again: bool) -> Gone {
+         file.close();
+--- PROG/src/session/tab.rs
+@@
+     load: watch::Sender<Load>,
+     calls: Mutex<Calls>,
++    asked: Mutex<Vec<(FileId, u64)>>,
+     /// One for each [`Kind`].
+     turns: [Arc<Semaphore>; 5],
+@@
+     /// The `id` that the page gave it.
+     id: u64,
+-    /// What `cancel` can stop.
+-    is_stoppable: bool,
++    stops: Stops,
+     /// What it ends with, apart from its tab.
+     holder: Mutex<Option<Holder>>,
+@@
+ }
+
++/// What `cancel` and the end of its tab do to a request.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum Stops {
++    /// `cancel` does nothing.
++    Never,
++    /// It is answered with `cancelled`, and its work is dropped.
++    AtOnce,
++    /// Its work is told, and gives the one answer: it knows what was done already.
++    WhenItCan,
++    /// The same, but the end of the tab does not stop it: a save goes on when the page is
++    /// loaded again.
++    WhenItCanAndOnlyIfTold,
++}
++
+ /// Something without which a request makes no sense.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@
+             load: watch::Sender::new(Load::default()),
+             calls: Mutex::default(),
++            asked: Mutex::default(),
+             turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
+         }
+@@
+
+     /// Notes a request. `None` when there are too many: it was answered then.
+-    pub fn begin(&self, id: u64, is_stoppable: bool) -> Option<Arc<Call>> {
++    pub fn begin(&self, id: u64, stops: Stops) -> Option<Arc<Call>> {
+         let mut calls = lock(&self.calls);
+         if calls.open.len() >= OPEN_MAX {
+@@
+             serial: calls.last,
+             id,
+-            is_stoppable,
++            stops,
+             holder: Mutex::new(None),
+             cancel: Cancel::new(),
+@@
+     pub fn stop(&self, id: u64) -> bool {
+         let failure = Failure::new(ErrorCode::Cancelled, "This was cancelled");
+-        self.stop_all(&failure, |call| call.is_stoppable && call.id == id)
++        let calls: Vec<Arc<Call>> = lock(&self.calls).open.values().cloned().collect();
++        let mut is_told = false;
++        for call in calls.iter().filter(|call| call.id == id) {
++            if matches!(call.stops, Stops::WhenItCan | Stops::WhenItCanAndOnlyIfTold) {
++                call.cancel.cancel();
++                is_told = true;
++            }
++        }
++        let ends = |call: &Call| call.stops == Stops::AtOnce && call.id == id;
++        self.stop_all(&failure, ends) || is_told
+     }
+
+@@
+     }
+
++    /// The server has asked this tab whether the changes of these files may be lost.
++    #[allow(dead_code, reason = "package q calls it")]
++    pub fn was_asked(&self, files: Vec<(FileId, u64)>) {
++        *lock(&self.asked) = files;
++    }
++
++    /// Whether this tab was asked about these changes of a file, and no newer ones. `force`
++    /// says yes to that question and to no other.
++    #[allow(dead_code, reason = "package q calls it")]
++    pub fn knows_of(&self, file: FileId, rev: u64) -> bool {
++        lock(&self.asked).contains(&(file, rev))
++    }
++
+     /// Ends the exports as `cancel` does.
+     pub fn stop_exports(&self) {
+@@
+         let mut is_any = false;
+         for call in calls {
+-            call.cancel.cancel();
++            // In this order: work that sees its `cancel` would answer first.
+             is_any |= self.fail(&call, failure);
++            call.cancel.cancel();
+         }
+         is_any
+@@
+         }
+         self.news.notify_one();
+-        self.stop_all(&not_open("tab"), |_| true);
++        let goes_on = Stops::WhenItCanAndOnlyIfTold;
++        self.stop_all(&not_open("tab"), |call| call.stops != goes_on);
+         // Whoever waits for room finds out that its request has ended.
+         self.load.send_modify(|load| load.unsent_bytes = 0);
+@@
+     fn a_request_ends_once() {
+         let tab = Tab::new(1);
+-        let call = tab.begin(7, true).expect("there is room");
++        let call = tab.begin(7, Stops::AtOnce).expect("there is room");
+         assert!(tab.answer_in_part(&call, &serde_json::json!({ "part": 1 })));
+         tab.stop(7);
+--- PROG/src/session/filter.rs
+@@
+ use bigjson_core::error::Error;
+ use bigjson_core::limits::PROGRESS_EVENTS_PER_SECOND;
++use bigjson_core::overlay::changes::Step;
+ use bigjson_core::pass::{Answered, Candidate, Count, Filtered, News, RecordTest, Search, Verdict};
+ use tokio::sync::watch;
+@@
+ use crate::files::indexes::Reader;
+ use crate::files::{Files, InUse, Track, View, is_walking, lock, not_open};
++use crate::protocol::BulkAction;
+ use crate::protocol::{ErrorCode, ErrorReport, Highlight, ServerEvent, ViewCount, ViewId};
+ use crate::server::work::Work;
+@@
+ }
+
++/// A bulk change of what a view counts now: its frozen set, the action, and as the label the
++/// `where` of the view as JSON. Called while no other step can be made. Blocks.
++///
++/// # Errors
++///
++/// `counting`; `change_refused` for a view of all records or an action that cannot be read.
++#[allow(dead_code, reason = "package f1 calls it")]
++pub(super) fn bulk_step(
++    _view: &View,
++    _action: &BulkAction,
++    _cancel: &Cancel,
++) -> Result<Step, Failure> {
++    Err(Failure::not_yet())
++}
++
+ #[cfg(test)]
+ mod tests {
+@@
+         fn call(&self) -> Arc<Call> {
+             self.requests.set(self.requests.get() + 1);
+-            let call = self.tab.begin(self.requests.get(), true);
++            let call = self
++                .tab
++                .begin(self.requests.get(), crate::session::tab::Stops::AtOnce);
+             call.expect("there is room")
+         }
 --- PROG/src/session/indexes.rs
 @@
              context.answer(&Empty {});
@@ -2655,19 +3092,166 @@ pub(super) async fn save_as(_context: &Context, _request: SaveAs) -> Result<(), 
  mod records;
  mod requests;
 +mod save;
++mod save_as;
  pub(crate) mod saved;
  mod stages;
 --- PROG/src/session/requests.rs
 @@
+ //! can be stopped is dropped then.
+
++use std::collections::HashMap;
+ use std::panic::AssertUnwindSafe;
+ use std::path::Path;
+-use std::sync::Arc;
+ use std::sync::atomic::Ordering;
++use std::sync::{Arc, Mutex};
+
+ use axum::extract::ws::Utf8Bytes;
+@@
+ use futures_util::FutureExt;
+ use serde::Serialize;
++use tokio::sync::oneshot::error::TryRecvError;
+ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+
+@@
+ use super::filter::{self, CompiledFilter, Filter};
  use super::message::{self, LARGE_BYTES, Received, bad_request};
- use super::tab::{Call, Holder, Kind, Tab};
+-use super::tab::{Call, Holder, Kind, Tab};
 -use super::{analyze, export, indexes, query, records, saved, stages, storage, switch, windows};
++use super::tab::{Call, Holder, Kind, Stops, Tab};
 +use super::{
-+    analyze, bulk, changes, export, indexes, query, records, save, saved, stages, storage, switch,
-+    windows,
++    analyze, bulk, changes, export, indexes, query, records, save, save_as, saved, stages, storage,
++    switch, windows,
 +};
  use crate::browse::shown_path;
  use crate::failure::Failure;
+ use crate::files::conditions::List;
+ use crate::files::convert::record_offset;
+-use crate::files::{Ended, File, Histories, Hub, ReadAgain, Track, View};
++use crate::files::{Ended, File, Files, Histories, Hub, ReadAgain, Track, View, lock};
+ use crate::protocol::{
+     ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
+@@
+     /// off one after the other, because the newest value has to win.
+     last_prefs: Option<oneshot::Receiver<()>>,
++    /// The same for what changes, saves or closes a file, for each file.
++    last_steps: HashMap<FileId, oneshot::Receiver<()>>,
+ }
+
+@@
+             intake: Arc::new(Semaphore::new(INTAKE_BYTES)),
+             last_prefs: None,
++            last_steps: HashMap::new(),
+         }
+     }
+@@
+             filter::stop_counts(&self.app.files, &self.tab, cancel.target);
+         }
+-        let is_stoppable = matches!(
+-            request,
+-            ClientRequest::ViewWindow(_)
+-                | ClientRequest::ViewOpen(_)
+-                | ClientRequest::RecordGet(_)
+-                | ClientRequest::ProfileGet(_)
+-                | ClientRequest::Export(_)
+-                | ClientRequest::ExportPreview(_)
+-        );
+-        let Some(call) = self.tab.begin(id, is_stoppable) else {
++        let stops = stops(&request);
++        let Some(call) = self.tab.begin(id, stops) else {
+             return;
+         };
+@@
+             done = Some(sender);
+         }
++        if let Some(file) = in_order(&request) {
++            let (sender, receiver) = oneshot::channel::<()>();
++            // Of a file that has none at work any more, nothing is kept.
++            self.last_steps
++                .retain(|_, last| matches!(last.try_recv(), Err(TryRecvError::Empty)));
++            before = self.last_steps.insert(file, receiver);
++            done = Some(sender);
++        }
++        let done = Mutex::new(done);
+         let context = Context {
++            turn: done,
+             app: Arc::clone(&self.app),
+             tab: Arc::clone(&self.tab),
+@@
+         };
+         tokio::spawn(async move {
+-            // Until the request has ended.
+-            let _done = done;
+             let work = async {
+                 if let Some(before) = before {
+@@
+             };
+             let work = AssertUnwindSafe(work).catch_unwind();
+-            let outcome = if is_stoppable {
++            let outcome = if stops == Stops::AtOnce {
+                 tokio::select! {
+                     outcome = work => outcome,
+@@
+     /// Of a `session.save`: which one it is.
+     pub number: u64,
++    /// The next request that has to wait for this one begins when it is dropped.
++    turn: Mutex<Option<oneshot::Sender<()>>>,
++}
++
++/// How a request ends before its time.
++fn stops(request: &ClientRequest) -> Stops {
++    match request {
++        ClientRequest::ViewWindow(_)
++        | ClientRequest::ViewOpen(_)
++        | ClientRequest::RecordGet(_)
++        | ClientRequest::ProfileGet(_)
++        | ClientRequest::Export(_)
++        | ClientRequest::ExportPreview(_) => Stops::AtOnce,
++        ClientRequest::ChangeAdd(_)
++        | ClientRequest::ChangeUndo(_)
++        | ClientRequest::ChangeRedo(_)
++        | ClientRequest::ChangeRevert(_)
++        | ClientRequest::ChangeDiscard(_) => Stops::WhenItCan,
++        ClientRequest::Save(_) | ClientRequest::SaveAs(_) => Stops::WhenItCanAndOnlyIfTold,
++        _ => Stops::Never,
++    }
++}
++
++/// The file whose requests of this kind are worked off in the order in which they came.
++/// Each has done or refused its work before the next one begins; a save lets it begin when
++/// it has noted that it runs, so that the next one hears `saving`.
++fn in_order(request: &ClientRequest) -> Option<FileId> {
++    match request {
++        ClientRequest::ChangeAdd(request) => Some(request.file),
++        ClientRequest::ChangeUndo(request) => Some(request.file),
++        ClientRequest::ChangeRedo(request) => Some(request.file),
++        ClientRequest::ChangeRevert(request) => Some(request.file),
++        ClientRequest::ChangeDiscard(request) => Some(request.file),
++        ClientRequest::Save(request) => Some(request.file),
++        ClientRequest::SaveAs(request) => Some(request.file),
++        ClientRequest::FileClose(request) => Some(request.file),
++        ClientRequest::FileReload(request) => Some(request.file),
++        ClientRequest::IndexRebuild(request) => Some(request.file),
++        _ => None,
++    }
+ }
+
+ impl Context {
++    /// Lets the next request of this file begin. A save calls it once it is noted.
++    #[allow(dead_code, reason = "package g1 calls it")]
++    pub fn next_may_begin(&self) {
++        drop(lock(&self.turn).take());
++    }
++
+     /// Answers the request, or gives the reason why it cannot be answered.
+     /// `charge` is given back when the message is no longer needed.
+@@
+             ClientRequest::FsLocate(request) => self.locate(request).await,
+             ClientRequest::FileOpen(request) => self.open(request).await,
+-            ClientRequest::FileClose(request) => self.close(&request),
++            ClientRequest::FileClose(request) => self.close(request).await,
+             ClientRequest::FileReload(request) => self.reload(request).await,
+             ClientRequest::ViewOpen(request) => self.open_view(request).await,
 @@
              ClientRequest::StagesChange(request) => stages::change(self, request).await,
              ClientRequest::StagesText(request) => stages::text(self, request).await,
@@ -2681,16 +3265,46 @@ pub(super) async fn save_as(_context: &Context, _request: SaveAs) -> Result<(), 
 +            ClientRequest::ContainerFind(request) => changes::find(self, request).await,
 +            ClientRequest::ChangesExport(request) => bulk::export(self, request).await,
 +            ClientRequest::Save(request) => save::save(self, request).await,
-+            ClientRequest::SaveAs(request) => save::save_as(self, request).await,
++            ClientRequest::SaveAs(request) => save_as::save_as(self, request).await,
              // Done when it was read.
              ClientRequest::Cancel(_) => {
 @@
-     fn close(&self, request: &FileClose) -> Result<(), Failure> {
+     }
+
+-    fn close(&self, request: &FileClose) -> Result<(), Failure> {
++    /// Hundreds of files are closed at once, so this does not wait for a thread. Only when a
++    /// step of the file is being made does it go on where it may wait for that.
++    async fn close(&self, request: FileClose) -> Result<(), Failure> {
++        let (id, dropped) = (request.file, request.drop);
++        let closed = |files: &Files, gone| {
++            files.tell_files_soon();
++            files.closed(gone);
++        };
          let files = &self.app.files;
 -        let gone = files.take_out(request.file, || {
-+        let gone = files.take_out(request.file, request.drop, || {
++        let answer = || {
              self.answer(&Empty {});
-         })?;
+-        })?;
+-        files.tell_files_soon();
+-        files.closed(gone);
+-        Ok(())
++        };
++        if let Some(gone) = files.try_to_take_out(id, dropped, answer)? {
++            closed(files, gone);
++            return Ok(());
++        }
++        let app = Arc::clone(&self.app);
++        let (tab, call) = (Arc::clone(&self.tab), Arc::clone(&self.call));
++        let work = tokio::task::spawn_blocking(move || {
++            let gone = app.files.take_out(id, dropped, || {
++                tab.answer(&call, &Empty {});
++            })?;
++            closed(&app.files, gone);
++            Ok(())
++        });
++        work.await.unwrap_or_else(|_| Err(internal()))
+     }
+
 @@
                  self.answer(&FileAnswer { file });
              };
@@ -2715,7 +3329,7 @@ pub(super) async fn save_as(_context: &Context, _request: SaveAs) -> Result<(), 
                      maker: &**maker,
 ```
 
-s1 also cuts `Files::read` in two, without a change of behaviour: the first half opens and looks, the second one, `Files::file_of(reading, source, lines: Option<Counted>)`, makes the `File` of an open `SourceFile`. g builds the saved file with the second. This cut was **not** tried in the scratch copy.
+s1 also cuts `Files::read` in two, without a change of behaviour: the first half opens and looks, the second one, `Files::file_of(reading, source, lines: Option<Counted>)`, makes the `File` of an open `SourceFile`. g1 builds the saved file with the second. This cut was **not** tried in the scratch copy.
 
 ### TypeScript (hooks written by s2; bodies by the owners)
 
@@ -2929,6 +3543,11 @@ import type { RecordEditor } from './recordeditor.ts';
 import type { Session } from './session.ts';
 
 export interface Editing {
+  /**
+   * Ends an edit that is open in a row, as `Enter` does. Resolves when the server has the
+   * change. `false`: the text is not valid, or was refused, so nothing may be saved now.
+   */
+  commit(): Promise<boolean>;
   /** `Enter`, a double-click, or `Edit`: a scalar in place, everything else as JSON. */
   edit(line: LineRef, path: ValuePath): void;
   editRecord(line: LineRef): void;
@@ -2949,6 +3568,7 @@ export interface Editors {
 export function mountEditing(_session: Session, _editor: RecordEditor): Editing {
   const nothing = () => {};
   return {
+    commit: () => Promise.resolve(true),
     ...{ edit: nothing, editRecord: nothing, insertBelow: nothing, insertAbove: nothing },
     ...{ duplicate: nothing, rename: nothing, remove: nothing, restore: nothing },
   };
@@ -2988,6 +3608,8 @@ export interface PendingActions {
   saveAs(reason?: string): void;
   /** The drawer `Changes` is one of its panels. */
   readonly drawers: Drawers;
+  /** Before a save: `Editing.commit`. With `false` nothing is saved. */
+  commit(): Promise<boolean>;
 }
 
 /** `save`: the key, the button of the bar and that of the drawer. */
@@ -3058,6 +3680,8 @@ export function mountBulkEdit(_session: Session, _openExport: () => void): void 
    /** The records found so far; the final number when `indexed` is 1. */
    readonly found: number;
 +  readonly pending: Pending;
++  /** Another program goes on writing to the file as it was before the last save. */
++  readonly isLate: boolean;
    /** What happened on disk and was not answered by a reload. */
    readonly disk: FileChanged | null;
 @@
@@ -3085,6 +3709,7 @@ export function mountBulkEdit(_session: Session, _openExport: () => void): void 
    indexed = 0;
    found = 0;
 +  pending: Pending = NOTHING_PENDING;
++  isLate = false;
    disk: FileChanged | null = null;
    /** The user has moved what this file shows. */
 --- web/src/windows.ts
@@ -3147,6 +3772,12 @@ export function mountBulkEdit(_session: Session, _openExport: () => void): void 
      });
 +    client.on('changes.updated', (event) => this.changes.take(event));
 +    client.on('save.progress', (event) => this.changes.progress(event));
++    client.on('save.late', ({ file }) => {
++      const late = this.#fileOf(file);
++      if (!late) return;
++      late.isLate = true;
++      this.emit('changes');
++    });
      client.on('index.progress', (event) => this.#indexed(event));
      client.on('file.changed', (event) => this.#changedOnDisk(event));
 @@
@@ -3225,7 +3856,7 @@ export function mountBulkEdit(_session: Session, _openExport: () => void): void 
 +  const saveAs = mountSaveAs(session);
 +  const drawers = makeDrawers();
 +  const openSaveAs = (reason?: string) => saveAs.open(undefined, reason);
-+  const pending = mountPending(session, { saveAs: openSaveAs, drawers });
++  const pending = mountPending(session, { saveAs: openSaveAs, drawers, commit: () => editing.commit() });
 +  mountBulkEdit(session, () => exports.open());
 +  const editor = mountRecordEditor(session);
 +  const editing = mountEditing(session, editor);
@@ -3371,7 +4002,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 **Read first:** "Seams" whole; `CORE/src/{container,pass,error,limits}.rs`; `PROG/src/files.rs` from `take_out` to `read`; `PROG/tests/protocol/`.
 
-**Files:** those of the map, and the seam lines in: `CORE/src/{pass,rows,profile,save}.rs`, `CORE/src/pass/{matches,search}.rs`, `CORE/src/save/{ordered,replace}.rs`, `CORE/src/save/ordered/tests.rs`, `CORE/src/jsonl/counted.rs`, `CORE/src/overlay/{text,changes}.rs`, `CORE/benches/{export,query}.rs`, `CORE/tests/{queries,usage_ordered}.rs`, `PROG/src/files/{pending,save,switch,restore,profiles}.rs`, `PROG/src/session/{changes,bulk,save}.rs`, `PROG/src/export.rs`, `PROG/src/server/testing.rs`. New benches `overlay.rs` and `save.rs` are an empty `main`.
+**Files:** those of the map, and the seam lines in: `CORE/src/{pass,rows,profile,save}.rs`, `CORE/src/pass/{matches,search}.rs`, `CORE/src/save/{ordered,replace}.rs`, `CORE/src/save/ordered/tests.rs`, `CORE/src/jsonl/counted.rs`, `CORE/src/overlay/{text,changes}.rs`, `CORE/benches/{export,query}.rs`, `CORE/tests/{queries,usage_ordered}.rs`, `PROG/src/files/{hub,pending,save,save_as,switch,restore,profiles}.rs`, `PROG/src/session/{tab,filter,changes,bulk,save,save_as,analyze,stages,query}.rs`, `PROG/src/export.rs`, `PROG/src/server/testing.rs`, `PROG/tests/requests.rs`. New benches `overlay.rs` and `save.rs` are an empty `main`.
 
 **Interfaces.** Produces: everything in Rust under "Seams". Consumes: nothing.
 
@@ -3387,7 +4018,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 | `an_empty_splice_at_a_border_is_outside` | value 5..9; empty splices at 5, 7, 9; splices 5..9, 4..6, 8..10 | only 7 and 5..9 are in it |
 | `untouched_says_nothing_is_touched` | each method of `Untouched` | empty, `None`, 0 |
 | `every_code_is_in_the_table` (exists, longer) | `ErrorCode::ALL` | 20 codes, `cannot_replace` and `locked` among them |
-| `the_limits_of_changes` | the seven constants | their numbers; `CHANGE_TEXT_MAX_BYTES` is the raw edit |
+| `the_limits_of_changes` | the nine constants | their numbers; `CHANGE_TEXT_MAX_BYTES` is the raw edit |
 
 - [ ] Commits `feat: name what a pending change is`, `feat: add the limits and errors of saving`
 
@@ -3408,12 +4039,12 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 | `a_rev_never_goes_down` | open; reload three times; reload as the other kind; rebuild in a session | `rev` of the views goes up each time; the file keeps its id |
 | `a_file_without_changes_closes_without_a_word` | `file.close`, with and without `drop` | closed |
 | `the_requests_of_this_phase_answer` | each new `op` | `internal`, the sentence, the tab goes on |
-| `read_only_refuses_every_change` | `--read-only`; each `change.*`, `bulk.preview`, `changes.export`, `save`, `save.as` | `read_only` for all that change or save. **Here**, before a handler exists: the refusal stands in front of the table of handlers, so that no later package can forget it |
+| `read_only_refuses_every_change` (`session/message.rs`) | `--read-only`; one of **every** request, from the table of examples, sorted by a `match` over `ClientRequest` **without `_`**, so that a new request does not compile until somebody has said whether it changes something | `read_only` for `change.*`, `save`, `save.as`; an answer of its own for all others. The refusal is there already, `changes_something`, by the start of the name; `Files::save_file` and `save_file_as` refuse once more |
 | `an_open_file_is_made_of_a_source` | the second half of `Files::read` with an open source, with and without counted lines | the same file as `file.open` gives |
 
 - [ ] Commits `feat: give an open file a list of changes`, `refactor: make a file of an open source`
 
-`Hooks` (`server/testing.rs`, seam lines) gets `pending_max: Option<u64>`, which stands in the place of `PENDING_MAX_BYTES`, so that f can test it with 8 MiB, and `save_watch: Option<Arc<dyn SaveWatch>>` for g. These two were not in the scratch copy.
+`Hooks` (`server/testing.rs`, seam lines) gets `pending_max: Option<u64>`, which stands in the place of `PENDING_MAX_BYTES`, so that f1 can test it with 8 MiB, and `save_watch: Option<Arc<dyn SaveWatch>>` for g1. These two were not in the scratch copy.
 
 *Task 4: hints of views.* `Hub` keeps the last `view.hint` of each view as `Hinted`, at most `keepIds` ids; it goes with its view. `view.hint` is read now but not kept: see `requests.rs`.
 
@@ -3424,17 +4055,34 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 - [ ] Commit `feat: keep the places that a page wants translated`
 
-**Decisions left to the package:** where in `requests.rs` the refusal of `--read-only` stands; how `Files::read` is cut.
+*Task 5: the life of a request* (`requests.rs`, `tab.rs`, `pending.rs`; `tests/requests.rs`). The handlers are stubs, so the tests hold requests with `before_request` and a hook in the stub.
+
+| Test | Input | Result |
+|---|---|---|
+| `requests_of_a_file_keep_their_order` | `change.add` held at a gate, then `change.undo`, `save`, `file.close`; the same for two files and two tabs | each begins after the one before it has ended; another file and another tab do not wait; after 10,000 files nothing is kept |
+| `a_save_lets_the_next_one_begin` | a stub that calls `next_may_begin` and then waits | the next one begins |
+| `a_cancel_is_told_and_not_answered` | `cancel` for a request that waits in line, for one at work, for one that is done | the work sees `cancel`; **one** answer, by the work itself |
+| `a_save_outlives_its_tab` | the tab closes while `save` and `change.add` wait at a gate | the save is not cancelled; the change is |
+| `closing_never_waits_on_the_runtime` | `steps` of 8 files held, 8 `file.close` with a runtime of 2 threads | other tabs get answers; the closes end when `steps` is free |
+| `many_files_are_closed_together` (exists) | 300 closes at once | as today: a close of a file at rest is done at once and takes no thread. In the scratch copy this test failed as long as every close went to another thread, because a tab may have 256 requests open |
+| `a_close_stops_the_step` | a step that is being prepared; close, reload, rebuild with and without the right `drop` | the step ends with `cancelled` and the file goes; `busy`, and the step goes on |
+
+- [ ] Commits `feat: work off the changes of a file in order`, `feat: let a request end by itself when it is stopped`
+
+**A leftover of `main` that belongs here:** `Tab::stop_all` stops the work of a request and answers for it afterwards, so the work can answer `cancelled` first. `an_export_ends_with_its_file` failed once for that reason in a full run. The seam answers first. Test: `the_reason_comes_before_the_stop`, with work that answers as soon as it sees its `cancel`, 1,000 times.
+
+**Decisions left to the package:** how `Files::read` is cut.
 
 **Pitfalls**
 
 - `put_back` sets the `rev` of the new state under `steps`, because the old state goes on while the file is read. A test must make a step between the two halves: `rev` of the new state is still higher.
-- `may_be_dropped` is asked under `steps`, not only before it.
+- `may_be_dropped` is asked before the step is stopped, and again under `steps`: a refused close must not stop somebody's change.
+- `take_out` and `put_back` wait for `steps`. Nobody calls them on a thread of the runtime. `file.close` tries `try_to_take_out` there, which never waits, and goes to another thread only when a step is being made; `file.reload` and `index.rebuild` call `put_back` today on the runtime and have to do the same: that was **not** done in the scratch copy.
 - `Track` is the container that `Place` holds. A `Place` that outlives the file must not keep its indexes: look at what `Track` holds, and say so in the report.
 
-**Done when** all checks pass, and `git grep -n "not_yet()" crates/bigjson/src/session` shows only the eleven stubs of this phase.
+**Done when** all checks pass, and `git grep -n "not_yet()" crates/bigjson/src/session` shows only the twelve stubs of this phase.
 
-**Model:** Opus. **Needs:** PRs 119, 120. **Branch:** `claude/p3-s1-seams`.
+**Model:** Opus. **Needs:** PR 120. **Branch:** `claude/p3-s1-seams`.
 
 ## Package s2: Seams in the page
 
@@ -3442,7 +4090,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 **Read first:** "Seams", the TypeScript part; `web/src/{session,files,panels,help,layout}.ts`; the UI reference, sections 7 and 10.
 
-**Files:** those of the map, and the seam lines in `web/src/{session,files,windows,render,banner,indexpanel}.ts`, `web/test/indexpanel.test.ts`, `web/src/demo/{server,handler,limits}.ts`; the new stubs `web/src/{changes,editing,recordeditor,pending,saveas,bulkedit}.ts`, `web/src/demo/pending.ts`, four style sheets.
+**Files:** those of the map, and the seam lines in `web/src/{session,files,windows,render,banner,indexpanel}.ts`, `web/test/{indexpanel,rowactions}.test.ts`, `web/e2e/keys.spec.ts`, `web/src/demo/{server,handler,limits}.ts`; the new stubs `web/src/{changes,editing,recordeditor,pending,saveas,bulkedit}.ts`, `web/src/demo/pending.ts`, four style sheets.
 
 **Interfaces.** Consumes: the generated protocol. Produces: everything in TypeScript under "Seams".
 
@@ -3456,6 +4104,8 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 | `no style stands in an attribute` (exists) | the new elements | holds |
 | `the limits are those of the program` (`limits.test.ts`) | the constants that the page needs: 1 MiB, 16 MiB, 1,000 entries | equal to `hello.limits` of the demo server |
 
+Two closed lists fail as soon as these parts are there, and s2 mends them: `no control of a later phase` (`rowactions.test.ts`) keeps only `Schema check`, and each package that adds a control has its own test; `LISTED` in `web/e2e/keys.spec.ts` gets the keys of task 3.
+
 - [ ] Commit `feat: add the parts of the page for editing`
 
 *Task 2: hooks of the session.*
@@ -3463,6 +4113,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 | Test | Input | Result |
 |---|---|---|
 | `an event of changes reaches the changes` | the fake backend sends `changes.updated`, `save.progress` | `take` and `progress` are called with them, also for a file that is not on the screen |
+| `another program still writes` | `save.late` | `isLate` of the file, topic `changes`; gone after the next save or reload |
 | `an unknown file is no fault` | the same with an id that is not open | nothing |
 | `the state of a place stays readable` (`savestate.test.ts`) | a place with an open editor | the saved state has no editor and no draft: pending work is not kept in a session |
 
@@ -3506,7 +4157,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 **Files:** those of the map.
 
-**Interfaces.** Consumes: `Splice`, `FieldPath`, the scanner. Produces: `act`, `Act`, `Style`, `respaced`, `is_same_but_for_space`, `name_text` for b and p; `CORE/tests/edits/cases.json` for v.
+**Interfaces.** Consumes: `Splice`, `FieldPath`, the scanner. Produces: `act`, `Act`, `Style`, `respaced`, `is_same_but_for_space`, `name_text` for b1, b2 and p; `CORE/tests/edits/cases.json` for v.
 
 `cases.json` is a list of `{name, record, do, path, text?, to?, after}`; `do` is `set`, `remove`, `rename` or `respace`; `after` equal to `record` means that nothing changes. It also holds cases with `style` and `lineStart` for `respace`.
 
@@ -3564,23 +4215,25 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 **Model:** Opus. **Needs:** s1. **Branch:** `claude/p3-a-text`.
 
-## Package b: The list of changes
+## Package b1: Single changes and steps
 
-**Goal:** a list of changes with undo, redo, revert and discard, and the overlay that it makes, right in every order and nesting.
+**Goal:** a list of single changes with undo, redo, revert and discard, and the overlay that it makes, right in every order and nesting.
 
 **Read first:** spec 10, "The overlay" and "Undo and redo"; decisions 1 to 14; `overlay.rs`; `CORE/src/container.rs` (`Walk`, `Chunk`, `Query`); `CORE/src/doc.rs`; the join of splices below.
 
 **Files:** those of the map.
 
-**Interfaces.** Consumes: `text::*`, `Container`, `Frozen`. Produces: `Changes`, `Overlay` with `over`, `touched_since`, `edits`, `size_after`, `needs_last_record`, `path_after`, `path_in_file` for f, p, g; the order of `Edits` for d.
+**Interfaces.** Consumes: `text::*`, `Container`. Produces: `Changes`, `Overlay` with `over`, `differs_from`, `touched_since`, `needs_last_record` for f1; the modules `bulk`, `edits` and `paths` with stubs for b2, which `changes.rs` calls, so that b2 changes no file of b1. Until b2 a bulk change is refused with `Fault`.
 
 **The design**
 
 - *Levels.* The list is folded from the oldest to the newest into a set of splices, sorted by their place, each with the `seq` of its change. A single change is computed on `Current` (the bytes with the splices so far). Its own splices count in that text; joining maps them back to the bytes of the file: a splice that touches older ones swallows them, and takes the parts of their texts that it does not cover. This is the join that was run 300,000 times against plain strings.
-- *Bulk changes* stay beside the splices with their `seq`, sorted. `now` of a record in a set reads the record, applies the splices below that `seq`, then the action, and so on up. When a single change comes above a bulk change, the result of the bulk change for this record is fixed into splices first.
+- *Bulk changes* (b2) stay beside the splices with their `seq`, sorted. `now` of a record in a set reads the record, applies the splices below that `seq`, then the action, and so on up. When a single change comes above a bulk change, the result of the bulk change for this record is fixed into splices first.
 - *Deleted and new records* are lists by offset. A new record has its text, and edits of it change that text.
+- *What differs.* Each overlay knows the records that its step has changed, and the one before it. `differs_from` joins these from one moment to the other; it never compares all touched records.
+- *`Seen`.* A single change keeps the hash of the bytes around it, from the moment at which it read them.
 - *Undo.* Each step keeps what it took away and what it put in. Revert folds again from the first change that is not the same.
-- *`edits`* walks splices, deleted, new and bulk records in the order of the file and gives each splice once. For a deleted item of a document it takes the comma and the white space beside it; for a new one it puts in what stands between its neighbours. Bulk chunks are computed ahead on `threads` threads, at most 2 chunks for each thread in memory.
+- *`edits`* (b2) walks splices, deleted, new and bulk records in the order of the file and gives each splice once. For a deleted item of a document it takes the comma and the white space beside it; for a new one it puts in what stands between its neighbours. Bulk chunks are computed ahead on `threads` threads, at most 2 chunks for each thread in memory.
 
 - [ ] The task list.
 
@@ -3611,15 +4264,41 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 | `a_change_without_its_target_rests` | set `a` to `{}`, set `a.b`, revert the first | the second is listed and does nothing; undo: it works |
 | `a_step_costs_what_it_changes` | 100,000 changes, then 1,000 undo and redo | the memory grows by less than 1 MiB; `bytes` says what is measured, within a factor of 1.5 |
 | `the_list_has_a_limit` | change 100,000 and one more | taken; `NoRoom`; undo, then it is taken again |
+| `what_differs_is_what_was_changed` | 100,000 touched records; one more edit of one of them; undo; two moments 50 steps apart; revert of the first | one record; the same one; those of the 50; those that look different, and maybe more, never fewer |
+| `a_change_remembers_its_place` | set, delete, insert; look at `Seen` | the bytes around each, at most `SEEN_MAX_BYTES` |
 | `prepare_changes_nothing` | `prepare`, look, drop it; `prepare` that is cancelled | the overlay of before |
 
 - [ ] Commit `feat: undo, redo and revert changes`
 
-*Task 3: bulk changes.*
+**Decisions left to the package:** the form of the sorted sets (a persistent tree, or chunks of `Arc`); how far a revert folds again; whether `name_text` or a scanner answers "is this name taken" for objects above 64 MiB.
+
+**Pitfalls**
+
+- A `Place` in a hostile request can have a path that leads into a value that was replaced. Every way down goes through `Container`, never through offsets from the request.
+- A file that is changed in place under a `prepare`: the read fails with `Changed`, and nothing is applied.
+
+**Done when** all pass.
+
+**Model:** Opus. **Needs:** a. **Branch:** `claude/p3-b1-changes`.
+
+## Package b2: Bulk changes and the whole file
+
+**Goal:** bulk changes in the list, all changes in the order of the file for the writer, the ways to containers before and after a save, and a model that proves the overlay as a whole.
+
+**Read first:** package b1, "The design", and its code; decisions 3, 4, 15, 17, 18; `CORE/src/container.rs` (`Walk`).
+
+**Files:** those of the map.
+
+**Interfaces.** Consumes: b1, `text::act`, `Frozen`. Produces: bulk steps for f2; `Overlay::{edits,size_after,path_after,path_in_file}` for g1 and f1; the order of `Edits` for d.
+
+- [ ] The task list.
+
+*Task 1: bulk changes* (`usage_bulk.rs`).
 
 | Test | Input | Result |
 |---|---|---|
 | `a_bulk_change_applies_to_its_set` | a set of every third record; set, remove, rename, delete | only these; `count` is that of the set |
+| `the_thousandth_bulk_change` | 1,000 and one more; the time of one `now` with 1,000 | taken; `TooManyBulk`; in the report |
 | `later_changes_see_a_bulk_change` | bulk set `a`, single set in `a`, bulk rename `a` | the model |
 | `broken_and_too_large_records_stay` | a rest with both; set; delete | as they are; deleted |
 | `a_set_outlives_growth` | the last chunk of a JSONL file grows after the set was made | bits of the old records only |
@@ -3627,7 +4306,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 - [ ] Commit `feat: apply bulk changes when a record is read`
 
-*Task 4: the writer's side.*
+*Task 2: the writer's side* (`usage_bulk.rs`).
 
 | Test | Input | Result |
 |---|---|---|
@@ -3639,21 +4318,20 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 - [ ] Commit `feat: hand all changes to the writer in order`
 
-*Task 5: the model* (`overlay_property.rs`): random files of lines and documents, 1 to 40 random steps of all kinds, undo, redo and revert among them. After each step every record, `marks`, `inserted`, `deleted`, `touched_since` and the whole text through `edits` equal those of a model that keeps every record as a plain string and applies the list from the start.
+*Task 3: the model* (`overlay_property.rs`): random files of lines and documents, 1 to 40 random steps of all kinds, undo, redo and revert among them. After each step every record, `marks`, `inserted`, `deleted`, `touched_since` and the whole text through `edits` equal those of a model that keeps every record as a plain string and applies the list from the start. `differs_from` between any two moments names at least every record that looks different.
 
 - [ ] Commit `test: compare the overlay with a model`
 
-**Decisions left to the package:** the form of the sorted sets (a persistent tree, or chunks of `Arc`); how far a revert folds again; whether `name_text` or a scanner answers "is this name taken" for objects above 64 MiB.
+**Decisions left to the package:** the size of the cache below; how `edits` shares its threads with a pass that runs.
 
 **Pitfalls**
 
 - `Laid::now` is called by many threads for one record after the other. A cache of the last containers is needed; it has a limit.
-- A `Place` in a hostile request can have a path that leads into a value that was replaced. Every way down goes through `Container`, never through offsets from the request.
-- A file that is changed in place under a `prepare`: the read fails with `Changed`, and nothing is applied.
+- `edits` gives `Seen` for single changes. A bulk change is computed from the bytes that are there, so it needs none.
 
 **Done when** all pass, and `benches/overlay.rs` has in the report: `marks` and `now` on a chunk without touched records (the cost for everybody), a set of 1,000,000, and `edits` over 1 GB.
 
-**Model:** Opus. **Needs:** a. **Branch:** `claude/p3-b-changes`.
+**Model:** Opus. **Needs:** b1. **Branch:** `claude/p3-b2-bulk`.
 
 ## Package c: The pass with changes
 
@@ -3663,9 +4341,9 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 **Files:** those of the map.
 
-**Interfaces.** Consumes: `Laid`, `Marks`, `Inserted`. Produces: `open_over`, `after_change`, `Search::is_kept`, `new_rows`, `freeze` for r, e, f, p. Tests use a `Laid` of their own (a map of texts), so b is not needed.
+**Interfaces.** Consumes: `Laid`, `Differs`, `Marks`, `Inserted`. Produces: `open_over`, `after_change`, `Search::is_kept`, `new_rows`, `freeze` for r, e, f2, p. Tests use a `Laid` and a `Differs` of their own (a map of texts), so b1 is not needed.
 
-**The design.** A pass for a new `rev` shares the finished chunks of the old one (`Arc` for each slot). For a chunk where the marks differ, only the records whose bit or text differs are read and tested; their old answers are taken out of the numbers. A broken match and a too large record must be known by their place in the chunk for that, so a finished chunk keeps these places. Chunks that are not done are done by the new pass, once, with the changes. New records are a chunk of their own that belongs to no bytes; its density goes to the place of the record before it.
+**The design.** A pass for a new `rev` shares the finished chunks of the old one (`Arc` for each slot). `Differs` names the records that are not the same as before. Only these are read and tested; their old answers are taken out of the numbers. The two `Laid` alone would not do: a record that was touched before and is changed again has the same mark in both, so every touched record would have to be read for each edit. Every single record is tested through `Job::ask` in `pass/chunk.rs`, and what it had added to a count can be taken out again there. A broken match and a too large record must be known by their place in the chunk for that, so a finished chunk keeps these places. Chunks that are not done are done by the new pass, once, with the changes. New records are a chunk of their own that belongs to no bytes; its density goes to the place of the record before it.
 
 - [ ] The task list.
 
@@ -3686,6 +4364,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 | Test | Input | Result |
 |---|---|---|
 | `one_edit_reads_one_record` | 1,000 chunks, all done; one edit | one record read; the count is `done` at once, without `done: false` before |
+| `one_edit_after_a_large_one` | a bulk change over all 100,000 records, then an edit of one of them; undo of it | one record read, both times |
 | `an_edit_while_counting` | 10 of 1,000 chunks done; an edit in a done chunk and one in a later one | each record tested at most once more; the end result is the model's |
 | `a_bulk_change_reads_its_set` | a set in 100 of 1,000 chunks | only these chunks are read |
 | `what_was_listed_stays` | a listed record that stops matching, by an edit, by a bulk change, in a chunk that nobody listed yet | `kept` for all three: what counts is that it matched when the filter was applied or later |
@@ -3729,26 +4408,30 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 **Goal:** Save and Save as write a complete, right file or change nothing. This is the package that a reviewer attacks first, so its tests go through every step of a save, with every fault, and with a kill.
 
-**Read first:** spec 11 whole; decisions 34 to 46; `CORE/src/save/target.rs` whole, after PR 118 (`Own`, `Temporary`, `delete_unfinished`); `CORE/src/source.rs` (`is_intact`, `compare`, `identity`); `CORE/src/jsonl/index.rs`.
+**Read first:** spec 11 whole; decisions 34 to 46; `CORE/src/save/target.rs` whole, after PR 118 (`Own`, `Temporary`, `delete_unfinished`); `CORE/src/source.rs` (`is_intact`, `has_grown`, `compare`, `identity`); `CORE/src/jsonl/index.rs`.
 
 **Files:** those of the map.
 
-**Interfaces.** Consumes: `Edits`, `Edit`, `SourceFile`. Produces: `save`, `save_as`, `SaveStep`, `SaveWatch`, `Written`, `Counter`, `Counted` for g; `delete_unfinished` covers the temporary files of a save too, for q. Tests use an `Edits` of their own (a list), so b is not needed.
+**Interfaces.** Consumes: `Edits`, `Edit`, `SourceFile`. Produces: `save`, `save_as`, `SaveStep`, `SaveWatch`, `Written`, `Counter`, `Counted` for g1; `delete_unfinished` covers the temporary files of a save too, for q. Tests use an `Edits` of their own (a list), so b1 is not needed.
 
 **The order in `save`**, each step told to `watch.before` first:
 
-1. `Compare`: `compare` of the path and the open handle. `Changed` or `Gone`: `Error::Changed`. Grown: goes on with `may_grow` for lines, else `Changed`.
-2. `Allow`: hard links (Unix), regular file, write-protection by its mode, the folder. `CannotReplace` with a sentence for each.
-3. `Room`: `size` against `available_space` of the folder. Too little: `TooLittleSpace`. Not known: go on.
-4. `Create`: leftovers of the same name whose lock is free are deleted; then the temporary file with mode 0600, locked.
-5. `Write(n)`, in parts of 1 MiB: bytes of the open handle and splices in turn. For lines, `Counter` sees every byte; `wanted` and new records get their places. A read that finds fewer bytes than the file had: `Changed`.
-6. `Sync`: the permission bits, then `sync_all`.
-7. `Reopen`: a second handle for reading; the identity from it; its size is what was written. The `is_at` look of `Own`.
-8. `CompareAgain`: as 1, then `is_intact` of the old handle, then `last_moment()`. From here on `cancel` is not looked at. With `may_grow`, when there are more bytes than were written: they are copied, and 6 to 8 are done again for them. After 10 such rounds the look is over and what has come by then is in the file; so a log that never rests can be saved.
-9. `Rename`. The system refuses: `Locked` for a sharing fault on Windows, else `Write`.
-10. `SyncFolder`: its error is dropped. The result is `Written`.
+1. `Compare`: the path is looked at with `compare`. `Changed` or `Gone`: `Error::Changed`. Grown: goes on with `may_grow` for lines, else `Changed`. On Unix path and open handle must have the same device and inode, else `Changed`. The time of the entry (`ctime`) of the handle is taken **now**, not when the file was opened: a `chmod` of yesterday must not block Save.
+2. `Allow`: hard links (Unix), regular file, write-protection by its mode, whether this user may write it (open for appending, write nothing), the folder. `CannotReplace` with a sentence for each.
+3. `Clear`: leftovers of this name whose lock is had are deleted. Before the next step, or one leftover on a full disk refuses every later save.
+4. `Room`: `size` against `available_space` of the folder. Too little: `TooLittleSpace`. Not known: go on.
+5. `Create`: the temporary file with mode 0600. Unix: lock it, then look whether the name still leads to it; if not, or if the lock is held, take another name. Windows: **no lock**, because locks there also stop the second handle of step 8 from reading; the file is opened with `share_mode(FILE_SHARE_READ)` instead, so nobody can delete or write it as long as it is written.
+6. `Write(n)`, in parts of 1 MiB: bytes of the open handle and splices in turn. `Seen` of a change is compared before its splice is written: other bytes are `Changed`. For lines, `Counter` sees every byte; `wanted` and new records get their places. A read that finds fewer bytes than the file had: `Changed`.
+7. `Sync`: the permission bits; as root the old owner and group, tried once; then `sync_all`. Windows: the writing handle is closed.
+8. `Reopen`: a second handle for reading; the identity from it; its size is what was written. The `is_at` look of `Own`. On Windows this handle shares deletion and guards nothing until the rename: the folder's rights do.
+9. `CompareAgain`: path and handle as in 1, and `ctime` must not have moved unless the size did. With `may_grow`, when there are more bytes: copy them, and 7 to 9 again, at most 10 rounds.
+10. `last_moment()`, **once**. It can wait for locks, and holds them until `save` returns. From here on `cancel` is not looked at.
+11. `LastLook`: the look of 9 once more. `Changed` ends the save. Lines that came meanwhile are copied and flushed, without another round. `LastLook::at` is taken.
+12. `Rename`. The system refuses: `Locked` for a sharing fault on Windows, else `Write`.
+13. `SyncFolder`: its error is dropped.
+14. `LookBack`: `LastLook::at` again; if it differs, `is_late`. Not `ctime`: the rename moves it. The result is `Written`.
 
-Until 9 returns, every way out drops `Temporary`, which deletes the file.
+Until 12 returns, every way out drops `Temporary`, which deletes the file. On Windows it deletes only after the writing handle is closed.
 
 - [ ] The task list.
 
@@ -3756,7 +4439,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 | Test | Input | Result |
 |---|---|---|
-| `one_value_changes_and_every_other_byte_stays` | 5 MB of lines with odd spacing, `\r\n`, broken lines, bytes that are not UTF-8, a byte-order mark; one splice | bytes before and after the splice are the same, compared as a whole. **Acceptance 1** |
+| `one_value_changes_and_every_other_byte_stays` | 5 MB of lines with odd spacing, `\r\n`, broken lines, bytes that are not UTF-8, a byte-order mark; no line end at the end; a record of 70 MiB; a pretty-printed document; a document with a syntax error at its end; one splice in each | bytes before and after the splice are the same, compared as a whole. **Acceptance 1** |
 | `no_change_is_the_same_file` | no edits | the same bytes |
 | `edits_at_the_borders` | at 0, at the end, two empty ones at one place, one over a border of the 1 MiB parts | the model |
 | `a_file_without_a_last_line_end` | insert after the last, delete the last | still none |
@@ -3766,13 +4449,13 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 - [ ] Commits `feat: write a file with its changes`, `feat: count lines while they are written`
 
-*Task 2: every step fails.* A `SaveWatch` that gives an error, for each entry of `SaveStep::ALL` except the last, and for `Write` at the first, a middle and the last part.
+*Task 2: every step fails.* A `SaveWatch` that gives an error, for each entry of `SaveStep::ALL` up to `Rename`, and for `Write` at the first, a middle and the last part.
 
 | Test | Input | Result |
 |---|---|---|
 | `a_fault_at_any_step_changes_nothing` | an I/O error at step k | the file: the same bytes, inode, time and mode; the folder has no other entry; the error is the one of the table in spec 17. **Acceptance 4** |
-| `a_fault_after_the_rename_is_no_fault` | an error at `SyncFolder` | `Written`, the new file |
-| `a_cancel_at_any_step_changes_nothing` | `cancel` set in `before(k)` | up to `CompareAgain` as above, `Cancelled`; at `Rename` it is not looked at |
+| `a_fault_after_the_rename_is_no_fault` | an error at `SyncFolder`, at `LookBack` | `Written`, the new file |
+| `a_cancel_at_any_step_changes_nothing` | `cancel` set in `before(k)` | up to `CompareAgain` as above, `Cancelled`; from `LastLook` on it is not looked at |
 | `a_refusal_at_the_last_moment` | `last_moment` gives an error | as above |
 | `a_real_full_disk` | a `tmpfs` of 8 MB, when the test may mount one; else it says that it was left out, and the hook does it | `NoSpace` |
 | `too_little_room_is_told_before` | `free_space` one byte below and at the size | `TooLittleSpace` with both numbers and nothing created; written |
@@ -3781,10 +4464,15 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 | Test | Input | Result |
 |---|---|---|
-| `a_change_in_place_is_found` | other bytes of the same length, with a new time; at each k up to `CompareAgain` | `Changed`; **the other program's bytes stay** |
-| `another_file_takes_the_name` | a rename onto the path at each k | `Changed`; that file stays |
+| `a_change_in_place_is_found` | other bytes of the same length, with a new time; **the same with the time put back**; at each k up to `LastLook` | `Changed`; **the other program's bytes stay** |
+| `a_change_while_the_last_moment_waits` | a gate in `last_moment`; the file is changed there; lines are appended there | `Changed`, the other program's bytes stay; the lines are in the new file |
+| `the_last_moment_comes_once` | a writer that never rests, `may_grow` | one call |
+| `a_quiet_change_before_the_save` | 8 bytes in the middle with the time put back, before `Compare`: at a changed place, elsewhere; and with a longer end | `Changed` through `Seen`; saved, and the other program's bytes are in the new file; the same two |
+| `another_file_takes_the_name` | a rename onto the path at each k up to `LastLook`, and before the save; also a file of the same size and time | `Changed`; that file stays |
+| `a_changed_right_is_no_change` | `chmod` before the save; during it | saved; `Changed`, and saved the next time |
+| `what_is_written_too_late_is_told` | a line into the old handle at `Rename`, at `LookBack`, after `save` | `is_late` for the first two; `LastLook::at` differs for the third |
 | `the_file_is_cut` | half of it, at `Write` | `Changed`; no byte of it is lost by us |
-| `the_file_grows` | a line more, at each k; with and without `may_grow`; a document; a writer that never rests | with it all lines that were there at the last look are in the new file, behind new records that were put at the old end; without it, and for a document, `Changed`; it ends after 10 rounds |
+| `the_file_grows` | a line more, at each k; with and without `may_grow`; a document; a writer that never rests | with it all lines that were there at the last look are in the new file, behind new records that were put at the old end; without it, and for a document, `Changed`; it ends after 10 rounds, and the new file is the exact start of the old one with its changes |
 | `the_name_is_taken_away` | the file is deleted | `Changed`, and it is not made again |
 | `somebody_takes_the_temporary_name` | another file under it, before `Reopen` | a fault; that file stays; the original too |
 
@@ -3792,8 +4480,11 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 | Test | Input | Result |
 |---|---|---|
-| `a_kill_at_any_step_leaves_the_old_or_the_new_file` | each k, `Write` at three places | before and at `Rename`: the old file, byte for byte; at `SyncFolder`: the complete new one; never anything else under the name |
+| `a_kill_at_any_step_leaves_the_old_or_the_new_file` | each k, `Write` at three places | before and at `Rename`: the old file, byte for byte; at `SyncFolder` and `LookBack`: the complete new one; never anything else under the name |
 | `the_next_save_clears_up` | after each kill, a save that goes through | the folder has the file and nothing else |
+| `a_leftover_does_not_block_a_save` | `free_space` of the watch is the room minus what the folder holds, with a leftover of the size of the file | saved: `Clear` came first |
+| `nobody_takes_a_new_temporary_file` | two threads make 10,000 of them while a third clears up | each still has its file |
+| `a_lock_that_cannot_be_had` | a lock that fails with "not supported", from a hook | the leftover stays, the save goes on |
 | `a_temporary_file_in_use_stays` | a child that waits in `Write` while another process saves a file of the same name | its temporary file stays; both end well |
 | `only_our_leftovers_go` | `.a.jsonl.bigjson-1.tmp`, `.a.jsonl.bigjson-0123456789abcdef.tmp.bak`, a folder and a link of the right name | all stay |
 
@@ -3806,9 +4497,10 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `a_link_stays_a_link` | a symbolic link to the file in another folder; the caller gives the canonical path | the link leads to the new file; the temporary file was in the folder of the target |
 | `two_names_are_refused` | a hard link | `CannotReplace`, "This file has 2 names…" |
 | `the_bits_stay` | 0644, 0600, 0755, set-user-id | the same; without the set-user-id bit |
-| `a_protected_file_is_refused` | mode 0444, looked at by its mode, also as root | `CannotReplace` |
+| `a_protected_file_is_refused` | mode 0444, looked at by its mode, also as root; a file that opening for appending refuses (a hook) | `CannotReplace` |
+| `the_owner_stays` | as root, a file of user 1000; the system refuses (a hook) | the same owner and group; saved all the same |
 | `save_as_leaves_the_old_file` | another folder; exists with and without `overwrite`; the path of the file itself through a link; a link to a pipe or a device | the old bytes and time; `Exists`; refused; refused |
-| `save_as_of_a_lost_file` | the file was deleted, replaced, has grown; was changed in place | written from the open handle; `Changed` |
+| `save_as_of_a_lost_file` | the file was deleted, replaced, has grown, has grown and was moved away; was changed in place | written from the open handle, asked with `is_intact` and `has_grown` and never through the path; `Changed` |
 
 - [ ] Commit `feat: save under another name`
 
@@ -3816,13 +4508,14 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 **Pitfalls**
 
-- The time between the second look and the rename stays open. Do not say otherwise in a comment.
+- The time between the last look and the rename stays open, and so does everything that is written into the old file later. Do not say otherwise in a comment.
+- What is behind `cfg(windows)` is compiled for `x86_64-pc-windows-gnu` and **not run**. Say so in the report, for each step.
 - `Temporary` deletes on drop. After the rename its name belongs to nobody: `forget` before anything that can panic.
 - A test that looks at "the folder has no other entry" must do so after the error came back, and again after a second look for the lock file, if one was made.
 - Two saves of two files of the same first 100 bytes of name have leftovers that look alike: the lock decides, not the name.
-- `available_space` of a folder that is gone is an error: it is step 4 that reports it.
+- `available_space` of a folder that is gone is an error: it is `Create` that reports it.
 
-**Done when** all pass, the reviewer's list "step × fault" is in the report as a table with a result in every cell, and `benches/save.rs` has 1 GB with one change and with a change in every record, beside `cp` with a flush, with the time of each step of a save ("Beside phases 4 and 5").
+**Done when** all pass, the reviewer's list "step × fault" is in the report as a table with a result in every cell, and `benches/save.rs` has 1 GB with one change and with a change in every record, beside a plain copy of the same file with the same flush, with the time of each step of a save ("Beside phases 4 and 5").
 
 **Model:** Opus. **Needs:** s1. **Branch:** `claude/p3-d-writer`.
 
@@ -3869,7 +4562,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 **Files:** those of the map.
 
-**Interfaces.** Consumes: `Laid`, `Search::is_kept`, `new_rows`, `Container::records`. Produces: `rows`, `RowSearch`, `draw_row`, `read_row`, `every_row`, `matching_rows` for f and p.
+**Interfaces.** Consumes: `Laid`, `Search::is_kept`, `new_rows`, `Container::records`. Produces: `rows`, `RowSearch`, `draw_row`, `read_row`, `every_row`, `matching_rows` for f2 and p.
 
 - [ ] The task list.
 
@@ -3910,17 +4603,17 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 **Model:** Opus. **Needs:** c. **Branch:** `claude/p3-r-rows`.
 
-## Package f: Changes in the server
+## Package f1: The requests of changes
 
-**Goal:** the requests `change.*` and `container.find` work, and every view in every tab follows.
+**Goal:** the requests `change.*` for single records and `container.find` work, in order, within their limits, whatever a page sends. Views do not follow yet: that is f2.
 
-**Read first:** decisions 15 to 33; `files/{pending,passes}.rs`, `session/{filter,windows,records,tab}.rs`; `tests/filter.rs`.
+**Read first:** decisions 5 to 14, 28 to 33; `files/pending.rs`, `session/{requests,tab}.rs` after s1.
 
 **Files:** those of the map.
 
-**Interfaces.** Consumes: `Changes`, `Overlay`, `rows`, `RowSearch`, `after_change`. Produces: `Files::change`, `File::laid`, views that hold `(Laid, rev)` for p and g; `changes.updated`.
+**Interfaces.** Consumes: `Changes`, `Overlay`, `next_may_begin`. Produces: `Files::change`, `File::laid`, `changes.updated`. It calls `Hub::follow_change` in each step and `filter::bulk_step` for a bulk change; both are stubs until f2.
 
-**One step:** the handler checks what it can without a lock; a thread for blocking work takes `steps`; the closure reads the request into a `Step` (container, record, for a bulk change `freeze` of the view); `prepare`; the sum of bytes of all files against `PENDING_MAX_BYTES`; then under the hub: is the file still open, not saving, not changed on the disk; `apply`; the new `PendingNow`; each view of the file gets its new pass; the answer; `changes.updated` to all; `files.updated` when the count of the file goes from or to 0; `view.count` to those that changed.
+**One step:** the handler checks what it can without a lock; a thread for blocking work takes `steps` and puts its `Cancel` into `preparing`; **a save runs? `saving`, before anything is read**; the closure reads the request into a `Step`; `prepare`; the sum of bytes of all files against `PENDING_MAX_BYTES`; then under the hub: is the file still open, not saving, not changed on the disk; `apply`; the new `PendingNow`; `follow_change`; the answer; `changes.updated` to all; `files.updated` when the count of the file goes from or to 0.
 
 - [ ] The task list.
 
@@ -3928,9 +4621,9 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 | Test | Input | Result |
 |---|---|---|
-| `each_kind_goes_round` | set, rename, replace, insert, duplicate, delete, in a list, an object, a document | the answer, the event, then `view.window` with `state`, `changed`, the text |
+| `each_kind_goes_round` | set, rename, replace, insert, duplicate, delete, in a list, an object, a document | the answer, the event, the entry in `change.list`, `pending` in `files.updated` |
 | `every_refusal_has_its_code` | each `Refused`, `bad_id`, `container_gone`, `not_open`, `too_large` | the code and the sentence; `rev` as before, no event |
-| `the_answer_comes_before_the_events` | the tab that asks | answer, `changes.updated`, `view.count` |
+| `the_answer_comes_before_the_events` | the tab that asks | answer, `changes.updated`, `files.updated` |
 | `undo_redo_revert_discard` | in a row; on an empty list | the counts and flags; "nothing to undo" is an empty answer without an event |
 | `the_list_is_cut_and_goes_on` | 1,001 changes; `before` | 1,000 and `older: 1`; the last one |
 | `an_answer_fits_a_message` | 1,000 changes with texts of 1 MiB | each cut after 400 characters; below 2 MiB |
@@ -3938,23 +4631,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 - [ ] Commit `feat: take changes from the page`
 
-*Task 2: views follow* (`tests/changes.rs`, `tests/filter.rs`).
-
-| Test | Input | Result |
-|---|---|---|
-| `two_tabs_see_the_same_records` | two tabs, two filters, two containers; a change in one | both get the event; both windows are those of a view that was opened anew. **Acceptance 2** |
-| `a_window_that_waits_goes_on` | a search under way, then a change ahead of it | its records are of one `rev`, which `view.records` names; never two states in one answer |
-| `one_edit_never_restarts_a_count` | done; an edit | one `view.count` with `done: true`; no `done: false` |
-| `a_bulk_change_needs_the_whole_count` | while counting; when done; after `cancel` | `counting`; taken; `counting` |
-| `a_view_that_is_behind_cannot_bulk` | tab B adds a bulk change on its view right after tab A has changed the file | the set is that of the newest `rev` under `steps`; the numbers in the event say so |
-| `a_million_records_change_at_once` | 1,000,000 lines; bulk set, undo, redo, revert | each ends; the count is right; the memory is below 100 MiB above that of before. **Acceptance 3**, without the save |
-| `a_stage_and_its_rest_follow` | an edit moves a record from one to the other | both counts |
-| `an_index_still_answers` | a field index as in `tests/indexes.rs`; edits, undo | the same as without it; the index files are not touched |
-| `growth_with_changes` | the file grows; with a touched last record without a line end | the changes stay, the new records are there; `file.changed` with `changed` |
-
-- [ ] Commits `feat: keep views right after a change`, `feat: take bulk changes`
-
-*Task 3: hostile and slow pages.*
+*Task 2: order, limits, slow pages.*
 
 | Test | Input | Result |
 |---|---|---|
@@ -3962,23 +4639,81 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `changes_at_the_limit_of_memory` | the limit from the hook, 8 MiB; texts over two files; undo; close | refused with the sentence; memory measured; room again after closing one file, not after undo (redo keeps it); the hook left out: the limit is `PENDING_MAX_BYTES` |
 | `a_step_ends_with_its_tab` | a long `prepare` (a gate); the tab closes, `cancel`, the file closes | the step ends, nothing has changed, `steps` is free |
 | `requests_of_every_kind_at_once` | 250 requests of 8 tabs in random order, among them close and reload | every request has one answer; the end state is that of the list of steps in the order of `seq` |
+| `a_step_never_begins_while_saving` | a hook sets `saving`; `change.add` with a text of 1 MiB | `saving`, and the file was not read (counted) |
 
-- [ ] Commit `test: send changes from hostile pages`
+- [ ] Commits `feat: join the events of a slow tab`, `test: send changes from hostile pages`
 
-**A leftover that belongs here:** a file of lines that was rewritten in place can answer `bad_id` in `view.window` instead of `changed` (`session/windows.rs`). Test: `a_rewritten_file_says_changed`.
-
-**Decisions left to the package:** which thread prepares (a place of its own in `Work`, or `run`); how a view that is being opened learns of a step in between.
+**Decisions left to the package:** which thread prepares (a place of its own in `Work`, or `run`).
 
 **Pitfalls**
 
 - Never wait for `steps` under the hub.
 - A step on a file that is changed on the disk is refused with `changed`; on one that is gone or replaced it is taken, because the open handle still has the old bytes and Save as works.
-- `Hub::tell_all` drops into outboxes: merging `changes.updated` is a new kind of topic. Look at how `view.count` replaces its older one.
-- `share` and `checked` of a view with new records must not go above 1 and `total`.
+- `Hub::tell_all` drops into outboxes: merging `changes.updated` is a new kind of `Topic`. Look at how `FileChanged` with `grown` adds up what waits (`Event::after`).
 
 **Done when** all pass.
 
-**Model:** Opus. **Needs:** b, r. **Branch:** `claude/p3-f-server`.
+**Model:** Opus. **Needs:** b1. **Branch:** `claude/p3-f1-requests`.
+
+## Package f2: Views follow changes
+
+**Goal:** every view in every tab shows the records as they look now, with the right count, after every step; and bulk changes are taken.
+
+**Read first:** decisions 15 to 24; `files/{hub,passes}.rs`, `session/{filter,windows,records}.rs`; package c; `tests/filter.rs`.
+
+**Files:** those of the map.
+
+**Interfaces.** Consumes: f1, `rows`, `RowSearch`, `after_change`, `differs_from`, `freeze`. Produces: `Hub::follow_change`, `filter::bulk_step`, views that hold `(Laid, rev)` for p and g1, `Hub::replace_saved`: a running export goes on over a save (decision 26).
+
+- [ ] The task list.
+
+*Task 1: windows, counts* (`tests/changed_views.rs`, `tests/filter.rs`).
+
+| Test | Input | Result |
+|---|---|---|
+| `each_kind_is_seen` | set, rename, replace, insert, duplicate, delete, in a list, an object, a document | `view.window` and `record.get` with `state`, `changed`, the text; `view.count` after `changes.updated` |
+| `two_tabs_see_the_same_records` | two tabs, two filters, two containers; a change in one | both get the event; both windows are those of a view that was opened anew. **Acceptance 2** |
+| `a_window_that_waits_goes_on` | a search under way, then a change ahead of it | its records are of one `rev`, which `view.records` names; never two states in one answer |
+| `one_edit_never_restarts_a_count` | done; an edit | one `view.count` with `done: true`; no `done: false` |
+| `one_edit_after_a_bulk_change` | 1,000,000 records changed at once, then one edit, 4 views | one record read for each view (counted by the source) |
+| `a_stage_and_its_rest_follow` | an edit moves a record from one to the other | both counts |
+| `an_index_still_answers` | a field index as in `tests/indexes.rs`; edits, undo | the same as without it; the index files are not touched |
+| `growth_with_changes` | the file grows; with a touched last record without a line end | the changes stay, the new records are there; `file.changed` with `changed` |
+
+- [ ] Commit `feat: keep views right after a change`
+
+*Task 2: bulk changes.*
+
+| Test | Input | Result |
+|---|---|---|
+| `a_bulk_change_needs_the_whole_count` | while counting; when done; after `cancel` | `counting`; taken; `counting` |
+| `a_view_that_is_behind_cannot_bulk` | tab B adds a bulk change on its view right after tab A has changed the file | the set is that of the newest `rev` under `steps`; the numbers in the event say so |
+| `a_million_records_change_at_once` | 1,000,000 lines; bulk set, undo, redo, revert | each ends; the count is right; the memory is below 100 MiB above that of before. **Acceptance 3**, without the save |
+| `hostile_views` | 250 tabs with a view each, 100 steps in a row; a view that is closed during a step; one that is opened during a step | the memory of the passes stays within its limit of today; every view that is left is of the last `rev` |
+
+- [ ] Commit `feat: take bulk changes`
+
+*Task 3: an export and a save.* `replace_saved` ends views and windows as a reload does, and leaves exports alone.
+
+| Test | Input | Result |
+|---|---|---|
+| `an_export_goes_on_over_a_save` | an export at a gate; `replace_saved` called by the test; then a second one | the bytes of the start; the old file is closed when the last export has ended |
+| `an_export_ends_with_its_file` (exists) | reload, close | `not_open`, as today |
+
+- [ ] Commit `feat: let an export outlive a save`
+
+**A leftover that belongs here:** a file of lines that was rewritten in place can answer `bad_id` in `view.window` instead of `changed` (`session/windows.rs`). Test: `a_rewritten_file_says_changed`.
+
+**Decisions left to the package:** how a view that is being opened learns of a step in between.
+
+**Pitfalls**
+
+- `share` and `checked` of a view with new records must not go above 1 and `total`.
+- `let_go_of_file` tells the passes to forget the containers of a file. After a save an export still needs its own.
+
+**Done when** all pass. **This is the first package that proves a part of acceptance point 3** (add and undo); g1 proves the save. Before wave 5 nothing of that point is proven but the speed of a prototype.
+
+**Model:** Opus. **Needs:** f1, b2, r. **Branch:** `claude/p3-f2-views`.
 
 ## Package p: Bulk preview, exports and the profile in the server
 
@@ -3988,7 +4723,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 **Files:** those of the map.
 
-**Interfaces.** Consumes: `File::laid`, `export_rows`, `first_of_rows`, `Ordered.laid`, `profile_over`, `text::act`. Produces: `bulk.preview`, `changes.export`; the body of `Files::profile_again`, which f calls after a bulk change and g after a save.
+**Interfaces.** Consumes: `File::laid`, `export_rows`, `first_of_rows`, `Ordered.laid`, `profile_over`, `text::act`. Produces: `bulk.preview`, `changes.export`; the body of `Files::profile_again`, which f1 calls after a bulk change and g1 after a save.
 
 - [ ] The task list.
 
@@ -3999,8 +4734,8 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `a_newer_preview_ends_the_older` | two in a row (a gate) | `cancelled` for the first |
 | `the_preview_is_what_the_change_does` | 200 random actions and records | `after` equals the record after `change.add` |
 | `an_export_has_the_changes` | all formats, with a query, to a path and as a download | the records as they look; deleted and kept ones not |
-| `an_export_keeps_the_state_it_began_with` | a change, a save and a reload while an export waits at a gate | the bytes of the start; it ends well, or with `changed` when the file was changed in place |
-| `an_export_never_writes_over_an_open_file` (exists) | with changes, also onto the new path after Save as | `write_failed` |
+| `an_export_keeps_the_state_it_began_with` | changes, undo and a bulk change while an export waits at a gate; the file is changed in place | the bytes of the start; `changed`. With a save: f2 and j |
+| `an_export_never_writes_over_an_open_file` (exists) | with changes. After a Save as: j | `write_failed` |
 | `the_changes_leave_as_json` | names and texts with every kind of character; 100,000 changes; the file has changed on the disk | valid JSON with full texts, `seq` in order, and the bulk actions with their filter; written as a stream, the memory measured |
 | `the_command_knows_no_changes` | `bigjson export` beside a running server with changes | the file on the disk |
 | `the_profile_follows_a_bulk_change` | bulk set, undo, redo, revert of it, discard with one in it; a single set | `profile.ready` to all tabs once each; none for the single one |
@@ -4016,19 +4751,19 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 **Done when** all pass.
 
-**Model:** Opus. **Needs:** f, e. **Branch:** `claude/p3-p-outputs`.
+**Model:** Opus. **Needs:** f2, e. **Branch:** `claude/p3-p-outputs`.
 
-## Package g: Save in the server
+## Package g1: Save in the server
 
-**Goal:** Save and Save as from the page: refused when they must be, safe at every step, and afterwards every tab is where it was.
+**Goal:** Save from the page: refused when it must be, safe at every step, and afterwards every tab is where it was.
 
-**Read first:** decisions 28, 29, 34 to 46; package d; `files.rs` `put_back`, `read_again`, `files/{watch,restore,indexes}.rs`; the 2x plan, "Following a file that was read again".
+**Read first:** decisions 28, 29, 34 to 46, 56; package d; `files.rs` `put_back`, `read_again`, `files/{watch,indexes}.rs`; the 2x plan, "Following a file that was read again".
 
 **Files:** those of the map.
 
-**Interfaces.** Consumes: `save`, `save_as`, `Overlay::{edits,size_after,path_after}`, `Files::file_of`, `Hinted`, `may_be_dropped`. Produces: `save_file`, `saving_names`, `stop_saves`, `Work::saves_ended` for q; `Hooks::save_watch`, which s1 has put there, is used.
+**Interfaces.** Consumes: `save`, `LastLook`, `Overlay::{edits,size_after,path_after}`, `Files::file_of`, `Hinted`, `Hub::replace_saved`, `next_may_begin`, `no_place_to_save` (a stub until g2). Produces: `save_file`, `saving_names`, `stop_saves`, `Work::saves_ended` for q; the inner function that puts a written file into the hub, for g2; `Hooks::save_watch` is used.
 
-**A save:** take `steps`; look (open, not saving, disk state, a copy of piped data, growth); set `saving`; free `steps`. Write, with progress. `last_moment` takes `in_one_step`, then `steps`, and looks again: still open, still this state, not stopped. After the rename, still in the same step: `file_of` the new source and the counted lines, `replace_file` with the same id, `rev` + 1, an empty list; the stages follow; the answer; `save.progress` with `done` and the anchors of each tab; `files.updated`. Then the session entry, the new indexes, the profile, the watcher.
+**A save:** take `steps`; look (open, not saving, something pending, not a copy, disk state, growth); set `saving`; `next_may_begin`; free `steps`. Write, with progress. **`last_moment`**, called once by the writer: take `in_one_step`, then `steps`; still open, still this state, not told to stop, still no copy and still the same session. It hands the two locks to a guard that lives until `save` has returned and the hub has the new file. The hub itself is taken only after the rename: a disk that hangs there holds up steps and closes, and no window. After the rename: `file_of` the new source and the counted lines, `replace_saved` with the same id, `rev` + 1, an empty list; the stages follow; the answer; `save.progress` with `done` and the anchors of each tab; `files.updated`. Then the session entry, the new indexes, the profile, the watcher. **Then the old handle is kept for 10 seconds** (the clock comes from `Hooks`), looked at once more with `LastLook::at`, and closed; `is_late`, then or at once, sends `save.late`.
 
 - [ ] The task list.
 
@@ -4038,13 +4773,18 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 |---|---|---|
 | `a_saved_value_is_in_the_file` | one set, `save` | the bytes; the event order: answer, `save.progress` with `done`, `files.updated`; `pending: 0`; undo has nothing |
 | `every_fault_keeps_the_changes` | the hook fails each step of a save up to `Rename` | the code of spec 17; the file as before; the list, the count, undo and the views as before; a second save goes through. **Acceptance 4** |
-| `a_save_can_be_stopped` | `cancel` at each step of a save | `cancelled`; `save.progress` with `failed` to the other tab |
+| `a_save_can_be_stopped` | `cancel` at each step of a save, at `Rename` too; before the save has its turn | one answer: `cancelled` up to `CompareAgain`, with `save.progress` and `failed` to the other tab; at `Rename` the answer of a save that is done |
 | `nothing_changes_while_saving` | each `change.*`, `save`, `save.as`, close, reload, rebuild while a gate holds `Write` | `saving`; windows, filters and exports work meanwhile |
 | `progress_is_told_ten_times_a_second` | the injected clock | at most 10; the last one always |
 | `anchors_find_the_same_record` | records inserted and deleted before it; `keep` with 1,000 ids; the anchor deleted; a zoomed list; one that is gone | the new ids; the next record; the new path; `container: null` |
 | `a_million_records_are_saved` | bulk set over 1,000,000 | right against an independent reader; memory below 300 MiB. **Acceptance 3** |
 | `after_a_save_all_is_one_file` | save, edit, save, 20 times | the model; one entry in the folder; handles counted: no old one stays |
 | `a_failed_look_after_the_rename` | `file_of` fails for the new file (too many handles) | the save counts as done; the file is read again by the way of a reload; the changes do not come back |
+| `a_save_goes_on_without_its_tab` | the tab that asked is closed at `Write` | the file is saved; the other tab gets `done` |
+| `a_save_of_nothing` | no change is pending | the file as it is; nothing is written, no step of a save is told |
+| `a_disk_that_hangs` | a gate at `Rename` | windows, counts and other files go on in all tabs |
+| `the_real_edits_are_written` | the files of d's first test, with one change of each kind through `change.add` | the model; every untouched byte the same |
+| `windows_says_no` | `IS_SAVE_TRIED` is false (a hook) | `cannot_replace` with the sentence; nothing is written |
 
 - [ ] Commits `feat: save a file in its place`, `feat: lead each tab back to its place after a save`
 
@@ -4057,31 +4797,72 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `a_file_that_grows_is_asked_about` | a line appended before the save; one appended while a gate holds `Write`; without and with `force` | `busy` with the sentence, both times (`Changed` of the writer is looked at again: grown or changed); saved, with both lines |
 | `the_watcher_knows_our_own_save` | save | no `file.changed`, no banner |
 | `changes_on_a_changed_file` | edits, then a change in place | the list stays and can be exported; `reload` with `drop` empties it |
+| `a_change_while_a_step_is_prepared` | a `prepare` that waits at a gate, `save`; the file is changed; the gate opens | the save waited, then `changed`; the other program's bytes stay |
+| `what_comes_too_late_is_told` | a program holds the old file and writes at the rename; 5 s after it; never | `save.late` once, to all tabs; the same; none. The old handle is closed after 10 s of the injected clock |
 
-- [ ] Commit `feat: tell a save about a file that has changed`
-
-*Task 3: Save as and sessions.*
-
-| Test | Input | Result |
-|---|---|---|
-| `save_as_moves_the_file` | a new path; exists; `overwrite`; its own path; one that is open; outside `--root`; a folder that is gone | the same id with the new path and name; `exists`; done; refused twice; `outside_root`; `write_failed` |
-| `piped_data_is_saved_elsewhere` | standard input, ended and arriving; without and with a session | `cannot_replace` with the sentence; Save as works in all four; with a session Save works too once it has ended |
-| `a_session_follows_a_save` | a session with filters, stages, places, an index; save; save as; end, open again | all there on the new file; the indexes are built again; changes are not in the state |
-| `a_kill_after_the_rename` | the hook ends the program (a child) before the session is written; open the session | the file is found as one that has changed; nothing is damaged |
-
-- [ ] Commit `feat: save under another name and follow in the session`
+- [ ] Commits `feat: tell a save about a file that has changed`, `feat: tell what another program writes too late`
 
 **Decisions left to the package:** how the old state's handles go when a slow reader holds them; whether `save.progress` of a small file is sent at all before `done`.
 
 **Pitfalls**
 
-- `last_moment` is called on the thread that writes, with no lock held by it. It takes the locks in the order of decision 28 and holds them until the swap is in the hub: that thread is the only one that may do so with a rename in between. The rename is short; a disk that hangs there holds the hub, so take `in_one_step` and `steps` there and the hub only after the rename. Say in the report which it became, and test with a gate at `Rename` that windows go on.
+- The guard with the two locks lives on the thread that writes. A second call of `last_moment` would lock a `Mutex` that this thread holds; the writer calls it once, and a test of d says so.
 - A panic between the rename and the hub must not leave `saving` set: a guard clears it.
 - `mtime` in whole seconds on some file systems: our own save within the same second as the open must not look like "nothing changed".
 
 **Done when** all pass.
 
-**Model:** Opus. **Needs:** f, d. **Branch:** `claude/p3-g-save`.
+**Model:** Opus. **Needs:** f2, d. **Branch:** `claude/p3-g1-save`.
+
+## Package g2: Save as, copies and sessions
+
+**Goal:** Save as, no save into a file that bigjson will delete, and a session that follows its file.
+
+**Read first:** decisions 41, 42; spec 14, "Standard input" and the copies, 14a "Copies in a session"; `files/restore.rs` (`stand_in`, `path_in_session`), `files/switch.rs` (`is_copy`), `browse/upload.rs`.
+
+**Files:** those of the map.
+
+**Interfaces.** Consumes: g1's inner function, `save_as` of d. Produces: `save_file_as`, `no_place_to_save`.
+
+- [ ] The task list.
+
+*Task 1: Save as* (`tests/save_as.rs`).
+
+| Test | Input | Result |
+|---|---|---|
+| `save_as_moves_the_file` | a new path; exists; `overwrite`; its own path; one that is open; outside `--root`; a folder that is gone | the same id with the new path and name; `exists`; done; refused twice; `outside_root`; `write_failed` |
+| `a_target_that_is_opened_meanwhile` | another tab opens the target, also through a link or a second name, while the save writes | refused in `last_moment`, by device and inode on Unix, else by path; that file stays |
+| `save_as_with_nothing_pending` | | written: the user wants a copy there |
+
+- [ ] Commit `feat: save under another name`
+
+*Task 2: copies.*
+
+| Test | Input | Result |
+|---|---|---|
+| `piped_data_is_saved_elsewhere` | standard input, ended and arriving; without and with a session | `cannot_replace` with the sentence, except with a session and ended: there Save works; Save as works in all four |
+| `a_dropped_copy_is_saved_elsewhere` | a dropped file without a session; with one; then "Clear the copies" from a second bigjson; then the file is closed | `cannot_replace` with the reason, both times; what Save as has written is not touched |
+| `a_file_with_a_copy_in_the_session` | a session is made from open files, so that `stand_in` is set; `save` | `cannot_replace`; Save as |
+| `a_session_is_made_while_a_save_writes` | a gate at `Write`, `session.create` with `current` | the save ends in `last_moment` with `cannot_replace` when the file has become a copy, else it is done for the new session |
+
+- [ ] Commit `feat: never save into a copy that goes away`
+
+*Task 3: sessions.*
+
+| Test | Input | Result |
+|---|---|---|
+| `a_session_follows_a_save` | a session with filters, stages, places, an index; save; save as; end, open again | all there on the new file; the indexes are built again; changes are not in the state |
+| `a_kill_after_the_rename` | the hook ends the program (a child) before the session is written; open the session | the file is found as one that has changed; nothing is damaged |
+
+- [ ] Commit `feat: follow a saved file in the session`
+
+**Decisions left to the package:** the sentences for each kind of copy.
+
+**Pitfalls:** `is_copy` goes by the path in the folder of copies; look at what a link to such a file does. The state of a session is written after the swap, so a kill between them must be harmless.
+
+**Done when** all pass.
+
+**Model:** Opus. **Needs:** g1. **Branch:** `claude/p3-g2-save-as`.
 
 ## Package q: Quitting and leaving
 
@@ -4091,7 +4872,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 **Files:** those of the map.
 
-**Interfaces.** Consumes: `unsaved_names`, `saving_names`, `stop_saves`, `saves_ended`, `delete_unfinished`. Produces: the behaviour.
+**Interfaces.** Consumes: `Tab::{was_asked,knows_of}`, `unsaved_names`, `saving_names`, `stop_saves`, `saves_ended`, `delete_unfinished`. Produces: the behaviour.
 
 - [ ] The task list.
 
@@ -4117,6 +4898,9 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `a_name_with_a_full_stop` | a file `a. b.jsonl`, and a session that cannot be written | the whole name is in the sentence: `with_unsaved` cuts at the first ". " today |
 | `leaving_while_saving` | a gate at `Write`; without and with `force` | `busy`, "a.jsonl is being saved…"; the save is stopped first, its file is whole |
 | `an_export_and_changes_are_told_together` | both | one sentence with both |
+| `a_yes_is_for_the_question_that_was_asked` | tab A hears `busy` because of an export; tab B makes a change; A sends `force`; then again | `busy` with the new sentence, nothing is closed; done. The same when B only changes more of a file that A was asked about |
+| `a_force_without_a_question` | `force` in the first request, with changes; without any | `busy`; done |
+| `a_session_that_cannot_be_written` | alone; with changes; with an export | the code `unsaved`; the message names both reasons |
 
 **A leftover that belongs here:** `session.save` does not look at the length of the query of a place (`session/saved.rs`). Test: `a_place_with_a_query_that_is_too_long`: above the limit the query is left out, the place stays.
 
@@ -4128,7 +4912,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 **Done when** all pass, also through the launcher (`npm/test/launcher.test.mjs` runs as before).
 
-**Model:** Opus. **Needs:** g. **Branch:** `claude/p3-q-quitting`.
+**Model:** Opus. **Needs:** g1. **Branch:** `claude/p3-q-quitting`.
 
 ## Package w: Tab state
 
@@ -4160,6 +4944,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 | Test | Input | Result |
 |---|---|---|
+| `save waits for the change before it` | `add`, then `save` at once; `add` is refused | `save` is sent only after the answer; also after a refusal, which was told (`Editing.commit` is what stops a save over a wrong text) |
 | `a change reaches the server once` | `add` | one request; `Pending` from the event, not guessed |
 | `an answer and an event cross` | either first; an event of another tab between | the numbers of the highest `rev` |
 | `a refusal is told and changes nothing` | each code | the sentence through `tell`; `null` |
@@ -4203,7 +4988,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 **Goal:** the page can do all of this phase without the program, and the demo server answers like it.
 
-**Read first:** "Seams", protocol; packages a, f and g as far as behaviour goes; `web/src/demo/{server,passes,containers,sessions,indexing}.ts`.
+**Read first:** "Seams", protocol; packages a, f1, f2 and g1 as far as behaviour goes; `web/src/demo/{server,passes,containers,sessions,indexing}.ts`.
 
 **Files:** those of the map. It owns the whole folder `web/src/demo/`.
 
@@ -4214,9 +4999,9 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | Test | Input | Result |
 |---|---|---|
 | `the cases of edits` | `cases.json` | every one gives `after`, byte for byte |
-| `each request of changes` | the table of package f, task 1 | the same answers, events and codes |
+| `each request of changes` | the table of package f1, task 1 | the same answers, events and codes |
 | `counts after a change` | filters, stages, a rest, deleted, new, kept records | those of a view that is opened anew, plus `kept` |
-| `undo and redo walk the states` | the table of package b, task 2, without the memory | the same |
+| `undo and redo walk the states` | the table of package b1, task 2, without the memory | the same |
 | `a save moves the ids` | insert, delete, save | new ids, anchors, `keep`; the text of the file; the views are gone |
 | `a save fails where the test wants` | `failSaveAt`, each code | the changes stay |
 | `drop is asked for` | close, reload, rebuild, switch, with and without the right `rev` | `busy`; done |
@@ -4265,7 +5050,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `leaving the field` | valid; invalid | committed; dropped |
 | `a row that is drawn again keeps the field` | an event of another tab, a window that comes late, scrolling, while typing | the text, the cursor and the focus stay; **no commit** |
 | `a record that goes away` | another tab deletes it, discards all, saves | the field closes with a sentence; nothing is sent |
-| `save commits first` | `Ctrl S` with a valid text; with an invalid one | `set`, then save; no save, the note |
+| `save commits first` | `commit()` with a valid text; an invalid one; one that the server refuses; no field open | `true` after the answer; `false`, the note; `false`; `true` |
 | `what is not a scalar opens the editor` | objects, lists, a broken line | `RecordEditor.open` |
 | `a long value` | 1 MiB; one byte more; one that is cut on the screen | the whole text is asked for first (`record.get` with `full`); refused with the limit |
 | `a deleted record is not edited` | | the sentence |
@@ -4358,7 +5143,9 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `each failure has its dialog` | each row of spec 17 for Save | the sentence and the buttons of that row; Save as opens with the reason |
 | `a file that grows` | `busy` | "`<name>` is still being written to. What is added after the save is lost if that program keeps the file open.", `Cancel`, `Save anyway` |
 | `save as` | a path; one that exists; its own; an empty one | the file with its new name; "Replace it?"; the sentences |
-| `piped data` | `⌘S` on `stdin` | Save as with the reason |
+| `piped data and copies` | `⌘S` on `stdin`, on a dropped file | Save as with the reason |
+| `a save while a value is typed` | `commit` gives `true` late; `false` | the save is asked for after it; not at all |
+| `another program still writes` | `isLate` | the banner of decision 35 with the name as text, `Close`; it is gone after the next save or reload |
 
 - [ ] Commit `feat: save and save as`
 
@@ -4369,7 +5156,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `closing asks` | one file; three of five; `stdin` with changes | "Close `<name>`?", "It has 3 pending changes. They will be lost."; one question for all with the names of the first three and "and N more"; one question, not two |
 | `reload, reopen and rebuild ask` | each | "Read `<name>` again?", the same text, "Drop changes and reload" |
 | `a change of another tab in between` | the dialog is open, `rev` goes up, then "yes" | `busy`; the question again with the new number |
-| `switching asks once` | the server's sentence | the dialog that exists |
+| `switching asks once` | the server's sentence; a second `busy` after "yes"; the code `unsaved` | the dialog that exists; the question again with the new sentence; its own title, known by the code and no longer by the words |
 | `leaving the page` | with and without changes | the browser is asked to ask, or not |
 | `a changed file with changes` | the banner | that they cannot be applied, `Export pending changes`, `Reload` |
 | `a file that is gone` | the banner | `Save as…` |
@@ -4382,7 +5169,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 **Done when** all checks of `web/` pass.
 
-**Model:** Sonnet. **Needs:** w, v. **Branch:** `claude/p3-i-pending`.
+**Model:** Opus. **Needs:** w, v. **Branch:** `claude/p3-i-pending`.
 
 ## Package k: Bulk edit
 
@@ -4435,6 +5222,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `each request goes round` | every `kind` of change, every refusal, undo, redo, revert, discard, list, find, preview | equal answers, events, codes and sentences |
 | `200 random steps` | the same steps on both, on lines, a document, an object | after each: equal windows, counts, `kept`, lists |
 | `a saved file is the same` | the steps, then `save`; the bytes of the program's file against the text of the demo | equal; equal anchors |
+| `what leaves the server` | `changes.export`, `save.as` onto a new, an existing and an open path, `index.rebuild` with changes, `container.find` that is refused | equal texts, codes and sentences |
 | `what would be lost is asked for` | close, reload, switch | equal codes |
 
 - [ ] Commit `test: compare the changes of both servers`
@@ -4457,6 +5245,9 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `each refusal leads to Save as` | a hard link; piped data; a full disk by a small `tmpfs`, if it can be mounted | the reason; the copy is right |
 | `a kill while saving` | 300 MiB, `kill -9` in the middle of the progress; start, save again | the old file, whole; then the new one; one entry in the folder |
 | `the terminal asks` | a change, Ctrl+C, Ctrl+C after a second | the line with the name; the end |
+| `an export and a save` | an export of 300 MiB, a change, Save, Save as, meanwhile; an export onto the new path | the bytes of the start; refused |
+| `another program still writes` | a program that holds the file and appends while it is saved | the banner in both tabs |
+| `every kind of file is saved` | the files of d's first test, each with a change, a delete and an insert | an independent reader finds only these |
 | `a session comes back after a save` | stages, filters, an index, save, end, start | all there |
 
 | Test (`bulk.spec.ts`) | Steps | Result |
@@ -4468,7 +5259,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 - [ ] Commit `test: edit and save in the real page`
 
-*Task 3: documents.* README: what pending changes are, what Save does to the file and what it keeps, what happens on a kill, `bigjson export` and pending changes. The UI reference: a new section 21, "Editing in the product", with all texts of dialogs and questions as built, and the places where section 7 is no longer right.
+*Task 3: documents.* README: what pending changes are, what Save does to the file and what it keeps, what happens on a kill, `bigjson export` and pending changes; that Save was compiled for Windows and macOS and never run there; what is lost when another program goes on writing. The UI reference: a new section 21, "Editing in the product", with all texts of dialogs and questions as built, and the places where section 7 is no longer right.
 
 - [ ] Commit `docs: describe editing and saving`
 
@@ -4486,10 +5277,10 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 | Point (spec, section 19, phase 3) | In a cloud session | Not proven there, and who checks it |
 |---|---|---|
-| **1.** After changing one value and saving, every other byte of the file is the same | `every_other_byte_stays` (a); `one_value_changes_and_every_other_byte_stays` (d); `a_saved_value_is_in_the_file` (g); `one value, one difference` (j) | Windows and macOS: until the owner turns CI on |
-| **2.** The four rules approved in the preview hold, also in a second tab | Rule 1: the property test of c, `one_edit_never_restarts_a_count` (f). Rule 2: `what_was_listed_stays`, `kept_ends` (c). Rule 3: `a_deleted_match_is_listed_and_not_counted` (c), `restore takes back its own delete` (w). Rule 4: `one_edit_reads_one_record`, `a_bulk_change_reads_its_set` (c). All: `two_tabs_see_the_same_records` (f), `the four rules hold in a second tab` (j) | Firefox and WebKit |
-| **3.** A bulk change on 1,000,000 records can be added, undone and saved | `a_million_records_change_at_once` (f), `a_million_records_are_saved` (g), `a million records` (j) | 10 GB on a disk of the owner: `cargo xtask gen --dataset events --size 10GB --out target/gen/10g.jsonl`, then a bulk change and Save. Expected: the page goes on scrolling meanwhile |
-| **4.** A failure at any step before the rename leaves the file unchanged and the changes pending | `a_fault_at_any_step_changes_nothing`, `a_change_in_place_is_found`, `a_kill_at_any_step_leaves_the_old_or_the_new_file` (d); `every_fault_keeps_the_changes` (g); `a kill while saving` (j) | A power failure: only a real machine shows whether the disk keeps the promise of the flush. The rename on Windows while another program holds the file; network drives |
+| **1.** After changing one value and saving, every other byte of the file is the same | `every_other_byte_stays` (a); `one_value_changes_and_every_other_byte_stays` (d); `a_saved_value_is_in_the_file`, `the_real_edits_are_written` (g1); `one value, one difference`, `every kind of file is saved` (j) | Windows and macOS: until the owner turns CI on |
+| **2.** The four rules approved in the preview hold, also in a second tab | Rule 1: the property test of c, `one_edit_never_restarts_a_count` (f2). Rule 2: `what_was_listed_stays`, `kept_ends` (c). Rule 3: `a_deleted_match_is_listed_and_not_counted` (c), `restore takes back its own delete` (w). Rule 4: `one_edit_reads_one_record`, `one_edit_after_a_large_one`, `a_bulk_change_reads_its_set` (c). All: `two_tabs_see_the_same_records` (f2), `the four rules hold in a second tab` (j) | Firefox and WebKit |
+| **3.** A bulk change on 1,000,000 records can be added, undone and saved | First proven in wave 5, add and undo: `a_million_records_change_at_once` (f2). In wave 6 the save: `a_million_records_are_saved` (g1). As a whole in the page: `a million records` (j). Until then there is only the speed of a prototype | 10 GB on a disk of the owner: `cargo xtask gen --dataset events --size 10GB --out target/gen/10g.jsonl`, then a bulk change and Save. Expected: the page goes on scrolling meanwhile |
+| **4.** A failure at any step before the rename leaves the file unchanged and the changes pending | `a_fault_at_any_step_changes_nothing`, `a_change_in_place_is_found`, `a_change_while_the_last_moment_waits`, `a_kill_at_any_step_leaves_the_old_or_the_new_file` (d); `every_fault_keeps_the_changes`, `a_change_while_a_step_is_prepared` (g1); `a kill while saving` (j) | A power failure: only a real machine shows whether the disk keeps the promise of the flush. **All of Save on Windows and macOS**, so Save is off on Windows until somebody has run the tests there (decision 56); network drives |
 | **5.** With `--read-only`, no message can change or save a file | `read_only_refuses_every_change` (s1), `read-only has nothing to edit with` (j) | nothing |
 
 Not proven for any point: a screen reader (the owner, or phase 5); Safari and Firefox (`npm run e2e` on the owner's Mac).
@@ -4498,48 +5289,48 @@ Not proven for any point: a screen reader (the owner, or phase 5); Safari and Fi
 
 | Spec | Sentence or row | Package |
 |---|---|---|
-| **6, Changes on disk** | "Gone … Save as is offered" | g 2; i 3 |
+| **6, Changes on disk** | "Gone … Save as is offered" | g1 2; i 3 |
 | | "With pending changes, the banner says that they cannot be applied …, and offers 'Export pending changes'" | p; i 3 |
-| | "If it has pending changes, the file counts as changed" (the last record without a line end) | b (`needs_last_record`); f 2 |
-| | "After a change in place … records on screen can be wrong" | f (steps are refused with `changed`) |
+| | "If it has pending changes, the file counts as changed" (the last record without a line end) | b1 (`needs_last_record`); f2 1 |
+| | "After a change in place … records on screen can be wrong" | f1 (steps are refused with `changed`) |
 | **8** | "A record with pending changes is tested as it looks now. `$raw` … `$bytes` … `$line`"; "An inserted record has no number" | c 1; e |
 | | "This is not done for a record with pending changes" (skipping) | c 1 |
-| | "The profile is taken again after a bulk change, an undo of one, and Save" | e; p; g |
-| **8a, With editing** | all four decisions | c 1; f 2; g 3 |
+| | "The profile is taken again after a bulk change, an undo of one, and Save" | e; p; g1 |
+| **8a, With editing** | all four decisions | c 1; f2 1, 2; g2 |
 | **8b, 11a** | stages and queries over pending changes: "with pending changes applied (phase 3)" | c; e; p |
-| **10, The overlay** | "an ordered list per file. The file is not touched until Save" | b 1, 2 |
-| | set, rename, replace, insert, duplicate, delete, bulk change | a 1; b 1, 3 |
-| | "Nested containers" | b 1; j 2 |
-| | "a container inside that value closes … cannot be zoomed into until Save" | b 1; f 1; w 2; h 3 |
-| | "Object containers … insert and duplicate are not offered" | b 1; h 3 |
-| | "Sizes": 1 MiB, 16 MiB, "value by value" | b 1; h 2; m |
-| **10, Spacing** | valid JSON; digits and escapes; the three rules; a new value with line breaks; "no change is recorded" | a 2; b; m |
-| **10, Bulk changes** | the frozen set; "only when the count is complete"; "Still counting"; the number and the first three | c 3; f 2; p; k |
-| | the table set, remove, rename, delete; `items[].price`; "leave broken records as they are; delete works on them" | a 1; b 3 |
-| **10, Undo and redo** | "walk the states"; "A bulk change is one step"; "Reverting an insert"; "Save empties both" | b 2; g 1 |
+| **10, The overlay** | "an ordered list per file. The file is not touched until Save" | b1 1, 2 |
+| | set, rename, replace, insert, duplicate, delete, bulk change | a 1; b1 1; b2 1 |
+| | "Nested containers" | b1 1; j 2 |
+| | "a container inside that value closes … cannot be zoomed into until Save" | b1 1; f1 1; w 2; h 3 |
+| | "Object containers … insert and duplicate are not offered" | b1 1; h 3 |
+| | "Sizes": 1 MiB, 16 MiB, "value by value" | b1 1; h 2; m |
+| **10, Spacing** | valid JSON; digits and escapes; the three rules; a new value with line breaks; "no change is recorded" | a 2; b1 1; m |
+| **10, Bulk changes** | the frozen set; "only when the count is complete"; "Still counting"; the number and the first three | c 3; f2 1, 2; p; k |
+| | the table set, remove, rename, delete; `items[].price`; "leave broken records as they are; delete works on them" | a 1; b2 1 |
+| **10, Undo and redo** | "walk the states"; "A bulk change is one step"; "Reverting an insert"; "Save empties both" | b1 2; g1 1 |
 | **10, Rules** | 1 to 4 | "Acceptance", point 2 |
-| **10, Who owns what** | shared by all tabs; a tab's own view; closing a tab | f 2; w |
+| **10, Who owns what** | shared by all tabs; a tab's own view; closing a tab | f2 1, 2; w |
 | | `--read-only`; "export is then offered only as a download" (there since phase 2) | s1 3; j 2 |
-| **11, Order of steps** | 1 to 7, 9, 10 | d; g 1 |
+| **11, Order of steps** | 1 to 7, 9, 10 | d; g1 1 |
 | | 8 "Close bigjson's own handles … Requests that need the file wait" | not built: decision 34, point 1 below |
-| | "If anything fails before the rename …"; `cancel`; "If the rename is refused …" | d 2 to 4; g 1 |
-| | "the file can be read and scrolled, and changes to it are refused …"; progress in bytes | g 1; i 2 |
-| **11, What is kept** | the table and its four rules | b 4; d 1, 5 |
-| **11, Save as and export** | Save as; after a change on disk; export with changes; "An export never replaces a file that is open" | d 5; g 3; p; e |
-| **12** | requests and events of phase 3; `change`; `change.list`; `keep`, `anchors`, `focus` | s1 2, 4; f 1; g 1 |
+| | "If anything fails before the rename …"; `cancel`; "If the rename is refused …" | d 2 to 4; g1 1 |
+| | "the file can be read and scrolled, and changes to it are refused …"; progress in bytes | g1 1; i 2 |
+| **11, What is kept** | the table and its four rules | b2 2; d 1, 5 |
+| **11, Save as and export** | Save as; after a change on disk; export with changes; "An export never replaces a file that is open" | d 5; g2; p; e |
+| **12** | requests and events of phase 3; `change`; `change.list`; `keep`, `anchors`, `focus` | s1 2, 4; f1 1; g1 1 |
 | **13** | "With unsaved changes, the first Ctrl+C prints …"; "During a save …" | q |
 | | "The page asks before closing while changes are pending" | i 3 |
-| **14** | a copy: "edits change the copy and … Save as writes it elsewhere"; standard input | g 3; i 2 |
-| **14a** | "Not remembered: pending changes"; "Switching … pending changes too"; Rebuild | s2 2; q; i 3; g 3 |
-| **15** | modules `bulk`, `editing`, `pending`, `rowactions`; the rows of "Where the product differs" on editing; "every change to that file is refused until the save ends" | h; m; i; k; f |
+| **14** | a copy: "edits change the copy and … Save as writes it elsewhere"; standard input | g2; i 2 |
+| **14a** | "Not remembered: pending changes"; "Switching … pending changes too"; Rebuild | s2 2; q; i 3; g2 |
+| **15** | modules `bulk`, `editing`, `pending`, `rowactions`; the rows of "Where the product differs" on editing; "every change to that file is refused until the save ends" | h; m; i; k; f1 1 |
 | **17** | the rows on Save, `counting`, `too_large`, `saving`, `read_only`, `container_gone`, connection lost | "Seams", table of codes; i 2; w 3 |
 | **18** | "a single-value edit leaves every other byte unchanged" | a 3 |
-| | "Save against a simple in-memory model" | b 5; d 1; j 1 |
+| | "Save against a simple in-memory model" | b2 3; d 1; j 1 |
 | | "adjusted counts equal counts made from scratch" | c 4 |
 | | "Save safety", each case | d 2 to 5 |
 | | "changes in read-only mode"; "Benchmarks cover … save" | s1 3; d |
-| **19** | the five acceptance points; the six open points | "Acceptance"; decisions 10, 12, 25, 42, 30 and 31 |
-| **20** | the rows on Save, raw edit, hard links, zoom before Save, objects, doubled names, sessions | b 1; d 5; g 3 |
+| **19** | the five acceptance points; the six open points | "Acceptance"; decisions 10, 12, 25, 30, 31 and 42 |
+| **20** | the rows on Save, raw edit, hard links, zoom before Save, objects, doubled names, sessions | b1 1; d 5; g2 |
 
 ## Not in this phase
 
@@ -4559,20 +5350,21 @@ Not proven for any point: a screen reader (the owner, or phase 5); Safari and Fi
 
 The coordinator settles them with a pull request on the spec. The exact words:
 
-1. **Section 11, step 8** becomes: "8. Open the new file for reading while it still has its temporary name, and take its identity. bigjson's handles on the original stay open: requests go on reading the old bytes until the new file has taken its place." And step 10: "Put the new file into the place of the old one, empty the pending changes, start the passes of open views again. …" Step 7 gets: "The time between this look and the rename is some microseconds. A change in that moment is lost; no system call that works everywhere closes it."
-2. **Section 11, step 2** gets: "Also refused: a file that is write-protected. On Windows the number of hard links cannot be read without unsafe code, so it is not looked at there."
-3. **Section 11, step 4** gets: "While it is written, the temporary file is locked. One that a crash has left behind is deleted by the next save or export of a file of that name, when its lock is free."
+1. **Section 11, steps 7 to 10** become: "7. Open the new file for reading while it still has its temporary name, and take its identity. bigjson's handles on the original stay open: requests go on reading the old bytes until the new file has taken its place. 8. Compare the identity again, after every wait and right before the next step. On Linux and macOS path and handle must also lead to the same file, and the time of its entry must not have moved since the save began. 9. Rename … 10. Put the new file into the place of the old one, empty the pending changes, start the passes of open views again. …" And below: "What another program writes between the last look and the rename, or later into the old file that it still holds open, is not in the saved file. No system call that works everywhere prevents that. bigjson looks at the old file right after the rename and 10 seconds later, and says so in every tab: 'Another program still writes to the old `<name>`. What it writes is not in the saved file.'"
+2. **Section 11, step 2** gets: "Also refused: a file that is write-protected or that the user may not write, and a copy that bigjson has made and will delete. On Windows the number of hard links cannot be read without unsafe code, so it is not looked at there."
+3. **Section 11, before step 3** gets: "Delete what a crash has left of an earlier save of this file: a temporary file whose lock is free." **Step 4** gets: "While it is written, the temporary file is locked; on Windows it is opened so that nobody else can write or delete it. When root saves, owner and group stay." The table "What is kept" then says: "Owner, group (when root saves they are kept)".
 4. **Section 12, Requests**, new row: "`container.find` | `file`, `container`, `record`, `path` | `container` | 3", with the detail: "gives the path in the file of an array or object that is shown in a record with pending changes; for a value that is not in the file `container_gone`." Example: `{"id": 7, "op": "container.find", "file": 1, "container": [], "record": "120", "path": ["items"]}` gives `{"container": ["120", "lines"]}` when `lines` was renamed to `items`.
-5. **Section 12**: `file.close`, `file.reload` and `index.rebuild` get `drop?`: "the `rev` of the pending changes that may be lost. Without it, or with an older one, the answer is `busy` while there are any." `save` gets `force?`: "save although the file has grown since it was opened; without it `busy`." `change.list` gets `before?`, and its answer `older?` and `rev`: "at most the newest 1,000 entries; `older` says how many were left out." `where` of a bulk entry gets `within?`. The answer to `change.add` has `seq: 0` when only the spacing would have changed.
-6. **Section 12, Events**: `save.progress` gets `failed?`: "with `done`: the file was not saved". `changes.updated`: "Events that a tab has not read yet are joined; `touched` is `null` above 1,000 ids." `profile.ready`: "… or because a bulk change was made or taken back, or the file was saved."
-7. **Section 17** gets the code `change_refused`: "A change that cannot be made | The reason, such as 'Restore the record before editing it' | Refuses; nothing has changed", and "A key gets a name that its object has (`exists`) | 'There is a member with this name already' | Refuses".
+5. **Section 12**: `file.close`, `file.reload` and `index.rebuild` get `drop?`: "the `rev` of the pending changes that may be lost. Without it, or with an older one, the answer is `busy` while there are any." `save` gets `force?`: "save although the file has grown since it was opened; without it `busy`." `change.list` gets `before?`, and its answer `older?` and `rev`: "at most the newest 1,000 entries; `older` says how many were left out." `where` of a bulk entry gets `within?`, for a filter and for a schema check. The answer to `change.add` has `seq: 0` when only the spacing would have changed.
+6. **Section 12, Events**: `save.progress` gets `failed?`: "with `done`: the file was not saved". A new event `save.late` | `file` | "to all tabs, at most once for each save: another program has written to the old file after the save. Phase 3." `changes.updated`: "Events that a tab has not read yet are joined; `touched` is `null` above 1,000 ids." `profile.ready`: "… or because a bulk change was made or taken back, or the file was saved."
+7. **Section 17** gets the code `unsaved` in the row on the state of the open session, in place of `busy`; section 14a, "Switching", 2, too, with: "`force` says yes only to the question that this tab was asked. When something else would be lost by now, the answer is `busy` again." It gets the code `change_refused`: "A change that cannot be made | The reason, such as 'Restore the record before editing it' | Refuses; nothing has changed", and "A key gets a name that its object has (`exists`) | 'There is a member with this name already' | Refuses".
 8. **Section 10** gets, under "Bulk changes": "A view without a filter offers no bulk change." and "Records above 64 MiB stay as they are, except for delete." Under "The overlay": "Insert and duplicate are not offered in a document that is one single value."
 9. **Section 10, rule 1**, is silent on the numbers: "`total`, `checked` and `matched` count records as they are now: inserted ones in, deleted ones out."
-10. **Section 6** says that growth never hurts pending changes but for the last record. Add: "Save of a file that has grown asks first, because the program that writes to it goes on writing to the old file. What was appended until the swap is in the new file."
+10. **Section 6** says that growth never hurts pending changes but for the last record. Add: "Save of a file that has grown asks first, because the program that writes to it goes on writing to the old file. What was appended until the last look is in the new file." And: "What the last look cannot find: a change that was made before the save began, somewhere else than at a pending change, and that keeps size, time, and the first and last 64 KiB; on Windows also another file of the same size and time. In the first case that change is still in the new file, because it is copied from the open one."
 11. **Section 13** gets: "An interrupt within half a second of the question counts as the same one. SIGTERM, a closed terminal and Ctrl+Break end bigjson without a question; a save that runs is stopped, and the file stays as it was."
-12. **Section 19, open points for phase 3**: all six are settled by decisions 10, 12, 25, 42 and 30 (reload and "Reopen as" ask) and 31 (leaving, rebuilding).
-13. **Section 20** gets: "At most 100,000 pending changes in a file; 512 MiB for all of them, with undo and redo" and "A record with more than 1,000,000 changed places can be seen as a row, and not opened".
-14. **Section 15** says that Insert, duplicate and others are refused during a save, and the UI reference, section 7, tells the behaviour of the preview. Package j adds the new section 21 there; section 7 stays as the record of the preview.
+12. **Section 12, `cancel`**: "For `change.*`, `save` and `save.as` the request itself answers: with `cancelled`, or with its result when it was done already." **Exports**: "A running export goes on when its file is saved." **Requests**: "What changes, saves, closes or reads again a file is done for each tab in the order in which it was sent." **Section 14** and **14a**: "Save on a copy leads to Save as. The one exception is standard input in a session, after it has ended."
+13. **Section 19, open points for phase 3**: all six are settled by decisions 10, 12, 25, 42 and 30 (reload and "Reopen as" ask) and 31 (leaving, rebuilding).
+14. **Section 20** gets: "At most 100,000 pending changes in a file, of them 1,000 bulk changes; 512 MiB for all of them, with undo and redo" and "A record with more than 1,000,000 changed places can be seen as a row, and not opened", and "Save in place is off on Windows until it was tried there".
+15. **Section 15** says that Insert, duplicate and others are refused during a save, and the UI reference, section 7, tells the behaviour of the preview. Package j adds the new section 21 there; section 7 stays as the record of the preview.
 
 ## Questions for the owner
 
@@ -4580,15 +5372,19 @@ The plan is built on the defaults. The first ones weigh most.
 
 | # | Question | Default |
 |---|---|---|
-| 1 | A log is still being written to, and the user saves changes in it. What the other program writes afterwards goes into the old file, which nobody sees any more. Should bigjson ask, or refuse? | Ask each time: "`<name>` is still being written to…", with "Save anyway" |
-| 2 | A crash in the middle of a save leaves a file `.<name>.bigjson-<number>.tmp`. May the next save or export of that file delete it, when no program holds its lock? | Yes. Otherwise a crash during a save of 10 GB costs 10 GB until the user finds it |
-| 3 | Save on piped data opens "Save as", because the copy goes when bigjson ends. With a session, Save works on the session's copy. Right? | Yes |
-| 4 | A file that is write-protected could be replaced all the same. Should Save refuse it and offer Save as? | Refuse |
-| 5 | Closing, reloading, "Reopen as" and Rebuild ask when changes are pending, and the server refuses a request that does not show that the user was asked. Right? | Yes |
-| 6 | At most 100,000 single changes in a file and 512 MiB for all changes with undo. A bulk change counts as one. Enough? | Yes |
-| 7 | In "The rest" of a stage there can be records above 64 MiB and broken ones. A bulk set, remove or rename leaves them as they are, and the dialog says how many. Right? | Yes; delete works on them |
-| 8 | Without a filter, "Bulk edit" is off. Who wants to change every record applies a filter such as `$bytes > 0`. Right? | Yes: it guards against a delete of everything |
-| 9 | Should Save keep the old file as a backup, for example `<name>.bak`? | No: it takes the space twice, and nobody clears it up |
-| 10 | Ctrl+C asks once. When the system ends bigjson (SIGTERM, a closed terminal), it ends at once and the changes are lost. Right? | Yes: nobody is there to answer, and a program that does not end is killed |
-| 11 | Closing a browser tab asks when changes are pending, although they stay in bigjson as long as it runs. Keep the question? | Yes: many users close the tab and then the terminal |
-| 12 | One new library, `fs4` (MIT or Apache-2.0), only to read the free space before a save. Allowed? | Yes. Without it a full disk is noticed only while writing; that is safe, too, but late |
+| 1 | A log is still being written to, and the user saves changes in it. What the other program writes afterwards goes into the old file, which nobody sees any more; nothing can prevent that. Should bigjson ask, or refuse? | Ask when the file has grown: "`<name>` is still being written to…", with "Save anyway". And when something is written too late, say so |
+| 2 | A crash in the middle of a save leaves a file `.<name>.bigjson-<number>.tmp`. May the next save of that file delete it, when no program holds its lock? **It can hold the only copy of the edits**: after a crash in the short time between "written" and "renamed", the edits are complete in it, and nowhere else | Yes. Nobody can tell a complete one from a half one by its name, and a crash during a save of 10 GB would cost 10 GB until the user finds it |
+| 3 | Dropped files and piped data are copies in bigjson's own folders, which it deletes. Save there would lose the work without a word. May Save lead to Save as for all of them, also for a dropped file in a session? The exception: piped data that a session keeps, once it has ended | Yes |
+| 4 | A file that is write-protected, or that belongs to somebody else in the user's own folder, could be replaced all the same. Should Save refuse it and offer Save as? | Refuse |
+| 5 | Save on Windows was compiled and never run. Should it be off there, with Save as in its place, until somebody has run the tests? | Off. On macOS it is on: it uses the same calls as Linux. README and release notes say that it was not run there |
+| 6 | At most 100,000 single changes in a file and 512 MiB for all changes with undo. Enough? | Yes |
+| 7 | When root saves a file of another user, should the new file belong to that user again? | Try it; where the system refuses, go on. Otherwise a service can lose the right to its own file |
+| 8 | Closing, reloading, "Reopen as" and Rebuild ask when changes are pending, and the server refuses a request that does not show that the user was asked. Right? | Yes |
+| 9 | Of the changes of a file at most 1,000 may be bulk changes, because each record that is read goes through all of them. Enough? | Yes; Save makes room |
+| 10 | A save goes on when its browser tab is closed or loaded again. Right? | Yes: the user asked for it, and the file is whole either way |
+| 11 | Should Save keep the old file as a backup, for example `<name>.bak`? | No: it takes the space twice, and nobody clears it up |
+| 12 | In "The rest" of a stage there can be records above 64 MiB and broken ones. A bulk set, remove or rename leaves them as they are, and the dialog says how many. Right? | Yes; delete works on them |
+| 13 | Without a filter, "Bulk edit" is off. Who wants to change every record applies a filter such as `$bytes > 0`. Right? | Yes: it guards against a delete of everything |
+| 14 | Ctrl+C asks once. When the system ends bigjson (SIGTERM, a closed terminal), it ends at once and the changes are lost. Right? | Yes: nobody is there to answer, and a program that does not end is killed |
+| 15 | Closing a browser tab asks when changes are pending, although they stay in bigjson as long as it runs. Keep the question? | Yes: many users close the tab and then the terminal |
+| 16 | One new library, `fs4` (MIT or Apache-2.0), only to read the free space before a save. Allowed? | Yes. Without it a full disk is noticed only while writing; that is safe, too, but late |
