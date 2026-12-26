@@ -1267,7 +1267,7 @@ fn a_panic_in_a_container_is_told_to_all_who_hold_the_pass() {
         file.left.store(usize::MAX, Ordering::SeqCst);
         let mut search = filtered.search(0, Direction::Forward, true);
         search.next(1, &Cancel::new()).expect("it reads");
-        wait_for("the threads to sleep", || passes.state().sleeping == 2);
+        settle(&passes, 2);
         file.left.store(0, Ordering::SeqCst);
         let error = search.next(1, &Cancel::new()).expect_err("it fails");
         assert_eq!(error.code(), ErrorCode::Internal);
@@ -1298,7 +1298,7 @@ fn a_panic_in_a_container_is_told_to_all_who_hold_the_pass() {
             count.fetch_add(1, Ordering::SeqCst);
         });
         let _other = passes.open(&dynamic(&file), "x", starts_with_x(), 0, 0, news);
-        wait_for("the threads to sleep", || passes.state().sleeping == 2);
+        settle(&passes, 2);
         told.store(0, Ordering::SeqCst);
         file.left.store(0, Ordering::SeqCst);
         ask(&passes, &file, &filtered);
@@ -1306,6 +1306,23 @@ fn a_panic_in_a_container_is_told_to_all_who_hold_the_pass() {
         let failure = filtered.failure().expect("it has failed");
         assert_eq!(failure.code(), ErrorCode::Internal, "{what}");
     }
+}
+
+/// A failure that a caller has met is an answer for whoever waits for one.
+#[test]
+fn a_panic_in_a_container_is_a_new_answer() {
+    let passes = Passes::new();
+    let file = Panicking::new(Question::Progress, 0);
+    let filtered = open(&passes, &file, "x", starts_with_x());
+    let _ = filtered.count();
+    let before = passes.state().version;
+    let (_, news) = passes.state().next();
+    assert!(!news.is_empty());
+    assert_eq!(passes.state().version, before + 1);
+    // And none any more.
+    let (_, news) = passes.state().next();
+    assert!(news.is_empty());
+    assert_eq!(passes.state().version, before + 1);
 }
 
 /// The chunk that a thread was about to take is gone, so it looks for another one at once.

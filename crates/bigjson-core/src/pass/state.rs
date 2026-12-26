@@ -36,6 +36,9 @@ pub(super) struct State {
     /// The threads that wait until something is to be tested.
     #[cfg(test)]
     pub(super) sleeping: usize,
+    /// How often a thread has looked for something to test.
+    #[cfg(test)]
+    pub(super) looks: u64,
 }
 
 /// What a thread finds to do.
@@ -402,6 +405,10 @@ impl State {
     /// the passes that count, in turn. And who must be told that a container has
     /// no more chunks to come.
     pub(super) fn next(&mut self) -> (Next, Vec<News>) {
+        #[cfg(test)]
+        {
+            self.looks += 1;
+        }
         let mut news = Vec::new();
         let mut asks_again = false;
         // The search that is first in line, and of several the oldest: its place and
