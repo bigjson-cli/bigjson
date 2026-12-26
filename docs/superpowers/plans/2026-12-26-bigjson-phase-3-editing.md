@@ -99,17 +99,17 @@ The seams were built in a scratch copy of `main` as of `cc5cb28` (it has PRs 118
 <!-- owners:begin -->
 | Package | Files it owns |
 |---|---|
-| **s1** Seams in Rust | `Cargo.toml`, `Cargo.lock`, `CORE/Cargo.toml`, `CORE/src/{overlay,lib,limits,error,jsonl}.rs`, `CORE/tests/{limits,errors,interfaces}.rs`, `PROG/src/protocol/`, `PROG/tests/protocol/`, `PROG/tests/typescript/`, `web/src/protocol/`, `PROG/src/{failure,files,session}.rs`, `PROG/src/files/{track,indexes}.rs`, `PROG/src/session/{requests,message,indexes,analyze,stages}.rs`, `PROG/tests/support/`, `PROG/tests/indexes.rs` |
+| **s1** Seams in Rust | `Cargo.toml`, `Cargo.lock`, `CORE/Cargo.toml`, `CORE/src/{overlay,lib,limits,error}.rs`, `CORE/tests/{limits,errors,interfaces}.rs`, `PROG/src/protocol/`, `PROG/tests/protocol/`, `PROG/tests/typescript/`, `web/src/protocol/`, `PROG/src/{failure,files,session}.rs`, `PROG/src/files/{track,indexes}.rs`, `PROG/src/session/{requests,message,indexes,analyze,stages}.rs`, `PROG/tests/support/`, `PROG/tests/indexes.rs` |
 | **s2** Seams in the page | `web/index.html`, `web/demo.html`, `web/src/{layout,panels,help,client,limits,savestate,drawers}.ts`, `web/test/{layout,help,limits,savestate,drawers}.test.ts` |
 | **a** Edits of a text | `CORE/src/overlay/text.rs`, `CORE/src/overlay/text/`, `CORE/tests/edits/`, `CORE/tests/{edits,edits_property}.rs` |
 | **b1** Single changes and steps | `CORE/src/overlay/changes.rs`, `CORE/src/overlay/changes/{join,steps}.rs`, `CORE/tests/usage_overlay.rs` |
 | **b2** Bulk changes and the whole file | `CORE/src/overlay/changes/{bulk,edits,paths}.rs`, `CORE/tests/{usage_bulk,overlay_property}.rs`, `CORE/benches/overlay.rs` |
 | **c** The pass with changes | `CORE/src/pass.rs`, `CORE/src/pass/`, `CORE/tests/{usage_pass,pass_property,pass_changes}.rs`, `CORE/tests/pass_support/`, `CORE/benches/pass.rs` |
-| **d** The writer | `CORE/src/source.rs`, `CORE/tests/source.rs`, `CORE/src/save.rs`, `CORE/src/save/{replace,target,sink}.rs`, `CORE/src/save/replace/`, `CORE/src/jsonl/counted.rs`, `CORE/tests/{usage_save,usage_replace,replace_kill}.rs`, `CORE/benches/save.rs` |
+| **d** The writer | `CORE/src/source.rs`, `CORE/tests/source.rs`, `CORE/src/save.rs`, `CORE/src/save/{replace,target,sink}.rs`, `CORE/src/save/replace/`, `CORE/src/jsonl.rs`, `CORE/src/jsonl/{counted,index}.rs`, `CORE/tests/{usage_save,usage_replace,replace_kill}.rs`, `CORE/benches/save.rs` |
 | **e** Exports and the profile in the core | `CORE/src/save/{ordered,records}.rs`, `CORE/src/save/ordered/`, `CORE/src/profile.rs`, `CORE/src/profile/`, `CORE/tests/{usage_ordered,usage_profile,profile_sample,queries}.rs`, `CORE/tests/ordered_support/`, `CORE/benches/{export,query}.rs` |
 | **r** Rows | `CORE/src/rows.rs`, `CORE/src/rows/`, `CORE/src/doc.rs`, `CORE/src/doc/show.rs`, `CORE/tests/{usage_rows,rows_property,usage_doc}.rs` |
 | **f1** The requests of changes | `PROG/src/files/pending.rs`, `PROG/src/session/{changes,tab}.rs`, `PROG/tests/{changes,requests}.rs` |
-| **f2** Views follow changes | `PROG/src/files/{hub,passes,convert}.rs`, `PROG/src/session/{filter,windows,records}.rs`, `PROG/tests/{changed_views,filter,windows}.rs` |
+| **f2** Views follow changes | `PROG/src/files/{hub,passes,convert}.rs`, `PROG/src/session/{filter,windows,records}.rs`, `PROG/tests/{changed_views,filter,windows}.rs`, and `open_view` in `PROG/src/session/requests.rs`, which s1 has left |
 | **p** Bulk preview, exports and the profile in the server | `PROG/src/session/{bulk,query,export}.rs`, `PROG/src/files/profiles.rs`, `PROG/src/export.rs`, `PROG/src/export/`, `PROG/tests/{bulk,export,queries,export_command}.rs` |
 | **g1** Save in the server | `PROG/src/files/{save,watch}.rs`, `PROG/src/session/save.rs`, `PROG/src/server/{work,testing}.rs`, `PROG/tests/{saving,watch}.rs` |
 | **g2** Save as, copies and sessions | `PROG/src/files/{save_as,restore}.rs`, `PROG/src/session/save_as.rs`, `PROG/tests/save_as.rs` |
@@ -290,7 +290,7 @@ The spec leaves these open, or says them in one line. Those marked **(Q n, answe
 **The server**
 
 28. **Two halves of a step.** The slow half reads the file and holds `steps` of this one file. It looks whether a save runs as soon as it has `steps`, before it reads anything, and once more under the hub. The fast half runs under the hub: the new overlay, the views, the answer, the events, in this order. Lock order: `in_one_step`, `steps`, `trees_turn`, hub, state, `now`. No thread waits for `steps` while it holds one that stands behind it, and no thread of the async runtime ever waits for `steps`. Whoever closes, reads again or leaves a file stops the step that is being prepared first, when the changes may be lost.
-29. **While a save runs** every step is refused with `saving`. A step that is being made when Save comes is waited for. **The order of requests:** what changes, saves, closes or reads again one file is worked off for each tab in the order in which it came, as `prefs.*` are today. A save lets the next one begin as soon as it is noted, so that one hears `saving`.
+29. **While a save runs** every step is refused with `saving`. A step that is being made when Save comes is waited for. **The order of requests:** what changes, saves, closes or reads again one file is worked off for each tab in the order in which it came, as `prefs.*` are today. A reload and a rebuild let the next one begin as soon as they have asked whether changes may be lost: a close ends them. They ask again before the new state takes its place. A save lets the next one begin as soon as it is noted, so that one hears `saving`.
 30. **Nothing is lost without a word.** Closing, reloading, "Reopen as", rebuilding: the request carries `drop`, the `rev` that the user was asked about. If changes are pending and `drop` is missing or older, the answer is `busy` and nothing has happened. A tab that is behind therefore cannot drop a change that its user never saw. **(Q 8, answered)**
 31. **Leaving a session** is refused with `busy` and the names of the files until `force` comes. `force` says yes to the question that this tab was asked, and to no other: the server keeps the files and their `rev` of the last question of each tab. When another tab has changed something since, the answer is `busy` again, with the new sentence. When the session cannot be written, the code is `unsaved` and no longer `busy`, so the page need not look for words in the message. The page learns the code before the server sends it, so it knows both ways until q is merged.
 32. **`changes.updated` for a slow tab** are merged while they wait: the newest numbers, and the union of `touched`; above 1,000 ids it is `null`, "any record". So a tab that reads nothing costs one event for each file.
@@ -416,7 +416,6 @@ Everything here is on `main` after s1 and s2. It is the scratch copy that compil
          path: PathBuf,
      },
 +    /// The new file would not fit on the disk. Nothing was written.
-+    #[error("Saving needs about {needed} bytes, and {free} are free")]
 +    TooLittleSpace {
 +        /// What the new file takes, about.
 +        needed: u64,
@@ -424,16 +423,19 @@ Everything here is on `main` after s1 and s2. It is the scratch copy that compil
 +        free: u64,
 +    },
 +    /// The file cannot be saved in its place. Nothing was written.
-+    #[error("{reason}")]
 +    CannotReplace {
 +        /// A whole sentence.
-+        reason: String,
++        reason: Text,
 +    },
 +    /// The system does not let the new file take the name of the old one.
-+    #[error("Another program has this file open")]
 +    Locked,
      /// The system reports another error while writing.
      #[error("{path} cannot be written: {reason}")]
+@@
+             Self::Write { path, reason } => files::cannot_be_written(path.display(), reason),
++            Self::TooLittleSpace { needed, free } => saving::too_little_space(*free, *needed),
++            Self::CannotReplace { reason } => reason.clone(),
++            Self::Locked => saving::LOCKED.clone(),
 @@
              Self::NoSpace { .. } => ErrorCode::NoSpace,
              Self::Write { .. } => ErrorCode::WriteFailed,
@@ -1007,6 +1009,8 @@ pub fn name_text(name: &str) -> String {
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use bigjson_text::{Text, editing};
+
 use crate::cancel::Cancel;
 use crate::container::{Chunk, Container};
 use crate::error::Error;
@@ -1119,39 +1123,49 @@ pub enum Step {
 
 /// Why a change cannot be made. The text of each is a sentence for the user.
 #[derive(Debug, thiserror::Error)]
+#[error("{}", self.text())]
 pub enum Refused {
     /// The file cannot be read, or the record, value or list is not there.
-    #[error(transparent)]
     File(#[from] Error),
     /// The new text is not JSON.
-    #[error("Not valid JSON: {0}")]
     NotJson(JsonError),
     /// The object has this key.
-    #[error("This object has this key already")]
     NameTaken,
     /// The record is marked deleted.
-    #[error("Restore the record before editing it")]
     IsDeleted,
     /// The record is no valid JSON, so there is no value in it to change.
-    #[error("This record is not valid JSON. Edit it as a whole.")]
     IsBroken,
     /// Insert and duplicate in an object.
-    #[error("A new value in an object needs a key. Edit the record around it.")]
     IsObject,
     /// Insert and duplicate in a document that is one single value.
-    #[error("This file holds one single value, so there is no place for another one")]
     IsOneValue,
     /// The change of this number is not pending.
-    #[error("This change is no longer pending")]
     NoSuchChange,
     /// One more than [`BULK_CHANGES_MAX`](crate::limits::BULK_CHANGES_MAX): each read of a
     /// record goes through all of them.
-    #[error("There are too many bulk changes. Save, or discard some.")]
     TooManyBulk,
     /// More than [`PENDING_CHANGES_MAX`](crate::limits::PENDING_CHANGES_MAX), or they take
     /// more than the caller allows.
-    #[error("There is no room for more pending changes. Save, or discard some.")]
     NoRoom,
+}
+
+impl Refused {
+    /// The sentence for the user, from the catalogue.
+    #[must_use]
+    pub fn text(&self) -> Text {
+        match self {
+            Self::File(error) => error.text(),
+            Self::NotJson(error) => editing::not_json(&error.fault.text()),
+            Self::NameTaken => editing::NAME_TAKEN.clone(),
+            Self::IsDeleted => editing::IS_DELETED.clone(),
+            Self::IsBroken => editing::IS_BROKEN.clone(),
+            Self::IsObject => editing::IS_OBJECT.clone(),
+            Self::IsOneValue => editing::IS_ONE_VALUE.clone(),
+            Self::NoSuchChange => editing::NO_SUCH_CHANGE.clone(),
+            Self::TooManyBulk => editing::TOO_MANY_BULK.clone(),
+            Self::NoRoom => editing::NO_ROOM.clone(),
+        }
+    }
 }
 
 /// A step that is ready.
@@ -2112,7 +2126,7 @@ impl Counter {
 +    export_to, first_of_rows, first_outputs,
 +};
 +pub use self::replace::{
-+    NewContent, SaveHow, SaveStep, SaveWatch, Unwatched, Written, save, save_as,
++    LastLook, NewContent, SaveHow, SaveStep, SaveWatch, Unwatched, Written, save, save_as,
  };
  pub use self::target::{Left, delete_unfinished};
 @@
@@ -2424,7 +2438,6 @@ The codes of this phase:
 #![allow(dead_code, reason = "packages f and g fill it in")]
 
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
-use std::thread;
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
@@ -2433,13 +2446,14 @@ use bigjson_core::error::Error;
 use bigjson_core::kind;
 use bigjson_core::overlay::Laid;
 use bigjson_core::overlay::changes::{Applied, Changes, Overlay, Place, Refused, Step};
+use bigjson_text::{Text, editing};
 
 use super::{File, Files, Hub, Track, convert, lock};
 use crate::failure::Failure;
 use crate::protocol::{ErrorCode, FileId};
 
 /// How long a close waits before it looks again whether the step has ended.
-const STEP_PAUSE: Duration = Duration::from_millis(2);
+pub(super) const STEP_PAUSE: Duration = Duration::from_millis(2);
 
 /// What a file has of it.
 pub(super) struct FilePending {
@@ -2521,28 +2535,18 @@ impl File {
         lock(&self.pending.now).clone()
     }
 
-    /// Before the file goes: stops the step that is being prepared, if the changes that are
-    /// there may be lost, and lets no other one in as long as the result is held. Taken before
-    /// the hub. Blocks, so never on a thread of the runtime.
-    ///
-    /// # Errors
-    ///
-    /// Those of [`may_be_dropped`](Self::may_be_dropped).
-    pub(crate) fn last_step(&self, dropped: Option<u64>) -> Result<NoStep<'_>, Failure> {
-        loop {
-            if let Some(steps) = self.last_step_now(dropped)? {
-                return Ok(steps);
-            }
-            // Asked again each time: a step takes the lock first and says afterwards how it is
-            // stopped.
-            if let Some(step) = &*lock(&self.pending.preparing) {
-                step.cancel();
-            }
-            thread::sleep(STEP_PAUSE);
+    /// Stops the step that is being prepared, before the file goes. A step takes the lock first
+    /// and says afterwards how it is stopped, so whoever waits for it calls this again and
+    /// again.
+    pub(super) fn stop_step(&self) {
+        if let Some(step) = &*lock(&self.pending.preparing) {
+            step.cancel();
         }
     }
 
-    /// The same without waiting. `None`: a step is being made.
+    /// Before the file goes, if the changes that are there may be lost: lets no step in as
+    /// long as the result is held. Taken before the hub. Never waits. `None`: a step is being
+    /// made.
     ///
     /// # Errors
     ///
@@ -2610,7 +2614,7 @@ impl File {
     }
 
     /// Whether the pending changes may be lost: there are none, or `rev` says that the user
-    /// was asked about just these. [`last_step`](Self::last_step) asks it.
+    /// was asked about just these. [`last_step_now`](Self::last_step_now) asks it.
     ///
     /// # Errors
     ///
@@ -2623,13 +2627,8 @@ impl File {
         if now.count == 0 || rev == Some(now.rev) {
             return Ok(());
         }
-        let changes = if now.count == 1 {
-            "1 pending change".to_owned()
-        } else {
-            format!("{} pending changes", now.count)
-        };
-        let message = format!("{} has {changes}, which would be lost", self.name());
-        Err(Failure::new(ErrorCode::Busy, message))
+        let text = editing::would_be_lost(now.count, self.name());
+        Err(Failure::said(ErrorCode::Busy, text))
     }
 }
 
@@ -2684,19 +2683,18 @@ pub(super) fn unsaved_in(hub: &Hub) -> Vec<String> {
 }
 
 /// What to ask before all files are closed. `None`: nothing would be lost.
-pub(super) fn question_for(hub: &Hub) -> Option<String> {
+pub(super) fn question_for(hub: &Hub) -> Option<Text> {
     let names = unsaved_in(hub);
     let (first, others) = names.split_first()?;
     Some(match others.len() {
-        0 => format!("{first} has pending changes. Discard them and switch?"),
-        1 => format!("{first} and 1 other file have pending changes. Discard them and switch?"),
-        n => format!("{first} and {n} other files have pending changes. Discard them and switch?"),
+        0 => editing::discard_and_switch(first),
+        others => editing::discard_all_and_switch(first, others as u64),
     })
 }
 
 /// While a save runs, no step is made.
 pub(crate) fn saving() -> Failure {
-    Failure::new(ErrorCode::Saving, "Wait until the save is done")
+    Failure::said(ErrorCode::Saving, editing::WAIT_FOR_SAVE.clone())
 }
 
 /// The code of each reason.
@@ -2713,7 +2711,7 @@ pub(crate) fn refused(refused: Refused) -> Failure {
         | Refused::TooManyBulk
         | Refused::NoRoom => ErrorCode::ChangeRefused,
     };
-    Failure::new(code, refused.to_string())
+    Failure::said(code, refused.text())
 }
 ```
 
@@ -2848,6 +2846,22 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
 ```diff
 --- PROG/src/files.rs
 @@
+ use passes::PassLinks;
++use pending::{NoStep, STEP_PAUSE};
+ use restore::{InSession, Matched, Seat, Since, can_be_rebuilt, match_with_folder, not_cleared};
+@@
++/// What has become of a try to do something while no step of a file is made. Without success
++/// it is given back.
++enum AtRest<T, F> {
++    Done(T),
++    /// A step is being made.
++    StepRuns(F),
++    /// The file was read again just now: another state of it is open.
++    OtherState(F),
++}
++
+ /// A copy that was made for a file that is being opened. Deleted when it does not open.
+@@
  pub(crate) mod indexes;
  mod passes;
 +pub(crate) mod pending;
@@ -2868,12 +2882,15 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
      is_anew: bool,
 +    /// Its first change state.
 +    rev: u64,
++    /// One of the handles that a test counts. [`Files::read`] takes it.
++    handle: Option<FileHandle>,
  }
 
 @@
              session: current.cloned().zip(place.map(|place| place.seat)),
              is_anew: is_known && kind.is_some() && kind != known_kind,
 +            rev: 0,
++            handle: None,
          };
          // Before it is open: when this is stopped, nothing has changed.
 @@
@@ -2896,10 +2913,10 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
 +        dropped: Option<u64>,
 +        answer: impl FnOnce(),
 +    ) -> Result<hub::Gone, Failure> {
-         let _step = self.in_one_step();
-+        let file = self.get(id)?;
-+        let no_step = file.last_step(dropped)?;
-+        self.take_out_now(&file, &no_step, answer)
+-        let _step = self.in_one_step();
++        self.at_rest(id, dropped, |file, no_step| {
++            self.take_out_now(file, no_step, answer)
++        })
 +    }
 +
 +    /// The same on a thread that must not wait. `None`: a step of the file is being made, and
@@ -2915,18 +2932,78 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
 +        answer: impl FnOnce(),
 +    ) -> Result<Option<hub::Gone>, Failure> {
 +        let _step = self.in_one_step();
-+        let file = self.get(id)?;
++        let mut act = |file: &File, no_step: &NoStep<'_>| self.take_out_now(file, no_step, answer);
++        loop {
++            match self.if_at_rest(&*self.get(id)?, dropped, act)? {
++                AtRest::Done(gone) => return Ok(Some(gone)),
++                AtRest::StepRuns(_) => return Ok(None),
++                AtRest::OtherState(again) => act = again,
++            }
++        }
++    }
++
++    /// Does something with an open file while no step of it is made, and stops the one that
++    /// is being made. `act` is called in one step with the session.
++    ///
++    /// Blocks, but holds nothing while it waits: whoever wants to change the session would
++    /// wait for the step, too, and everybody else for them.
++    fn at_rest<T>(
++        &self,
++        id: FileId,
++        dropped: Option<u64>,
++        mut act: impl FnOnce(&File, &NoStep<'_>) -> Result<T, Failure>,
++    ) -> Result<T, Failure> {
++        loop {
++            {
++                let _step = self.in_one_step();
++                let file = self.get(id)?;
++                match self.if_at_rest(&file, dropped, act)? {
++                    AtRest::Done(done) => return Ok(done),
++                    AtRest::OtherState(again) => {
++                        act = again;
++                        continue;
++                    }
++                    AtRest::StepRuns(again) => act = again,
++                }
++                file.stop_step();
++            }
++            thread::sleep(STEP_PAUSE);
++        }
++    }
++
++    /// One try of [`at_rest`](Self::at_rest) with the state that was open a moment ago. Never
++    /// waits for a step.
++    fn if_at_rest<T, F>(
++        &self,
++        file: &File,
++        dropped: Option<u64>,
++        act: F,
++    ) -> Result<AtRest<T, F>, Failure>
++    where
++        F: FnOnce(&File, &NoStep<'_>) -> Result<T, Failure>,
++    {
 +        let Some(no_step) = file.last_step_now(dropped)? else {
-+            return Ok(None);
++            return Ok(AtRest::StepRuns(act));
 +        };
-+        self.take_out_now(&file, &no_step, answer).map(Some)
++        if !self.is_open_state(file) {
++            return Ok(AtRest::OtherState(act));
++        }
++        act(file, &no_step).map(AtRest::Done)
++    }
++
++    /// Whether this state of a file is the one that is open. Another tab can have had it read
++    /// again while somebody waited for its steps, and the new state has changes of its own.
++    /// As long as its steps are held, it stays the one.
++    fn is_open_state(&self, file: &File) -> bool {
++        let now = self.get(file.id());
++        now.is_ok_and(|now| std::ptr::eq(&*now, file))
 +    }
 +
 +    /// Until the file is gone, no step comes between the question and its loss.
 +    fn take_out_now(
 +        &self,
 +        file: &File,
-+        _no_step: &pending::NoStep<'_>,
++        _no_step: &NoStep<'_>,
 +        answer: impl FnOnce(),
 +    ) -> Result<hub::Gone, Failure> {
 +        let id = file.id();
@@ -2956,23 +3033,51 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
          answer: impl FnOnce(&File),
      ) -> Result<bool, Failure> {
 @@
-         let gone = {
-             let _step = self.in_one_step();
-+            let before = self.get(file.id)?;
-+            let _changes = before.last_step(dropped)?;
-             let session = read.session.as_ref();
+-        let file = &read.file;
+-        let gone = {
+-            let _step = self.in_one_step();
++        let gone = self.at_rest(read.file.id, dropped, |before, no_step| {
++            self.replace(read, kind, (before, no_step), answer)
++        })?;
++        let Some(gone) = gone else {
++            return Ok(false);
++        };
++        let file = &read.file;
+@@
+         self.start_again(file);
+         Ok(true)
+     }
+
++    /// The part of [`put_back`](Self::put_back) that nobody may come between. `None`: a
++    /// session was made meanwhile. What stood in the block of `put_back` goes on here.
++    fn replace(
++        &self,
++        read: &ReadAgain,
++        kind: Option<FileKind>,
++        (before, _no_step): (&File, &NoStep<'_>),
++        answer: impl FnOnce(&File),
++    ) -> Result<Option<hub::Gone>, Failure> {
++        let file = &read.file;
++        let session = read.session.as_ref();
              // Until the state has the lists where they are now, too.
 @@
-                 return Ok(false);
+-                return Ok(false);
++                return Ok(None);
              }
-+            file.goes_on_after(&before);
++            file.goes_on_after(before);
              let gone = hub.replace_file(Arc::clone(file))?;
              if read.is_other_kind {
+@@
+-            gone
+-        };
++        Ok(Some(gone))
++    }
 @@
              session: session.cloned().zip(seat),
              is_anew: is_rebuild || kind != old.kind,
 +            // Until it is put back, the old state can go on.
 +            rev: old.rev() + 1,
++            handle: None,
          };
          let (file, since) = self.read(reading, cancel)?;
 @@
@@ -3015,8 +3120,8 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
 @@
      fn reason_in(&self, hub: &Hub) -> Option<Failure> {
          let busy = |text: &str| Some(Failure::new(ErrorCode::Busy, text));
-+        if let Some(names) = super::pending::question_for(hub) {
-+            return busy(&names);
++        if let Some(question) = super::pending::question_for(hub) {
++            return Some(Failure::said(ErrorCode::Busy, question));
 +        }
          if hub.has_export() {
              return busy("An export is running. Stop it and switch?");
@@ -3025,6 +3130,7 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
              )),
              is_anew: false,
 +            rev: 0,
++            handle: None,
          };
          match self.read(reading, current.stopping()) {
 --- PROG/src/files/profiles.rs
@@ -3292,10 +3398,29 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
          }
 --- PROG/src/session/indexes.rs
 @@
-             context.answer(&Empty {});
-         };
+ pub(super) async fn rebuild(context: &Context, request: IndexRebuild) -> Result<(), Failure> {
++    context.begin_anew(request.file, request.drop)?;
+     let _turn = context.tab.turn(Kind::Open).await;
+-    let files = &context.app.files;
+-    {
+-        let hub = files.hub();
+-        hub.file(request.file)?;
+-        // One that is closed need not be read again.
+-        context.call.end_with(Holder::AnyStateOf(request.file));
+-    }
++    // Once more, just before the indexes are deleted: when this is refused, nothing has
++    // changed.
++    let file = context.app.files.get(request.file)?;
++    file.may_be_dropped(request.drop)?;
++    drop(file);
+     loop {
+@@
+-        let answer = |_: &File| {
+-            context.answer(&Empty {});
+-        };
 -        if files.put_back(&read, None, answer)? {
-+        if files.put_back(&read, None, request.drop, answer)? {
++        let how = (None, request.drop);
++        if context.put_back(read, how, |_| Empty {}).await? {
              return Ok(());
          }
 --- PROG/src/session.rs
@@ -3457,7 +3582,6 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
 
  impl Context {
 +    /// Lets the next request of this file begin. A save calls it once it is noted.
-+    #[allow(dead_code, reason = "package g1 calls it")]
 +    pub fn next_may_begin(&self) {
 +        drop(lock(&self.turn).take());
 +    }
@@ -3539,12 +3663,62 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
      }
 
 @@
-                 self.answer(&FileAnswer { file });
-             };
+     async fn reload(&self, request: FileReload) -> Result<(), Failure> {
++        self.begin_anew(request.file, request.drop)?;
+         let _turn = self.tab.turn(Kind::Open).await;
+-        {
+-            let hub = self.app.files.hub();
+-            hub.file(request.file)?;
+-            // One that is closed need not be read again.
+-            self.call.end_with(Holder::AnyStateOf(request.file));
+-        }
+-        let files = &self.app.files;
+         loop {
+@@
+-            let answer = |file: &File| {
+-                let file = file.info();
+-                self.answer(&FileAnswer { file });
+-            };
 -            if files.put_back(&read, request.kind, answer)? {
-+            if files.put_back(&read, request.kind, request.drop, answer)? {
++            let answer = |file: &File| FileAnswer { file: file.info() };
++            let how = (request.kind, request.drop);
++            if self.put_back(read, how, answer).await? {
                  return Ok(());
              }
+         }
+     }
+
++    /// For what reads a file again. Asked before it is read: that can take long, and would be
++    /// for nothing. From then on a close of the file ends the request, also one of the same
++    /// tab, which therefore need not wait for it. [`put_back`](Self::put_back) asks again.
++    pub fn begin_anew(&self, file: FileId, dropped: Option<u64>) -> Result<(), Failure> {
++        {
++            let hub = self.app.files.hub();
++            hub.file(file)?.may_be_dropped(dropped)?;
++            self.call.end_with(Holder::AnyStateOf(file));
++        }
++        self.next_may_begin();
++        Ok(())
++    }
++
++    /// [`Files::put_back`] on a thread that may wait: a step of the file can be at work.
++    /// The answer is that of this request.
++    pub async fn put_back<T: Serialize>(
++        &self,
++        read: ReadAgain,
++        (kind, dropped): (Option<FileKind>, Option<u64>),
++        answer: impl FnOnce(&File) -> T + Send + 'static,
++    ) -> Result<bool, Failure> {
++        let app = Arc::clone(&self.app);
++        let (tab, call) = (Arc::clone(&self.tab), Arc::clone(&self.call));
++        let work = tokio::task::spawn_blocking(move || {
++            app.files.put_back(&read, kind, dropped, |file| {
++                tab.answer(&call, &answer(file));
++            })
++        });
++        work.await.unwrap_or_else(|_| Err(internal()))
++    }
++
 @@
                  track: Arc::clone(&track),
                  filter,
@@ -3584,7 +3758,7 @@ pub(super) async fn save(context: &Context, _request: Save) -> Result<(), Failur
                      maker: &**maker,
 ```
 
-s1 also cuts `Files::read` in two, without a change of behaviour: the first half opens and looks, the second one, `Files::file_of(reading, source, lines: Option<Counted>)`, makes the `File` of an open `SourceFile`. g1 builds the saved file with the second. This cut was **not** tried in the scratch copy.
+s1 also cuts `Files::read` in two, without a change of behaviour: the first half takes the handle that a test counts and opens the file, the second one, `Files::file_of(reading, source, counted: Option<Counted>, cancel) -> Result<(Arc<File>, Since), Failure>`, makes the `File` of an open `SourceFile`; it takes no handle. `Reading` also has `rev` and `handle`. g1 builds the saved file with the second.
 
 ### TypeScript (hooks written by s2; bodies by the owners)
 
@@ -4314,7 +4488,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 - [ ] Commit `feat: keep the places that a page wants translated`
 
-*Task 5: the life of a request* (`requests.rs`, `tab.rs`, `pending.rs`; `tests/requests.rs`). The handlers of `change.add`, `undo`, `redo`, `revert`, `discard`, `save` and `save.as` call `Context::stub`, which runs `Hooks::stub` in their place; g2 takes both out with the last of them. `Files::change` has its beginning already: the lock, `preparing`, the refusals; `Hooks::prepare` stands where f1 puts the step. The first four tests go through the server, the others call `Files` in `files/pending.rs`. Those marked * were written and run in the scratch copy in a short form.
+*Task 5: the life of a request* (`requests.rs`, `tab.rs`, `pending.rs`; `tests/requests.rs`). The handlers of `change.add`, `undo`, `redo`, `revert`, `discard`, `save` and `save.as` call `Context::stub`, which runs `Hooks::stub` in their place; g2 takes both out, `Context::stub` in `session/requests.rs` and `Hooks::stub` in `server/testing.rs`, with the last of them. `Files::change` has its beginning already: the lock, `preparing`, the refusals; `Hooks::prepare` stands where f1 puts the step. The first four tests go through the server, the others call `Files` in `files/pending.rs`. Those marked * were written and run in the scratch copy in a short form.
 
 | Test | Input | Result |
 |---|---|---|
@@ -4919,6 +5093,7 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 - Never wait for `steps` under the hub.
 - A step on a file that is changed on the disk is refused with `changed`; on one that is gone or replaced it is taken, because the open handle still has the old bytes and Save as works.
 - `Hub::tell_all` drops into outboxes: merging `changes.updated` is a new kind of `Topic`. Look at how `FileChanged` with `grown` adds up what waits (`Event::after`).
+- From the review of s1: `Files::change` takes the file first and then waits for `steps`; after a reload it can hold the steps of a state that is gone although the id is still open. Under the hub, compare with `is_open_state`, not by id, or the change is lost while the answer says that it was made. `change.list` also needs `steps`, so it belongs on a blocking thread.
 
 **Done when** all pass.
 
@@ -4979,6 +5154,7 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 
 - `share` and `checked` of a view with new records must not go above 1 and `total`.
 - `let_go_of_file` tells the passes to forget the containers of a file. After a save an export still needs its own.
+- From the review of s1: `View` is built in `open_view` and in the tests of `filter.rs`; `Filter::open` is also called from `export/command.rs` (p's), so keep its form or add a second function.
 
 **Done when** all pass. **This is the first package that proves a part of acceptance point 3** (add and undo); g1 proves the save. Before wave 5 nothing of that point is proven but the speed of a prototype.
 
@@ -5017,6 +5193,8 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 **Decisions left to the package:** nothing of weight; whether the profile waits a moment for a second undo.
 
 **Pitfalls:** `bulk.preview` is typed text: it goes through `Typed`, like `analyze`, or 250 of them take all threads.
+
+- From the review of s1: the `MakeProfile` hook knows no `Laid`, and `testing.rs` belongs to g1, which runs beside p.
 
 **Done when** all pass.
 
@@ -5079,6 +5257,7 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 - A panic between the rename and the hub must not leave `saving` set: `Saving` is held to the end.
 - The handler asks `app.read_only` once more before it does anything.
 - `mtime` in whole seconds on some file systems: our own save within the same second as the open must not look like "nothing changed".
+- From the review of s1: `begin_save` takes the file first and then waits for `steps`, as `Files::change` does: after a reload it can note the save at a state that is gone. Check `is_open_state` after it. `last_moment` holds `in_one_step` until `save` returns: with a disk that hangs at the rename and a session switch, everybody waits; test `a_disk_that_hangs` with a switch and closes. Take the test handle yourself, and say what happens when `file_of` fails after the rename.
 
 **Done when** all pass.
 
@@ -5090,7 +5269,7 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 
 **Read first:** decisions 41, 42; spec 14, "Standard input" and the copies, 14a "Copies in a session"; `files/restore.rs` (`stand_in`, `path_in_session`), `files/switch.rs` (`is_copy`), `browse/upload.rs`.
 
-**Files:** those of the map, and `files/save.rs`, which g1 has left.
+**Files:** those of the map, and `files/save.rs` and `server/testing.rs`, which g1 has left, and `session/requests.rs` for `Context::stub`.
 
 **Interfaces.** Consumes: g1's inner function, `save_as` of d. Produces: `save_file_as`, `no_place_to_save`.
 
@@ -5179,6 +5358,8 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 **Decisions left to the package:** the texts beyond those of decision 47.
 
 **Pitfalls:** the question goes to standard error, like every problem; the link line on standard output stays the only one there. The end of the program waits for `saves_ended` with a limit, then calls `delete_unfinished`; `Left::Finishing` means that the rename is under way: wait for it.
+
+- From the review of s1: `switch_to` with `force` does not wait for `steps`.
 
 **Done when** all pass, also through the launcher (`npm/test/launcher.test.mjs` runs as before).
 
