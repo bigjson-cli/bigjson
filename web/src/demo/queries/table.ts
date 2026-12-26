@@ -1,5 +1,7 @@
 // The query language of the demo server, part 5: the columns of a table, and how an output
 // becomes text (Queries reference, sections 12 and 13).
+
+import * as queries from '../../texts/queries.ts';
 import { QUERY_COLUMN_NAMES_BYTES, QUERY_COLUMNS } from '../limits.ts';
 import { utf8Length } from '../text.ts';
 import { QueryError } from './lexer.ts';
@@ -84,21 +86,21 @@ export function columnsOf(steps: readonly Step[]): Column[] {
   const body = last?.function.body;
   const shape = body && (last.name === 'map' ? fixedObject(body) : fixedObjects(body));
   if (!shape) {
-    throw new QueryError('A table needs a query that ends in {…} with fixed names.', { start, end });
+    throw new QueryError(queries.tableNeedsObject, { start, end });
   }
   const names = new Set<string>();
   const columns: Column[] = [];
   let bytes = 0;
   for (const path of pathsOf(shape)) {
     if (columns.length === QUERY_COLUMNS) {
-      throw new QueryError('A table can have at most 10,000 columns', { start, end });
+      throw new QueryError(queries.tooManyColumns, { start, end });
     }
     const name = path.join('.');
     bytes += utf8Length(name);
     if (bytes > QUERY_COLUMN_NAMES_BYTES) {
-      throw new QueryError('The names of these columns are too long', { start, end });
+      throw new QueryError(queries.columnNamesTooLong, { start, end });
     }
-    if (names.has(name)) throw new QueryError(`Two columns have the name "${name}"`, { start, end });
+    if (names.has(name)) throw new QueryError(queries.twoColumns(name), { start, end });
     names.add(name);
     columns.push({ path, name });
   }
