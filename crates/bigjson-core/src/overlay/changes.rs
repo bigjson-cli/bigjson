@@ -4,6 +4,16 @@
 //! A step is made in two halves. [`Changes::prepare`] reads the file and can take long; it
 //! changes nothing. [`Changes::apply`] takes the result in at once and cannot fail. Between
 //! the two the caller lets no other step in.
+//!
+//! | Module | Does |
+//! |---|---|
+//! | `sorted` | A sorted set of which a step makes a new one |
+//! | `join` | What is pending in the bytes of the file, and how an edit joins it |
+//! | `read` | Finds values, names and neighbours in a text of any size |
+//! | `single` | What one change of one record does |
+//! | `steps` | The list, undo, redo, revert and discard |
+//! | `laid` | The changes over one container, and what differs between two moments |
+//! | `bulk`, `edits`, `paths` | Bulk changes, the file for the writer, the ways after a save |
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -11,13 +21,32 @@ use std::sync::Arc;
 use bigjson_text::{Text, editing};
 
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container};
+use crate::container::Container;
 use crate::error::Error;
 use crate::kind::FileKind;
-use crate::overlay::{Differs, Edit, Edits, Frozen, Laid, Untouched};
+use crate::overlay::{Differs, Edits, Frozen, Laid};
 use crate::path::{ContainerPath, FieldPath, PathStep};
 use crate::record::RecordId;
 use crate::scan::JsonError;
+
+mod bulk;
+mod edits;
+mod join;
+mod laid;
+mod paths;
+mod read;
+mod single;
+mod sorted;
+mod steps;
+
+use join::State;
+use laid::{Between, Over};
+use single::{Change, Does};
+use steps::{Moment, Ready, Steps};
+
+/// What the system takes for each piece of memory beside its bytes, about: the count of an
+/// `Arc`, or the head of the piece, and what is lost at its end.
+const ALLOCATED_BYTES: usize = 24;
 
 /// A container and the way to it.
 #[derive(Clone)]
@@ -168,17 +197,14 @@ impl Refused {
 }
 
 /// A step that is ready.
-pub struct Prepared {
-    overlay: Arc<Overlay>,
-    applied: Applied,
-}
+pub struct Prepared(Ready);
 
 impl Prepared {
     /// The bytes that all changes of the file take after it, those for undo and redo
     /// included.
     #[must_use]
     pub fn bytes(&self) -> u64 {
-        self.applied.bytes
+        self.0.applied.bytes
     }
 }
 
@@ -200,22 +226,22 @@ pub struct Applied {
 
 /// The pending changes of a file.
 pub struct Changes {
-    overlay: Arc<Overlay>,
+    steps: Steps,
 }
 
 impl Changes {
     /// None yet. `file` is the container of the file itself.
     #[must_use]
-    pub fn new(_file: Arc<dyn Container>, _kind: FileKind) -> Self {
+    pub fn new(file: Arc<dyn Container>, kind: FileKind) -> Self {
         Self {
-            overlay: Arc::new(Overlay {}),
+            steps: Steps::new(file, kind),
         }
     }
 
     /// What they make of the file now.
     #[must_use]
     pub fn overlay(&self) -> Arc<Overlay> {
-        Arc::clone(&self.overlay)
+        Arc::clone(self.steps.overlay())
     }
 
     /// Finds out what a step does. Blocks.
@@ -223,37 +249,53 @@ impl Changes {
     /// # Errors
     ///
     /// See [`Refused`]. Nothing has changed then.
-    pub fn prepare(&self, _step: Step, _cancel: &Cancel) -> Result<Prepared, Refused> {
-        Err(Error::Fault.into())
+    pub fn prepare(&self, step: Step, cancel: &Cancel) -> Result<Prepared, Refused> {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
+        }
+        let steps = &self.steps;
+        let ready = match step {
+            Step::Add { at, record, change } => steps.add(&at, record, &change, cancel),
+            Step::Bulk {
+                at,
+                set,
+                action,
+                label,
+            } => bulk::prepare(steps, &at, set, action, label, cancel),
+            Step::Undo => steps.undo(cancel),
+            Step::Redo => steps.redo(cancel),
+            Step::Revert(seq) => steps.revert(seq, cancel),
+            Step::Discard => Ok(steps.discard()),
+        };
+        ready.map(Prepared)
     }
 
-    /// Takes in a step that was prepared since the last one.
+    /// Takes in a step that was prepared since the last one. An older one does nothing.
     pub fn apply(&mut self, prepared: Prepared) -> Applied {
-        self.overlay = prepared.overlay;
-        prepared.applied
+        self.steps.apply(prepared.0)
     }
 
     /// The changes, the oldest first.
     pub fn list(&self) -> impl DoubleEndedIterator<Item = Entry<'_>> {
-        std::iter::empty()
+        self.steps.list().iter().map(|change| Entry::of(change))
     }
 
     /// How many there are.
     #[must_use]
     pub fn count(&self) -> usize {
-        0
+        self.steps.list().len()
     }
 
     /// Whether there is a step to undo.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        false
+        self.steps.can_undo()
     }
 
     /// Whether there is a step to do again.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        false
+        self.steps.can_redo()
     }
 }
 
@@ -321,57 +363,94 @@ pub enum What<'a> {
     },
 }
 
+impl<'a> Entry<'a> {
+    fn of(change: &'a Change) -> Self {
+        let (before, after) = (&*change.before, &*change.after);
+        Self {
+            seq: change.seq,
+            container: &change.at.path,
+            record: Some(change.record),
+            number: change.number,
+            what: match &change.does {
+                Does::Set { path, .. } => What::Set {
+                    path,
+                    before,
+                    after,
+                },
+                Does::Rename { path, .. } => What::Rename {
+                    path,
+                    before,
+                    after,
+                },
+                Does::Replace { .. } => What::Replace { before, after },
+                Does::Insert { is_copy, .. } => What::Insert {
+                    after,
+                    is_copy: *is_copy,
+                },
+                Does::Delete { .. } => What::Delete,
+            },
+        }
+    }
+}
+
 /// What the pending changes make of a file at one moment. It never changes.
-pub struct Overlay {}
+pub struct Overlay {
+    state: State,
+    moment: Arc<Moment>,
+    /// The container of the file itself.
+    file: Arc<dyn Container>,
+}
 
 impl Overlay {
-    /// As they lie over one container of the file.
+    /// As they lie over one container of the file. When the container is in a record that is
+    /// marked deleted, or in a value that was replaced, nothing is there any more: all of its
+    /// records are deleted.
     #[must_use]
-    pub fn over(self: &Arc<Self>, _place: &Place) -> Arc<dyn Laid> {
-        Arc::new(Untouched)
+    pub fn over(self: &Arc<Self>, place: &Place) -> Arc<dyn Laid> {
+        Arc::new(Over::new(self.state.clone(), place))
     }
 
     /// What differs between this moment and an earlier one of the same file. Costs what was
     /// changed between them.
     #[must_use]
-    pub fn differs_from(self: &Arc<Self>, _before: &Arc<Self>, _place: &Place) -> Arc<dyn Differs> {
-        Arc::new(NothingDiffers)
+    pub fn differs_from(self: &Arc<Self>, before: &Arc<Self>, place: &Place) -> Arc<dyn Differs> {
+        Arc::new(Between::new(place, &steps::between(before, self)))
     }
 
     /// The records of an open container that differ between two moments of one file. `None`
-    /// when there are more than `most`.
+    /// when there are more than `most`, and when the container came or went.
     ///
     /// # Errors
     ///
     /// Those of [`Laid::marks`].
     pub fn touched_since(
         &self,
-        _before: &Self,
-        _place: &Place,
-        _most: usize,
-        _cancel: &Cancel,
+        before: &Self,
+        place: &Place,
+        most: usize,
+        cancel: &Cancel,
     ) -> Result<Option<Vec<RecordId>>, Error> {
-        Ok(None)
+        Between::new(place, &steps::between(before, self)).records(most, cancel)
     }
 
     /// The file for the writer. Bulk changes are made on so many threads ahead of it.
     #[must_use]
-    pub fn edits(self: &Arc<Self>, _threads: NonZeroUsize) -> Box<dyn Edits> {
-        Box::new(NoEdits)
+    pub fn edits(self: &Arc<Self>, threads: NonZeroUsize) -> Box<dyn Edits> {
+        edits::edits(self, threads)
     }
 
     /// About how many bytes the file will have. Exact without bulk changes.
     #[must_use]
     pub fn size_after(&self, size: u64) -> u64 {
-        size
+        edits::size_after(self, size)
     }
 
     /// Whether they need the last record of the file as it is: it, or the place behind it,
-    /// is touched. When such a file has no last line end and grows, they do not fit it any
-    /// more.
+    /// is touched, and no line end follows it. When such a file grows, they do not fit it any
+    /// more. Behind a line end new records come without changing one that is there.
     #[must_use]
     pub fn needs_last_record(&self) -> bool {
-        false
+        self.state.has_tail()
     }
 
     /// The way to a container after the changes are in the file. `first` is the new place
@@ -383,10 +462,10 @@ impl Overlay {
     pub fn path_after(
         &self,
         path: &ContainerPath,
-        _first: Option<u64>,
-        _cancel: &Cancel,
+        first: Option<u64>,
+        cancel: &Cancel,
     ) -> Result<Option<ContainerPath>, Error> {
-        Ok(Some(path.clone()))
+        paths::path_after(self, path, first, cancel)
     }
 
     /// The other way round, before Save: the way in the file on the disk to a value that is
@@ -397,27 +476,11 @@ impl Overlay {
     /// Those of [`Laid::marks`], and [`Error::BadId`].
     pub fn path_in_file(
         &self,
-        _at: &Place,
-        _record: RecordId,
-        _steps: &[PathStep],
-        _cancel: &Cancel,
+        at: &Place,
+        record: RecordId,
+        steps: &[PathStep],
+        cancel: &Cancel,
     ) -> Result<Option<ContainerPath>, Error> {
-        Ok(None)
-    }
-}
-
-struct NothingDiffers;
-
-impl Differs for NothingDiffers {
-    fn in_chunk(&self, _chunk: &Chunk, _cancel: &Cancel) -> Result<Option<Arc<Vec<u64>>>, Error> {
-        Ok(None)
-    }
-}
-
-struct NoEdits;
-
-impl Edits for NoEdits {
-    fn next(&mut self, _cancel: &Cancel) -> Result<Option<Edit>, Error> {
-        Ok(None)
+        paths::path_in_file(self, at, record, steps, cancel)
     }
 }
