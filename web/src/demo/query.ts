@@ -111,6 +111,8 @@ interface Lexeme extends Token {
   pattern?: Pattern;
   /** Only of an `error`. */
   problem?: string;
+  /** Of an `error`: it is about a regular expression. */
+  isOfPattern?: boolean;
 }
 type Read = Omit<Lexeme, 'start'>;
 
@@ -188,6 +190,8 @@ function isTooLong(source: string): boolean {
   return length > PLAIN_PATTERN_BYTES || (length > CONDITION_PATTERN_MAX_BYTES && !isPlain(source));
 }
 
+const badPattern = (end: number, message: string): Read => ({ ...problem(end, message), isOfPattern: true });
+
 function readPattern(text: string, at: number): Read {
   const bodyEnd = endOfPattern(text, at);
   if (bodyEnd < 0) return problem(text.length, 'Missing closing "/"');
@@ -196,13 +200,13 @@ function readPattern(text: string, at: number): Read {
   const pattern = text.slice(at + 1, bodyEnd - 1);
   const flags = text.slice(bodyEnd, end);
   // Before the flags, and before the browser reads it.
-  if (isTooLong(pattern)) return problem(end, TOO_LARGE);
+  if (isTooLong(pattern)) return badPattern(end, TOO_LARGE);
   try {
     // With `g` and `y` it would remember a place from one record to the next.
     const test = new RegExp(pattern, flags.replace(/[gy]/g, ''));
     return { type: 'regex', end, value: '', pattern: { test, typed: { kind: 'pattern', pattern, flags } } };
   } catch {
-    return problem(end, BAD_PATTERN);
+    return badPattern(end, BAD_PATTERN);
   }
 }
 
@@ -344,8 +348,7 @@ class Parser {
     const bad = this.#tokens.find(({ type }) => type === 'error');
     if (!bad) return;
     const message = bad.problem ?? '';
-    const isOfPattern = message === BAD_PATTERN || message === TOO_LARGE;
-    throw new QueryError(message, bad.start, bad.end, isOfPattern ? 'regex' : 'filter');
+    throw new QueryError(message, bad.start, bad.end, bad.isOfPattern ? 'regex' : 'filter');
   }
 
   parse(): Node {
