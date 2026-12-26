@@ -149,7 +149,7 @@ fn from_core(code: ErrorCode) -> protocol::ErrorCode {
 mod tests {
     use bigjson_core::cond::compile;
     use bigjson_core::query::TextSpan;
-    use bigjson_text::Text;
+    use bigjson_text::{Text, exporting, files};
 
     use super::*;
 
@@ -167,7 +167,7 @@ mod tests {
             path: "a.jsonl".into(),
         });
         assert_eq!(failure.code, protocol::ErrorCode::NotFound);
-        assert_eq!(failure.message, "No file at a.jsonl");
+        assert_eq!(failure.message, files::not_found("a.jsonl").as_str());
         assert_eq!(failure.to_string(), failure.message);
         assert_eq!(failure.span, None);
     }
@@ -186,14 +186,11 @@ mod tests {
         assert_eq!(failure.code, protocol::ErrorCode::WriteFailed);
         assert_eq!(
             failure.message,
-            format!("{shown} cannot be written: the disk is gone")
+            files::cannot_be_written(shown, "the disk is gone").as_str()
         );
         let failure = Failure::from(Error::NoSpace { path: path.into() });
         assert_eq!(failure.code, protocol::ErrorCode::NoSpace);
-        assert_eq!(
-            failure.message,
-            format!("There is not enough space for {shown}")
-        );
+        assert_eq!(failure.message, files::no_space(shown).as_str());
     }
 
     #[test]
@@ -203,7 +200,7 @@ mod tests {
             (
                 Error::NoSpace { path: path() },
                 protocol::ErrorCode::NoSpace,
-                "There is not enough space for the download",
+                exporting::NO_SPACE_FOR_DOWNLOAD.clone(),
             ),
             (
                 Error::Write {
@@ -211,17 +208,17 @@ mod tests {
                     reason: std::io::Error::other("the disk is gone"),
                 },
                 protocol::ErrorCode::WriteFailed,
-                "The download cannot be written: the disk is gone",
+                exporting::download_not_written("the disk is gone"),
             ),
             (
                 Error::Exists { path: path() },
                 protocol::ErrorCode::WriteFailed,
-                "The download cannot be written: its name is taken",
+                exporting::download_not_written(exporting::NAME_TAKEN.as_str()),
             ),
             (
                 Error::Changed,
                 protocol::ErrorCode::Changed,
-                "The file changed since it was opened",
+                files::CHANGED.clone(),
             ),
         ] {
             let failure = Failure::of_download(error);
