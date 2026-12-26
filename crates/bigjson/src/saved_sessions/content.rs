@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use bigjson_core::limits::{FIELD_INDEXES_MAX, MIB, SESSION_FILES_MAX, SESSION_PLACES_MAX};
 use bigjson_core::saved::Seal;
+use bigjson_text::{Text, sessions};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use serde_json::value::RawValue;
@@ -61,6 +62,7 @@ pub(super) struct Fitted {
     pub refused: Vec<Failure>,
     pub lost_trees: LostTrees,
     /// How often the whole state was written out for it.
+    // not a text: the reason of a lint
     #[cfg_attr(not(test), expect(dead_code, reason = "a test looks at it"))]
     pub rounds: usize,
 }
@@ -107,9 +109,9 @@ impl Fitted {
         if self.refused.is_empty() {
             return Ok(self);
         }
-        Err(Failure::new(
+        Err(Failure::said(
             ErrorCode::TooLarge,
-            "The session has no room for this name. Remove a file or a starred filter first.",
+            sessions::NO_ROOM_FOR_NAME.clone(),
         ))
     }
 }
@@ -338,10 +340,10 @@ impl Content {
     /// Reads the first line of a file.
     pub fn read(line: &[u8], context: Context) -> Result<Self, Damaged> {
         let entry = str::from_utf8(line)
-            .map_err(|error| format!("it is not UTF-8: {error}"))
+            .map_err(|error| sessions::not_utf8(error).into())
             .and_then(|line| {
                 if values(line) > VALUES_MAX {
-                    return Err(format!("it has more than {VALUES_MAX} values"));
+                    return Err(sessions::too_many_values(VALUES_MAX as u64).into());
                 }
                 Entry::read(line)
             });
@@ -352,8 +354,8 @@ impl Content {
         let used_at = entry.peek("usedAt");
         let read = match entry.peek::<u64>("format") {
             Some(FORMAT) => Self::from_entry(&mut entry, context),
-            Some(1..) => Err("it was made by a newer version of bigjson".to_owned()),
-            _ => Err("it does not say its format".to_owned()),
+            Some(1..) => Err(sessions::NEWER_VERSION.to_string()),
+            _ => Err(sessions::NO_FORMAT.to_string()),
         };
         read.map_err(|reason| Damaged {
             name,
@@ -366,18 +368,18 @@ impl Content {
         let mut unknown = Unknown::default();
         let _: Option<u64> = line.take("format")?;
         let name: String = line.need("name")?;
-        let name = checked_name(&name).map_err(|_| "its name is not allowed".to_owned())?;
+        let name = checked_name(&name).map_err(|_| sessions::NAME_NOT_ALLOWED.to_string())?;
         let used_at = line.need("usedAt")?;
         let entries: Vec<&RawValue> = line.need("files")?;
         if entries.len() > SESSION_FILES_MAX {
-            return Err(format!("it has more than {SESSION_FILES_MAX} files"));
+            return Err(sessions::more_files_than(SESSION_FILES_MAX as u64).into());
         }
         let mut keys = HashSet::new();
         let mut files = Vec::with_capacity(entries.len());
         for entry in entries {
             let file = file_of(Entry::read(entry.get())?, context, &mut unknown)?;
             if !keys.insert(file.key.clone()) {
-                return Err("two files have the same key".to_owned());
+                return Err(sessions::SAME_KEY.to_string());
             }
             files.push(file);
         }
@@ -515,9 +517,9 @@ impl Content {
                 });
             }
             let room = if over.bytes > 0 {
-                format!("{} MiB", max as u64 / MIB)
+                sessions::room_in_mib(max as u64 / MIB)
             } else {
-                format!("{VALUES_MAX} values")
+                sessions::room_in_values(VALUES_MAX as u64)
             };
             let state = &mut content.state;
             let before = entries(state) + state.named.len();
@@ -530,19 +532,13 @@ impl Content {
                 continue;
             }
             if state.files.is_empty() {
-                return Err(not_saved(
-                    &"its filters and queries with a star take too much room",
-                ));
+                return Err(not_saved(&sessions::STARS_TOO_LARGE));
             }
             while !over.is_none()
                 && let Some(file) = state.files.pop()
             {
                 over.drop_entry(&file_entry(&file, context, &content.unknown));
-                refused.push(not_remembered(
-                    ErrorCode::TooLarge,
-                    &file,
-                    &format!("a session has room for {room}"),
-                ));
+                refused.push(not_remembered(ErrorCode::TooLarge, &file, &room));
             }
             drop_names(state, context);
         }
@@ -617,7 +613,7 @@ fn copy_name(name: String) -> Result<String, String> {
     if is_copy_name(&name) {
         Ok(name)
     } else {
-        Err("the name of a copy is not one of bigjson".to_owned())
+        Err(sessions::FOREIGN_COPY_NAME.to_string())
     }
 }
 
@@ -661,7 +657,7 @@ fn key_of(entry: &mut Entry, name: &str) -> Result<FileKey, String> {
     if is_key(&key) {
         Ok(FileKey(key))
     } else {
-        Err("the key of a file is not one of bigjson".to_owned())
+        Err(sessions::FOREIGN_KEY.to_string())
     }
 }
 
@@ -671,7 +667,7 @@ fn file_of(mut entry: Entry, context: Context, unknown: &mut Unknown) -> Result<
     let place = match (path, entry.take("copy")?) {
         (Some(path), None) => FilePlace::Path(context.place.path_of(&path)?),
         (None, Some(copy)) => FilePlace::Copy(copy_name(copy)?),
-        _ => return Err("a file has no path, or two".to_owned()),
+        _ => return Err(sessions::NO_PATH_OR_TWO.to_string()),
     };
     let is_copy = matches!(place, FilePlace::Copy(_));
     let mut from = Entry::read(entry.need::<&RawValue>("origin")?.get())?;
@@ -683,7 +679,7 @@ fn file_of(mut entry: Entry, context: Context, unknown: &mut Unknown) -> Result<
         (From::Folder, Some(path)) => Origin::Folder(path),
         (From::Pipe, None) if is_copy => Origin::Pipe,
         (From::Dropped, None) if is_copy => Origin::Dropped,
-        _ => return Err("it does not say where a file came from".to_owned()),
+        _ => return Err(sessions::NO_ORIGIN.to_string()),
     };
     unknown.keep(&["origin", &key.0], from.others());
     let mut indexed = Vec::new();
@@ -833,21 +829,21 @@ pub(super) fn tidy(state: &mut State, name: &str) -> LeftOut {
     let mut refused = Vec::new();
     let mut keys = HashSet::new();
     state.files.retain_mut(|file| {
-        let too_many = format!("a session has at most {SESSION_FILES_MAX} files");
+        let too_many = sessions::too_many_files(SESSION_FILES_MAX as u64);
         let (code, reason) = match &file.place {
             FilePlace::Path(path) if path.to_str().is_none() => {
-                (ErrorCode::WriteFailed, "its path is not valid UTF-8")
+                (ErrorCode::WriteFailed, &sessions::PATH_NOT_UTF8)
             }
             FilePlace::Path(path) if !path.to_str().is_some_and(is_full) => {
-                (ErrorCode::Internal, "its path is not a full one")
+                (ErrorCode::Internal, &sessions::PATH_NOT_FULL)
             }
             FilePlace::Copy(name) if !is_copy_name(name) => {
-                (ErrorCode::Internal, "it is not a copy of bigjson")
+                (ErrorCode::Internal, &sessions::NOT_OWN_COPY)
             }
             _ if !is_key(&file.key.0) || keys.contains(&file.key) => {
-                (ErrorCode::Internal, "it has no key of its own")
+                (ErrorCode::Internal, &sessions::NO_OWN_KEY)
             }
-            _ if keys.len() == SESSION_FILES_MAX => (ErrorCode::TooLarge, &*too_many),
+            _ if keys.len() == SESSION_FILES_MAX => (ErrorCode::TooLarge, &too_many),
             _ => {
                 keys.insert(file.key.clone());
                 fit_origin(file);
@@ -1088,37 +1084,23 @@ fn drop_oldest<T: Serialize>(entries: &mut Vec<T>, over: &mut Over, may: impl Fn
     entries.retain(|_| stays.pop().unwrap_or(true));
 }
 
-fn not_remembered(code: ErrorCode, file: &SavedFile, reason: &str) -> Failure {
+fn not_remembered(code: ErrorCode, file: &SavedFile, reason: &Text) -> Failure {
     let name = match &file.place {
         FilePlace::Path(path) => shown_path(path),
         FilePlace::Copy(name) => name.clone(),
     };
-    Failure::new(
-        code,
-        format!("The session does not remember {name}: {reason}"),
-    )
+    Failure::said(code, sessions::not_remembered(name, reason))
 }
 
 /// For lists of this file, given by its path. They stay in the hub.
 pub(super) fn no_room_for_trees(file: &str, lists: usize) -> Failure {
-    let lists = if lists == 1 {
-        "1 list".to_owned()
-    } else {
-        format!("{lists} lists")
-    };
-    Failure::new(
+    Failure::said(
         ErrorCode::TooLarge,
-        format!(
-            "The session has no room for the stages of {lists} in {file}. They are gone when you \
-             close the file, leave the session or end bigjson."
-        ),
+        sessions::no_room_for_stages(file, lists as u64),
     )
 }
 
 /// The state cannot be written.
 pub(super) fn not_saved(reason: &impl std::fmt::Display) -> Failure {
-    Failure::new(
-        ErrorCode::WriteFailed,
-        format!("The session cannot be saved: {reason}"),
-    )
+    Failure::said(ErrorCode::WriteFailed, sessions::not_saved(reason))
 }

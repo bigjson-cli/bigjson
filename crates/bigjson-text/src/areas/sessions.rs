@@ -32,6 +32,12 @@ pub fn folder_of_sessions_unusable(path: impl Display, reason: impl Display) -> 
 /// error: The folder {path} cannot be used for sessions: {error:system}
 pub fn folder_unusable(error: impl Display, path: impl Display) -> Text { Text::made(format!("The folder {path} cannot be used for sessions: {error}")) }
 
+/// reason: the name of a copy is not one of bigjson
+pub static FOREIGN_COPY_NAME: Text = Text::fixed("the name of a copy is not one of bigjson");
+
+/// reason: the key of a file is not one of bigjson
+pub static FOREIGN_KEY: Text = Text::fixed("the key of a file is not one of bigjson");
+
 /// error: The session {name} is open
 pub fn is_open(name: impl Display) -> Text { Text::made(format!("The session {name} is open")) }
 
@@ -47,11 +53,38 @@ pub static LINK_OR_FILE: Text = Text::fixed("it is a link or a file");
 /// reason: its lock is a link or a folder
 pub static LOCK_IS_NO_FILE: Text = Text::fixed("its lock is a link or a folder");
 
+/// reason: it has more than {max:plain} files
+pub fn more_files_than(max: u64) -> Text { Text::made(format!("it has more than {max} files")) }
+
 /// error: A name has 1 to {max:plain} characters, without / and \
 pub fn name_length(max: u64) -> Text { Text::made(format!("A name has 1 to {max} characters, without / and \\")) }
 
+/// reason: its name is not allowed
+pub static NAME_NOT_ALLOWED: Text = Text::fixed("its name is not allowed");
+
 /// error: There is a session {name} already
 pub fn name_taken(name: impl Display) -> Text { Text::made(format!("There is a session {name} already")) }
+
+/// reason: it was made by a newer version of bigjson
+pub static NEWER_VERSION: Text = Text::fixed("it was made by a newer version of bigjson");
+
+/// reason: it does not say its format
+pub static NO_FORMAT: Text = Text::fixed("it does not say its format");
+
+/// reason: it does not say where a file came from
+pub static NO_ORIGIN: Text = Text::fixed("it does not say where a file came from");
+
+/// reason: it has no key of its own
+pub static NO_OWN_KEY: Text = Text::fixed("it has no key of its own");
+
+/// reason: a file has no path, or two
+pub static NO_PATH_OR_TWO: Text = Text::fixed("a file has no path, or two");
+
+/// error: The session has no room for this name. Remove a file or a starred filter first.
+pub static NO_ROOM_FOR_NAME: Text = Text::fixed("The session has no room for this name. Remove a file or a starred filter first.");
+
+/// error: The session has no room for the stages of {lists:list} in {file}. They are gone when you close the file, leave the session or end bigjson.
+pub fn no_room_for_stages(file: impl Display, lists: u64) -> Text { let lists = format::counted(lists, "list", "lists"); Text::made(format!("The session has no room for the stages of {lists} in {file}. They are gone when you close the file, leave the session or end bigjson.")) }
 
 /// error: There is no such session
 pub static NO_SUCH_SESSION: Text = Text::fixed("There is no such session");
@@ -65,8 +98,44 @@ pub fn not_deleted(error: impl Display) -> Text { Text::made(format!("The sessio
 /// error: The session {name} cannot be locked: {error:system}
 pub fn not_locked(error: impl Display, name: impl Display) -> Text { Text::made(format!("The session {name} cannot be locked: {error}")) }
 
+/// reason: it is not a copy of bigjson
+pub static NOT_OWN_COPY: Text = Text::fixed("it is not a copy of bigjson");
+
+/// error: The session does not remember {name}: {reason:text}
+pub fn not_remembered(name: impl Display, reason: &Text) -> Text { Text::made(format!("The session does not remember {name}: {reason}")) }
+
+/// error: The session cannot be saved: {reason:system}
+pub fn not_saved(reason: impl Display) -> Text { Text::made(format!("The session cannot be saved: {reason}")) }
+
+/// reason: it is not UTF-8: {error:system}
+pub fn not_utf8(error: impl Display) -> Text { Text::made(format!("it is not UTF-8: {error}")) }
+
 /// error: The session {name} is open in another bigjson.
 pub fn open_elsewhere(name: impl Display) -> Text { Text::made(format!("The session {name} is open in another bigjson.")) }
 
+/// reason: its path is not a full one
+pub static PATH_NOT_FULL: Text = Text::fixed("its path is not a full one");
+
+/// reason: its path is not valid UTF-8
+pub static PATH_NOT_UTF8: Text = Text::fixed("its path is not valid UTF-8");
+
+/// reason: a session has room for {max:plain} MiB
+pub fn room_in_mib(max: u64) -> Text { Text::made(format!("a session has room for {max} MiB")) }
+
+/// reason: a session has room for {max:plain} values
+pub fn room_in_values(max: u64) -> Text { Text::made(format!("a session has room for {max} values")) }
+
+/// reason: two files have the same key
+pub static SAME_KEY: Text = Text::fixed("two files have the same key");
+
+/// reason: its filters and queries with a star take too much room
+pub static STARS_TOO_LARGE: Text = Text::fixed("its filters and queries with a star take too much room");
+
 /// reason: its state has more than {max:plain} MiB
 pub fn state_too_large(max: u64) -> Text { Text::made(format!("its state has more than {max} MiB")) }
+
+/// reason: a session has at most {max:plain} files
+pub fn too_many_files(max: u64) -> Text { Text::made(format!("a session has at most {max} files")) }
+
+/// reason: it has more than {max:plain} values
+pub fn too_many_values(max: u64) -> Text { Text::made(format!("it has more than {max} values")) }

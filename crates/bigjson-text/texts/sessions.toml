@@ -93,3 +93,98 @@ text = "a field is there twice"
 [copies_is_no_folder]
 kind = "reason"
 text = "its folder for copies is a link or a file"
+
+[no_room_for_name]
+kind = "error"
+code = "too_large"
+text = "The session has no room for this name. Remove a file or a starred filter first."
+
+[not_utf8]
+kind = "reason"
+text = "it is not UTF-8: {error:system}"
+
+[too_many_values]
+kind = "reason"
+text = "it has more than {max:plain} values"
+
+[newer_version]
+kind = "reason"
+text = "it was made by a newer version of bigjson"
+
+[no_format]
+kind = "reason"
+text = "it does not say its format"
+
+[name_not_allowed]
+kind = "reason"
+text = "its name is not allowed"
+
+[more_files_than]
+kind = "reason"
+text = "it has more than {max:plain} files"
+
+[same_key]
+kind = "reason"
+text = "two files have the same key"
+
+[foreign_copy_name]
+kind = "reason"
+text = "the name of a copy is not one of bigjson"
+
+[foreign_key]
+kind = "reason"
+text = "the key of a file is not one of bigjson"
+
+[no_path_or_two]
+kind = "reason"
+text = "a file has no path, or two"
+
+[no_origin]
+kind = "reason"
+text = "it does not say where a file came from"
+
+[room_in_mib]
+kind = "reason"
+text = "a session has room for {max:plain} MiB"
+
+[room_in_values]
+kind = "reason"
+text = "a session has room for {max:plain} values"
+
+[stars_too_large]
+kind = "reason"
+text = "its filters and queries with a star take too much room"
+
+[too_many_files]
+kind = "reason"
+text = "a session has at most {max:plain} files"
+
+[path_not_utf8]
+kind = "reason"
+text = "its path is not valid UTF-8"
+
+[path_not_full]
+kind = "reason"
+text = "its path is not a full one"
+
+[not_own_copy]
+kind = "reason"
+text = "it is not a copy of bigjson"
+
+[no_own_key]
+kind = "reason"
+text = "it has no key of its own"
+
+[not_remembered]
+kind = "error"
+text = "The session does not remember {name}: {reason:text}"
+
+[no_room_for_stages]
+kind = "error"
+code = "too_large"
+text = "The session has no room for the stages of {lists:list} in {file}. They are gone when you close the file, leave the session or end bigjson."
+
+[not_saved]
+kind = "error"
+code = "write_failed"
+text = "The session cannot be saved: {reason:system}"
