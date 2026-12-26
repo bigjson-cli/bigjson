@@ -22,3 +22,10 @@ The three points of the plan (the sentences that are said, how long "a moment" i
 - [x] 4. `feat: list the new keys`: `help.ts`, `help_dialog.toml`, `LISTED` in `web/e2e/keys.spec.ts` with a step for each. Tests: the count of keys in `help.test.ts`, `every shortcut`.
 - [x] 5. `test: hold the focus and Shift Enter in a browser`: `web/e2e/keys.spec.ts`. Tests: `a star keeps the focus`, `Shift Enter adds with and` (the history, the cheat sheet, the suggestions, "Filter by this"), `the drawer keeps the focus on a switch`. The first two needed no code. The third did: the drawer gives the focus to the records while they are hidden, so the data view takes it back when they are on the screen again (`dataview.ts`, with unit tests in `states.test.ts`); `drawers.ts` stays as it is.
 - [x] Each guard taken out once, all checks, the new end-to-end tests ten times, one push, report.
+
+## After the review
+
+- [x] A value picked by key comes into the view from above, below and beyond the edge, also when it is the last one and the key finds no next.
+- [x] It stays in sight when the width changes. A value picked by a click does not: the text is not moved for it.
+- [x] A value wider than the line is shown with its name, when that leaves it half of the line.
+- Not done: the first file opened with `Ctrl O` on an empty page leaves the focus on the page itself. The data view is not told when the dialog closes, so that belongs to the dialog.
