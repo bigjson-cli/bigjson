@@ -94,8 +94,11 @@ export async function saveFile(
   const { pending } = server;
   const overlay = pending.overlayOf(file);
   if (pending.count(file) === 0 && !target) {
-    const same = [...tab.views.values()].filter((view) => view.file === file);
-    return { ...factsOf(server, file), anchors: same.map((view) => sameAnchor(view)) };
+    // Nothing is written. For the pages it ends as every save does.
+    const anchors = anchorsIn(server, file, sameAnchor);
+    server.closeViews(file);
+    call.afterAnswer(() => tellDone(server, file, anchors));
+    return { ...factsOf(server, file), anchors: anchors.get(tab) ?? [] };
   }
 
   let stop = () => {};
@@ -148,23 +151,10 @@ export async function saveFile(
 
   // From here on nothing waits, so nobody sees a half of it.
   const moved = new Moved(overlay, root);
-  const anchors = new Map<DemoTab, Anchor[]>();
-  for (const one of server.tabs) {
-    const views = [...one.views.values()].filter((view) => view.file === file);
-    anchors.set(
-      one,
-      views.map((view) => moved.anchorOf(view)),
-    );
-  }
+  const anchors = anchorsIn(server, file, (view) => moved.anchorOf(view));
   server.takeSaved(file, root, target?.path ?? null, (path) => moved.pathOf(path));
   const tellAll = () => {
-    const { size } = file.info;
-    for (const one of server.tabs) {
-      const own = anchors.get(one) ?? [];
-      one.send({
-        ...{ ev: 'save.progress', file: file.info.id, written: size, total: size, done: true, anchors: own },
-      });
-    }
+    tellDone(server, file, anchors);
     server.tellFiles();
     server.fields.resume();
     pending.tellProfiles(file);
@@ -172,6 +162,25 @@ export async function saveFile(
   if (signal.aborted) tellAll();
   else call.afterAnswer(tellAll);
   return { ...factsOf(server, file), anchors: anchors.get(tab) ?? [] };
+}
+
+/** Where each view on a file leads after a save, for each tab. */
+function anchorsIn(server: DemoServer, file: DemoFile, anchorOf: (view: DemoView) => Anchor) {
+  return new Map<DemoTab, Anchor[]>(
+    [...server.tabs].map((tab) => [
+      tab,
+      [...tab.views.values()].filter((view) => view.file === file).map(anchorOf),
+    ]),
+  );
+}
+
+/** Every tab waits for this end of a save, whoever has asked for it. */
+function tellDone(server: DemoServer, file: DemoFile, anchors: ReadonlyMap<DemoTab, Anchor[]>): void {
+  const { id, size } = file.info;
+  for (const tab of server.tabs) {
+    const own = anchors.get(tab) ?? [];
+    tab.send({ ev: 'save.progress', file: id, written: size, total: size, done: true, anchors: own });
+  }
 }
 
 /** The records with their changes. Many are worked out in the pace of the event loop. */

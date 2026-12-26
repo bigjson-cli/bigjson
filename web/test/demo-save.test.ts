@@ -271,18 +271,55 @@ it('a save while the file is indexed', async () => {
   expect(await openFile(tab)).toMatchObject({ records: 3 });
 });
 
-it('a save of nothing writes nothing', async () => {
-  const { tab } = start();
+it('a save of nothing writes nothing, and ends in all tabs', async () => {
+  const { server, tab, other } = start();
   const [zero = '', one = ''] = await idsOf(tab);
   const view = await openView(tab);
   await tab.ask('view.hint', { view: view.id, anchor: one, keep: [zero] });
-  forget(tab);
+  forget(tab, other);
   const { anchors, file } = await save(tab);
   expect(anchors).toEqual([{ view: view.id, container: [], anchor: one, ids: { [zero]: zero } }]);
   expect(file).toEqual(await openFile(tab));
   await settle();
-  expect(tab.events).toEqual([]);
-  await tab.ask('view.hint', { view: view.id, anchor: null }); // it is still open
+  expect(tab.events).toEqual([expect.objectContaining({ ev: 'save.progress', done: true, anchors })]);
+  expect(other.events).toEqual([expect.objectContaining({ ev: 'save.progress', done: true, anchors: [] })]);
+  expect(server.file(1).rev).toBe(0);
+  // The views are gone, as after every save.
+  await expect(tab.ask('view.hint', { view: view.id, anchor: null })).rejects.toEqual(refusal('not_open'));
+});
+
+it('an answer is never older than an event before it', async () => {
+  const { server, tab, other } = start();
+  const [zero = '', one = ''] = await idsOf(tab);
+  let heard = 0;
+  let checked = 0;
+  other.transport.onMessage((message) => {
+    if ('ev' in message && message.ev === 'changes.updated') heard = message.rev;
+  });
+  const check = async () => {
+    await settle();
+    const { view } = await other.ask('view.open', { file: 1, container: [], spec: null });
+    const from = { fraction: 0 };
+    const window = await other.ask('view.window', { view: view.id, from, dir: 1, count: 1, inclusive: true });
+    const [first] = window.records;
+    const record = await other.ask('record.get', { file: 1, container: [], record: first?.id ?? '' });
+    const { rev } = await other.ask('change.list', { file: 1 });
+    expect([window.rev, record.rev, rev]).toEqual(Array(3).fill(server.file(1).rev));
+    expect(window.rev).toBeGreaterThanOrEqual(Math.max(1, heard));
+    checked += 1;
+  };
+  await remove(tab, one);
+  await check();
+  await tab.ask('change.undo', { file: 1 });
+  await check();
+  await add(tab, { kind: 'set', container: [], id: zero, path: ['n'], text: '5' });
+  await save(tab);
+  await check();
+  await tab.ask('file.reload', { file: 1 });
+  await check();
+  await tab.ask('save.as', { file: 1, path: '/c.jsonl' });
+  await check();
+  expect([heard, checked]).toEqual([3, 5]);
 });
 
 describe('a save fails where the test wants', () => {

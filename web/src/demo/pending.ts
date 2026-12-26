@@ -392,7 +392,7 @@ export class DemoPending {
     changes.list = removed.size > 0 ? changes.list.filter((one) => !removed.has(one)) : changes.list;
     const last = changes.list.at(-1)?.entry.seq ?? 0;
     const isInOrder = step.added.every(({ entry }) => entry.seq > last);
-    changes.list.push(...step.added);
+    for (const one of step.added) changes.list.push(one);
     if (!isInOrder) changes.list.sort((a, b) => a.entry.seq - b.entry.seq);
     changes.rows.clear();
     file.rev += 1;

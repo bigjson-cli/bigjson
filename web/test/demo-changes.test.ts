@@ -1113,6 +1113,10 @@ describe('limits are those of the program', () => {
     await tab.ask('change.undo', { file: 1 });
     await add(tab, { kind: 'delete', container: [], id });
     expect(server.pending.count(file)).toBe(PENDING_CHANGES);
+    // All of them go and come in one step.
+    await tab.ask('change.discard', { file: 1 });
+    await tab.ask('change.undo', { file: 1 });
+    expect(server.pending.count(file)).toBe(PENDING_CHANGES);
   }, 60_000);
 
   it('the bulk changes', async () => {
