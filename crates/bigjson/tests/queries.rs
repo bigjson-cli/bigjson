@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bigjson::server::testing::{
-    Clock, Gate, Hooks, PassGate, asked_previews, load, running_previews,
+    Clock, Gate, Hooks, PassGate, asked_previews, load, planned_exports, running_previews,
 };
 use bigjson_core::limits::{PREVIEW_TEXT_MAX_BYTES, QUERY_MAX_BYTES};
 use bigjson_core::path::{FieldPath, FieldStep};
@@ -844,6 +844,28 @@ fn an_analysis_of_a_query_leaves_the_filter_bar_alone() {
         assert_eq!(tab.answer(filter)["error"], json!(null));
         assert_eq!(tab.answer(query)["error"], json!(null));
     }
+}
+
+/// Exports have the threads that compile, and as many wait for one: with a query that takes
+/// long, since its pattern names all letters again and again.
+#[test]
+fn the_analysis_of_another_tab_does_not_wait() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(3), hooks());
+    let view = tab.view(&file);
+    let query = format!("$.filter(r => /{}/i.test(r.s))", "\\PL".repeat(2_700));
+    for n in 0..4 {
+        let path = format!("out/{n}");
+        tab.send("export", at(on(&view, "jsonl", &query), &path));
+    }
+    let running = server.running();
+    wait_until("four exports", || planned_exports(running) == 4);
+    let mut other = server.tab();
+    let answer = analyzed(&mut other, &file, json!([]), "$.map(r => r)", "jsonl");
+    assert_eq!(answer["error"], json!(null));
+    let fields = json!({ "file": file["id"], "container": [], "text": "n > 1", "cursor": 1 });
+    assert_eq!(other.ask("analyze", fields)["error"], json!(null));
+    // An analysis that waits for its turn behind them comes when three have ended.
+    assert!(planned_exports(running) >= 2);
 }
 
 /// A tab that reads nothing gets no more work done, and the others go on.

@@ -17,7 +17,7 @@ Looked at on `48b1104`: all five do. `keep_view` checks no length; nothing holds
 - **The analysis gets a place that is kept free**, and not a separate set of threads. There are three threads for texts in place of two, and what compiles for a view, an export or a preview takes at most two of them. So one is always left for what is being typed, and an analysis may still take the others when they are free: nobody waits longer than before. The most that can be compiled at once does not change; an analysis can come beside it.
 - **Places are counted in one semaphore, as before.** A compiling job first takes one of the two places for its kind, and then one of all. Whoever holds all places in a test still holds up everybody.
 - **A long query of a place is `bad_request`**, as the plan says: the page never sends one, since no export takes it. The words are those of every other query that is too long. The whole message is refused and nothing of it is kept.
-- **An entry above the limit of its history is left out when the settings are read**, so that it is neither sent, nor counted, nor taken into a new session. The next change writes the file without it. The log has one line for each run, although the file is read before every change.
+- **An entry above the limit of its history is left out when the settings are read**, so that it is neither sent, nor counted, nor taken into a new session. The next change of that history writes the file without it; a change of another setting leaves it there, as it leaves everything that this version does not understand. The log has one line for each run, although the file is read before every change.
 - **The end of the program is held at the gate of the disk** (`disk_gate`), and the clock of the session stands still: so the only writing of the use is the one at the end.
 - **Point 54, "time against limit".** Spec, section 12: "A preview answers after 2 seconds with what is there, and `end` is `time` then." So a preview whose time is up says `time`, also when its last output is there. The moment between the last output and the answer has no gate, so that guard cannot be reached through a request: it goes to p, as the plan says for such cases. The test holds a preview at a gate just before each of its two limits and shows both ends.
 
@@ -39,16 +39,15 @@ Looked at on `48b1104`: all five do. `keep_view` checks no length; nothing holds
 
 ## Task 4: point 10 (`src/server/work.rs`, `tests/queries.rs`)
 
-- [ ] added, in `work.rs`: `an_analysis_has_a_place_when_others_compile`: as many compiling jobs as may run are held at gates and more wait; an analysis of each kind ends
-- [ ] `few_conditions_are_read_at_once` (changed): compiling jobs of all kinds, and analyses, each up to their number
-- [ ] `the_analysis_of_another_tab_does_not_wait` (`tests/queries.rs`): exports with the largest queries take both threads for compiling, and others wait. The analysis of a second tab ends while all of them are at work
+- [ ] added, in `work.rs`: `an_analysis_has_a_place_when_others_compile`: as many compiling jobs as may run are held at gates and more wait, of views, exports and previews; an analysis of each kind ends, and none of those that wait has taken its place
+- [ ] `the_analysis_of_another_tab_does_not_wait` (`tests/queries.rs`): exports with the largest queries take both threads for compiling, and others wait. The analysis of a second tab ends before the exports have. No request leads to a gate in these threads, so here the queries themselves hold them, and what is looked at is the order of the ends
 - [ ] Commit `fix: keep a thread free for the analysis of a text`
 
 ## Task 5: point 54 (`crates/bigjson-core/tests/source.rs`, `tests/queries.rs`)
 
-- [ ] `a_file_shorter_than_the_part_has_grown`: 10 KiB that grow; whose first bytes change; whose old end changes. Grown; changed; changed
+- [ ] `a_file_shorter_than_the_part_has_grown`: 10 KiB that grow; whose first bytes change; whose old end changes. Grown; changed; changed. Added: the same with 64 KiB and with 192 KiB, where the two parts are different ones
 - [ ] `a_preview_says_what_ended_it`: held at a gate before output 20, and before record 1,000. The time ends the one, the limit the other
-- [ ] `a_large_view_is_counted_to_its_end`: chunks with more records than one page has, and a large record as the last of each. Every one is counted once, and none behind the last record of the preview; in lines and in an object
+- [ ] `a_large_view_is_counted_to_its_end`: chunks with more records than one page has, and a large record as the last of each. (More large records than one page has would be 64 GiB.) Every one is counted once, and none behind the last record of the preview; in lines and in an object
 - [ ] added: `a_document_that_grew_has_no_preview`: only lines may grow
 - [ ] Commit `test: hold the guards of previews and of files that grow`
 
