@@ -277,6 +277,7 @@ pub(super) fn made_through<O: Output>(
         desk: &desk,
         alone: &Mutex::new(()),
         long: &LongRecords::default(),
+        is_one_thread: threads.get() == 1,
     };
     match to {
         To::File { path, overwrite } => into_file(

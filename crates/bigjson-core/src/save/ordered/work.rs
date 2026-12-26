@@ -44,6 +44,8 @@ pub(super) struct Work<'a> {
     pub(super) alone: &'a Mutex<()>,
     /// The room for long records.
     pub(super) long: &'a LongRecords,
+    /// Whether there is only one thread.
+    pub(super) is_one_thread: bool,
 }
 
 /// The records of a chunk that are wanted.
@@ -108,7 +110,7 @@ impl Work<'_> {
 
     /// `false`: there was none left.
     fn next_chunk(&self) -> Result<bool, Error> {
-        let Some(index) = self.long.rest(|| self.desk.take())? else {
+        let Some(index) = self.wait(|| self.desk.take())? else {
             return Ok(false);
         };
         let Some(chunk) = self.wait_for(index)? else {
@@ -165,6 +167,17 @@ impl Work<'_> {
         match self.choice {
             Choice::Every => None,
             Choice::Matching { known, .. } => known,
+        }
+    }
+
+    /// Waits for the writer. The reader of an export can stop for hours, so when all threads
+    /// wait, the memory of the long records goes. A thread without others waits after each
+    /// chunk, mostly for a moment, and keeps its own: a piece of each kind at most.
+    fn wait<T>(&self, wait: impl FnOnce() -> T) -> T {
+        if self.is_one_thread {
+            wait()
+        } else {
+            self.long.rest(wait)
         }
     }
 
@@ -347,15 +360,14 @@ impl Work<'_> {
                 return walked;
             };
             // Once for a chunk at most: the first one does not come here.
-            self.long.rest(|| self.desk.wait_until_first(hand.chunk))?;
+            self.wait(|| self.desk.wait_until_first(hand.chunk))?;
             from = position;
         }
     }
 
     fn wait_if_full(&self, hand: &mut Hand) -> Result<(), Error> {
         if hand.is_full {
-            // The reader of an export can stop for hours.
-            self.long.rest(|| self.desk.wait_for_room(hand.chunk))?;
+            self.wait(|| self.desk.wait_for_room(hand.chunk))?;
             hand.is_full = false;
         }
         Ok(())

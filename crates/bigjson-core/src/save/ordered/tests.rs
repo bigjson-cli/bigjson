@@ -365,6 +365,7 @@ fn what_waits_takes_no_more_than_it_counts() {
             desk: &desk,
             alone: &Mutex::new(()),
             long: &LongRecords::default(),
+            is_one_thread: false,
         };
         work.run();
         let (mut length, mut capacity) = (0, 0);
@@ -421,6 +422,7 @@ fn threads_that_wait_keep_no_memory() {
             desk: &desk,
             alone: &Mutex::new(()),
             long: &long,
+            is_one_thread: false,
         };
         // Whatever fails here, the threads must end first.
         let is_idle = thread::scope(|scope| {
@@ -483,6 +485,7 @@ fn a_picked_record_has_the_memory_of_its_place() {
         desk: &desk,
         alone: &Mutex::new(()),
         long: &long,
+        is_one_thread: true,
     };
     // Nobody writes, so the thread stops when it wants the third chunk.
     thread::scope(|scope| {
@@ -497,4 +500,42 @@ fn a_picked_record_has_the_memory_of_its_place() {
         desk.end();
     });
     assert_eq!(*lock(&given), [(Use::Long, bytes)]);
+}
+
+/// It waits for the writer after each chunk, and its memory stays.
+#[test]
+fn one_thread_uses_its_memory_again() {
+    let text = ("x".repeat(5 << 20) + "\n").repeat(4);
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(text.into_bytes()), 0, None));
+    let cancel = Cancel::new();
+    let (desk, long) = (Desk::new(1, &cancel), LongRecords::default());
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: true,
+    };
+    let written = thread::scope(|scope| {
+        let _ends = super::EndsThreads(&desk);
+        scope.spawn(|| work.run());
+        let started = std::time::Instant::now();
+        let mut written = 0;
+        loop {
+            match desk.next().expect("nothing fails") {
+                Some(Next::Write(piece)) => written += piece.bytes.len(),
+                Some(Next::Chunk(_)) => {}
+                Some(Next::End) => break written,
+                None => thread::sleep(std::time::Duration::from_millis(1)),
+            }
+            assert!(started.elapsed() < PATIENCE, "the export does not end");
+        }
+    });
+    assert_eq!(written, 4);
+    // One for the part of a line, and one for the long line.
+    assert_eq!(long.made.load(Ordering::SeqCst), 2);
 }
