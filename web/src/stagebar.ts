@@ -3,7 +3,7 @@ import { cut } from './completion.ts';
 import { $, h } from './dom.ts';
 import { formatCount } from './format.ts';
 import { openMenu, type Popover } from './layers.ts';
-import type { StageId } from './protocol/index.ts';
+import type { Stage, StageId } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { labelOf, type Shown, wayTo } from './stages.ts';
 import { NARROW } from './topbar.ts';
@@ -12,6 +12,16 @@ import { NARROW } from './topbar.ts';
 const LABEL_SHOWN = 200;
 const TITLE_SHOWN = 1_000;
 
+/** What a reader takes for one sign: a letter with its accents, or a family that is one picture. */
+const signs = new Intl.Segmenter();
+
+/** As `cut`, but between two signs. A sign that is longer than all of it is cut through. */
+function cutSigns(text: string, length: number): string {
+  if (text.length <= length) return text;
+  const at = signs.segment(text).containing(length)?.index ?? 0;
+  return at > 0 ? `${text.slice(0, at)}…` : cut(text, length);
+}
+
 /**
  * A name or a filter as it stands on the page: cut, and without what is no sign there or
  * turns the direction of the text around it. The marks `U+061C`, `U+200E` and `U+200F`
@@ -19,9 +29,28 @@ const TITLE_SHOWN = 1_000;
  * in, so where a name stands in a sentence it is isolated from the rest of it.
  */
 export const shownText = (text: string, length: number): string =>
-  cut(text, length)
+  cutSigns(text, length)
     .replace(/[\t\n\r]/g, ' ')
     .replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]/gu, '\ufffd');
+
+/** A name of marks and spaces alone would be an empty place that nobody can see or click. */
+const isBlankName = ({ name }: Stage): boolean =>
+  name !== undefined && !/[^\s\p{Default_Ignorable_Code_Point}]/u.test(name);
+
+const unnamed = (stage: Stage): Stage => {
+  if (!isBlankName(stage)) return stage;
+  const { name: _, ...others } = stage;
+  return others;
+};
+
+/**
+ * `labelOf` as it stands on the page. A name with nothing to see counts as no name, here
+ * only: the stage keeps it.
+ */
+export function shownLabel(stages: readonly Stage[], stage: Stage, length: number, isInTree = false): string {
+  const seen = stages.some(isBlankName) ? stages.map(unnamed) : stages;
+  return shownText(labelOf(seen, unnamed(stage), isInTree), length);
+}
 
 /**
  * A key that is held presses nothing here again: what it presses changes something. A held
@@ -65,7 +94,7 @@ function partsOf(session: Session): Part[] {
     const title = one.rest ? `The rest of ${one.text}` : one.text;
     return {
       stage: one.id,
-      label: shownText(labelOf(stages, one), LABEL_SHOWN),
+      label: shownLabel(stages, one, LABEL_SHOWN),
       title: shownText(title, TITLE_SHOWN),
       count: '',
     };
@@ -228,7 +257,7 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
       place && stage
         ? [
             'Editing ',
-            h('bdi', {}, shownText(labelOf(place.stages, stage), LABEL_SHOWN)),
+            h('bdi', {}, shownLabel(place.stages, stage, LABEL_SHOWN)),
             ' · Enter changes it, Esc leaves it',
           ]
         : [];

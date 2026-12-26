@@ -5,8 +5,8 @@ import { formatCount, plural } from './format.ts';
 import { type Dialog, type MenuItem, openDialog, openMenu, type Popover } from './layers.ts';
 import type { StageId } from './protocol/index.ts';
 import type { Session } from './session.ts';
-import { focusView, noRepeats, shownText } from './stagebar.ts';
-import { belowOf, chainOf, labelOf, rowsOf, type Shown, wayTo } from './stages.ts';
+import { focusView, noRepeats, shownLabel, shownText } from './stagebar.ts';
+import { belowOf, chainOf, rowsOf, type Shown, wayTo } from './stages.ts';
 import { NARROW } from './topbar.ts';
 
 /** So much of a label and of a filter goes into an element: a filter can have 1 MiB. */
@@ -108,7 +108,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       if (isOpen === false) hidden = depth;
       const row: Row = {
         ...{ stage: stage.id, level: depth, isOpen, position: 1, size: 1 },
-        label: shownText(labelOf(stages, stage, true), LABEL_SHOWN),
+        label: shownLabel(stages, stage, LABEL_SHOWN, true),
         title: shownText(stage.rest ? `The rest of ${stage.text}` : stage.text, TITLE_SHOWN),
       };
       const parent = stage.parent ?? null;
@@ -300,10 +300,10 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     return wayTo(place.stages, id).some((one) => deleting.get(place)?.has(one.id));
   }
 
-  /** One request for each stage at a time. */
+  /** Both who call it have looked at `isGoing`: a delete of this tab cannot start in between. */
   function sendRemove(id: StageId): void {
     const { place } = session;
-    if (!place || isGoing(id)) return;
+    if (!place) return;
     const ids = deleting.get(place) ?? new Set();
     deleting.set(place, ids.add(id));
     void session.stages.remove(id).finally(() => ids.delete(id));
@@ -407,7 +407,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       write(said, count === 0 ? 'The file stays as it is.' : `${gone} The file stays as it is.`);
     };
     tell();
-    const label = shownText(labelOf(place.stages, stage), LABEL_SHOWN);
+    const label = shownLabel(place.stages, stage, LABEL_SHOWN);
     const dialog = openDialog({
       onClose: leaveShut,
       title: `Delete ${label}?`,

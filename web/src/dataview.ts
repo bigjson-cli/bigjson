@@ -11,8 +11,7 @@ import { numberText, renderLine } from './render.ts';
 import { Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
-import { shownText } from './stagebar.ts';
-import { labelOf } from './stages.ts';
+import { shownLabel } from './stagebar.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** Stands for a record in a container that has none, only an error row. */
@@ -395,7 +394,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   function tellEmptyStage({ stages, stage }: Place): void {
     const above = stages.find(({ id }) => id === stage)?.parent ?? null;
     const parent = stages.find(({ id }) => id === above);
-    const name = parent ? shownText(labelOf(stages, parent), LABEL_SHOWN) : 'All records';
+    const name = parent ? shownLabel(stages, parent, LABEL_SHOWN) : 'All records';
     const back = ['Back to ', h('bdi', {}, name)];
     tellInstead('No records are left at this stage', back, () => session.stages.show(above));
   }

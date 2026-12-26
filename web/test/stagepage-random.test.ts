@@ -367,8 +367,17 @@ class Run {
         row.querySelector('.twist'),
       ]) as HTMLElement;
       tell(`click ${part.className} of ${row.textContent}`);
-      // Focus alone opens nothing, and leaves open what is.
-      if (this.random(3) === 0) row.focus();
+      // Several choices in a row, so that chance alone would seldom make them: it is asked
+      // for here in one step, on any row but that of all records.
+      if (row.dataset.stage !== 'null' && this.random(4) === 0) {
+        tell(`and the rest of it`);
+        this.noteRow(row);
+        this.press(row.querySelector('.more') as HTMLElement);
+        this.noteOpened();
+        const items = [...(this.menu('More')?.querySelectorAll<HTMLElement>('.item') ?? [])];
+        const rest = items.find((one) => one.textContent === 'The rest');
+        if (rest) this.press(rest);
+      } else if (this.random(3) === 0) row.focus();
       else {
         this.noteRow(row);
         this.press(part);
