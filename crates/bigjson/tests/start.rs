@@ -15,7 +15,7 @@ use std::time::Instant;
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
-use bigjson_text::{copies, terminal};
+use bigjson_text::{copies, sessions, terminal};
 use serde_json::{Value, json};
 use support::http::send;
 use support::program::{Program, read_link, tab_at};
@@ -475,7 +475,7 @@ fn a_busy_session_ends_the_program() {
     let server = place.start(&args);
     let (code, out, errors) = Program::start(Place::new(), &args).end();
     assert_eq!((code, out.as_str()), (Some(1), ""));
-    assert_eq!(errors, "The session a b is open in another bigjson.");
+    assert_eq!(errors, sessions::open_elsewhere("a b").as_str());
     let (_, out, _) = Program::start(Place::new(), &["--session-dir", &folder, "--sessions"]).end();
     assert!(out.ends_with("  open in another bigjson"), "{out}");
     // Its end gives it back.
@@ -500,7 +500,10 @@ fn a_session_that_cannot_be_read_ends_the_program() {
     let program = Program::start(Arc::clone(&place), &["--session-dir", &file]);
     let (code, _, errors) = program.end();
     assert_eq!(code, Some(1));
-    assert!(errors.contains("cannot be used for sessions"), "{errors}");
+    // The folder, and what the system says about it, stand in two places of the message.
+    let around = sessions::folder_unusable("#", "#");
+    let part = around.as_str().split('#').nth(1).expect("a part");
+    assert!(errors.contains(part.trim_end_matches(": ")), "{errors}");
 }
 
 #[test]

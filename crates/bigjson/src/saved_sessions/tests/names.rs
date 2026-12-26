@@ -112,7 +112,7 @@ fn names_differ_only_by_more_than_case() {
         let failure = sessions.create("audit", State::default()).err();
         let failure = failure.expect("the name is taken");
         assert_eq!(failure.code, ErrorCode::Exists);
-        assert_eq!(failure.message, "There is a session audit already");
+        assert_eq!(failure.message, sessions::name_taken("audit").as_str());
         assert_eq!(sessions.find(" aUDIT "), Ok(Some(audit.clone())));
         assert_eq!(sessions.find("audits"), Ok(None));
 

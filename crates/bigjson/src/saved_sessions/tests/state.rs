@@ -375,10 +375,8 @@ fn a_relative_path_cannot_climb() {
     for path in paths {
         let entry = json!({"key": key(1).0, "path": path, "origin": {"from": "named"}});
         let message = assert_damaged(&place, format!("{}\n", one_file(entry)));
-        assert!(
-            message.starts_with("The session a cannot be read: "),
-            "{message}"
-        );
+        let begins = sessions::cannot_be_read("a", &Text::data(""));
+        assert!(message.starts_with(begins.as_str()), "{message}");
         // The same where nothing is opened from it.
         let mut state = small("a");
         state["view"]["active"] = json!(path);
