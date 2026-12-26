@@ -5,6 +5,7 @@
 
 use std::cell::OnceCell;
 
+use bigjson_text::{filter_bar, filters, queries};
 use memchr::memchr2;
 
 use super::super::hint::{FUNCTIONS, FunctionKind, METHODS, MethodKind, is_group, kinds};
@@ -471,7 +472,7 @@ impl<'a> Offers<'a> {
     fn queries(&mut self) {
         let first = self.profile.and_then(|profile| from_fields(profile).ok());
         if let Some(query) = first {
-            let label = "Start from the fields";
+            let label = queries::START_FROM_FIELDS.as_str();
             self.offer(CompletionKind::Query, label, || {
                 Offer::new(label, query, "")
             });
@@ -529,8 +530,8 @@ impl<'a> Offers<'a> {
     fn describe(&self, known: &Known) -> String {
         match known {
             Known::Nothing | Known::Unsure => String::new(),
-            Known::Object(_) => "obj".to_owned(),
-            Known::List(_) => "arr".to_owned(),
+            Known::Object(_) => filters::TYPE_OBJ.to_string(),
+            Known::List(_) => filters::TYPE_ARR.to_string(),
             Known::Field(node) => {
                 let field = self.finder.fields.and_then(|fields| fields.field(*node));
                 field.map_or_else(String::new, |field| {
@@ -592,10 +593,10 @@ impl<'a> Offers<'a> {
             for name in structure.names(arrow) {
                 if seen.insert(name.text) {
                     let detail = match name.role {
-                        Role::Record => "record",
-                        Role::Item => "item",
-                        Role::Position => "position",
-                        Role::Result => "result so far",
+                        Role::Record => queries::NAME_RECORD.as_str(),
+                        Role::Item => queries::NAME_ITEM.as_str(),
+                        Role::Position => queries::NAME_POSITION.as_str(),
+                        Role::Result => queries::NAME_RESULT.as_str(),
                     };
                     self.offer(CompletionKind::Field, name.text, || {
                         Offer::plain(name.text, detail)
@@ -608,9 +609,9 @@ impl<'a> Offers<'a> {
     /// The fields of the record itself, in the words of the filter bar.
     fn metas(&mut self) {
         for (name, detail) in [
-            ("$line", "record number"),
-            ("$bytes", "size of the record"),
-            ("$key", "name of the member"),
+            ("$line", filter_bar::RECORD_NUMBER.as_str()),
+            ("$bytes", filter_bar::SIZE_OF_RECORD.as_str()),
+            ("$key", filters::MEMBER_NAME.as_str()),
         ] {
             if name != "$key" || self.container == ContainerKind::Object {
                 self.offer(CompletionKind::Record, name, || Offer::plain(name, detail));
@@ -664,10 +665,10 @@ impl<'a> Offers<'a> {
             && self.typed.quote.is_none()
         {
             for (number, detail) in [
-                (&numbers.minimum, "minimum"),
-                (&numbers.median, "median"),
-                (&numbers.p95, "p95"),
-                (&numbers.maximum, "maximum"),
+                (&numbers.minimum, filters::MINIMUM.as_str()),
+                (&numbers.median, filters::MEDIAN.as_str()),
+                (&numbers.p95, filters::P95.as_str()),
+                (&numbers.maximum, filters::MAXIMUM.as_str()),
             ] {
                 self.number(number, detail);
             }

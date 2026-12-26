@@ -353,3 +353,34 @@ kind = "error"
 code = "query"
 where = "under the query field"
 text = 'Unknown type "{name}". Did you mean "{meant}"?'
+
+[history_full]
+kind = "error"
+code = "query"
+where = "when a query is used"
+text = "The query history is full. Remove a starred query first."
+
+[start_from_fields]
+kind = "label"
+where = "beside an offer of the completion"
+text = "Start from the fields"
+
+[name_record]
+kind = "part"
+where = "beside an offer of the completion"
+text = "record"
+
+[name_item]
+kind = "part"
+where = "beside an offer of the completion"
+text = "item"
+
+[name_position]
+kind = "part"
+where = "beside an offer of the completion"
+text = "position"
+
+[name_result]
+kind = "part"
+where = "beside an offer of the completion"
+text = "result so far"

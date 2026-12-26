@@ -16,6 +16,7 @@ use bigjson_core::limits::{
     TESTED_RECORD_MAX_BYTES,
 };
 use bigjson_core::profile::Profile;
+use bigjson_text::filters;
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, any_size, errors_in, field_files, fields, gated, index, listed, log, logs, of,
@@ -160,7 +161,7 @@ fn a_filter_that_is_too_long_is_refused() {
     let error = tab.answer(id);
     assert_eq!(
         (&error["code"], &error["message"]),
-        (&json!("filter"), &json!("This filter is too long"))
+        (&json!("filter"), &json!(filters::TOO_LONG.as_str()))
     );
     assert_eq!(load(server.running()).passes, 0);
     let view = tab.filter(&file, &too_long[..too_long.len() - 1]);
@@ -187,7 +188,6 @@ fn heavy(name: &str) -> String {
 
 #[test]
 fn heavy_filters_have_a_limit() {
-    const MESSAGE: &str = "The open filters need too much memory. Clear one of them first.";
     let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), Hooks::default());
     assert!(guessed_filter_bytes(&heavy("a"), pass_threads()) > GIB / 2);
     let mut other = server.tab();
@@ -196,17 +196,17 @@ fn heavy_filters_have_a_limit() {
         let id = tab.send("view.open", with_filter(&file, json!([]), text));
         tab.answer(id)["message"].clone()
     };
-    assert_eq!(refused(&mut other, &heavy("b")), MESSAGE);
+    assert_eq!(refused(&mut other, &heavy("b")), filters::NO_ROOM.as_str());
     // A small one is always allowed, and so is another view of the same.
     other.filter(&file, "n == 1");
     let same = other.filter(&file, &heavy("a"));
     // The page opens the new view before it closes the old one. But another tab
     // needs the old one here.
-    assert_eq!(refused(&mut tab, &heavy("b")), MESSAGE);
+    assert_eq!(refused(&mut tab, &heavy("b")), filters::NO_ROOM.as_str());
     other.ask("view.close", json!({ "view": same["id"] }));
     let second = tab.filter(&file, &heavy("b"));
     // The old one did not go.
-    assert_eq!(refused(&mut tab, &heavy("c")), MESSAGE);
+    assert_eq!(refused(&mut tab, &heavy("c")), filters::NO_ROOM.as_str());
     tab.ask("view.close", json!({ "view": first["id"] }));
     let third = tab.filter(&file, &heavy("c"));
     for view in [second, third] {
@@ -252,10 +252,7 @@ fn a_filter_that_is_too_heavy_is_not_compiled() {
     let id = tab.send("view.open", with_filter(&file, json!([]), &text));
     let answer = tab.answer(id);
     assert_eq!(answer["code"], "filter");
-    assert_eq!(
-        answer["message"],
-        "This filter needs too much memory. Use fewer or simpler regular expressions."
-    );
+    assert_eq!(answer["message"], filters::NEEDS_TOO_MUCH_MEMORY.as_str());
 }
 
 /// The number of matches is on screen, and stays there.

@@ -174,10 +174,7 @@ fn say_what_is_wrong() {
         .expect("it does not compile");
     assert_eq!(error.code(), ErrorCode::Regex);
     assert_eq!(error.span(), span(10, 17));
-    assert_eq!(
-        error.to_string(),
-        "Look-around such as (?=…) is not supported"
-    );
+    assert_eq!(error.to_string(), filters::LOOK_AROUND.as_str());
 }
 
 #[test]

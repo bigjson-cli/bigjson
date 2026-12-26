@@ -189,3 +189,9 @@ other = "The session has no room for the stages of {lists:plain} lists in {file}
 kind = "error"
 code = "write_failed"
 text = "The session cannot be saved: {reason:system}"
+
+[opened_meanwhile]
+kind = "error"
+code = "cancelled"
+where = "toast"
+text = "Another session was opened meanwhile, so this file was not opened"

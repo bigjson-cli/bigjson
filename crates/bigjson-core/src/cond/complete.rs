@@ -4,6 +4,8 @@
 
 use std::fmt::Write as _;
 
+use bigjson_text::{filter_bar, filters};
+
 use super::lexer::{
     Arithmetic, Keyword, Lexeme, Lexical, Reason, follows_is, tokens_without_patterns,
 };
@@ -684,7 +686,10 @@ impl<'a> Cursor<'a> {
     /// `and` and `or`, but only when something is typed: otherwise `Enter` shall
     /// apply the filter.
     fn connectors(&self) -> Vec<Completion> {
-        let words = [("and", "both must pass"), ("or", "either may pass")];
+        let words = [
+            ("and", filters::BOTH_MUST_PASS.as_str()),
+            ("or", filters::EITHER_MAY_PASS.as_str()),
+        ];
         words
             .into_iter()
             .filter(|(word, _)| !self.typed.is_empty() && self.continues(word))
@@ -734,8 +739,8 @@ impl<'a> Cursor<'a> {
             _ if expected.is_pattern => return Vec::new(),
             Subject::Meta(MetaField::Valid) => {
                 return vec![
-                    (Scalar::Boolean(false), "broken lines".to_owned()),
-                    (Scalar::Boolean(true), "readable records".to_owned()),
+                    (Scalar::Boolean(false), filter_bar::BROKEN_LINES.to_string()),
+                    (Scalar::Boolean(true), filters::READABLE_RECORDS.to_string()),
                 ];
             }
             Subject::Path(steps) => steps,
@@ -751,10 +756,10 @@ impl<'a> Cursor<'a> {
         {
             // Places to start from. They would be in the way of a typed number.
             return [
-                (&numbers.minimum, "minimum"),
-                (&numbers.median, "median"),
-                (&numbers.p95, "p95"),
-                (&numbers.maximum, "maximum"),
+                (&numbers.minimum, filters::MINIMUM.as_str()),
+                (&numbers.median, filters::MEDIAN.as_str()),
+                (&numbers.p95, filters::P95.as_str()),
+                (&numbers.maximum, filters::MAXIMUM.as_str()),
             ]
             .map(|(number, detail)| (Scalar::Number(number.clone()), detail.to_owned()))
             .into();
@@ -777,14 +782,14 @@ pub(crate) fn type_name(field: &Field) -> &'static str {
         .map(|(seen, _)| *seen)
         .filter(|seen| *seen != SeenType::Null);
     match (real.next(), real.next()) {
-        (Some(_), Some(_)) => "mix",
-        (Some(SeenType::String), None) => "str",
-        (Some(SeenType::Integer), None) => "int",
-        (Some(SeenType::Number), None) => "num",
-        (Some(SeenType::Boolean), None) => "bool",
-        (Some(SeenType::Array), None) => "arr",
-        (Some(SeenType::Object), None) => "obj",
-        _ => "null",
+        (Some(_), Some(_)) => filters::TYPE_MIX.as_str(),
+        (Some(SeenType::String), None) => filters::TYPE_STR.as_str(),
+        (Some(SeenType::Integer), None) => filters::TYPE_INT.as_str(),
+        (Some(SeenType::Number), None) => filters::TYPE_NUM.as_str(),
+        (Some(SeenType::Boolean), None) => filters::TYPE_BOOL.as_str(),
+        (Some(SeenType::Array), None) => filters::TYPE_ARR.as_str(),
+        (Some(SeenType::Object), None) => filters::TYPE_OBJ.as_str(),
+        _ => filters::TYPE_NULL.as_str(),
     }
 }
 
@@ -841,43 +846,43 @@ pub(crate) fn quoted(text: &str) -> String {
 
 fn function_detail(function: Function) -> &'static str {
     match function {
-        Function::Exists => "the field is present",
-        Function::Missing => "the field is absent",
-        Function::Len => "length of text, array, object",
-        Function::Type => "JSON type name",
-        Function::Lower => "text in lower case",
-        Function::Upper => "text in upper case",
-        Function::Any => "some element passes",
-        Function::All => "every element passes",
-        Function::Count => "how many elements pass",
+        Function::Exists => filters::FIELD_PRESENT.as_str(),
+        Function::Missing => filters::FIELD_ABSENT.as_str(),
+        Function::Len => filters::LENGTH_OF.as_str(),
+        Function::Type => filters::JSON_TYPE_NAME.as_str(),
+        Function::Lower => filters::LOWER_CASE.as_str(),
+        Function::Upper => filters::UPPER_CASE.as_str(),
+        Function::Any => filters::SOME_ELEMENT.as_str(),
+        Function::All => filters::EVERY_ELEMENT.as_str(),
+        Function::Count => filters::HOW_MANY_ELEMENTS.as_str(),
     }
 }
 
 fn meta_detail(field: MetaField) -> &'static str {
     match field {
-        MetaField::Line => "record number",
-        MetaField::Bytes => "size of the record",
-        MetaField::Valid => "false for broken lines",
-        MetaField::Raw => "the raw text",
-        MetaField::Key => "name of the member",
+        MetaField::Line => filter_bar::RECORD_NUMBER.as_str(),
+        MetaField::Bytes => filter_bar::SIZE_OF_RECORD.as_str(),
+        MetaField::Valid => filters::FALSE_FOR_BROKEN.as_str(),
+        MetaField::Raw => filter_bar::RAW_TEXT.as_str(),
+        MetaField::Key => filters::MEMBER_NAME.as_str(),
     }
 }
 
 fn operator_detail(operator: &str) -> &'static str {
     match operator {
-        "==" => "equals",
-        "!=" => "is not",
-        ">" => "greater than",
-        ">=" => "at least",
-        "<" => "less than",
-        "<=" => "at most",
-        "in" => "is one of",
-        "contains" => "holds",
-        "startswith" => "begins with",
-        "endswith" => "ends with",
-        "matches" => "regular expression",
-        "is" => "type or format",
-        "== null" => "is null",
+        "==" => filter_bar::EQUALS.as_str(),
+        "!=" => filters::OP_IS_NOT.as_str(),
+        ">" => filters::OP_GREATER.as_str(),
+        ">=" => filters::OP_AT_LEAST.as_str(),
+        "<" => filters::OP_LESS.as_str(),
+        "<=" => filters::OP_AT_MOST.as_str(),
+        "in" => filters::OP_IS_ONE_OF.as_str(),
+        "contains" => filters::OP_HOLDS.as_str(),
+        "startswith" => filters::OP_BEGINS_WITH.as_str(),
+        "endswith" => filters::OP_ENDS_WITH.as_str(),
+        "matches" => filter_bar::REGULAR_EXPRESSION.as_str(),
+        "is" => filters::OP_TYPE_OR_FORMAT.as_str(),
+        "== null" => filters::OP_IS_NULL.as_str(),
         _ => "",
     }
 }
@@ -1202,21 +1207,33 @@ mod tests {
         let details = |text: &str| -> Vec<String> {
             at_end(text).into_iter().map(|offer| offer.detail).collect()
         };
-        assert_eq!(details("lev"), ["str · 100%"]);
-        assert_eq!(details("lat"), ["mix · ≈>99.9%"]);
-        assert_eq!(details("cod"), ["int · ≈<0.1%"]);
+        assert_eq!(details("lev"), [format!("{} · 100%", filters::TYPE_STR)]);
+        assert_eq!(details("lat"), [format!("{} · ≈>99.9%", filters::TYPE_MIX)]);
+        assert_eq!(details("cod"), [format!("{} · ≈<0.1%", filters::TYPE_INT)]);
         assert_eq!(details("code == "), ["≈50%", "≈25%", "≈6.3%"]);
         assert_eq!(details("any(tags, . == "), ["≈150%"]);
         assert_eq!(
             details("latency > "),
-            ["minimum", "median", "p95", "maximum"]
+            [
+                &filters::MINIMUM,
+                &filters::MEDIAN,
+                &filters::P95,
+                &filters::MAXIMUM
+            ]
+            .map(|text| text.as_str())
         );
         assert_eq!(inserts("latency > "), ["-3", "40", "800", "9e3"]);
         assert!(details("latency > 4").is_empty());
-        assert_eq!(details("$valid == "), ["broken lines", "readable records"]);
+        assert_eq!(
+            details("$valid == "),
+            [
+                filter_bar::BROKEN_LINES.as_str(),
+                filters::READABLE_RECORDS.as_str()
+            ]
+        );
         assert_eq!(labels("$valid == "), ["false", "true"]);
         assert_eq!(details("level is em"), ["", ""], "email and empty");
-        assert_eq!(details("len"), ["length of text, array, object"]);
+        assert_eq!(details("len"), [filters::LENGTH_OF.as_str()]);
     }
 
     #[test]
@@ -1226,10 +1243,10 @@ mod tests {
             ..profile()
         };
         for (text, detail) in [
-            ("lev", "str · 100%"),
-            ("cod", "int · <0.1%"),
-            ("level == ", "91.4%"),
-            ("ok and us", "obj · 50%"),
+            ("lev", format!("{} · 100%", filters::TYPE_STR)),
+            ("cod", format!("{} · <0.1%", filters::TYPE_INT)),
+            ("level == ", "91.4%".to_owned()),
+            ("ok and us", format!("{} · 50%", filters::TYPE_OBJ)),
         ] {
             let offers = complete(text, ContainerKind::List, Some(&profile));
             assert_eq!(offers[0].detail, detail, "{text}");
@@ -1246,7 +1263,7 @@ mod tests {
         assert_eq!(object[..4], list);
         assert_eq!(
             (object[4].label.as_str(), object[4].detail.as_str()),
-            ("$key", "name of the member")
+            ("$key", filters::MEMBER_NAME.as_str())
         );
     }
 

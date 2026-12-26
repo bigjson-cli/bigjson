@@ -9,11 +9,12 @@ const { spawn } = require("node:child_process");
 const { closeSync, openSync } = require("node:fs");
 const { constants } = require("node:os");
 const path = require("node:path");
+const texts = require("./texts.js");
 
 const ISSUES = "https://github.com/nullseal/bigjson/issues";
 
 function fail(message) {
-	process.stderr.write(`bigjson: ${message}\n`);
+	process.stderr.write(`${message}\n`);
 	process.exit(1);
 }
 
@@ -35,10 +36,12 @@ function program() {
 	}
 	const platforms = names.map((entry) => entry.slice(entry.lastIndexOf("/") + 1)).join(", ");
 	return fail(
-		`there is no program for this system (${own}).\n` +
-			`Supported: ${platforms}.\n` +
-			"If yours is one of them, install again without --omit=optional.\n" +
-			`If it is not, please report it at ${ISSUES}`,
+		[
+			texts.noProgram(own),
+			texts.supported(platforms),
+			texts.installAgain(),
+			texts.reportIt(ISSUES),
+		].join("\n"),
 	);
 }
 
@@ -73,7 +76,7 @@ const listeners = passedOn.map((signal) => {
 	return [signal, listener];
 });
 
-child.on("error", (error) => fail(`cannot start the program: ${error.message}`));
+child.on("error", (error) => fail(texts.cannotStart(error.message)));
 
 child.on("exit", (code, signal) => {
 	for (const [name, listener] of listeners) {
