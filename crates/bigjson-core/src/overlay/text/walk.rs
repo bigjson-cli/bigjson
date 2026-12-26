@@ -773,6 +773,6 @@ mod tests {
             found.unwrap_or_else(|_| panic!("{record} is valid"))
         };
         assert_eq!(lengths(&format!("[{}[]]", "[],".repeat(1_000))), []);
-        assert_eq!(lengths("[[],[1,[]],[ ],[[]],[]]"), [(4, 2), (16, 1)]);
+        assert_eq!(lengths("[[],[1,[]],[ ],[[]],[]]"), [(4, 2), (15, 1)]);
     }
 }
