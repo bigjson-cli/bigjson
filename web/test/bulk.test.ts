@@ -1934,3 +1934,21 @@ it('the line about the stage cuts a long filter', async () => {
   $('bulk-edit').click();
   expect(dialog().querySelector('p.stage-line')?.textContent?.length).toBeLessThan(300);
 });
+
+it('the line about the filter of the bar is harmless, alone and cut', async () => {
+  const { session, dialog, click } = await exporting();
+  await click('Cancel');
+  const open = async (filter: string) => {
+    await session.setFilter(filter);
+    await until(() => session.place?.count?.done === true, 'the count');
+    $('bulk-edit').click();
+    const line = dialog().querySelector('p.where-line') as HTMLElement;
+    const said = [line.textContent, line.querySelector('bdi')?.textContent];
+    await click('Cancel');
+    return said;
+  };
+  const turned = await open('n != "\u202egnp.x"');
+  expect(turned).toEqual(['Where n != "\ufffdgnp.x"', 'n != "\ufffdgnp.x"']);
+  const [line] = await open(`n != "${'9'.repeat(5_000)}"`);
+  expect(line?.length).toBeLessThan(220);
+});

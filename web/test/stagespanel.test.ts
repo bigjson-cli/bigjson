@@ -5,6 +5,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { TabPlace } from '../src/files.ts';
 import type { StageChange } from '../src/protocol/index.ts';
+import { failure } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -529,7 +530,7 @@ describe('a key that is held, and two presses', () => {
   });
 
   it('nothing is done to a stage below one that is being deleted', async () => {
-    const { row, key, backend, dialog, place } = await show();
+    const { row, key, item, backend, dialog, place } = await show();
     backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
     row('service == "pay"').focus();
     await key('Delete');
@@ -537,8 +538,24 @@ describe('a key that is held, and two presses', () => {
     await settle();
     row('the rest').focus();
     for (const name of ['Delete', 'F2', 'e', 'Enter']) await key(name);
+    row('the rest').querySelector('button')?.click();
+    item('The rest').click();
+    await settle();
     expect(backend.count('stages.change')).toBe(1);
     expect([dialog(), place.editing, place.stage]).toEqual([null, null, null]);
+  });
+
+  it('a delete that was refused can be asked for again', async () => {
+    const { row, key, backend, place, session } = await show();
+    const notices: (string | null)[] = [];
+    session.on('notice', () => notices.push(session.notice));
+    backend.reply = ({ op }) => (op === 'stages.change' ? failure('stage_refused', 'Not now.') : undefined);
+    row('the rest').focus();
+    await key('Delete');
+    expect([notices, place.stages.length]).toEqual([['Not now.'], 5]);
+    backend.reply = () => undefined;
+    await key('Delete');
+    expect([backend.count('stages.change'), place.stages.length]).toEqual([2, 4]);
   });
 
   const theRest = async (page: Awaited<ReturnType<typeof show>>, label: string) => {
@@ -705,4 +722,44 @@ describe('names with marks of direction', () => {
     expect(title?.querySelector('bdi')?.textContent).toBe('errors');
     expect(title?.textContent).toBe('Delete errors?');
   });
+});
+
+describe('a label that can be seen and read', () => {
+  it('makes line breaks spaces and isolating marks harmless', async () => {
+    const { change, rows } = await show([{ kind: 'add', text: 'n\n>\r1' }]);
+    expect(rows()[1]?.querySelector('.label')?.textContent).toBe('n > 1');
+    await change({ kind: 'rename', stage: 1, name: 'a\u2066b\u2067c\u2068d\u2069e' });
+    expect(rows()[1]?.querySelector('.label')?.textContent).toBe('a\ufffdb\ufffdc\ufffdd\ufffde');
+  });
+
+  it('shows the filter where a name has nothing to see', async () => {
+    const { change, rows, row, key, dialog, session, place } = await show();
+    await change({ kind: 'rename', stage: 1, name: '\u200e\u200f\u061c' });
+    expect(rows()[1]?.querySelector('.label')?.textContent).toBe('level == "error"');
+    // Also in the name of a rest of it.
+    await change({ kind: 'rename', stage: 3, name: '\u200f' });
+    await session.stages.show(4);
+    await settle();
+    const chain = [...$('stage-chain').querySelectorAll('.label')].map(({ textContent }) => textContent);
+    expect(chain.slice(1)).toEqual(['level == "error"', 'service == "pay"', 'the rest of n > 10']);
+    row('level == "error"').focus();
+    await key('Delete');
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('Delete level == "error"?');
+    // The name itself is as it was.
+    expect(place.stages[0]?.name).toBe('\u200e\u200f\u061c');
+  });
+
+  // An "e" with an acute accent of its own, and a family of four that is one sign. `before`
+  // letters stand in front of it, so that the cut at 200 falls inside it.
+  for (const [what, sign, before] of [
+    ['a letter and its accent', 'e\u0301', 193],
+    ['a family', '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}\u200d\u{1f466}', 190],
+  ] as const) {
+    it(`is cut between signs, not inside ${what}`, async () => {
+      const { change, rows } = await show([{ kind: 'add', text: 'n > 1' }]);
+      const start = `n != "${'x'.repeat(before)}`;
+      await change({ kind: 'add', parent: 1, text: `${start}${sign}tail"` });
+      expect(rows()[2]?.querySelector('.label')?.textContent).toBe(`${start}…`);
+    });
+  }
 });

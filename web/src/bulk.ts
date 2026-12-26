@@ -18,8 +18,8 @@ import type {
 } from './protocol/index.ts';
 import { queryField } from './queryfield.ts';
 import { type ExportSettings, isQuery, type Session } from './session.ts';
-import { shownText } from './stagebar.ts';
-import { labelOf, wayTo } from './stages.ts';
+import { shownLabel, shownText } from './stagebar.ts';
+import { wayTo } from './stages.ts';
 
 /** The last part of a path, with either separator. */
 const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
@@ -207,7 +207,7 @@ async function openQueries(
   openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: 'Recent queries' });
 }
 
-/** So much of the label of a stage stands in the line about it, as in the chain. */
+/** So much of the label of a stage, and of the filter of the bar, stands at the top, as in the chain. */
 const LABEL_SHOWN = 200;
 
 /** What a preview of these settings is about. The mark for Excel is no part of it. */
@@ -237,7 +237,7 @@ function openExport(session: Session, place: Place): void {
   /** The way to the stage: `All records › errors › pay`. Each part is isolated from the others. */
   const way = [
     'All records',
-    ...wayTo(place.stages, place.stage).map((one) => shownText(labelOf(place.stages, one), LABEL_SHOWN)),
+    ...wayTo(place.stages, place.stage).map((one) => shownLabel(place.stages, one, LABEL_SHOWN)),
   ].flatMap((label, at) => [...(at > 0 ? [' › '] : []), h('bdi', {}, label)]);
   const { windows } = place;
   const isFiltered = place.filter !== null;
@@ -599,7 +599,9 @@ function openExport(session: Session, place: Place): void {
     'div.form',
     {},
     place.stage !== null ? h('p.where-line.stage-line', {}, 'In ', h('strong', {}, ...way)) : null,
-    filter ? h('p.where-line', {}, 'Where ', h('code', {}, filter)) : null,
+    filter
+      ? h('p.where-line', {}, 'Where ', h('code', {}, h('bdi', {}, shownText(filter, LABEL_SHOWN))))
+      : null,
     isFiltered ? null : h('p.where-line', {}, 'All records'),
     query.el,
     h('div.export-row', {}, field('Format', format)),

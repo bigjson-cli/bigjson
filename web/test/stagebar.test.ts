@@ -510,3 +510,16 @@ it('the line about an edit isolates the name', async () => {
   expect(chain.querySelector('[role="status"] bdi')?.textContent).toBe('odd == true');
   expect(editing()).toBe('Editing odd == true · Enter changes it, Esc leaves it');
 });
+
+it('the line about an edit is written only when it is another text', async () => {
+  const { make, session, chain, type } = await show();
+  await make('odd == true');
+  await session.stages.edit(1);
+  await settle();
+  const name = () => chain.querySelector('[role="status"] bdi');
+  const before = name();
+  expect(before).not.toBeNull();
+  type('n > 3');
+  await settle();
+  expect(name()).toBe(before);
+});
