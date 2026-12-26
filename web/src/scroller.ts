@@ -115,17 +115,20 @@ const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === u
 
 // ------------------------------------------------------- what is said of a line
 
+/** A key as it is heard. It can be an empty text. */
+const keyText = (key: string): string => shownText(key || '""', SAID);
+
 const recordText = ({ number, estimate, key }: ViewRecord): Text => {
   let record = reader.recordWithoutNumber;
   if (number !== null) record = reader.record(number);
   else if (estimate !== undefined) record = reader.aboutRecord(estimate);
-  return key === undefined ? record : reader.recordWithKey(shownText(key, SAID), record);
+  return key === undefined ? record : reader.recordWithKey(keyText(key), record);
 };
 
 /** A value in a record by its key, an item by its position, as in a path: `[0]`. */
 function nameText({ at: { step } }: Line): Text {
   if (typeof step === 'number') return data(pathText([step]));
-  return data(shownText(step || '""', SAID)); // a key can be an empty text
+  return data(keyText(step ?? ''));
 }
 
 /** The items or keys of a line that has some. `null`: not all of them are here. */
@@ -980,6 +983,7 @@ export class Scroller {
       lines.slice(0, lines.indexOf(line)).findLast((other) => other.isOpen && other.depth === depth) ?? null
     );
   }
+
   // ------------------------------------------------- for those who cannot see it
 
   /** Says what the current line is. Only a key asks for it: else a growing file would never be silent. */
