@@ -14,3 +14,13 @@ text = "The path is too long"
 kind = "error"
 code = "outside_root"
 text = "{path} is outside the folders given with --root"
+
+[no_json_files]
+kind = "error"
+code = "not_found"
+text = "No JSON or JSONL files in {path}"
+
+[not_a_folder]
+kind = "error"
+code = "not_found"
+text = "{path} is not a folder"

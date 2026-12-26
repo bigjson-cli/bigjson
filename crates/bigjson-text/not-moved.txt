@@ -22,7 +22,6 @@
 4 crates/bigjson-core/src/save/target.rs
 2 crates/bigjson-core/src/saved.rs
 2 crates/bigjson-core/src/source.rs
-2 crates/bigjson/src/browse/folder.rs
 2 crates/bigjson/src/browse/paths.rs
 13 crates/bigjson/src/browse/upload.rs
 56 crates/bigjson/src/cli.rs
