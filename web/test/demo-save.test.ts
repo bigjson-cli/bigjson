@@ -523,6 +523,28 @@ describe('a save takes its time', () => {
     expect(textsOf(await read(other))).toEqual(LINES.slice(1));
   });
 
+  it('is a question of its own when the session is left', async () => {
+    const step = new Stepper();
+    const { tab, other } = start({ saving: { steps: 1, step } }, [
+      fileOf(LINES),
+      { ...fileOf(LINES), name: 'b.jsonl' },
+    ]);
+    for (const file of [1, 2]) {
+      await tab.ask('change.add', {
+        file,
+        change: { kind: 'insert', container: [], after: null, text: '1' },
+      });
+    }
+    const leave = (force: boolean) => other.ask('session.create', { name: 'x', files: 'none', force });
+    await expect(leave(false)).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
+    const answer = expect(save(tab)).rejects.toEqual(refusal('cancelled'));
+    await settle();
+    await expect(leave(true)).rejects.toEqual(refusal('busy', expect.stringContaining('is being saved')));
+    // The changes of the other file were asked about before.
+    expect((await leave(true)).session).not.toBeNull();
+    await answer;
+  });
+
   it('is stopped when the session is left', async () => {
     const { tab, other, answer } = await saving();
     const leave = (force: boolean) => other.ask('session.open', { session: null, force });

@@ -16,6 +16,7 @@ import type {
 import type { IndexedContainer } from './fieldindexes.ts';
 import { Refusal } from './handler.ts';
 import { SESSION_INDEX_FILE_BYTES, SESSION_NAME_CHARS, SESSION_UNUSED_AGE } from './limits.ts';
+import { anExportRuns } from './pending.ts';
 import type { DemoServer, DemoTab } from './server.ts';
 
 /** A session that the demo server starts with. */
@@ -497,14 +498,13 @@ export class DemoSessions {
   }
 
   /**
-   * Before all files are closed: one question after the other, and a yes is for the last one.
+   * Before all files are closed: one question after the other, and each only once.
    * Without a tab nobody is asked about changes.
    */
   #leave(force: boolean, tab?: DemoTab): void {
     const { pending } = this.#server;
-    const isForExport = force && !(tab && pending.hasAsked(tab));
-    if (tab) pending.mayLeave(tab, force);
-    if (this.isExporting && !isForExport) throw new Refusal('busy', 'An export is running.');
+    if (tab) pending.mayLeave(tab, force, this.isExporting);
+    else if (this.isExporting && !force) throw anExportRuns();
     pending.stopSaves();
     this.isExporting = false;
   }

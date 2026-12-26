@@ -1225,9 +1225,22 @@ describe('drop is asked for', () => {
     await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
     await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
     // That yes was for the changes. They are still there.
-    await expect(leave(true)).rejects.toEqual(refusal('busy', 'An export is running.'));
+    const EXPORT = refusal('busy', 'An export is running.');
+    await expect(leave(true)).rejects.toEqual(EXPORT);
     expect((await tab.ask('hello', {})).files[0]?.pending).toBe(1);
+    // A change since then is a new question, but the one about the export was answered.
+    await add(tab, { kind: 'insert', container: [], after: null, text: '2' });
     await expect(leave(true)).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
+    expect((await leave(true)).session).toBeNull();
+  });
+
+  it('and each only once', async () => {
+    const { tab } = start([lines()], { sessions: [SESSION], exporting: true });
+    const leave = (force = false) => tab.ask('session.open', { session: null, force });
+    await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
+    await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
+    await expect(leave(true)).rejects.toEqual(refusal('busy', 'An export is running.'));
+    expect((await leave(true)).session).toBeNull();
   });
 });
 

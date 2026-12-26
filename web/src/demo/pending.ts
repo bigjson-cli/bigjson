@@ -143,7 +143,11 @@ interface Asked {
   /** The `rev` of each file with changes. */
   files: Map<FileId, number>;
   saves: Set<FileId>;
+  /** It was asked about the export that runs, too. */
+  isExport?: boolean;
 }
+
+export const anExportRuns = () => new Refusal('busy', 'An export is running.');
 
 export class DemoPending {
   readonly #server: DemoServer;
@@ -246,36 +250,37 @@ export class DemoPending {
   }
 
   /**
-   * Before all files are closed. `force` says yes to the question that this tab was asked, and
-   * to no other.
+   * Before all files are closed. `force` says yes to what this tab was asked, and to nothing
+   * else. What it has said yes to is not asked again while it is the same.
    */
-  mayLeave(tab: DemoTab, force: boolean): void {
+  mayLeave(tab: DemoTab, force: boolean, isExporting: boolean): void {
     const asked = this.#asked.get(tab);
+    // A yes to a later question is also one to those before it.
+    const known = force ? asked : undefined;
     const open = this.#server.files.map(({ id }) => this.#server.file(id));
     const saves = open.filter(({ saving }) => saving);
     const [save] = saves;
-    if (save && !(force && saves.every(({ info }) => asked?.saves.has(info.id)))) {
-      this.#asked.set(tab, { files: new Map(), saves: new Set(saves.map(({ info }) => info.id)) });
+    const all = new Set(saves.map(({ info }) => info.id));
+    if (save && !saves.every(({ info }) => known?.saves.has(info.id))) {
+      this.#asked.set(tab, { files: new Map(), ...known, saves: all });
       throw new Refusal('busy', editing.stopSaveAndSwitch(save.info.name));
     }
     const unsaved = open.filter((file) => !file.saving && this.count(file) > 0);
     const [first, ...others] = unsaved;
-    if (first && !(force && unsaved.every(({ info, rev }) => asked?.files.get(info.id) === rev))) {
-      this.#asked.set(tab, {
-        files: new Map(unsaved.map(({ info, rev }) => [info.id, rev])),
-        saves: new Set(saves.map(({ info }) => info.id)),
-      });
+    const revs = new Map(unsaved.map(({ info, rev }) => [info.id, rev]));
+    if (first && !unsaved.every(({ info, rev }) => known?.files.get(info.id) === rev)) {
+      this.#asked.set(tab, { ...known, files: revs, saves: all });
       const { name } = first.info;
       const text =
         others.length > 0 ? editing.discardAllAndSwitch(name, others.length) : editing.discardAndSwitch(name);
       throw new Refusal('busy', text);
     }
+    // Without another question before it, the yes of a page can only be for the export.
+    if (isExporting && !(force && (!asked || asked.isExport))) {
+      this.#asked.set(tab, { files: revs, saves: all, isExport: true });
+      throw anExportRuns();
+    }
     this.#asked.delete(tab);
-  }
-
-  /** Whether the last question to this tab was about changes or a save. */
-  hasAsked(tab: DemoTab): boolean {
-    return this.#asked.has(tab);
   }
 
   stopSaves(): void {
