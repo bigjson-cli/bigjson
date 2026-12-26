@@ -11,8 +11,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use bigjson_core::cond::Condition;
 use bigjson_core::limits::{GIB, MIB};
-use bigjson_text::Text;
-use bigjson_text::filters::{NEEDS_TOO_MUCH_MEMORY, NO_ROOM};
+use bigjson_text::{Text, filters};
 
 use super::guess::filter_bytes;
 use super::lock;
@@ -240,7 +239,7 @@ impl Limits {
         list: &List,
     ) -> Result<Option<Passed>, &'static Text> {
         if bytes > self.all {
-            return Err(&NEEDS_TOO_MUCH_MEMORY);
+            return Err(&filters::NEEDS_TOO_MUCH_MEMORY);
         }
         let replaced = [true, false].map(|is_open| uses.replaced(list, is_open));
         let others = uses.by_name.iter().filter(|(other, one)| {
@@ -259,7 +258,7 @@ impl Limits {
             return Ok(None);
         }
         if others + bytes > most {
-            return Err(&NO_ROOM);
+            return Err(&filters::NO_ROOM);
         }
         let [Some(open), Some(typed)] = replaced else {
             return Ok(None);
@@ -346,7 +345,7 @@ impl Room {
     pub fn place(&self, condition: Condition) -> Result<Placed, Failure> {
         let mut uses = lock(&self.conditions.uses);
         if uses.is_passed_by(&self.name) {
-            return Err(refused(&NO_ROOM));
+            return Err(refused(&filters::NO_ROOM));
         }
         let one = uses.by_name.get_mut(&self.name);
         let known = one.as_ref().and_then(|one| one.slot.upgrade());
@@ -496,7 +495,7 @@ mod tests {
     fn is_full<T>(opened: Result<T, String>) -> bool {
         opened
             .err()
-            .is_some_and(|message| message == NO_ROOM.as_str())
+            .is_some_and(|message| message == filters::NO_ROOM.as_str())
     }
 
     #[test]
@@ -564,7 +563,10 @@ mod tests {
         let _open = open(&all, "1", 60, list(1)).expect("the first");
         for tab in [1, 2] {
             let refused = open(&all, "2", 101, list(tab)).err();
-            assert_eq!(refused.expect("no room"), NEEDS_TOO_MUCH_MEMORY.as_str());
+            assert_eq!(
+                refused.expect("no room"),
+                filters::NEEDS_TOO_MUCH_MEMORY.as_str()
+            );
         }
     }
 
