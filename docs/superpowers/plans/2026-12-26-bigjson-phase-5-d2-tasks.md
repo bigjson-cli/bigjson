@@ -30,4 +30,4 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 ## At the end
 
 - [x] Take each guard out once and see a test fail
-- [ ] All checks, merge of `origin/main`, checks again, push once, report
+- [x] All checks, merge of `origin/main`, checks again, push once, report
