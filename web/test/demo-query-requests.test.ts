@@ -9,6 +9,7 @@ import { type ExportSettings, write } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { Completion, ContainerPath, Field, ValueType, ViewKind } from '../src/protocol/index.ts';
+import * as queries from '../src/texts/queries.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { cases } from './queries/cases.ts';
 import { fileOf } from './view.ts';
@@ -873,9 +874,9 @@ describe('the offers of the program', () => {
     const long = messageOf(`$.map(r => ${'n'.repeat(200_000)})`);
     expect(Array.from(long)).toHaveLength(299);
     expect(long).toMatch(/^Unknown name "nnn[^…]*…n*"\.$/);
-    expect(messageOf('$.map(r => \u0001)')).toBe('Unexpected "␁"');
-    expect(messageOf('$.map(r => \x7f)')).toBe('Unexpected "␡"');
-    expect(messageOf('$.map(r => \x85)')).toBe('Unexpected "\ufffd"');
+    expect(messageOf('$.map(r => \u0001)')).toBe(queries.unexpected('␁'));
+    expect(messageOf('$.map(r => \x7f)')).toBe(queries.unexpected('␡'));
+    expect(messageOf('$.map(r => \x85)')).toBe(queries.unexpected('\ufffd'));
   });
 });
 

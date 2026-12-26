@@ -15,6 +15,7 @@ import {
   write,
 } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
+import * as queries from '../src/texts/queries.ts';
 import { cases, type QueryCase, readSpec } from './queries/cases.ts';
 
 // As they are, and their calls are counted.
@@ -127,7 +128,11 @@ describe('reading', () => {
   });
 
   it('a slash behind a character that starts no token begins a pattern', () => {
-    expect(errorOf('$.map(r => `${# /`/}`)')).toEqual({ message: 'Unexpected "#"', start: 14, end: 15 });
+    expect(errorOf('$.map(r => `${# /`/}`)')).toEqual({
+      message: queries.unexpected('#'),
+      start: 14,
+      end: 15,
+    });
     // Behind anything else that cannot be read it divides.
     expect(errorOf('$.map(r => `${01 /`/}`)')?.message).toMatch(/^Missing closing/);
   });
@@ -168,7 +173,7 @@ describe('reading', () => {
     // It goes before what is wrong in it, and behind the number of patterns.
     expect(errorOf(query('('.repeat(8 * 1024 + 1), 'gg'))?.message).toBe(message);
     const seventeen = `$.map(r => [${'/a/.test(r), '.repeat(16)}/${'a'.repeat(9_000)}/.test(r)])`;
-    expect(errorOf(seventeen)?.message).toBe('This query has more than 16 regular expressions');
+    expect(errorOf(seventeen)?.message).toBe(queries.tooManyPatterns(16));
   });
 
   it('a long chain is flat', () => {
@@ -182,12 +187,12 @@ describe('reading', () => {
     const hyphen = (name: string) => ` for a name with a hyphen`.replace(/^/, ` Write ${name}`);
     const found = [
       // Two things that cannot be read: the one that starts first.
-      ['$.map(r => "a\\qb', 'Missing closing quote', 11, 16],
-      ['$.map(r => `a${ #', 'Missing closing "`"', 11, 17],
-      ['$.map(r => "a\\q" + #)', 'This text has an escape that is not known', 13, 15],
-      ['$.map(r => `a${"b\n}`)', 'A text in quotes ends with its line. Write \\n, or use backquotes', 15, 17],
+      ['$.map(r => "a\\qb', queries.missingQuote, 11, 16],
+      ['$.map(r => `a${ #', queries.missingBackquote, 11, 17],
+      ['$.map(r => "a\\q" + #)', queries.unknownEscape, 13, 15],
+      ['$.map(r => `a${"b\n}`)', queries.textEndsWithLine, 15, 17],
       // Numbers.
-      ['$.map(r => r.items.0.sku)', '"0.sku" is not a number. Write it as JSON does: 1, 0.5, 1e3', 19, 24],
+      ['$.map(r => r.items.0.sku)', queries.notANumber('0.sku'), 19, 24],
       // Words of functions.
       [
         '$.map(r => Number.isInteger(r.a))',
