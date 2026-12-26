@@ -4,11 +4,12 @@
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -44,7 +45,8 @@ pub struct Driven {
     /// Also the thread that reads writes: it answers a ping.
     writer: Arc<Mutex<TcpStream>>,
     inbox: Arc<Inbox>,
-    reader: Option<JoinHandle<()>>,
+    /// One reads, the other parses.
+    readers: Vec<JoinHandle<()>>,
     last_id: u64,
     /// The places of the messages that were given, in the order in which they were.
     given: Vec<usize>,
@@ -60,9 +62,39 @@ impl Driven {
     /// no event before that.
     ///
     /// The answer to `hello` is the message with `re` 1, and `after(0, …)` finds it.
+    ///
+    /// `program` must be the path of the program itself. A script around it, such as the
+    /// launcher of npm, would have its own memory measured, and would leave the program
+    /// running. On Linux one is refused; a compiled wrapper that starts another program is
+    /// not noticed. `data` cannot be empty: the program would use the folders of the user.
     pub fn start(program: &Path, args: &[&OsStr], data: &Path) -> Result<Self, Failed> {
+        Self::start_as(program, args, data, is_itself)
+    }
+
+    /// As `start`, and takes a script. For tests that need one in place of the program.
+    #[cfg(test)]
+    #[allow(dead_code, reason = "used by tests/drive.rs")]
+    pub fn start_script(script: &Path, args: &[&OsStr], data: &Path) -> Result<Self, Failed> {
+        Self::start_as(script, args, data, |_, _| true)
+    }
+
+    fn start_as(
+        program: &Path,
+        args: &[&OsStr],
+        data: &Path,
+        is_right: fn(&Path, u32) -> bool,
+    ) -> Result<Self, Failed> {
+        if data.as_os_str().is_empty() {
+            return Err(Failed("the folder for the data has no name".to_owned()));
+        }
         let began = Instant::now();
         let mut process = Process::start(program, args, data)?;
+        if !is_right(program, process.child.id()) {
+            return Err(Failed(format!(
+                "{} is not the program itself, but something that starts it",
+                program.display()
+            )));
+        }
         let link = process.link(ANSWER_TIME_MAX)?;
         let stream = connect(&link, ANSWER_TIME_MAX)?;
         let connection = stream.get_ref().try_clone();
@@ -72,20 +104,23 @@ impl Driven {
             .map_err(|error| Failed(format!("the connection cannot be used: {error}")))?;
         let writer = Arc::new(Mutex::new(writer));
         let inbox = Arc::new(Inbox::default());
-        let reader = {
-            let (inbox, writer) = (Arc::clone(&inbox), Arc::clone(&writer));
-            thread::spawn(move || {
-                let why = read_messages(stream, began, &inbox, &writer);
-                lock(&inbox.received).ended = Some(why);
-                inbox.changed.notify_all();
-            })
-        };
+        let (sender, frames) = channel();
+        let readers = vec![
+            thread::spawn({
+                let (inbox, writer) = (Arc::clone(&inbox), Arc::clone(&writer));
+                move || read_messages(stream, began, &inbox, &writer, &sender)
+            }),
+            thread::spawn({
+                let inbox = Arc::clone(&inbox);
+                move || parse_messages(&frames, &inbox)
+            }),
+        ];
         let mut driven = Self {
             process,
             connection,
             writer,
             inbox,
-            reader: Some(reader),
+            readers,
             last_id: 0,
             given: Vec::new(),
         };
@@ -175,9 +210,9 @@ impl Driven {
         }))
     }
 
-    /// How many messages have come so far, for `after`.
+    /// How many messages have come so far, for `after`. One that is still being parsed counts.
     pub fn mark(&self) -> usize {
-        lock(&self.inbox.received).messages.len()
+        self.inbox.arrived.load(Ordering::Acquire)
     }
 
     /// When this message came, from the start of the program.
@@ -202,9 +237,13 @@ impl Driven {
         memory_of(&fs::read_to_string(path).ok()?)
     }
 
-    /// The peak begins anew, at what the program holds now. Does nothing where it cannot.
-    pub fn forget_peak(&self) {
-        let _ = fs::write(format!("/proc/{}/clear_refs", self.process.child.id()), "5");
+    /// The peak begins anew, at what the program holds now. `false` where the system does
+    /// not do that, and when the program has ended: the peak is then still the old one.
+    #[must_use = "the peak can still be the old one"]
+    pub fn forget_peak(&self) -> bool {
+        let path = format!("/proc/{}/clear_refs", self.process.child.id());
+        // The system takes it for a program that has ended, too.
+        fs::write(path, "5").is_ok() && self.memory().is_some()
     }
 
     /// Asks it to end, and waits for that. When it had ended already, this tells how.
@@ -223,9 +262,9 @@ impl Driven {
 impl Drop for Driven {
     fn drop(&mut self) {
         self.process.kill();
-        // The thread reads until then.
+        // The threads go on until then.
         let _ = self.connection.shutdown(Shutdown::Both);
-        if let Some(reader) = self.reader.take() {
+        for reader in self.readers.drain(..) {
             let _ = reader.join();
         }
     }
@@ -253,11 +292,23 @@ fn memory_of(status: &str) -> Option<Memory> {
     })
 }
 
-/// Takes a file out of the memory of the system. `false` where that cannot be asked.
+/// Takes a file out of the memory of the system.
 ///
-/// The user must be allowed to write to the file, which stays as it is. A file system that
-/// is in memory itself keeps the file there, and this is `true` all the same.
+/// `true`: the system was asked, and then a byte at up to 16 places of the file, spread
+/// over all of it, was seen to come from the disk. After that the system was asked again,
+/// because these reads had brought some pages back. The places between them are not looked at.
+///
+/// `false`: that was not seen, so the file must be taken to be in memory. So it is for a
+/// file system in memory, on systems other than Linux, and where the system does not count
+/// what a thread reads from the disk.
+///
+/// The user must be allowed to write to the file, which stays as it is.
+#[must_use = "the file can still be in memory"]
 pub fn drop_from_memory(path: &Path) -> bool {
+    ask_to_drop(path) && comes_from_disk(path).unwrap_or(false) && ask_to_drop(path)
+}
+
+fn ask_to_drop(path: &Path) -> bool {
     // `dd` would make a file that is not there.
     if !path.is_file() {
         return false;
@@ -272,6 +323,32 @@ pub fn drop_from_memory(path: &Path) -> bool {
         .stderr(Stdio::null())
         .status();
     asked.is_ok_and(|status| status.success())
+}
+
+/// Whether each read at some places of the file goes to the disk. `None`: that is not known.
+fn comes_from_disk(path: &Path) -> Option<bool> {
+    const PLACES_MAX: u64 = 16;
+    // The system reads ahead. The next place must lie behind that.
+    const APART: u64 = 16 << 20;
+    // What this thread has made the disk read.
+    let read_so_far = || -> Option<u64> {
+        let numbers = fs::read_to_string("/proc/thread-self/io").ok()?;
+        let mut lines = numbers.lines();
+        let bytes = lines.find_map(|line| line.strip_prefix("read_bytes: "))?;
+        bytes.parse().ok()
+    };
+    let mut file = fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let places = size.div_ceil(APART).min(PLACES_MAX);
+    for place in 0..places {
+        let before = read_so_far()?;
+        file.seek(SeekFrom::Start(size / places * place)).ok()?;
+        file.read_exact(&mut [0]).ok()?;
+        if read_so_far()? == before {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 // ------------------------------------------------------------------ the process
@@ -414,6 +491,15 @@ impl Drop for Process {
     }
 }
 
+/// Whether the process runs this very file. For a script it is the shell that runs.
+/// `true` where the system does not tell, and for one that has ended already.
+fn is_itself(program: &Path, process: u32) -> bool {
+    match fs::read_link(format!("/proc/{process}/exe")) {
+        Ok(runs) => fs::canonicalize(program).is_ok_and(|program| program == runs),
+        Err(_) => true,
+    }
+}
+
 /// Sends what `Ctrl+C` sends. Through the shell, which has `kill` everywhere: the standard
 /// library can only end a program at once.
 #[cfg(unix)]
@@ -467,13 +553,15 @@ fn next_link(lines: &Receiver<String>, patience: Duration) -> Result<String, Rec
 
 #[derive(Default)]
 struct Inbox {
+    /// How many messages have come, those included that are not parsed yet.
+    arrived: AtomicUsize,
     received: Mutex<Received>,
     changed: Condvar,
 }
 
 #[derive(Default)]
 struct Received {
-    /// Every message that has come, and when.
+    /// Every message that was parsed, and when it came.
     messages: Vec<(Duration, Value)>,
     /// Why no more will come.
     ended: Option<&'static str>,
@@ -554,39 +642,67 @@ fn exchange(
     }
 }
 
-/// Puts every message into the inbox, until no more can come. Tells why.
+/// What the thread that reads hands to the one that parses.
+enum Frame {
+    /// A message, and when its last byte was here.
+    Message(Duration, Vec<u8>),
+    /// Nothing more will come, for this reason.
+    End(&'static str),
+}
+
+/// Reads until no more can come. It notes the times, so it never waits for a parser or for
+/// the lock of the messages: `after` holds that while it looks at them.
 fn read_messages(
     mut stream: BufReader<TcpStream>,
     began: Instant,
     inbox: &Inbox,
     writer: &Mutex<TcpStream>,
-) -> &'static str {
-    loop {
+    frames: &Sender<Frame>,
+) {
+    let why = loop {
         let Ok((first, bytes)) = read_frame(&mut stream) else {
-            return ENDED;
+            break ENDED;
         };
-        // Before anything is done with it: reading a long one takes a while.
         let came = began.elapsed();
         // The bit in front says that this is the last part of a message. bigjson sends
         // each message in one.
         match (first & 0x80 != 0, first & 0x0f) {
             (true, TEXT) => {
+                inbox.arrived.fetch_add(1, Ordering::Release);
+                if frames.send(Frame::Message(came, bytes)).is_err() {
+                    return;
+                }
+            }
+            (true, PING) => {
+                if write_frame(writer, PONG, &bytes).is_err() {
+                    break ENDED;
+                }
+            }
+            (true, PONG) => {}
+            (true, CLOSE) => break ENDED,
+            _ => break UNREADABLE,
+        }
+    };
+    let _ = frames.send(Frame::End(why));
+}
+
+/// Puts every message into the inbox, and at last why no more will come.
+fn parse_messages(frames: &Receiver<Frame>, inbox: &Inbox) {
+    let why = loop {
+        match frames.recv() {
+            Ok(Frame::Message(came, bytes)) => {
                 let Ok(message) = serde_json::from_slice(&bytes) else {
-                    return UNREADABLE;
+                    break UNREADABLE;
                 };
                 lock(&inbox.received).messages.push((came, message));
                 inbox.changed.notify_all();
             }
-            (true, PING) => {
-                if write_frame(writer, PONG, &bytes).is_err() {
-                    return ENDED;
-                }
-            }
-            (true, PONG) => {}
-            (true, CLOSE) => return ENDED,
-            _ => return UNREADABLE,
+            Ok(Frame::End(why)) => break why,
+            Err(_) => break ENDED,
         }
-    }
+    };
+    lock(&inbox.received).ended = Some(why);
+    inbox.changed.notify_all();
 }
 
 /// The first byte of a frame, and what it holds. A server masks nothing.
@@ -670,6 +786,28 @@ mod tests {
         let result = result.recv_timeout(Duration::from_secs(20));
         let Failed(words) = result.expect("an end").unwrap_err();
         assert!(words.contains("does not answer"), "{words}");
+    }
+
+    #[test]
+    fn a_connection_may_be_silent_for_any_time() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let link = format!("http://{}/?t=00", listener.local_addr().unwrap());
+        // Both are answered before they are asked: the system keeps what was written.
+        let server = thread::spawn(move || {
+            for answer in [
+                "HTTP/1.1 200 OK\r\nset-cookie: a=b\r\n\r\n",
+                "HTTP/1.1 101 Switching Protocols\r\n\r\n",
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.write_all(answer.as_bytes()).unwrap();
+                // Until the other side has gone.
+                let _ = stream.read_to_end(&mut Vec::new());
+            }
+        });
+        let stream = connect(&link, Duration::from_secs(20)).unwrap();
+        assert_eq!(stream.get_ref().read_timeout().unwrap(), None);
+        drop(stream);
+        server.join().unwrap();
     }
 
     #[cfg(unix)]

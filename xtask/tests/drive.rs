@@ -61,7 +61,7 @@ impl Stage {
     }
 
     fn start_with(&self, args: &[&OsStr]) -> Result<Driven, Failed> {
-        Driven::start(&self.path("program"), args, &self.path("data"))
+        Driven::start_script(&self.path("program"), args, &self.path("data"))
     }
 
     /// The process that the script has become.
@@ -120,10 +120,14 @@ fn with_script(lines: &str, test: impl FnOnce(&Stage) + Send + 'static) {
     }
 }
 
+fn release_program() -> PathBuf {
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap();
+    target.join("release").join("bigjson")
+}
+
 /// Runs a test with the real program, or says that it is skipped.
 fn with_program(test: impl FnOnce(&Stage) + Send + 'static) {
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap();
-    let program = target.join("release").join("bigjson");
+    let program = release_program();
     if program.is_file() {
         return with_script(&format!("exec {} \"$@\"", quoted(&program)), test);
     }
@@ -305,7 +309,7 @@ fn the_peak_can_be_forgotten() {
         // The profile may still have the record in its hands.
         let until = Instant::now() + PATIENCE;
         loop {
-            driven.forget_peak();
+            assert!(driven.forget_peak());
             let second = driven.memory().unwrap();
             assert!(second.peak <= first.peak, "{second:?} after {first:?}");
             if second.peak < first.peak - LONG as u64 / 2 {
@@ -313,6 +317,35 @@ fn the_peak_can_be_forgotten() {
             }
             assert!(Instant::now() < until, "still {second:?} after {first:?}");
             thread::sleep(Duration::from_millis(5));
+        }
+    });
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_peak_that_is_not_forgotten_is_told() {
+    with_program(|stage| {
+        let driven = stage.start().unwrap();
+        assert!(driven.forget_peak());
+        assert!(stage.signal("KILL"));
+        let until = Instant::now() + PATIENCE;
+        while driven.memory().is_some() {
+            assert!(Instant::now() < until, "it does not end");
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!driven.forget_peak());
+    });
+}
+
+#[test]
+fn the_program_itself_is_started() {
+    with_program(|stage| {
+        // Also through a link to it.
+        let link = stage.path("link");
+        std::os::unix::fs::symlink(release_program(), &link).unwrap();
+        for program in [release_program(), link] {
+            let driven = Driven::start(&program, &[], &stage.path("data")).unwrap();
+            assert!(driven.stop().unwrap().success());
         }
     });
 }
@@ -572,6 +605,57 @@ fn the_time_is_that_of_the_message() {
 }
 
 #[test]
+fn the_clock_begins_before_the_program() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    // The program itself takes so long, at the least, before it prints its link.
+    let script = format!("sleep 0.3\n{}", link_to(&listener));
+    thread::spawn(move || tick_and_answer(greet(&listener)));
+    with_script(&script, |stage| {
+        let mut driven = stage.start().unwrap();
+        let answer = driven.ask("a", json!({})).unwrap();
+        assert!(driven.came(&answer) >= Duration::from_millis(300));
+    });
+}
+
+/// Nothing that is done with a message makes the next one late: neither the parsing of a
+/// long one, nor `fits`, during which no message can be added.
+#[test]
+fn a_message_is_not_late_behind_another() {
+    let (go, wait) = channel();
+    let (tell, here) = channel();
+    let play = move |mut stream: TcpStream| {
+        wait.recv().unwrap();
+        say(
+            &mut stream,
+            &json!({ "ev": "long", "text": "x".repeat(1 << 20) }),
+        );
+        say(&mut stream, &json!({ "ev": "short" }));
+        // Answered by the thread that reads: then both have come.
+        say_frame(&mut stream, PING, b"");
+        assert_eq!(frame(&mut stream).0, PONG);
+        tell.send(()).unwrap();
+        let _ = stream.read(&mut [0]);
+    };
+    with_server(play, move |stage| {
+        let begun = Instant::now();
+        let mut driven = stage.start().unwrap();
+        let looked_until = Cell::new(None);
+        let hello = driven.after(0, "hello", PATIENCE, |_| {
+            go.send(()).unwrap();
+            let both = here.recv_timeout(PATIENCE);
+            both.expect("they come while a message is looked at");
+            looked_until.set(Some(begun.elapsed()));
+            true
+        });
+        hello.unwrap();
+        // They have come, whether they are parsed or not.
+        assert_eq!(driven.mark(), 3);
+        let short = driven.after(0, "short", PATIENCE, is_event("short"));
+        assert!(driven.came(&short.unwrap()) <= looked_until.get().unwrap());
+    });
+}
+
+#[test]
 fn equal_messages_have_their_own_times() {
     with_server(tick_and_answer, |stage| {
         let mut driven = stage.start().unwrap();
@@ -745,6 +829,26 @@ fn a_program_that_is_not_there_is_no_start() {
     assert!(words.contains("nobody"), "{words}");
 }
 
+#[test]
+fn a_folder_without_a_name_is_no_start() {
+    // The program would take it as none, and use the folders of the user.
+    with_script("exit 3", |stage| {
+        let words = refused(Driven::start(&stage.path("program"), &[], Path::new("")));
+        assert!(words.contains("folder"), "{words}");
+        assert!(!stage.path("pid").exists(), "nothing was started");
+    });
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_wrapper_is_no_start() {
+    with_script("exec sleep 600", |stage| {
+        let program = stage.path("program");
+        let words = refused(Driven::start(&program, &[], &stage.path("data")));
+        assert!(words.contains("not the program itself"), "{words}");
+    });
+}
+
 // -------------------------------------------------------------- files in memory
 
 #[test]
@@ -779,4 +883,19 @@ fn a_file_leaves_the_memory() {
     let nothing = folder.path().join("nothing");
     assert!(!drive::drop_from_memory(&nothing));
     assert!(!nothing.exists(), "no file is made");
+
+    // Nothing of an empty one can be in memory.
+    fs::write(&nothing, "").unwrap();
+    assert!(drive::drop_from_memory(&nothing));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_file_that_stays_in_memory_is_told() {
+    let Ok(folder) = tempfile::tempdir_in("/dev/shm") else {
+        return skip("there is no file system in memory");
+    };
+    let path = folder.path().join("file");
+    fs::write(&path, "x").unwrap();
+    assert!(!drive::drop_from_memory(&path));
 }
