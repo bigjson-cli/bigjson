@@ -6,6 +6,7 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
 import type { RequestMessage } from '../src/protocol/index.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
 import { until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
@@ -16,6 +17,8 @@ const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 
 afterEach(closePages);
 
+/** What stands between a count of matches and its share. */
+const MATCH = filterBar.matches(0, 0).replace(/^0/, '').replace(/0%$/, '');
 const input = () => $('query') as HTMLInputElement;
 const mirror = () => $('query-mirror');
 const pieces = () => [...mirror().children].map((span) => [span.textContent, span.className]);
@@ -92,10 +95,10 @@ it('enter applies', async () => {
   const { session } = await page([few()]);
   const setFilter = vi.spyOn(session, 'setFilter');
   type('level == "error"');
-  await until(() => text('filter-summary') === 'Enter to apply', 'the draft');
+  await until(() => text('filter-summary') === filterBar.enterToApply, 'the draft');
   press('Enter', input());
   expect(setFilter).toHaveBeenCalledExactlyOnceWith('level == "error"');
-  await until(() => /match · /.test(text('filter-summary')), 'the count');
+  await until(() => text('filter-summary').includes(MATCH), 'the count');
   expect(session.place?.filter?.text).toBe('level == "error"');
 });
 
@@ -124,7 +127,7 @@ it('an error in the middle is told at once', async () => {
   await page();
   type('a === 1');
   await until(() => message() !== '', 'the message');
-  const column = Number(/ \(column (\d+)\)$/.exec(message())?.[1]);
+  const column = [...message()].findIndex((_, at) => message().endsWith(filterBar.atColumn(at, '')));
   // The third `=` is the wrong one.
   expect(column).toBe('a === 1'.indexOf('=') + 3);
   expect(isRed()).toBe(true);
@@ -149,7 +152,7 @@ it('an unfinished text has patience', async () => {
   await vi.advanceTimersByTimeAsync(799);
   expect(message()).toBe('');
   await vi.advanceTimersByTimeAsync(1);
-  expect(message()).toMatch(/ \(column 9\)$/);
+  expect(message().endsWith(filterBar.atColumn(9, ''))).toBe(true);
   expect(isRed()).toBe(true);
 
   // While the completion list is open, the wait begins again.
@@ -160,10 +163,10 @@ it('an unfinished text has patience', async () => {
   await turns();
   expect(input().getAttribute('aria-expanded')).toBe('true');
   await vi.advanceTimersByTimeAsync(2_000);
-  expect(message()).toMatch(/ \(column 9\)$/); // the earlier one stays
+  expect(message().endsWith(filterBar.atColumn(9, ''))).toBe(true); // the earlier one stays
   press('Escape', input());
   await vi.advanceTimersByTimeAsync(800);
-  expect(message()).toMatch(/ \(column 10\)$/);
+  expect(message().endsWith(filterBar.atColumn(10, ''))).toBe(true);
   expect(backend.count('analyze')).toBeGreaterThan(0);
 });
 
@@ -173,13 +176,13 @@ it('leaving or enter ends the patience', async () => {
   await until(() => wrong() === '==', 'the underline');
   expect(message()).toBe('');
   input().blur();
-  expect(message()).toMatch(/ \(column 9\)$/);
+  expect(message().endsWith(filterBar.atColumn(9, ''))).toBe(true);
 
   type('status ==');
   await until(() => wrong() === '==' && mirror().textContent === 'status ==', 'the underline');
   press('Escape', input());
   press('Enter', input());
-  await until(() => message().endsWith('(column 10)'), 'the message');
+  await until(() => message().endsWith(filterBar.atColumn(10, '')), 'the message');
 });
 
 it('escape goes back in three steps', async () => {
@@ -242,15 +245,15 @@ it('the summary', async () => {
   const { session } = await page([sample], { filtering: { records: 1_000, step: stepper } });
   type('odd == true');
   press('Enter', input());
-  await until(() => text('filter-summary') === '0 so far', 'the first count');
+  await until(() => text('filter-summary') === filterBar.soFar(0), 'the first count');
   stepper.next();
-  await until(() => text('filter-summary') === '500 so far', 'the second count');
+  await until(() => text('filter-summary') === filterBar.soFar(500), 'the second count');
   session.stopCount();
   await until(() => text('filter-summary') === '', 'the stopped count');
   session.tryAgain();
   await until(() => {
     stepper.next();
-    return text('filter-summary') === '2,000 match · 50%';
+    return text('filter-summary') === filterBar.matches(2000, 0.5);
   }, 'the last count');
 });
 
@@ -273,7 +276,7 @@ it('a slash focuses the filter', async () => {
 it('the bar works in an object container', async () => {
   await page([events]);
   const placeholder = input().placeholder;
-  expect(placeholder).toBe('Filter records, e.g. level == "error" and latency_ms > 500');
+  expect(placeholder).toBe(filterBar.placeholder);
   closePages();
   const { session } = await page([orders]);
   expect(session.place?.windows?.view.kind).toBe('object');
@@ -308,7 +311,7 @@ it('a refusal of another kind is shown', async () => {
   expect(toasts()).toEqual([]);
   expect(isRed()).toBe(true);
   expect(input().value).toBe('level == "warn"');
-  expect(text('filter-summary')).toBe('Enter to apply');
+  expect(text('filter-summary')).toBe(filterBar.enterToApply);
   expect($('viewport').classList.contains('stale')).toBe(true);
   expect(session.place?.filter).toBeNull();
   type('level == "warn" ');
@@ -324,7 +327,7 @@ it('a text that was not applied stays', async () => {
   press('Enter', input());
   await settle();
   expect(input().value).toBe('level == "warn"');
-  expect(text('filter-summary')).toBe('Enter to apply');
+  expect(text('filter-summary')).toBe(filterBar.enterToApply);
   expect(session.place?.filter).toBeNull();
 });
 
@@ -363,7 +366,7 @@ const applied = (session: Awaited<ReturnType<typeof page>>['session'], filter: s
 
 async function openHistory(): Promise<HTMLElement> {
   $('filter-history').click();
-  await until(() => popover()?.getAttribute('aria-label') === 'Recent filters', 'the history');
+  await until(() => popover()?.getAttribute('aria-label') === filterBar.recentFilters, 'the history');
   return popover() as HTMLElement;
 }
 
@@ -385,8 +388,8 @@ it('the history has stars first', async () => {
   await openHistory();
   expect(entries()).toEqual(['level == "a"', 'level == "c"', 'level == "b"']);
   expect(star(0).getAttribute('aria-pressed')).toBe('true');
-  expect(star(0).getAttribute('aria-label')).toBe('Remove star');
-  expect(star(1).getAttribute('aria-label')).toBe('Star');
+  expect(star(0).getAttribute('aria-label')).toBe(filterBar.removeStar);
+  expect(star(1).getAttribute('aria-label')).toBe(filterBar.star);
 });
 
 it('the history is asked for each time', async () => {
@@ -453,17 +456,17 @@ it('clear history keeps the stars', async () => {
   const { session } = await withHistory();
   await session.star('level == "b"', true);
   const shown = await openHistory();
-  button('Clear history', shown).click();
+  button(filterBar.clearHistory, shown).click();
   await until(() => entries().length === 1, 'the cleared history');
   expect(entries()).toEqual(['level == "b"']);
   // Nothing is left that could be cleared.
-  expect(shown.textContent).not.toContain('Clear history');
+  expect(shown.textContent).not.toContain(filterBar.clearHistory);
 });
 
 it('an empty history says so', async () => {
   await page([few()]);
   const shown = await openHistory();
-  expect(shown.textContent).toBe('Filters you use appear here.');
+  expect(shown.textContent).toBe(filterBar.historyEmpty);
 });
 
 it('a long entry is cut in the list and used whole', async () => {
@@ -485,15 +488,15 @@ it('every example is a condition', async () => {
     examples: [...section.querySelectorAll('code')].map((code) => code.textContent ?? ''),
   }));
   expect(groups.map((group) => group.title)).toEqual([
-    'Compare',
-    'Text',
-    'Sets',
-    'Existence and types',
-    'Formats',
-    'Arrays',
-    'Combine',
-    'Record info',
-    'Calculate and names',
+    filterBar.compare,
+    filterBar.textGroup,
+    filterBar.sets,
+    filterBar.existenceAndTypes,
+    filterBar.formats,
+    filterBar.arrays,
+    filterBar.combine,
+    filterBar.recordInfo,
+    filterBar.calculateAndNames,
   ]);
   // The demo knows no arithmetic: that cannot be asked there.
   const product = groups.pop()?.examples;
@@ -512,7 +515,7 @@ it('a count that broke is not shown as running', async () => {
   const sample = fileOf(Array.from({ length: 4_000 }, (_, n) => JSON.stringify({ n })));
   const { backend, session } = await page([sample], { filtering: { records: 1_000, step: stepper } });
   await session.setFilter('n > 5');
-  await until(() => text('filter-summary') === '0 so far', 'the first count');
+  await until(() => text('filter-summary') === filterBar.soFar(0), 'the first count');
   const view = session.place?.windows?.view.id;
   backend.push({ ev: 'error', code: 'internal', message: 'Something went wrong while filtering', view });
   await until(() => session.place?.isBroken === true, 'the fault');
@@ -589,7 +592,10 @@ it('colours come back after a reconnect', async () => {
   type('level == "x"');
   press('Enter', input());
   // The session may say why this `Enter` did nothing; the error of the text before goes.
-  await until(() => !message().includes('(column'), 'the old message to go');
+  await until(
+    () => !message().includes(filterBar.atColumn(0, '').split('0')[0] as string),
+    'the old message to go',
+  );
   await coloured(); // by itself, once the connection is back
   press('Enter', input());
   await until(() => session.place?.filter?.text === 'level == "x"', 'the filter');
@@ -768,13 +774,16 @@ it('the summary says that a filter is being applied', async () => {
   backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
   type('level == "warn"');
   press('Enter', input());
-  expect(text('filter-summary')).toBe('applying…');
+  expect(text('filter-summary')).toBe(filterBar.applying);
   type('level == "warn" or $line == 1');
-  expect(text('filter-summary')).toBe('Enter to apply');
+  expect(text('filter-summary')).toBe(filterBar.enterToApply);
   type('level == "warn"');
-  expect(text('filter-summary')).toBe('applying…');
+  expect(text('filter-summary')).toBe(filterBar.applying);
   backend.release();
-  await until(() => /so far|match/.test(text('filter-summary')), 'the count');
+  await until(
+    () => [filterBar.soFar(0).slice(1), MATCH].some((part) => text('filter-summary').includes(part)),
+    'the count',
+  );
 });
 
 /** `Enter` on a text while the server does not answer, then `Esc`. */
