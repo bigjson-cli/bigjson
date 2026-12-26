@@ -2,37 +2,50 @@
 //! changes"). Nothing here knows a file. A text is never written anew: each edit is a list
 //! of splices, and what they do not name stays byte for byte.
 
+use std::fmt::Write as _;
+
 use crate::cancel::Cancel;
 use crate::error::Error;
 use crate::overlay::Splice;
 use crate::path::FieldPath;
 use crate::scan::JsonError;
 
-/// What is done to the values that a path leads to.
+mod style;
+mod walk;
+
+/// What is done to the values that a path leads to. When a name occurs more than once in an
+/// object, a path leads to the last member with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act<'a> {
     /// Puts this JSON in their place. A member that is not there is added at the end of
-    /// its object, if there is one.
+    /// its object, if there is one, spaced like the member before it. A value that differs
+    /// only in spacing stays.
     Set(&'a [u8]),
-    /// Takes the member out. An item of an array stays.
+    /// Takes the member out, and the hidden ones with its name: the path leads to nothing
+    /// then. An item of an array stays.
     Remove,
-    /// Gives the member this name, unescaped. Another member with it goes.
+    /// Gives the member this name, unescaped. Other members with it go, and so do the hidden
+    /// ones with the old name.
     Rename(&'a str),
 }
 
 /// What a bulk change does to one record. No splice when it changes nothing: also for a
-/// text that is not one valid JSON value.
+/// text that is not one valid JSON value. The splices come in the order of the text and do
+/// not overlap.
 ///
 /// # Errors
 ///
-/// [`Error::Cancelled`].
+/// [`Error::Cancelled`]. [`Error::TooLarge`] when it takes more than
+/// [`CURRENT_SPLICES_MAX`](crate::limits::CURRENT_SPLICES_MAX) splices, or when the different
+/// texts of added members take more than
+/// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES).
 pub fn act(
-    _record: &[u8],
-    _path: &FieldPath,
-    _act: Act<'_>,
-    _cancel: &Cancel,
+    record: &[u8],
+    path: &FieldPath,
+    act: Act<'_>,
+    cancel: &Cancel,
 ) -> Result<Vec<Splice>, Error> {
-    Err(Error::Fault)
+    walk::splices(record, &path.0, act, &mut |_| cancel.is_cancelled())
 }
 
 /// How a text is spaced.
@@ -75,11 +88,29 @@ pub fn respaced(text: &str, _style: &Style) -> Result<Vec<u8>, JsonError> {
 /// Whether two valid texts differ in nothing but white space outside strings.
 #[must_use]
 pub fn is_same_but_for_space(one: &[u8], other: &[u8]) -> bool {
-    one == other
+    style::is_same_but_for_space(one, other)
 }
 
-/// A name as JSON text with its quotes.
+/// A name as JSON text with its quotes. Only what JSON does not allow in a text is escaped.
 #[must_use]
 pub fn name_text(name: &str) -> String {
-    format!("\"{name}\"")
+    let mut text = String::with_capacity(name.len() + 2);
+    text.push('"');
+    for character in name.chars() {
+        match character {
+            '"' => text.push_str("\\\""),
+            '\\' => text.push_str("\\\\"),
+            '\u{8}' => text.push_str("\\b"),
+            '\u{c}' => text.push_str("\\f"),
+            '\n' => text.push_str("\\n"),
+            '\r' => text.push_str("\\r"),
+            '\t' => text.push_str("\\t"),
+            control @ ..' ' => {
+                let _ = write!(text, "\\u{:04x}", u32::from(control));
+            }
+            other => text.push(other),
+        }
+    }
+    text.push('"');
+    text
 }

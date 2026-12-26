@@ -11,7 +11,16 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use bigjson_core::cancel::Cancel;
+use bigjson_core::cond::field_path;
+use bigjson_core::error::Error;
+use bigjson_core::limits::{CURRENT_SPLICES_MAX, TESTED_RECORD_MAX_BYTES};
+use bigjson_core::overlay::Splice;
+use bigjson_core::overlay::text::{Act, act, name_text};
+use bigjson_core::path::{FieldPath, FieldStep};
+use bigjson_core::scan::decode_string;
 use serde_json::Value;
 
 fn cases() -> Vec<Value> {
@@ -74,4 +83,219 @@ fn every_case_is_in_a_known_form() {
     }
     assert_eq!(groups, GROUPS.map(str::to_owned).into());
     assert!(names.len() >= 130, "{}", names.len());
+}
+
+/// The record with its splices.
+fn written_out(record: &[u8], splices: &[Splice]) -> Vec<u8> {
+    let (mut text, mut at) = (Vec::new(), 0);
+    for splice in splices {
+        let span = splice.span.range();
+        text.extend_from_slice(&record[at..span.start]);
+        text.extend_from_slice(&splice.text);
+        at = span.end;
+    }
+    text.extend_from_slice(&record[at..]);
+    text
+}
+
+fn path(text: &str) -> FieldPath {
+    field_path(text).unwrap_or_else(|error| panic!("{text}: {error}"))
+}
+
+fn acted(record: &str, at: &str, what: Act<'_>) -> Result<Vec<Splice>, Error> {
+    act(record.as_bytes(), &path(at), what, &Cancel::new())
+}
+
+/// Runs the cases of a group and says all that are wrong.
+fn run(group: &str) {
+    let mut wrong = String::new();
+    let mut count = 0;
+    for case in cases() {
+        let text = |key: &str| case[key].as_str().expect("a text");
+        let Some(name) = text("name").strip_prefix(group) else {
+            continue;
+        };
+        count += 1;
+        let (record, after) = (text("record"), text("after"));
+        let what = match text("do") {
+            "set" => Act::Set(text("text").as_bytes()),
+            "remove" => Act::Remove,
+            "rename" => Act::Rename(text("to")),
+            other => panic!("{other}"),
+        };
+        let splices = acted(record, text("path"), what).expect("nothing stops it");
+        let found = written_out(record.as_bytes(), &splices);
+        let found = String::from_utf8(found).expect("it is UTF-8");
+        if found != after || splices.is_empty() != (after == record) {
+            wrong +=
+                &format!("{name}\n  record   {record}\n  expected {after}\n  found    {found}\n");
+        }
+    }
+    assert!(count > 0, "no case of {group}");
+    assert!(wrong.is_empty(), "{group}\n{wrong}");
+}
+
+macro_rules! groups {
+    ($($group:ident)*) => {
+        $(
+            #[test]
+            fn $group() {
+                run(stringify!($group));
+            }
+        )*
+    };
+}
+
+groups! {
+    a_name_with_escapes_is_found
+    a_path_with_brackets_takes_each_item
+    a_position_counts_from_both_ends
+    remove_leaves_items
+    remove_takes_one_comma
+    rename_drops_the_other
+    rename_to_itself_changes_nothing
+    set_adds_a_member_at_the_end
+    set_goes_to_the_last_of_doubled_names
+    set_replaces_only_the_value
+}
+
+#[test]
+fn what_is_not_one_value_stays() {
+    run("what_is_not_one_value_stays");
+    let acts = [Act::Set(b"0"), Act::Remove, Act::Rename("b")];
+    for record in [
+        &b"{\"a\":1,\"b\":\"\xff\"}"[..],
+        b"{\"a\":1}\xff",
+        b"\xef\xbb\xbf{\"a\":1}",
+    ] {
+        for what in acts {
+            let splices = act(record, &path("a"), what, &Cancel::new());
+            assert_eq!(splices.expect("nothing stops it"), [], "{record:?}");
+        }
+    }
+}
+
+#[test]
+fn a_position_far_from_the_end_is_nothing() {
+    for position in [i64::MIN, i64::MIN + 1, i64::MAX, -2, 1] {
+        let path = FieldPath(vec![FieldStep::Position(position)]);
+        let splices = act(b"[1]", &path, Act::Set(b"0"), &Cancel::new());
+        assert_eq!(splices.expect("nothing stops it"), [], "{position}");
+    }
+}
+
+#[test]
+fn a_name_is_written_as_json() {
+    for (name, text) in [
+        ("", r#""""#),
+        ("a b", r#""a b""#),
+        ("\"\\/", r#""\"\\/""#),
+        ("\u{8}\t\n\u{c}\r", r#""\b\t\n\f\r""#),
+        ("\0\u{b}\u{1f}\u{7f}", "\"\\u0000\\u000b\\u001f\u{7f}\""),
+        ("é\u{2028}\u{202e}😀", "\"é\u{2028}\u{202e}😀\""),
+    ] {
+        assert_eq!(name_text(name), text);
+        assert_eq!(decode_string(text.as_bytes()), name);
+        assert_eq!(serde_json::from_str::<String>(text).expect("JSON"), name);
+    }
+}
+
+/// A record with 1,000,000 items on the path, and one with one more.
+fn at_the_limit(what: Act<'_>, len: usize) {
+    let max = CURRENT_SPLICES_MAX;
+    let most = vec![r#"{"a":1}"#; max].join(",");
+    let above = format!(r#"{most},{{"a":1}}"#);
+    let count = |record: &str| acted(record, "x[].a", what).map(|found| found.len());
+    let found = acted(&format!(r#"{{"x":[{most}]}}"#), "x[].a", what);
+    let found = found.expect("as many as there may be");
+    assert_eq!(found.len(), max);
+    assert_eq!(found[max - 1].text.len(), len);
+    let found = count(&format!(r#"{{"x":[{above}]}}"#));
+    assert!(
+        matches!(found, Err(Error::TooLarge { bytes, limit })
+            if (bytes, limit) == (max as u64 + 1, max as u64)),
+        "{found:?}"
+    );
+    // Only the last of two with one name counts.
+    let hidden = format!(r#"{{"x":[{above}],"x":[{{"a":1}}]}}"#);
+    assert_eq!(count(&hidden).expect("one is left"), 1);
+    // What is not valid stays as it is, however much is in it.
+    let broken = format!(r#"{{"x":[{above}]"#);
+    assert_eq!(count(&broken).expect("it is broken"), 0);
+}
+
+#[test]
+fn a_set_has_at_most_so_many_splices() {
+    at_the_limit(Act::Set(b"2"), 1);
+}
+
+#[test]
+fn a_remove_has_at_most_so_many_splices() {
+    at_the_limit(Act::Remove, 0);
+}
+
+#[test]
+fn a_rename_has_at_most_so_many_splices() {
+    at_the_limit(Act::Rename("b"), 3);
+}
+
+/// One object can need as many.
+#[test]
+fn an_object_has_at_most_so_many_splices() {
+    let count = |count: usize| {
+        let others = r#""b":1,"c":2,"#.repeat(count);
+        let record = format!(r#"{{{others}"a":3}}"#);
+        acted(&record, "a", Act::Rename("c")).map(|found| found.len())
+    };
+    let max = CURRENT_SPLICES_MAX;
+    assert_eq!(count(max - 1).expect("as many as there may be"), max);
+    assert!(matches!(count(max), Err(Error::TooLarge { .. })));
+}
+
+#[test]
+fn added_members_share_their_text() {
+    let record = format!(
+        r#"{{"l":[{}]}}"#,
+        vec![r#"{"a": 1}, {"b":1}"#; 100].join(",")
+    );
+    let found = acted(&record, "l[].x", Act::Set(b"[0]")).expect("it is done");
+    assert_eq!(found.len(), 200);
+    for (at, splice) in found.iter().enumerate() {
+        assert!(Arc::ptr_eq(&splice.text, &found[at % 2].text), "{at}");
+    }
+    let found = acted(&record, "l[].a", Act::Set(b"[0]")).expect("it is done");
+    let replaced = found.iter().filter(|splice| !splice.span.is_empty());
+    let texts: BTreeSet<_> = replaced.map(|splice| splice.text.as_ptr()).collect();
+    assert_eq!(texts.len(), 1);
+}
+
+/// A value of 1 MiB, put into objects of which each is spaced in another way.
+#[test]
+fn the_texts_of_added_members_have_a_limit() {
+    let object = |spaces: usize| format!("{{{}}}", " ".repeat(spaces));
+    let record = |count: usize| {
+        let objects: Vec<_> = (0..count).map(object).collect();
+        format!(r#"{{"l":[{}]}}"#, objects.join(","))
+    };
+    // With `"a":` and the spaces, 64 of them are one byte below the limit.
+    let spaces: usize = (0..64).sum();
+    let max = usize::try_from(TESTED_RECORD_MAX_BYTES).expect("it fits");
+    let len = (max - spaces) / 64 - 4;
+    let value = format!("\"{}\"", "x".repeat(len - 2)).into_bytes();
+    let taken = 64 * (len + 4) + spaces;
+    assert!(taken <= max && max < taken + 64);
+    let texts = |record: &str| {
+        let found = acted(record, "l[].a", Act::Set(&value))?;
+        Ok::<_, Error>(found.iter().map(|splice| splice.text.len()).sum::<usize>())
+    };
+    assert_eq!(texts(&record(64)).expect("there is room"), taken);
+    let found = texts(&record(65));
+    assert!(
+        matches!(found, Err(Error::TooLarge { bytes, limit })
+            if bytes == (taken + len + 4 + 64) as u64 && limit == TESTED_RECORD_MAX_BYTES),
+        "{found:?}"
+    );
+    // The same spacing costs nothing more.
+    let many = format!(r#"{{"l":[{}]}}"#, vec!["{}"; 1_000].join(","));
+    assert_eq!(texts(&many).expect("one text"), 1_000 * (len + 4));
 }
