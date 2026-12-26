@@ -206,6 +206,46 @@ impl SourceFile {
     }
 }
 
+/// What the system says of a file, without its bytes. For the looks of a save: it is quick,
+/// and tells more than an [`Identity`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "package d reads it")]
+pub(crate) struct Facts {
+    pub size: u64,
+    pub modified: SystemTime,
+    /// Its device and its number there. `None` on Windows.
+    pub place: Option<(u64, u64)>,
+    /// When its entry was changed last, in seconds and nanoseconds. A rename and a `chmod` do
+    /// that, too. `None` on Windows.
+    pub entry_changed: Option<(i64, i64)>,
+}
+
+impl Facts {
+    pub fn of(facts: &Metadata) -> io::Result<Self> {
+        #[cfg(unix)]
+        let (place, entry_changed) = {
+            use std::os::unix::fs::MetadataExt;
+            let place = (facts.dev(), facts.ino());
+            (Some(place), Some((facts.ctime(), facts.ctime_nsec())))
+        };
+        #[cfg(not(unix))]
+        let (place, entry_changed) = (None, None);
+        Ok(Self {
+            size: facts.len(),
+            modified: facts.modified()?,
+            place,
+            entry_changed,
+        })
+    }
+}
+
+impl SourceFile {
+    /// Of the open file, and not of what lies at its path now.
+    pub(crate) fn facts(&self) -> io::Result<Facts> {
+        Facts::of(&self.file.metadata()?)
+    }
+}
+
 impl ReadAt for SourceFile {
     fn size(&self) -> u64 {
         self.identity.size
@@ -356,7 +396,7 @@ fn gone_or_changed(error: Error) -> Result<DiskState, Error> {
 }
 
 /// Rule 3 of [`compare`], with its exception.
-fn has_grown(file: &File, size: u64, known: &Identity) -> Result<bool, Error> {
+pub(crate) fn has_grown(file: &File, size: u64, known: &Identity) -> Result<bool, Error> {
     if size <= known.size {
         return Ok(false);
     }
@@ -448,6 +488,28 @@ mod tests {
         appender.write_all(more).expect("it writes");
         drop(appender);
         compare(&path, source.identity(), kind).expect("it compares")
+    }
+
+    #[test]
+    fn the_facts_are_those_of_the_open_file() {
+        let (_folder, path) = file(b"12345");
+        let source = SourceFile::open(&path).expect("it opens");
+        let before = source.facts().expect("its facts");
+        assert_eq!(before.size, 5);
+        assert_eq!(before.modified, source.identity().modified);
+        let other = path.with_extension("other");
+        fs::write(&other, b"1").expect("it is written");
+        fs::rename(&other, &path).expect("it takes the name");
+        let (open, named) = (
+            source.facts().expect("its facts"),
+            Facts::of(&fs::metadata(&path).expect("a file")).expect("its facts"),
+        );
+        assert_eq!((open.size, open.place), (5, before.place));
+        assert_eq!(named.size, 1);
+        #[cfg(unix)]
+        assert!(named.place.is_some() && named.place != open.place);
+        // It lost its name: that is a change of the entry, and not of its bytes.
+        assert_eq!(open.modified, before.modified);
     }
 
     #[test]

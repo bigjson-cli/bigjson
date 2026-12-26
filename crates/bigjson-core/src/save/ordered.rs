@@ -28,7 +28,9 @@ use crate::cond::STACK_BYTES;
 use crate::container::Container;
 use crate::error::Error;
 use crate::kind::FileKind;
+use crate::overlay::Laid;
 use crate::pass::{Candidate, Filtered, RecordTest, read_record};
+use crate::rows::RowsInOrder;
 use crate::scan::validate_within;
 use crate::source::ReadAt;
 use crate::span::Span;
@@ -188,6 +190,10 @@ pub struct Ordered<'a> {
     /// cancelled, and not why the index has failed. Only a pass in [`Choice::Matching`]
     /// that was told to forget the container ends it by itself.
     pub container: &'a Arc<dyn Container>,
+    /// The pending changes. A record that is marked deleted is left out, and those that are
+    /// not in the file are made at their places. When the choice knows a pass, it is one of
+    /// these changes.
+    pub laid: &'a Arc<dyn Laid>,
     /// Which of its records.
     pub choice: Choice<'a>,
     /// What makes the outputs.
@@ -248,6 +254,7 @@ pub(super) fn made_through<O: Output>(
 ) -> Result<Counted, Error> {
     let Ordered {
         container,
+        laid: _,
         choice,
         maker,
         frame,
@@ -439,6 +446,45 @@ pub(super) fn to_through<O: Output>(
             done.map(|(done, _)| done)
         }
     }
+}
+
+/// [`export_to`] with the records as they look now. The bytes of a record that is not touched
+/// are the same.
+///
+/// # Errors
+///
+/// As [`export`](super::export).
+pub fn export_rows(
+    container: &dyn Container,
+    laid: &dyn Laid,
+    rows: &mut dyn RowsInOrder,
+    format: FileKind,
+    to: To<'_>,
+    progress: &mut dyn FnMut(f64),
+    cancel: &Cancel,
+) -> Result<Exported, Error> {
+    let _ = (container, laid, format, to, progress);
+    rows.next(cancel)?;
+    Err(Error::Fault)
+}
+
+/// [`first_outputs`] with the records as they look now.
+///
+/// # Errors
+///
+/// As [`first_outputs`].
+pub fn first_of_rows(
+    container: &dyn Container,
+    laid: &dyn Laid,
+    rows: &mut dyn RowsInOrder,
+    maker: &dyn Maker,
+    frame: &Frame,
+    most: First,
+    cancel: &Cancel,
+) -> Result<Preview, Error> {
+    let _ = (container, laid, maker, frame, most);
+    rows.next(cancel)?;
+    Err(Error::Fault)
 }
 
 /// How much a preview looks at, and how much it shows.

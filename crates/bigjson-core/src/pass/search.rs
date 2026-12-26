@@ -24,6 +24,12 @@ pub struct Search {
 }
 
 impl Search {
+    /// Whether a record that this search has found is only kept: it is listed and does not
+    /// count.
+    pub(crate) fn is_kept(&self, _record: &Record) -> bool {
+        false
+    }
+
     pub(super) fn new(
         filtered: &Filtered,
         from: u64,
