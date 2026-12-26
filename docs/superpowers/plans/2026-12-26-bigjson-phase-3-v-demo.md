@@ -17,6 +17,7 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 - **A save that takes time** has an option of its own, `saving`, in the form of `indexing`: `delay` is there already and holds back any request.
 - **`failSaveAt`** can be set again on the server, so that a second save goes through. Each step has one code, that of spec 17 which is nearest.
 - **`changeOnDisk(file, what)`** also makes a file that has grown, or is gone.
+- **A save with nothing pending** writes nothing, and still ends with `save.progress` and `done` in all tabs, because the page waits for it.
 - **What the plans of f1, f2 and g1 leave open** and the demo has to decide stands in the report, with each answer.
 
 ## Files
@@ -71,4 +72,4 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 
 - [x] Take each guard out once, see its test fail, put it back
 - [x] Try the demo server on the samples in Chromium: the page has no controls for editing yet
-- [ ] Merge `origin/main`, all checks, one push, the report
+- [x] Merge `origin/main`, all checks, one push, the report
