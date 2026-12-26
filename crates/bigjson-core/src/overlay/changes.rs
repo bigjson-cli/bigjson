@@ -13,7 +13,10 @@
 //! | `single` | What one change of one record does |
 //! | `steps` | The list, undo, redo, revert and discard |
 //! | `laid` | The changes over one container, and what differs between two moments |
-//! | `bulk`, `edits`, `paths` | Bulk changes, the file for the writer, the ways after a save |
+//! | `bulk` | Bulk changes, and which records each has in its set |
+//! | `settle` | What bulk changes make of a part of the file |
+//! | `edits` | All changes in the order of the file, for the writer |
+//! | `paths` | The ways to containers before and after a save |
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -35,6 +38,7 @@ mod join;
 mod laid;
 mod paths;
 mod read;
+mod settle;
 mod single;
 mod sorted;
 mod steps;
@@ -261,7 +265,7 @@ impl Changes {
                 set,
                 action,
                 label,
-            } => bulk::prepare(steps, &at, set, action, label, cancel),
+            } => steps.add_bulk(&at, set, action, label, cancel),
             Step::Undo => steps.undo(cancel),
             Step::Redo => steps.redo(cancel),
             Step::Revert(seq) => steps.revert(seq, cancel),
@@ -369,7 +373,7 @@ impl<'a> Entry<'a> {
         Self {
             seq: change.seq,
             container: &change.at.path,
-            record: Some(change.record),
+            record: change.record,
             number: change.number,
             what: match &change.does {
                 Does::Set { path, .. } => What::Set {
@@ -388,6 +392,11 @@ impl<'a> Entry<'a> {
                     is_copy: *is_copy,
                 },
                 Does::Delete { .. } => What::Delete,
+                Does::Bulk(bulk) => What::Bulk {
+                    action: &bulk.action,
+                    label: &bulk.label,
+                    count: bulk.set.count,
+                },
             },
         }
     }
@@ -399,6 +408,7 @@ pub struct Overlay {
     moment: Arc<Moment>,
     /// The container of the file itself.
     file: Arc<dyn Container>,
+    kind: FileKind,
 }
 
 impl Overlay {
@@ -414,7 +424,7 @@ impl Overlay {
     /// changed between them.
     #[must_use]
     pub fn differs_from(self: &Arc<Self>, before: &Arc<Self>, place: &Place) -> Arc<dyn Differs> {
-        Arc::new(Between::new(place, &steps::between(before, self)))
+        Arc::new(Between::of(place, before, self))
     }
 
     /// The records of an open container that differ between two moments of one file. `None`
@@ -430,7 +440,7 @@ impl Overlay {
         most: usize,
         cancel: &Cancel,
     ) -> Result<Option<Vec<RecordId>>, Error> {
-        Between::new(place, &steps::between(before, self)).records(most, cancel)
+        Between::of(place, before, self).records(most, cancel)
     }
 
     /// The file for the writer. Bulk changes are made on so many threads ahead of it.

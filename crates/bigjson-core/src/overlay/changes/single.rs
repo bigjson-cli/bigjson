@@ -5,20 +5,23 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use crate::cancel::Cancel;
-use crate::container::{Container, Direction, End, Place as At, Query, Record};
+use crate::container::{Container, Direction, Place as At, Query, Record};
 use crate::error::Error;
 use crate::kind::{ContainerKind, FileKind};
 use crate::limits::{
     CHANGE_TEXT_MAX_BYTES, CHANGE_TEXT_MAX_CHARS, DUPLICATE_MAX_BYTES, NESTED_INDEX_ABOVE_BYTES,
     SEEN_MAX_BYTES, TESTED_RECORD_MAX_BYTES,
 };
+use crate::overlay::changes::bulk::{Bulk, Stands};
 use crate::overlay::changes::join::{
-    Difference, Fate, Gap, GapKey, Gone, Joined, List, New, Part, Piece, Put, Side, Slot, SlotSwap,
-    Sourced, State, Swap, Which, edited, joined, place_of, which_at,
+    Difference, Fate, Fresh, Gap, GapKey, Gone, Joined, List, Mapped, New, Part, Piece, Side, Slot,
+    SlotSwap, Sourced, State, Which, edited, joined, place_of, shown_in, which_at,
 };
 use crate::overlay::changes::read::{
     Search, end_of, find, indent_of, line_lead, name_before, names, next_byte, read, side_before,
-    side_behind,
+};
+use crate::overlay::changes::settle::{
+    FixedAround, Of, Purpose, Settling, Swaps, behind, difference, seen_in, swap_of,
 };
 use crate::overlay::changes::{NewChange, Place, Refused};
 use crate::overlay::text::{Act, Style, act, name_text, respaced};
@@ -111,7 +114,7 @@ impl Tail {
     }
 
     /// The size of the file, when something that starts there needs its last line as it is.
-    fn holds(&self, start: u64) -> Option<u64> {
+    pub fn holds(&self, start: u64) -> Option<u64> {
         self.start.filter(|tail| *tail <= start).map(|_| self.size)
     }
 }
@@ -156,21 +159,6 @@ impl Reach {
     fn has_inside(self, place: u64) -> bool {
         self.span.start < place && place < self.span.end
     }
-
-    /// The part that holds both.
-    pub fn with(self, other: Self) -> Self {
-        match (self.new, other.new) {
-            (Some(_), _) => other,
-            (None, Some(_)) => self,
-            (None, None) => Self {
-                span: Span::new(
-                    self.span.start.min(other.span.start),
-                    self.span.end.max(other.span.end),
-                ),
-                new: None,
-            },
-        }
-    }
 }
 
 /// A member that is renamed.
@@ -210,6 +198,8 @@ pub(super) enum Does {
     Delete {
         gone: Option<Arc<Gone>>,
     },
+    /// To all records of a set.
+    Bulk(Arc<Bulk>),
 }
 
 /// A change in the list.
@@ -218,9 +208,10 @@ pub(super) struct Change {
     pub seq: u64,
     pub at: Arc<Place>,
     pub list: List,
-    /// `None` for one that makes a record.
+    /// `None` for one that makes a record, and for a bulk change.
     pub target: Option<Target>,
-    pub record: RecordId,
+    /// `None` for a bulk change.
+    pub record: Option<RecordId>,
     pub number: Option<u64>,
     pub reach: Reach,
     pub does: Does,
@@ -240,6 +231,34 @@ impl std::fmt::Debug for Place {
 }
 
 impl Change {
+    pub fn of_bulk(bulk: Arc<Bulk>) -> Self {
+        Self {
+            seq: bulk.seq,
+            at: Arc::clone(&bulk.at),
+            list: bulk.list,
+            target: None,
+            record: None,
+            number: None,
+            // Its records are told by its set.
+            reach: Reach {
+                span: Span::default(),
+                new: None,
+            },
+            before: Box::default(),
+            after: Box::default(),
+            seen: None,
+            is_text_shared: false,
+            does: Does::Bulk(bulk),
+        }
+    }
+
+    pub fn bulk(&self) -> Option<&Arc<Bulk>> {
+        match &self.does {
+            Does::Bulk(bulk) => Some(bulk),
+            _ => None,
+        }
+    }
+
     /// The new record that it makes.
     pub fn makes(&self) -> Option<u64> {
         match self.does {
@@ -264,7 +283,11 @@ pub(super) struct Made {
 }
 
 /// Works out changes on top of a state.
+#[derive(Clone, Copy)]
 pub(super) struct Maker<'a> {
+    /// What the change becomes a part of.
+    pub base: &'a State,
+    /// The same, with all that bulk changes make of the part of the file that is looked at.
     pub state: &'a State,
     pub kind: FileKind,
     pub tail: Tail,
@@ -295,38 +318,12 @@ struct Text {
 }
 
 impl Text {
-    /// The places of the pieces in the text as it looks now.
-    fn shown(&self) -> impl Iterator<Item = (&Piece, Span)> {
-        let (mut now, mut file) = (0, self.base.start);
-        self.pieces.iter().map(move |piece| {
-            let start = now + piece.splice.span.start - file;
-            now = start + piece.splice.text.len() as u64;
-            file = piece.splice.span.end;
-            (piece, Span::new(start, now))
-        })
-    }
-
     /// The value that starts at `at` in the text as it looks now.
     fn which(&self, at: u64) -> Option<Which> {
         if let Some(own) = &self.own {
             return which_at(&own.parts, at);
         }
-        let mut in_file = self.base.start + at;
-        for (piece, text) in self.shown() {
-            if at < text.start {
-                break;
-            }
-            if text.contains(at) {
-                let inside = at - text.start;
-                if let Some(put) = &piece.put {
-                    return which_at(&put.parts, inside);
-                }
-                let new = piece.news.iter().find(|new| new.span.contains(inside))?;
-                return which_at(&new.new.parts, inside - new.span.start);
-            }
-            in_file = piece.splice.span.end + (at - text.end);
-        }
-        Some(Which::File(in_file))
+        Mapped::new(self.base, &self.pieces).which(at)
     }
 
     /// Where a value starts in the text as it looks now. `None`: it is not there.
@@ -339,9 +336,12 @@ impl Text {
             _ => None,
         };
         let mut place = of_file.map(|at| at - self.base.start);
-        for (piece, text) in self.shown() {
+        for (piece, text) in shown_in(self.base, &self.pieces) {
             let found = match &piece.put {
-                Some(put) => place_of(&put.parts, text.len(), which),
+                Some(put) => {
+                    let found = place_of(&put.parts, put.text.len() as u64, which);
+                    found.and_then(|at| at.checked_sub(piece.lead as u64))
+                }
                 None => piece.news.iter().find_map(|new| {
                     let inside = place_of(&new.new.parts, new.span.len(), which)?;
                     Some(new.span.start + inside)
@@ -411,7 +411,95 @@ pub(super) fn list_of(at: &Place) -> List {
     }
 }
 
-impl Maker<'_> {
+/// What a change looks at, beside the records around its container.
+enum Scope<'s> {
+    Nothing,
+    Record(Of),
+    /// The names of all members on the screen.
+    Names(&'s Place),
+}
+
+impl<'a> Maker<'a> {
+    fn settling(&self) -> Settling<'a> {
+        Settling {
+            purpose: Purpose::Fix {
+                file: self.file,
+                tail: self.tail,
+            },
+            below: self.seq,
+            cancel: self.cancel,
+        }
+    }
+
+    fn has_bulks(&self) -> bool {
+        self.base.bulks.iter().any(|bulk| bulk.seq < self.seq)
+    }
+
+    /// The state with all that bulk changes make of what a change looks at. `None`: nothing.
+    fn viewed(&self, list: List, scope: Scope<'_>) -> Result<Option<State>, Refused> {
+        if !self.has_bulks() {
+            return Ok(None);
+        }
+        let (settling, base) = (self.settling(), self.base);
+        let of_record = |of: &Of| -> Result<Option<State>, Error> {
+            let after = settling.record(base, of, None, u64::MAX)?;
+            Ok(after.map(|after| {
+                let before = base.cut(of.span());
+                base.with(&difference(&before, &after), false)
+            }))
+        };
+        if let Some(start) = list {
+            let around = settling.around(base, Span::new(start, start), None)?;
+            if around.is_deleted {
+                return Err(Refused::IsDeleted);
+            }
+            if let Some(unit) = &around.unit {
+                return Ok(of_record(unit)?);
+            }
+        }
+        Ok(match scope {
+            Scope::Nothing => None,
+            Scope::Record(of) => of_record(&of)?,
+            Scope::Names(at) => {
+                let extent = at.container.extent().span;
+                Some(base.with(&settling.deletes(base, list, extent)?, false))
+            }
+        })
+    }
+
+    /// The bulk changes around a container are worked out, for something that is put into it.
+    pub fn fixed_around(&self, list: List) -> Result<Option<FixedAround>, Error> {
+        match list {
+            None => Ok(None),
+            Some(start) => self.fixed(Span::new(start, start), None),
+        }
+    }
+
+    /// The same around a change at `place`. `inside`: a container whose own records do not
+    /// count, because the change stands between them or takes one of them as a whole.
+    fn fixed(&self, place: Span, inside: Option<List>) -> Result<Option<FixedAround>, Error> {
+        if !self.has_bulks() {
+            return Ok(None);
+        }
+        let settling = self.settling();
+        let around = settling.around(self.base, place, inside)?;
+        settling.fixed(self.base, &around)
+    }
+
+    /// Whether something can be done in a container.
+    pub fn check_place(&self, at: &Place) -> Result<(), Refused> {
+        let list = list_of(at);
+        let state = self.viewed(list, Scope::Nothing)?;
+        self.on(state.as_ref()).check_list(list)
+    }
+
+    fn on<'b>(&'b self, state: Option<&'b State>) -> Maker<'b> {
+        Maker {
+            state: state.unwrap_or(self.state),
+            ..*self
+        }
+    }
+
     /// Makes a change. `sequence` is the number of the record that it may make. `None`:
     /// only the spacing would be another one.
     pub fn make(
@@ -429,13 +517,30 @@ impl Maker<'_> {
             NewChange::Duplicate | NewChange::Delete => {}
         }
         let list = list_of(at);
-        self.check_list(list)?;
+        let scope = match (change, record) {
+            _ if !self.has_bulks() => Scope::Nothing,
+            (NewChange::Rename { path, .. }, _) if path.is_empty() => Scope::Names(at),
+            // A list that is gone is told first.
+            (_, Some(RecordId::File(offset))) => match self.file_record(at, offset) {
+                Ok((record, text)) => Scope::Record(Of {
+                    list,
+                    start: record.start,
+                    text,
+                    stands: Stands::Number(record.number.exact()),
+                }),
+                Err(_) => Scope::Nothing,
+            },
+            _ => Scope::Nothing,
+        };
+        let state = self.viewed(list, scope)?;
+        let maker = self.on(state.as_ref());
+        maker.check_list(list)?;
         match change {
-            NewChange::Insert { text } => self.insert(at, record, Some(text), sequence).map(Some),
-            NewChange::Duplicate => self.insert(at, record, None, sequence).map(Some),
+            NewChange::Insert { text } => maker.insert(at, record, Some(text), sequence).map(Some),
+            NewChange::Duplicate => maker.insert(at, record, None, sequence).map(Some),
             _ => {
                 let id = record.ok_or_else(|| no_record("start".to_owned()))?;
-                self.edit(at, id, change)
+                maker.edit(at, id, change)
             }
         }
     }
@@ -603,7 +708,7 @@ impl Maker<'_> {
                 at: Arc::clone(at),
                 list: list_of(at),
                 target: Some(target.clone()),
-                record: id,
+                record: Some(id),
                 number,
                 reach,
                 does,
@@ -660,8 +765,8 @@ impl Maker<'_> {
             _ => {
                 let gone = self.gone(at, &target)?;
                 let edited = Edited {
-                    difference: self.delete(&target, gone.as_ref())?,
-                    seen: gone.as_ref().map(|gone| gone.seen.clone()),
+                    difference: self.delete(list_of(at), &target, gone.as_ref())?,
+                    seen: gone.as_ref().and_then(|gone| gone.seen.clone()),
                     text: Arc::default(),
                     before: Box::default(),
                     which: Which::File(0),
@@ -785,7 +890,7 @@ impl Maker<'_> {
             )?),
         };
         let brought = Part::whole(self.seq, Some(which));
-        let (difference, seen) = self.join(target, text, &edits, brought)?;
+        let (difference, seen) = self.join(list_of(at), target, text, (&edits, brought))?;
         Ok(Some(Edited {
             difference,
             seen,
@@ -816,7 +921,13 @@ impl Maker<'_> {
             object: which(owner)?,
             value: which(found.value.start)?,
         };
-        self.rename_all(target, &text, (owner, Some(member)), (from, to))
+        self.rename_all(
+            list_of(at),
+            target,
+            &text,
+            (owner, Some(member)),
+            (from, to),
+        )
     }
 
     /// The member on the screen: all of its object is asked for the names.
@@ -831,7 +942,7 @@ impl Maker<'_> {
         };
         let text = self.file_text(at, at.container.extent().span);
         let from = self.name_of(at, *key)?;
-        self.rename_all(target, &text, (0, None), (&from, to))
+        self.rename_all(list_of(at), target, &text, (0, None), (&from, to))
     }
 
     fn rename_again(
@@ -847,12 +958,19 @@ impl Maker<'_> {
         let name = name_before(&text.now, owner, value, self.cancel)?;
         let name = name.ok_or_else(|| no_record(to.to_owned()))?;
         let from = decode_string(&read(&text.now, name, self.cancel)?).into_owned();
-        self.rename_all(target, &text, (owner, Some(member)), (&from, to))
+        self.rename_all(
+            list_of(at),
+            target,
+            &text,
+            (owner, Some(member)),
+            (&from, to),
+        )
     }
 
     /// All members of the object at `owner` with one name get another one.
     fn rename_all(
         &self,
+        list: List,
         target: &Target,
         text: &Text,
         (owner, member): (u64, Option<Member>),
@@ -885,7 +1003,7 @@ impl Maker<'_> {
             names.old.iter().map(splice).collect()
         };
         let brought = Part::whole(self.seq, None);
-        let (difference, seen) = self.join(target, text, &edits, brought)?;
+        let (difference, seen) = self.join(list, target, text, (&edits, brought))?;
         Ok(Some(Edited {
             difference,
             seen,
@@ -908,49 +1026,63 @@ impl Maker<'_> {
     /// Takes edits of the text into what is pending. All of them put in what is `brought`.
     fn join(
         &self,
+        list: List,
         target: &Target,
         text: &Text,
-        edits: &[Splice],
-        brought: Part,
+        (edits, brought): (&[Splice], Part),
     ) -> Result<(Difference, Option<Seen>), Refused> {
+        let whole = |edit: &Splice| Fresh::whole(edit.clone(), brought.clone());
+        let edits: Vec<Fresh> = edits.iter().map(whole).collect();
         if let (Some(own), Target::New { gap, sequence }) = (&text.own, target) {
-            let new = edited(own, edits, brought);
-            return Ok((self.with_text(*gap, *sequence, new)?, None));
+            let place = Span::new(gap.at, gap.at);
+            let fixed = self.fixed(place, Some(list))?;
+            let new = edited(own, &edits);
+            let on = fixed.as_ref().map_or(self.base, |fixed| &fixed.state);
+            let difference = self.with_text(on, *gap, *sequence, new)?;
+            return Ok((self.on_top(fixed, difference), None));
         }
-        let Joined { puts, news } = joined(text.base, &text.pieces, edits, brought);
+        let Joined { puts, news } = joined(text.base, &text.pieces, &edits);
+        let fixed = match (puts.first(), puts.last(), news.first()) {
+            (Some(first), Some(last), _) => {
+                let place = Span::new(first.hull.span.start, last.hull.span.end);
+                self.fixed(place, None)?
+            }
+            (_, _, Some((new, _))) => {
+                self.fixed(Span::new(new.gap.at, new.gap.at), Some(new.list))?
+            }
+            _ => None,
+        };
+        let on = fixed.as_ref().map_or(self.base, |fixed| &fixed.state);
         let mut all = Swaps::default();
         let mut first = None;
-        for (hull, (text, parts)) in puts {
-            let taken = self.state.taken_by(&hull);
-            let seen = self.seen_of(&taken, hull.span)?;
+        for one in puts {
+            let taken = on.taken_by(&one.hull);
+            let span = one.hull.span;
+            let seen = self.seen_of(&taken, span)?;
             first.get_or_insert_with(|| seen.clone());
             all.add(taken);
-            all.puts_put.push(Arc::new(Put {
-                span: hull.span,
-                text,
-                parts,
-                seq: self.seq,
-                seen,
-                tail: self.tail.holds(hull.span.start),
-            }));
+            all.put(one, self.seq, Some(seen), self.tail.holds(span.start));
         }
         for (part, edits) in news {
-            let new = edited(&part.new, &edits, brought);
-            all.add(self.with_text(part.gap, part.sequence, new)?);
+            let new = edited(&part.new, &edits);
+            all.add(self.with_text(on, part.gap, part.sequence, new)?);
         }
-        Ok((all.difference(), first))
+        Ok((self.on_top(fixed, all.difference()), first))
+    }
+
+    /// What a change does beside what was fixed for it.
+    fn on_top(&self, fixed: Option<FixedAround>, more: Difference) -> Difference {
+        match fixed {
+            None => more,
+            Some(fixed) => fixed.with(self.base, more),
+        }
     }
 
     /// The bytes around a new text that takes the place of all in `taken`. Those of what
     /// goes are compared first: nobody looks at them any more.
     fn seen_of(&self, taken: &Difference, span: Span) -> Result<Seen, Error> {
-        if let Difference::Parts { puts, gone, slots } = taken {
-            let of_puts = puts.out.iter().map(|put| &put.seen);
-            let of_gone = gone.out.iter().map(|gone| &gone.seen);
-            let of_slots = slots.iter().map(|slots| &slots.gap.seen);
-            for seen in of_puts.chain(of_gone).chain(of_slots) {
-                seen.check(self.file, self.cancel)?;
-            }
+        for seen in seen_in(taken) {
+            seen.check(self.file, self.cancel)?;
         }
         Seen::around(self.file, span, self.cancel)
     }
@@ -958,6 +1090,7 @@ impl Maker<'_> {
     /// A new record gets another text.
     fn with_text(
         &self,
+        on: &State,
         gap: GapKey,
         sequence: u64,
         (text, parts): Sourced,
@@ -967,28 +1100,19 @@ impl Maker<'_> {
             parts,
             seq: self.seq,
         };
-        self.with_new(gap, sequence, Some(Arc::new(new)))
+        Self::with_new(on, gap, sequence, Some(Arc::new(new)))
     }
 
     fn with_new(
-        &self,
+        on: &State,
         gap: GapKey,
         sequence: u64,
         new: Option<Arc<New>>,
     ) -> Result<Difference, Refused> {
-        let group = self.state.groups.get(gap);
-        let group = group.ok_or_else(|| no_record(sequence.to_string()))?;
-        let index = group
-            .slots
-            .iter()
-            .position(|slot| slot.sequence == sequence);
-        let index = index.ok_or_else(|| no_record(sequence.to_string()))?;
-        Ok(Difference::of_slots(SlotSwap {
-            gap: Arc::clone(&group.gap),
-            at: index,
-            out: [group.slots[index].clone()].into(),
-            put: [Slot { sequence, new }].into(),
-        }))
+        let group = on.groups.get(gap);
+        let swap = group.and_then(|group| swap_of(group, sequence, new));
+        let swap = swap.ok_or_else(|| no_record(sequence.to_string()))?;
+        Ok(Difference::of_slots(swap))
     }
 
     // ---------------------------------------------------------------- spacing
@@ -1084,23 +1208,8 @@ impl Maker<'_> {
 
     /// What lies behind a record in its container.
     fn behind(&self, at: &Place, record: u64, end: u64) -> Result<Side, Refused> {
-        let side = side_behind(&*at.container.bytes(), end, self.cancel)?;
-        let Side::Record(next) = side else {
-            return Ok(side);
-        };
-        // In a document with a syntax error it can be anything.
-        let query = Query {
-            from: At::Record(record),
-            direction: Direction::Forward,
-            count: 1,
-            inclusive: false,
-        };
-        let found = at.container.records(&query, self.cancel)?;
-        Ok(match found.records.first() {
-            Some(record) if record.start == next => side,
-            None if found.end == End::Pending => side,
-            _ => Side::Nothing,
-        })
+        let bytes = at.container.bytes();
+        Ok(behind(&*at.container, &*bytes, (record, end), self.cancel)?)
     }
 
     /// The mark of a record of the file. `None` for a new one.
@@ -1125,21 +1234,33 @@ impl Maker<'_> {
             before,
             after,
             seq: self.seq,
-            seen: Seen::around(self.file, span, self.cancel)?,
+            seen: Some(Seen::around(self.file, span, self.cancel)?),
             tail: self.tail.holds(*start),
         })))
     }
 
-    fn delete(&self, target: &Target, gone: Option<&Arc<Gone>>) -> Result<Difference, Refused> {
-        match (target, gone) {
-            (Target::New { gap, sequence }, _) => self.with_new(*gap, *sequence, None),
+    fn delete(
+        &self,
+        list: List,
+        target: &Target,
+        gone: Option<&Arc<Gone>>,
+    ) -> Result<Difference, Refused> {
+        let place = match target {
+            Target::File { start, text, .. } => Span::new(*start, text.end),
+            Target::New { gap, .. } => Span::new(gap.at, gap.at),
+        };
+        let fixed = self.fixed(place, Some(list))?;
+        let on = fixed.as_ref().map_or(self.base, |fixed| &fixed.state);
+        let difference = match (target, gone) {
+            (Target::New { gap, sequence }, _) => Self::with_new(on, *gap, *sequence, None)?,
             (Target::File { .. }, Some(gone)) => {
                 let mut all = Swaps::default();
                 all.gone_put.push(Arc::clone(gone));
-                Ok(all.difference())
+                all.difference()
             }
-            (Target::File { .. }, None) => Err(Error::Fault.into()),
-        }
+            (Target::File { .. }, None) => return Err(Error::Fault.into()),
+        };
+        Ok(self.on_top(fixed, difference))
     }
 
     /// `typed` is the text of the new record. `None`: a copy of `record`.
@@ -1246,16 +1367,18 @@ impl Maker<'_> {
             }]
             .into(),
         });
+        let fixed = self.fixed(Span::new(gap.at, gap.at), Some(list))?;
+        let difference = self.on_top(fixed, difference);
         Ok(Made {
             change: Change {
                 seq: self.seq,
                 at: Arc::clone(at),
                 list,
                 target: None,
-                record: RecordId::Inserted {
+                record: Some(RecordId::Inserted {
                     after: gap.after,
                     sequence,
-                },
+                }),
                 number: gap.number,
                 reach: Reach {
                     span: Span::new(gap.at, gap.at),
@@ -1414,6 +1537,21 @@ impl Maker<'_> {
     /// Makes a change once more on top of another state. The caller has compared the bytes
     /// around it.
     pub fn again(&self, change: &Change) -> Result<Option<Difference>, Refused> {
+        let scope = match (&change.does, &change.target) {
+            (Does::Rename { which: None, .. }, _) => Scope::Names(&change.at),
+            (_, Some(Target::File { start, text, .. })) => Scope::Record(Of {
+                list: change.list,
+                start: *start,
+                text: *text,
+                stands: Stands::Number(change.number),
+            }),
+            _ => Scope::Nothing,
+        };
+        let state = self.viewed(change.list, scope)?;
+        self.on(state.as_ref()).again_there(change)
+    }
+
+    fn again_there(&self, change: &Change) -> Result<Option<Difference>, Refused> {
         self.check_list(change.list)?;
         if let Some(target) = &change.target {
             self.check_target(target)?;
@@ -1430,7 +1568,7 @@ impl Maker<'_> {
                 None => self.rename_record(&change.at, target, to)?,
             },
             (Does::Delete { gone }, Some(target)) => {
-                return self.delete(target, gone.as_ref()).map(Some);
+                return self.delete(change.list, target, gone.as_ref()).map(Some);
             }
             (
                 Does::Insert {
@@ -1441,10 +1579,14 @@ impl Maker<'_> {
                 },
                 _,
             ) => {
+                let place = Span::new(gap.at, gap.at);
+                let fixed = self.fixed(place, Some(change.list))?;
+                let on = fixed.as_ref().map_or(self.base, |fixed| &fixed.state);
                 let new = (Arc::clone(text), [Part::whole(self.seq, None)].into());
-                return self.with_text(gap.key(), *sequence, new).map(Some);
+                let difference = self.with_text(on, gap.key(), *sequence, new)?;
+                return Ok(Some(self.on_top(fixed, difference)));
             }
-            (_, None) => return Err(Error::Fault.into()),
+            (Does::Bulk(_), _) | (_, None) => return Err(Error::Fault.into()),
         };
         Ok(edited.map(|edited| edited.difference))
     }
@@ -1458,40 +1600,4 @@ fn tells_nothing(text: &[u8], style: &Style) -> bool {
     };
     let spaced = |is_wide| respaced(text, &Style::Line { is_wide }).ok();
     spaced(true).is_some_and(|wide| Some(wide) == spaced(false))
-}
-
-/// The parts of a [`Difference`], one after the other.
-#[derive(Default)]
-struct Swaps {
-    puts_out: Vec<Arc<Put>>,
-    puts_put: Vec<Arc<Put>>,
-    gone_out: Vec<Arc<Gone>>,
-    gone_put: Vec<Arc<Gone>>,
-    slots: Vec<SlotSwap>,
-}
-
-impl Swaps {
-    fn add(&mut self, more: Difference) {
-        if let Difference::Parts { puts, gone, slots } = more {
-            self.puts_out.extend(puts.out);
-            self.puts_put.extend(puts.put);
-            self.gone_out.extend(gone.out);
-            self.gone_put.extend(gone.put);
-            self.slots.extend(slots);
-        }
-    }
-
-    fn difference(self) -> Difference {
-        Difference::Parts {
-            puts: Swap {
-                out: self.puts_out.into(),
-                put: self.puts_put.into(),
-            },
-            gone: Swap {
-                out: self.gone_out.into(),
-                put: self.gone_put.into(),
-            },
-            slots: self.slots,
-        }
-    }
 }

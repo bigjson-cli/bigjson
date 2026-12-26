@@ -4,10 +4,14 @@
 //! The spacing of a new text is not looked at here: no comma and no colon of these files has a
 //! space behind it, so every new text stays as compact as it was typed.
 
+#![allow(dead_code, reason = "each of two tests uses a part of it")]
+
 use std::collections::BTreeMap;
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+
 use bigjson_core::overlay::text::is_same_but_for_space;
-use bigjson_core::path::PathStep;
+use bigjson_core::path::{FieldStep, PathStep};
 use bigjson_core::scan::validate;
 
 /// Numbers by chance, the same for the same seed.
@@ -37,6 +41,8 @@ pub type Which = (u64, u64);
 #[derive(Clone, Debug)]
 pub struct Node {
     pub which: Which,
+    /// The same value by the bulk change that has put it in the place of another one.
+    also: Option<Which>,
     /// Where it starts in the file. `None`: it came with a change.
     pub start: Option<u64>,
     /// What stands before it in a line, and behind it.
@@ -57,6 +63,10 @@ pub struct Children {
     pub all: Vec<Child>,
     /// What stands between the last one and the bracket, in the file.
     tail: String,
+    /// What a member brings that is added to an empty object: it stands behind it.
+    behind: String,
+    /// The white space of an empty object is another one.
+    is_other: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +77,8 @@ pub enum State {
     New(u64),
     /// A new one that is gone.
     Ghost(u64),
+    /// A member that a bulk change has added.
+    Added,
 }
 
 #[derive(Clone, Debug)]
@@ -95,7 +107,7 @@ impl Child {
     }
 
     pub fn is_shown(&self) -> bool {
-        matches!(self.state, State::There | State::New(_))
+        matches!(self.state, State::There | State::New(_) | State::Added)
     }
 
     pub fn name(&self) -> Option<String> {
@@ -116,24 +128,61 @@ impl Child {
 }
 
 impl Children {
-    /// The text between the brackets. Each comma is looked up where it stands in the file.
-    fn text(&self) -> String {
+    /// The text between the brackets.
+    pub fn text(&self) -> String {
+        let (shown, tail) = self.rendered();
+        let mut text = String::new();
+        for (before, place) in shown {
+            text += &before;
+            text += &self.all[place].text();
+        }
+        text + &tail
+    }
+
+    /// The places of all that are shown, each with what stands before it, and what stands
+    /// behind the last one.
+    fn rendered(&self) -> (Vec<(String, usize)>, String) {
+        let is_added = |place: &usize| self.all[*place].state == State::Added;
+        let mut added = (0..self.all.len()).filter(is_added).peekable();
+        let (mut shown, mut tail) = self.rendered_without_added();
+        let mut of_file = self.all.iter().filter(|child| child.is_first());
+        if let Some(first) = added.next_if(|_| shown.is_empty()) {
+            let before = &self.all[first].before;
+            let lead = match of_file.next() {
+                // The bracket is the only neighbour.
+                None => {
+                    tail = self.behind.clone();
+                    self.tail.clone()
+                }
+                // It was added when the others were there: only its comma goes with them.
+                Some(one) if before.trim_start().starts_with(',') => {
+                    tail = self.tail.clone();
+                    one.before.clone()
+                }
+                Some(_) => String::new(),
+            };
+            shown.push((lead, first));
+        }
+        shown.extend(added.map(|place| (self.all[place].before.clone(), place)));
+        (shown, tail)
+    }
+
+    /// The same without the members that were added. Each comma is looked up where it stands
+    /// in the file.
+    fn rendered_without_added(&self) -> (Vec<(String, usize)>, String) {
         let of_file: Vec<&Child> = self.all.iter().filter(|child| child.is_first()).collect();
         let shown: Vec<(usize, &Child)> = self
             .all
             .iter()
             .enumerate()
-            .filter(|(_, child)| child.is_shown())
+            .filter(|(_, child)| child.is_shown() && child.state != State::Added)
             .collect();
         let lead = of_file.first().map_or("", |first| first.before.as_str());
         if shown.is_empty() {
             // All that lies between the brackets goes with the last one.
             let is_empty = of_file.is_empty();
-            return if is_empty {
-                self.tail.clone()
-            } else {
-                String::new()
-            };
+            let tail = if is_empty { &self.tail } else { "" };
+            return (Vec::new(), tail.to_owned());
         }
         // What stands in the file behind the last record of it before this place.
         let behind = |place: usize| {
@@ -141,11 +190,7 @@ impl Children {
             let next = of_file.get(before.count());
             next.map_or(self.tail.as_str(), |next| next.before.as_str())
         };
-        let mut text = if of_file.is_empty() {
-            self.tail.clone()
-        } else {
-            lead.to_owned()
-        };
+        let mut all = Vec::new();
         for (index, (place, child)) in shown.iter().enumerate() {
             if let Some(&(last_place, last)) = index.checked_sub(1).map(|last| &shown[last]) {
                 // New ones that stand where records went take the place of these, and the
@@ -159,17 +204,20 @@ impl Children {
                     .iter()
                     .any(|child| child.state == State::Deleted);
                 let is_after_record = self.all[..last_place].iter().any(|child| child.is_first());
-                text += match (last.is_first(), child.is_first()) {
+                let before = match (last.is_first(), child.is_first()) {
                     (true, true) => behind(last_place + 1),
                     (true, false) if has_deleted => behind(last_place + 1),
                     (_, false) => &child.before,
                     (false, true) if has_deleted || is_after_record => behind(*place),
                     (false, true) => &last.before,
                 };
+                all.push((before.to_owned(), *place));
+            } else {
+                let lead = if of_file.is_empty() { &self.tail } else { lead };
+                all.push((lead.to_owned(), *place));
             }
-            text += &child.text();
         }
-        text + &self.tail
+        (all, self.tail.clone())
     }
 
     /// The comma that a new record brings which stands behind `after`, or at the start.
@@ -214,9 +262,10 @@ impl Node {
             return self.start.is_none();
         };
         self.start.is_none()
+            || children.is_other
             || children.all.iter().any(|child| match child.state {
                 State::There => child.is_touched(),
-                State::Deleted | State::New(_) => true,
+                State::Deleted | State::New(_) | State::Added => true,
                 State::Ghost(_) => false,
             })
     }
@@ -258,6 +307,7 @@ impl Node {
         }
         Self {
             which: (0, base),
+            also: None,
             start: Some(base),
             beside: Default::default(),
             body: Body::Plain(text.to_owned()),
@@ -285,9 +335,13 @@ impl Node {
         }
     }
 
+    fn is(&self, which: Which) -> bool {
+        self.which == which || self.also == Some(which)
+    }
+
     /// The value itself, if it is there.
     fn find(&mut self, which: Which) -> Option<&mut Self> {
-        if self.which == which {
+        if self.is(which) {
             return Some(self);
         }
         let mut all = self.children_mut()?.all.iter_mut();
@@ -297,12 +351,26 @@ impl Node {
     /// The object in which it is a member.
     fn owner_of(&mut self, which: Which) -> Option<&mut Children> {
         let children = self.children_mut()?;
-        let is_it = |child: &Child| child.is_shown() && child.node.which == which;
+        let is_it = |child: &Child| child.is_shown() && child.node.is(which);
         if children.is_object && children.all.iter().any(is_it) {
             return Some(children);
         }
         let mut all = children.all.iter_mut();
         all.find_map(|child| child.is_shown().then(|| child.node.owner_of(which))?)
+    }
+
+    /// The value that a step leads to, if it is shown.
+    pub fn child(&self, step: &PathStep) -> Option<&Self> {
+        let children = self.children()?;
+        let mut shown = children.all.iter().filter(|child| child.is_shown());
+        let child = match step {
+            PathStep::Key(name) if children.is_object => {
+                shown.rfind(|child| child.name().as_ref() == Some(name))
+            }
+            PathStep::Position(at) if !children.is_object => shown.nth(*at as usize),
+            _ => None,
+        };
+        Some(&child?.node)
     }
 
     /// The value that a path leads to.
@@ -366,6 +434,7 @@ impl Reader<'_> {
         if !is_object && !self.text[self.at..].starts_with('[') {
             return Node {
                 which,
+                also: None,
                 start,
                 beside: Default::default(),
                 body: Body::Plain(self.plain()),
@@ -405,12 +474,15 @@ impl Reader<'_> {
         self.at += 1;
         Node {
             which,
+            also: None,
             start,
             beside: Default::default(),
             body: Body::List(Children {
                 is_object,
                 all,
                 tail,
+                behind: String::new(),
+                is_other: false,
             }),
         }
     }
@@ -435,6 +507,17 @@ pub enum Doing {
     Insert(u64, String),
     /// The same, and it takes the text of the record.
     Duplicate(u64),
+    Delete,
+    /// To these records of the list.
+    Bulk(Vec<Id>, Act),
+}
+
+/// What a bulk change does to each of its records.
+#[derive(Clone, Debug)]
+pub enum Act {
+    Set(Vec<FieldStep>, String),
+    Remove(Vec<FieldStep>),
+    Rename(Vec<FieldStep>, String),
     Delete,
 }
 
@@ -502,6 +585,8 @@ impl Model {
                 is_object: false,
                 all: lines.collect(),
                 tail: String::new(),
+                behind: String::new(),
+                is_other: false,
             },
             has_lines: true,
         }
@@ -604,6 +689,19 @@ impl Model {
         let list = self.list_mut(change.list).ok_or(Not::ListGone)?;
         if list.is_object && matches!(change.doing, Doing::Insert(..) | Doing::Duplicate(_)) {
             return Err(Not::IsObject);
+        }
+        if let Doing::Bulk(ids, act) = &change.doing {
+            for child in &mut list.all {
+                let id = match child.state {
+                    State::There => child.start.map(Id::File),
+                    State::New(number) => Some(Id::New(number)),
+                    _ => None,
+                };
+                if id.is_some_and(|id| ids.contains(&id)) {
+                    child.act(act, change.seq);
+                }
+            }
+            return Ok(None);
         }
         let place = change.record.map(|record| {
             list.all
@@ -715,7 +813,7 @@ impl Model {
                 let which = value(path)?;
                 let owner = child.node.owner_of(which).ok_or(Not::NoRecord)?;
                 let mut all = owner.all.iter();
-                let from = all.find(|child| child.node.which == which);
+                let from = all.find(|child| child.is_shown() && child.node.is(which));
                 let from = from.and_then(Child::name).ok_or(Not::NoRecord)?;
                 rename(owner, &from, to)?;
                 Ok(Some(which))
@@ -728,6 +826,213 @@ impl Model {
                 };
                 Ok(None)
             }
+        }
+    }
+}
+
+/// The number of a value in a text that a bulk change has put in many places: `owner` is the
+/// object that got it as a member, or else the value whose place it took.
+fn number_of(owner: Which, count: u64) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (owner, count).hash(&mut hasher);
+    hasher.finish()
+}
+
+impl Child {
+    fn act(&mut self, act: &Act, seq: u64) {
+        if let Act::Delete = act {
+            self.state = match self.state {
+                State::New(number) => State::Ghost(number),
+                _ => State::Deleted,
+            };
+            return;
+        }
+        if validate(self.node.text().as_bytes()).is_err() {
+            return;
+        }
+        let (Act::Set(path, _) | Act::Remove(path) | Act::Rename(path, _)) = act else {
+            return;
+        };
+        self.node.act(path, act, seq);
+    }
+}
+
+impl Node {
+    /// The text of a bulk change as a value.
+    fn brought(text: &str, seq: u64, owner: Which) -> Self {
+        fn number(node: &mut Node, owner: Which) {
+            node.which.1 = number_of(owner, node.which.1);
+            for child in node.children_mut().into_iter().flat_map(|one| &mut one.all) {
+                number(&mut child.node, owner);
+            }
+        }
+        let mut node = Self::read(text, None, seq);
+        number(&mut node, owner);
+        node
+    }
+
+    fn replace(&mut self, text: &str, seq: u64, owner: Which) {
+        if is_same_but_for_space(self.text().as_bytes(), text.as_bytes()) {
+            return;
+        }
+        let (which, beside) = (self.which, std::mem::take(&mut self.beside));
+        *self = Self::brought(text, seq, owner);
+        self.also = Some(self.which);
+        self.which = which;
+        self.beside = beside;
+    }
+
+    fn act(&mut self, path: &[FieldStep], act: &Act, seq: u64) {
+        let which = self.which;
+        let Some((step, rest)) = path.split_first() else {
+            if let Act::Set(_, text) = act {
+                self.replace(text, seq, which);
+            }
+            return;
+        };
+        let Some(children) = self.children_mut() else {
+            return;
+        };
+        if let FieldStep::Key(name) = step {
+            if !children.is_object {
+                return;
+            }
+            if rest.is_empty() {
+                children.act(name, act, seq, which);
+                return;
+            }
+            let mut shown = children.all.iter_mut().filter(|child| child.is_shown());
+            let last = shown.rfind(|child| child.name().as_ref() == Some(name));
+            if let Some(child) = last {
+                child.node.act(rest, act, seq);
+            }
+            return;
+        }
+        if children.is_object {
+            return;
+        }
+        let mut shown: Vec<&mut Child> = children
+            .all
+            .iter_mut()
+            .filter(|child| child.is_shown())
+            .collect();
+        let count = shown.len() as i64;
+        for (index, child) in shown.iter_mut().enumerate() {
+            let is_it = match step {
+                FieldStep::Position(position) => {
+                    index as i64 == *position || index as i64 == *position + count
+                }
+                _ => true,
+            };
+            if is_it {
+                child.node.act(rest, act, seq);
+            }
+        }
+    }
+}
+
+impl Children {
+    /// To the members with a name. `owner` is the object itself.
+    fn act(&mut self, name: &str, act: &Act, seq: u64, owner: Which) {
+        let has =
+            |child: &Child, name: &str| child.is_shown() && child.name().as_deref() == Some(name);
+        match act {
+            Act::Set(_, text) => {
+                if let Some(child) = self.all.iter_mut().rfind(|child| has(child, name)) {
+                    child.node.replace(text, seq, owner);
+                } else {
+                    self.add(name, Node::brought(text, seq, owner));
+                }
+            }
+            Act::Remove(_) => {
+                let goes: Vec<bool> = self.all.iter().map(|child| has(child, name)).collect();
+                self.take_out(&goes);
+            }
+            Act::Rename(_, to) => {
+                if name == to || !self.all.iter().any(|child| has(child, name)) {
+                    return;
+                }
+                let goes: Vec<bool> = self.all.iter().map(|child| has(child, to)).collect();
+                self.take_out(&goes);
+                for child in &mut self.all {
+                    if has(child, name)
+                        && let Some((literal, _)) = &mut child.name
+                    {
+                        *literal = format!("\"{to}\"");
+                        child.is_renamed = true;
+                    }
+                }
+            }
+            Act::Delete => {}
+        }
+    }
+
+    /// Behind the last member, and spaced like it.
+    fn add(&mut self, name: &str, node: Node) {
+        let (shown, tail) = self.rendered();
+        let (before, colon) = match shown.last() {
+            None => {
+                let is_empty = !self.all.iter().any(Child::is_first);
+                if is_empty {
+                    self.behind = tail;
+                }
+                (String::new(), ":".to_owned())
+            }
+            Some((before, last)) => {
+                let name = self.all[*last].name.as_ref();
+                let colon = name.map_or(String::new(), |(_, colon)| colon.clone());
+                let comma = if shown.len() == 1 { "," } else { "" };
+                let is_wide = before.is_empty() && colon.ends_with(' ');
+                let before = if is_wide { " " } else { before };
+                (format!("{comma}{before}"), colon)
+            }
+        };
+        self.all.push(Child {
+            start: None,
+            before,
+            name: Some((format!("\"{name}\""), colon)),
+            is_renamed: false,
+            node,
+            state: State::Added,
+        });
+    }
+
+    fn take_out(&mut self, goes: &[bool]) {
+        if !goes.contains(&true) {
+            return;
+        }
+        // One that stays behind some that go takes over the comma of the first of these.
+        let (shown, _) = self.rendered();
+        let mut comma: Option<String> = None;
+        for (index, (before, place)) in shown.into_iter().enumerate() {
+            let child = &mut self.all[place];
+            if goes[place] {
+                // The first one that is shown can have had a comma that is left out.
+                let own = if child.state == State::Added {
+                    Some(child.before.clone())
+                } else {
+                    (index > 0).then_some(before)
+                };
+                comma = comma.or(own);
+                if child.state != State::Added {
+                    child.state = State::Deleted;
+                }
+            } else if let Some(comma) = comma.take()
+                && child.state == State::Added
+            {
+                child.before = comma;
+            }
+        }
+        let mut goes = goes.iter();
+        self.all.retain(|child| {
+            let goes = *goes.next().expect("one for each");
+            !(goes && child.state == State::Added)
+        });
+        // With the last member all goes that is between the brackets.
+        if self.all.is_empty() {
+            self.is_other |= !self.tail.is_empty();
+            self.tail = String::new();
+            self.behind = String::new();
         }
     }
 }
