@@ -288,15 +288,9 @@ pub(super) async fn list(context: &Context, request: ChangeList) -> Result<(), F
 fn listed(changes: &Changes, now: &PendingNow, before: Option<u64>) -> ChangeListAnswer {
     let is_wanted = |entry: &Entry<'_>| before.is_none_or(|before| entry.seq < before);
     let all = changes.list().take_while(is_wanted).count();
-    let newest = || {
-        let entries = changes.list().rev().filter(is_wanted);
-        entries.map(|entry| shown(&entry)).take(CHANGE_LIST_MAX)
-    };
-    let (mut entries, _) = first_that_fit(newest(), LIST_MAX_BYTES);
-    if entries.is_empty() {
-        // It fitted into the message in which it came.
-        entries.extend(newest().next());
-    }
+    let newest = changes.list().rev().filter(is_wanted);
+    let newest = newest.map(|entry| shown(&entry)).take(CHANGE_LIST_MAX);
+    let mut entries = first_and_all_that_fit(newest, LIST_MAX_BYTES);
     let older = (all - entries.len()) as u64;
     entries.reverse();
     ChangeListAnswer {
@@ -306,6 +300,22 @@ fn listed(changes: &Changes, now: &PendingNow, before: Option<u64>) -> ChangeLis
         undoable: now.is_undoable,
         redoable: now.is_redoable,
     }
+}
+
+/// The first of these whatever it takes, and those behind it as long as all of them take at
+/// most so many bytes. A change fitted into the message in which it came, so an answer is
+/// never empty while there are some, and a page that asks for older ones comes to an end.
+fn first_and_all_that_fit<T: Serialize>(
+    mut entries: impl Iterator<Item = T>,
+    most_bytes: usize,
+) -> Vec<T> {
+    let Some(first) = entries.next() else {
+        return Vec::new();
+    };
+    let taken = serde_json::to_string(&first).map_or(0, |text| text.len());
+    let (mut rest, _) = first_that_fit(entries, most_bytes.saturating_sub(taken));
+    rest.insert(0, first);
+    rest
 }
 
 fn shown(entry: &Entry<'_>) -> ChangeEntry {
@@ -455,21 +465,13 @@ fn cut(text: &str) -> String {
 /// `container.find`.
 pub(super) async fn find(context: &Context, request: ContainerFind) -> Result<(), Failure> {
     let record = record_id(&request.record)?;
-    let app = &context.app;
-    has_seen(
-        &app.files,
-        &context.tab,
-        &context.call,
-        &*app.files.get(request.file)?,
-    )?;
-    let (file, track) = context.track(request.file, request.container).await?;
     let steps = value_path(&request.path);
-    let cancel = context.call.cancel.clone();
-    let _turn = context.tab.turn(Kind::Record).await;
-    // Once more: this is the state that is asked.
-    has_seen(&app.files, &context.tab, &context.call, &file)?;
+    let Context { app, tab, call, .. } = context;
+    has_seen(&app.files, tab, call, &*app.files.get(request.file)?)?;
+    let (file, track) = context.track(request.file, request.container).await?;
+    let _turn = tab.turn(Kind::Record).await;
     let work = &app.work;
-    let of = Arc::clone(&file);
+    let (of, cancel) = (Arc::clone(&file), call.cancel.clone());
     let found = work.run(&work.records, move || {
         let place = File::place(&track);
         let overlay = of.pending_now().overlay;
@@ -477,9 +479,200 @@ pub(super) async fn find(context: &Context, request: ContainerFind) -> Result<()
     });
     let found = found.await?.map_err(Failure::from);
     context.note_change(&file, &found);
+    // The way leads to another list when the file was read again meanwhile.
+    has_seen(&app.files, tab, call, &file)?;
     let found = found?.ok_or(Error::ContainerGone)?;
     context.answer(&ContainerFindAnswer {
         container: shown_container(&found),
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use futures_util::FutureExt;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::cli::Options;
+    use crate::files::pending::{hold_steps, pretend_save};
+    use crate::folders::Folders;
+    use crate::server::App;
+    use crate::server::testing::{Hooks, app, runtime, start_with};
+    use crate::session::requests::Reader;
+
+    /// After this time a test ends, whatever it waits for.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// A page with a view on a file of one line, whose requests come from here.
+    struct Page {
+        reader: Reader,
+        app: Arc<App>,
+        tab: Arc<Tab>,
+        file: Arc<File>,
+        last_id: u64,
+    }
+
+    impl Page {
+        async fn send(&mut self, op: &str, mut fields: Value) -> u64 {
+            self.last_id += 1;
+            (fields["id"], fields["op"]) = (self.last_id.into(), op.into());
+            self.reader.receive(fields.to_string().into()).await;
+            self.last_id
+        }
+
+        /// The answer to a request, which may be an error.
+        async fn answer(&self, id: u64) -> Value {
+            let answer = async {
+                loop {
+                    let text = self.tab.next().await.expect("the tab is open");
+                    let message: Value = serde_json::from_str(&text).expect("JSON");
+                    if message["re"] == id {
+                        return message;
+                    }
+                }
+            };
+            let answer = tokio::time::timeout(PATIENCE, answer).await;
+            answer.unwrap_or_else(|_| panic!("no answer to {id}"))
+        }
+
+        async fn ask(&mut self, op: &str, fields: Value) -> Value {
+            let id = self.send(op, fields).await;
+            self.answer(id).await
+        }
+
+        /// As if another tab had the file read again and nobody had looked for its steps.
+        fn read_again(&self) -> Arc<File> {
+            let files = &self.app.files;
+            let read = files.read_again(self.file.id(), None, &Cancel::new());
+            let new = read.expect("it is read").file;
+            let gone = files.hub().replace_file(Arc::clone(&new));
+            drop(gone.expect("it is open"));
+            new
+        }
+    }
+
+    fn with_page(test: impl AsyncFnOnce(&mut Page)) {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let options = Options::try_parse_from(["bigjson", "--port", "0"]);
+        let options = options.expect("the options are right");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let server = start_with(options, folders, Hooks::default()).await;
+            let server = server.expect("it starts");
+            let app = app(&server);
+            let tab = app.files.hub().add_tab().expect("it runs");
+            let file = app.files.open(&path, None).expect("it opens");
+            let mut page = Page {
+                reader: Reader::new(Arc::clone(&app), Arc::clone(&tab)),
+                last_id: 0,
+                app,
+                tab,
+                file,
+            };
+            let view = json!({ "file": page.file.id(), "container": [], "spec": null });
+            page.ask("view.open", view).await;
+            test(&mut page).await;
+            drop(page);
+            server.stop().await;
+        });
+    }
+
+    async fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+        let wait = async {
+            while !is_so() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let waited = tokio::time::timeout(PATIENCE, wait).await;
+        waited.unwrap_or_else(|_| panic!("{what}: not in time"));
+    }
+
+    /// Whoever has to wait has asked before whether the page knows the records. Meanwhile
+    /// another tab has the file read again.
+    #[test]
+    fn a_request_that_waits_is_asked_again_what_it_has_seen() {
+        let delete = json!({ "kind": "delete", "container": [], "id": "0" });
+        for (op, fields) in [
+            ("change.add", json!({ "change": delete })),
+            ("change.revert", json!({ "seq": 1 })),
+        ] {
+            with_page(async |page: &mut Page| {
+                let mut fields = fields.clone();
+                fields["file"] = json!(page.file.id());
+                let old = Arc::clone(&page.file);
+                let id = {
+                    let _steps = hold_steps(&old);
+                    let id = page.send(op, fields).await;
+                    let turn = || old.turn_of_steps().now_or_never().is_none();
+                    wait_until("the step", turn).await;
+                    page.read_again();
+                    id
+                };
+                assert_eq!(page.answer(id).await["code"], "not_open", "{op}");
+                let new = page.app.files.get(old.id()).expect("it is open");
+                assert_eq!(new.pending_now().count, 0, "{op}");
+            });
+        }
+        with_page(async |page: &mut Page| {
+            let work = Arc::clone(&page.app.work.records);
+            let count = u32::try_from(work.available_permits()).expect("a few");
+            let all = work.acquire_many(count).await.expect("they are there");
+            let find = json!({ "file": page.file.id(), "container": [], "record": "0",
+                "path": [] });
+            let id = page.send("container.find", find).await;
+            wait_until("the question", || page.tab.load().working == 1).await;
+            page.read_again();
+            drop(all);
+            assert_eq!(page.answer(id).await["code"], "not_open");
+        });
+    }
+
+    #[test]
+    fn the_first_one_is_always_there() {
+        let texts = ["\"\"", "a", "b", "c"].map(str::to_owned);
+        // With their quotes 6, 3, 3 and 3 bytes, and a comma behind the later ones.
+        for (most, count) in [(0, 1), (9, 1), (10, 2), (13, 2), (14, 3), (18, 4)] {
+            let fit = first_and_all_that_fit(texts.iter().cloned(), most);
+            assert_eq!(fit, texts[..count], "{most}");
+        }
+        assert!(first_and_all_that_fit(std::iter::empty::<String>(), 9).is_empty());
+    }
+
+    /// The container is not there. Whoever looked at the file would say so.
+    #[test]
+    fn a_change_while_saving_reads_nothing() {
+        with_page(async |page: &mut Page| {
+            let text = format!("\"{}\"", "x".repeat(MIB as usize - 2));
+            let change = json!({ "kind": "replace", "container": ["0", "a"], "id": "0",
+                "text": text });
+            let change = json!({ "file": page.file.id(), "change": change });
+            let file = Arc::clone(&page.file);
+            {
+                let _saving = pretend_save(&file);
+                let refused = page.ask("change.add", change.clone()).await;
+                assert_eq!(refused["code"], "saving");
+            }
+            let refused = page.ask("change.add", change).await;
+            assert_eq!(refused["code"], "container_gone");
+        });
+    }
+
+    #[test]
+    fn a_label_that_cannot_be_read_is_shown() {
+        let long = "x".repeat(CHANGE_TEXT_MAX_CHARS + 1);
+        let shown = format!("{}…", "x".repeat(CHANGE_TEXT_MAX_CHARS));
+        let filter = |text: &str| BulkWhere::Filter {
+            text: text.to_owned(),
+            within: Vec::new(),
+        };
+        let label = serde_json::to_string(&filter(&long)).expect("it can be written");
+        assert_eq!(shown_scope(&label), filter(&shown));
+        assert_eq!(shown_scope(&long), filter(&shown));
+        assert_eq!(cut(&long[1..]), long[1..]);
+    }
 }

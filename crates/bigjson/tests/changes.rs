@@ -3,17 +3,20 @@
 mod support;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use bigjson::server::testing::{Gate, Hooks};
+use bigjson::server::testing::{Gate, Hooks, load};
 use bigjson_core::limits::{
     CHANGE_LIST_MAX, CHANGE_TEXT_MAX_BYTES, CHANGE_TEXT_MAX_CHARS, CURRENT_SPLICES_MAX,
-    DUPLICATE_MAX_BYTES,
+    DUPLICATE_MAX_BYTES, TOUCHED_IDS_MAX,
 };
 use bigjson_text::{Text, editing, files};
 use serde_json::{Value, json};
-use support::server::{OpenAtEnd, Place, Server, wait_until};
-use support::tab::Tab;
+use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
+use support::tab::{Tab, window};
+
+/// Bytes that may wait for a tab before its next request is worked on.
+const ROOM_BYTES: usize = 8 * 1024 * 1024;
 
 /// A page with a file and a view on all of it. The numbers of its records are known.
 struct Page {
@@ -635,10 +638,14 @@ fn a_change_needs_a_view_of_this_state() {
 
     let revert = json!({ "file": id, "seq": 1 });
     let find = json!({ "file": id, "container": [], "record": "0", "path": [] });
+    let nowhere = json!({ "kind": "delete", "container": ["99"], "id": "0" });
+    let nowhere = json!({ "file": id, "change": nowhere });
     let requests = [
         ("change.add", change.clone()),
         ("change.revert", revert.clone()),
         ("container.find", find),
+        // Before anybody looks whether the list is there.
+        ("change.add", nowhere),
     ];
     let sentence = text_of(&files::LIST_NOT_OPEN);
     let refuse = |page: &mut Page| {
@@ -827,4 +834,543 @@ fn a_file_that_was_changed_in_place_takes_no_change() {
     assert_eq!(prepared.load(Ordering::Relaxed), 1);
     // They can still be read, for "Export pending changes".
     assert_eq!(page.list()["changes"][0]["id"], "0");
+}
+
+// ------------------------------------------------------- order, limits, slow pages
+
+/// Waits until a tab that reads nothing has so much in line that none of its events is sent.
+fn wait_until_stuck(server: &Server) {
+    wait_until("a tab that is stuck", || {
+        let now = load(server.running());
+        now.working == 0 && now.unsent_bytes >= ROOM_BYTES
+    });
+}
+
+#[test]
+fn a_tab_that_reads_nothing() {
+    let server = Server::new();
+    let line = format!("\"{}\"\n", "x".repeat(1_000_000));
+    let large = server.write("large.jsonl", line.repeat(4));
+    let most = TOUCHED_IDS_MAX as u64;
+    for (name, count) in [("a", 250), ("b", most), ("c", most + 1)] {
+        let mut slow = server.tab();
+        let file = slow.open(&large);
+        let view = slow.view(&file);
+        let mut fields = window(&view, json!({ "fraction": 0 }), 1, 4);
+        fields["whole"] = true.into();
+        let sent: Vec<u64> = (0..40)
+            .map(|_| slow.send("view.window", fields.clone()))
+            .collect();
+        wait_until_stuck(&server);
+
+        let lines = numbered_lines(count);
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(lines.match_indices('\n').map(|(at, _)| at + 1))
+            .take(count as usize)
+            .collect();
+        let mut page = Page::new(&server, &format!("{name}.jsonl"), &lines);
+        for start in &starts {
+            page.add(delete(&start.to_string()));
+        }
+        assert_eq!(page.updated()["touched"], json!(["0"]), "it reads each");
+
+        for id in sent {
+            assert_eq!(slow.answer(id)["end"], "end");
+        }
+        slow.settle();
+        let is_about = |message: &&Value| {
+            message["ev"] == "changes.updated" && message["file"] == page.file["id"]
+        };
+        let told: Vec<Value> = slow.waiting.iter().filter(is_about).cloned().collect();
+        assert_eq!(told.len(), 1, "{name}");
+        let numbers = (&told[0]["count"], &told[0]["rev"], &told[0]["undoable"]);
+        assert_eq!(numbers, (&json!(count), &json!(count), &json!(true)));
+        let touched = if count <= most {
+            let ids: Vec<String> = starts.iter().map(usize::to_string).collect();
+            json!(ids)
+        } else {
+            Value::Null
+        };
+        assert!(told[0]["touched"] == touched, "{name}: other ids");
+        page.tab.ask(
+            "file.close",
+            json!({ "file": page.file["id"], "drop": count }),
+        );
+    }
+}
+
+/// A text that takes a megabyte.
+fn megabyte(letter: char) -> String {
+    let count = CHANGE_TEXT_MAX_BYTES as usize - 2;
+    format!("\"{}\"", letter.to_string().repeat(count))
+}
+
+const MEASURES: &str = "BIGJSON_TEST_MEASURES";
+
+/// In a process of its own: memory that is free again is not given back.
+#[test]
+fn changes_at_the_limit_of_memory() {
+    if std::env::var(MEASURES).is_ok() {
+        at_the_limit_of_memory();
+        return;
+    }
+    let program = std::env::current_exe().expect("this program");
+    let output = std::process::Command::new(program)
+        .args(["changes_at_the_limit_of_memory", "--exact", "--nocapture"])
+        .env(MEASURES, "1")
+        .output()
+        .expect("it runs");
+    let said = String::from_utf8_lossy(&output.stdout);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    println!("{said}");
+    assert!(output.status.success(), "{said}{errors}");
+}
+
+/// Only Linux tells a process its memory without `unsafe` code.
+fn resident_bytes() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))?;
+    let kilobytes: u64 = line.split_whitespace().next()?.parse().ok()?;
+    Some(kilobytes * 1024)
+}
+
+fn at_the_limit_of_memory() {
+    const LIMIT: u64 = 8 << 20;
+    let hooks = Hooks {
+        pending_max: Some(LIMIT),
+        no_watcher: true,
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let lines = "{\"n\":0}\n".repeat(400);
+    let [mut one, mut two] = ["a.jsonl", "b.jsonl"].map(|name| Page::new(&server, name, &lines));
+    let big = |n: usize| set(&(8 * n).to_string(), json!(["n"]), &megabyte('x'));
+    let no_room = |page: &mut Page, n: usize| {
+        let error = page.refused(big(n));
+        let said = (error["code"].as_str(), error["message"].as_str());
+        let sentence = text_of(&editing::NO_ROOM);
+        assert_eq!(said, (Some("change_refused"), Some(sentence)));
+    };
+    // What the server needs once for a change of this size is not counted.
+    one.add(big(0));
+    one.step("change.undo");
+    let before = resident_bytes();
+    // The two share the room.
+    for n in 0..3 {
+        one.add(big(n));
+        two.add(big(n));
+    }
+    one.add(big(3));
+    no_room(&mut two, 3);
+    // It holds however often a page tries.
+    for n in 4..54 {
+        no_room(&mut one, n);
+        no_room(&mut two, n);
+    }
+    if let Some((before, now)) = before.zip(resident_bytes()) {
+        let more = now.saturating_sub(before);
+        println!("{} MiB for {} MiB of changes", more >> 20, LIMIT >> 20);
+        assert!(more < 8 * LIMIT, "{more} bytes more");
+    }
+    for (page, count) in [(&mut one, 4), (&mut two, 3)] {
+        let list = page.list();
+        assert_eq!(list["changes"].as_array().map(Vec::len), Some(count));
+    }
+
+    // What was undone can be done again, so it still takes its room.
+    one.step("change.undo");
+    no_room(&mut two, 3);
+    // The next change of the same file ends that, and takes its place.
+    one.add(big(3));
+    // To put a change back keeps what was made of the text.
+    one.step("change.undo");
+    one.step("change.redo");
+    // Without room everything can be given up all the same.
+    one.step("change.discard");
+    assert_eq!(one.list()["changes"], json!([]));
+    one.step("change.undo");
+    no_room(&mut two, 3);
+    let rev = one.list()["rev"].clone();
+    let close = json!({ "file": one.file["id"], "drop": rev });
+    two.tab.ask("file.close", close);
+    for n in 3..7 {
+        two.add(big(n));
+    }
+    no_room(&mut two, 7);
+}
+
+/// Holds steps that are being prepared, as long as `is_held`.
+fn held_steps() -> (Hooks, Arc<AtomicBool>, Gate) {
+    let (is_held, gate) = (Arc::new(AtomicBool::new(false)), Gate::new());
+    let (held, wait) = (Arc::clone(&is_held), gate.clone());
+    let hooks = Hooks {
+        prepare: Some(Arc::new(move |cancel| {
+            if held.load(Ordering::SeqCst) {
+                wait.wait(cancel);
+            }
+        })),
+        ..Hooks::default()
+    };
+    (hooks, is_held, gate)
+}
+
+#[test]
+fn a_step_ends_with_its_tab() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum End {
+        Tab,
+        Cancel,
+        File,
+    }
+    for end in [End::Tab, End::Cancel, End::File] {
+        let (hooks, is_held, gate) = held_steps();
+        let server = Place::new().start_with(&[], hooks);
+        let _opened = OpenAtEnd(gate.clone());
+        let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+        page.add(delete("0"));
+        page.events();
+        let mut other = server.tab();
+        other.view(&page.file);
+        is_held.store(true, Ordering::SeqCst);
+        let change = json!({ "file": page.file["id"], "change": delete("2") });
+        let id = page.tab.send("change.add", change.clone());
+        wait_until("the step", || gate.waiting() == 1);
+        // The next ones do not wait.
+        is_held.store(false, Ordering::SeqCst);
+        let of_file = page.of_file();
+        match end {
+            End::Tab => drop(page),
+            End::Cancel => {
+                page.tab.ask("cancel", json!({ "target": id }));
+                assert_eq!(page.tab.answer(id)["code"], "cancelled");
+            }
+            End::File => {
+                let mut close = of_file.clone();
+                close["drop"] = 1.into();
+                other.ask("file.close", close);
+                assert_eq!(page.tab.answer(id)["code"], "cancelled");
+                assert_eq!(page.tab.refused("change.list", of_file), "not_open");
+                continue;
+            }
+        }
+        let list = other.ask("change.list", of_file);
+        let seen = (&list["rev"], list["changes"].as_array().map(Vec::len));
+        assert_eq!(seen, (&json!(1), Some(1)), "{end:?}");
+        assert_eq!(other.ask("change.add", change)["seq"], 2, "{end:?}");
+    }
+}
+
+#[test]
+fn a_long_step_holds_up_no_reader() {
+    let (hooks, is_held, gate) = held_steps();
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    let mut free = Page::new(&server, "b.jsonl", "1\n2\n");
+    let view = free.tab.view(&page.file);
+    is_held.store(true, Ordering::SeqCst);
+    let change = json!({ "file": page.file["id"], "change": delete("2") });
+    let step = page.tab.send("change.add", change);
+    wait_until("the step", || gate.waiting() == 1);
+    is_held.store(false, Ordering::SeqCst);
+    // More that wait for this file than there are threads for records.
+    let mut others: Vec<Tab> = (0..9).map(|_| server.tab()).collect();
+    let lists: Vec<Vec<u64>> = others
+        .iter_mut()
+        .map(|tab| {
+            (0..8)
+                .map(|_| tab.send("change.list", page.of_file()))
+                .collect()
+        })
+        .collect();
+    for tab in &mut others {
+        tab.settle();
+        assert!(tab.waiting.iter().all(|message| message["re"].is_null()));
+    }
+    let shown = free.tab.window(&view, json!({ "fraction": 0 }), 1, 2);
+    assert_eq!(shown["records"].as_array().map(Vec::len), Some(2));
+    let get = json!({ "file": page.file["id"], "container": [], "record": "2" });
+    assert_eq!(free.tab.ask("record.get", get)["bytes"], 1);
+    // The step of another file, too.
+    assert_eq!(free.add(delete("0"))["seq"], 1);
+    server.greeted_tab();
+    gate.open();
+    assert_eq!(page.tab.answer(step)["seq"], 1);
+    for (tab, lists) in others.iter_mut().zip(lists) {
+        for id in lists {
+            assert_eq!(tab.answer(id)["rev"], 1);
+        }
+    }
+}
+
+/// Always the same numbers.
+struct Chance(u64);
+
+impl Chance {
+    fn below(&mut self, count: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % count
+    }
+}
+
+const RECORDS: u64 = 6;
+
+/// Any request that a page can send about this file.
+fn any_request(chance: &mut Chance, file: &Value, value: u64) -> (&'static str, Value) {
+    let id = (8 * chance.below(RECORDS + 1)).to_string();
+    let mut fields = json!({ "file": file["id"] });
+    let op = match chance.below(20) {
+        0..=9 => {
+            fields["change"] = match chance.below(6) {
+                0..=2 => set(&id, json!(["n"]), &value.to_string()),
+                3 => json!({ "kind": "replace", "container": [], "id": id,
+                    "text": format!("{{\"n\":{value}}}") }),
+                4 => insert(Some(&id), &value.to_string()),
+                _ => delete(&id),
+            };
+            "change.add"
+        }
+        10 | 11 => "change.undo",
+        12 => "change.redo",
+        13 | 14 => {
+            fields["seq"] = chance.below(30).into();
+            "change.revert"
+        }
+        15 => "change.list",
+        16 if chance.below(4) == 0 => "change.discard",
+        17 => {
+            fields["drop"] = chance.below(40).into();
+            "file.reload"
+        }
+        _ => {
+            fields["container"] = json!([]);
+            fields["spec"] = Value::Null;
+            "view.open"
+        }
+    };
+    (op, fields)
+}
+
+#[test]
+fn requests_of_every_kind_at_once() {
+    let mut made = 0;
+    let mut anew = 0;
+    for seed in 1..=12 {
+        let server = Server::new();
+        let content: String = (0..RECORDS).map(|n| format!("{{\"n\":{n}}}\n")).collect();
+        let mut page = Page::new(&server, "a.jsonl", content);
+        let closed = Page::new(&server, "b.jsonl", "1\n");
+        let mut tabs: Vec<Tab> = (0..8)
+            .map(|_| {
+                let mut tab = server.tab();
+                tab.view(&page.file);
+                tab
+            })
+            .collect();
+        let mut chance = Chance(0x9e37_79b9 * seed);
+        let mut sent: Vec<Vec<(u64, &str)>> = vec![Vec::new(); tabs.len()];
+        for n in 0..250 {
+            let at = chance.below(tabs.len() as u64) as usize;
+            let (op, fields) = if n % 25 == 24 {
+                // It is there only for the first of them.
+                (
+                    "file.close",
+                    json!({ "file": closed.file["id"], "drop": 0 }),
+                )
+            } else {
+                any_request(&mut chance, &page.file, 100 + n)
+            };
+            sent[at].push((tabs[at].send(op, fields), op));
+        }
+        for (tab, sent) in tabs.iter_mut().zip(&sent) {
+            for &(id, op) in sent {
+                let answer = tab.answer(id);
+                assert_ne!(answer["code"], "internal", "{op}: {answer}");
+                let is_done = answer.get("code").is_none();
+                made += u64::from(is_done && op == "change.add");
+                anew += u64::from(is_done && op == "file.reload");
+            }
+            tab.settle();
+            let second = tab.waiting.iter().find(|message| !message["re"].is_null());
+            assert_eq!(second, None, "seed {seed}: a second answer");
+        }
+
+        page.tab.view(&page.file);
+        page.tab.settle();
+        let last = page.tab.waiting.iter().rev();
+        let last = last
+            .clone()
+            .find(|message| message["ev"] == "changes.updated")
+            .cloned();
+        let list = page.list();
+        if let Some(last) = last.filter(|last| last["rev"] == list["rev"]) {
+            let count = list["changes"].as_array().map(Vec::len);
+            assert_eq!(last["count"], json!(count));
+            assert_eq!(last["undoable"], list["undoable"]);
+            assert_eq!(last["redoable"], list["redoable"]);
+        }
+        is_what_the_list_says(&mut page, &list, seed);
+    }
+    assert!(made > 100, "only {made} changes were made");
+    assert!(anew > 0, "the file was never read again");
+}
+
+/// Changes each record once more, and looks what it was before.
+fn is_what_the_list_says(page: &mut Page, list: &Value, seed: u64) {
+    let number = |text: &Value| -> Value {
+        let text = text.as_str().expect("a text");
+        let value: Value = serde_json::from_str(text).expect("JSON");
+        value.get("n").cloned().unwrap_or(value)
+    };
+    // `None`: it is marked deleted.
+    let mut records: Vec<(String, Option<Value>)> = (0..RECORDS)
+        .map(|n| ((8 * n).to_string(), Some(n.into())))
+        .collect();
+    let mut last = 0;
+    for entry in list["changes"].as_array().expect("a list") {
+        let seq = entry["seq"].as_u64().expect("a number");
+        assert!(seq > last, "seed {seed}: {list}");
+        last = seq;
+        let id = entry["id"].as_str().expect("an id");
+        if entry["kind"] == "insert" {
+            records.push((id.to_owned(), Some(number(&entry["after"]))));
+            continue;
+        }
+        let record = records.iter_mut().find(|(known, _)| known == id);
+        let (_, value) = record.expect("the record is there");
+        *value = (entry["kind"] != "delete").then(|| number(&entry["after"]));
+    }
+    for (id, value) in records {
+        let replace =
+            json!({ "kind": "replace", "container": [], "id": id, "text": "\"looked at\"" });
+        match value {
+            Some(value) => {
+                page.add(replace);
+                let now = page.list();
+                let last = now["changes"].as_array().and_then(|all| all.last());
+                let before = number(&last.expect("just made")["before"]);
+                assert_eq!(before, value, "seed {seed}, record {id}: {list}");
+            }
+            None => assert_eq!(page.refused(replace)["code"], "change_refused"),
+        }
+    }
+}
+
+/// Whatever a request names, the tab goes on and nothing has changed.
+#[test]
+fn a_page_can_name_anything() {
+    let server = Server::new();
+    let mut page = Page::new(&server, "a.jsonl", "{\"a\":[1]}\n");
+    let mut other = server.tab();
+    let other_view = other.view(&page.file);
+    let second = server.write("b.jsonl", "1\n");
+    let second = page.tab.open(&second);
+    let view_on_second = page.tab.view(&second);
+    page.events();
+    let deep = Value::Array(vec![json!(0); 100_000]);
+    let long = "9".repeat(1_000_000);
+    let action = json!({ "op": "delete" });
+    let bulk = |view: &Value| json!({ "kind": "bulk", "view": view["id"], "action": action });
+    let cases = [
+        (set("0", deep.clone(), "1"), "bad_id"),
+        (delete(&long), "bad_id"),
+        (delete("18446744073709551615"), "bad_id"),
+        (delete("start+1"), "bad_id"),
+        (delete("<img src=x onerror=alert(1)>\u{202e}\n"), "bad_id"),
+        (
+            json!({ "kind": "insert", "container": deep, "after": null, "text": "1" }),
+            "container_gone",
+        ),
+        (
+            json!({ "kind": "delete", "container": [long], "id": "0" }),
+            "container_gone",
+        ),
+        (bulk(&other_view), "not_open"),
+        (bulk(&view_on_second), "not_open"),
+        (bulk(&json!({ "id": 999 })), "not_open"),
+        (json!({ "kind": "no such kind" }), "bad_request"),
+        (
+            json!({ "kind": "insert", "container": [], "text": "1" }),
+            "bad_request",
+        ),
+    ];
+    for (change, code) in cases {
+        let error = page.refused(change);
+        let message = error["message"].as_str().expect("a sentence");
+        assert_eq!(error["code"], code, "{message}");
+        assert!(message.len() < 1_000, "{} bytes", message.len());
+    }
+    for (op, fields) in [
+        (
+            "change.revert",
+            json!({ "file": page.file["id"], "seq": 0 }),
+        ),
+        (
+            "change.revert",
+            json!({ "file": page.file["id"], "seq": 1u64 << 60 }),
+        ),
+    ] {
+        assert_eq!(page.tab.refused(op, fields), "change_refused");
+    }
+    assert_eq!(page.events(), [Value::Null; 0]);
+    assert_eq!(page.list()["rev"], 0);
+    // Until b2 and f2 have written it.
+    let view = page.tab.view(&page.file);
+    assert_eq!(page.refused(bulk(&view))["code"], "internal");
+}
+
+/// Each of two lists has fewer than the most, and both together more.
+#[test]
+fn the_ids_of_all_lists_are_counted() {
+    let server = Server::new();
+    let half = TOUCHED_IDS_MAX / 2;
+    // Records of two bytes, and behind them a list with items of two.
+    let list = vec!["1"; half + 1].join(",");
+    let content = format!("{}[{list}]\n", "1\n".repeat(half + 1));
+    let start = 2 * (half + 1);
+    let mut page = Page::new(&server, "a.jsonl", content);
+    page.tab.view_in(&page.file, json!([start.to_string()]));
+    let item = |n: usize| {
+        json!({ "kind": "delete", "container": [start.to_string()],
+            "id": (start + 1 + 2 * n).to_string() })
+    };
+    // With the record around the list there are as many as may be.
+    for n in 0..half {
+        page.add(item(n));
+    }
+    for n in 0..half - 1 {
+        page.add(delete(&(2 * n).to_string()));
+    }
+    page.events();
+    page.step("change.discard");
+    let touched = page.updated()["touched"].take();
+    assert_eq!(touched.as_array().map(Vec::len), Some(TOUCHED_IDS_MAX));
+    page.step("change.undo");
+    page.updated();
+    page.add(delete(&(2 * half).to_string()));
+    page.updated();
+    page.step("change.discard");
+    assert_eq!(page.updated()["touched"], Value::Null);
+}
+
+/// Nobody else has looked at the disk. The step finds out, and then all tabs are told.
+#[test]
+fn a_step_notices_that_the_file_is_another_one() {
+    let hooks = Hooks {
+        no_watcher: true,
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let mut page = Page::new(&server, "a.jsonl", "{\"n\":1}\n{\"n\":2}\n");
+    let mut other = server.tab();
+    page.add(set("0", json!(["n"]), "5"));
+    page.events();
+    std::fs::write(server.path("a.jsonl"), "{\"n\":3}\n{\"n\":4}\n").expect("it is written");
+    let again = page.refused(set("0", json!(["n"]), "6"));
+    assert_eq!(again["code"], "changed");
+    assert_eq!(other.event("file.changed")["what"], "changed");
 }

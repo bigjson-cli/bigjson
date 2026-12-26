@@ -293,7 +293,7 @@ impl Files {
         let is_limited = matches!(step, Step::Add { .. } | Step::Bulk { .. } | Step::Revert(_));
         let before = steps.overlay();
         let prepared = steps.prepare(step, cancel).map_err(refused)?;
-        self.take_room(file, prepared.bytes(), is_limited, cancel)?;
+        self.take_room(file, prepared.bytes(), is_limited)?;
         // From here on it is made. No reader sees it yet.
         let applied = steps.apply(prepared);
         if !applied.is_changed {
@@ -314,20 +314,11 @@ impl Files {
     }
 
     /// The last look before a step is taken in, and its bytes are counted.
-    fn take_room(
-        &self,
-        file: &Arc<File>,
-        bytes: u64,
-        is_limited: bool,
-        cancel: &Cancel,
-    ) -> Result<(), Failure> {
+    fn take_room(&self, file: &Arc<File>, bytes: u64, is_limited: bool) -> Result<(), Failure> {
         let hub = self.hub();
         is_open(&hub, file)?;
         if file.is_known_changed() {
             return Err(Error::Changed.into());
-        }
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled.into());
         }
         if is_limited {
             let others = hub.files().iter().filter(|other| !Arc::ptr_eq(other, file));
@@ -525,6 +516,12 @@ pub(crate) fn pretend(file: &File, count: u64, rev: u64) {
     (now.count, now.rev) = (count, rev);
 }
 
+/// As a save that runs until the result is dropped.
+#[cfg(test)]
+pub(crate) fn pretend_save(file: &File) -> impl Drop + '_ {
+    file.begin_save(&Cancel::new()).expect("none runs").1
+}
+
 /// As a step that is being made.
 #[cfg(test)]
 pub(crate) fn hold_steps(file: &File) -> NoStep<'_> {
@@ -548,12 +545,14 @@ mod tests {
     use bigjson_core::overlay::changes::NewChange;
     use bigjson_core::path::ContainerPath;
     use bigjson_core::record::RecordId as CoreId;
+    use futures_util::FutureExt;
     use tokio::runtime::Runtime;
 
     use super::*;
     use crate::browse::Access;
-    use crate::files::AtRest;
+    use crate::files::{AtRest, View};
     use crate::folders::Folders;
+    use crate::protocol::PathStep;
     use crate::server::testing::{Gate, Hooks, Prepare, runtime};
     use crate::server::work::Work;
 
@@ -606,6 +605,19 @@ mod tests {
                 let _ = sender.send(ended);
             });
             receiver
+        }
+
+        fn insert(&self, file: &File, text: &str) -> Ended {
+            let insert = |file: &Arc<File>| {
+                Ok(Step::Add {
+                    at: File::place(&file.root),
+                    record: None,
+                    change: NewChange::Insert {
+                        text: text.to_owned(),
+                    },
+                })
+            };
+            self.files.change(file.id(), insert, |_| (), &Cancel::new())
         }
 
         /// What takes a file away, on a thread of its own.
@@ -1001,6 +1013,229 @@ mod tests {
             assert_eq!((failure.code, &failure.message), (code, &sentence));
             assert!(!sentence.is_empty());
         }
+    }
+
+    /// So many bytes a step needs that inserts a text.
+    fn needed() -> u64 {
+        let place = Place::new(Hooks::default());
+        let file = place.open("a.jsonl");
+        assert_eq!(place.insert(&file, "7"), Ok(()));
+        file.pending.bytes.load(Ordering::Relaxed)
+    }
+
+    /// A text takes its room of all files together, and the limit is that of the core when no
+    /// test has set another one.
+    #[test]
+    fn the_limit_holds_for_all_files_together() {
+        let needed = needed();
+        assert!(needed > 0);
+        for limit in [None, Some(4 * needed)] {
+            let place = Place::new(Hooks {
+                pending_max: limit,
+                ..Hooks::default()
+            });
+            let most = limit.unwrap_or(PENDING_MAX_BYTES);
+            let [file, other, third] = ["a.jsonl", "b.jsonl", "c.jsonl"].map(|n| place.open(n));
+            let takes = |file: &File, bytes| file.pending.bytes.store(bytes, Ordering::Relaxed);
+            takes(&other, most - 2 * needed);
+            takes(&third, needed + 1);
+            let refused = refused(Refused::NoRoom);
+            assert_eq!(place.insert(&file, "7"), Err(refused.clone()));
+            // What is refused takes no room.
+            assert_eq!(file.pending.bytes.load(Ordering::Relaxed), 0);
+            assert_eq!((file.rev(), file.pending_now().count), (0, 0));
+            takes(&third, needed);
+            assert_eq!(place.insert(&file, "7"), Ok(()));
+            assert_eq!(file.pending.bytes.load(Ordering::Relaxed), needed);
+            // Without any room, what was made can be given up. A revert keeps texts.
+            takes(&other, most);
+            let step = |step: Step| {
+                let make = move |_: &Arc<File>| Ok(step);
+                place.files.change(file.id(), make, |_| (), &Cancel::new())
+            };
+            assert_eq!(step(Step::Revert(1)), Err(refused));
+            for (what, count) in [
+                (Step::Undo, 0),
+                (Step::Redo, 1),
+                (Step::Discard, 0),
+                (Step::Undo, 1),
+            ] {
+                assert_eq!(step(what), Ok(()));
+                assert_eq!(file.pending_now().count, count);
+            }
+        }
+    }
+
+    /// Another tab has the file read again while a step waits for the steps of the state that
+    /// goes. The answer would say that the change was made, and nobody would ever see it.
+    #[test]
+    fn a_step_never_goes_to_a_state_that_is_gone() {
+        let place = Place::new(Hooks::default());
+        let old = place.open("a.jsonl");
+        let read = place.files.read_again(old.id(), None, &Cancel::new());
+        let new = read.expect("it is read").file;
+        let steps = lock(&old.pending.steps);
+        let step = place.step(&old);
+        let list = {
+            let (sender, receiver) = mpsc::channel();
+            let (files, id) = (place.files.clone(), old.id());
+            thread::spawn(move || {
+                let _ = sender.send(files.read_changes(id, |_, now| now.rev));
+            });
+            receiver
+        };
+        // Long enough to come to the lock. When one is slower it finds the new state at once.
+        assert!(step.recv_timeout(QUIET).is_err());
+        assert!(list.try_recv().is_err());
+        pretend(&new, 0, 7);
+        let gone = place.files.hub().replace_file(Arc::clone(&new));
+        drop(gone.expect("it is open"));
+        drop(steps);
+        assert_eq!(code(&soon(&step, "the step")), None);
+        assert_eq!((new.rev(), new.pending_now().count), (8, 1));
+        assert_eq!(old.pending_now().count, 0);
+        assert!(soon(&list, "the list").is_ok_and(|rev| rev >= 7));
+    }
+
+    /// It can have read bytes of both, those that were there and those that are now.
+    #[test]
+    fn a_file_that_changes_during_a_step_takes_none() {
+        let changing = Arc::new(Mutex::new(None::<(Files, Arc<File>)>));
+        let change = Arc::clone(&changing);
+        let place = Place::new(Hooks {
+            prepare: Some(Arc::new(move |_| {
+                if let Some((files, file)) = &*lock(&change) {
+                    std::fs::write(file.path(), "3\n").expect("it is written");
+                    files.check(file);
+                    wait_until("the look at the disk", || file.is_known_changed());
+                }
+            })),
+            ..Hooks::default()
+        });
+        let file = place.open("a.jsonl");
+        assert_eq!(place.insert(&file, "7"), Ok(()));
+        *lock(&changing) = Some((place.files.clone(), Arc::clone(&file)));
+        // This one reads nothing, so nobody else would notice it.
+        let discard = |_: &Arc<File>| Ok(Step::Discard);
+        let ended = place
+            .files
+            .change(file.id(), discard, |_| (), &Cancel::new());
+        *lock(&changing) = None;
+        assert_eq!(code(&ended), Some(ErrorCode::Changed));
+        assert_eq!((file.rev(), file.pending_now().count), (1, 1));
+    }
+
+    /// A switch to another session closes all files and waits for no step.
+    #[test]
+    fn a_step_of_a_file_that_was_closed_is_not_made() {
+        let files = Arc::new(Mutex::new(None::<Files>));
+        let closing = Arc::clone(&files);
+        let place = Place::new(Hooks {
+            prepare: Some(Arc::new(move |_| {
+                if let Some(files) = &*lock(&closing) {
+                    let gone = files.hub().begin_switch();
+                    drop(gone.expect("the server runs"));
+                }
+            })),
+            ..Hooks::default()
+        });
+        let file = place.open("a.jsonl");
+        *lock(&files) = Some(place.files.clone());
+        let ended = place.files.change(
+            file.id(),
+            delete_first,
+            |_| panic!("it is not made"),
+            &Cancel::new(),
+        );
+        assert_eq!(code(&ended), Some(ErrorCode::NotOpen));
+        assert_eq!((file.rev(), file.pending_now().count), (0, 0));
+        *lock(&files) = None;
+    }
+
+    /// The same when it was taken in already, and in the last moment before it is shown.
+    #[test]
+    fn a_step_is_shown_only_in_the_open_state() {
+        let place = Place::new(Hooks::default());
+        let file = place.open("a.jsonl");
+        let gone = place.files.hub().remove_file(file.id());
+        drop(gone.expect("it is open"));
+        let steps = lock(&file.pending.steps);
+        let applied = applied();
+        let answer = |_: &Applied| panic!("the change is lost");
+        let shown = place.files.show(&file, &steps, &applied, None, answer);
+        assert_eq!(code(&shown.map(drop)), Some(ErrorCode::NotOpen));
+        assert_eq!(file.rev(), 0);
+    }
+
+    fn applied() -> Applied {
+        Applied {
+            seq: Some(1),
+            id: None,
+            is_changed: true,
+            is_bulk: false,
+            bytes: 0,
+        }
+    }
+
+    /// Nobody has looked for the touched records of a list that came on a screen meanwhile.
+    #[test]
+    fn a_list_that_is_opened_during_a_step_shows_any_record() {
+        let place = Place::new(Hooks::default());
+        let path = place.folder.path().join("a.jsonl");
+        std::fs::write(&path, "[1]\n[2]\n").expect("it is written");
+        let file = {
+            let _entered = place.runtime.enter();
+            place.files.open(&path, None).expect("it opens")
+        };
+        let _entered = place.runtime.enter();
+        let tab = place.files.hub().add_tab().expect("it runs");
+        tab.is_greeted.store(true, Ordering::Release);
+        let show = |lists: Vec<Arc<Track>>| {
+            let steps = lock(&file.pending.steps);
+            let ids = vec![RecordId("0".to_owned())];
+            let touched = Some(Touched { ids, lists });
+            let shown = place.files.show(&file, &steps, &applied(), touched, |_| ());
+            shown.expect("it is open");
+            let event = tab.next().now_or_never().flatten().expect("an event");
+            let event: serde_json::Value = serde_json::from_str(&event).expect("JSON");
+            event["touched"].clone()
+        };
+        let known = vec![Arc::clone(&file.root)];
+        assert_eq!(show(known.clone()), serde_json::json!(["0"]));
+        let list = crate::protocol::ContainerPath(vec![PathStep::Key("4".to_owned())]);
+        let track = file.track(&list, &Cancel::new()).expect("a list");
+        {
+            let mut hub = place.files.hub();
+            let id = hub.new_view(&tab, &file).expect("there is room");
+            hub.add_view(Arc::new(View {
+                id,
+                tab: tab.id,
+                opened_by: 1,
+                file: Arc::clone(&file),
+                track: Arc::clone(&track),
+                filter: None,
+                hinted: Mutex::default(),
+            }));
+        }
+        assert_eq!(show(known), serde_json::Value::Null);
+        let both = vec![Arc::clone(&file.root), track];
+        assert_eq!(show(both), serde_json::json!(["0"]));
+    }
+
+    /// Before anything is read, and before it is asked what to do.
+    #[test]
+    fn a_step_never_begins_while_saving() {
+        let place = Place::new(Hooks {
+            prepare: Some(Arc::new(|_| panic!("it is prepared"))),
+            ..Hooks::default()
+        });
+        let file = place.open("a.jsonl");
+        let (_, saving) = file.begin_save(&Cancel::new()).expect("none runs");
+        let reads = |_: &Arc<File>| -> Result<Step, Failure> { panic!("the file is read") };
+        let refused = place.files.change(file.id(), reads, |_| (), &Cancel::new());
+        assert_eq!(code(&refused), Some(ErrorCode::Saving));
+        drop(saving);
+        assert_eq!(file.may_step(), Ok(()));
     }
 
     /// Who holds the changes of a file holds neither its indexes nor its state.
