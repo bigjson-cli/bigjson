@@ -25,10 +25,24 @@ type Seen =
   | 'aria-description'
   | 'aria-valuetext'
   | 'aria-roledescription'
+  | 'aria-placeholder'
+  | 'label'
   | 'value'
   | 'ariaDescription';
 /** What would put words into an element past its children, or HTML. */
-type Never = 'textContent' | 'innerText' | 'innerHTML' | 'outerHTML' | 'ariaLabel';
+type Never =
+  | 'textContent'
+  | 'innerText'
+  | 'outerText'
+  | 'innerHTML'
+  | 'outerHTML'
+  | 'nodeValue'
+  | 'text'
+  | 'defaultValue'
+  | 'ariaLabel'
+  | 'ariaPlaceholder'
+  | 'ariaRoleDescription'
+  | 'ariaValueText';
 type Props = { [name in Seen]?: Text | null | undefined } & { [name in Never]?: never } & {
   [name: string]: unknown;
 };

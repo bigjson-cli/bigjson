@@ -34,6 +34,24 @@ it('other words do not compile', () => {
     h('p', { 'aria-description': 'Hello' });
     // @ts-expect-error what stands in a field
     h('input', { value: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { ariaValueText: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { ariaRoleDescription: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { ariaPlaceholder: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { 'aria-placeholder': 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { label: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { text: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { defaultValue: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { nodeValue: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { outerText: 'Hello' });
     // @ts-expect-error a text with something behind it
     toast(`${banners.reload}!`);
     // @ts-expect-error a title
