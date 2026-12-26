@@ -32,9 +32,9 @@ const ENDING: &str = ".tmp";
 pub(super) struct System {
     /// Opens a file as if to append to it.
     pub open_to_append: fn(&Path) -> io::Result<File>,
-    /// Gives a file this owner and this group.
+    /// Gives a file this owner, if one is named, and this group.
     #[cfg_attr(not(unix), expect(dead_code))]
-    pub give_owner: fn(&File, u32, u32) -> io::Result<()>,
+    pub give_owner: fn(&File, Option<u32>, u32) -> io::Result<()>,
     /// Takes the lock of a file, without waiting for it.
     #[cfg_attr(not(unix), expect(dead_code))]
     pub try_lock: fn(&File) -> Result<(), NoLock>,
@@ -56,9 +56,7 @@ impl Default for System {
             // With the right to read, because a pipe would else wait for its reader.
             open_to_append: |path| OpenOptions::new().read(true).append(true).open(path),
             #[cfg(unix)]
-            give_owner: |file, owner, group| {
-                std::os::unix::fs::fchown(file, Some(owner), Some(group))
-            },
+            give_owner: |file, owner, group| std::os::unix::fs::fchown(file, owner, Some(group)),
             #[cfg(not(unix))]
             give_owner: |_, _, _| Ok(()),
             try_lock: File::try_lock,
@@ -326,7 +324,9 @@ impl<'a> Target<'a> {
     /// Gives the new file the permission bits of the one that it replaces.
     pub fn take_bits(&self, temporary: &Temporary) -> io::Result<()> {
         let old = self.old.as_ref();
-        old.map_or(Ok(()), |old| temporary.0.own.take_bits_of(old))
+        old.map_or(Ok(()), |old| {
+            temporary.0.own.take_bits_of(old, self.system.give_owner)
+        })
     }
 
     /// Gives the new file the permission bits of `old`. When root replaces the file of
@@ -336,7 +336,7 @@ impl<'a> Target<'a> {
         // First, because it can take bits away.
         #[cfg(unix)]
         own.take_owner_of(old, self.system.give_owner);
-        own.take_bits_of(old)
+        own.take_bits_of(old, self.system.give_owner)
     }
 
     /// `give_name` as in [`name`](Self::name), and `sync_folder` comes at the end.
@@ -754,12 +754,24 @@ impl Own {
     /// Gives the file the permission bits of the one that it replaces, through
     /// the open file: a path could lead to another one by now. Not the bits with
     /// which a program runs as another user, because this is a new content.
+    ///
+    /// They are about the group of the old file, which the new one gets, too, if the system
+    /// allows it. If not, nobody may do more with the new file than with the old one.
     #[cfg(unix)]
-    fn take_bits_of(&self, old: &Metadata) -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
+    fn take_bits_of(
+        &self,
+        old: &Metadata,
+        give_owner: impl FnOnce(&File, Option<u32>, u32) -> io::Result<()>,
+    ) -> io::Result<()> {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-        let bits = fs::Permissions::from_mode(old.permissions().mode() & 0o777);
-        self.with(|file| file.set_permissions(bits))
+        let mut bits = old.permissions().mode() & 0o777;
+        self.with(|file| {
+            if file.metadata()?.gid() != old.gid() && give_owner(file, None, old.gid()).is_err() {
+                bits = without_the_group(bits);
+            }
+            file.set_permissions(fs::Permissions::from_mode(bits))
+        })
     }
 
     /// Only root can give a file away, and the new file of root belongs to root. Where the
@@ -768,7 +780,7 @@ impl Own {
     fn take_owner_of(
         &self,
         old: &Metadata,
-        give_owner: impl FnOnce(&File, u32, u32) -> io::Result<()>,
+        give_owner: impl FnOnce(&File, Option<u32>, u32) -> io::Result<()>,
     ) {
         use std::os::unix::fs::MetadataExt;
 
@@ -776,7 +788,7 @@ impl Own {
         let _ = self.with(|file| {
             let own = file.metadata()?;
             if own.uid() == ROOT && (own.uid(), own.gid()) != (old.uid(), old.gid()) {
-                give_owner(file, old.uid(), old.gid())?;
+                give_owner(file, Some(old.uid()), old.gid())?;
             }
             Ok(())
         });
@@ -784,9 +796,21 @@ impl Own {
 
     /// Windows has no such bits: the rights come from the folder.
     #[cfg(not(unix))]
-    fn take_bits_of(&self, _old: &Metadata) -> io::Result<()> {
+    fn take_bits_of(
+        &self,
+        _old: &Metadata,
+        _give_owner: impl FnOnce(&File, Option<u32>, u32) -> io::Result<()>,
+    ) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// The bits of a file that has another group now. That group gets nothing. Those of the old
+/// one are among all others now, who get no more than it had.
+#[cfg(unix)]
+fn without_the_group(bits: u32) -> u32 {
+    let group = (bits >> 3) & 0o7;
+    bits & 0o700 | bits & group
 }
 
 /// Gives a file a name that must be free. A rename would replace what has the
@@ -983,6 +1007,23 @@ mod tests {
         assert_eq!(fs::read_to_string(&left).expect("it stays"), "another");
         clear(&target, System::default());
         assert!(!left.exists() && link.is_symlink() && elsewhere.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_bits_without_the_group() {
+        for (old, new) in [
+            (0o640, 0o600),
+            (0o644, 0o604),
+            (0o664, 0o604),
+            (0o666, 0o606),
+            (0o604, 0o600),
+            (0o775, 0o705),
+            (0o757, 0o705),
+            (0o600, 0o600),
+        ] {
+            assert_eq!(without_the_group(old), new, "{old:o}");
+        }
     }
 
     /// Its writer had given it the bits of a file that can only be read. Root opens it all

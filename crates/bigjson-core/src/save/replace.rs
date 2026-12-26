@@ -753,10 +753,12 @@ mod tests {
             (1000, 1001, 0o640)
         );
 
-        // A system that refuses it: saved all the same, and it is tried once.
+        // A system that refuses it: saved all the same, and each is tried once.
         thread_local!(static CALLS: Cell<u32> = const { Cell::new(0) });
         let system = System {
-            give_owner: |_, _, _| {
+            // The owner with the group, and then the group alone.
+            give_owner: |_, owner, _| {
+                assert_eq!(owner.is_some(), CALLS.get() == 0);
                 CALLS.set(CALLS.get() + 1);
                 Err(io::ErrorKind::PermissionDenied.into())
             },
@@ -764,11 +766,60 @@ mod tests {
         };
         save_through(system, &path, &mut || Ok(())).expect("it is saved");
         let now = facts();
-        assert_eq!((now.uid(), now.mode() & 0o7777, CALLS.get()), (0, 0o640, 1));
+        // It belongs to another group now, which gets nothing.
+        assert_eq!((now.uid(), now.mode() & 0o7777, CALLS.get()), (0, 0o600, 2));
         // A file of root itself is given to nobody.
         chown(&path, Some(0), Some(0)).expect("root may");
         save_through(system, &path, &mut || Ok(())).expect("it is saved");
-        assert_eq!(CALLS.get(), 1);
+        assert_eq!(CALLS.get(), 2);
+    }
+
+    /// Runs this test once more as a user that is not root, who is in one group or in two.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_group_stays_or_loses_its_rights() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+
+        const FILE: &str = "BIGJSON_TEST_SAVE_AS_SOMEBODY";
+        if let Some(path) = std::env::var_os(FILE) {
+            save_through(System::default(), Path::new(&path), &mut || Ok(())).expect("it is saved");
+            return;
+        }
+        if fs::metadata("/proc/self").is_ok_and(|own| own.uid() != 0) {
+            eprintln!("left out: only root can be somebody else");
+            return;
+        }
+        for (groups, new) in [("1000", (1000, 0o600)), ("1000,2000", (2000, 0o640))] {
+            let (folder, path) = some_file(b"1\n");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("a mode");
+            for path in [folder.path(), &path] {
+                chown(path, Some(1000), Some(2000)).expect("root may");
+            }
+            // The program can lie where only root can go.
+            let program = path.with_file_name("program");
+            fs::copy(std::env::current_exe().expect("this program"), &program).expect("a copy");
+            let run = std::process::Command::new("setpriv")
+                .args(["--reuid=1000", "--regid=1000", "--groups", groups])
+                .arg(&program)
+                .args([
+                    "--exact",
+                    "save::replace::tests::the_group_stays_or_loses_its_rights",
+                ])
+                .env(FILE, &path)
+                .output();
+            let run = match run {
+                Ok(run) => run,
+                Err(error) => {
+                    eprintln!("left out: there is no setpriv: {error}");
+                    return;
+                }
+            };
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && said.contains("1 passed"), "{run:?}");
+            let now = fs::metadata(&path).expect("a file");
+            assert_eq!((now.gid(), now.mode() & 0o7777), new, "{groups}");
+            assert_eq!(now.uid(), 1000);
+        }
     }
 
     /// A clock that goes on every half second, as if the file system kept no more.
