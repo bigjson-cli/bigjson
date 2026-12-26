@@ -5,6 +5,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { TabPlace } from '../src/files.ts';
 import type { StageChange } from '../src/protocol/index.ts';
+import { failure } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -529,7 +530,7 @@ describe('a key that is held, and two presses', () => {
   });
 
   it('nothing is done to a stage below one that is being deleted', async () => {
-    const { row, key, backend, dialog, place } = await show();
+    const { row, key, item, backend, dialog, place } = await show();
     backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
     row('service == "pay"').focus();
     await key('Delete');
@@ -537,19 +538,95 @@ describe('a key that is held, and two presses', () => {
     await settle();
     row('the rest').focus();
     for (const name of ['Delete', 'F2', 'e', 'Enter']) await key(name);
+    row('the rest').querySelector('button')?.click();
+    item('The rest').click();
+    await settle();
     expect(backend.count('stages.change')).toBe(1);
     expect([dialog(), place.editing, place.stage]).toEqual([null, null, null]);
   });
 
-  it('the rest is asked for once', async () => {
-    const { row, item, backend } = await show();
-    backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
-    for (let n = 0; n < 2; n++) {
-      row('service == "auth"').querySelector('button')?.click();
-      item('The rest').click();
+  it('a delete that was refused can be asked for again', async () => {
+    const { row, key, backend, place, session } = await show();
+    const notices: (string | null)[] = [];
+    session.on('notice', () => notices.push(session.notice));
+    backend.reply = ({ op }) => (op === 'stages.change' ? failure('stage_refused', 'Not now.') : undefined);
+    row('the rest').focus();
+    await key('Delete');
+    expect([notices, place.stages.length]).toEqual([['Not now.'], 5]);
+    backend.reply = () => undefined;
+    await key('Delete');
+    expect([backend.count('stages.change'), place.stages.length]).toEqual([2, 4]);
+  });
+
+  const theRest = async (page: Awaited<ReturnType<typeof show>>, label: string) => {
+    page.row(label).querySelector('button')?.click();
+    page.item('The rest').click();
+    await settle();
+  };
+
+  it('The rest twice makes one stage and shows it', async () => {
+    const page = await show();
+    const notices: (string | null)[] = [];
+    page.session.on('notice', () => notices.push(page.session.notice));
+    page.backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
+    await theRest(page, 'service == "auth"');
+    await theRest(page, 'service == "auth"');
+    page.backend.release();
+    await settle();
+    expect(page.place.stages.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect([page.place.stage, notices]).toEqual([6, []]);
+  });
+
+  for (const [held, ops] of [
+    ['the view', ['view.open']],
+    ['the stage and the view', ['view.open', 'stages.change']],
+  ] as const) {
+    it(`The rest after another choice shows it, with ${held} held back`, async () => {
+      const page = await show();
+      await page.session.stages.show(1);
       await settle();
-    }
-    expect(backend.count('stages.change')).toBe(1);
+      page.backend.reply = ({ op }) => ((ops as readonly string[]).includes(op) ? 'hold' : undefined);
+      await theRest(page, 'service == "auth"');
+      page.row('All records').click();
+      await settle();
+      await theRest(page, 'service == "auth"');
+      page.backend.release();
+      await settle();
+      expect(page.place.stage).toBe(6);
+    });
+  }
+});
+
+describe('a held key in what the tree opens', () => {
+  /** Whether the browser is kept from doing what it does with a repeat. */
+  const isStopped = (target: Element | null | undefined, key: string) => {
+    if (!target) throw new Error('nothing there');
+    const event = new KeyboardEvent('keydown', { key, repeat: true, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it('chooses nothing from the menu', async () => {
+    const { row, items } = await show();
+    row('errors').querySelector('button')?.click();
+    expect([isStopped(items()[0], 'Enter'), isStopped(items()[0], ' ')]).toEqual([true, true]);
+  });
+
+  it('presses no button of the question', async () => {
+    const { row, key, dialog } = await show();
+    row('errors').focus();
+    await key('Delete');
+    expect(isStopped(button('Delete', dialog() as Element), 'Enter')).toBe(true);
+  });
+
+  it('renames once, and types its spaces into the name', async () => {
+    const { row, key, dialog } = await show();
+    row('errors').focus();
+    await key('F2');
+    const field = dialog()?.querySelector('input');
+    expect(isStopped(field, 'Enter')).toBe(true);
+    expect(isStopped(button('Rename', dialog() as Element), 'Enter')).toBe(true);
+    expect(isStopped(field, ' ')).toBe(false);
   });
 });
 
@@ -625,4 +702,64 @@ describe('a window that narrows under a dialog or a menu', () => {
     await key('Escape');
     expect(document.activeElement).toBe($('viewport'));
   });
+});
+
+describe('names with marks of direction', () => {
+  it('keeps the marks that Arabic and Hebrew names hold, and makes tabs into spaces', async () => {
+    const { change, rows } = await show([{ kind: 'add', text: 'n\t>\t1' }]);
+    expect(rows()[1]?.querySelector('.label')?.textContent).toBe('n > 1');
+    await change({ kind: 'add', parent: 1, text: 'n > 2' });
+    // A name with a control character is refused, so these come by the filter and the name.
+    await change({ kind: 'rename', stage: 2, name: 'a\u200eb\u200fc\u061cd\u202ee' });
+    expect(rows()[2]?.querySelector('.label')?.textContent).toBe('a\u200eb\u200fc\u061cd\ufffde');
+  });
+
+  it('isolates the name in the title of the question', async () => {
+    const { row, key, dialog } = await show();
+    row('errors').focus();
+    await key('Delete');
+    const title = dialog()?.querySelector('h2');
+    expect(title?.querySelector('bdi')?.textContent).toBe('errors');
+    expect(title?.textContent).toBe('Delete errors?');
+  });
+});
+
+describe('a label that can be seen and read', () => {
+  it('makes line breaks spaces and isolating marks harmless', async () => {
+    const { change, rows } = await show([{ kind: 'add', text: 'n\n>\r1' }]);
+    expect(rows()[1]?.querySelector('.label')?.textContent).toBe('n > 1');
+    await change({ kind: 'rename', stage: 1, name: 'a\u2066b\u2067c\u2068d\u2069e' });
+    expect(rows()[1]?.querySelector('.label')?.textContent).toBe('a\ufffdb\ufffdc\ufffdd\ufffde');
+  });
+
+  it('shows the filter where a name has nothing to see', async () => {
+    const { change, rows, row, key, dialog, session, place } = await show();
+    await change({ kind: 'rename', stage: 1, name: '\u200e\u200f\u061c' });
+    expect(rows()[1]?.querySelector('.label')?.textContent).toBe('level == "error"');
+    // Also in the name of a rest of it.
+    await change({ kind: 'rename', stage: 3, name: '\u200f' });
+    await session.stages.show(4);
+    await settle();
+    const chain = [...$('stage-chain').querySelectorAll('.label')].map(({ textContent }) => textContent);
+    expect(chain.slice(1)).toEqual(['level == "error"', 'service == "pay"', 'the rest of n > 10']);
+    row('level == "error"').focus();
+    await key('Delete');
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('Delete level == "error"?');
+    // The name itself is as it was.
+    expect(place.stages[0]?.name).toBe('\u200e\u200f\u061c');
+  });
+
+  // An "e" with an acute accent of its own, and a family of four that is one sign. `before`
+  // letters stand in front of it, so that the cut at 200 falls inside it.
+  for (const [what, sign, before] of [
+    ['a letter and its accent', 'e\u0301', 193],
+    ['a family', '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}\u200d\u{1f466}', 190],
+  ] as const) {
+    it(`is cut between signs, not inside ${what}`, async () => {
+      const { change, rows } = await show([{ kind: 'add', text: 'n > 1' }]);
+      const start = `n != "${'x'.repeat(before)}`;
+      await change({ kind: 'add', parent: 1, text: `${start}${sign}tail"` });
+      expect(rows()[2]?.querySelector('.label')?.textContent).toBe(`${start}…`);
+    });
+  }
 });

@@ -477,3 +477,49 @@ describe('when the last file is closed by another tab', () => {
     expect(await gone(() => $('stage-tree').querySelector('li') as HTMLElement)).toBe($('empty-open'));
   });
 });
+
+describe('room for all parts again', () => {
+  it('closes the menu of the middle parts', async () => {
+    let width = 300;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.id === 'stage-chain' ? width : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.querySelectorAll('button').length * 100;
+    });
+    const { make, parts, labels, session } = await show();
+    for (let n = 0; n < 4; n++) await make(`n >= ${n}`);
+    parts()[1]?.focus();
+    parts()[1]?.click();
+    expect(menuItems().length).toBe(2);
+    width = 900;
+    // The next time that the chain is drawn anew; the parts in the menu are as before.
+    await session.stages.rename(4, 'last');
+    await settle();
+    expect(labels()).toEqual(['All records', 'n >= 0', 'n >= 1', 'n >= 2', 'last']);
+    expect(menuItems()).toEqual([]);
+    expect(parts()).toContain(document.activeElement);
+  });
+});
+
+it('the line about an edit isolates the name', async () => {
+  const { make, session, chain, editing } = await show();
+  await make('odd == true');
+  await session.stages.edit(1);
+  await settle();
+  expect(chain.querySelector('[role="status"] bdi')?.textContent).toBe('odd == true');
+  expect(editing()).toBe('Editing odd == true · Enter changes it, Esc leaves it');
+});
+
+it('the line about an edit is written only when it is another text', async () => {
+  const { make, session, chain, type } = await show();
+  await make('odd == true');
+  await session.stages.edit(1);
+  await settle();
+  const name = () => chain.querySelector('[role="status"] bdi');
+  const before = name();
+  expect(before).not.toBeNull();
+  type('n > 3');
+  await settle();
+  expect(name()).toBe(before);
+});

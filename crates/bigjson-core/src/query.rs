@@ -47,14 +47,6 @@ impl QueryError {
     pub fn code(&self) -> ErrorCode {
         ErrorCode::Query
     }
-
-    /// For what is not built yet.
-    fn not_yet() -> Self {
-        Self {
-            message: "This version of bigjson cannot do this yet.".to_owned(),
-            span: None,
-        }
-    }
 }
 
 /// A query that was read. Several threads can run it at once.

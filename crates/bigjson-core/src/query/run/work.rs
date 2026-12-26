@@ -168,6 +168,12 @@ impl<'c> Work<'c> {
         self.limits.steps - left as u64
     }
 
+    /// The bytes that were made so far.
+    #[cfg(test)]
+    pub(super) fn made(&self) -> u64 {
+        self.made.get()
+    }
+
     /// Whether the work can go on: after everything that ends early without a word.
     pub(in crate::query) fn check(&self) -> Res<()> {
         if self.watch.is_spent() {
