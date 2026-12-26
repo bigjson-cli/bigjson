@@ -70,19 +70,24 @@ pub enum Style {
 impl Style {
     /// That of a text. `line_start` is what stands before it on its first line, when it lies
     /// in a document; `None` for a line of a file.
+    ///
+    /// Only a text in which a member or an item begins a line is [`Pretty`](Self::Pretty). A
+    /// single value tells nothing of the document around it: ask for the record it lies in.
     #[must_use]
-    pub fn of(_text: &[u8], _line_start: Option<&[u8]>) -> Self {
-        Self::Line { is_wide: false }
+    pub fn of(text: &[u8], line_start: Option<&[u8]>) -> Self {
+        style::of(text, line_start)
     }
 }
 
-/// A new text in the spacing of its place. Digits and escapes stay as they are.
+/// A new text in the spacing of its place. Digits and escapes stay as they are. One that would
+/// be larger than [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES) with an
+/// indent for each level is written on one line.
 ///
 /// # Errors
 ///
 /// The first fault of a text that is not one valid JSON value.
-pub fn respaced(text: &str, _style: &Style) -> Result<Vec<u8>, JsonError> {
-    crate::scan::validate(text.as_bytes()).map(|_| text.as_bytes().to_vec())
+pub fn respaced(text: &str, style: &Style) -> Result<Vec<u8>, JsonError> {
+    style::respaced(text, style)
 }
 
 /// Whether two valid texts differ in nothing but white space outside strings.

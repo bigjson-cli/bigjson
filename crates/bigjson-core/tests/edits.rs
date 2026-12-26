@@ -18,9 +18,9 @@ use bigjson_core::cond::field_path;
 use bigjson_core::error::Error;
 use bigjson_core::limits::{CURRENT_SPLICES_MAX, TESTED_RECORD_MAX_BYTES};
 use bigjson_core::overlay::Splice;
-use bigjson_core::overlay::text::{Act, act, name_text};
+use bigjson_core::overlay::text::{Act, Style, act, is_same_but_for_space, name_text, respaced};
 use bigjson_core::path::{FieldPath, FieldStep};
-use bigjson_core::scan::decode_string;
+use bigjson_core::scan::{JsonError, JsonFault, decode_string};
 use serde_json::Value;
 
 fn cases() -> Vec<Value> {
@@ -136,17 +136,17 @@ fn run(group: &str) {
 }
 
 macro_rules! groups {
-    ($($group:ident)*) => {
+    ($run:ident: $($group:ident)*) => {
         $(
             #[test]
             fn $group() {
-                run(stringify!($group));
+                $run(stringify!($group));
             }
         )*
     };
 }
 
-groups! {
+groups! { run:
     a_name_with_escapes_is_found
     a_path_with_brackets_takes_each_item
     a_position_counts_from_both_ends
@@ -298,4 +298,119 @@ fn the_texts_of_added_members_have_a_limit() {
     // The same spacing costs nothing more.
     let many = format!(r#"{{"l":[{}]}}"#, vec!["{}"; 1_000].join(","));
     assert_eq!(texts(&many).expect("one text"), 1_000 * (len + 4));
+}
+
+/// Runs the cases of a group that space a text.
+fn run_spacing(group: &str) {
+    let mut wrong = String::new();
+    let mut count = 0;
+    for case in cases() {
+        let text = |key: &str| case[key].as_str().expect("a text");
+        let Some(name) = text("name").strip_prefix(group) else {
+            continue;
+        };
+        count += 1;
+        let (record, new, after) = (text("record"), text("text"), text("after"));
+        let line_start = case.get("lineStart").map(|_| text("lineStart").as_bytes());
+        let style = Style::of(record.as_bytes(), line_start);
+        let found = if is_same_but_for_space(record.as_bytes(), new.as_bytes()) {
+            record.to_owned()
+        } else {
+            let found = respaced(new, &style).expect("it is JSON");
+            String::from_utf8(found).expect("it is UTF-8")
+        };
+        if found != after {
+            wrong +=
+                &format!("{name}\n  record   {record}\n  expected {after}\n  found    {found}\n");
+        }
+        let expected = match case.get("style") {
+            None => style.clone(),
+            Some(Value::String(word)) => {
+                assert!(["line", "wide"].contains(&word.as_str()), "{name}: {word}");
+                Style::Line {
+                    is_wide: word == "wide",
+                }
+            }
+            Some(style) => Style::Pretty {
+                indent: style["indent"].as_str().expect("a text").to_owned(),
+                base: style["base"].as_str().expect("a text").to_owned(),
+                line_end: match style["lineEnd"].as_str() {
+                    Some("\r\n") => "\r\n",
+                    Some("\n") => "\n",
+                    other => panic!("{name}: {other:?}"),
+                },
+            },
+        };
+        if style != expected {
+            wrong += &format!("{name}\n  expected {expected:?}\n  found    {style:?}\n");
+        }
+    }
+    assert!(count > 0, "no case of {group}");
+    assert!(wrong.is_empty(), "{group}\n{wrong}");
+}
+
+groups! { run_spacing:
+    a_line_keeps_its_habit
+    a_new_value_with_line_ends_is_one_line
+    a_pretty_text_is_indented_like_its_place
+    digits_and_escapes_stay
+    only_spacing_is_no_change
+}
+
+#[test]
+fn a_new_text_must_be_json() {
+    let style = Style::Line { is_wide: false };
+    for (text, fault, offset) in [
+        ("", JsonFault::Empty, 0),
+        (" \n", JsonFault::Empty, 2),
+        ("{\"a\":", JsonFault::Incomplete, 5),
+        ("[1,]", JsonFault::Unexpected, 3),
+        ("1 2", JsonFault::Trailing, 2),
+        ("\"a\nb\"", JsonFault::Control, 2),
+        ("[1,\u{a0}2]", JsonFault::Unexpected, 3),
+        ("\u{feff}1", JsonFault::Unexpected, 0),
+    ] {
+        assert_eq!(
+            respaced(text, &style),
+            Err(JsonError { fault, offset }),
+            "{text}"
+        );
+    }
+    // White space is four characters.
+    assert_eq!(respaced(" [\t1\r,\n2 ] ", &style), Ok(b"[1,2]".to_vec()));
+}
+
+#[test]
+fn a_pretty_text_has_a_largest_size() {
+    let max = usize::try_from(TESTED_RECORD_MAX_BYTES).expect("it fits");
+    let indented = |spaces: usize| {
+        let style = Style::Pretty {
+            indent: " ".repeat(spaces),
+            base: String::new(),
+            line_end: "\n",
+        };
+        respaced("[1]", &style).expect("it is JSON").len()
+    };
+    // Around the indent stand `[`, two line ends, `1` and `]`.
+    assert_eq!(indented(max - 5), max);
+    assert_eq!(indented(max - 4), "[1]".len());
+}
+
+/// With an indent for each level it would take 500 GB.
+#[test]
+fn a_deep_text_does_not_fill_the_memory() {
+    let deep = format!("{}1,2{}", "[".repeat(500_000), "]".repeat(500_000));
+    let mut style = Style::Pretty {
+        indent: "  ".to_owned(),
+        base: String::new(),
+        line_end: "\n",
+    };
+    let found = respaced(&deep, &style).expect("it is JSON");
+    assert_eq!(found, deep.replace(',', ", ").into_bytes());
+    // Lines without an indent are no harm.
+    if let Style::Pretty { indent, .. } = &mut style {
+        indent.clear();
+    }
+    let found = respaced(&deep, &style).expect("it is JSON");
+    assert_eq!(found.len(), deep.len() + 1_000_001);
 }

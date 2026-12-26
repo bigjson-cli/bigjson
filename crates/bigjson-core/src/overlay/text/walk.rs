@@ -724,4 +724,22 @@ mod tests {
             }
         }
     }
+
+    /// Whenever the signal comes, less than a tenth of a large record is still read.
+    #[test]
+    fn a_piece_is_a_small_part_of_a_large_record() {
+        let record = format!(r#"{{"a":"{}"}}"#, "x".repeat(32 << 20));
+        let mut ends = vec![0];
+        let act = Act::Set(b"0");
+        let found = splices(record.as_bytes(), &[key("a")], act, &mut |end| {
+            ends.push(end);
+            false
+        });
+        assert_eq!(found.expect("nothing stops it").len(), 1);
+        assert_eq!(ends.last(), Some(&record.len()));
+        assert!(
+            ends.windows(2)
+                .all(|two| (two[1] - two[0]) * 10 < record.len())
+        );
+    }
 }
