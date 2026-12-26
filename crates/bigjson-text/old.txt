@@ -1,0 +1,11 @@
+banners.changed
+banners.file_empty
+banners.list_empty
+banners.object_empty
+banners.records_added
+banners.records_added_unknown
+banners.start_with_session
+banners.stopped
+files.no_permission
+files.stopped
+terminal.nothing_piped

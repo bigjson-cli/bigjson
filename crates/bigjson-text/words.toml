@@ -1,0 +1,295 @@
+# The dictionary of bigjson and the words that it forbids. `cargo test -p bigjson-text-tools`
+# reads it. Why, and how to write a text: docs/superpowers/specs/2026-12-26-bigjson-style-guide.md
+
+[terms]
+"file" = { kind = "thing", meaning = "What the user opens, on the disk", not = "source, dataset" }
+"folder" = { kind = "thing", meaning = "A place for files", not = "directory" }
+"path" = { kind = "thing", meaning = "The full way to a file, or the way to a value in a record", not = "address, location" }
+"JSON document" = { kind = "thing", meaning = "A file that holds one JSON value", not = "single document" }
+"record" = { kind = "thing", meaning = "One item of the list on the screen: a line of a JSONL file, an item of an array, or a key of an object", not = "row, line, entry, element" }
+"line" = { kind = "thing", meaning = "One line of text in a file, a filter or a query", not = "" }
+"new record" = { kind = "thing", meaning = "A record that was inserted or duplicated and is not saved yet", not = "inserted record, member" }
+"list" = { kind = "thing", meaning = "Records that belong together: a file, or an array inside it", not = "container, view, array" }
+"item" = { kind = "thing", meaning = "One value in an array inside a record", not = "element, entry" }
+"object" = { kind = "thing", meaning = "A JSON value with keys", not = "" }
+"key" = { kind = "thing", meaning = "The name of a value in an object", not = "member, property, attribute" }
+"field" = { kind = "thing", meaning = "A value that many records have, named by its path, such as `user.email`", not = "column, attribute, property" }
+"column" = { kind = "thing", meaning = "One column of a CSV or TSV table. Also the place of an error in a line", not = "" }
+"value" = { kind = "thing", meaning = "What a key, a field or an item holds", not = "content" }
+"text" = { kind = "thing", meaning = "A value in quotes", not = "string" }
+"type" = { kind = "thing", meaning = "What a value is: string, number, integer, boolean, array, object, null", not = "kind" }
+"format" = { kind = "thing", meaning = "JSON, JSONL, CSV or TSV. For a text value: email, uuid, date-time", not = "kind" }
+"broken record" = { kind = "state", meaning = "A record that is not valid JSON", not = "broken line, bad, invalid, corrupt" }
+"sample" = { kind = "thing", meaning = "The records that bigjson looked at to know the fields", not = "profile" }
+"disk" = { kind = "thing", meaning = "Where files are kept", not = "drive, storage" }
+"copy" = { kind = "thing", meaning = "A file that bigjson made for itself, from a dropped file or from piped data", not = "upload" }
+"piped data" = { kind = "thing", meaning = "What another program sends to bigjson", not = "the pipe, stdin, what was piped in" }
+"filter" = { kind = "thing", meaning = "The text that chooses records", not = "condition, search, query" }
+"suggested filter" = { kind = "thing", meaning = "A filter that bigjson offers", not = "condition, suggestion alone" }
+"match" = { kind = "thing", meaning = "A record that the filter lets through", not = "hit, result" }
+"regular expression" = { kind = "thing", meaning = "A search text between slashes", not = "pattern, regex" }
+"stage" = { kind = "thing", meaning = "A filter on the records that the stage above it left", not = "step, level" }
+"the rest" = { kind = "thing", meaning = "The records of the stage above that a stage did not match", not = "remainder, others" }
+"stages" = { kind = "thing", meaning = "All stages of a list, also the way from the top to one of them", not = "chain, tree" }
+"query" = { kind = "thing", meaning = "The text that says what an export makes of each record", not = "script, expression" }
+"step" = { kind = "thing", meaning = "One `.map(…)`, `.filter(…)` or `.flatMap(…)` of a query", not = "stage" }
+"output" = { kind = "thing", meaning = "One value that a query gives", not = "result, row" }
+"export" = { kind = "thing", meaning = "To write records to a new file. Your file stays as it is", not = "save, dump" }
+"download" = { kind = "thing", meaning = "An export that the browser saves", not = "" }
+"preview" = { kind = "thing", meaning = "The first outputs, before the export", not = "" }
+"left out" = { kind = "state", meaning = "Not in the export, because the record is broken", not = "skipped, ignored, dropped" }
+"not finished" = { kind = "state", meaning = "The query took too much work on this record", not = "failed, aborted" }
+"session" = { kind = "thing", meaning = "A named piece of work: files, filters, stages, places and indexes", not = "project, workspace" }
+"place" = { kind = "thing", meaning = "Where you were in a list", not = "position, location, anchor" }
+"index" = { kind = "thing", meaning = "What bigjson keeps so that it need not read a file again", not = "cache" }
+"index on a field" = { kind = "thing", meaning = "An index that makes filters on one field fast", not = "field index" }
+"index cache" = { kind = "thing", meaning = "The indexes of files without a session", not = "cache folder, cache alone" }
+"storage" = { kind = "thing", meaning = "What sessions, indexes and copies take on the disk", not = "" }
+"star" = { kind = "thing", meaning = "The mark that keeps a filter or a query in the history", not = "pin, favorite" }
+"history" = { kind = "thing", meaning = "The filters or queries that you used", not = "recent (as a noun)" }
+"tab" = { kind = "thing", meaning = "A tab of the browser", not = "window" }
+"page" = { kind = "thing", meaning = "The page of bigjson in the browser", not = "UI, app, site" }
+"link" = { kind = "thing", meaning = "The address that bigjson prints", not = "URL, address" }
+"symbolic link" = { kind = "thing", meaning = "A link in the file system", not = "link, symlink, shortcut" }
+"setting" = { kind = "thing", meaning = "A choice that bigjson remembers", not = "preference, option" }
+"option" = { kind = "thing", meaning = "A word of the command line such as `--port`", not = "flag, switch, parameter" }
+"limit" = { kind = "thing", meaning = "The most that bigjson allows", not = "maximum, quota" }
+"change" = { kind = "thing", meaning = "One thing that you changed and have not saved", not = "edit (noun), modification" }
+"pending change" = { kind = "thing", meaning = "The same. \"pending\" says that it is not saved", not = "unsaved change, draft" }
+"bulk change" = { kind = "thing", meaning = "One change on all records of a filter", not = "bulk edit (as a thing), mass change" }
+"edit" = { kind = "action", meaning = "To change a value or a record by hand", not = "modify, update" }
+"insert, duplicate" = { kind = "action", meaning = "To add a new record; to add a copy of one", not = "create, clone" }
+"delete" = { kind = "action", meaning = "To take a record away. It goes with the next save", not = "remove, drop" }
+"restore" = { kind = "action", meaning = "To take back the deletion of a record", not = "undelete, recover" }
+"revert" = { kind = "action", meaning = "To take back one change from the list", not = "reset, undo" }
+"undo, redo" = { kind = "action", meaning = "To take back the last step; to do it again", not = "" }
+"discard" = { kind = "action", meaning = "To take back all pending changes. What happens to them is \"lost\"", not = "drop, throw away" }
+"save" = { kind = "action", meaning = "To write the pending changes into the file", not = "store, write, commit" }
+"save as" = { kind = "action", meaning = "To write the file with its changes under another name", not = "export" }
+"no longer matches" = { kind = "state", meaning = "The record was changed and stays listed until the filter is applied again", not = "stray, kept" }
+"late change" = { kind = "thing", meaning = "What another program wrote into the old file after a save", not = "late writer" }
+"schema" = { kind = "thing", meaning = "A JSON Schema: rules that records should follow", not = "definition, model" }
+"schema check" = { kind = "thing", meaning = "The mode that tests each record against the schema", not = "validation" }
+"inferred schema" = { kind = "thing", meaning = "A schema that bigjson made from a sample", not = "generated, guessed" }
+"fits" = { kind = "state", meaning = "The record follows all rules", not = "valid, matches, passes" }
+"does not fit" = { kind = "state", meaning = "The record breaks at least one rule", not = "violates, fails, invalid" }
+"reason" = { kind = "thing", meaning = "What is wrong at one place of a record", not = "message, violation, error" }
+"kind" = { kind = "thing", meaning = "Records that do not fit for the same rule at the same field", not = "violation kind, category" }
+"untested" = { kind = "state", meaning = "The record is too large or takes too much work", not = "skipped, unknown" }
+"open" = { kind = "action", meaning = "To show a file, a session or a list", not = "load, launch" }
+"close" = { kind = "action", meaning = "To take a file, a dialog or a panel off the screen. Nothing on the disk is lost", not = "exit, dismiss" }
+"leave" = { kind = "action", meaning = "To close a session. It stays on the disk", not = "exit, close" }
+"remove" = { kind = "action", meaning = "To take a thing out of a group: a file from a session, a star, a field from records", not = "take out" }
+"delete (action)" = { kind = "action", meaning = "To destroy something: a session, a copy, an index, a record", not = "remove, erase" }
+"clear" = { kind = "action", meaning = "To empty an input, a history or a cache", not = "reset, empty" }
+"stop" = { kind = "action", meaning = "To end work that runs", not = "cancel, abort, quit" }
+"cancel" = { kind = "action", meaning = "To close a dialog and do nothing", not = "" }
+"continue" = { kind = "action", meaning = "To go on with work that was stopped", not = "go on, search on, resume" }
+"try again" = { kind = "action", meaning = "To do the same thing again after an error", not = "retry" }
+"reload" = { kind = "action", meaning = "To read the file again after it changed", not = "refresh, re-read" }
+"rebuild" = { kind = "action", meaning = "To make an index anew", not = "" }
+"apply" = { kind = "action", meaning = "To make the text in the bar the filter", not = "run, submit" }
+"copy (action)" = { kind = "action", meaning = "To put something on the clipboard", not = "" }
+"fold, unfold" = { kind = "action", meaning = "To close a record to one line, and to open it", not = "collapse, expand, open, close" }
+"zoom in" = { kind = "action", meaning = "To show a list inside a record on its own", not = "drill down, open on its own" }
+"drop" = { kind = "action", meaning = "To let go of a file over the page", not = "" }
+"show" = { kind = "action", meaning = "To put something on the screen", not = "display, view" }
+"replace" = { kind = "action", meaning = "To write over a file that exists", not = "overwrite" }
+
+# Words of the column `not` that no rule can hold, because they are right in other places.
+# A reviewer looks for them. A word that is itself a term needs no line here.
+[reviewer]
+"single document" = "nobody writes it; both words are plain"
+"bulk edit" = "right for the button, which is an action"
+"reset" = "right in `Reset to inferred`"
+"array" = "the name of a type"
+"draft" = "right in `Draft 2020-12`"
+"address" = "right for the network address of --host"
+"content" = "right for what is in a file"
+"string" = "the name of a type in both languages, and of a value that a schema expects"
+"others" = "a plain word"
+"expression" = "right in `regular expression`"
+"result" = "right for what a filter gives as a whole"
+"level" = "right for how deep a value stands"
+"dropped" = "right for a file that was dropped on the page"
+"failed" = "right for work that did not end well"
+"position" = "right for the number of an item in an array"
+"cache" = "right in `index cache`"
+"cache alone" = "the same"
+"recent" = "right in the title `Recent filters`"
+"URL" = "right for a reference in a schema, and as the name of a format"
+"preference" = "right in the demo alone"
+"flag" = "right for a flag of a regular expression"
+"switch" = "right for the change to another session"
+"maximum" = "right for the largest value of a field"
+"create" = "right for the button of a new session"
+"write" = "right for a new file, and for what an export writes"
+"kept" = "right for what bigjson keeps"
+"valid" = "right for JSON"
+"matches" = "the unit of a filter"
+"passes" = "right in the explanation of `any` and `all`"
+"message" = "right for what the page sends to the program"
+"error" = "the name of a value in the examples"
+"unknown" = "right for a name that a language does not know"
+"exit" = "right for the end of a command in --help"
+"empty" = "right for what has nothing in it"
+"run" = "right for a program and for work that goes on"
+"open" = "right for a file, a session and a list"
+"open on its own" = "one text of today has it, and it will change"
+"search" = "right for looking for the next match"
+"storage" = "the title of the dialog"
+"project" = "right for the folder around a folder of sessions"
+
+# `find` is a regular expression without case. In the text that it reads, a place is `…`, and
+# what is quoted or code is `¤`. `not_in` names areas (also `log` and `readme`), `not_kinds`
+# kinds of messages. The table in `each_rule_finds_its_word` has a sentence for each rule.
+
+[[rule]]
+id = "row-for-record"
+find = '''\b(rows?|entr(y|ies))\b'''
+say = "record"
+not_in = ["terminal"]
+
+[[rule]]
+id = "line-for-record"
+find = '''\bbroken lines?\b|\breadable lines?\b'''
+say = "broken record"
+
+[[rule]]
+id = "element"
+find = '''\belements?\b'''
+say = "item"
+
+[[rule]]
+id = "member"
+find = '''\bmembers?\b'''
+say = "key"
+
+[[rule]]
+id = "condition"
+find = '''\bconditions?\b'''
+say = "filter"
+
+[[rule]]
+id = "pattern"
+find = '''\bpatterns?\b'''
+say = "regular expression"
+not_in = ["schema"]
+
+[[rule]]
+id = "chain"
+find = '''\b(chains?|trees?)\b'''
+say = "stages"
+
+[[rule]]
+id = "container"
+find = '''\b(containers?|views?)\b'''
+say = "list"
+not_in = ["terminal"]
+
+[[rule]]
+id = "collapse"
+find = '''\b(collapse|expand)\w*\b'''
+say = "fold, unfold"
+
+[[rule]]
+id = "cancel-work"
+find = '''\bcancel\w*\b'''
+say = "stop"
+not_kinds = ["action"]
+
+[[rule]]
+id = "skip"
+find = '''\b(skip|abort)\w*\b'''
+say = "leave out, stop"
+
+[[rule]]
+id = "drop-changes"
+find = '''\bdrop(?:ped)? (?:them and|its|(?:the )?changes)\b|\bthis drops\b'''
+say = "discard"
+
+[[rule]]
+id = "take-out"
+find = '''\b(?:takes?|taken|taking|took) (?:(?:it|them|this|that|one|all|[…¤]|(?:the|a|an|its|your|these|those) \S+)(?: \S+)? )?out\b'''
+say = "remove"
+
+[[rule]]
+id = "go-on"
+find = '''\b(go|goes|search) on\b'''
+say = "continue"
+
+[[rule]]
+id = "could-not"
+find = '''\bcould not\b|\bunable to\b|\bfailed to\b|\bcan't\b'''
+say = "cannot"
+
+[[rule]]
+id = "may-not"
+find = '''\byou may not\b|\bmay not be\b'''
+say = "is not allowed to"
+
+[[rule]]
+id = "store"
+find = '''\bstor(e|ed|es|ing)\b'''
+say = "save"
+
+[[rule]]
+id = "pipe"
+find = '''\bthe pipe\b|\ba pipe\b|\bpiped in\b|\bstandard input\b|\bstdin\b'''
+say = "piped data"
+not_in = ["terminal", "log"]
+
+[[rule]]
+id = "drive"
+find = '''\bdrives?\b'''
+say = "disk"
+
+[[rule]]
+id = "upload"
+find = '''\bupload\w*\b'''
+say = "copy"
+
+[[rule]]
+id = "violation"
+find = '''\bviolat\w+\b'''
+say = "does not fit"
+
+[[rule]]
+id = "too-big"
+find = '''\btoo big\b'''
+say = "too large"
+
+[[rule]]
+id = "british"
+find = '''\b(colours?|cancelled|licence|behaviour|labelled|grey|analyse[sd]?)\b'''
+say = "American spelling, such as color or license"
+
+[[rule]]
+id = "polite"
+find = '''\b(please|sorry)\b|!(\s|$)'''
+say = "nothing"
+
+[[rule]]
+id = "dots"
+find = '''\.\.\.'''
+say = "…"
+
+[[rule]]
+id = "cache-folder"
+find = '''\bcache folder\b'''
+say = "index cache"
+
+[[rule]]
+id = "empty-it"
+find = '''\bempt(?:y|ied|ies) (?:the|your|its|all)\b|\bcannot be emptied\b'''
+say = "clear"
+
+[[rule]]
+id = "field-index"
+find = '''\bfield index(?:es)?\b'''
+say = "index on a field"
+
+[[rule]]
+id = "quit"
+find = '''\bquit\b'''
+say = "stop work, end bigjson"
