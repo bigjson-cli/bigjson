@@ -5,6 +5,8 @@
 
 mod text;
 
+use bigjson_text::Text;
+
 use super::facts::facts;
 use super::lexer::{Lexical, PATTERNS_MAX, tokens};
 use super::needs::Needs;
@@ -62,7 +64,7 @@ pub fn compile_chain(links: &[Link<'_>]) -> Result<Condition, ChainError> {
         let nothing = TextSpan { start: 0, end: 0 };
         let message = "Expected a field or a value".to_owned();
         let error = error.unwrap_or(ConditionError::Syntax {
-            message,
+            message: Text::data(message),
             span: nothing,
         });
         return Err(ChainError { link: 0, error });
@@ -90,8 +92,9 @@ fn parsed(text: &str, patterns: &mut usize) -> Result<Tree, ConditionError> {
     let allowed = PATTERNS_MAX.saturating_sub(*patterns);
     if let Some(token) = own.clone().nth(allowed) {
         let units = |end: usize| text[..end].encode_utf16().count();
+        let message = format!("These stages have more than {PATTERNS_MAX} regular expressions");
         return Err(ConditionError::Pattern {
-            message: format!("These stages have more than {PATTERNS_MAX} regular expressions"),
+            message: Text::data(message),
             span: TextSpan {
                 start: units(token.start),
                 end: units(token.end),

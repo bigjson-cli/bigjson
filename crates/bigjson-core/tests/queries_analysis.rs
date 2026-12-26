@@ -15,6 +15,7 @@ use bigjson_core::query::{
     Analysis, Completion, CompletionKind, QueryError, TextSpan, TokenKind, analyze, compile,
     from_fields, is_all,
 };
+use bigjson_text::Text;
 use proptest::prelude::*;
 use serde_json::{Map, Value};
 
@@ -140,7 +141,7 @@ fn a_query_from_the_fields() {
             ),
         ] {
             let expected = QueryError {
-                message: message.to_owned(),
+                message: Text::data(message),
                 span: None,
             };
             assert_eq!(from_fields(&profile), Err(expected));
@@ -970,7 +971,13 @@ fn signs_stand_for_what_turns_a_text() {
                 "\"x\u{200f}\u{85}y\"".to_owned()
             )
         );
-        let error = |text: &str| analysed(text).error.expect("it is wrong").message;
+        let error = |text: &str| {
+            analysed(text)
+                .error
+                .expect("it is wrong")
+                .message
+                .to_string()
+        };
         assert_eq!(error("$.map(r => \u{202e})"), "Unexpected \"\u{fffd}\"");
         assert_eq!(error("$.map(r => \u{61c})"), "Unexpected \"\u{fffd}\"");
         assert_eq!(error("$.map(r => \u{200b})"), "Unexpected \"\u{200b}\"");
@@ -987,7 +994,7 @@ fn a_text_that_is_too_long_is_not_read() {
                 let profile = events();
                 let found = analyze(&text, end, ContainerKind::List, is_table, Some(&profile));
                 let error = QueryError {
-                    message: "This query is too long".to_owned(),
+                    message: Text::data("This query is too long"),
                     span: None,
                 };
                 let expected = Analysis {
@@ -1105,17 +1112,17 @@ fn ended(text: &str) -> Result<String, QueryError> {
         // The place is that behind the last token.
         let end = text.trim_end().encode_utf16().count();
         let is_at_the_end = error.span.is_some_and(|span| span.start == end);
-        let missing = error.message.strip_prefix("Missing \"");
+        let missing = error.message.as_str().strip_prefix("Missing \"");
         if let Some(missing) = missing.and_then(|rest| rest.strip_suffix('"'))
             && is_at_the_end
         {
             text += missing;
-        } else if error.message.starts_with("Expected a function") && is_at_the_end {
+        } else if error.message.as_str().starts_with("Expected a function") && is_at_the_end {
             let is_reduce = text.trim_end().ends_with("reduce(");
             text += if is_reduce { "(t, u) => 1" } else { "u => 1" };
-        } else if error.message.starts_with("Expected a value") && is_at_the_end {
+        } else if error.message.as_str().starts_with("Expected a value") && is_at_the_end {
             text += " 1";
-        } else if error.message.contains(" is written ") && text.ends_with(')') {
+        } else if error.message.as_str().contains(" is written ") && text.ends_with(')') {
             // The call that was ended just now needs one argument more.
             text.pop();
             text += ", \"int\")";
@@ -1160,7 +1167,8 @@ fn check_offers(query: &str) -> Result<(), TestCaseError> {
         let analysis = analyze(before, cut, ContainerKind::List, false, Some(&profile));
         for offer in &analysis.completions {
             let text = taken(before, offer);
-            if compile(&text).is_err_and(|error| error.message == "Missing closing \"`\"") {
+            if compile(&text).is_err_and(|error| error.message.as_str() == "Missing closing \"`\"")
+            {
                 // An open template hides every other error. What stands in it is looked at
                 // alone, with names for those that hold there.
                 let alone = format!("$.map(r => r.a.map((i, n) => ({}", in_the_template(&text));
@@ -1579,17 +1587,20 @@ fn a_message_fits_the_page() {
         let name = "n".repeat(200_000);
         let error = |text: &str| analysed(text).error.expect("it is wrong");
         let found = error(&format!("$.map(r => {name})"));
-        assert_eq!(found.message.chars().count(), 299);
-        assert!(found.message.starts_with("Unknown name \"nnn"), "{found:?}");
-        assert!(found.message.ends_with("nnn\"."), "{found:?}");
-        assert!(found.message.contains('…'));
+        assert_eq!(found.message.as_str().chars().count(), 299);
+        assert!(
+            found.message.as_str().starts_with("Unknown name \"nnn"),
+            "{found:?}"
+        );
+        assert!(found.message.as_str().ends_with("nnn\"."), "{found:?}");
+        assert!(found.message.as_str().contains('…'));
         assert_eq!(found.span.map(|span| span.end - span.start), Some(200_000));
         assert_eq!(
-            error("$.map(r => \u{1})").message,
+            error("$.map(r => \u{1})").message.as_str(),
             "Unexpected \"\u{2401}\""
         );
         assert_eq!(
-            error("$.map(r => \u{7f})").message,
+            error("$.map(r => \u{7f})").message.as_str(),
             "Unexpected \"\u{2421}\""
         );
     });

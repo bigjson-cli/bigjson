@@ -10,6 +10,8 @@ mod structure;
 mod tests;
 mod work;
 
+use bigjson_text::Text;
+
 use super::{Completion, QueryError, TableColumn, Token, compile, is_all};
 use crate::kind::ContainerKind;
 use crate::limits::QUERY_MAX_BYTES;
@@ -90,7 +92,7 @@ pub fn analyze(
         Err(error) => analysis.error = Some(error),
     }
     if let Some(error) = &mut analysis.error {
-        error.message = for_the_page(&error.message);
+        error.message = Text::data(for_the_page(error.message.as_str()));
     }
     analysis
 }

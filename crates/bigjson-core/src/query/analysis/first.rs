@@ -1,5 +1,7 @@
 //! The first query for a container (Queries reference, 12.4).
 
+use bigjson_text::Text;
+
 use super::super::QueryError;
 use super::super::lexer::{Lexical, tokens_before};
 use crate::cond::quoted;
@@ -14,7 +16,7 @@ const ON_ONE_LINE_MAX: usize = 3;
 pub(super) fn from_fields(profile: &Profile) -> Result<String, QueryError> {
     let refused = |message: &str| {
         Err(QueryError {
-            message: message.to_owned(),
+            message: Text::data(message),
             span: None,
         })
     };

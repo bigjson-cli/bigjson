@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+use bigjson_text::Text;
 use regex::Regex;
 
 use super::number::Number;
@@ -601,7 +602,7 @@ impl Mistake {
             start,
             end: start + units(&text[self.start..self.end]),
         };
-        let message = self.message;
+        let message = Text::data(self.message);
         if self.pattern {
             ConditionError::Pattern { message, span }
         } else {

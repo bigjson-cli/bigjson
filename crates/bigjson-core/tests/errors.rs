@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::query::{QueryError, TextSpan};
+use bigjson_text::Text;
 
 #[test]
 fn every_error_has_its_code_and_its_sentence() {
@@ -116,7 +117,7 @@ fn the_code_of_a_query_is_spelled_as_in_the_spec() {
 #[test]
 fn the_error_of_a_query_is_its_message() {
     for span in [None, Some(TextSpan { start: 18, end: 19 })] {
-        let message = "Unknown name \"x\".".to_owned();
+        let message = Text::data("Unknown name \"x\".");
         let error = QueryError { message, span };
         assert_eq!(error.to_string(), "Unknown name \"x\".");
         assert_eq!(error.code(), ErrorCode::Query);

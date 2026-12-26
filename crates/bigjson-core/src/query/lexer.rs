@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+use bigjson_text::Text;
 use regex::Regex;
 
 use super::hint::is_keyword;
@@ -81,7 +82,7 @@ impl Mistake {
     /// The error with its place in UTF-16 units.
     pub(super) fn into_error(self, text: &str) -> QueryError {
         QueryError {
-            message: self.message,
+            message: Text::data(self.message),
             span: Some(span(text, self.start, self.end)),
         }
     }

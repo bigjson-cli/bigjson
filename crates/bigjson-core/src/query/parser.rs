@@ -1845,7 +1845,7 @@ mod tests {
         let error = compile(text).err();
         let QueryError { message, span } =
             error.unwrap_or_else(|| panic!("{text} must not be read"));
-        (message, span.map(|span| (span.start, span.end)))
+        (message.into(), span.map(|span| (span.start, span.end)))
     }
 
     const TOO_DEEP: &str = "This query is nested too deeply";
@@ -1964,7 +1964,7 @@ mod tests {
         let Err(QueryError { message, span }) = compile(text) else {
             return Ok(());
         };
-        prop_assert!(!message.is_empty());
+        prop_assert!(!message.as_str().is_empty());
         let span = span.expect("it has a place");
         let units = text.encode_utf16().count();
         prop_assert!(

@@ -3,6 +3,8 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
+use bigjson_text::Text;
+
 use super::tree::{Each, Expr, Item, LinkKind, Member, Method, Node, Step, StepKind, Tree};
 use super::{Query, QueryError};
 use crate::limits::{QUERY_COLUMN_NAMES_MAX_BYTES, QUERY_COLUMNS_MAX};
@@ -36,7 +38,7 @@ impl Query {
     /// their names have more than [`QUERY_COLUMN_NAMES_MAX_BYTES`] together.
     pub fn columns(&self) -> Result<Vec<TableColumn>, QueryError> {
         let fail = |message: String| QueryError {
-            message,
+            message: Text::data(message),
             span: Some(self.deciding),
         };
         let fields = fields_of(self.tree.deciding_step()).ok_or_else(|| {
@@ -354,11 +356,11 @@ mod tests {
                 names.join(", ")
             });
             let expected = expected.map(str::to_owned).map_err(|twice| QueryError {
-                message: if twice.is_empty() {
+                message: Text::data(if twice.is_empty() {
                     "A table needs a query that ends in {…} with fixed names.".to_owned()
                 } else {
                     format!("Two columns have the name \"{twice}\"")
-                },
+                }),
                 span: place,
             });
             assert_eq!(found, expected, "{text}");
@@ -373,7 +375,10 @@ mod tests {
         let error = |text: &str| {
             let query = compile(text).unwrap_or_else(|error| panic!("{error:?}"));
             let error = query.columns().expect_err("it is refused");
-            (error.message, error.span.map(|span| (span.start, span.end)))
+            (
+                String::from(error.message),
+                error.span.map(|span| (span.start, span.end)),
+            )
         };
         let too_many = "A table can have at most 10,000 columns".to_owned();
         let (most, more) = (members(10_000), members(10_001));
@@ -444,7 +449,7 @@ mod tests {
                 .map(|columns| columns.len())
                 .map_err(|error| {
                     let span = error.span.expect("it has a place");
-                    (error.message, span.start, span.end)
+                    (String::from(error.message), span.start, span.end)
                 })
         };
         let too_long = Err(("The names of these columns are too long".to_owned(), 2, 5));
@@ -478,7 +483,10 @@ mod tests {
             let text = format!("{before}{open}{{{members}}}{close}{after}");
             let query = compile(&text).unwrap_or_else(|error| panic!("{error:?}"));
             let error = query.columns().expect_err("it is refused");
-            assert_eq!(error.message, "The names of these columns are too long");
+            assert_eq!(
+                error.message.as_str(),
+                "The names of these columns are too long"
+            );
             assert_eq!(error.span.map(|span| (span.start, span.end)), Some(place));
             let body = &query.tree.steps[0].function.body;
             let columns = shape(body).or_else(|| shape_of_items(body));
