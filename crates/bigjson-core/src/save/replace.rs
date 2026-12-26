@@ -183,12 +183,13 @@ impl LastLook {
     }
 }
 
-/// Tells the watch each step before it is done.
+/// Tells the watch each step before it is done, and stops there when nobody wants it any more.
 #[derive(Clone, Copy)]
 struct Steps<'a> {
     watch: &'a dyn SaveWatch,
     /// Named in errors.
     target: &'a Path,
+    cancel: &'a Cancel,
 }
 
 impl Steps<'_> {
@@ -199,7 +200,16 @@ impl Steps<'_> {
                 Error::Read(error)
             }
             _ => not_written(self.target, error),
-        })
+        })?;
+        self.go_on()
+    }
+
+    fn go_on(&self) -> Result<(), Error> {
+        if self.cancel.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -236,6 +246,7 @@ fn save_with(
     let steps = Steps {
         watch: how.watch,
         target: path,
+        cancel: how.cancel,
     };
     let looks = Looks::in_place(path, source, new.kind, new.may_grow, system);
     steps.begin(SaveStep::Compare)?;
@@ -287,6 +298,7 @@ pub fn save_as(
     let steps = Steps {
         watch: how.watch,
         target,
+        cancel: how.cancel,
     };
     let looks = Looks::at_handle(source, new.kind);
     steps.begin(SaveStep::Compare)?;
@@ -343,6 +355,7 @@ struct Work<'a> {
 
 impl Work<'_> {
     fn write(self, content: NewContent<'_>, how: SaveHow<'_>) -> Result<Written, Error> {
+        let never = Cancel::new();
         let Self {
             looks,
             mut state,
@@ -362,7 +375,7 @@ impl Work<'_> {
             progress,
             last_moment,
             watch,
-            cancel,
+            ..
         } = how;
         // A look at a file that may not grow says all: it is the same, or it has changed.
         let mut copy = Copying::new(source, edits, wanted, looks.can_excuse_a_time())?;
@@ -373,12 +386,13 @@ impl Work<'_> {
             }
             error => error,
         });
-        let mut new = NewFile::new(made?, steps, progress, size, cancel);
+        let mut new = NewFile::new(made?, steps, progress, size);
         if kind == FileKind::Jsonl {
             new.count_lines();
         }
         copy.all(&mut new)?;
         if follows {
+            // Lines that came before the copying began are no growth that has to be excused.
             copy.go_on(state.size, &mut new)?;
         }
         let rights = |temporary: &target::Temporary| {
@@ -392,7 +406,6 @@ impl Work<'_> {
 
         let mut rounds = 0;
         loop {
-            new.goes_on()?;
             steps.begin(SaveStep::CompareAgain)?;
             let look = looks.look(Some(&state))?;
             if follows && look.facts.size > copy.at() && rounds < ROUNDS_MAX {
@@ -412,11 +425,13 @@ impl Work<'_> {
             break;
         }
 
-        new.goes_on()?;
         last_moment()?;
-        new.goes_on()?;
-        let never = Cancel::new();
-        new.cancel = &never;
+        steps.go_on()?;
+        let steps = Steps {
+            cancel: &never,
+            ..steps
+        };
+        new.steps = steps;
         steps.begin(SaveStep::LastLook)?;
         let look = looks.look(Some(&state))?;
         // A time that has moved before the size can be that of another change than the

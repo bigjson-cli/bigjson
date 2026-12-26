@@ -83,7 +83,7 @@ impl<'a> Copying<'a> {
     /// Copies all bytes that the file had when it was opened, with the changes in them.
     pub fn all(&mut self, new: &mut NewFile<'_>) -> Result<(), Error> {
         let size = self.source.size();
-        let mut next = self.next_edit(new.cancel)?;
+        let mut next = self.next_edit(new.steps.cancel)?;
         let mut from = 0;
         while from < size {
             let part = Span::new(from, size.min(from + PART_BYTES));
@@ -91,14 +91,14 @@ impl<'a> Copying<'a> {
             while let Some(edit) = next.take_if(|edit| edit.splice.span.start < part.end) {
                 self.copy(part, edit.splice.span.start, new)?;
                 self.put_in(edit, new)?;
-                next = self.next_edit(new.cancel)?;
+                next = self.next_edit(new.steps.cancel)?;
             }
             self.copy(part, part.end, new)?;
             from = part.end;
         }
         while let Some(edit) = next {
             self.put_in(edit, new)?;
-            next = self.next_edit(new.cancel)?;
+            next = self.next_edit(new.steps.cancel)?;
         }
         Ok(())
     }
@@ -120,7 +120,7 @@ impl<'a> Copying<'a> {
     /// [`Error::Changed`], and [`Error::Fault`] when nobody has said that this will come.
     pub fn read_again(&mut self, new: &mut NewFile<'_>) -> Result<(), Error> {
         for part in self.parts.as_ref().ok_or(Error::Fault)? {
-            new.goes_on()?;
+            new.steps.go_on()?;
             self.buffer.resize(part.span.range().len(), 0);
             self.source.read_now(part.span.start, &mut self.buffer)?;
             if hash_of(&self.hash, &self.buffer) != part.hash {
@@ -158,6 +158,9 @@ impl<'a> Copying<'a> {
     /// written first, so that the step "write" is told before any of this.
     fn read(&mut self, span: Span, new: &mut NewFile<'_>) -> Result<(), Error> {
         new.empty_buffer()?;
+        // Told for each part, also when nothing was written since the last one: to read what
+        // is deleted takes as long.
+        new.told = None;
         new.begin_to_write()?;
         self.buffer.resize(span.range().len(), 0);
         self.source.read_now(span.start, &mut self.buffer)?;
@@ -292,11 +295,10 @@ pub(super) struct NewFile<'a> {
     /// `temporary`, because Windows deletes no file that is open like this.
     file: Option<File>,
     temporary: Temporary,
-    steps: Steps<'a>,
+    pub steps: Steps<'a>,
     progress: &'a mut dyn FnMut(u64, u64),
     /// About how many bytes there will be.
     about: u64,
-    pub cancel: &'a Cancel,
     counting: Option<Counting>,
     /// What waits to be written.
     buffer: Vec<u8>,
@@ -313,7 +315,6 @@ impl<'a> NewFile<'a> {
         steps: Steps<'a>,
         progress: &'a mut dyn FnMut(u64, u64),
         about: u64,
-        cancel: &'a Cancel,
     ) -> Self {
         Self {
             file: Some(file),
@@ -321,7 +322,6 @@ impl<'a> NewFile<'a> {
             steps,
             progress,
             about,
-            cancel,
             counting: None,
             buffer: Vec::new(),
             length: 0,
@@ -334,16 +334,7 @@ impl<'a> NewFile<'a> {
         self.counting = Some(Counting::default());
     }
 
-    pub fn goes_on(&self) -> Result<(), Error> {
-        if self.cancel.is_cancelled() {
-            Err(Error::Cancelled)
-        } else {
-            Ok(())
-        }
-    }
-
     fn begin_to_write(&mut self) -> Result<(), Error> {
-        self.goes_on()?;
         if self.told != Some(self.written) {
             self.told = Some(self.written);
             self.steps.begin(SaveStep::Write(self.written))?;
@@ -413,7 +404,6 @@ impl<'a> NewFile<'a> {
         take_rights: impl FnOnce(&Temporary) -> io::Result<()>,
     ) -> Result<SourceFile, Error> {
         self.empty_buffer()?;
-        self.goes_on()?;
         self.steps.begin(SaveStep::Sync)?;
         let failed = |error| not_written(self.steps.target, error);
         take_rights(&self.temporary).map_err(failed)?;
@@ -425,7 +415,6 @@ impl<'a> NewFile<'a> {
         if cfg!(windows) {
             self.file = None;
         }
-        self.goes_on()?;
         self.steps.begin(SaveStep::Reopen)?;
         if !self.temporary.is_there(self.length) {
             return Err(not_written(self.steps.target, taken()));

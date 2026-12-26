@@ -121,7 +121,8 @@ impl<'a> Looks<'a> {
             return Ok(Some(What::Same));
         };
         if facts.size != state.size {
-            return if facts.size > state.size && self.may_grow {
+            // That it may, and that it is growth, was asked above.
+            return if facts.size > state.size {
                 Ok(Some(What::Grown))
             } else {
                 Err(Error::Changed)
@@ -148,11 +149,8 @@ impl<'a> Looks<'a> {
         // Path and handle can say something else of the same file: on a file system with
         // layers the handle can still read the lower one.
         let now = self.source.facts()?;
-        if there.place != facts.place || !(facts.size..=now.size).contains(&there.size) {
+        if !is_same_file(facts, &there, &now) {
             return Err(Error::Changed);
-        }
-        if there.size == facts.size && there != *facts {
-            return Ok(false);
         }
         match compare(path, self.source.identity(), self.kind)? {
             DiskState::Same => Ok(true),
@@ -160,5 +158,32 @@ impl<'a> Looks<'a> {
             DiskState::Grown(_) | DiskState::Gone => Err(Error::Changed),
             DiskState::Changed => Ok(false),
         }
+    }
+}
+
+/// Whether what the system says of a path can be about the open file, of which it said
+/// something before and after. The file can grow between the questions.
+fn is_same_file(before: &Facts, there: &Facts, after: &Facts) -> bool {
+    there.place == before.place && (before.size..=after.size).contains(&there.size)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::SystemTime;
+
+    use super::*;
+
+    #[test]
+    fn a_path_and_a_handle_that_say_something_else() {
+        let facts = |place, size| Facts {
+            size,
+            modified: SystemTime::UNIX_EPOCH,
+            place: Some((1, place)),
+            entry_changed: None,
+        };
+        let is_same = |place, size| is_same_file(&facts(1, 5), &facts(place, size), &facts(1, 7));
+        assert!(is_same(1, 5) && is_same(1, 6) && is_same(1, 7));
+        // Another file; and the same one, of which the handle reads another layer.
+        assert!(!is_same(2, 5) && !is_same(1, 4) && !is_same(1, 8));
     }
 }

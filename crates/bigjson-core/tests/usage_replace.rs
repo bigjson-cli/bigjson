@@ -743,8 +743,17 @@ fn a_cancel_at_any_step_changes_nothing() {
             }
             Ok(())
         });
-        let result = asked! { edits: some_change(), watch: &watch, cancel: cancel.clone() }
-            .save(&place.path, &place.open());
+        let is_asked = AtomicBool::new(false);
+        let result = asked! {
+            edits: some_change(),
+            watch: &watch,
+            cancel: cancel.clone(),
+            last_moment: &mut || {
+                is_asked.store(true, Ordering::Relaxed);
+                Ok(())
+            },
+        }
+        .save(&place.path, &place.open());
         let is_heard = !matches!(
             step,
             SaveStep::LastLook | SaveStep::Rename | SaveStep::SyncFolder | SaveStep::LookBack
@@ -752,12 +761,37 @@ fn a_cancel_at_any_step_changes_nothing() {
         if is_heard {
             assert_eq!(refused(result).code(), ErrorCode::Cancelled, "{step:?}");
             assert!(state_of(&place.path) == before, "{step:?}");
+            // Nothing after it was begun.
+            assert_eq!(watch.steps().len(), at + 1, "{step:?}");
+            assert!(!is_asked.into_inner());
         } else {
             result.expect("it is saved");
             assert!(place.read() == model(&file, &some_change()));
         }
         assert_eq!(place.names(), ["a.jsonl"], "{step:?}");
     }
+}
+
+/// Nothing is written then, and it still takes long.
+#[test]
+fn a_cancel_while_deleted_records_are_read() {
+    let file = some_file();
+    let place = Saved::new(&file);
+    let cancel = Cancel::new();
+    let writes = AtomicUsize::new(0);
+    let watch = Before::each(|_, step| {
+        let is_write = step == SaveStep::Write(0);
+        if is_write && writes.fetch_add(1, Ordering::Relaxed) == 1 {
+            cancel.cancel();
+        }
+        Ok(())
+    });
+    let all = vec![edit(0, file.len() as u64, "")];
+    let result = asked! { edits: all, watch: &watch, cancel: cancel.clone() }
+        .save(&place.path, &place.open());
+    assert_eq!(refused(result).code(), ErrorCode::Cancelled);
+    assert_eq!(watch.steps().last(), Some(&SaveStep::Write(0)));
+    assert_eq!(writes.into_inner(), 2);
 }
 
 #[test]
@@ -1137,6 +1171,34 @@ fn a_line_and_later_a_quiet_change() {
     }
 }
 
+/// The rounds are over, and the file has grown once more. What comes then without a line
+/// is still found.
+#[test]
+fn growth_excuses_nothing_that_comes_later() {
+    let place = Saved::new(some_file());
+    let watch = Before::each(|_, step| {
+        if step == SaveStep::CompareAgain {
+            append(&place.path, "{}\n");
+        }
+        Ok(())
+    });
+    let result = asked! {
+        edits: some_change(),
+        watch: &watch,
+        may_grow: true,
+        last_moment: &mut || {
+            overwrite(&place.path, QUIET, true);
+            Ok(())
+        },
+    }
+    .save(&place.path, &place.open());
+    assert_eq!(refused(result).code(), ErrorCode::Changed);
+    let looks = watch.steps();
+    let looks = looks.iter().filter(|step| **step == SaveStep::CompareAgain);
+    assert_eq!(looks.count(), 11);
+    assert_eq!(place.names(), ["a.jsonl"]);
+}
+
 /// Appends lines without a rest to the file that it has opened, until it is dropped.
 struct Writer {
     ends: Arc<AtomicBool>,
@@ -1407,6 +1469,16 @@ fn the_file_grows() {
             } else if may_grow && kind == FileKind::Jsonl {
                 let written = result.unwrap_or_else(|error| panic!("{step:?}: {error}"));
                 let new = place.read();
+                // Only growth after the copying began needs a second look.
+                let looks = watch.steps();
+                let looks = looks.iter().filter(|step| **step == SaveStep::CompareAgain);
+                let is_early = SaveStep::ALL[..4].contains(&step);
+                let is_last = step == SaveStep::LastLook;
+                assert_eq!(
+                    looks.count(),
+                    2 - usize::from(is_early || is_last),
+                    "{step:?}"
+                );
                 assert!(new == model(&grown, &edits), "{step:?}");
                 assert_eq!(written.places, [Some(new.len() as u64 - line.len() as u64)]);
                 assert_eq!(written.last_look.size, grown.len() as u64);
