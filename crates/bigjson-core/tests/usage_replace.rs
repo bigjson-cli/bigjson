@@ -2088,6 +2088,25 @@ fn save_as_of_a_lost_file() {
             }
         }
     }
+    // A part that is copied, one that is not, and a line: the new file would be neither the
+    // one nor the other, and only a second reading tells it.
+    let place = Saved::new(&file);
+    let source = place.open();
+    let watch = Before::each(|_, step| {
+        if matches!(step, SaveStep::Write(bytes) if (MIB..2 * MIB).contains(&bytes)) {
+            overwrite(&place.path, 500_000, true);
+            overwrite(&place.path, 3_000_000, true);
+            append(&place.path, "{}\n");
+        }
+        Ok(())
+    });
+    let result = asked! { edits: some_change(), watch: &watch }.save_as(
+        &place.at("b.jsonl"),
+        false,
+        &source,
+    );
+    assert_eq!(refused(result).code(), ErrorCode::Changed);
+    assert_eq!(place.names(), ["a.jsonl"]);
     // A document can lose its name, too.
     let place = Saved::new("[1]");
     let source = place.open();
