@@ -32,13 +32,17 @@ Before each commit that touches Rust: `cargo fmt --all --check`, `cargo clippy -
 
 ## Task 2: limits, stubs, folders
 
-The port stays as it is until the owner has answered question 2a: neither the constants nor the tests about it change here.
+The owner has answered question 2a: the range is 4191 to 4290.
 
 - [x] `tests/limits.rs`: relations of the four new constants, then the constants
 - [x] `measure`, `large`, `fuzz` are registered (`the_commands_are_registered` in `main.rs`, added); each says that it is not built yet and ends with code 1
 - [x] `benches/profile.rs` and `benches/document.rs` with an empty `main`, and their entries
 - [x] `.gitignore`: the three folders of the fuzzer
 - [x] Commit `chore: add the limits and commands of phase 5`
+
+- [x] `every_browser_opens_each_port` (added): no port of the range is one that the Fetch standard refuses
+- [x] the two constants; `the default link opens` runs in every browser; the tests of `tests/start.rs` use the constants already
+- [x] Commit `fix: begin with a port that every browser opens`
 
 ## At the end
 

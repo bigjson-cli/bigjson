@@ -236,11 +236,12 @@ pub const BULK_PREVIEW_RECORDS: usize = 3;
 
 // ---------------------------------------------- server and protocol, section 12
 
-/// First port that is tried without `--port` (spec section 12, "Start").
-pub const FIRST_PORT: u16 = 4190;
+/// First port that is tried without `--port` (spec section 12, "Start"). Not 4190: Firefox
+/// and Safari refuse it.
+pub const FIRST_PORT: u16 = 4191;
 
 /// Last port that is tried without `--port` (spec section 12, "Start").
-pub const LAST_PORT: u16 = 4289;
+pub const LAST_PORT: u16 = 4290;
 
 /// Length of the random access token: 128 bits (spec section 12, "Access").
 pub const TOKEN_BYTES: usize = 16;

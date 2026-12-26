@@ -132,6 +132,18 @@ fn the_ports_are_a_range_of_one_hundred() {
 }
 
 #[test]
+fn every_browser_opens_each_port() {
+    /// The ports above 4000 that the Fetch standard tells browsers to refuse ("bad port").
+    const REFUSED: [u16; 14] = [
+        4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+    ];
+    const { assert!(FIRST_PORT > 4000) }
+    for port in REFUSED {
+        assert!(!(FIRST_PORT..=LAST_PORT).contains(&port), "{port}");
+    }
+}
+
+#[test]
 fn what_is_shown_is_sent_before_it_is_written_again() {
     const { assert!(SESSION_VIEW_DELAY.as_nanos() < SESSION_VIEW_INTERVAL.as_nanos()) }
 }
