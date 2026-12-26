@@ -20,6 +20,7 @@ Before each commit that touches Rust: `cargo fmt --all --check`, `cargo clippy -
 - **`stop` sends the interrupt of `Ctrl+C`** through `sh`, because the ban on `unsafe` leaves no other way without a new crate. On Windows there is no such way: it is ended at once there.
 - **`drop_from_memory`** never makes a file: `dd` would, for a path that is not there.
 - **Two kinds of tests:** those of the plan start the real program; the added ones start a small script that prints the link of a server in the test. So a ping, a refused link or a program without a link are tested, also where no program is built. The script needs `sh`: these tests are for Unix.
+- **The test file allows `clippy::duplicated_attributes`** beside `dead_code`: as long as `drive.rs` has its own `allow`, clippy refuses the one of the plan. When b takes that out, nothing else has to change.
 - **axe tells violations only.** What it cannot decide (`incomplete`) is no finding: contrast is held by `test/contrast.test.ts`.
 - **`table.rs`** was decided by sa: it reads `/proc`.
 
@@ -27,38 +28,39 @@ Before each commit that touches Rust: `cargo fmt --all --check`, `cargo clippy -
 
 With the real program; skipped with a line when it is not built, unless `BIGJSON_REQUIRE_PROGRAM` is set:
 
-- [ ] `a_file_is_opened_and_read`: a file of 1,000 lines; `hello`, `file.open`, `view.open`, `view.window` give 200 records
-- [ ] `events_come_after_hello`: `index.progress` with `done`, found with `after`, also when it has come before
-- [ ] `a_refusal_is_told_with_its_words`: `file.open` of a path that is not there
-- [ ] `a_wait_ends`: an event that never comes, 100 ms; the error names it
-- [ ] `a_program_that_ends_ends_the_wait`: killed from outside during `after`
-- [ ] `the_peak_can_be_forgotten` (Linux): a filter over a long record, then `forget_peak`: the peak falls below the first one
-- [ ] `nothing_stays_behind`: dropped without `stop`, the process is gone
-- [ ] added: `a_program_that_is_asked_to_ends`: `stop` gives the code 0; `kill` leaves nothing
+- [x] `a_file_is_opened_and_read`: a file of 1,000 lines; `hello`, `file.open`, `view.open`, `view.window` give 200 records
+- [x] `events_come_after_hello`: `index.progress` with `done`, found with `after`, also when it has come before
+- [x] `a_refusal_is_told_with_its_words`: `file.open` of a path that is not there
+- [x] `a_wait_ends`: an event that never comes, 100 ms; the error names it
+- [x] `a_program_that_ends_ends_the_wait`: killed from outside during `after`
+- [x] `the_peak_can_be_forgotten` (Linux): a filter over a long record, then `forget_peak`: the peak falls below the first one
+- [x] `nothing_stays_behind`: dropped without `stop`, the process is gone
+- [x] added: `arguments_are_passed_on`; `a_program_that_is_asked_to_ends`: `stop` gives the code 0; `kill` leaves nothing
 
 With a script and a server in the test:
 
-- [ ] added: `a_ping_is_answered`, `a_long_message_is_read` (each of the three ways to write a length, both directions), `the_time_is_that_of_the_message`, `equal_messages_have_their_own_times`
-- [ ] added: `a_program_without_a_link_is_no_start`: it ends, with what it said; `a_refused_link_is_no_start`; `a_program_that_is_not_there_is_no_start`
-- [ ] added: `a_closed_connection_ends_the_wait`
-- [ ] added: `fields_have_to_be_an_object`
-- [ ] added: `a_file_leaves_the_memory` (Linux): the next read comes from the disk; the file keeps its bytes and its time; a path without a file stays without one
-- [ ] Commit `feat: drive the program from a developer command`
+- [x] added, the connection: `a_ping_is_answered`, `a_long_message_is_read` (each of the three ways to write a length, both directions), `only_the_answer_answers`, `a_message_that_is_sent_is_not_waited_for`, `a_closed_connection_ends_the_wait`, `a_message_that_cannot_be_read_ends_the_wait`, `a_server_that_goes_on_does_not_hold_up_the_end`
+- [x] added, the time: `the_time_is_that_of_the_message`, `equal_messages_have_their_own_times`
+- [x] added, a start that fails: `a_program_without_a_link_is_no_start`, `a_refused_link_is_no_start`, `a_refused_connection_is_no_start`, `a_program_that_is_not_there_is_no_start`
+- [x] added: `fields_have_to_be_an_object`, `a_refusal_without_words_is_told`
+- [x] added: `a_file_leaves_the_memory` (Linux): the next read comes from the disk; the file keeps its bytes and its time; a path without a file stays without one
+- [x] added, in `drive.rs` itself, for limits that are too long to wait for from outside: `a_link_is_not_waited_for_without_end`, `a_silent_server_is_not_waited_for_without_end`, `a_program_that_does_not_end_is_killed`, `the_last_words_are_waited_for`, `memory_is_read_from_the_status`
+- [x] Commit `feat: drive the program from a developer command`
 
 ## Task 4: axe (`web/package.json`, `web/package-lock.json`, `web/e2e/axe.ts`, `web/test/shipped.test.ts`)
 
-- [ ] `npm install axe-core@4.14.1 --save-dev --save-exact` changes nothing else in the lock file
-- [ ] `test/shipped.test.ts`: the name is not in the build
-- [ ] thrown away before the commit: a button without a name is found on the real page, and gone when it has one; the security policy tells no breach
-- [ ] Commit `test: look for accessibility faults with axe-core`
+- [x] `npm install axe-core@4.14.1 --save-dev --save-exact` changes nothing else in the lock file
+- [x] `test/shipped.test.ts`: the name is not in the build
+- [x] thrown away before the commit: a button without a name is found on the real page, and gone when it has one; the security policy tells no breach
+- [x] Commit `test: look for accessibility faults with axe-core`
 
 ## Task 5: `docs/measurements/README.md`
 
-- [ ] What is measured with which command; how the shipped program is built; the rules; the recipe for 100 GB, its script tried as far as this machine can
-- [ ] Commit `docs: say how measurements are made`
+- [x] What is measured with which command; how the shipped program is built; the rules; the recipe for 100 GB, its script tried as far as this machine can
+- [x] Commit `docs: say how measurements are made`
 
 ## At the end
 
-- [ ] Break each guard once and see a test fail
-- [ ] All checks of "Global Constraints", contract and end-to-end tests in Chromium
-- [ ] Push once, report
+- [x] Break each guard once and see a test fail
+- [x] All checks of "Global Constraints", contract and end-to-end tests in Chromium
+- [x] Push once, report
