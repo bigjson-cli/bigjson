@@ -2771,7 +2771,7 @@ The rows of `views.test.ts` and `transport.test.ts` that say "phase 4 is refused
 |---|---|
 | Name | `Reading a sample…`; `Inferred schema · N fields`, `Edited schema · N fields`, with `, partly` behind an inferred one that left fields out. N is the number of fields that the schema names |
 | Summary | `1 record does not fit · P%` / `N records do not fit · P%`, `1 record fits · P%` / `N records fit · P%`, `N so far`; `N with <kind> · P%` for a kind; empty when stopped |
-| Status bar | `N records do not fit · P% · counted in S s`, and as now `N untested` |
+| Status bar | `1 record does not fit · P% · counted in S s` / `N records do not fit · P% · counted in S s`, `1 record fits · P% · counted in S s` / `N records fit · P% · counted in S s`, and `N untested` in place of today's `N records too large to test` |
 | Drawer, footnote | `Draft 2020-12, with "format" checked. Other drafts are read as 2020-12. Unknown formats, idn-email and idn-hostname are not checked. References to other files or URLs are not followed.` For an inferred schema before it: `Made from a sample of N records.` |
 | Drawer, status | `Valid schema`, or the sentence of the refusal, whole, in the danger colour, `role="status"` |
 | Kinds, last row | `other kinds` with its count, no button, with the tooltip `Only the first 1,000 kinds are counted one by one` |
@@ -2798,7 +2798,7 @@ The rows of `views.test.ts` and `transport.test.ts` that say "phase 4 is refused
 | `the text can be edited` | typing calls `edit`; `Tab` leaves the field; the text is not replaced while it has the focus and the user types |
 | `a refusal stands under the text` | each of the three sentences whole; gone when mended |
 | `reset puts the inferred text there` | the text, the name in the bar |
-| `the kinds are a list` | most first; the pressed one; press again shows all; `Counting…`; `Every record counted so far fits the schema.` |
+| `the kinds are a list` | most first; the pressed one; press again shows all; `Counting…`; `Every record counted so far fits the schema` |
 | `the list keeps its focus while it counts` | the order changes: the focus stays on the kind, not on the place |
 | `a thousand kinds are drawn` | 1,000 and the row for the others |
 | `the drawer is left` | switch off, another list without a check, another panel, `Esc`, a narrow window |

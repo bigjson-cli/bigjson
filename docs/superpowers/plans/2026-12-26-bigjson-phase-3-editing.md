@@ -314,7 +314,7 @@ The spec leaves these open, or says them in one line. Those marked **(Q n)** are
 
 **Quitting**
 
-47. **The first Ctrl+C** with pending changes prints the names and asks: "a.jsonl has pending changes. Press Ctrl+C again to end bigjson without saving them." During a save: "a.jsonl is being saved. Press Ctrl+C again to stop that and quit." The second one cancels the save, takes the temporary file away and quits. Without either, the first one quits, as now.
+47. **The first Ctrl+C** with pending changes prints the names and asks: "a.jsonl has pending changes. Press Ctrl+C again to end bigjson without saving them." During a save: "a.jsonl is being saved. Press Ctrl+C again to stop the save and end bigjson." The second one cancels the save, takes the temporary file away and quits. Without either, the first one quits, as now.
 48. **Two that are one.** Without a terminal the npm launcher passes on an interrupt that the program got already. So an interrupt within 500 ms after the question was printed counts as the same one. The clock comes from outside, so the test turns it.
 49. **SIGTERM, a closed terminal and Ctrl+Break** end bigjson at once: nobody is there to answer. A save that runs is stopped and its temporary file deleted. Ctrl+\ counts as Ctrl+C. **(Q 14)**
 
