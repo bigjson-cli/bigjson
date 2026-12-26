@@ -152,11 +152,38 @@ fn announce(running: &Running, opens_browser: bool) {
     if let Some(url) = url {
         // Starting a program can take a while. Nobody waits for it.
         std::thread::spawn(move || {
-            if open::that_detached(&url).is_err() {
+            if open_browser(&url).is_err() {
                 let _ = writeln!(io::stdout(), "Open this link in your browser: {url}");
             }
         });
     }
+}
+
+#[cfg(not(target_env = "musl"))]
+fn open_browser(url: &str) -> io::Result<()> {
+    open::that_detached(url)
+}
+
+/// The allocator of the static program switches huge pages off for the whole process, and
+/// each program that it starts would inherit that: also a browser, for as long as it runs.
+/// So they are on while the browser is started. bigjson starts nothing else on Linux, and
+/// what its other threads do in the meantime needs no huge pages and is not harmed by them.
+///
+/// Where the system refuses to tell or to change it, the browser is started all the same.
+#[cfg(target_env = "musl")]
+fn open_browser(url: &str) -> io::Result<()> {
+    use rustix::thread::{disable_transparent_huge_pages, transparent_huge_pages_are_disabled};
+
+    let is_off = transparent_huge_pages_are_disabled().unwrap_or(false);
+    if is_off {
+        let _ = disable_transparent_huge_pages(false);
+    }
+    // It has started the programs that it tries before it returns.
+    let opened = open::that_detached(url);
+    if is_off {
+        let _ = disable_transparent_huge_pages(true);
+    }
+    opened
 }
 
 /// Only what bigjson itself says. Other crates would log the messages that they

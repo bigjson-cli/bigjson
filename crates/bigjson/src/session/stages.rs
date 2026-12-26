@@ -953,11 +953,14 @@ mod tests {
         let changed = place.runtime.block_on(async { changed.now_or_never() });
         assert_eq!(changed, None);
         let request = StagesText { within: Vec::new() };
+        // Not `busy`, which also counts the thread that indexes the file.
+        let readers = work.conditions.available_permits();
         let told = tell_copy(work, &tab, &call, request);
         place.runtime.block_on(async {
             let mut told = std::pin::pin!(told);
             assert_eq!(told.as_mut().now_or_never(), None);
-            assert_eq!(work.busy(), 0, "a copy is being made");
+            let left = work.conditions.available_permits();
+            assert_eq!(left, readers, "a copy is being made");
         });
         // A tab that reads gets them.
         assert!(get(&place.tab(), 1));
