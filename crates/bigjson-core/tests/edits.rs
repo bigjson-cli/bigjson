@@ -300,6 +300,27 @@ fn the_texts_of_added_members_have_a_limit() {
     assert_eq!(texts(&many).expect("one text"), 1_000 * (len + 4));
 }
 
+/// So many objects, each spaced in another way.
+fn objects(count: usize) -> String {
+    let objects: Vec<_> = (0..count)
+        .map(|at| format!("{{{}}}", " ".repeat(at)))
+        .collect();
+    objects.join(",")
+}
+
+/// A text of 1 MiB as JSON.
+fn mebibyte() -> Vec<u8> {
+    format!("\"{}\"", "x".repeat((1 << 20) - 2)).into_bytes()
+}
+
+/// The place that finds no room is behind the last one of its list, and another list follows.
+#[test]
+fn a_place_without_room_is_not_forgotten() {
+    let record = format!(r#"{{"x":[{{"l":[{}]}},{{"l":[{{}}]}}]}}"#, objects(64));
+    let found = acted(&record, "x[].l[].a", Act::Set(&mebibyte())).map(|found| found.len());
+    assert!(matches!(found, Err(Error::TooLarge { .. })), "{found:?}");
+}
+
 /// Runs the cases of a group that space a text.
 fn run_spacing(group: &str) {
     let mut wrong = String::new();
