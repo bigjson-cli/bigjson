@@ -93,6 +93,7 @@ function partsOf(session: Session): Part[] {
   const { place } = session;
   if (!place || place.stages.length === 0) return [];
   const { stages } = place;
+  // not a text: the part for all records has no tooltip and no count of its own
   const top: Part = { stage: null, label: filterBar.allRecords, title: '', count: '' };
   const way = wayTo(stages, place.stage).map((one): Part => {
     const title = one.rest ? filterBar.restOf(one.text) : one.text;
