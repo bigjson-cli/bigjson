@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::pass::Candidate;
-use bigjson_core::query::{Outputs, compile, is_all};
+use bigjson_core::query::{Outputs, compile};
 use bigjson_core::save::{Made, Maker};
 use bigjson_core::scan::validate;
 use bigjson_core::table::{Form, Format, Missing};
@@ -31,33 +31,27 @@ pub fn query_run_with(data: &[u8], fault: Option<QueryRun>) {
     let (Ok(text), record) = (std::str::from_utf8(&data[..at]), &data[at + 1..]) else {
         return;
     };
-    if is_all(text) {
-        return;
-    }
     let Some(outputs) = maker(text) else { return };
     let (made, mut out) = run(&outputs, record);
     if fault == Some(QueryRun::Valid) {
         out.extend_from_slice(b"{\n");
     }
-    if matches!(made, Made::Outputs(_)) {
-        let lines = out.split(|&byte| byte == b'\n');
-        // The last line end leaves an empty piece behind it.
-        let count = lines.clone().count() - 1;
-        for line in lines.take(count) {
-            let found = validate(line);
-            assert!(
-                found.is_ok(),
-                "an output is valid JSON: {found:?} in {:?}",
-                String::from_utf8_lossy(line)
-            );
-        }
+    // A record that gives no outputs leaves nothing to look at.
+    let lines = out.split(|&byte| byte == b'\n');
+    // The last line end leaves an empty piece behind it.
+    let count = lines.clone().count() - 1;
+    for line in lines.take(count) {
+        let found = validate(line);
         assert!(
-            out.is_empty() || out.ends_with(b"\n"),
-            "an output is valid JSON: the last one has no line end"
+            found.is_ok(),
+            "an output is valid JSON: {found:?} in {:?}",
+            String::from_utf8_lossy(line)
         );
-    } else {
-        out.clear();
     }
+    assert!(
+        out.is_empty() || out.ends_with(b"\n"),
+        "an output is valid JSON: the last one has no line end"
+    );
 
     let (made_again, mut again) = run(&outputs, record);
     if fault == Some(QueryRun::Twice) {

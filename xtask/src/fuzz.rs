@@ -52,7 +52,7 @@ const fn target(name: &'static str, dictionary: &'static str) -> Target {
 }
 
 /// In the order of the table.
-const TARGETS: [Target; 5] = [
+static TARGETS: [Target; 5] = [
     target("scan", "json.dict"),
     target("document", "json.dict"),
     target("conditions", "conditions.dict"),
@@ -104,6 +104,10 @@ fn root() -> &'static Path {
 /// `Ok(true)` when no target found anything.
 fn fuzz(args: &Args) -> Result<bool, String> {
     check_tools()?;
+    // Found out now and not after hours.
+    if let Some(path) = &args.write {
+        make_folder(path)?;
+    }
     // Taken before the run: what changes while it goes on is not what was fuzzed.
     let head = format!(
         "{}- Fuzzer: cargo-fuzz {CARGO_FUZZ} with {TOOLCHAIN}, no sanitizer, inputs up to \
@@ -128,10 +132,7 @@ fn fuzz(args: &Args) -> Result<bool, String> {
     )?;
     let binaries = folder.join(host).join("release");
 
-    let targets: Vec<&Target> = TARGETS
-        .iter()
-        .filter(|target| args.only.as_deref().is_none_or(|only| only == target.name))
-        .collect();
+    let targets = chosen(args.only.as_deref());
     let next = AtomicUsize::new(0);
     let rows = Mutex::new(Vec::new());
     thread::scope(|scope| {
@@ -164,6 +165,24 @@ fn fuzz(args: &Args) -> Result<bool, String> {
             .map_err(|error| format!("{}: {error}", path.display()))?;
     }
     Ok(is_clean)
+}
+
+/// The target of this name, or all of them.
+fn chosen(only: Option<&str>) -> Vec<&'static Target> {
+    TARGETS
+        .iter()
+        .filter(|target| only.is_none_or(|only| only == target.name))
+        .collect()
+}
+
+/// Makes the folder in which `file` will stand.
+fn make_folder(file: &Path) -> Result<(), String> {
+    match file.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => {
+            fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// What one target left behind.
@@ -409,7 +428,7 @@ impl Report {
              Coverage at the end | Slowest input | Peak memory | Result |\n\
              |---|---|---|---|---|---|---|---|---|\n",
         );
-        for target in TARGETS {
+        for target in &TARGETS {
             let new = self.rows.iter().find(|(name, _)| *name == target.name);
             let start = format!("| {} |", target.name);
             let kept = old.and_then(|old| old.lines().find(|line| line.starts_with(&start)));
@@ -523,6 +542,28 @@ mod tests {
     }
 
     #[test]
+    fn only_picks_one_target() {
+        let names = |only| chosen(only).iter().map(|t| t.name).collect::<Vec<_>>();
+        assert_eq!(names(Some("queries")), ["queries"]);
+        assert_eq!(
+            names(None),
+            ["scan", "document", "conditions", "queries", "query_run"]
+        );
+    }
+
+    #[test]
+    fn the_folder_of_the_table_is_made_before_the_run() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let file = folder.path().join("new/deeper/fuzzing.md");
+        assert_eq!(make_folder(&file), Ok(()));
+        assert!(file.parent().expect("a folder").is_dir());
+        // A name in the folder that the command runs in has none to make.
+        assert_eq!(make_folder(Path::new("fuzzing.md")), Ok(()));
+        fs::write(folder.path().join("taken"), "").expect("written");
+        assert!(make_folder(&folder.path().join("taken/fuzzing.md")).is_err());
+    }
+
+    #[test]
     fn every_target_has_its_files() {
         let fuzz = root().join("fuzz");
         let mut files: Vec<_> = fs::read_dir(fuzz.join("fuzz_targets"))
@@ -542,7 +583,7 @@ mod tests {
             .collect();
         targets.sort();
         assert_eq!(files, targets);
-        for target in TARGETS {
+        for target in &TARGETS {
             let dictionary = fuzz.join("dictionaries").join(target.dictionary);
             assert!(dictionary.is_file(), "{}", dictionary.display());
         }
@@ -680,7 +721,7 @@ stat::peak_rss_mb:              33
     #[cfg(unix)]
     #[test]
     fn a_fuzzer_that_hangs_is_ended() {
-        let (succeeded, log) = script("echo begun >&2; exec sleep 600");
+        let (succeeded, log) = script("echo begun >&2; exec sleep 60");
         assert_eq!(succeeded, None);
         assert!(log.contains("begun"));
         assert_eq!(judge(succeeded, &log), Outcome::Hung);
