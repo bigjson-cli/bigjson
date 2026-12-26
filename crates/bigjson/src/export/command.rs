@@ -198,7 +198,7 @@ struct Shared {
     cancel: Cancel,
     /// The writing has begun, so it may have something to take back.
     is_writing: Arc<AtomicBool>,
-    /// All bytes are in the new file, and it is about to get its name.
+    /// No record is left to write, and the new file is about to get its name.
     is_finishing: Arc<AtomicBool>,
     progress: Progress,
 }
@@ -227,22 +227,22 @@ async fn run(options: ExportOptions) -> ExitCode {
                 } else {
                     None
                 };
-                // One that got its name just now is done.
-                (ended.filter(Result::is_ok), true)
+                (ended, true)
             }
         }
     };
-    delete_unfinished();
+    let has_deleted = delete_unfinished();
     drop(copy);
+    // Nobody knows only of a new file that was about to get its name and is gone from its
+    // first one, on a disk that does not answer.
+    let is_known = ended.is_some() || has_deleted || !shared.is_finishing.load(Ordering::Acquire);
 
     let (lines, code) = match ended {
+        // Also after a signal, when that came at the last moment.
         Some(Ok(done)) => (sentences(done), 0),
-        Some(Err(refused)) => (vec![refused.message], refused.code),
-        // It could have got its name while nobody waited any more.
-        None if is_file && !shared.is_finishing.load(Ordering::Acquire) => {
-            (vec!["Stopped. Nothing was written.".to_owned()], 1)
-        }
-        None => (vec!["Stopped.".to_owned()], 1),
+        Some(Err(refused)) if !is_stopped => (vec![refused.message], refused.code),
+        _ if is_file && is_known => (vec!["Stopped. Nothing was written.".to_owned()], 1),
+        _ => (vec!["Stopped.".to_owned()], 1),
     };
     let progress = shared.progress.clone();
     let said = spawn_blocking(move || {

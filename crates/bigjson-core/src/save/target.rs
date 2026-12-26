@@ -25,11 +25,12 @@ static UNFINISHED: Mutex<Vec<(PathBuf, Arc<Own>)>> = Mutex::new(Vec::new());
 ///
 /// An export that goes on after this fails. One that has given the new file its name is
 /// done, and the file stays.
-pub fn delete_unfinished() {
+///
+/// Whether there was one to delete.
+pub fn delete_unfinished() -> bool {
     let unfinished = UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner);
-    for (path, own) in &*unfinished {
-        own.delete(path);
-    }
+    let deleted = unfinished.iter().filter(|(path, own)| own.delete(path));
+    deleted.count() > 0
 }
 
 /// Where a new file is to go.
@@ -235,11 +236,9 @@ impl Own {
         })
     }
 
-    /// Deletes the file, if it still has this name.
-    fn delete(&self, path: &Path) {
-        if self.is_at(path, None) {
-            let _ = fs::remove_file(path);
-        }
+    /// Deletes the file, if it still has this name. Whether it did.
+    fn delete(&self, path: &Path) -> bool {
+        self.is_at(path, None) && fs::remove_file(path).is_ok()
     }
 
     /// Whether the path leads to this file after it was given this name.
@@ -417,8 +416,9 @@ mod tests {
         fs::remove_file(&theirs).expect("it is there");
         fs::write(&theirs, "theirs").expect("another file");
 
-        delete_unfinished();
+        assert!(delete_unfinished());
         assert!(!left.path.exists());
+        assert!(!delete_unfinished());
         targets[0].finish(left, 3).expect_err("it is gone");
         assert!(!paths[0].exists());
         assert_eq!(fs::read_to_string(&paths[1]).expect("a file"), "new");
