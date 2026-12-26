@@ -23,35 +23,35 @@ Looked at on `48b1104`: all five do. `keep_view` checks no length; nothing holds
 
 ## Task 1: point 7 (`src/session/saved.rs`, `src/session/saved/tests.rs`)
 
-- [ ] `a_place_with_a_long_query_is_refused`: a query of 256 KiB; one byte more. Taken; `bad_request`, and the state is as before
-- [ ] Commit `fix: refuse a session place whose query is too long`
+- [x] `a_place_with_a_long_query_is_refused`: a query of 256 KiB; one byte more. Taken; `bad_request`, and the state is as before
+- [x] Commit `fix: refuse a session place whose query is too long`
 
 ## Task 2: point 8 (`tests/prefs.rs`)
 
-- [ ] `a_full_history_refuses_and_says_so`: a session whose starred filters take 4 MiB, and whose starred queries take 2 MiB. A further use is refused with its code and its words; both lists stay, also after a new start
-- [ ] `a_history_is_written_before_the_end`: a used filter and a used query, then the end at once, with the writer at a gate. The gate is reached, and both are there after a start
-- [ ] Commit `test: hold the history of a session when it is full and at the end`
+- [x] `a_full_history_refuses_and_says_so`: a session whose starred filters take 4 MiB, and whose starred queries take 2 MiB. A further use is refused with its code and its words; both lists stay, also after a new start
+- [x] `a_history_is_written_before_the_end`: a used filter and a used query, then the end at once, with the writer at a gate. The gate is reached, and both are there after a start
+- [x] Commit `test: hold the history of a session when it is full and at the end`
 
 ## Task 3: point 9 (`src/prefs.rs`)
 
-- [ ] `a_giant_entry_does_not_stop_the_settings`: 45 MiB, starred, by hand in the file, in each of the two histories. The other entries and settings are read, a filter can be used, the log has one line, and the file loses the entry with the next change
-- [ ] Commit `fix: leave out a filter of the settings that is too long`
+- [x] `a_giant_entry_does_not_stop_the_settings`: 45 MiB, starred, by hand in the file, in each of the two histories. The other entries and settings are read, a filter can be used, the log has one line, and the file loses the entry with the next change
+- [x] Commit `fix: leave out a filter of the settings that is too long`
 
 ## Task 4: point 10 (`src/server/work.rs`, `tests/queries.rs`)
 
-- [ ] added, in `work.rs`: `an_analysis_has_a_place_when_others_compile`: as many compiling jobs as may run are held at gates and more wait, of views, exports and previews; an analysis of each kind ends, and none of those that wait has taken its place
-- [ ] `the_analysis_of_another_tab_does_not_wait` (`tests/queries.rs`): exports with the largest queries take both threads for compiling, and others wait. The analysis of a second tab ends before the exports have. No request leads to a gate in these threads, so here the queries themselves hold them, and what is looked at is the order of the ends
-- [ ] Commit `fix: keep a thread free for the analysis of a text`
+- [x] added, in `work.rs`: `an_analysis_has_a_place_when_others_compile`: as many compiling jobs as may run are held at gates and more wait, of views, exports and previews; an analysis of each kind ends, and none of those that wait has taken its place
+- [x] `the_analysis_of_another_tab_does_not_wait` (`tests/queries.rs`): exports with the largest queries take both threads for compiling, and others wait. The analysis of a second tab ends before the exports have. No request leads to a gate in these threads, so here the queries themselves hold them, and what is looked at is the order of the ends
+- [x] Commit `fix: keep a thread free for the analysis of a text`
 
 ## Task 5: point 54 (`crates/bigjson-core/tests/source.rs`, `tests/queries.rs`)
 
-- [ ] `a_file_shorter_than_the_part_has_grown`: 10 KiB that grow; whose first bytes change; whose old end changes. Grown; changed; changed. Added: the same with 64 KiB and with 192 KiB, where the two parts are different ones
-- [ ] `a_preview_says_what_ended_it`: held at a gate before output 20, and before record 1,000. The time ends the one, the limit the other
-- [ ] `a_large_view_is_counted_to_its_end`: chunks with more records than one page has, and a large record as the last of each. (More large records than one page has would be 64 GiB.) Every one is counted once, and none behind the last record of the preview; in lines and in an object
-- [ ] added: `a_document_that_grew_has_no_preview`: only lines may grow
-- [ ] Commit `test: hold the guards of previews and of files that grow`
+- [x] `a_file_shorter_than_the_part_has_grown`: 10 KiB that grow; whose first bytes change; whose old end changes. Grown; changed; changed. Added: the same with 64 KiB and with 192 KiB, where the two parts are different ones
+- [x] `a_preview_says_what_ended_it`: held at a gate before output 20, and before record 1,000. The time ends the one, the limit the other
+- [x] `a_large_view_is_counted_to_its_end`: chunks with more records than one page has, and a large record as the last of each. (More large records than one page has would be 64 GiB.) Every one is counted once, and none behind the last record of the preview; in lines and in an object
+- [x] added: `a_document_that_grew_has_no_preview`: only lines may grow
+- [x] Commit `test: hold the guards of previews and of files that grow`
 
 ## At the end
 
-- [ ] Each guard taken out by hand once more; the report names those that no test notices
-- [ ] All checks, one push, the report
+- [x] Each guard taken out by hand once more. One goes unnoticed: `time` against `limit` in `Kept::answer`, for p
+- [x] All checks, one push, the report
