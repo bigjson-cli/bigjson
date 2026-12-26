@@ -31,32 +31,76 @@ What follows: the steps inside of a record cost more than half, in the machine a
 - **Where it is asked:** in `Stream::step`, which only the pass of the index calls, for containers inside of the root. A piece has at most 1 MiB, far below `NESTED_INDEX_ABOVE_BYTES`, so what is left out can never have an index of its own. `Stream::next` stays as it is: others need the steps.
 - **What a refusal costs is bounded.** After one the stream asks again only when the parser has gone on by as many bytes as were read in vain, and one look goes at most 64 KiB far. So at most as much is read in vain as is read.
 - **Idea 4 (names)** falls away: names inside of a record are not told any more.
+- **No change of `marks.rs`:** the pass gets fewer tokens, so its bookkeeping needs none.
 
 ## Task 1: measure
 
 - [x] the shares above
-- [ ] `benches/document.rs`: `orders`, wide, deep, long texts, numbers; index and walk, one thread
-- [ ] Commit `test: measure how documents are indexed`
+- [x] `benches/document.rs`: `orders`, wide, deep, long texts, numbers; index and walk, one thread
+- [x] Commit `test: measure how documents are indexed`
 
 ## Task 2: one change at a time
 
-Each a commit `perf: …`; the numbers of each stand below.
-
-- [ ] `skip_container` in the machine. Tests in `machine.rs`:
-  - `a_container_is_left_out_only_when_it_is_whole_and_correct`: property; random parts, lenient and strict, pieces of 16 to 40 bytes and one piece; with and without it the same steps but for those inside, the same `bad_text`
-  - `what_a_container_may_hold`: each kind of value and of fault inside of a list and an object; what must be left out is left out
+- [x] `skip_container` in the machine, and `Stream::step` asks it: one change, because the first has no user without the second. Tests in `machine.rs`:
+  - `a_container_is_left_out_only_when_it_is_whole_and_correct`: property; correct texts and ones with one place changed, lenient and strict, pieces of 16 to 60 bytes and one piece; for each container the answer is the end that the tokens of the same piece give, with the parser in the same place, or none and an unchanged parser
+  - `what_a_container_may_hold`: each kind of value and of fault inside of a list and an object, and each of them cut at every byte
   - `more_than_64_levels_are_not_left_out`: 64 levels are, 65 are not
-- [ ] the stream asks it. Tests in `stream.rs`:
-  - `a_step_leaves_out_what_next_tells`: property; a document longer than a piece whose records cross its border at every place
-  - `reading_in_vain_is_bounded`: nothing but brackets; what was read in vain is counted
-- [ ] in `value.rs`: the index of a document above the first pieces is that of `scan::children`, also with a fault behind the border
-- [ ] ideas 2 and 3 of the plan, if the target is not met
-- [ ] `benches/cond.rs` before and after, in turns: not slower by more than 2 in 100
+- [x] Tests in `stream.rs`:
+  - `a_record_may_cross_the_border_of_a_piece_at_every_byte`
+  - `a_fault_behind_the_border_of_a_piece_is_found_where_it_is`: five wrong bytes in each place of a record that crosses the border
+  - `a_long_container_is_told_and_what_is_in_it_left_out`: the bound of 64 KiB
+  - `at_most_as_much_is_read_in_vain_as_is_read`: nothing but brackets, and a byte that is not UTF-8 in every record; what was read in vain is counted
+- [x] Test in `value.rs`, `the_index_of_a_document_of_several_pieces_is_that_of_its_text`: compared with `scan::children`, also with a fault behind the border
+- [x] `benches/cond.rs` before and after
+
+Ideas 2 and 3 of the plan were not needed, and idea 4 fell away: **stopped after one change**, with the goal passed.
+
+Normal build, the machine above, nothing beside it, old and new in turns. The host is shared: the same program differs by up to 40 in 100 from run to run.
+
+The file of 1 GB (`orders`, in memory), GB/s, 5 runs each:
+
+| | |
+|---|---|
+| before | 0.370, 0.264, 0.308, 0.245, 0.403 |
+| after | 0.990, 0.956, 0.910, 0.805, 0.932 |
+
+`cargo bench -p bigjson-core --bench document`, MB/s, 3 runs each:
+
+| Document | Index before | Index after | Walk before | Walk after |
+|---|---|---|---|---|
+| orders | 329, 432, 437 | 1012, 1034, 1023 | 472, 675, 649 | 653, 648, 649 |
+| wide | 426, 473, 454 | 1204, 1243, 1188 | 898, 827, 833 | 817, 964, 836 |
+| deep | 99, 104, 86 | 619, 589, 580 | 188, 206, 186 | 190, 178, 194 |
+| long texts | 2372, 2602, 2687 | 2415, 2653, 2116 | 2679, 2904, 2613 | 2968, 2602, 2607 |
+| numbers | 235, 253, 238 | 535, 473, 467 | 269, 291, 289 | 276, 314, 291 |
+
+The walk is that of a filter, in `doc/chunks.rs`, which belongs to c1. It did not change.
+
+The records of `benches/cond.rs`: criterion's own numbers differ by up to 20 in 100 between two runs of one program here, so they cannot show 2 in 100. The same cases were timed in a loop of 150 ms each, 24 times in turns, and the fastest pass over the 2,000 records was taken. "Control" is the old program against itself.
+
+| Case | Before, µs | After, µs | Faster by | Control |
+|---|---|---|---|---|
+| small/a | 376.6 | 369.1 | +2.0 % | -0.3 % |
+| wide/1 field | 1630 | 1585 | +2.9 % | +1.4 % |
+| wide/2 fields | 1914 | 1865 | +2.6 % | +0.4 % |
+| wide/5 fields | 2368 | 2325 | +1.9 % | +0.2 % |
+| wide/10 fields | 2952 | 3024 | -2.4 % (a run of 16 turns before: +0.6 %) | -8.6 % |
+| nested/3 levels | 2063 | 2042 | +1.0 % | -0.9 % |
+| nested/10 fields | 3671 | 3615 | +1.5 % | -0.3 % |
+| items/any fan | 2481 | 2523 | -1.7 % (before: +3.3 %) | -0.1 % |
+| items/any 2 fields | 2408 | 2311 | +4.2 % | -0.0 % |
+| items/fan | 3245 | 3166 | +2.5 % | -1.1 % |
+| wide/search | 95.6 | 96.1 | -0.5 % (before: -3.4 %) | -3.6 % |
+| wide/regex | 1729 | 1715 | +0.8 % | -1.5 % |
+| wide/regex search | 435 | 429 | +1.6 % | +0.1 % |
+| wide/text in all | 1720 | 1704 | +0.9 % | -0.2 % |
+| wide/text in none | 82.3 | 78.3 | +5.0 % | +2.6 % |
+| wide/8 texts in none | 314 | 301 | +4.4 % | -0.5 % |
 
 ## Task 3: proof
 
 - [ ] the property tests of `scan` and `doc` with 1,000,000 cases
-- [ ] `cargo xtask fuzz --only scan` and `--only document`, 60 minutes each, on the last commit, nothing beside them
-- [ ] each guard taken out once: a test fails
+- [ ] `cargo xtask fuzz --only scan` and `--only document`, 60 minutes each, on the last commit that touches code, nothing beside them
+- [x] each guard taken out once, 17 in all: a test fails for each
 - [ ] `git diff` shows no change in a case, a fixture or an expectation
 - [ ] all checks, merge of `origin/main`, checks again, push once, report

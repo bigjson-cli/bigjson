@@ -947,3 +947,61 @@ impl Container for List {
         Ok(records)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doc::Containers;
+    use crate::scan::children;
+
+    /// The index and all records of a document.
+    fn indexed(text: &[u8]) -> (Vec<Record>, Option<SyntaxError>) {
+        let list = Containers::new()
+            .document(Arc::new(text.to_vec()), 0)
+            .expect("it opens");
+        list.index(&Cancel::new()).expect("it reads");
+        let query = Query {
+            from: Place::Number(1),
+            direction: Direction::Forward,
+            count: usize::MAX,
+            inclusive: true,
+        };
+        let found = list.records(&query, &Cancel::new()).expect("it reads");
+        assert_eq!(found.end, End::End);
+        assert_eq!(list.progress().records, found.records.len() as u64);
+        (found.records, list.syntax_error())
+    }
+
+    /// The index leaves out what lies whole in a piece, so records across the borders
+    /// of the pieces, which are at 64 and about 192 KiB, count.
+    #[test]
+    fn the_index_of_a_document_of_several_pieces_is_that_of_its_text() {
+        let member =
+            |number: usize| format!(r#""m{number}": {{"a":[1,{{"é":"漢\n"}},[ ]],"b":-0.5e3}}"#);
+        let members: Vec<_> = (0..6_000).map(member).collect();
+        for shift in (0..members[0].len()).step_by(7) {
+            let start = " ".repeat(shift);
+            let mut text = format!("{{{start}{}}}", members.join(",")).into_bytes();
+            assert!(text.len() > 200 * 1024);
+            let expected: Vec<_> = children(&text)
+                .map(|child| child.expect("it is valid"))
+                .map(|child| (child.key, child.value.span))
+                .collect();
+            let places = |records: &[Record]| -> Vec<_> {
+                let place = |record: &Record| (record.key, record.text().expect("it has ended"));
+                records.iter().map(place).collect()
+            };
+            let (records, error) = indexed(&text);
+            assert_eq!(places(&records), expected);
+            assert_eq!(error, None);
+
+            // A fault in a record behind the first border.
+            let broken = 3_000 + shift;
+            let at = expected[broken].1.start + 5;
+            text[usize::try_from(at).expect("it is in memory")] = b':';
+            let (records, error) = indexed(&text);
+            assert_eq!(places(&records), expected[..broken]);
+            assert_eq!(error.map(|error| error.error.offset), Some(at));
+        }
+    }
+}

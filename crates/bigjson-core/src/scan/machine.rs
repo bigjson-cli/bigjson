@@ -235,6 +235,28 @@ impl Machine {
         true
     }
 
+    /// Whether the last token was the start of a list or an object, at this depth or
+    /// further in.
+    #[inline]
+    pub(crate) fn starts_container(&self, depth: u64) -> bool {
+        matches!(self.state, State::FirstItem | State::FirstName) && self.levels.count > depth
+    }
+
+    /// Leaves out the rest of the container for which
+    /// [`starts_container`](Self::starts_container) holds, when all of it is in the
+    /// piece and correct, and gives its [`Step::End`]. If not, nothing has changed, and
+    /// [`next`](Self::next) tells what is there, token by token.
+    ///
+    /// It takes nothing that is wrong or that goes on behind the piece, so faults and
+    /// the borders of pieces are left to [`next`](Self::next).
+    pub(crate) fn skip_container(&mut self, piece: &[u8], base: u64) -> Option<Step> {
+        let from = usize::try_from(self.at - base).expect("the piece is in memory");
+        let end = container_end(piece, from, self.levels.in_object())?;
+        self.at = base + end as u64;
+        self.levels.pop();
+        Some(self.ended())
+    }
+
     /// Everything outside strings, numbers and words.
     #[inline]
     fn structure(&mut self, input: Input<'_>, mut at: usize) -> Step {
@@ -461,8 +483,109 @@ fn starts_value(byte: u8) -> bool {
     )
 }
 
-/// The length of the number at the start.
+/// The containers in one that [`container_end`] goes into, with itself.
+const LEFT_OUT_LEVELS: u32 = u64::BITS;
+
+/// The place behind a list or an object of which the text from `at` on is what
+/// follows the opening bracket. `None` when it does not end in `text`, when
+/// something in it is wrong, and when it has more than [`LEFT_OUT_LEVELS`].
+fn container_end(text: &[u8], mut at: usize, mut object: bool) -> Option<usize> {
+    // The kinds of the open containers around the innermost one, as in `Levels`.
+    let (mut around, mut levels) = (0u64, 1);
+    // An empty container has neither a name nor a value.
+    let mut first = true;
+    loop {
+        at = behind_space(text, at)?;
+        if !(first && text[at] == closing(object)) {
+            if object {
+                if text[at] != b'"' {
+                    return None;
+                }
+                at = behind_space(text, text_end(text, at + 1)?)?;
+                if text[at] != b':' {
+                    return None;
+                }
+                at = behind_space(text, at + 1)?;
+            }
+            // What stands behind a value is looked at below, so `01` and `truex`
+            // are refused there.
+            at = match text[at] {
+                b'"' => text_end(text, at + 1)?,
+                bracket @ (b'[' | b'{') => {
+                    if levels == LEFT_OUT_LEVELS {
+                        return None;
+                    }
+                    levels += 1;
+                    around = around << 1 | u64::from(object);
+                    object = bracket == b'{';
+                    first = true;
+                    at += 1;
+                    continue;
+                }
+                b't' if text[at..].starts_with(b"true") => at + 4,
+                b'f' if text[at..].starts_with(b"false") => at + 5,
+                b'n' if text[at..].starts_with(b"null") => at + 4,
+                _ => at + number_length(&text[at..])?,
+            };
+            at = behind_space(text, at)?;
+        }
+        while text[at] != b',' {
+            if text[at] != closing(object) {
+                return None;
+            }
+            at += 1;
+            levels -= 1;
+            if levels == 0 {
+                return Some(at);
+            }
+            object = around & 1 == 1;
+            around >>= 1;
+            at = behind_space(text, at)?;
+        }
+        at += 1;
+        first = false;
+    }
+}
+
+fn closing(object: bool) -> u8 {
+    if object { b'}' } else { b']' }
+}
+
+/// The next place from `at` on that is no white space.
 #[inline]
+fn behind_space(text: &[u8], mut at: usize) -> Option<usize> {
+    while is_space(*text.get(at)?) {
+        at += 1;
+    }
+    Some(at)
+}
+
+/// The place behind the closing quote of the string whose text goes on at `at`.
+/// `None` when it does not end in `text` or something in it is wrong.
+// Measured: without it long texts with escapes are read 8 in 100 slower.
+#[inline(always)]
+fn text_end(text: &[u8], mut at: usize) -> Option<usize> {
+    loop {
+        let (length, ascii) = plain_run(&text[at..]);
+        let end = at + length;
+        if !ascii {
+            std::str::from_utf8(&text[at..end]).ok()?;
+        }
+        match text.get(end)? {
+            b'"' => return Some(end + 1),
+            b'\\' => match escape_length(&text[end..]) {
+                Escape::Whole(length) => at = end + length,
+                Escape::Broken | Escape::Cut => return None,
+            },
+            _ => return None,
+        }
+    }
+}
+
+/// The length of the number at the start.
+// It has two callers. Without this the compiler takes it out of `skip_plain_value`,
+// which conditions are tested with.
+#[inline(always)]
 fn number_length(text: &[u8]) -> Option<usize> {
     let mut part = match text.first()? {
         b'-' => Part::Minus,
@@ -721,6 +844,258 @@ mod tests {
         }
         // At least 8 of the values, with no space or one, before 5 of the ends.
         assert!(left_out >= 8 * 2 * 5, "{left_out}");
+    }
+
+    /// A correct text with a list or an object around everything.
+    fn nested() -> impl Strategy<Value = String> {
+        let space = || prop::sample::select(vec!["", "", "", " ", "\n\t", "  \r\n"]);
+        let text = || {
+            prop::sample::select(vec![
+                "\"\"",
+                "\"a\"",
+                "\"a name of 20 bytes\"",
+                "\"\\u00e9\\\\\\n\"",
+                "\"é漢😀 and more text\"",
+                "\"\\\"]}\"",
+            ])
+        };
+        let plain = prop::sample::select(vec![
+            "0",
+            "-0",
+            "7",
+            "-12.5e+10",
+            "1E5",
+            "0.25",
+            "123456789012",
+            "true",
+            "false",
+            "null",
+        ]);
+        let value = prop_oneof![plain, text()].prop_map(str::to_owned);
+        let within = move |value: BoxedStrategy<String>| {
+            let item = (space(), value, space()).prop_map(|(a, value, b)| format!("{a}{value}{b}"));
+            let member = (space(), text(), space(), item.clone())
+                .prop_map(|(a, name, b, item)| format!("{a}{name}{b}:{item}"));
+            prop_oneof![
+                space().prop_map(|space| format!("[{space}]")),
+                space().prop_map(|space| format!("{{{space}}}")),
+                prop::collection::vec(item, 1..5)
+                    .prop_map(|items| format!("[{}]", items.join(","))),
+                prop::collection::vec(member, 1..5)
+                    .prop_map(|members| format!("{{{}}}", members.join(","))),
+            ]
+        };
+        let inner = value.prop_recursive(5, 60, 4, move |inner| within(inner.boxed()));
+        within(inner.boxed())
+    }
+
+    /// Reads the container whose start was just given token by token, as far as the
+    /// piece goes: its end, if it is there and nothing on the way is wrong.
+    fn end_by_tokens(machine: &mut Machine, piece: &[u8], base: u64) -> Option<Step> {
+        let around = machine.levels.count - 1;
+        let bad_text = machine.bad_text();
+        loop {
+            match machine.next(piece, base, false) {
+                Step::More | Step::Done | Step::Fault(_) => return None,
+                step @ Step::End { depth, .. } if depth == around => {
+                    return (machine.bad_text() == bad_text).then_some(step);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What decides how a parser goes on.
+    fn place(machine: &Machine) -> String {
+        format!("{} {:?} {:?}", machine.at, machine.state, machine.levels)
+    }
+
+    /// Compares [`Machine::skip_container`] with the tokens, for each container in a
+    /// text. Says how many can be left out.
+    fn leave_out_each(text: &[u8], mut machine: Machine, sizes: &[usize]) -> usize {
+        let mut left_out = 0;
+        for size in sizes.iter().cycle() {
+            let base = machine.at();
+            let from = usize::try_from(base).expect("it fits");
+            let end = text.len().min(from + size);
+            let piece = &text[from..end];
+            loop {
+                // Also at the start of a piece, behind white space.
+                if machine.starts_container(0) {
+                    let (mut quick, mut slow) = (machine.clone(), machine.clone());
+                    let found = quick.skip_container(piece, base);
+                    assert_eq!(found, end_by_tokens(&mut slow, piece, base));
+                    if found.is_some() {
+                        assert_eq!(place(&quick), place(&slow));
+                        left_out += 1;
+                    } else {
+                        assert_eq!(format!("{quick:?}"), format!("{machine:?}"));
+                    }
+                }
+                let step = machine.next(piece, base, end == text.len());
+                match step {
+                    Step::More => break,
+                    Step::Done | Step::Fault(_) => return left_out,
+                    Step::Start { kind, .. } => assert_eq!(
+                        machine.starts_container(0),
+                        matches!(kind, ValueKind::Array | ValueKind::Object)
+                    ),
+                    _ => assert!(!machine.starts_container(0)),
+                }
+            }
+        }
+        unreachable!("there is a size")
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 2_000, ..ProptestConfig::default() })]
+
+        #[test]
+        fn a_container_is_left_out_only_when_it_is_whole_and_correct(
+            text in nested(),
+            change in prop::option::of((any::<prop::sample::Index>(), prop::sample::select(vec![
+                &b""[..], b" ", b",", b":", b"]", b"}", b"[", b"{", b"\"", b"\\", b"0", b"-", b".",
+                b"e", b"x", b"\n", b"\xff", b"\xc3", b"\x01", b"true", b"{}",
+            ]), any::<bool>())),
+            sizes in prop::collection::vec(PIECE_MIN_BYTES..60, 1..6),
+        ) {
+            let mut text = text.into_bytes();
+            let correct = change.is_none();
+            if let Some((at, bytes, instead)) = change {
+                let at = at.index(text.len());
+                text.splice(at..at + usize::from(instead), bytes.iter().copied());
+            }
+            for machine in [Machine::strict(0), Machine::lenient(0)] {
+                leave_out_each(&text, machine.clone(), &sizes);
+                let whole = leave_out_each(&text, machine, &[text.len().max(1)]);
+                prop_assert!(!correct || whole > 0, "all of it can be left out");
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_container_may_hold() {
+        let right = [
+            "",
+            " ",
+            "1",
+            "1 ",
+            "-0.5e+7",
+            "true",
+            "false",
+            "null",
+            "\"\"",
+            "\"é\"",
+            "\"\\n\"",
+            "\"\\u00e9 and more\"",
+            "[]",
+            "{}",
+            "[ ]",
+            "{ }",
+            "[1,{\"b\":2}]",
+            "[[],[{}]]",
+            "1,2",
+            " 1 , 2 ",
+            "[1] , {\"a\" : [ ] }",
+        ];
+        let wrong = [
+            ",",
+            "1,",
+            ",1",
+            "1 2",
+            "01",
+            "-",
+            "1.",
+            "1e",
+            "1.5x",
+            "+1",
+            "truex",
+            "trux",
+            "falsy",
+            "nulx",
+            "tru",
+            "nul",
+            "\"a",
+            "\"\\q\"",
+            "\"\\u00g9\"",
+            "\"\n\"",
+            "\"a\"b",
+            "]",
+            "}",
+            "[",
+            "{",
+            "[}",
+            "{]",
+            "[1,]",
+            "{1}",
+            "{\"a\"}",
+            "{\"a\":}",
+            "{\"a\" 1}",
+            "{\"a\":1,}",
+            "{,}",
+            "{\"a\":1 \"b\":2}",
+            "{\"a\"::1}",
+            "é",
+            "[1}",
+        ];
+        for (values, expected) in [(&right[..], true), (&wrong[..], false)] {
+            for value in values {
+                let member = format!("{{\"a\":[{value}]}}");
+                for text in [format!("[{value}]"), member] {
+                    let mut machine = Machine::strict(0);
+                    machine.next(text.as_bytes(), 0, true);
+                    let end = machine.skip_container(text.as_bytes(), 0);
+                    let whole = Step::End {
+                        at: text.len() as u64,
+                        depth: 0,
+                    };
+                    // `[]]` and `{"a":[]]}`: the list is right and the rest is not.
+                    if *value == "]" && text == "[]]" {
+                        assert_eq!(end, Some(Step::End { at: 2, depth: 0 }), "{text}");
+                        continue;
+                    }
+                    assert_eq!(end, expected.then_some(whole), "{text}");
+                    // Whatever is missing at the end, it is not whole.
+                    for cut in 1..text.len() {
+                        let mut machine = Machine::strict(0);
+                        machine.next(&text.as_bytes()[..cut], 0, true);
+                        let end = machine.skip_container(&text.as_bytes()[..cut], 0);
+                        assert!(end.is_none() || !expected, "{text} up to {cut}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn more_than_64_levels_are_not_left_out() {
+        for object in [false, true] {
+            let (open, close) = if object { ("{\"a\":", "}") } else { ("[", "]") };
+            for levels in [63, 64, 65, 200] {
+                let text = [open.repeat(levels), "1".to_owned(), close.repeat(levels)].concat();
+                let mut machine = Machine::strict(0);
+                machine.next(text.as_bytes(), 0, true);
+                let end = Step::End {
+                    at: text.len() as u64,
+                    depth: 0,
+                };
+                assert_eq!(
+                    machine.skip_container(text.as_bytes(), 0),
+                    (levels <= 64).then_some(end),
+                    "{levels} levels"
+                );
+            }
+        }
+        // Kinds that change from level to level, up to the border.
+        let mut text = String::from("1");
+        for level in 0..64 {
+            text = if level % 3 == 0 || level % 7 == 0 {
+                format!("{{\"a\":{text},\"b\":0}}")
+            } else {
+                format!("[{text},0]")
+            };
+        }
+        assert!(leave_out_each(text.as_bytes(), Machine::strict(0), &[text.len()]) == 64);
     }
 
     #[test]
