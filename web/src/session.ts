@@ -5,6 +5,7 @@ import { type Client, RequestError } from './client.ts';
 import { combine } from './conditions.ts';
 import type { Editors } from './editing.ts';
 import { type FileTab, type LineRef, type Place, TabFile, type TabPlace } from './files.ts';
+import { keyOf } from './folds.ts';
 import { formatCount } from './format.ts';
 import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
 import { pathInside } from './paths.ts';
@@ -31,6 +32,7 @@ import type {
   ProfileReady,
   QueryAnalyzeAnswer,
   RecordId,
+  Anchor as SavedAnchor,
   SessionFiles,
   SessionId,
   SessionListAnswer,
@@ -46,6 +48,7 @@ import type {
 } from './protocol/index.ts';
 import { placesFor, viewOf } from './savestate.ts';
 import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
+import * as editing from './texts/editing.ts';
 import type { Fields } from './transport.ts';
 import { Windows } from './windows.ts';
 
@@ -81,6 +84,17 @@ interface Opening {
   held?: LineRef;
   /** Goes to this stage. */
   stage?: Shown;
+}
+
+/**
+ * For what would lose pending changes. The server refuses it with `busy` as long as the user was
+ * not asked about just those that are pending now.
+ */
+export interface Asked {
+  /** `Pending.rev` of each file at the time of the question. Absent: nobody was asked. */
+  revs?: ReadonlyMap<FileId, number>;
+  /** Called once, with the files that are as they were. Without this the refusal is told. */
+  busy?(files: readonly FileTab[]): void;
 }
 
 /** What an export and its preview have in common. */
@@ -165,6 +179,11 @@ const withoutSpace = (query: string) => query.replace(/^(?:\s+|\/\/[^\n]*|\/\*[\
 export const isQuery = (text: string): boolean => withoutSpace(withoutSpace(text).replace(/^\$/, '')) !== '';
 
 const nothing = () => {};
+/** `drop` of a request, when the user was asked about this file. */
+const dropOf = ({ revs }: Asked, file: FileId): { drop?: number } => {
+  const drop = revs?.get(file);
+  return drop === undefined ? {} : { drop };
+};
 const asError = (error: unknown): RequestError =>
   error instanceof RequestError ? error : new RequestError('internal', String(error));
 
@@ -196,6 +215,10 @@ export class Session {
   #going: { number: number } | null = null;
   #notice: string | null = null;
   #isStripFolded = false;
+  /** Views that the server did not know while a save was running. */
+  readonly #refused = new WeakSet<Windows>();
+  /** The lines that keep their places when the records of a new change state are there. */
+  readonly #pins = new WeakMap<Windows, LineRef>();
   /** As the server told them last. */
   #history: readonly HistoryEntry[] = [];
   #queries: readonly HistoryEntry[] = [];
@@ -233,6 +256,8 @@ export class Session {
   #chosen: TabFile | null = null;
   /** The session that this tab has asked for last, until it is open. */
   #asked: SessionId | null = null;
+  /** The newest call of `goToRecord`. */
+  #way: symbol | null = null;
   /** The user did something in this tab since the session was opened. Only then it saves. */
   #isUsed = false;
   /** What was on the screen when it was last looked at: see `#noteScreen`. */
@@ -355,23 +380,68 @@ export class Session {
       get place() {
         return session.#place;
       },
+      get files() {
+        return session.#files;
+      },
       fileOf: (id) => this.#fileOf(id),
       refresh: (file, rev, touched, pin) => this.#refresh(file, rev, touched, pin),
       moveTo: (file, anchors) =>
         this.#act(() => {
-          for (const place of file.places) place.moveTo(anchors);
+          this.#follow(file, anchors);
+          const { info } = file;
+          // Lines are counted while they are written. A document is indexed again, and until then
+          // a list in it that the server does not find is not gone.
+          this.#reloaded(file, info.kind === 'json' ? { ...info, records: null } : info);
+        }),
+      restart: (file) =>
+        this.#act(() => {
+          this.#follow(file, []);
           this.#reloaded(file, file.info);
         }),
-      changed: () => this.emit('changes'),
+      hint: (file) => {
+        for (const { windows } of file.places) windows?.hintNow();
+      },
+      changed: (file) =>
+        this.#act(() => {
+          this.emit('changes');
+          if (file.pending.saving === null) this.#lookForGone(file);
+        }),
       tell: (message) => this.tell(message),
     };
   }
 
+  /** Each place goes on with the new ids. Its view is still that of before. */
+  #follow(file: TabFile, anchors: readonly SavedAnchor[]): void {
+    const shown = file.place;
+    const { gone, isDraftLost } = file.moveTo(anchors, this.#depth);
+    for (const place of gone) this.#drop(place);
+    if (file === this.#active && gone.includes(shown)) {
+      this.stopGoing();
+      this.#isPartGone = true;
+    }
+    if (isDraftLost) this.tell(editing.draftLost);
+  }
+
   /** Every place of the file asks again for what it shows. Only that on the screen does it now. */
   #refresh(file: TabFile, rev: number, touched: readonly RecordId[] | null, pin?: LineRef): void {
+    const isTouched = touched?.length !== 0;
     for (const place of file.places) {
-      if (place !== this.#place) place.windows?.refresh(rev, touched);
-      else this.#view.update(() => place.windows?.refresh(rev, touched), pin);
+      // They were counted before this change.
+      if (isTouched && place.stageCounts.size > 0) {
+        place.stageCounts.clear();
+        if (place === this.#place) this.emit('stages');
+      }
+      const { windows } = place;
+      if (!windows) continue;
+      if (place !== this.#place) {
+        windows.refresh(rev, touched);
+      } else {
+        if (pin) this.#view.update(() => windows.refresh(rev, touched), pin);
+        else windows.refresh(rev, touched);
+        if (pin && windows.isOutdated) this.#pins.set(windows, pin);
+        // Without a record nobody looks at it. There can be one now.
+        if (isTouched && windows.isEmpty) this.#view.show(place);
+      }
     }
   }
 
@@ -563,33 +633,40 @@ export class Session {
     });
   }
 
-  close(file: FileTab): Promise<void> {
-    return this.closeAll([file]);
+  close(file: FileTab, asked?: Asked): Promise<void> {
+    return this.closeAll([file], asked);
   }
 
   /** One that cannot be closed is told, and the others go on. */
-  async closeAll(files: readonly FileTab[]): Promise<void> {
+  async closeAll(files: readonly FileTab[], asked: Asked = {}): Promise<void> {
     this.#isUsed = true;
     // Otherwise one that is about to be closed could become active and be read.
     const stays = this.#files.find((file) => !files.includes(file));
     if (files.length > 1 && stays && this.#active && files.includes(this.#active)) this.activate(stays);
     this.#closings += 1;
+    const busy: FileTab[] = [];
     for (let at = 0; at < files.length; at += CLOSED_TOGETHER) {
       // Together, so that the server tells the list of files once for all of them.
       const some = files.slice(at, at + CLOSED_TOGETHER);
-      const closed = await Promise.all(some.map((file) => this.#closeOne(file.info.id)));
+      const closed = await Promise.all(some.map((file) => this.#closeOne(file, asked, busy)));
       const gone = new Set(some.filter((_, index) => closed[index]).map((file) => file.info.id));
       this.#takeFiles(this.#files.map(({ info }) => info).filter(({ id }) => !gone.has(id)));
     }
     this.#closings -= 1;
+    if (busy.length > 0) asked.busy?.(busy);
   }
 
   /** Whether the file is not open any more. */
-  async #closeOne(id: FileId): Promise<boolean> {
+  async #closeOne(file: FileTab, asked: Asked, busy: FileTab[]): Promise<boolean> {
+    const { id } = file.info;
     try {
-      await this.client.request('file.close', { file: id });
+      await this.client.request('file.close', { file: id, ...dropOf(asked, id) });
     } catch (error) {
       const refused = asError(error);
+      if (refused.code === 'busy' && asked.busy) {
+        busy.push(file);
+        return false;
+      }
       if (refused.code !== 'not_open') {
         this.#tellError(refused);
         return false;
@@ -598,17 +675,40 @@ export class Session {
     return true;
   }
 
-  async reload(file: FileTab, as?: FileKind): Promise<void> {
+  async reload(file: FileTab, as?: FileKind, asked: Asked = {}): Promise<void> {
+    const { rev } = file.pending;
     try {
-      const { file: info } = await this.client.request('file.reload', {
+      const answer = this.client.request('file.reload', {
         file: file.info.id,
         ...(as && { as }),
+        ...dropOf(asked, file.info.id),
       });
+      this.#holdBack(file.info.id, answer);
+      const { file: info } = await answer;
       const tab = this.#fileOf(info.id);
-      if (tab) this.#act(() => this.#reloaded(tab, info));
+      if (tab) this.#act(() => this.#readAgain(tab, info, rev));
     } catch (error) {
-      this.#tellError(asError(error));
+      const refused = asError(error);
+      if (refused.code === 'busy' && asked.busy) asked.busy([file]);
+      else this.#tellError(refused);
     }
+  }
+
+  /** The ids of the rows can lead to other records as soon as the server reads the file again. */
+  #holdBack(id: FileId, readAgain: Promise<unknown>): void {
+    const file = this.#fileOf(id);
+    const isAsBefore = readAgain.then(
+      () => false,
+      () => true,
+    );
+    if (file) this.changes.trust(file, isAsBefore);
+  }
+
+  /** `rev`: the change state that was known when it was asked for. The changes are gone. */
+  #readAgain(file: TabFile, info: OpenFile, rev: number): void {
+    this.changes.forget(file, rev);
+    this.changes.dropEditor(file);
+    this.#reloaded(file, info);
   }
 
   /** The views of a file are gone. Its places stay, unless it is of another kind now. */
@@ -662,6 +762,9 @@ export class Session {
         const { kind } = known.info;
         if (known.take(info, this.#depth)) {
           isNew = true;
+          this.changes.check(known);
+          // The end of its index can be told here first.
+          if (known.indexed === 1) this.#openReached(known, 0);
           this.emit('index');
           if (info.kind !== kind && known === this.#active) this.#show();
         }
@@ -1033,6 +1136,10 @@ export class Session {
       this.tell('Only an array or an object can be opened on its own.');
       return;
     }
+    if (record.state !== undefined) {
+      void this.#zoomIntoChanged(file, place, record, line.path);
+      return;
+    }
     const { kind } = place.windows.view;
     const path = pathInside(place.path, kind, record, line.path);
     const ofRecord = pathInside(place.path, kind, record, []);
@@ -1040,8 +1147,54 @@ export class Session {
       this.tell('This can be opened as soon as the number of the record is known.');
       return;
     }
-    file.setLabel(ofRecord, labelOf(record));
+    file.setLabel(ofRecord, labelOf(record), record.key === undefined);
     this.zoomTo(path);
+  }
+
+  /** The path that the page sees is not the one in the file. */
+  async #zoomIntoChanged(file: TabFile, place: Place, record: ViewRecord, inside: ValuePath): Promise<void> {
+    const path = await this.changes.find(record.id, inside);
+    if (!path || this.#place !== place) return;
+    file.setLabel(path.slice(0, place.path.length + 1), labelOf(record), record.key === undefined);
+    this.zoomTo(path);
+  }
+
+  /**
+   * Shows a list of the active file with this record at the top, and makes it the current one.
+   * `false`: it is not there, the filter hides it, or the user has gone elsewhere.
+   */
+  async goToRecord(container: ContainerPath, id: RecordId): Promise<boolean> {
+    const file = this.#active;
+    const way = Symbol('record');
+    this.#way = way;
+    if (!file) return false;
+    this.zoomTo(container);
+    const { place } = file;
+    const isWanted = () => this.#way === way && this.#place === place;
+    if (!(await this.#untilOpen(place)) || !isWanted() || !place.windows) return false;
+    const { windows } = place;
+    this.stopGoing();
+    place.anchor = { id, line: 0, px: 0 };
+    place.current = { id, key: keyOf([]), path: [], kind: 'compact' };
+    this.#view.show(place);
+    const isThere = await isFound(this.client, windows, id);
+    if (!isThere && place.current?.id === id) place.current = null;
+    if (!isThere || !isWanted()) return false;
+    this.#view.flash(id);
+    return true;
+  }
+
+  /** Waits for the view that is on its way. `false`: none is there. */
+  #untilOpen(place: TabPlace): Promise<boolean> {
+    return new Promise((resolve) => {
+      const look = () => {
+        if (place.opening && this.client.state === 'open') return;
+        stop();
+        resolve(place.windows !== null);
+      };
+      const stop = this.on('place filter files connection', look);
+      look();
+    });
   }
 
   /** One level up. Nothing at the file itself. */
@@ -1055,8 +1208,9 @@ export class Session {
     const place = this.#place;
     if (!place) return;
     this.#recent = [...this.#recent.filter((other) => other !== place), place];
-    // A place that waits for a view stays: the filter of the user may be on its way there.
-    const idle = this.#recent.filter((other) => other !== place && !other.opening);
+    // A place that waits for a view stays: the filter of the user may be on its way there. So
+    // does one with an editor: only a view is told where its record is after a save.
+    const idle = this.#recent.filter((other) => other !== place && !other.opening && !other.editor);
     for (const oldest of idle.slice(0, Math.max(0, this.#recent.length - OPEN_VIEWS))) this.#drop(oldest);
     this.#view.show(place);
     this.emit('place');
@@ -1067,12 +1221,15 @@ export class Session {
     if (!place.outline) void this.stages.load(place);
     if (place.windows) {
       this.#tellGone();
+      // Another tab can have read the file again while it was hidden, and nothing tells that.
+      this.#hint();
       // It goes on when the user comes back, unless a newer filter is on its way.
       if (place.count?.cancelled && !place.opening) void this.#open(place);
     } else if (!place.opening) {
       void this.#open(place);
     }
     this.emit('indexes');
+    void this.changes.load(place.file);
     this.#loadProfile(place);
     this.#loadName(place);
     this.#loadIndexes(place);
@@ -1159,6 +1316,10 @@ export class Session {
     const isFirst = place.windows === null;
     place.opening = null;
     place.takeView(windows, stopCount);
+    // Of a change that came while it was being opened, it has not heard.
+    windows.refresh(place.file.pending.rev, null);
+    // Another tab can save before anybody looks here, or when the user has left the list.
+    if (place.editor) windows.hintNow();
     const isTyped = held !== undefined && this.stages.writesTo(place) !== writes;
     if (stage !== place.stage) {
       const typed = place.draft;
@@ -1233,10 +1394,17 @@ export class Session {
     const last = { fraction, size: info.size };
     const windows = new Windows(this.client, info.id, place.path, view, limits, last, isFiltered);
     windows.setWhole(place.folds.expanded);
+    windows.keeping = () => (this.readOnly ? [] : place.kept());
     let { records, end } = windows.view;
     windows.onFailure((error) => this.#windowFailed(place, windows, error));
     windows.onChange(() => {
       if (place !== this.#place || place.windows !== windows) return;
+      const pin = this.#pins.get(windows);
+      if (pin && !windows.isOutdated) {
+        this.#pins.delete(windows);
+        // Before the data view draws them: it knows still where the line was.
+        this.#view.update(nothing, pin);
+      }
       if (records !== windows.view.records || end !== windows.view.end) {
         ({ records, end } = windows.view);
         this.emit('index');
@@ -1311,8 +1479,11 @@ export class Session {
   #windowFailed(place: TabPlace, windows: Windows, error: RequestError): void {
     if (place.windows !== windows) return;
     const { code } = error;
-    if (code === 'not_open') this.#viewGone(place);
-    else if (code === 'container_gone' && place.path.length > 0) this.#gone(place);
+    if (code === 'not_open') {
+      // The file was just swapped. Where the records are now, the end of the save tells.
+      if (place.file.pending.saving === null) this.#viewGone(place);
+      else this.#refused.add(windows);
+    } else if (code === 'container_gone' && place.path.length > 0) this.#gone(place);
     else if (code === 'internal' && place.filter) this.#break(place);
     else if (code !== 'disconnected' && place === this.#place) this.#tellError(error);
   }
@@ -1641,10 +1812,18 @@ export class Session {
     return { view, ...settings, ...(guard === false && { guard }) };
   }
 
+  /** The save has ended without a new file, so it was something else that has closed these views. */
+  #lookForGone(file: TabFile): void {
+    for (const place of file.places) {
+      if (place.windows && this.#refused.has(place.windows)) this.#viewGone(place);
+    }
+  }
+
   /** The server has closed a view, because the file was reloaded or saved. */
   #viewGone(place: TabPlace): void {
     this.#act(() => {
       const { file } = place;
+      this.changes.dropEditor(file);
       this.#drop(place);
       this.#forgetLate(file);
       this.#forgetChange(file);
@@ -1704,12 +1883,18 @@ export class Session {
     await this.client.request('index.delete', { ...this.#container(), fields: [...fields] });
   }
 
-  /** Of the active file. Its places stay, as after `reload`. */
-  async rebuildIndexes(): Promise<void> {
+  /**
+   * Of the active file. Its places stay, as after `reload`. `drop`: `Pending.rev` when the user was
+   * asked whether its changes may be lost. Rejects with `busy` when that is not what is pending.
+   */
+  async rebuildIndexes(drop?: number): Promise<void> {
     const { file: id } = this.#container();
-    await this.client.request('index.rebuild', { file: id });
+    const rev = this.#fileOf(id)?.pending.rev ?? 0;
+    const answer = this.client.request('index.rebuild', { file: id, ...(drop !== undefined && { drop }) });
+    this.#holdBack(id, answer);
+    await answer;
     const file = this.#fileOf(id);
-    if (file) this.#act(() => this.#reloaded(file, file.info));
+    if (file) this.#act(() => this.#readAgain(file, file.info, rev));
   }
 
   async #loadIndexes(place: TabPlace): Promise<void> {
@@ -1787,12 +1972,21 @@ export class Session {
       }
       if (!this.#hasLostViews || !this.#isReady) return;
       this.#hasLostViews = false;
+      const before = this.#files.map((file) => {
+        const { info, pending, places } = file;
+        // After a save no event tells the new state, but the windows do.
+        const rev = Math.max(pending.rev, ...places.map(({ windows }) => windows?.rev ?? 0));
+        return { file, info, count: pending.count, rev };
+      });
       for (const file of this.#files) for (const place of file.places) this.#drop(place);
       const active = this.#active;
       this.#settle();
       this.#held += 1; // another session may be open by now: its places come first
       this.#takeFiles(client.hello?.files ?? []);
       this.#held -= 1;
+      for (const { file, ...known } of before) {
+        if (this.#files.includes(file)) this.changes.isBack(file, known);
+      }
       this.#takeSession(client.hello?.session ?? null, { isBack: true });
       this.#asked = null; // whatever became of it, this is the session now
       if (active && active === this.#active) this.#show();
@@ -1823,10 +2017,18 @@ export class Session {
   #hint(focus = false, place = this.#place): boolean {
     const windows = place?.windows;
     if (!place || !windows || this.client.state !== 'open') return false;
-    const fields = { view: windows.view.id, anchor: place.anchor?.id ?? null, ...(focus && { focus }) };
-    this.client.request('view.hint', fields).catch((error: RequestError) => {
-      if (error.code === 'not_open') this.#windowFailed(place, windows, error);
-    });
+    const anchor = place.anchor?.id ?? null;
+    const fields = { view: windows.view.id, anchor, ...(focus && { focus }) };
+    windows.told = anchor;
+    const isThere = this.client.request('view.hint', fields).then(
+      () => true,
+      (error: RequestError) => {
+        if (error.code !== 'not_open') return true;
+        this.#windowFailed(place, windows, error);
+        return false;
+      },
+    );
+    this.changes.trust(place.file, isThere);
     return true;
   }
 
@@ -1966,6 +2168,21 @@ export class Session {
     });
     await this.copyText(text);
   }
+}
+
+/** Waits until a search for a record has ended. */
+function isFound(client: Client, windows: Windows, id: RecordId): Promise<boolean> {
+  return new Promise((resolve) => {
+    const stops: (() => void)[] = [];
+    const look = () => {
+      const isThere = windows.record(id) !== null;
+      if (!isThere && windows.seeking && client.state === 'open') return;
+      for (const stop of stops) stop();
+      resolve(isThere);
+    };
+    stops.push(windows.onChange(look), client.onState(look));
+    look();
+  });
 }
 
 /** Loads a record and those above it, as far as one window goes. `false`: it cannot be shown. */
