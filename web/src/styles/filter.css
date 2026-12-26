@@ -135,10 +135,6 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-/* The records on screen are not those of the text. */
-.viewport.stale .flow {
-  opacity: 0.6;
-}
 
 /* -------------------------------------------------------------- completion */
 .popover.completion {

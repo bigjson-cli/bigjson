@@ -161,7 +161,7 @@
   white-space: pre;
 }
 .preview.stale {
-  opacity: 0.55;
+  color: var(--text-muted);
 }
 .preview-status:empty {
   display: none;

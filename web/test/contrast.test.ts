@@ -171,3 +171,24 @@ it('the order of brightness stays', () => {
 it('a key in a primary button is as strong as its words', () => {
   expect(declared('layout.css', '.btn.primary kbd').get('opacity')).toBeUndefined();
 });
+
+describe('rows of a refused filter have one color', () => {
+  const ROWS = ['.viewport.stale .flow', '.viewport.stale .flow :not(mark)'];
+
+  it('every part of them is muted, but for marked text', () => {
+    for (const row of ROWS)
+      expect([row, declared('data.css', row).get('color')]).toEqual([row, 'var(--text-muted)']);
+  });
+
+  it('the rule stands behind the colors that it must win over', () => {
+    const at = (selector: string) =>
+      rules.findIndex((rule) => rule.file === 'data.css' && rule.selectors.includes(selector));
+    expect(at('.viewport.stale .flow :not(mark)')).toBeGreaterThan(at('.row.current .num'));
+  });
+
+  it('neither they nor an old preview are made transparent', () => {
+    const stale = rules.filter((rule) => rule.selectors.some((one) => one.includes('.stale')));
+    expect(stale.filter((rule) => rule.declarations.has('opacity'))).toEqual([]);
+    expect(declared('export.css', '.preview.stale').get('color')).toBe('var(--text-muted)');
+  });
+});
