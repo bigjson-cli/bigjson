@@ -2685,13 +2685,6 @@ fn large_open_records_are_tested() {
     ));
     let passes = Passes::new();
     let _workers = workers(&passes, 1);
-    // How often a record was read into the memory for large ones.
-    let read = Arc::new(AtomicUsize::new(0));
-    let seen_read = Arc::clone(&read);
-    let before = move |usage: Use, _, _: &LongRecords| {
-        seen_read.fetch_add(usize::from(usage == Use::Large), Ordering::SeqCst);
-    };
-    assert!(passes.long.before_giving.0.set(Box::new(before)).is_ok());
     for (condition, matched, too_large) in [("a == 1", 101, 1), ("$bytes > 100", 2, 0)] {
         let held = Arc::new(Mutex::new(Vec::new()));
         let test = ByCondition::of(condition);
@@ -2725,11 +2718,44 @@ fn large_open_records_are_tested() {
                 "{condition}, {name}"
             );
             assert_eq!(*lock(&held), [(17, true, true), (65, false, false)]);
-            // The walks of the answer read both, and then the one that can be read is picked.
-            assert_eq!(read.swap(0, Ordering::SeqCst), 2 + 1, "{name}");
             assert!((count.from_index - 1.0).abs() < 1e-9);
         }
         passes.forget(&file);
+    }
+}
+
+/// The text of a long record that is picked is read into the memory of its place, and not
+/// into that of the thread. Nothing else is read in these passes, so no piece comes back that
+/// was only handed out.
+#[test]
+fn a_picked_record_has_the_memory_of_its_place() {
+    for (mib, usage) in [(5, Use::Long), (17, Use::Large)] {
+        let bytes = usize::try_from(mib * MIB).expect("it is in memory");
+        let text = format!("1\n{}\n", "x".repeat(bytes));
+        let file = crate::jsonl::Lines::new(Arc::new(text.into_bytes()), 0, None);
+        file.index(&Cancel::new()).expect("it reads");
+        let file: Arc<dyn Container> = Arc::new(file);
+        let test = ByChunk::new(starts_with_x(), |_, chunk, _| {
+            // The long line goes through the chunks behind the first one.
+            let records = if chunk.index == 0 { 2 } else { 0 };
+            Ok(Some(Answered {
+                records,
+                matches: vec![0; records.div_ceil(64) as usize],
+                open: vec![0b10; records.div_ceil(64) as usize],
+                valid: vec![0; records.div_ceil(64) as usize],
+                starts: Vec::new(),
+                is_open_ended: false,
+            }))
+        });
+        let passes = Passes::new();
+        let given: Arc<Mutex<Vec<(Use, usize)>>> = Arc::default();
+        let log = Arc::clone(&given);
+        let before = move |usage, bytes, _: &LongRecords| lock(&log).push((usage, bytes));
+        assert!(passes.long.before_giving.0.set(Box::new(before)).is_ok());
+        let _workers = workers(&passes, 1);
+        let filtered = passes.open(&file, "x", test, 0, 0, no_news());
+        assert_eq!(wait_until_done(&filtered).matched, 1);
+        assert_eq!(*lock(&given), [(usage, bytes)]);
     }
 }
 
