@@ -58,7 +58,10 @@ pub struct ExportPreviewAnswer {
     pub looked: u64,
     /// The number of broken records among them that were left out.
     pub skipped: u64,
-    /// The number of records among them that the query could not finish.
+    /// The number of records that are missing for their size or their work, as in the
+    /// answer to `export`: those among the ones looked at that the query could not
+    /// finish, and those up to there that the filter could not test. The latter are not in
+    /// `looked`.
     pub failed: u64,
     pub end: PreviewEnd,
 }
