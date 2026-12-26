@@ -44,65 +44,50 @@ impl Command {
     }
 }
 
-/// View, filter and edit very large JSON and JSONL files in the browser
-//
-// The comments of the fields are the text of `--help`. Nothing is checked
+// The texts of `--help` are in the catalogue, area `terminal`. Nothing is checked
 // against the disk here.
 #[derive(Clone, Debug, PartialEq, Eq, clap::Parser)]
 #[command(
     name = "bigjson",
     version,
-    after_help = "bigjson export writes records to a file or to standard output. \
-                  See bigjson export --help."
+    about = terminal::ABOUT.as_str(),
+    after_help = terminal::AFTER_HELP.as_str()
 )]
 pub struct Options {
     #[arg(short, long, help = terminal::PORT.as_str())]
     pub port: Option<u16>,
 
-    /// Bind this address instead of 127.0.0.1. Anyone on the network who has
-    /// the link can then reach the files
-    #[arg(long, value_name = "ADDR")]
+    #[arg(long, value_name = "ADDR", help = terminal::HELP_HOST.as_str())]
     pub host: Option<IpAddr>,
 
-    /// Do not open the browser
-    #[arg(long)]
+    #[arg(long, help = terminal::HELP_NO_OPEN.as_str())]
     pub no_open: bool,
 
-    /// No editing and no saving
-    #[arg(long)]
+    #[arg(long, help = terminal::HELP_READ_ONLY.as_str())]
     pub read_only: bool,
 
-    /// Limit file access to this folder. Can be given more than once
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, value_name = "DIR", help = terminal::HELP_ROOT.as_str())]
     pub root: Vec<PathBuf>,
 
-    /// Treat the given files as this kind
-    #[arg(long = "as", value_name = "KIND")]
+    #[arg(long = "as", value_name = "KIND", help = terminal::HELP_KIND_OF_FILES.as_str())]
     pub kind: Option<FileKind>,
 
-    /// Do not read or write the index cache
-    #[arg(long)]
+    #[arg(long, help = terminal::HELP_NO_CACHE.as_str())]
     pub no_cache: bool,
 
-    /// Empty the cache folder first
-    #[arg(long)]
+    #[arg(long, help = terminal::HELP_CLEAR_CACHE.as_str())]
     pub clear_cache: bool,
 
-    /// Open this session, or make it. It remembers the files, their filters,
-    /// places and indexes. Files that are given too are added to it
-    #[arg(long, value_name = "NAME", value_parser = session_name)]
+    #[arg(long, value_name = "NAME", value_parser = session_name, help = terminal::HELP_SESSION.as_str())]
     pub session: Option<String>,
 
-    /// Keep the sessions in this folder instead of your data folder
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, value_name = "DIR", help = terminal::HELP_SESSION_DIR.as_str())]
     pub session_dir: Option<PathBuf>,
 
-    /// List the sessions and exit
-    #[arg(long)]
+    #[arg(long, help = terminal::HELP_SESSIONS.as_str())]
     pub sessions: bool,
 
-    /// Log what the server does to the terminal, never the content of records
-    #[arg(short, long)]
+    #[arg(short, long, help = terminal::HELP_VERBOSE.as_str())]
     pub verbose: bool,
 
     #[command(flatten)]
@@ -113,77 +98,56 @@ fn session_name(name: &str) -> Result<String, String> {
     checked_name(name).map_err(|failure| failure.message)
 }
 
-/// Write the records of a file, or what a query makes of them, without the browser
-//
-// Section 11a of the design spec. The comments of the fields are the text of
-// `--help`. Whether the filter, the query and the value of `--missing` can be
-// read is not checked here.
+// Section 11a of the design spec. The texts of `--help` are in the catalogue, area
+// `terminal`. Whether the filter, the query and the value of `--missing` can be read is
+// not checked here.
 #[derive(Clone, Debug, PartialEq, Eq, clap::Parser)]
-#[command(name = "bigjson export", bin_name = "bigjson export", version)]
+// not a text: the name of the command
+#[command(name = "bigjson export", bin_name = "bigjson export", version,
+    about = terminal::EXPORT_ABOUT.as_str())]
 pub struct ExportOptions {
-    /// The file to read, or - for standard input. That is first copied to the disk,
-    /// to its end, and the copy is deleted when the command ends. One line alone
-    /// is read as a document: for a log, give --as jsonl
+    #[arg(help = terminal::HELP_FILE.as_str())]
     pub file: PathBuf,
 
-    /// Only the records that match this filter, written as in the filter bar.
-    /// One that begins with - is given as --filter=TEXT
-    #[arg(long, value_name = "TEXT")]
+    #[arg(long, value_name = "TEXT", help = terminal::HELP_FILTER.as_str())]
     pub filter: Option<String>,
 
-    /// Write what this query makes of the records, such as
-    /// '$.map(r => ({id: r.id}))'. Without a query they are written as they are
-    #[arg(long, value_name = "TEXT", conflicts_with = "query_file")]
+    #[arg(long, value_name = "TEXT", conflicts_with = "query_file", help = terminal::HELP_QUERY.as_str())]
     pub query: Option<String>,
 
-    /// Read the query from this file
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", help = terminal::HELP_QUERY_FILE.as_str())]
     pub query_file: Option<PathBuf>,
 
-    /// Write this format. Without it, the ending of --out tells the format,
-    /// and otherwise it is jsonl
-    #[arg(long, value_name = "FORMAT")]
+    #[arg(long, value_name = "FORMAT", help = terminal::HELP_FORMAT.as_str())]
     pub format: Option<ExportFormat>,
 
-    /// What stands for a value that is not there: omit leaves it out, and any
-    /// JSON is written in its place, such as null or '"-"'
     #[arg(
         long,
         value_name = "omit|JSON",
         default_value = "omit",
         allow_hyphen_values = true,
-        value_parser = missing_value
-    )]
+        value_parser = missing_value, help = terminal::HELP_MISSING.as_str())]
     pub missing: String,
 
-    /// Do not put a ' before texts that begin with =, +, - or @. Spreadsheets
-    /// run such cells of a table as formulas
-    #[arg(long)]
+    #[arg(long, help = terminal::HELP_NO_GUARD.as_str())]
     pub no_guard: bool,
 
-    /// Begin a table with the mark that Excel needs to read UTF-8
-    #[arg(long)]
+    #[arg(long, help = terminal::HELP_EXCEL.as_str())]
     pub excel: bool,
 
-    /// Export this list inside a JSON document, not its top, such as
-    /// data.orders
-    #[arg(long = "in", value_name = "PATH")]
+    #[arg(long = "in", value_name = "PATH", help = terminal::HELP_IN.as_str())]
     pub container: Option<String>,
 
-    /// Write to this file instead of standard output
-    #[arg(short, long, value_name = "PATH")]
+    #[arg(short, long, value_name = "PATH", help = terminal::HELP_OUT.as_str())]
     pub out: Option<PathBuf>,
 
-    /// Replace the file of --out if it exists
-    #[arg(long, requires = "out")]
+    #[arg(long, requires = "out", help = terminal::HELP_OVERWRITE.as_str())]
     pub overwrite: bool,
 
-    /// Treat the file as this kind
-    #[arg(long = "as", value_name = "KIND")]
+    #[arg(long = "as", value_name = "KIND", help = terminal::HELP_KIND_OF_FILE.as_str())]
     pub kind: Option<FileKind>,
 
-    /// Do not read or write the index cache
-    #[arg(long)]
+    #[arg(long, help = terminal::HELP_NO_CACHE.as_str())]
     pub no_cache: bool,
 }
 
@@ -192,7 +156,7 @@ pub struct ExportOptions {
 fn missing_value(text: &str) -> Result<String, String> {
     match text.strip_prefix('-') {
         Some(rest) if !rest.starts_with(|first: char| first.is_ascii_digit()) => {
-            Err("give omit or JSON, such as null".to_owned())
+            Err(terminal::MISSING_WANTS.to_string())
         }
         _ => Ok(text.to_owned()),
     }
@@ -219,16 +183,13 @@ fn explained(mut error: Error, words: &[OsString]) -> Error {
                     .to_str()
                     .is_some_and(|text| missing_value(text).is_err()) =>
             {
-                return ExportOptions::command().error(
-                    ErrorKind::InvalidValue,
-                    "a value is required for '--missing <omit|JSON>' but none was supplied",
-                );
+                return ExportOptions::command()
+                    .error(ErrorKind::InvalidValue, terminal::MISSING_NONE.as_str());
             }
             "--filter" | "--query" | "--in"
                 if value != "--" && value.as_encoded_bytes().starts_with(b"-") =>
             {
-                let tip =
-                    format!("a text that begins with - is joined to its option: {option}='…'");
+                let tip = String::from(terminal::joined_to_option(option));
                 error.insert(
                     ContextKind::Suggested,
                     ContextValue::StyledStrs(vec![tip.into()]),
@@ -268,11 +229,11 @@ pub enum Source {
 /// What standard input holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Input {
-    /// JSON or JSONL to show
+    #[value(help = terminal::HELP_INPUT_DATA.as_str())]
     Data,
-    /// A list of files to open, one path on each line
+    #[value(help = terminal::HELP_INPUT_PATHS.as_str())]
     Paths,
-    /// The same with a zero byte after each path, as from `find -print0`
+    #[value(help = terminal::HELP_INPUT_PATHS0.as_str())]
     Paths0,
 }
 
@@ -290,38 +251,27 @@ impl Sources {
 /// The arguments of [`Sources`] as clap reads them: each option for itself.
 #[derive(clap::Args)]
 struct SourceArgs {
-    /// Files to open. For a folder, the file dialog opens there
+    #[arg(help = terminal::HELP_FILES.as_str())]
     files: Vec<PathBuf>,
 
-    /// Open the files that this JSON file names: ["a.json", "logs/b.jsonl"].
-    /// Relative paths count from its folder. An entry can also be
-    /// {"path": "a.log", "as": "jsonl"}. Can be given more than once
-    #[arg(long, value_name = "MANIFEST")]
+    #[arg(long, value_name = "MANIFEST", help = terminal::HELP_FROM_FILE.as_str())]
     from_file: Vec<PathBuf>,
 
-    /// Open the JSON and JSONL files in this folder. Can be given more than
-    /// once
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, value_name = "DIR", help = terminal::HELP_FROM_DIR.as_str())]
     from_dir: Vec<PathBuf>,
 
-    /// With --from-dir: also the files in its subfolders, but not in hidden
-    /// ones, in node_modules or behind links
-    #[arg(long, requires = "from_dir")]
+    #[arg(long, requires = "from_dir", help = terminal::HELP_RECURSIVE.as_str())]
     recursive: bool,
 
-    /// Read what is piped into bigjson. Data is shown while it arrives, from a
-    /// copy that is deleted when bigjson ends, unless a session is open
     #[arg(
         long,
         value_name = "WHAT",
         num_args = 0..=1,
         require_equals = true,
-        default_missing_value = "data"
-    )]
+        default_missing_value = "data", help = terminal::HELP_FROM_PIPE.as_str())]
     from_pipe: Option<Input>,
 
-    /// Open more than 100 files from --from-file, --from-dir and --from-pipe
-    #[arg(long)]
+    #[arg(long, help = terminal::HELP_YES.as_str())]
     yes: bool,
 }
 
