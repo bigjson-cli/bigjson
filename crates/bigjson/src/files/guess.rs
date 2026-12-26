@@ -10,12 +10,17 @@
 //! It is meant to be right within a factor of two or so where the memory is large.
 //! `tests/memory.rs` compares it with what a process really takes.
 
+use bigjson_core::cond::is_too_long;
 use bigjson_core::limits::{KIB, MIB};
 
 /// What a condition was measured to take for each byte of its text, and for each
 /// word in it that is no text in quotes. The worst are names inside of `any`.
 const TEXT_BYTE_BYTES: u64 = 20;
 const WORD_BYTES: u64 = 1_900;
+/// The same for each sign that is no bracket that closes and no comma, and for each
+/// number. The worst are the `[0]` of a long path.
+const SIGN_BYTES: u64 = 200;
+const NUMBER_BYTES: u64 = 60;
 
 /// What a compiled expression takes for itself, for each character, for a class
 /// such as `\d`, and for one of very many characters such as `\w`.
@@ -39,6 +44,9 @@ const AUTOMATONS: u64 = 2;
 
 /// A text that needs so many states of one automaton hardly exists.
 const DOUBLINGS_MAX: u64 = 12;
+/// So many places where a match can go on or not are no matter: a date and a UUID have as
+/// many, and need few states.
+const TURNS_FREE: u64 = 4;
 /// The states in the middle of a character of a large class, at most.
 const LARGE_CLASS_STATES: u64 = 120;
 
@@ -47,10 +55,12 @@ const PATTERNS_MAX: usize = 100;
 
 /// The guess for the text of a filter that `threads` test records with.
 pub(crate) fn filter_bytes(text: &str, threads: usize) -> u64 {
-    let (patterns, words) = scan(text);
-    let own = text.len() as u64 * TEXT_BYTE_BYTES + words * WORD_BYTES;
+    let (patterns, own) = scan(text);
+    let own = text.len() as u64 * TEXT_BYTE_BYTES + own;
     let patterns = patterns
         .iter()
+        // The core refuses the others before it reads them.
+        .filter(|(pattern, _)| !is_too_long(pattern))
         .map(|(pattern, flags)| pattern_bytes(pattern, flags, threads));
     patterns.fold(own, u64::saturating_add)
 }
@@ -69,14 +79,14 @@ enum Before {
     Other,
 }
 
-/// The regular expressions in the text of a condition with their flags, and the
-/// number of words outside of quotes.
+/// The regular expressions in the text of a condition with their flags, and what the
+/// words, the numbers and the signs outside of quotes come to.
 ///
 /// It follows the lexer of the core step by step. The core gives its tokens only
 /// together with the compiled expressions, and here nothing may be compiled yet.
 /// Where a text is no condition the two can differ: then nothing is opened.
 fn scan(text: &str) -> (Vec<(&str, &str)>, u64) {
-    let (mut patterns, mut words) = (Vec::new(), 0);
+    let (mut patterns, mut bytes) = (Vec::new(), 0);
     let mut before = Before::Other;
     let mut at = 0;
     while let Some(first) = text[at..].chars().next() {
@@ -102,12 +112,13 @@ fn scan(text: &str) -> (Vec<(&str, &str)>, u64) {
             }
             '0'..='9' => {
                 length = number_length(rest);
+                bytes += NUMBER_BYTES;
                 before = Before::Operand;
             }
             '$' => {
                 let letters = rest[1..].bytes().take_while(u8::is_ascii_alphabetic);
                 length += letters.count();
-                words += 1;
+                bytes += WORD_BYTES;
                 before = Before::Operand;
             }
             // `a-b` is no condition, but `date-time` is one word.
@@ -124,18 +135,23 @@ fn scan(text: &str) -> (Vec<(&str, &str)>, u64) {
                 {
                     length += time;
                 }
-                words += 1;
+                bytes += WORD_BYTES;
                 before = after_word(before, at, &rest[..length]);
             }
             ')' | ']' => before = Before::Operand,
+            ',' => before = Before::Other,
+            // The name behind it is counted.
             '.' => before = Before::Dot(at + 1),
             // `is !email` is `is not email`.
             '!' if before == Before::Is && !rest.starts_with("!=") => before = Before::IsNot,
-            _ => before = Before::Other,
+            _ => {
+                bytes += SIGN_BYTES;
+                before = Before::Other;
+            }
         }
         at += length;
     }
-    (patterns, words)
+    (patterns, bytes)
 }
 
 /// What a word at `at` is depends on what stands before it.
@@ -210,6 +226,11 @@ struct Part {
     is_choice: bool,
     /// How often the number of states can double: see [`is_steady`].
     doublings: u64,
+    /// How many places there are where the next characters decide whether a match that has
+    /// begun goes on, though each such place ends all others: the `\d` in `(-\d){30}`, the
+    /// `b?` in `(b?a){30}`. Many of them double the states as well, when some of what they
+    /// take can be the beginning of a match and some cannot.
+    turns: u64,
 }
 
 impl Part {
@@ -220,6 +241,7 @@ impl Part {
             wide: self.wide.saturating_add(other.wide),
             middles: self.middles.saturating_add(other.middles),
             doublings: self.doublings.saturating_add(other.doublings),
+            turns: self.turns.saturating_add(other.turns),
             is_choice: self.is_choice,
         }
     }
@@ -231,6 +253,7 @@ impl Part {
             wide: self.wide.saturating_mul(count),
             middles: self.middles.saturating_mul(count),
             doublings: self.doublings.saturating_mul(count),
+            turns: self.turns.saturating_mul(count),
             is_choice: false,
         }
     }
@@ -250,6 +273,7 @@ impl Part {
             wide: 1,
             middles: LARGE_CLASS_STATES * u64::from(bytes >= LARGE_CLASS_BYTES),
             doublings: 1,
+            turns: 0,
             is_choice: false,
         }
     }
@@ -265,12 +289,16 @@ fn pattern_bytes(pattern: &str, flags: &str, threads: usize) -> u64 {
         many_lines: has('m'),
     };
     let as_written = guess(pattern, flags, threads);
-    if has('x') {
-        // `\w {40}` repeats the `\w`.
-        as_written.max(guess(&bare, flags, threads))
-    } else {
-        as_written
+    if !has('x') {
+        return as_written;
     }
+    // `\w {40}` repeats the `\w`. And where the flag holds only for a part, a `#` before it
+    // begins no comment.
+    let spaceless = pattern.replace(char::is_whitespace, "");
+    [bare, spaceless]
+        .iter()
+        .map(|pattern| guess(pattern, flags, threads))
+        .fold(as_written, u64::max)
 }
 
 /// The flags that matter for the memory.
@@ -323,6 +351,13 @@ fn guess(pattern: &str, flags: Flags, threads: usize) -> u64 {
     if is_steady(pattern, flags) {
         part.doublings = 0;
     }
+    // Where a match begins only once, nothing has to be remembered of others.
+    let begins_once =
+        pattern.starts_with('^') && !flags.many_lines && !pattern.contains(['*', '+', '|']);
+    if !begins_once {
+        let more = part.turns.saturating_sub(TURNS_FREE);
+        part.doublings = part.doublings.saturating_add(more).max(part.turns);
+    }
     let compiled = part.bytes.saturating_add(PATTERN_BYTES);
     let compiled = compiled.min(COMPILED_MAX_BYTES);
     // Different characters lead to different states.
@@ -332,17 +367,25 @@ fn guess(pattern: &str, flags: Flags, threads: usize) -> u64 {
         .filter(u8::is_ascii)
         .for_each(|byte| known[usize::from(byte)] = true);
     let different = known.iter().filter(|known| **known).count() as u64;
-    let columns =
-        (2 * different + 8 * part.wide.min(4)).max(if part.middles > 0 { 128 } else { 0 });
-    let columns = columns.min(256).next_power_of_two();
-
-    let begun = part.characters + 1 + part.middles.min(40 * LARGE_CLASS_STATES);
-    let states = begun.saturating_add(2 << part.doublings.min(DOUBLINGS_MAX));
-    let state_bytes = 60 + 4 * columns + 2 * part.characters;
-    let automaton = states.saturating_mul(state_bytes).min(AUTOMATON_MAX_BYTES);
+    let state_bytes = 60 + 4 * columns(part, different) + 2 * part.characters;
+    let automaton = states(part).saturating_mul(state_bytes);
+    let automaton = automaton.min(AUTOMATON_MAX_BYTES);
     // Lists as long as the expression.
     let thread = THREAD_BYTES + compiled / 4 + AUTOMATONS * automaton;
     compiled + threads as u64 * thread
+}
+
+/// How many kinds of bytes an automaton tells apart: each state has a place for each.
+fn columns(part: Part, different: u64) -> u64 {
+    let least = if part.middles > 0 { 128 } else { 0 };
+    let columns = (2 * different + 8 * part.wide.min(4)).max(least);
+    columns.min(256).next_power_of_two()
+}
+
+/// How many states an automaton can have.
+fn states(part: Part) -> u64 {
+    let begun = part.characters + 1 + part.middles.min(40 * LARGE_CLASS_STATES);
+    begun.saturating_add(2 << part.doublings.min(DOUBLINGS_MAX))
 }
 
 /// Whether a search is only ever at one place of an expression, or at places that
@@ -377,6 +420,9 @@ fn measure(pattern: &str, flags: Flags) -> Part {
     // Whether a match of a word can begin here only after something that ends
     // every other match of that word.
     let mut is_apart = true;
+    // Whether the part before is followed by how often it is there: a `?` then says how
+    // it is looked for.
+    let mut is_counted = false;
     let mut rest = pattern;
     while let Some(character) = rest.chars().next() {
         let mut length = character.len_utf8();
@@ -404,9 +450,12 @@ fn measure(pattern: &str, flags: Flags) -> Part {
             '{' => {
                 length = rest.find('}').map_or(rest.len(), |end| end + 1);
                 let counts = rest[1..length].split(|other: char| !other.is_ascii_digit());
-                let most = counts.filter_map(|count| count.parse::<u64>().ok()).max();
+                let counts: Vec<u64> = counts.filter_map(|count| count.parse().ok()).collect();
+                let most = counts.iter().copied().max().unwrap_or(1);
                 // It was counted once already.
-                last.times(most.unwrap_or(1).saturating_sub(1))
+                let mut more = last.times(most.saturating_sub(1));
+                more.turns += u64::from(is_text(last) && counts.iter().any(|count| *count < most));
+                more
             }
             '\\' => {
                 let (escape, part) = escaped(rest);
@@ -420,7 +469,10 @@ fn measure(pattern: &str, flags: Flags) -> Part {
             }
             '.' => Part::class(4 * KIB),
             // Whether it is `a?` or `a*?`, it repeats nothing.
-            '?' => Part::default(),
+            '?' => Part {
+                turns: u64::from(!is_counted && is_text(last)),
+                ..Part::default()
+            },
             // What is before it can be there again and again.
             '*' | '+' => Part {
                 wide: u64::from(last.wide == 0),
@@ -432,20 +484,26 @@ fn measure(pattern: &str, flags: Flags) -> Part {
         // `-[0-9a-f]{4}`: each `-` ends what has begun before it.
         if is_apart && part.wide == 1 && is_word_class(&rest[..length]) {
             part.doublings = 0;
+            // Not once for each time that it is repeated: `\d{4}` goes on or not.
+            if let Some(group) = groups.last_mut() {
+                group.turns = group.turns.saturating_add(1);
+            }
         }
         is_apart = is_separator(&rest[..length]);
+        is_counted = matches!(character, '{' | '*' | '+' | '?');
         if let Some(group) = groups.last_mut() {
             *group = group.plus(part);
         }
         // `a{2}{3}` is six of them.
-        last = if matches!(character, '{' | '*' | '+' | '?') {
-            last.plus(part)
-        } else {
-            part
-        };
+        last = if is_counted { last.plus(part) } else { part };
         rest = &rest[length..];
     }
     groups.into_iter().fold(Part::default(), Part::plus)
+}
+
+/// Whether nothing in a part fits more than one text.
+fn is_text(part: Part) -> bool {
+    part.characters > 0 && part.wide == 0
 }
 
 /// Whether this part of an expression is a class of nothing but letters, digits
@@ -519,6 +577,8 @@ fn class(text: &str, flags: Flags) -> (usize, Part) {
     // What it names by itself: `a` and `b-d` as the first and the last one.
     let mut ranges: Vec<(char, char)> = Vec::new();
     let mut is_range = false;
+    // Whether nothing but `^` stands behind the first bracket.
+    let mut only_carets = true;
     while let Some(character) = text[length..].chars().next() {
         let step = if character == '\\' {
             let (step, part) = escaped(&text[length..]);
@@ -537,8 +597,9 @@ fn class(text: &str, flags: Flags) -> (usize, Part) {
             character.len_utf8()
         };
         // A `]` that comes first stands for itself.
-        let is_first = text[1..length.max(1)].chars().all(|other| other == '^');
         let one = text[length..length + step].chars().next_back();
+        let is_first = only_carets;
+        only_carets &= length == 0 || character == '^';
         length += step;
         match character {
             '[' => depth += 1,
@@ -751,6 +812,230 @@ mod tests {
         assert!(class(1) < MIB, "{}", class(1));
         // More than all that the thread keeps.
         assert!(class(2) > 10 * MIB, "{}", class(2));
+    }
+
+    /// What `tests/memory.rs` measures shows whether the guess is right. This shows that
+    /// each rule of it changes the guess of an expression that it is there for.
+    #[test]
+    fn each_rule_of_the_guess_is_held() {
+        let of = |pattern: &str, flags: &str| pattern_bytes(pattern, flags, 1);
+        let same = |left: &str, right: &str| {
+            assert_eq!(of(left, ""), of(right, ""), "{left} and {right}");
+        };
+        // The first takes at least so many times as much as the second.
+        let more = |left: (&str, &str), times: u64, right: (&str, &str)| {
+            let (left_bytes, right_bytes) = (of(left.0, left.1), of(right.0, right.1));
+            let is_more = left_bytes >= times * right_bytes;
+            assert!(is_more, "{left:?} {left_bytes}, {right:?} {right_bytes}");
+        };
+        let few = |pattern: &str| {
+            let bytes = of(pattern, "");
+            assert!(bytes < MIB, "{pattern}: {bytes}");
+        };
+        let many = |pattern: &str, flags: &str| {
+            let bytes = of(pattern, flags);
+            assert!(bytes >= 2 * MIB, "{pattern} {flags}: {bytes}");
+        };
+
+        // A class behind a separator ends what has begun, but not many times over.
+        few(r"a-\d{12}-\d{12}-\d{12}-\d{12}");
+        few(r"a\d{8}-\d{4}-\d{4}-\d{4}-\d{12}");
+        assert!(of(r"-1(-\d){10}x", "") > 600 * KIB);
+        many(r"a \d{12}b", "");
+        many(r"-1(-\d){30}x", "");
+        many(r"-1(-\d{1,2}){30}x", "");
+        many(&format!("-1{}x", r"-\d".repeat(30)), "");
+        many(r"a.{9}(-\d){7}x", "");
+        // So does what can be left out, but not a `?` or a comma that repeats nothing.
+        many("aa(b?a){30}c", "");
+        many("aa(b{0,1}a){30}c", "");
+        few("aa(b{1}a){30}c");
+        few("aa(b{1,1}a){30}c");
+        assert!(of("aa(b+?a){30}c", "") == of("aa(b+a){30}c", ""));
+        assert_eq!(measure("ab+?", NO_FLAGS).turns, 0);
+        assert_eq!(measure("ab??", NO_FLAGS).turns, 1);
+        let turns = |pattern: &str| measure(pattern, NO_FLAGS).turns;
+        assert_eq!(
+            [r"a\d?", r"a\s{1,2}", "a()?", r"a-\d?"].map(turns),
+            [0, 0, 0, 1]
+        );
+        assert!(is_word_class("[a-c_]") && !is_word_class("[a-]") && !is_word_class("[]"));
+        assert!(is_separator("-") && is_separator(r"\.") && is_separator("^"));
+        assert!(!is_separator(".") && !is_separator("-a") && !is_separator("a"));
+        // At the beginning of the text it begins only once.
+        few("^aa(b?a){30}c");
+        many("^aa(b?a){30}c", "m");
+        many("^a*a(b?a){30}c", "");
+        many("^a+a(b?a){30}c", "");
+        many("^a|aa(b?a){30}c", "");
+        // The same without classes behind a separator.
+        few("^.{9}x");
+        many("^.{12}x", "m");
+        many("^.*a.{12}x", "");
+        // The same thing over and over, whatever plain characters are behind it.
+        few(r".{12}x");
+        few(r"\s{12}x");
+        assert!(is_steady(".*x", NO_FLAGS) && is_steady(r"\s{2}?x", NO_FLAGS));
+        few("[a-c]{12}x");
+        many(r"[a-c].{12}x", "");
+        // What can be there again and again, and one of several.
+        many("(ab*c){12}x", "");
+        many("(a|b){12}x", "");
+        few("(ab){12}x");
+        let wide = |pattern: &str| {
+            let part = measure(pattern, NO_FLAGS);
+            (part.wide, part.doublings)
+        };
+        assert_eq!(
+            ["ab", "(a|b)", "a*", ".", ".*"].map(wide),
+            [(0, 0), (1, 1), (1, 1), (1, 1), (1, 2)]
+        );
+
+        // A flag inside counts as one behind, and a blank is none with `x`.
+        many("(?m)^.{12}x", "");
+        same("(?i)time out", "time out");
+        same("(?s).{12}x", ".{12}x");
+        many(r"a. {12}x", "x");
+        many(r"a(?x:. {12}x)", "");
+        many(r"a. {12}x # and so on", "x");
+        many(r"#|(?x: a . {12} b)", "");
+        few(r"a. {12}x");
+        many("a.# a comment\n{12}x", "x");
+        // Where the flag holds only for a part, blanks count in the others.
+        more(
+            (&format!("{}(?x:b)", " ".repeat(2_000)), ""),
+            2,
+            ("(?x:b)", ""),
+        );
+        assert!(of("[éà]{40}x", "i") > of("[éà]{40}x", ""));
+        assert!(of("( ?i)[éà]{40}x", "x") > of("( ?s)[éà]{40}x", "x"));
+        assert!(of("abc # and so on", "x") >= of("abc", ""));
+
+        // `{2}{3}` is six of them.
+        same(r"0(ab){2}{3}", r"0(ab){3}{2}");
+        more((r"0\w{5}{8}", ""), 2, (r"0\w{8}", ""));
+
+        // The size of a class.
+        let class = |text: &str| escaped(text).1.bytes;
+        assert_eq!(class(r"\p{Greek}"), CLASS_BYTES);
+        assert_eq!(class(r"\p{greek}"), CLASS_BYTES);
+        assert_eq!(class(r"\P{Greek}"), LARGE_CLASS_BYTES);
+        assert_eq!(class(r"\pL"), LARGE_CLASS_BYTES);
+        assert_eq!(class(r"\d"), CLASS_BYTES);
+        assert_eq!(class(r"\D"), LARGE_CLASS_BYTES);
+        // How long an escape is: this is no repetition, and no letter.
+        assert_eq!(escaped(r"\p{Greek}{3}").0, 9);
+        assert_eq!(escaped(r"\x{e9}{3}").0, 6);
+        assert_eq!(escaped(r"\pLx").0, 3);
+        assert_eq!(escaped(r"\-{3}").0, 2);
+        let brackets = |text: &str, ignore_case: bool| {
+            let flags = Flags {
+                ignore_case,
+                ..NO_FLAGS
+            };
+            super::class(text, flags)
+        };
+        assert!(brackets(r"[^\d]", false).1.bytes >= LARGE_CLASS_BYTES);
+        assert!(brackets(r"[\d]", false).1.bytes < LARGE_CLASS_BYTES);
+        assert_eq!(brackets("[]a]b", false).0, 4);
+        assert_eq!(brackets("[^]a]b", false).0, 5);
+        assert_eq!(brackets("[[a]&&[b]]c", false).0, 10);
+        let ranges = |text: &str, ignore_case| brackets(text, ignore_case).1.bytes - 2 * KIB;
+        assert_eq!(ranges("[a-cx]", false), 2 * ASCII_RANGE_BYTES);
+        assert_eq!(ranges("[abc]", false), ASCII_RANGE_BYTES);
+        assert_eq!(ranges("[-z]", false), 2 * ASCII_RANGE_BYTES);
+        assert_eq!(ranges("[+--z]", false), 2 * ASCII_RANGE_BYTES);
+        assert_eq!(ranges("[éà]", false), 2 * RANGE_BYTES);
+        assert_eq!(ranges("[éà]", true), 4 * RANGE_BYTES);
+        assert_eq!(brackets("[éà]", false).1.middles, 2);
+        assert_eq!(brackets("[éà]", true).1.middles, 4);
+        assert_eq!(
+            brackets(r"[\x{e9}]", false).1.bytes,
+            2 * KIB + RANGE_BYTES + ASCII_RANGE_BYTES
+        );
+        assert_eq!(brackets(r"[a\w]", false).1.middles, LARGE_CLASS_STATES);
+
+        let apart: String = (0..200)
+            .filter_map(|at| char::from_u32(0x4e00 + 2 * at))
+            .collect();
+        assert_eq!(
+            brackets(&format!("[{apart}]"), false).1.middles,
+            LARGE_CLASS_STATES
+        );
+
+        // Many different characters lead to more states, and each thread has its own.
+        let different = "abcdefghijklmnopqrstuvwxyz0123456789";
+        assert!(of(different, "") > of(&"a".repeat(different.len()), ""));
+        let part = |wide, middles, doublings| Part {
+            wide,
+            middles,
+            doublings,
+            ..Part::default()
+        };
+        let columns = |part, different| super::columns(part, different);
+        assert_eq!(
+            [0, 2, 9].map(|wide| columns(part(wide, 0, 0), 1)),
+            [2, 32, 64]
+        );
+        assert_eq!(
+            [1, 100, 128].map(|different| columns(part(0, 1, 0), different)),
+            [128, 256, 256]
+        );
+        assert_eq!(
+            [0, 3, 12, 13].map(|often| states(part(0, 0, often))),
+            [3, 17, 8_193, 8_193]
+        );
+        assert_eq!(columns(part(4, 0, 0), 128), 256);
+        assert_eq!(states(part(0, 50, 0)), 53);
+        let threads = |count| pattern_bytes("abc", "", count);
+        assert_eq!(threads(3) - threads(2), threads(2) - threads(1));
+        assert!(threads(2) - threads(1) > THREAD_BYTES);
+
+        // Beside the expressions, the text itself.
+        let text = |text: &str| filter_bytes(text, 1);
+        assert_eq!(text("a") - WORD_BYTES, TEXT_BYTE_BYTES);
+        assert_eq!(text("$line") - WORD_BYTES, 5 * TEXT_BYTE_BYTES);
+        let [position, one_more, item, bracket] = ["[0]", "+1", ",1", ")"].map(|piece| {
+            text(&format!("a{piece}")) - text("a") - piece.len() as u64 * TEXT_BYTE_BYTES
+        });
+        assert_eq!(position, SIGN_BYTES + NUMBER_BYTES);
+        assert_eq!(one_more, SIGN_BYTES + NUMBER_BYTES);
+        assert_eq!((item, bracket), (NUMBER_BYTES, 0));
+    }
+
+    const NO_FLAGS: Flags = Flags {
+        ignore_case: false,
+        many_lines: false,
+    };
+
+    /// It is refused for its length and never read, so it takes nothing.
+    #[test]
+    fn an_expression_that_is_too_long_is_not_guessed() {
+        let bytes = |pattern: &str| {
+            let text = format!("a matches /{pattern}/i");
+            filter_bytes(&text, 1) - (text.len() as u64 * TEXT_BYTE_BYTES + 2 * WORD_BYTES)
+        };
+        // The longest ones that are read, and one byte more.
+        let dots = ".".repeat(8_192);
+        assert!(bytes(&dots) > PATTERN_BYTES);
+        assert_eq!(bytes(&format!("{dots}.")), 0);
+        let plain = "a|".repeat(131_072);
+        assert!(bytes(&plain) > PATTERN_BYTES);
+        assert_eq!(bytes(&format!("{plain}a")), 0);
+    }
+
+    /// Each character is looked at a few times, not once for each one behind it. On the
+    /// machine of the test this takes a few milliseconds, and with the square of the length
+    /// it takes minutes.
+    #[test]
+    fn a_long_class_is_measured_quickly() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let text = format!("[{}a]b", "^".repeat(300_000));
+            sender.send(class(&text, NO_FLAGS).0)
+        });
+        let length = receiver.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(length, Ok(300_003));
     }
 
     #[test]

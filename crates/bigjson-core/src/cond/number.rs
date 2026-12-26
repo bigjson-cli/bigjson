@@ -2,6 +2,8 @@
 //! doubles otherwise (Conditions reference, section 14.3).
 
 use std::cmp::Ordering;
+use std::fmt;
+use std::io::Write as _;
 
 use super::lexer::Arithmetic;
 
@@ -225,33 +227,71 @@ impl Number {
             Size::Exact(value) => return value.to_string(),
             Size::Double(value) => value,
         };
-        let sign = if value < 0.0 { "-" } else { "" };
-        let shortest = format!("{:e}", value.abs());
-        let (digits, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
-        let mut digits = digits.replace('.', "");
-        let exponent: i32 = exponent.parse().unwrap_or_default();
-        let zeros = |count: i32| "0".repeat(usize::try_from(count).unwrap_or_default());
-        let length = i32::try_from(digits.len()).unwrap_or(i32::MAX);
-        if is_lower_even(value.abs(), &digits, exponent + 1 - length) {
-            // An odd digit, so there is one below it.
-            let last = digits.pop().and_then(|last| last.to_digit(10));
-            digits.extend(last.and_then(|last| char::from_digit(last - 1, 10)));
+        // The longest is `-1.7976931348623157e308`.
+        let mut shortest = [0; 32];
+        let mut rest = &mut shortest[..];
+        let _ = write!(rest, "{:e}", value.abs());
+        let length = 32 - rest.len();
+        let mut parts = shortest[..length].split(|&byte| byte == b'e');
+        // The digits move to the front, over the point.
+        let mut digits = [0; 32];
+        let mut count = 0;
+        for &byte in parts.next().unwrap_or_default() {
+            if byte != b'.' {
+                digits[count] = byte;
+                count += 1;
+            }
         }
-        let number = match exponent {
+        let digits = &mut digits[..count];
+        let exponent = parts.next().and_then(|text| std::str::from_utf8(text).ok());
+        let exponent: i32 = exponent
+            .and_then(|text| text.parse().ok())
+            .unwrap_or_default();
+        let length = i32::try_from(count).unwrap_or(i32::MAX);
+        if is_lower_even(value.abs(), text_of(digits), exponent + 1 - length) {
+            // An odd digit, so there is one below it.
+            digits[count - 1] -= 1;
+        }
+        let digits = text_of(digits);
+
+        let mut json = String::with_capacity(32);
+        if value < 0.0 {
+            json.push('-');
+        }
+        let zeros = |json: &mut String, count: i32| (0..count).for_each(|_| json.push('0'));
+        match exponent {
             21.. | ..-6 => {
                 let (first, others) = digits.split_at(1);
-                let point = if others.is_empty() { "" } else { "." };
-                format!("{first}{point}{others}e{exponent:+}")
+                json.push_str(first);
+                if !others.is_empty() {
+                    json.push('.');
+                    json.push_str(others);
+                }
+                let _ = fmt::Write::write_fmt(&mut json, format_args!("e{exponent:+}"));
             }
-            ..0 => format!("0.{}{digits}", zeros(-exponent - 1)),
-            _ if length <= exponent + 1 => format!("{digits}{}", zeros(exponent + 1 - length)),
+            ..0 => {
+                json.push_str("0.");
+                zeros(&mut json, -exponent - 1);
+                json.push_str(digits);
+            }
+            _ if length <= exponent + 1 => {
+                json.push_str(digits);
+                zeros(&mut json, exponent + 1 - length);
+            }
             _ => {
                 let (before, after) = digits.split_at(usize::try_from(exponent + 1).unwrap_or(1));
-                format!("{before}.{after}")
+                json.push_str(before);
+                json.push('.');
+                json.push_str(after);
             }
-        };
-        format!("{sign}{number}")
+        }
+        json
     }
+}
+
+/// Digits are ASCII.
+fn text_of(digits: &[u8]) -> &str {
+    std::str::from_utf8(digits).unwrap_or_default()
 }
 
 /// Of two shortest forms that are equally near to a number, Rust writes the upper one,
@@ -504,6 +544,90 @@ mod tests {
         ];
         let written = hard.map(|(text, _)| (text, number(text).to_json()));
         assert_eq!(written, hard.map(|(text, json)| (text, json.to_owned())));
+    }
+
+    /// The writer as it was before it wrote into one text.
+    fn written_before(value: f64) -> String {
+        let sign = if value < 0.0 { "-" } else { "" };
+        let shortest = format!("{:e}", value.abs());
+        let (digits, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+        let mut digits = digits.replace('.', "");
+        let exponent: i32 = exponent.parse().unwrap_or_default();
+        let zeros = |count: i32| "0".repeat(usize::try_from(count).unwrap_or_default());
+        let length = i32::try_from(digits.len()).unwrap_or(i32::MAX);
+        if is_lower_even(value.abs(), &digits, exponent + 1 - length) {
+            // An odd digit, so there is one below it.
+            let last = digits.pop().and_then(|last| last.to_digit(10));
+            digits.extend(last.and_then(|last| char::from_digit(last - 1, 10)));
+        }
+        let number = match exponent {
+            21.. | ..-6 => {
+                let (first, others) = digits.split_at(1);
+                let point = if others.is_empty() { "" } else { "." };
+                format!("{first}{point}{others}e{exponent:+}")
+            }
+            ..0 => format!("0.{}{digits}", zeros(-exponent - 1)),
+            _ if length <= exponent + 1 => format!("{digits}{}", zeros(exponent + 1 - length)),
+            _ => {
+                let (before, after) = digits.split_at(usize::try_from(exponent + 1).unwrap_or(1));
+                format!("{before}.{after}")
+            }
+        };
+        format!("{sign}{number}")
+    }
+
+    #[test]
+    fn a_fraction_is_written_as_before() {
+        let mut seed = 7_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let check = |value: f64| {
+            let number = Number {
+                size: Size::Double(value),
+                whole: false,
+            };
+            assert_eq!(number.to_json(), written_before(value), "{value:e}");
+        };
+        #[expect(clippy::cast_precision_loss, reason = "any double will do")]
+        for _ in 0..250_000 {
+            let bits = next();
+            // Any double, results of small calculations, and forms with two neighbours.
+            check(f64::from_bits(bits));
+            check((bits % 100_000) as f64 / 100.0);
+            check(-((bits >> 40) as f64) / ((bits % 997 + 1) as f64));
+            check((bits >> 11) as f64 / (1_u64 << (bits % 31)) as f64);
+        }
+        // Both sides of each border between two ways of writing.
+        for value in [
+            1e-7,
+            1e-6,
+            9.999_999e-7,
+            0.1,
+            1.0,
+            12.0,
+            1e20,
+            1e21,
+            1e22,
+            1.5e21,
+        ] {
+            check(value);
+            check(-value);
+        }
+        for value in [
+            0.0,
+            -0.0,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            5e-324,
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            check(value);
+        }
     }
 
     proptest! {
