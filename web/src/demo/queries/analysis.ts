@@ -661,7 +661,9 @@ const takesNames = (frame: Frame): boolean =>
 /** Most offers in an answer. */
 const OFFERS = 100;
 
+// not a text: names of methods
 const LIST_METHODS = 'map filter flatMap some every find reduce includes at slice concat join'.split(' ');
+// not a text: names of methods
 const TEXT_METHODS =
   'includes at slice startsWith endsWith toLowerCase toUpperCase trim split replaceAll padStart'.split(' ');
 
@@ -796,6 +798,7 @@ function offersForNothing({ profile, typed }: Place): Offer[] {
 
 const offersForStep = (): Offer[] =>
   ['map', 'filter', 'flatMap'].map((name) => ({
+    // not a text: the offer is syntax
     ...{ label: `${name}(`, insert: `${name}(`, kind: 'method', detail: '' },
   }));
 
@@ -813,6 +816,7 @@ const isKindNext = ({ frame: { callee, argument }, before }: Reader): boolean =>
 
 const offersForKind = (place: Place): Offer[] =>
   KINDS.map((kind) => ({
+    // not a text: the offer is syntax
     ...{ label: `"${kind}"`, insert: textOf(kind, place), kind: 'type', detail: '', word: kind },
   }));
 
@@ -830,6 +834,7 @@ function offersBehindDot(place: Place): Offer[] {
   const { frame, group, before } = place.reader;
   if (group !== null && before?.text !== '.') return [];
   if (group === '/') {
+    // not a text: the offer is syntax
     return [{ label: 'test(s)', insert: 'test(', kind: 'method', detail: '', word: 'test' }];
   }
   if (group !== null) {

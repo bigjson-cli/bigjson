@@ -64,12 +64,9 @@
 2 web/src/demo/handlers/stages.ts
 14 web/src/demo/handlers/view.ts
 2 web/src/demo/profile.ts
-18 web/src/demo/queries/analysis.ts
-13 web/src/demo/queries/lexer.ts
-42 web/src/demo/queries/parser.ts
-5 web/src/demo/queries/pattern.ts
-6 web/src/demo/queries/run.ts
-8 web/src/demo/queries/table.ts
+6 web/src/demo/queries/analysis.ts
+4 web/src/demo/queries/pattern.ts
+4 web/src/demo/queries/run.ts
 60 web/src/demo/query.ts
 14 web/src/demo/server.ts
 26 web/src/demo/sessions.ts

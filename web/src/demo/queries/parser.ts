@@ -103,6 +103,7 @@ export const METHODS = {
   reduce: signature('f, start', 1, 2),
   includes: signature('x', 1),
   at: signature('i', 1),
+  // not a text: the arguments of a method, as they are written
   slice: signature('from, to', 0, 2),
   concat: signature('x, …', 0, Number.POSITIVE_INFINITY),
   join: signature('s', 0, 1),

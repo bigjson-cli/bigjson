@@ -38,6 +38,7 @@ export interface Lexeme extends Token {
 }
 
 /** Words that begin a statement in JavaScript. */
+// not a text: words of JavaScript
 export const STATEMENTS: ReadonlySet<string> = new Set(
   (
     'const let var if else for while do return function class switch throw try new delete ' +
@@ -45,6 +46,7 @@ export const STATEMENTS: ReadonlySet<string> = new Set(
   ).split(' '),
 );
 /** The first word of the name of each function. */
+// not a text: words of the syntax
 export const FUNCTION_WORDS: ReadonlySet<string> = new Set(
   'is Number String JSON Object Array Math'.split(' '),
 );
