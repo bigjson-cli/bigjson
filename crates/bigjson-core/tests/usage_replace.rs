@@ -1522,6 +1522,8 @@ fn a_last_record_that_goes_on() {
         edit(7, 7, "\n6"),
         edit(4, 5, ""),
         edit(4, 5, "0"),
+        edit(5, 6, ""),
+        edit(5, 6, "9\n"),
     ] {
         assert!(!is_saved(file, change.clone()), "{change:?}");
     }

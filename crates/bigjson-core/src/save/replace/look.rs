@@ -22,8 +22,8 @@ pub(super) enum What {
     Same,
     /// It has more bytes. The times tell nothing about the others then.
     Grown,
-    /// Only its entry is another one: it got another name, or lost it. For a save under
-    /// another name that is no change.
+    /// Its times are other ones, as after it got another name or lost it. For a save under
+    /// another name that is no change, if the bytes are the same.
     Renamed,
 }
 
@@ -120,17 +120,12 @@ impl<'a> Looks<'a> {
         let Some(state) = state else {
             return Ok(Some(What::Same));
         };
-        if facts.size != state.size {
+        Ok(if facts.size > state.size {
             // That it may, and that it is growth, was asked above.
-            return if facts.size > state.size {
-                Ok(Some(What::Grown))
-            } else {
-                Err(Error::Changed)
-            };
-        }
-        Ok(if facts == state {
+            Some(What::Grown)
+        } else if facts == state {
             Some(What::Same)
-        } else if self.path.is_none() && facts.modified == state.modified {
+        } else if self.path.is_none() {
             Some(What::Renamed)
         } else {
             None
