@@ -25,6 +25,7 @@ import { mountTopbar } from '../src/topbar.ts';
 // Stand-ins for all that `panels.ts` mounts.
 vi.mock('../src/banner.ts', () => ({ mountBanners: vi.fn() }));
 vi.mock('../src/bulk.ts', () => ({ mountExport: vi.fn() }));
+vi.mock('../src/drawers.ts', () => ({ makeDrawers: vi.fn(() => 'the drawers') }));
 vi.mock('../src/drop.ts', () => ({ mountDrop: vi.fn() }));
 vi.mock('../src/filterbar.ts', () => ({ mountFilterBar: vi.fn(), showNotices: vi.fn() }));
 vi.mock('../src/help.ts', () => ({ mountHelp: vi.fn() }));
@@ -290,6 +291,7 @@ it('every way leads to its place', () => {
   expect(leads(mountSessions, 'openStorage')).toEqual([['storage']]);
   expect(leads(mountIndexes, 'openStorage')).toEqual([['storage']]);
   expect(leads(mountIndexes, 'saveAs')).toEqual([['saveAs']]);
+  expect(vi.mocked(mountIndexes).mock.calls[0]?.[1].drawers).toBe('the drawers');
   expect(leads(mountHelp, 'openSessions')).toEqual([['sessions']]);
   expect(leads(mountHelp, 'openIndexes')).toEqual([['indexes']]);
   expect(leads(mountHelp, 'nextStage')).toEqual([['next']]);

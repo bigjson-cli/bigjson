@@ -3,6 +3,7 @@
 // one another, except for what is passed here.
 import { mountBanners } from './banner.ts';
 import { mountExport } from './bulk.ts';
+import { makeDrawers } from './drawers.ts';
 import { mountDrop } from './drop.ts';
 import { mountFilterBar, showNotices } from './filterbar.ts';
 import { mountHelp } from './help.ts';
@@ -52,7 +53,8 @@ export function mountPanels(session: Session): void {
   const storage = mountStorage(session);
   const openStorage = () => storage.open();
   const sessions = mountSessions(session, { openStorage }, signal);
-  const indexes = mountIndexes(session, { openStorage, saveAs: () => sessions.saveAs() });
+  const drawers = makeDrawers();
+  const indexes = mountIndexes(session, { openStorage, saveAs: () => sessions.saveAs(), drawers });
   const nextStage = () => void session.stages.next();
   mountHelp(session, { openFiles, goTo, openSessions, openIndexes, nextStage, focusStages }, signal);
 }

@@ -2,18 +2,17 @@
 // the field card and the file row say about indexes.
 import { RequestError } from './client.ts';
 import { $, h, icon } from './dom.ts';
+import type { DrawerPanel, Drawers } from './drawers.ts';
 import type { FileTab, Place } from './files.ts';
 import { formatBytes } from './format.ts';
 import { closePopover, type Dialog, type MenuItem, openDialog, openMenu, type Popover } from './layers.ts';
 import type { ContainerIndexes, FieldIndexInfo, IndexInfo, IndexRefused } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { conditionsOf } from './stages.ts';
+import { title } from './texts/index_panel.ts';
 
 /** Most indexed fields of one container: FIELD_INDEXES_MAX. */
 export const FIELDS_MAX = 16;
-
-/** Where the drawer overlays the data, the sidebar would lie over it. */
-const NARROW = '(max-width: 900px)';
 
 const REASONS: Record<IndexRefused, string> = {
   session: 'Indexes are kept in a session.',
@@ -218,14 +217,16 @@ function keyOf(session: Session): string {
 }
 
 /** `add` opens the drawer and indexes fields. Without a session it asks for one first. */
-export function mountIndexes(session: Session, to: { openStorage(): void; saveAs(): void }): IndexPanel {
+export function mountIndexes(
+  session: Session,
+  to: { openStorage(): void; saveAs(): void; drawers: Drawers },
+): IndexPanel {
+  const { drawers } = to;
   const drawer = $('drawer');
 
   /** What the drawer shows now. */
   let key = '';
   const rows = new Map<string, Row>();
-  /** What had the focus when the drawer was opened. */
-  let before: HTMLElement | null = null;
   let menu: Popover | null = null;
   let question: Dialog | null = null;
   /** The fields that are being built, or that were asked for here: their end is told. */
@@ -285,12 +286,12 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
   const usage = h('span.idx-usage.form-note');
   const closeButton = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': 'Close', title: 'Close', onclick: () => close() },
+    { type: 'button', 'aria-label': 'Close', title: 'Close', onclick: () => drawers.close(own) },
     icon('close'),
   );
-  drawer.setAttribute('aria-label', 'Indexes');
-  drawer.replaceChildren(
-    h('header', {}, h('h2', {}, 'Indexes'), h('span.grow'), closeButton),
+  /** It stands in the drawer while this panel has it, and afterwards until another one comes. */
+  const content = [
+    h('header', {}, h('h2', {}, title), h('span.grow'), closeButton),
     h(
       'div.drawer-body',
       {},
@@ -313,7 +314,7 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
         h('button.idx-storage', { type: 'button', onclick: () => to.openStorage() }, 'Storage…'),
       ),
     ),
-  );
+  ];
 
   // ----------------------------------------------------------------- actions
 
@@ -607,36 +608,25 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
 
   function show(): void {
     if (!session.active) return;
-    if (drawer.hidden) {
-      const focused = document.activeElement as HTMLElement | null;
-      before = focused && !drawer.contains(focused) ? focused : null;
-      drawer.hidden = false;
+    const isOpen = drawers.isOpen(own);
+    drawers.open(own);
+    if (isOpen) focusFirst();
+  }
+
+  const own: DrawerPanel = {
+    label: title,
+    show() {
+      drawer.replaceChildren(...content);
       status.textContent = '';
       counted = '';
       showPanel();
-    }
-    // A narrow sidebar lies over the drawer.
-    if (matchMedia(NARROW).matches && !$('main').classList.contains('no-side')) $('toggle-side').click();
-    focusFirst();
-  }
-
-  function close(): void {
-    if (drawer.hidden) return;
-    const hadFocus = drawer.contains(document.activeElement);
-    menu?.close(false);
-    question?.close();
-    drawer.hidden = true;
-    if (!hadFocus) return;
-    const back =
-      before?.isConnected && !before.closest('[hidden]') ? before : document.getElementById('viewport');
-    back?.focus();
-  }
-
-  drawer.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
-    event.preventDefault();
-    close();
-  });
+      focusFirst();
+    },
+    leave() {
+      menu?.close(false);
+      question?.close();
+    },
+  };
 
   function update(): void {
     const now = keyOf(session);
@@ -656,8 +646,8 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
     }
     announce();
     goOn();
-    if (!session.active) close();
-    else if (!drawer.hidden) showPanel();
+    if (!session.active) drawers.close(own);
+    else if (drawers.isOpen(own)) showPanel();
   }
 
   session.on('indexes place files session profile filter index', update);
@@ -671,8 +661,8 @@ export function mountIndexes(session: Session, to: { openStorage(): void; saveAs
       const focused = document.activeElement;
       // A menu gives the focus back to its button before it runs a choice.
       const isChoice = focused?.getAttribute('aria-haspopup') === 'menu' && !drawer.contains(focused);
-      if (drawer.hidden || isChoice) show();
-      else close();
+      if (!drawers.isOpen(own) || isChoice) show();
+      else drawers.close(own);
     },
     add(fields) {
       if (!session.active || fields.length === 0) return;
