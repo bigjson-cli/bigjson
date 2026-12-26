@@ -174,7 +174,7 @@ export class Windows {
    * The records are of an older one. Those that were touched since, as far as that is known;
    * `null`: any. The part on the screen is asked for again when the view looks at it.
    */
-  #outdated: { touched: ReadonlySet<RecordId> | null } | null = null;
+  #outdated: { touched: Set<RecordId> | null } | null = null;
   /** The fetch that brings that part, until its first records are there. */
   #renewal: Running | null = null;
   #whole = false;
@@ -311,8 +311,12 @@ export class Windows {
     const isEmpty = this.#records.length === 0;
     const before = this.#outdated;
     if (!isEmpty) {
-      const isAny = touched === null || before?.touched === null;
-      this.#outdated = { touched: isAny ? null : new Set([...(before?.touched ?? []), ...touched]) };
+      // One that is not here can be a new one, and stand anywhere. So these are never more than
+      // the records of the cache, however long nobody looks.
+      const isAny = before?.touched === null || !touched?.every((id) => this.#positions.has(id));
+      const all = before?.touched ?? new Set();
+      for (const id of isAny ? [] : (touched ?? [])) all.add(id);
+      this.#outdated = { touched: isAny ? null : all };
     }
     this.#rereading = null;
     for (const edge of Object.values(this.#edges)) {

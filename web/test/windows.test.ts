@@ -1141,6 +1141,24 @@ describe('records of another change state', () => {
     ]);
   });
 
+  it('a view that nobody looks at does not gather what has changed', async () => {
+    const { windows, screen } = await show();
+    screen.isShown = false;
+    const every = vi.spyOn(Set.prototype, 'add');
+    const costOf = (rev: number) => {
+      every.mockClear();
+      windows.refresh(rev, ['0', `far${rev}`]);
+      return every.mock.calls.length;
+    };
+    const first = costOf(1);
+    for (let rev = 2; rev < 500; rev++) windows.refresh(rev, ['0', `far${rev}`]);
+    expect(costOf(500)).toBeLessThanOrEqual(first);
+    every.mockRestore();
+    // The same for records that are here.
+    windows.refresh(501, null);
+    expect(windows.isOutdated).toBe(true);
+  });
+
   it('a new record is found where nobody knew of it', async () => {
     const { list, windows, text } = await show();
     list.insert('30', '30+1');
