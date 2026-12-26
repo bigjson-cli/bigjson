@@ -146,7 +146,7 @@ it('what the changes can ask of the session', async () => {
 });
 
 it('a save leads each place on', async () => {
-  const { session, backend, one, two, told, host } = await show();
+  const { session, backend, one, two, host } = await show();
   const inside = one.placeAt(['0'], 2);
   const moved = [one.place, inside, two.place].map((place) => vi.spyOn(place, 'moveTo'));
   const { windows } = one.place;
@@ -154,7 +154,9 @@ it('a save leads each place on', async () => {
   moved[0]?.mockImplementation(() => void seen.push(one.place.windows));
   const anchors = [{ view: windows?.view.id ?? 0, container: [], anchor: '9', ids: {} }];
   const opened = backend.count('view.open');
-  told.length = 0;
+  // Whoever hears of it finds the new view on its way already.
+  const isOpening: boolean[] = [];
+  session.on('files', () => isOpening.push(one.place.opening !== null));
   host.moveTo(one, anchors);
   // Before the view is gone: the anchors name it.
   expect(seen).toEqual([windows]);
@@ -162,7 +164,7 @@ it('a save leads each place on', async () => {
   expect(moved.map(({ mock }) => mock.calls)).toEqual([[[anchors]], [[anchors]], []]);
   expect(one.place.windows).not.toBe(windows);
   // As one action.
-  expect(told.filter((topic) => topic === 'files')).toHaveLength(1);
+  expect(isOpening).toEqual([true]);
   await until(() => one.place.windows !== null, 'the new view');
   expect(backend.count('view.open')).toBe(opened + 1);
   expect(session.place).toBe(one.place);
