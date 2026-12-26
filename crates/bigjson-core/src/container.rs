@@ -923,6 +923,23 @@ mod tests {
         assert_eq!(count(), [0, 0, 0]);
     }
 
+    /// The C library of Linux gives a piece back to the system only above 32 MiB. It would hold
+    /// smaller ones for each thread: with 15 threads twice as much as the pieces themselves.
+    #[test]
+    fn each_piece_has_room_enough_to_go_back() {
+        let room = LongRecords::default();
+        let _awake = room.stay_awake();
+        for usage in [Use::Part, Use::Long, Use::Large] {
+            let mut piece = room.piece(usage);
+            piece.first(1);
+            assert!(piece.memory.capacity() as u64 > 32 * MIB, "{usage:?}");
+            // And it need not move for any record that is read.
+            let before = piece.memory.capacity();
+            piece.first(in_memory(TESTED_ALONE_ABOVE_BYTES));
+            assert_eq!(piece.memory.capacity(), before, "{usage:?}");
+        }
+    }
+
     /// There is a piece for each place and one for a large record, whatever the threads do.
     #[test]
     fn memory_is_bounded_by_the_places() {
