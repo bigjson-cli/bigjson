@@ -77,3 +77,21 @@ Commit with task 1. `tests/queries.rs`: the table of the phase plan, and `a_long
 ## Task 4: the analysis
 
 `tests/queries.rs`: `a_query_is_analysed`, `an_analysis_of_a_query_leaves_the_filter_bar_alone`, and in `src/session/query.rs` `a_long_analysis_is_cut` and `a_text_that_is_too_long_takes_no_place`, `a_query_and_a_filter_are_typed_apart` and `an_analysis_waits_for_room_in_the_tab` (added).
+
+## After the review
+
+Branch `claude/p2y-d3-followup`. What the points of the review have changed:
+
+- **A preview waits for nothing when its time is up.** Each record that is finished is kept, and the answer is put together from these by the same code. The thread goes on alone until it hears its signal, with its place and the turn of its tab. So a slow drive, or one that hangs, holds up no answer.
+- **Records above 64 MiB.** Without a query a preview shows the beginning of such a record, as the export writes all of it: `Maker::make_beginning` in the core. In an array it is read to its end first, because a broken one is left out.
+- **What a filter cannot test** is counted in `failed` by every export and by a preview, there as far as it came. These are no records of the view, so `looked` does not have them. An answer because the time was up does not count them.
+- **A file that was changed in place** has no export and no preview: `changed`. The open handle is asked when the last record is written, so more lines at its end, and another file at its path, are no reason.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_read_does_not_hold_a_preview` | a read that hangs at the third record | the two before it, in each form; the next preview of the tab gets no second thread |
+| `a_preview_counts_large_records_as_its_export_does` | two records above 64 MiB, one of them broken; with a filter and without, with a query and without | the beginning of the export, and its numbers |
+| `an_analysis_and_a_preview_do_not_end_each_other` | both in one tab | two answers |
+| `a_file_that_was_rewritten_has_no_preview`, `a_file_that_is_rewritten_meanwhile_is_not_exported` | the same size, other bytes | `changed`, `file.changed`, no file |
+| `a_file_that_was_replaced_is_still_exported` | another file at the path | the records of the open one |
+| `records_that_have_moved_are_a_change`, `a_record_that_is_gone_or_not_there_yet`, `the_first_reason_is_told` | the parts alone | `changed`; to be waited for; `cancelled` |
