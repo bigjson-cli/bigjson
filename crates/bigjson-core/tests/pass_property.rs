@@ -2,6 +2,8 @@
 //! size. `src/pass/property_tests.rs` does the same with chunks of a few bytes.
 
 mod generated;
+#[allow(dead_code, reason = "a part is enough here")]
+mod ordered_support;
 mod pass_support;
 
 use std::collections::BTreeSet;
@@ -12,16 +14,19 @@ use std::time::SystemTime;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{Condition, Content, Subject, compile};
-use bigjson_core::container::{Container, Direction, End};
+use bigjson_core::container::{Container, Direction, End, Place};
 use bigjson_core::doc::Containers;
 use bigjson_core::jsonl::Lines;
 use bigjson_core::limits::CHUNK_BYTES;
-use bigjson_core::pass::{Filtered, Passes};
+use bigjson_core::pass::{Count, Filtered, Passes, Question, RecordTest};
+use bigjson_core::rows::{RowOf, RowPlace, RowSearch};
 use bigjson_core::save::Matching;
 use bigjson_core::scan::{children, decode_string, validate};
 use bigjson_core::source::Identity;
 use generated::json;
-use pass_support::{PATIENCE, open, wait_until_done, workers};
+use ordered_support::{Cut, Whole, document, lines};
+use pass_support::changes::{Once, World, assert_counts, follow_with, in_steps, plans};
+use pass_support::{ByCondition, PATIENCE, open, wait_until_done, workers};
 use proptest::prelude::*;
 use serde_json::Value;
 
@@ -298,6 +303,114 @@ proptest! {
                 prop_assert!(found.len() <= matched.len(), "it finds one twice");
             }
             prop_assert_eq!(found, matched);
+        }
+    }
+}
+
+/// The records of the file that a view lists, each with whether it is only kept.
+fn listed(filtered: &Filtered, direction: Direction, most: usize) -> Vec<(u64, bool)> {
+    let from = match direction {
+        Direction::Forward => 0,
+        Direction::Backward => u64::MAX,
+    };
+    let from = RowPlace::File(Place::Offset(from));
+    let search = RowSearch::new(filtered, from, direction, true);
+    let mut search = search.expect("a place in the file");
+    in_steps(direction, || {
+        let found = search.next(most, &Cancel::new()).expect("it reads");
+        let rows = found.rows.into_iter().filter_map(|row| match row.of {
+            RowOf::File(record) => Some((record.start, row.is_kept)),
+            RowOf::New(_) => None,
+        });
+        (rows.collect(), found.end)
+    })
+}
+
+/// Small records of the cases file, valid ones only in a document.
+fn records(is_document: bool) -> impl Strategy<Value = Vec<String>> {
+    let mut all = cases("record");
+    all.retain(|text| !text.contains('\n') && (!is_document || validate(text.as_bytes()).is_ok()));
+    prop::collection::vec(prop::sample::select(all), 0..200)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+
+    /// After each step the pass that goes on says what one from the start says over the same
+    /// changes (design spec, section 18).
+    #[test]
+    fn adjusted_counts_equal_counts_from_scratch(
+        (kind, texts) in (0..3_u8).prop_flat_map(|kind| (Just(kind), records(kind > 0))),
+        condition in prop::sample::select(conditions()),
+        steps in plans(prop::sample::select(cases("record")).prop_map(String::into_bytes), 1..8),
+        in_a_chunk in 1..90_usize,
+        index in prop::option::of(any::<u64>()),
+        threads in prop::sample::select(vec![1_usize, 4]),
+        names_too_much in any::<bool>(),
+        most in 1..20_usize,
+    ) {
+        let inner = match kind {
+            0 => lines(texts.iter().map(|text| format!("{text}\n")).collect::<String>()),
+            1 => document(format!("[{}]", texts.join(","))),
+            _ => {
+                let member = |(text, at): (&String, usize)| {
+                    format!("{}:{text}", ["\"a\"", "\"b\\n\"", "\"é\""][at % 3])
+                };
+                let members: Vec<String> = texts.iter().zip(0..).map(member).collect();
+                document(format!("{{{}}}", members.join(",")))
+            }
+        };
+        let container: Arc<dyn Container> = Arc::new(Cut::new(inner, in_a_chunk));
+        let by_record = ByCondition::of(&condition);
+        let test: Arc<dyn RecordTest> = match index {
+            Some(seed) => Arc::new(Whole { test: Arc::clone(&by_record), seed }),
+            None => Arc::clone(&by_record),
+        };
+        let mut world = World::new(&container);
+        if names_too_much {
+            world.named_too = world.starts.iter().copied().step_by(3).collect();
+        }
+        let passes = Passes::new();
+        let _workers = workers(&passes, threads);
+        let from_start = |world: &World, passes: &Arc<Passes>| {
+            let question = Question {
+                name: &condition,
+                test: Arc::clone(&test),
+                laid: world.laid(),
+                rev: world.rev,
+                focus: 0,
+            };
+            passes.open_over(&world.container, question, Arc::new(|| ()))
+        };
+        let mut view = from_start(&world, &passes);
+        wait_until_done(&view);
+        let mut once = Once::default();
+        world.shown(&*by_record, &mut once);
+        let mut earlier = vec![world.state.clone()];
+        for step in &steps {
+            let (change, is_settled) = world.follow_plan(step, &earlier);
+            earlier.push(world.state.clone());
+            view = follow_with(&view, &change, is_settled, Arc::new(|| ()));
+            if is_settled {
+                once = Once::default();
+            }
+            let count = wait_until_done(&view);
+            let fresh = Passes::new();
+            let _workers = workers(&fresh, threads);
+            let scratch = from_start(&world, &fresh);
+            let expected = wait_until_done(&scratch);
+            // An answer of an index is not taken back by an edit, so the share is the same.
+            let expected = Count { elapsed: count.elapsed, ..expected };
+            prop_assert_eq!(&count, &expected);
+            // And both are what a loop finds. That knows what is kept, too.
+            let shown = world.shown(&*by_record, &mut once);
+            assert_counts(&count, &shown, world.container.extent().span);
+            for direction in [Direction::Forward, Direction::Backward] {
+                prop_assert_eq!(&listed(&view, direction, most), &shown.listed);
+                let of_scratch = listed(&scratch, direction, most);
+                let without_kept = shown.listed.iter().filter(|one| !one.1);
+                prop_assert!(of_scratch.iter().eq(without_kept));
+            }
         }
     }
 }
