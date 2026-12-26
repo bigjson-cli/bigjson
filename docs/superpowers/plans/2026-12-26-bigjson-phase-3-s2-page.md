@@ -18,9 +18,20 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 - **`Stop` in place of `Cancel`** on `#pending-stop`: the dictionary has "stop" for work that runs. The id stays.
 - **The label of a panel in the drawer is a `Text`,** because a new file has no old door.
 - **`Esc` and the narrow sidebar** are done by `drawers.ts`, for every panel: the listener of `Indexes` on the element would take the key also when another panel has the drawer.
+- **Closing leads back to where the last panel was opened from.** The code in the plan remembers only the first one.
+- **`isLate` ends** with a save, a reload or a rebuild here, and when a view turns out to be gone, because another tab has read the file again.
 - **The drawer is filled when a panel gets it.** What `Indexes` shows is kept in its own elements.
 - **A line of the kind `editor`** is empty in `render.ts`, like `gone`: the data view draws it.
 - **Two of the three limits of the page** are sent by `hello`, too. A test holds them equal to it; the third, 1,000 entries, is not sent and is held to the program and to the demo.
+
+## Where the plan's text and the code differ
+
+- `DrawerPanel.label` is a `Text`, not a `string`.
+- `drawers.ts`: when `leave` of a panel that closes opens another one, the code of the plan hides the drawer of the new one. Here it stays.
+- `demo/handler.ts` needs no line.
+- `moveTo` of the host runs as one action, so that no listener sees a half of it.
+
+Task 4 was done before task 3, because `mountPending` gets the drawers.
 
 ## Task 1: elements, styles, limits
 
@@ -34,13 +45,14 @@ Files: `crates/bigjson-text/texts/{pending,bulk_edit}.toml` with what `cargo tex
 | `both pages link the fourteen style sheets, in the same order` (`layout`, longer) | both pages | the four behind `export` |
 | `the limits are those of the program` (`limits`) | 1 MiB, 16 MiB, 1,000 entries | equal to `hello.limits` of the demo server, and to its list of changes |
 | the limits of the demo (`limits`, longer) | the new numbers | equal the Rust file |
+| `Stop` in `indexpanel` | the page has a hidden button of this name | the test looks in the menu |
 | `no control of a later phase` (`rowactions`) | the page | only `Schema check` is looked for |
 
-- [ ] Commit `feat: add the parts of the page for editing`
+- [x] Commit `feat: add the parts of the page for editing`
 
 ## Task 2: hooks of the session
 
-Files: `web/src/{changes,editing}.ts`, `web/src/{session,files,windows,render}.ts`, `web/src/demo/{pending,server}.ts`; `web/test/{edit-hooks,savestate}.test.ts`.
+Files: `web/src/{changes,editing,recordeditor}.ts`, `web/src/{session,files,windows,render}.ts`, `web/src/demo/{pending,server}.ts`; `web/test/{edit-hooks,savestate}.test.ts`.
 
 | Test | Input | Result |
 |---|---|---|
@@ -49,16 +61,17 @@ Files: `web/src/{changes,editing}.ts`, `web/src/{session,files,windows,render}.t
 | `an unknown file is no fault` | the same with an id that is not open | nothing |
 | `the state of a place stays readable` (`savestate`) | a place with an open editor | neither the editor nor its draft is saved, and it alone makes no place |
 | `what the changes can ask of the session` (`edit-hooks`, added) | the host: `active`, `place`, `fileOf`, `refresh`, `moveTo`, `changed`, `tell` | what the seam says of each; `pin` only for the place on the screen |
+| `a save leads each place on` (`edit-hooks`, added) | `moveTo` of the host | each place of this file gets the anchors while its view is there; then a new view, as one action |
 | `a place that was saved keeps its share` (`edit-hooks`, added) | `moveTo` of a place with a tree | no anchor, no current line; the fraction stays, also of each stage |
 | `the rev of the windows never goes down` (`edit-hooks`, added) | `refresh` with 5, then 3 | 5 |
 | `the editors are there when the panels are` (`edit-hooks`, added) | before and after `attachEditors` | `null`; what was given |
 | `the demo forgets the changes of a file` (`edit-hooks`, added) | a file is closed, or read again | `forget` with its id |
 
-- [ ] Commit `feat: hand the changes of a file to the page`
+- [x] Commit `feat: hand the changes of a file to the page`
 
 ## Task 3: keys
 
-Files: `crates/bigjson-text/texts/help_dialog.toml`; `web/src/{help,panels,banner}.ts`, `web/src/{recordeditor,pending,saveas,bulkedit}.ts`; `web/test/{help,layout}.test.ts`, `web/e2e/keys.spec.ts`.
+Files: `crates/bigjson-text/texts/help_dialog.toml`; `web/src/{help,panels,banner}.ts`, `web/src/{pending,saveas,bulkedit}.ts`; `web/test/{help,layout}.test.ts`, `web/e2e/keys.spec.ts`.
 
 | Test | Input | Result |
 |---|---|---|
@@ -70,7 +83,7 @@ Files: `crates/bigjson-text/texts/help_dialog.toml`; `web/src/{help,panels,banne
 | `the shortcuts dialog lists what works` (longer) | the group "Edit" | its six lines |
 | `every way leads to its place` (`layout`, longer) | the new mounts | save, the editors, Save as, the export, the drawers |
 
-- [ ] Commit `feat: add the keys of editing`
+- [x] Commit `feat: add the keys of editing`
 
 ## Task 4: one drawer for several panels
 
@@ -79,17 +92,18 @@ Files: `crates/bigjson-text/texts/index_panel.toml`; `web/src/{drawers,indexpane
 | Test (`drawers`) | Input | Result |
 |---|---|---|
 | `one panel has the drawer` | open A, open B, close A | A is told `leave` once; B has it, with its label |
-| `the focus goes back` | the button; it is gone or hidden by then; the focus was not in the drawer | the button; the records; it stays |
+| `the focus goes back` | the button; another panel opened from elsewhere; it is gone or hidden by then; the focus was not in the drawer | the button; the newer place; the records; it stays |
 | `a panel that closes itself when it is left` | `leave` of A calls `close(A)`; then open B | one `leave`; B has the drawer, and it is not hidden |
 | `a panel that opens another one` | `show` of A calls `open(B)` | B has it, each was told `leave` at most once |
-| `a panel that opens another one when it closes` (added) | `leave` of A calls `open(B)`; close A | B has the drawer, and it is not hidden |
+| `a panel that opens another one when it is left` (added) | `leave` of A calls `open(B)`; close A | B has the drawer, and it is not hidden |
 | `Esc closes the panel that has the drawer` (added) | `Esc` in it; one that the panel has used itself | closed; open |
 | `a narrow sidebar makes room` (added) | open in a narrow window, with the sidebar and without | folded; stays |
+| `the indexes share the drawer` (added) | another panel takes it from `Indexes` and gives it back | the question of `Indexes` closes; it asks for nothing meanwhile; its content comes back |
 | the tests of `indexpanel.test.ts` | as they are | pass |
 
-- [ ] Commit `feat: let several panels use the drawer`
+- [x] Commit `feat: let several panels use the drawer`
 
 ## At the end
 
-- [ ] Take each guard out once, see its test fail, put it back
+- [x] Take each guard out once, see its test fail, put it back
 - [ ] Merge `origin/main`, all checks, one push, the report
