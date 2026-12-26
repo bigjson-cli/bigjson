@@ -403,6 +403,17 @@ describe('the keys of the current line', () => {
     return session.place?.current;
   }
 
+  /** A document that breaks off after its third record. */
+  const showBroken = async () => {
+    const shown = await show(ORDERS);
+    const { windows } = shown.place();
+    const syntaxError = { offset: 9, reason: 'unexpected character', context: '}}' };
+    vi.spyOn(windows as NonNullable<typeof windows>, 'syntaxError', 'get').mockReturnValue(syntaxError);
+    shown.session.foldAll(false);
+    await settle();
+    return shown;
+  };
+
   it('Shift → unfolds a record fully', async () => {
     const shown = await show(fileOf([NESTED, `{"big":{"t":"${long}"},"o":{"p":{"q":1}}}`, '5', '{"n":4}']));
     const { key, texts, host } = shown;
@@ -490,5 +501,72 @@ describe('the keys of the current line', () => {
     expect(byKey).toEqual(byClick);
     expect(byKey).toContain('"q": 1');
     expect(byKey[1]).toContain('"big": {…}');
+  });
+
+  it('→ shows more of a long text', async () => {
+    const shown = await show(fileOf([`{"s":"${'x'.repeat(500)}","n":1}`, `{"t":"${long}"}`]));
+    const { key, texts, session } = shown;
+    session.foldAll(true, 2);
+    await until(() => texts().length > 6, 'the lines');
+    await settle();
+    const line = await goDown(shown, '"s"');
+    expect(texts()[1]).toMatch(/Show more$/);
+    key('ArrowRight');
+    await until(() => texts()[1] === `"s": "${'x'.repeat(500)}",`, 'the rest');
+    expect(session.place?.current).toEqual(line);
+    // The rest of this one is asked of the server, once.
+    await goDown(shown, '"t"');
+    const at = texts().findIndex((text) => text.startsWith('"t"'));
+    const asked = shown.backend.count('record.get');
+    for (let i = 0; i < 3; i++) key('ArrowRight');
+    await until(() => texts()[at] === `"t": "${long}"`, 'the rest from the server');
+    expect(shown.backend.count('record.get') - asked).toBeLessThanOrEqual(1);
+    // It is whole: there is no more.
+    const before = [texts(), shown.backend.count('record.get')];
+    key('ArrowRight');
+    await settle();
+    expect([texts(), shown.backend.count('record.get')]).toEqual(before);
+  });
+
+  it('→ leaves a text alone that cannot be read further', async () => {
+    const shown = await show(fileOf([`{"s":"${long}"}`]));
+    const stub = { path: ['big'], kind: 'string' as const, bytes: 100_000_000, children: null };
+    const outline = { parts: ['{"big":', stub, '}'], cut: false };
+    const facts = { rev: 0, bytes: 100_000_000, valid: true };
+    shown.backend.reply = (message) => {
+      if (message.op !== 'record.get') return undefined;
+      return message.path?.length ? { ...facts, text: '"xxx', cut: true } : { ...facts, outline };
+    };
+    shown.session.foldAll(true, 2);
+    await until(() => shown.texts().length > 2, 'the outline');
+    await goDown(shown, '"big"');
+    shown.key('ArrowRight');
+    await until(() => shown.texts()[1]?.endsWith('Copy value') === true, 'the start of the text');
+    await settle();
+    const copyValue = vi.spyOn(shown.session, 'copyValue').mockResolvedValue();
+    const before = [shown.texts(), shown.backend.count('record.get')];
+    shown.key('ArrowRight');
+    await settle();
+    expect([shown.texts(), shown.backend.count('record.get')]).toEqual(before);
+    expect(copyValue).not.toHaveBeenCalled();
+  });
+
+  it('→ on the error row reads the file as JSONL', async () => {
+    const shown = await showBroken();
+    const { session, key, texts, backend } = shown;
+    const line = await goDown(shown, 'Syntax error');
+    expect(line?.kind).toBe('syntax-error');
+    backend.reply = ({ op }) => (op === 'file.reload' ? 'hold' : undefined);
+    // It belongs to no record, so there is nothing to unfold.
+    const before = texts();
+    key('ArrowRight', { shiftKey: true });
+    await settle();
+    expect(texts()).toEqual(before);
+    expect(backend.count('file.reload')).toBe(0);
+    key('ArrowRight');
+    // The key is held.
+    for (let i = 0; i < 3; i++) key('ArrowRight', { repeat: true });
+    await settle();
+    expect(backend.requests('file.reload')).toMatchObject([{ file: session.active?.info.id, as: 'jsonl' }]);
   });
 });

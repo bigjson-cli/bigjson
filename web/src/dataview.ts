@@ -581,10 +581,14 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   // --------------------------------------------------------------- the keys
 
-  function right(line: Line): void {
+  function right(line: Line, isHeld = false): void {
     if (line.kind === 'stub' || line.kind === 'lazy' || line.kind === 'more')
       act(line, line.action ?? '', false);
-    else if (line.foldable && !line.isOpen) fold(line);
+    // The text of a value that was cut comes before what is folded.
+    else if (line.action === 'more') act(line, 'more', false);
+    else if (line.action === 'reopen') {
+      if (!isHeld) act(line, 'reopen', false); // each time would read the whole file
+    } else if (line.foldable && !line.isOpen) fold(line);
   }
 
   /** As a click with `Alt` on the arrow of the record, from each of its lines. It never folds. */
@@ -614,7 +618,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   const keys: Record<string, (event: KeyboardEvent) => void> = {
     ArrowDown: toNeighbour(1),
     ArrowUp: toNeighbour(-1),
-    ArrowRight: ofCurrent((line, { shiftKey }) => (shiftKey ? unfoldFully(line) : right(line))),
+    ArrowRight: ofCurrent((line, { shiftKey, repeat }) =>
+      shiftKey ? unfoldFully(line) : right(line, repeat),
+    ),
     ArrowLeft: ofCurrent(left),
     PageDown: () => scroller.page(1),
     PageUp: () => scroller.page(-1),
