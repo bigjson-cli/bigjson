@@ -171,6 +171,18 @@ fn the_main_package_names_the_others() {
 }
 
 #[test]
+fn the_package_has_the_texts_of_its_launcher() {
+    let folder = all_binaries();
+    assembled(folder.path(), &[]);
+    let bin = folder.path().join("out").join("bigjson").join("bin");
+    assert_eq!(entries(&bin), ["bigjson.js", "texts.js"]);
+    assert_eq!(
+        fs::read(bin.join("texts.js")).unwrap(),
+        fs::read(root().join("npm/launcher/bin/texts.js")).unwrap()
+    );
+}
+
+#[test]
 fn the_names_come_from_one_file() {
     let folder = all_binaries();
     let names = folder.path().join("names.json");
