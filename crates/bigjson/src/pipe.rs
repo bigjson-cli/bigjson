@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::doc::detect_kind;
+use bigjson_core::error::Error;
 use bigjson_core::kind::FileKind as CoreKind;
 use bigjson_core::limits::{ENCODING_PROBE_BYTES, PIPE_FIRST_LINE_MAX_BYTES, PIPE_PART_BYTES};
 use bigjson_core::scan::{JsonFault, validate};
@@ -184,6 +185,55 @@ pub(crate) fn follow(
         .spawn(move || copying.run(input, file, kind))
         .map_err(|error| not_begun(&error))?;
     Ok(opening)
+}
+
+/// Copies `input` to its end, for somebody who needs all of it before he begins. Blocks.
+/// Gives the canonical path of the copy, and its kind. The copy goes with `place`, also
+/// after an error.
+///
+/// # Errors
+///
+/// `read_failed`, `write_failed`, `no_space`; `cancelled` when `place` has ended.
+pub(crate) fn copy_all(
+    mut input: impl Read,
+    kind: Option<FileKind>,
+    browser: &Browser,
+    place: &Place,
+) -> Result<(PathBuf, FileKind), Failure> {
+    let not_stored = |error: io::Error| match code_of_write(&error) {
+        ErrorCode::NoSpace => Failure::new(
+            ErrorCode::NoSpace,
+            "There is not enough space to store standard input",
+        ),
+        code => Failure::new(code, format!("Standard input cannot be stored: {error}")),
+    };
+    let (path, mut file) = place.make(browser, None).map_err(not_stored)?;
+    let mut beginning = Beginning::new(kind);
+    let mut is_lines = false;
+    let mut part = vec![0; PIPE_PART_BYTES as usize];
+    loop {
+        let count = match input.read(&mut part) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                let message = format!("Standard input cannot be read: {error}");
+                return Err(Failure::new(ErrorCode::ReadFailed, message));
+            }
+        };
+        if place.has_ended() {
+            return Err(Error::Cancelled.into());
+        }
+        file.write_all(&part[..count]).map_err(not_stored)?;
+        is_lines = is_lines || beginning.is_lines_after(&part[..count]);
+    }
+    drop(file);
+    let kind = if is_lines {
+        FileKind::Jsonl
+    } else {
+        beginning.at_end(&path)
+    };
+    Ok((path, kind))
 }
 
 struct Copying {
@@ -832,5 +882,72 @@ mod tests {
         drop(DeletedAtEnd(place.clone()));
         assert!(place.make(&browser, None).is_err());
         assert!(!folders.copies.exists());
+    }
+
+    /// Gives one part at each reading, and then does something.
+    struct Parts<'a> {
+        parts: &'a [&'a [u8]],
+        after: &'a dyn Fn(usize),
+        given: usize,
+    }
+
+    impl Read for Parts<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let Some(part) = self.parts.get(self.given) else {
+                return Ok(0);
+            };
+            buffer[..part.len()].copy_from_slice(part);
+            self.given += 1;
+            (self.after)(self.given);
+            Ok(part.len())
+        }
+    }
+
+    fn browser(folder: &Path) -> Browser {
+        let folders = Folders::under(&folder.join("data"), folder);
+        let access = Access::new(&[], &folders).expect("no roots");
+        Browser::new(folders, access)
+    }
+
+    /// What is no text is known at once, and what comes later says nothing else.
+    #[test]
+    fn a_kind_that_is_known_stays() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let place = DeletedAtEnd::default();
+        let parts: &[&[u8]] = &[b"\xff\xfe1\0", b"{\"a\"", b":1}"];
+        let input = Parts {
+            parts,
+            after: &|_| (),
+            given: 0,
+        };
+        let copied = copy_all(input, None, &browser(folder.path()), &place.0);
+        let (path, kind) = copied.expect("it is copied");
+        assert_eq!(kind, FileKind::Jsonl);
+        assert_eq!(std::fs::read(&path).expect("the copy"), parts.concat());
+        drop(place);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_copy_that_nobody_needs_ends() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let place = Place::default();
+        // Without an end.
+        let parts = [&b"1\n"[..]; 1_000];
+        let read = std::cell::Cell::new(0);
+        let after = |given| {
+            read.set(given);
+            if given == 3 {
+                place.end();
+            }
+        };
+        let input = Parts {
+            parts: &parts,
+            after: &after,
+            given: 0,
+        };
+        let copied = copy_all(input, None, &browser(folder.path()), &place);
+        let code = copied.map(drop).map_err(|failure| failure.code);
+        assert_eq!((code, read.get()), (Err(ErrorCode::Cancelled), 3));
     }
 }

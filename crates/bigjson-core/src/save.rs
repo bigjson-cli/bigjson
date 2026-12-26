@@ -22,6 +22,7 @@ pub use self::ordered::{
     AsIs, Choice, Counted, First, Made, Maker, Ordered, Preview, To, export_made, export_to,
     first_outputs,
 };
+pub use self::target::{Left, delete_unfinished};
 
 /// Where an export gets its records from.
 pub trait Matching {

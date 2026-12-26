@@ -18,7 +18,7 @@ use crate::folders::Folders;
 
 /// How long the runtime waits for its threads at the end. One that hangs in a
 /// network drive does not hold up the program.
-const END_TIME_MAX: Duration = Duration::from_millis(200);
+pub(crate) const END_TIME_MAX: Duration = Duration::from_millis(200);
 
 pub(super) fn run(mut options: Options) -> ExitCode {
     // Before anything else is done, and never a wait for somebody who types.
@@ -31,13 +31,7 @@ pub(super) fn run(mut options: Options) -> ExitCode {
     if options.verbose {
         log_to_terminal();
     }
-    // The text of a panic can hold a part of a record, so only its place is
-    // printed.
-    std::panic::set_hook(Box::new(|panic| {
-        let place = panic.location().map(ToString::to_string);
-        let place = place.unwrap_or_else(|| "an unknown place".to_owned());
-        complain(format!("Something went wrong inside bigjson, at {place}."));
-    }));
+    hide_panics();
 
     let folders = match Folders::find() {
         Ok(folders) => folders,
@@ -76,6 +70,15 @@ pub(super) fn run(mut options: Options) -> ExitCode {
     let code = runtime.block_on(serve(options, folders));
     runtime.shutdown_timeout(END_TIME_MAX);
     code
+}
+
+/// The text of a panic can hold a part of a record, so only its place is printed.
+pub(crate) fn hide_panics() {
+    std::panic::set_hook(Box::new(|panic| {
+        let place = panic.location().map(ToString::to_string);
+        let place = place.unwrap_or_else(|| "an unknown place".to_owned());
+        complain(format!("Something went wrong inside bigjson, at {place}."));
+    }));
 }
 
 /// The runtime of the server, for the program and for tests. Its threads, those
@@ -178,13 +181,13 @@ fn fail(reason: &impl Display) -> ExitCode {
 
 /// Prints a line about a problem. A file name can hold control characters, which
 /// could change what the terminal shows.
-fn complain(text: impl Display) {
+pub(crate) fn complain(text: impl Display) {
     let _ = writeln!(io::stderr(), "{}", printable(&text.to_string()));
 }
 
 /// The text without what a terminal acts on, or what turns the direction of the text
 /// around: with that, a name can look like another one.
-fn printable(text: &str) -> String {
+pub(crate) fn printable(text: &str) -> String {
     let acts = |character: char| {
         character.is_control()
             || matches!(character, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
@@ -200,7 +203,7 @@ fn printable(text: &str) -> String {
 }
 
 /// Ctrl+C, and what else asks a program to end.
-struct Interrupts {
+pub(crate) struct Interrupts {
     #[cfg(unix)]
     signals: [tokio::signal::unix::Signal; 4],
     #[cfg(windows)]
@@ -211,7 +214,7 @@ struct Interrupts {
 
 impl Interrupts {
     #[cfg(unix)]
-    fn listen() -> io::Result<Self> {
+    pub(crate) fn listen() -> io::Result<Self> {
         use tokio::signal::unix::{SignalKind, signal};
         Ok(Self {
             signals: [
@@ -225,7 +228,7 @@ impl Interrupts {
     }
 
     #[cfg(windows)]
-    fn listen() -> io::Result<Self> {
+    pub(crate) fn listen() -> io::Result<Self> {
         Ok(Self {
             ctrl_c: tokio::signal::windows::ctrl_c()?,
             ctrl_break: tokio::signal::windows::ctrl_break()?,
@@ -233,7 +236,7 @@ impl Interrupts {
     }
 
     #[cfg(unix)]
-    async fn next(&mut self) {
+    pub(crate) async fn next(&mut self) {
         let [interrupt, terminate, hangup, quit] = &mut self.signals;
         tokio::select! {
             _ = interrupt.recv() => {}
@@ -244,7 +247,7 @@ impl Interrupts {
     }
 
     #[cfg(windows)]
-    async fn next(&mut self) {
+    pub(crate) async fn next(&mut self) {
         tokio::select! {
             _ = self.ctrl_c.recv() => {}
             _ = self.ctrl_break.recv() => {}

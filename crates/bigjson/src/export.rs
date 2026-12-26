@@ -4,6 +4,8 @@
 //! [`Settings`] say how to write, and a [`Plan`] is made of them once. [`Taken`] has the
 //! records and writes them.
 
+pub(crate) mod command;
+
 use std::num::NonZeroUsize;
 use std::pin::pin;
 use std::sync::Arc;
