@@ -17,12 +17,13 @@ import { h } from './dom.ts';
 import { say } from './doors.ts';
 import type { Anchor, LineRef } from './files.ts';
 import { ROOT, tokensOf } from './jsontext.ts';
-import { findLine, type Line } from './lines.ts';
+import { findLine, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, RecordId, ValuePath, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { Scrollbar } from './scrollbar.ts';
 import { shownText } from './stagebar.ts';
 import { data, type Text, told } from './text.ts';
+import * as editing from './texts/editing.ts';
 import * as reader from './texts/reader.ts';
 
 /** The height of a line that is not wrapped, as `--line` in tokens.css. */
@@ -118,7 +119,9 @@ const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === u
 /** A key as it is heard. It can be an empty text. */
 const keyText = (key: string): string => shownText(key || '""', SAID);
 
-const recordText = ({ number, estimate, key }: ViewRecord): Text => {
+const recordText = (facts: ViewRecord): Text => {
+  if (isNewRecord(facts)) return editing.barNew;
+  const { number, estimate, key } = facts;
   let record = reader.recordWithoutNumber;
   if (number !== null) record = reader.record(number);
   else if (estimate !== undefined) record = reader.aboutRecord(estimate);
@@ -159,8 +162,24 @@ function foldText(line: Line, lines: readonly Line[], name: Text): Text {
   return isList ? reader.foldedItems(size, name) : reader.foldedKeys(size, name);
 }
 
+/** The same sentence, and what the bar of the line and the words behind it show. */
+function withState(said: Text, line: Line, record: ViewRecord): Text {
+  let text = said;
+  const state = stateOf(line, record);
+  const isNamed = line.at === ROOT; // "New record" begins it
+  if (state === 'edited') text = editing.saidChanged(text);
+  else if (state === 'deleted') text = editing.saidDeleted(text);
+  else if (state === 'inserted' && !isNamed) text = editing.saidNew(text);
+  return record.kept && isFirstLine(line) ? editing.saidNoMatch(text) : text;
+}
+
 /** One sentence for a reader. Of the file, only data is in it: on one line, and cut. */
 function lineText(line: Line, lines: readonly Line[], record: ViewRecord | null): Text | null {
+  const text = plainText(line, lines, record);
+  return text && record ? withState(text, line, record) : text;
+}
+
+function plainText(line: Line, lines: readonly Line[], record: ViewRecord | null): Text | null {
   const { kind, text, reason, bytes } = line;
   // They show a sentence of their own.
   if (kind === 'waiting' || kind === 'more' || kind === 'syntax-error') {

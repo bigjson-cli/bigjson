@@ -1039,6 +1039,62 @@ describe('what a screen reader is told', () => {
     expect(await heard(shown, 'ArrowUp')).toMatch(new RegExp(`^Record, ${record?.key}(:|,) `));
   });
 
+  /** A deleted, a changed and a new record, and what `↓` says of each. */
+  async function withChanges() {
+    const shown = await show({ samples: [records(20)] });
+    const { session } = shown;
+    const container: [] = [];
+    const id = (row: number) => shown.line(row).id;
+    await session.changes.add({ kind: 'set', container, id: id(1), path: ['b'], text: '"y"' });
+    await session.changes.add({ kind: 'duplicate', container, id: id(3) });
+    await session.changes.add({ kind: 'delete', container, id: id(0) });
+    await until(() => shown.rows()[0]?.classList.contains('deleted') === true, 'the changes');
+    await settle();
+    const said = async (count: number) => {
+      const sentences: (string | null)[] = [];
+      for (let i = 0; i < count; i++) sentences.push(await heard(shown, 'ArrowDown'));
+      return sentences;
+    };
+    return { shown, session, said, id };
+  }
+
+  it('the state of a line is said', async () => {
+    const { shown, said } = await withChanges();
+    expect(await said(5)).toEqual([
+      'Record 1, folded, 3 keys, deleted',
+      'Record 2, folded, 3 keys, changed',
+      'Record 3, folded, 3 keys',
+      'Record 4, folded, 3 keys',
+      'New record, folded, 3 keys',
+    ]);
+    expect(await heard(shown, 'ArrowRight')).toBe('New record, unfolded, 3 keys');
+    expect(await said(4)).toEqual([
+      'n: 4, new record',
+      'b: "x", new record',
+      'c: null, new record',
+      'New record, end',
+    ]);
+  });
+
+  it('so is that of a line inside a changed record, and that it no longer matches', async () => {
+    const { shown, session, said, id } = await withChanges();
+    await goTo(shown, { number: 2 });
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 2, unfolded, 3 keys, changed');
+    expect(await said(4)).toEqual(['n: 2', 'b: "y", changed', 'c: null', 'Record 2, end']);
+    await goTo(shown, 'first');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded, 3 keys, deleted');
+    expect(await said(1)).toEqual(['n: 1, deleted']);
+
+    // What stays listed says that, too.
+    await session.setFilter('n == 2 or n == 9');
+    await settle();
+    await session.changes.add({ kind: 'set', container: [], id: id(0), path: ['n'], text: '7' });
+    await until(() => shown.host.querySelector('.stray') !== null, 'the words');
+    await settle();
+    expect(await heard(shown, 'ArrowUp')).toBe('Record 2, unfolded, 3 keys, changed, no longer matches');
+    expect(await heard(shown, 'ArrowDown')).toBe('n: 7, changed');
+  });
+
   it('values that are not here have a size or the state of their reading', async () => {
     const list = JSON.stringify(Array(3_000).fill(1));
     const shown = await show({ samples: [fileOf([list, '2'])] });

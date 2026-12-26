@@ -3,12 +3,15 @@
 // `data-act` marks what does something when it is clicked: see `dataview.ts`.
 // `data-path` marks the values of a record with their path, for the row actions.
 import { h, icon } from './dom.ts';
+import { h as shown } from './doors.ts';
 import { keyOf } from './folds.ts';
 import { formatBytes, formatCount, plural } from './format.ts';
 import { pathOf, ROOT, type Token, type TokenKind, tokensOf } from './jsontext.ts';
-import { type Action, closedTokens, type Line } from './lines.ts';
+import { type Action, closedTokens, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
 import type { LineOfMarks, Marks } from './marks.ts';
-import type { ViewRecord } from './protocol/index.ts';
+import type { RecordState, ViewRecord } from './protocol/index.ts';
+import type { Text } from './text.ts';
+import * as editing from './texts/editing.ts';
 
 /** Guides further to the right than this are outside every view. */
 const MOST_GUIDES = 100;
@@ -26,11 +29,15 @@ export function renderLine(
   wrap: boolean,
   marks: Marks | null = null,
 ): HTMLElement {
-  const isFirst = line.at === ROOT && !['close', 'more', 'waiting', 'syntax-error'].includes(line.kind);
+  const isFirst = isFirstLine(line);
   const row = h('div', { role: 'listitem' });
   row.className = `row k-${line.kind}`;
+  if (record?.state === 'deleted' && line.kind !== 'syntax-error') row.classList.add('deleted');
   row.append(gutter(line, record, isFirst), code(line, wrap, putter(marks)));
   if (line.reason !== undefined && line.kind === 'raw') row.append(h('span.why', {}, line.reason));
+  if (isFirst && record?.kept) {
+    row.append(shown('span.stray', { title: editing.staysListed }, editing.noLongerMatches));
+  }
   return row;
 }
 
@@ -50,8 +57,21 @@ export function numberText({ number, estimate }: ViewRecord): string {
 }
 
 function gutter(line: Line, record: ViewRecord | null, isFirst: boolean): HTMLElement {
-  const number = isFirst && record ? numberText(record) : '';
-  return h('div.gut', {}, h('span.num', {}, number), isFirst ? arrow(line) : null);
+  let number = '';
+  if (isFirst && record) number = isNewRecord(record) ? editing.newNumber : numberText(record);
+  return h('div.gut', {}, bar(line, record), h('span.num', {}, number), isFirst ? arrow(line) : null);
+}
+
+const BARS: Record<RecordState, Text> = {
+  edited: editing.barChanged,
+  inserted: editing.barNew,
+  deleted: editing.barDeleted,
+};
+
+/** Its colour alone would tell nothing to those who cannot see it. */
+function bar(line: Line, record: ViewRecord | null): HTMLElement | null {
+  const state = stateOf(line, record);
+  return state && shown(`i.bar.${state}`, { role: 'img', 'aria-label': BARS[state] });
 }
 
 function arrow(line: Line): HTMLElement {
