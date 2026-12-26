@@ -41,8 +41,9 @@ pub(super) struct Copying<'a> {
     at: u64,
     /// The change that was put in last.
     last: Option<Edit>,
-    /// All parts that were read, in their order. Those of bytes that are gone, too.
-    parts: Vec<Part>,
+    /// All parts that were read, in their order. Those of bytes that are gone, too. `None`:
+    /// nobody will read them again.
+    parts: Option<Vec<Part>>,
     /// Its key is another one for each save, so nobody can look for two texts with the same
     /// hash.
     hash: RandomState,
@@ -55,6 +56,7 @@ impl<'a> Copying<'a> {
         source: &'a SourceFile,
         edits: Box<dyn Edits + 'a>,
         wanted: &'a [u64],
+        is_read_again: bool,
     ) -> Result<Self, Error> {
         if !wanted.is_sorted() {
             return Err(Error::Fault);
@@ -67,7 +69,7 @@ impl<'a> Copying<'a> {
             records: Vec::new(),
             at: 0,
             last: None,
-            parts: Vec::new(),
+            parts: is_read_again.then(Vec::new),
             hash: RandomState::new(),
             buffer: Vec::new(),
         })
@@ -115,9 +117,9 @@ impl<'a> Copying<'a> {
     }
 
     /// Reads all that was copied once more. Other bytes than the first time are
-    /// [`Error::Changed`].
+    /// [`Error::Changed`], and [`Error::Fault`] when nobody has said that this will come.
     pub fn read_again(&mut self, new: &mut NewFile<'_>) -> Result<(), Error> {
-        for part in &self.parts {
+        for part in self.parts.as_ref().ok_or(Error::Fault)? {
             new.goes_on()?;
             self.buffer.resize(part.span.range().len(), 0);
             self.source.read_now(part.span.start, &mut self.buffer)?;
@@ -159,8 +161,10 @@ impl<'a> Copying<'a> {
         new.begin_to_write()?;
         self.buffer.resize(span.range().len(), 0);
         self.source.read_now(span.start, &mut self.buffer)?;
-        let hash = hash_of(&self.hash, &self.buffer);
-        self.parts.push(Part { span, hash });
+        if let Some(parts) = &mut self.parts {
+            let hash = hash_of(&self.hash, &self.buffer);
+            parts.push(Part { span, hash });
+        }
         Ok(())
     }
 

@@ -364,7 +364,8 @@ impl Work<'_> {
             watch,
             cancel,
         } = how;
-        let mut copy = Copying::new(source, edits, wanted)?;
+        // A look at a file that may not grow says all: it is the same, or it has changed.
+        let mut copy = Copying::new(source, edits, wanted, looks.can_excuse_a_time())?;
         steps.begin(SaveStep::Create)?;
         let made = target.begin().map_err(|error| match error {
             Error::Write { reason, .. } if follows && target::is_forbidden(&reason) => {

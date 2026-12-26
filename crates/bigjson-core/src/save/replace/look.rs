@@ -75,6 +75,12 @@ impl<'a> Looks<'a> {
         }
     }
 
+    /// Whether a look can find that the times have moved and call it no change. Then only the
+    /// bytes themselves tell whether they are the same.
+    pub fn can_excuse_a_time(&self) -> bool {
+        self.may_grow || self.path.is_none()
+    }
+
     /// Looks whether the file is still the one that was opened, and still in `state`, which
     /// an earlier look gave. Growth is no other state, if the file may grow.
     ///
