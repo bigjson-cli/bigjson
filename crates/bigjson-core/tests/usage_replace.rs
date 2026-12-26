@@ -568,6 +568,12 @@ fn the_progress_adds_up() {
     assert!(told.iter().all(|(bytes, all)| bytes <= all), "{told:?}");
     assert_eq!(told[0].1, 4_000_000);
     assert_eq!(told.last(), Some(&(size, size)));
+    // Or they thought that there would be more.
+    let mut last = (0, 0);
+    asked! { size: Some(2 * size), progress: &mut |bytes, all| last = (bytes, all) }
+        .save(&place.path, &place.open())
+        .expect("it is saved");
+    assert_eq!(last, (size, size));
 }
 
 #[test]
@@ -1197,6 +1203,36 @@ fn growth_excuses_nothing_that_comes_later() {
     let looks = looks.iter().filter(|step| **step == SaveStep::CompareAgain);
     assert_eq!(looks.count(), 11);
     assert_eq!(place.names(), ["a.jsonl"]);
+}
+
+/// A second reading takes as long as the first one, so it can be stopped, too.
+#[test]
+fn a_cancel_while_all_is_read_again() {
+    let place = Saved::new(some_file());
+    let watch = Before::each(|_, step| {
+        if step == SaveStep::Write(0) {
+            append(&place.path, "{}\n");
+        }
+        Ok(())
+    });
+    let cancel = Cancel::new();
+    let (mut last, mut again) = (0, 0);
+    let result = asked! {
+        watch: &watch,
+        may_grow: true,
+        cancel: cancel.clone(),
+        progress: &mut |bytes, _| {
+            again += usize::from(bytes == last);
+            last = bytes;
+            if again == 1 {
+                cancel.cancel();
+            }
+        },
+        last_moment: &mut || panic!("it goes on"),
+    }
+    .save(&place.path, &place.open());
+    assert_eq!(refused(result).code(), ErrorCode::Cancelled);
+    assert_eq!(again, 1);
 }
 
 /// Appends lines without a rest to the file that it has opened, until it is dropped.
