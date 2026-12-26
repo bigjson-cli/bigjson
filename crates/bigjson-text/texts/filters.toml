@@ -1,0 +1,199 @@
+# Why a filter does not compile.
+
+[expected_field_or_value]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "Expected a field or a value"
+
+[too_many_stage_patterns]
+kind = "error"
+code = "regex"
+where = "under the filter field, for a chain of stages"
+text = "These stages have more than {max:plain} regular expressions"
+
+[expected_field_path]
+kind = "error"
+code = "filter"
+where = "where the path of a field is typed"
+text = "Expected a field path such as user.email"
+
+[missing_quote]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "Missing closing quote"
+
+[bad_escape]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "This text has an escape that JSON does not allow"
+
+[missing_slash]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Missing closing "/"'
+
+[too_many_patterns]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = "This filter has more than {max:plain} regular expressions"
+
+[not_a_date_or_number]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract'
+
+[hyphen_in_name]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract'
+
+[unexpected]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unexpected "{sign}"'
+
+[missing]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Missing "{sign}"'
+
+[nested_too_deeply]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "This condition is nested too deeply"
+
+[unmatched_parenthesis]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'This ")" has no matching "("'
+
+[unknown_operator]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown operator "{source}".'
+
+[unknown_operator_meant]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown operator "{source}". Did you mean "{meant}"?'
+
+[expected_and_or_before]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected "and" or "or" before {source}'
+
+[expected_and_or_before_quoted]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected "and" or "or" before "{source}"'
+
+[needs_text_not_pattern]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{name}" needs text, use "matches" for a pattern'
+
+[matches_needs_pattern]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"matches" needs a pattern such as /time ?out/i'
+
+[expected_kind_after]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected a type or format after "{after}"'
+
+[unknown_type]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown type "{name}".'
+
+[unknown_type_meant]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown type "{name}". Did you mean "{meant}"?'
+
+[expected_list]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected a list such as ["a", "b"] after "in"'
+
+[expected_value_in_list]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "Expected a value in the list"
+
+[not_a_real_date]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{source}" is not a real date'
+
+[unknown_field]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown field "{source}". Use {known}'
+
+[expected_value_after]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected a value after "{before}"'
+
+[unknown_function]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown function "{source}".'
+
+[unknown_function_meant]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown function "{source}". Did you mean "{meant}"?'
+
+[function_signature]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{name}" is written {signature}'
+
+[needs_field_name]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{name}" needs a field name'
+
+[expected_field_name]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected a field name after "."'
+
+[expected_position]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "Expected a position such as [0], or [*]"
