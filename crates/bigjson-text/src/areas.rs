@@ -6,4 +6,5 @@ pub mod files;
 pub mod filters;
 pub mod json;
 pub mod paths;
+pub mod queries;
 pub mod terminal;

@@ -1,0 +1,67 @@
+# Why a query cannot be read or run.
+
+[missing_backquote]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Missing closing "`"'
+
+[missing_comment_end]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Missing closing "*/"'
+
+[text_ends_with_line]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'A text in quotes ends with its line. Write \n, or use backquotes'
+
+[missing_quote]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "Missing closing quote"
+
+[unknown_escape]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "This text has an escape that is not known"
+
+[missing_slash]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Missing closing "/"'
+
+[too_many_patterns]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "This query has more than {max:plain} regular expressions"
+
+[pattern_too_large]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "This regular expression is too large"
+
+[not_a_number]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = '"{run}" is not a number. Write it as JSON does: 1, 0.5, 1e3'
+
+[number_too_large]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = '"{number}" is too large for a number'
+
+[unexpected]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unexpected "{sign}"'

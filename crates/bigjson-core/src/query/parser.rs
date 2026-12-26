@@ -6,6 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use bigjson_text::Text;
+
 use super::hint::{
     Called, FUNCTIONS, FunctionKind, META, METHODS, MethodKind, hint, is_group, is_kept,
     is_statement, kinds,
@@ -161,7 +163,7 @@ impl<'a> Parser<'a> {
 
     fn fail_at<T>(&self, message: impl Into<String>, (start, end): (usize, usize)) -> Parsed<T> {
         Err(Box::new(Mistake {
-            message: message.into(),
+            message: Text::data(message.into()),
             start,
             end,
         }))

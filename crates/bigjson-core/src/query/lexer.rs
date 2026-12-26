@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use bigjson_text::Text;
+use bigjson_text::{Text, queries};
 use regex::Regex;
 
 use super::hint::is_keyword;
@@ -65,7 +65,7 @@ pub(super) struct Bad {
 /// A mistake in a text, in bytes.
 #[derive(Clone, Debug)]
 pub(super) struct Mistake {
-    pub(super) message: String,
+    pub(super) message: Text,
     pub(super) start: usize,
     pub(super) end: usize,
 }
@@ -82,7 +82,7 @@ impl Mistake {
     /// The error with its place in UTF-16 units.
     pub(super) fn into_error(self, text: &str) -> QueryError {
         QueryError {
-            message: Text::data(self.message),
+            message: self.message,
             span: Some(span(text, self.start, self.end)),
         }
     }
@@ -225,7 +225,7 @@ impl<'a> Lexer<'a> {
         if let Some(first) = outermost {
             self.at = self.tokens[first].start;
             self.tokens.truncate(first);
-            self.push_open("Missing closing \"`\"");
+            self.push_open(queries::MISSING_BACKQUOTE.clone());
         }
     }
 
@@ -255,18 +255,13 @@ impl<'a> Lexer<'a> {
     }
 
     /// Adds a literal that cannot be read. The mistake is the whole of it.
-    fn push_bad(&mut self, length: usize, message: impl Into<String>) {
+    fn push_bad(&mut self, length: usize, message: Text) {
         self.push_bad_part(length, message, (self.at, self.at + length));
     }
 
-    fn push_bad_part(
-        &mut self,
-        length: usize,
-        message: impl Into<String>,
-        (start, end): (usize, usize),
-    ) {
+    fn push_bad_part(&mut self, length: usize, message: Text, (start, end): (usize, usize)) {
         let mistake = Mistake {
-            message: message.into(),
+            message,
             start,
             end,
         };
@@ -279,9 +274,9 @@ impl<'a> Lexer<'a> {
     }
 
     /// Adds all the rest as something that is never closed.
-    fn push_open(&mut self, message: &str) {
+    fn push_open(&mut self, message: Text) {
         let mistake = Mistake {
-            message: message.to_owned(),
+            message,
             start: self.at,
             end: self.text.len(),
         };
@@ -306,7 +301,7 @@ impl<'a> Lexer<'a> {
             }
             '/' if rest.starts_with("/*") => match rest[2..].find("*/") {
                 Some(length) => self.push(length + "/**/".len(), Lexical::Comment),
-                None => self.push_open("Missing closing \"*/\""),
+                None => self.push_open(queries::MISSING_COMMENT_END.clone()),
             },
             '/' if !self.ends_a_value => self.read_pattern(),
             '0'..='9' => self.read_number(),
@@ -330,10 +325,10 @@ impl<'a> Lexer<'a> {
                 Err(escape) => self.push_bad_escape(at + 1, 1, escape),
             },
             TextEnd::Line(at) => {
-                let message = "A text in quotes ends with its line. Write \\n, or use backquotes";
+                let message = queries::TEXT_ENDS_WITH_LINE.clone();
                 self.push_bad(at, message);
             }
-            TextEnd::Nowhere => self.push_open("Missing closing quote"),
+            TextEnd::Nowhere => self.push_open(queries::MISSING_QUOTE.clone()),
         }
     }
 
@@ -341,7 +336,7 @@ impl<'a> Lexer<'a> {
     fn push_bad_escape(&mut self, length: usize, before: usize, escape: (usize, usize)) {
         let from = self.at + before;
         let place = (from + escape.0, from + escape.1);
-        self.push_bad_part(length, "This text has an escape that is not known", place);
+        self.push_bad_part(length, queries::UNKNOWN_ESCAPE.clone(), place);
     }
 
     /// The characters of a template up to its end or the next `${`, and that `${`.
@@ -397,7 +392,7 @@ impl<'a> Lexer<'a> {
     fn read_pattern(&mut self) {
         let rest = self.rest();
         let Some(body) = pattern_length(rest) else {
-            self.push_open("Missing closing \"/\"");
+            self.push_open(queries::MISSING_SLASH.clone());
             return;
         };
         let flags = rest[body..].bytes();
@@ -408,14 +403,13 @@ impl<'a> Lexer<'a> {
             return;
         }
         let read = if self.patterns > QUERY_PATTERNS_MAX {
-            Err(format!(
-                "This query has more than {QUERY_PATTERNS_MAX} regular expressions"
-            ))
+            Err(queries::too_many_patterns(QUERY_PATTERNS_MAX as u64))
         } else if (body - 2) as u64 > QUERY_PATTERN_MAX_BYTES {
             // To read such a one can take more than a gigabyte.
-            Err("This regular expression is too large".to_owned())
+            Err(queries::PATTERN_TOO_LARGE.clone())
         } else {
-            Pattern::new(&rest[1..body - 1], &rest[body..length])
+            // `pattern.rs` gives its sentences as a `String` until l3c has moved them.
+            Pattern::new(&rest[1..body - 1], &rest[body..length]).map_err(Text::data)
         };
         match read {
             Ok(pattern) => self.push(length, Lexical::Pattern(pattern)),
@@ -433,7 +427,7 @@ impl<'a> Lexer<'a> {
         let number = NUMBER.find(rest).map_or("", |number| number.as_str());
         if let Some(more) = NUMBER_RUN.find(&rest[number.len()..]) {
             let run = &rest[..number.len() + more.len()];
-            let message = format!("\"{run}\" is not a number. Write it as JSON does: 1, 0.5, 1e3");
+            let message = queries::not_a_number(run);
             self.push_bad(run.len(), message);
             return;
         }
@@ -441,10 +435,7 @@ impl<'a> Lexer<'a> {
         if value.as_double().is_finite() {
             self.push(number.len(), Lexical::Number(value));
         } else {
-            self.push_bad(
-                number.len(),
-                format!("\"{number}\" is too large for a number"),
-            );
+            self.push_bad(number.len(), queries::number_too_large(number));
         }
     }
 
@@ -456,7 +447,7 @@ impl<'a> Lexer<'a> {
         else {
             let bad = Bad {
                 mistake: Mistake {
-                    message: format!("Unexpected \"{first}\""),
+                    message: queries::unexpected(first),
                     start: self.at,
                     end: self.at + first.len_utf8(),
                 },
@@ -679,7 +670,7 @@ mod tests {
     /// The message and the place of the first mistake.
     fn mistake(text: &str) -> (String, usize, usize) {
         let mistake = Mistake::first(&tokens(text)).unwrap_or_else(|| panic!("{text} is right"));
-        (mistake.message, mistake.start, mistake.end)
+        (String::from(mistake.message), mistake.start, mistake.end)
     }
 
     #[test]
