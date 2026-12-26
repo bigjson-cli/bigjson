@@ -8,4 +8,5 @@ pub mod files;
 pub mod filter_bar;
 pub mod json;
 pub mod paths;
+pub mod status_bar;
 pub mod terminal;

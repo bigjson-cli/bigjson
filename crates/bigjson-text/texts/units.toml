@@ -2,3 +2,4 @@
 file = { one = "file", other = "files" }
 record = { one = "record", other = "records" }
 match = { one = "match", other = "matches" }
+member = { one = "member", other = "members" }

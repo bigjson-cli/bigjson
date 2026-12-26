@@ -1,0 +1,113 @@
+# The status bar, and "Go to".
+
+[stopped_at]
+kind = "status"
+text = "counting stopped at {share:percent0}"
+
+[counting]
+kind = "status"
+text = "counting… {percent:plain}%"
+
+[matches]
+kind = "status"
+text = "{count:number} match"
+
+[counted_in]
+kind = "status"
+text = "counted in {elapsed:seconds}"
+
+[too_large]
+kind = "status"
+text = "{count:record} too large to test"
+
+[unmarked]
+kind = "status"
+text = "Matches of the pattern are not marked"
+
+[records]
+kind = "status"
+text = "{count:record}"
+
+[members]
+kind = "status"
+text = "{count:member}"
+
+[indexing_percent]
+kind = "status"
+text = "indexing {percent:plain}%"
+
+[indexed]
+kind = "status"
+text = "indexed"
+
+[indexing]
+kind = "status"
+text = "indexing"
+
+[record_at]
+kind = "status"
+text = "record {number:number} · {share:percent}"
+
+[member_at]
+kind = "status"
+text = "member {number:number} · {share:percent}"
+
+[record_about]
+kind = "status"
+text = "record ≈{number:number} · {share:percent}"
+
+[member_about]
+kind = "status"
+text = "member ≈{number:number} · {share:percent}"
+
+[looking_for]
+kind = "status"
+text = "Looking for record {number:number}…"
+
+[index_mark]
+kind = "status"
+text = "· index"
+
+[from_indexes]
+kind = "hint"
+text = "Answered from indexes"
+
+[from_index_on]
+kind = "hint"
+text = "Answered from the index on {fields}"
+
+[from_indexes_on]
+kind = "hint"
+text = "Answered from the indexes on {fields}"
+
+[index_field]
+kind = "action"
+text = "Index {field}"
+
+[index_fields]
+kind = "action"
+text = "Index {count:plain} fields"
+
+[go_placeholder]
+kind = "placeholder"
+text = "1204331, 60%, first or last"
+
+[go_to_record]
+kind = "reader"
+text = "Go to record"
+
+[go_hint]
+kind = "hint"
+text = "A record number, a percentage, first or last"
+
+[go_hint_up_to]
+kind = "hint"
+text = "A record number up to {count:number}, a percentage, first or last"
+
+[go_bad]
+kind = "error"
+text = "Enter a number, a percentage, first or last"
+
+[go_to]
+kind = "reader"
+text = "Go to"
