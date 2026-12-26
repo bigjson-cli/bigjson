@@ -6,17 +6,21 @@ mod support;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
-use bigjson::server::testing::Hooks;
+use bigjson::cli;
+use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
 use serde_json::json;
 use support::PATIENCE;
 use support::program::Program;
-use support::server::{Place, is_empty, numbered_lines, saved_file, wait_until};
+use support::server::{
+    LINES_PER_CHUNK, OpenAtEnd, Place, chunks_of_lines, is_empty, numbered_lines, saved_file,
+    wait_until,
+};
 
 /// Works for more than a second on each line of [`slow_lines`], and gives nothing.
 const SLOW: &str = "$.map(r => r.map(x => r.map(y => r.map(z => 1).length).length).length)";
@@ -1042,6 +1046,86 @@ fn a_record_that_is_too_large_to_be_tested_is_told() {
             let said = "Wrote 2 records. Left out 1 that is too large or took too much work: \
                         it is record 2.";
             assert_eq!(ended.done(said), read(&server.place, "page"));
+        }
+    }
+}
+
+/// Set for a test program that is itself the export: see [`held_export`].
+const HELD_EXPORT: &str = "BIGJSON_TEST_HELD_EXPORT";
+
+/// The arguments of the export, one on each line. The first one is the file.
+fn held_arguments() -> Option<Vec<String>> {
+    let lines = std::env::var(HELD_EXPORT).ok()?;
+    Some(lines.lines().map(str::to_owned).collect())
+}
+
+/// `bigjson export` with its index held at a gate: `test` in a process of its own, which
+/// calls [`be_a_held_export`].
+fn held_export(place: &Place, test: &str, args: &[&str]) -> Ended {
+    let program = std::env::current_exe().expect("this program");
+    let mut command = at(place, Command::new(program));
+    command.args(["--exact", test, "--nocapture"]);
+    start(command.env(HELD_EXPORT, args.join("\n"))).end()
+}
+
+/// The records of a document are found by its index, so that goes on as soon as the export
+/// waits for it: it has begun its new file, and the index is at the gate. Lines are found
+/// without an index, so theirs is held to the end.
+fn be_a_held_export(args: &[String]) {
+    let words = ["bigjson", "export"].map(str::to_owned);
+    let words = words.iter().chain(args).map(Into::into);
+    let Ok(cli::Command::Export(options)) = cli::Command::try_from_words(words) else {
+        panic!("the words are right");
+    };
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let is_document = args[0].ends_with(".json");
+    let opener = is_document.then(|| {
+        let gate = gate.clone();
+        std::thread::spawn(move || {
+            let opened = OpenAtEnd(gate);
+            wait_until("the export and its index", || {
+                let is_begun = |name: &String| name.ends_with(".tmp");
+                opened.0.waiting() == 1 && names(Path::new(".")).iter().any(is_begun)
+            });
+        })
+    });
+    assert_eq!(bigjson::run_export_with(options, hooks), ExitCode::SUCCESS);
+    if let Some(opener) = opener {
+        opener.join().expect("the index was held");
+    }
+}
+
+/// The chunks after the first one are read before anybody has counted the records in front
+/// of them.
+#[test]
+fn line_numbers_wait_for_the_index() {
+    if let Some(args) = held_arguments() {
+        return be_a_held_export(&args);
+    }
+    let place = Place::new();
+    let lines = chunks_of_lines(6);
+    let count = 6 * LINES_PER_CHUNK;
+    place.write("a.jsonl", &lines);
+    let text = str::from_utf8(&lines).expect("it is UTF-8");
+    let items = text.trim_end().replace('\n', ",");
+    place.write("a.json", format!("[{items}]"));
+    for file in ["a.jsonl", "a.json"] {
+        for (filter, step) in [("", 1), ("$line % 2 == 0", 2)] {
+            let query = "$.map(r => [$line, r.n])";
+            let args = [file, "--filter", filter, "--query", query];
+            let args = [&args[..], &["--overwrite", "-o", "b.jsonl"]].concat();
+            let ended = held_export(&place, "line_numbers_wait_for_the_index", &args);
+            let what = format!("{file} {filter:?}: {}", ended.errors);
+            assert_eq!(ended.code, Some(0), "{what}");
+            let said = format!("Wrote {} records.", count / step);
+            assert_eq!(ended.errors.trim_end(), said, "{what}");
+            let numbers = (step..=count).step_by(step);
+            let expected: String = numbers.map(|n| format!("[{n},{n}]\n")).collect();
+            assert_eq!(read(&place, "b.jsonl"), expected, "{what}");
         }
     }
 }

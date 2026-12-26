@@ -80,12 +80,19 @@ const MARK: &[u8] = "\u{feff}".as_bytes();
 /// `bigjson export`. Gives the code for the end of the program.
 #[must_use]
 pub fn run_export(options: ExportOptions) -> ExitCode {
+    run_export_with(options, Hooks::default())
+}
+
+/// The same with what a test changes. In a process of its own: an export changes what the
+/// whole process does with signals and panics.
+#[must_use]
+pub fn run_export_with(options: ExportOptions, hooks: Hooks) -> ExitCode {
     hide_panics();
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(error) => return cannot_start(&error),
     };
-    let code = runtime.block_on(run(options));
+    let code = runtime.block_on(run(options, hooks));
     runtime.shutdown_timeout(END_TIME_MAX);
     code
 }
@@ -222,7 +229,7 @@ struct Shared {
     progress: Progress,
 }
 
-async fn run(options: ExportOptions) -> ExitCode {
+async fn run(options: ExportOptions, hooks: Hooks) -> ExitCode {
     // First, so that no signal ends the program without the cleaning.
     let mut interrupts = match Interrupts::listen() {
         Ok(interrupts) => interrupts,
@@ -235,7 +242,7 @@ async fn run(options: ExportOptions) -> ExitCode {
     };
     let is_file = options.out.is_some();
     let (ended, left) = {
-        let mut export = pin!(export(options, &shared, &copy.0));
+        let mut export = pin!(export(options, hooks, &shared, &copy.0));
         tokio::select! {
             biased;
             ended = &mut export => (Some(ended), None),
@@ -432,7 +439,12 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// All of it. Dropped by a signal, unless the writing has begun.
-async fn export(options: ExportOptions, shared: &Shared, copy: &Place) -> Result<Done, Refused> {
+async fn export(
+    options: ExportOptions,
+    hooks: Hooks,
+    shared: &Shared,
+    copy: &Place,
+) -> Result<Done, Refused> {
     // What is wrong with the words is told before any file is looked at.
     let names = options.container.as_deref().map(names_of).transpose()?;
     let names = names.unwrap_or_default();
@@ -464,7 +476,7 @@ async fn export(options: ExportOptions, shared: &Shared, copy: &Place) -> Result
     let hooks = Hooks {
         // Nobody has to be told while the file changes: see `is_unchanged`.
         no_watcher: true,
-        ..Hooks::default()
+        ..hooks
     };
     let files = Files::new(
         folders.clone(),

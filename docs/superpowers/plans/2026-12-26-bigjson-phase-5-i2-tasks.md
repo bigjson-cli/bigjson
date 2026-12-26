@@ -26,9 +26,9 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 
 ### 2. Line numbers (`src/export/command.rs`, `src/lib.rs`, `tests/export_command.rs`)
 
-- [ ] `line_numbers_wait_for_the_index`: `$line` in the query, and in the filter too. Lines in six chunks with the index held to the end; a document whose index is let go when the export has begun to write → every number is right
-- [ ] It fails when the core does not wait for the number of a chunk (`needs_number` in `save/ordered.rs` taken out by hand)
-- [ ] Commit `test: hold that line numbers wait for the index`
+- [x] `line_numbers_wait_for_the_index`: `$line` in the query, and in the filter too. Lines in six chunks with the index held to the end; a document whose index is let go when the export has begun to write → every number is right
+- [x] It fails when the core does not wait for the number of a chunk (`needs_number` in `save/ordered.rs` taken out by hand)
+- [x] Commit `test: hold that line numbers wait for the index`
 
 ### 3. `nohup` (`src/server/program.rs`, `src/export/command.rs`, `tests/export_command.rs`)
 
