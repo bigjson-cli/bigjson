@@ -629,6 +629,8 @@ fn code(text: &str) -> Result<(u32, usize), usize> {
 mod tests {
     use proptest::prelude::*;
 
+    use bigjson_text::filters;
+
     use super::*;
 
     /// A token as `kind:text`, with the value where it differs from the text.
@@ -899,8 +901,7 @@ mod tests {
             ("\"a\\\r\nb", line.clone(), "\"a\\", Some("word:b")),
             (
                 "/(/ / b",
-                // The words of `pattern.rs`, which l3c moves.
-                Text::data("This regular expression is not valid"),
+                filters::PATTERN_NOT_VALID.clone(),
                 "/(/",
                 Some("word:b"),
             ),
@@ -970,9 +971,12 @@ mod tests {
         let text = "/a/, /(/, /b/, /(/g, `${/c/}`, /d/";
         assert_eq!(
             all(text, &tokens(text)),
-            "pattern:/a/ symbol:, bad:/(/|/(/|This regular expression is not valid symbol:, \
-             left:/b/ symbol:, left:/(/g symbol:, characters:` symbol:${ left:/c/ symbol:} \
-             characters:` symbol:, left:/d/"
+            format!(
+                "pattern:/a/ symbol:, bad:/(/|/(/|{} symbol:, left:/b/ symbol:, left:/(/g \
+                 symbol:, characters:` symbol:${{ left:/c/ symbol:}} characters:` symbol:, \
+                 left:/d/",
+                filters::PATTERN_NOT_VALID.as_str()
+            )
         );
         // Another mistake stops nothing: there the rest still gets its colours.
         assert_eq!(

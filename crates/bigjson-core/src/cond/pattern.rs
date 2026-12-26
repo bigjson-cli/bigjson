@@ -248,7 +248,7 @@ mod tests {
         assert_eq!(COMPILED.get() - compiled, 1, "the first one only");
         assert_eq!(
             (error.to_string(), error.span()),
-            ("This regular expression is too large".to_owned(), span)
+            (filters::PATTERN_TOO_LARGE.to_string(), span)
         );
 
         // As one of several stages, where the spans count in its own text.

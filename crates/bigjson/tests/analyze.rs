@@ -80,7 +80,7 @@ fn an_error_has_its_place() {
     assert_eq!(
         answer["error"],
         json!({
-            "start": 10, "end": 17, "message": "Look-around such as (?=…) is not supported",
+            "start": 10, "end": 17, "message": filters::LOOK_AROUND.as_str(),
         })
     );
 }
