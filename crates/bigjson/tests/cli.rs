@@ -1,12 +1,14 @@
 //! The command line of section 13 of the design spec.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr};
 use std::process;
 
 use bigjson::cli::{Command, ExportOptions, Input, Options, Source, Sources};
 use bigjson::protocol::{ExportFormat, FileKind};
-use clap::Parser;
+use bigjson_text::terminal;
+use clap::{CommandFactory, Parser};
 
 /// `_` stands for a blank in an argument.
 fn read(arguments: &str) -> Result<Options, clap::Error> {
@@ -434,10 +436,7 @@ fn the_help_tells_of_the_command() {
         let text = help.to_string();
         assert_eq!(
             text.trim_end().lines().last(),
-            Some(
-                "bigjson export writes records to a file or to standard output. \
-                 See bigjson export --help."
-            )
+            Some(terminal::AFTER_HELP.as_str())
         );
 
         let help = export(&[form]).expect_err("help is not a set of options");
@@ -484,7 +483,7 @@ fn a_text_that_begins_with_a_dash_is_joined() {
         let error = export(&["a", option, text]).expect_err("it looks like an option");
         assert_eq!(error.exit_code(), 2);
         let told = error.to_string();
-        let tip = format!("tip: a text that begins with - is joined to its option: {option}='…'");
+        let tip = format!("tip: {}", terminal::joined_to_option(option));
         assert!(told.contains(&tip), "{told}");
         // The tip of clap, which does not help here.
         assert!(!told.contains("-- -"), "{told}");
@@ -569,4 +568,98 @@ fn the_program_knows_the_command() {
     let (code, out, err) = run(&["export"]);
     assert_eq!((code, out.as_str()), (Some(2), ""));
     assert!(err.contains("Usage: bigjson export "), "{err}");
+}
+
+/// Every help text of a command, of its options and of their values.
+fn helps(command: &mut clap::Command) -> Vec<String> {
+    command.build();
+    let mut found: Vec<Option<&clap::builder::StyledStr>> = vec![
+        command.get_about(),
+        command.get_long_about(),
+        command.get_before_help(),
+        command.get_before_long_help(),
+        command.get_after_help(),
+        command.get_after_long_help(),
+    ];
+    for argument in command.get_arguments() {
+        found.extend([argument.get_help(), argument.get_long_help()]);
+    }
+    let mut found: Vec<String> = found
+        .into_iter()
+        .flatten()
+        .map(ToString::to_string)
+        .collect();
+    for argument in command.get_arguments() {
+        let values = argument.get_possible_values();
+        let helps = values
+            .iter()
+            .filter_map(clap::builder::PossibleValue::get_help);
+        found.extend(helps.map(ToString::to_string));
+    }
+    found
+}
+
+#[test]
+fn every_help_text_is_in_the_catalogue() {
+    // The words that clap adds itself.
+    let of_clap = [
+        "Print help",
+        "Print help (see more with '--help')",
+        "Print help (see a summary with '-h')",
+        "Print version",
+    ];
+    let messages = [
+        &terminal::PORT,
+        &terminal::ABOUT,
+        &terminal::AFTER_HELP,
+        &terminal::HELP_HOST,
+        &terminal::HELP_NO_OPEN,
+        &terminal::HELP_READ_ONLY,
+        &terminal::HELP_ROOT,
+        &terminal::HELP_KIND_OF_FILES,
+        &terminal::HELP_NO_CACHE,
+        &terminal::HELP_CLEAR_CACHE,
+        &terminal::HELP_SESSION,
+        &terminal::HELP_SESSION_DIR,
+        &terminal::HELP_SESSIONS,
+        &terminal::HELP_VERBOSE,
+        &terminal::EXPORT_ABOUT,
+        &terminal::HELP_FILE,
+        &terminal::HELP_FILTER,
+        &terminal::HELP_QUERY,
+        &terminal::HELP_QUERY_FILE,
+        &terminal::HELP_FORMAT,
+        &terminal::HELP_MISSING,
+        &terminal::HELP_NO_GUARD,
+        &terminal::HELP_EXCEL,
+        &terminal::HELP_IN,
+        &terminal::HELP_OUT,
+        &terminal::HELP_OVERWRITE,
+        &terminal::HELP_KIND_OF_FILE,
+        &terminal::HELP_INPUT_DATA,
+        &terminal::HELP_INPUT_PATHS,
+        &terminal::HELP_INPUT_PATHS0,
+        &terminal::HELP_FILES,
+        &terminal::HELP_FROM_FILE,
+        &terminal::HELP_FROM_DIR,
+        &terminal::HELP_RECURSIVE,
+        &terminal::HELP_FROM_PIPE,
+        &terminal::HELP_YES,
+    ];
+    let mut shown = BTreeSet::new();
+    for mut command in [Options::command(), ExportOptions::command()] {
+        for help in helps(&mut command) {
+            if !of_clap.contains(&help.as_str()) {
+                assert!(
+                    messages.iter().any(|message| message.as_str() == help),
+                    "not in the catalogue: {help}"
+                );
+                shown.insert(help);
+            }
+        }
+    }
+    // And no message of `--help` is left over.
+    for message in messages {
+        assert!(shown.contains(message.as_str()), "not shown: {message}");
+    }
 }
