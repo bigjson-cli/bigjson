@@ -732,6 +732,10 @@ fn a_change_from_before_the_answer_is_refused() {
             (tab.send("view.open", view), early)
         };
         let [(_, view_gate), (_, change_gate)] = &gates;
+        // One that comes later than the answer cannot be told from one that rests on it.
+        wait_until("both requests", || {
+            view_gate.waiting() + change_gate.waiting() == 2
+        });
         view_gate.open();
         assert_eq!(tab.answer(view).get("code"), None);
         change_gate.open();
