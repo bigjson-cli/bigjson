@@ -1,0 +1,6 @@
+# The menu `Bulk edit` and its dialogs.
+
+[bulk_edit]
+kind = "action"
+where = "the button beside `Export…`, which opens a menu"
+text = "Bulk edit"

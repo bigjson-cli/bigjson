@@ -1,6 +1,6 @@
-// Numbers of the design spec that `hello` does not send. The names are those of
+// Numbers of the design spec that the page needs. The names are those of
 // `crates/bigjson-core/src/limits.rs`, and a test compares the values. Times are
-// in milliseconds.
+// in milliseconds. What `hello` sends is not here, except for the two texts of a change.
 
 /** The next window is asked for when fewer than this many screens of records are left on a side. */
 export const UI_PREFETCH_SCREENS = 2;
@@ -24,3 +24,9 @@ export const SESSION_VIEW_INTERVAL = 5_000;
 export const SESSION_PLACES_MAX = 20;
 /** Longest text of a query, in bytes. */
 export const QUERY_MAX_BYTES = 256 * 1024;
+/** Longest JSON text or name in a change, in bytes, except for a duplicate: `rawEdit` of `hello`. */
+export const CHANGE_TEXT_MAX_BYTES = 1024 * 1024;
+/** Largest record that can be duplicated, in bytes: `duplicate` of `hello`. */
+export const DUPLICATE_MAX_BYTES = 16 * 1024 * 1024;
+/** Most changes in an answer to `change.list`, the newest ones. */
+export const CHANGE_LIST_MAX = 1_000;

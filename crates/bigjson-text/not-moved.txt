@@ -77,7 +77,7 @@
 2 web/src/dom.ts
 1 web/src/files.ts
 39 web/src/help.ts
-55 web/src/indexpanel.ts
+54 web/src/indexpanel.ts
 52 web/src/layout.ts
 2 web/src/lines.ts
 14 web/src/openfiles.ts
