@@ -551,6 +551,8 @@ export class Changes {
     if (this.#edited) this.#edited.editor = null;
     this.#edited = place;
     place.editor = { id, isNew, text };
+    // Another tab can save at any moment, and only the server can say where the record is then.
+    this.#host.hint(place.file);
     this.#host.changed(place.file);
   }
 

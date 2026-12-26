@@ -1315,6 +1315,14 @@ describe('saved while an editor is open', () => {
     changes.closeEditor();
     expect(notices).toHaveLength(1);
   });
+  it('the server knows of its record at once', async () => {
+    const page = await showAt200();
+    const { changes, backend, viewId } = page;
+    const hints = () => backend.requests('view.hint').filter(({ view }) => view === viewId);
+    changes.openEditor(idAt(page, 202), 'typed', false);
+    // Another tab can save a small file before anything is told, and nobody scrolls here.
+    expect(hints().at(-1)?.keep).toContain(idAt(page, 202));
+  });
   it('of a new record at the start', async () => {
     const page = await showAt200();
     const { changes, one, viewId, progress, notices } = page;
