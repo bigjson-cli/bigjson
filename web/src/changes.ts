@@ -1,20 +1,25 @@
 // The pending changes of the open files as this tab knows them, and what the user can do
 // with them. The server has them; all tabs share them.
-import type { Client, RequestError } from './client.ts';
+import { type Client, RequestError } from './client.ts';
+import { h } from './dom.ts';
 import type { FileTab, LineRef, Place, TabFile, TabPlace } from './files.ts';
 import type {
   BulkAction,
   BulkPreviewAnswer,
   Change,
   ChangeEntry,
+  ChangeListAnswer,
   ChangesUpdated,
   ContainerPath,
   FileId,
+  OpenFile,
   RecordId,
   Anchor as SavedAnchor,
   SaveProgress,
   ValuePath,
 } from './protocol/index.ts';
+import * as editing from './texts/editing.ts';
+import type { Op } from './transport.ts';
 
 /** What is known of the pending changes of a file. */
 export interface Pending {
@@ -49,6 +54,7 @@ export interface ChangeHost {
   readonly client: Client;
   readonly active: TabFile | null;
   readonly place: TabPlace | null;
+  readonly files: readonly TabFile[];
   fileOf(id: FileId): TabFile | null;
   /**
    * Records are other ones now: `touched` of them, or `null` for any. What the caches of the
@@ -57,78 +63,552 @@ export interface ChangeHost {
   refresh(file: TabFile, rev: number, touched: readonly RecordId[] | null, pin?: LineRef): void;
   /** The file was saved: its places have new ids. The views are gone. */
   moveTo(file: TabFile, anchors: readonly SavedAnchor[]): void;
+  /** Tells the server now what each view of the file shows, and which records are to be kept. */
+  hint(file: TabFile): void;
   /** Topic `changes`: the pending changes, the editor, a save. */
   changed(file: TabFile): void;
   tell(message: string): void;
 }
 
-/** What the page can do with changes. None of these rejects, unless it says so. */
+const asError = (error: unknown): RequestError =>
+  error instanceof RequestError ? error : new RequestError('internal', String(error));
+
+/** A save that this tab has asked for. */
+interface Saving {
+  readonly stop: AbortController;
+  /** The event of its end was here, and has led the places on. */
+  isMoved: boolean;
+  moved(): void;
+  /** An event has told of a save that runs. It can be that of another tab. */
+  isTold: boolean;
+}
+
+/** `save.progress` follows the answer at once. If none has come for so many milliseconds, none will. */
+const EVENT_PATIENCE = 5_000;
+
+/** The requests that take back, or bring back, what was changed. */
+type Step = Extract<Op, 'change.undo' | 'change.redo' | 'change.discard' | 'change.revert'>;
+
+/**
+ * What the page can do with changes. None of these rejects, unless it says so.
+ *
+ * The server numbers each change state of a file: `rev`. An answer, its event, and the events of
+ * other tabs can come in any order, so of all numbers those of the highest `rev` count, and
+ * nothing is guessed from an answer. Only which records are others now, each event says for itself.
+ */
 export class Changes {
   readonly #host: ChangeHost;
+  /** The changes of this tab that the server has not answered. */
+  readonly #running = new WeakMap<TabFile, Set<Promise<unknown>>>();
+  /** A change of this tab was made, and its event is not there yet: the numbers are behind. */
+  readonly #isBehind = new WeakSet<TabFile>();
+  /** The line that keeps its place when the event of the newest change of this tab comes. */
+  readonly #pins = new WeakMap<TabFile, { line: LineRef; isAnswered: boolean }>();
+  /** Files whose changes were asked for without a user who wants to see them. */
+  readonly #asked = new WeakSet<TabFile>();
+  readonly #lists = new WeakMap<TabFile, Promise<void>>();
+  /** Another one after each save and reload: an answer to a question from before says nothing now. */
+  readonly #eras = new WeakMap<TabFile, symbol>();
+  /** So many entries were there when they were listed last. */
+  readonly #listed = new WeakMap<TabFile, number>();
+  readonly #saves = new WeakMap<TabFile, Saving>();
+  /** The answer to a save has led on the places of these views, and its event is still to come. */
+  readonly #moved = new WeakMap<TabFile, string>();
+  #preview: AbortController | null = null;
+  /** The place that has the editor. */
+  #edited: TabPlace | null = null;
 
   constructor(host: ChangeHost) {
     this.#host = host;
+    host.client.onState((state) => {
+      if (state === 'open') return;
+      // What becomes of a save, no event tells here any more.
+      for (const file of host.files) {
+        this.#moved.delete(file);
+        if (file.pending.saving !== null) this.#setSaving(file, null);
+      }
+      const isLost = state === 'stopped' && host.files.some(({ pending }) => pending.count > 0);
+      if (isLost) host.tell(editing.changesLost);
+    });
   }
 
+  // ------------------------------------------------------- what the server tells
+
   /** `changes.updated`. */
-  take(_event: ChangesUpdated): void {}
+  take(event: ChangesUpdated): void {
+    const file = this.#host.fileOf(event.file);
+    if (!file) return;
+    const { rev, count, undoable, redoable, touched } = event;
+    this.#isBehind.delete(file);
+    file.isPendingKnown = true;
+    if (rev > file.pending.rev) {
+      file.pending = { ...file.pending, rev, count, undoable, redoable, entries: null, older: 0 };
+    }
+    const pin = this.#pins.get(file);
+    if (pin?.isAnswered) this.#pins.delete(file);
+    // Also when a list has told the numbers already: it does not say which records are others.
+    this.#host.refresh(file, rev, touched, pin?.line);
+    this.#host.changed(file);
+  }
 
   /** `save.progress`. */
-  progress(_event: SaveProgress): void {}
+  progress(event: SaveProgress): void {
+    const file = this.#host.fileOf(event.file);
+    if (!file) return;
+    const { written, total, done, failed, anchors } = event;
+    const own = this.#saves.get(file);
+    const moved = this.#moved.get(file);
+    if (done) this.#moved.delete(file);
+    if (!done) {
+      // Who saves in another tab does not know what this one shows.
+      if (file.pending.saving === null) this.#host.hint(file);
+      if (own) own.isTold = true;
+      this.#setSaving(file, total > 0 ? Math.min(1, written / total) : 0);
+    } else if (failed) {
+      this.#setSaving(file, null);
+    } else if (moved === viewsIn(anchors)) {
+      // The answer was here before. What came between them is from before the save.
+      this.#forgetAll(file);
+      this.#host.changed(file);
+    } else {
+      this.#saved(file, anchors ?? []);
+      if (own) own.isMoved = true;
+      own?.moved();
+    }
+  }
+
+  /** The new file is there. At once: whatever is asked for with an old id leads to another record. */
+  #saved(file: TabFile, anchors: readonly SavedAnchor[]): void {
+    this.#forgetAll(file);
+    this.#host.moveTo(file, anchors);
+    this.#host.changed(file);
+  }
+
+  /** Nobody tells the state after a save or a reload. It is above all that was heard until now. */
+  #forgetAll(file: TabFile): void {
+    file.pending = { ...NOTHING_PENDING, rev: file.pending.rev };
+    file.isPendingKnown = true;
+    this.#eras.set(file, Symbol('era'));
+    this.#isBehind.delete(file);
+    this.#pins.delete(file);
+    this.#listed.delete(file);
+  }
+
+  /**
+   * After a lost connection: what is pending has to be asked for again. Whether the file may have
+   * been saved meanwhile. `before` and `count`: what was known of it.
+   */
+  isOther(file: TabFile, before: OpenFile, count: number): boolean {
+    const { pending, info } = file;
+    file.pending = { ...pending, count: info.pending, entries: null, older: 0 };
+    return count > 0 && (info.pending === 0 || info.size !== before.size);
+  }
+
+  #setSaving(file: TabFile, saving: number | null): void {
+    file.pending = { ...file.pending, saving };
+    this.#host.changed(file);
+  }
 
   /** Asks what is pending, when a file is shown whose changes this tab has not heard of. */
-  async load(_file: TabFile): Promise<void> {}
+  async load(file: TabFile): Promise<void> {
+    if (file.isPendingKnown || file.info.pending === 0) return;
+    await this.#ask(file);
+  }
+
+  /**
+   * The list of files was told. It can say that another tab has saved or read a file again: no
+   * event tells that its changes are gone.
+   */
+  check(file: TabFile): void {
+    if (!file.isPendingKnown || (file.info.pending === 0) === (file.pending.count === 0)) return;
+    this.#askAnew(file);
+  }
+
+  /** The file was read again, and its changes are gone. `rev`: the state before that was asked for. */
+  forget(file: TabFile, rev: number): void {
+    if (file.pending.rev === rev) {
+      this.#forgetAll(file);
+      this.#host.changed(file);
+    } else {
+      // Another tab has made one meanwhile, before that or after it.
+      this.#askAnew(file);
+    }
+  }
+
+  /** What was told until now, or is on its way, is from before a save or a reload. */
+  #askAnew(file: TabFile): void {
+    file.isPendingKnown = false;
+    this.#eras.set(file, Symbol('era'));
+    void this.#ask(file);
+  }
+
+  /** Until an event tells it. What fails here is asked for again when somebody looks the next time. */
+  async #ask(file: TabFile): Promise<void> {
+    if (this.#asked.has(file)) return; // what it is told belongs to the newest era
+    this.#asked.add(file);
+    await this.#list(file, 1, () => !file.isPendingKnown).catch(() => {});
+    this.#asked.delete(file);
+  }
+
+  // ----------------------------------------------------------------- the actions
 
   /** Whether the record can be edited now. Tells the reason when not. */
-  mayEdit(_id: RecordId): boolean {
-    return this.#host.place !== null && false;
+  mayEdit(id: RecordId): boolean {
+    const { place } = this.#host;
+    if (!place || !this.#mayChange(place.file)) return false;
+    const record = place.windows?.record(id);
+    if (record?.state === 'deleted') this.#host.tell(editing.isDeleted);
+    return Boolean(record) && record?.state !== 'deleted';
+  }
+
+  get #isReadOnly(): boolean {
+    return this.#host.client.hello?.readOnly ?? false;
+  }
+
+  #mayChange(file: TabFile): boolean {
+    if (this.#isReadOnly) return false;
+    if (file.pending.saving === null) return true;
+    this.#host.tell(editing.waitForSave);
+    return false;
   }
 
   /**
    * Adds a change to a record of the container on the screen. `pin` keeps its place. Resolves
    * with the id of a new record, `''` for any other change, and `null` when it was refused.
    */
-  async add(_change: Change, _pin?: LineRef): Promise<RecordId | null> {
-    return null;
+  async add(change: Change, pin?: LineRef): Promise<RecordId | null> {
+    const file = this.#host.active;
+    if (!file || !this.#mayChange(file)) return null;
+    const held = pin && { line: pin, isAnswered: false };
+    if (held) this.#pins.set(file, held);
+    const letGo = () => {
+      if (this.#pins.get(file) === held) this.#pins.delete(file);
+    };
+    try {
+      const seq = await this.#send(file, change);
+      if (seq.isMade && held) held.isAnswered = true;
+      else letGo();
+      return seq.id;
+    } catch (error) {
+      letGo();
+      this.#tellError(error);
+      return null;
+    }
+  }
+
+  /** `isMade`: not when the text differed in its spacing only. Then no event comes. */
+  async #send(file: TabFile, change: Change): Promise<{ id: RecordId; isMade: boolean }> {
+    const fields = { file: file.info.id, change };
+    const { seq, id = '' } = await this.#run(file, this.#host.client.request('change.add', fields));
+    if (seq > 0) this.#isBehind.add(file);
+    return { id, isMade: seq > 0 };
+  }
+
+  /** Notes a request that changes a file, until it is answered. */
+  async #run<T>(file: TabFile, request: Promise<T>): Promise<T> {
+    let running = this.#running.get(file);
+    if (!running) {
+      running = new Set();
+      this.#running.set(file, running);
+    }
+    running.add(request);
+    try {
+      return await request;
+    } finally {
+      running.delete(request);
+    }
+  }
+
+  /** Waits for the changes that this tab has sent. A refusal was told where it was asked for. */
+  async #settled(file: TabFile): Promise<void> {
+    const running = this.#running.get(file);
+    while (running && running.size > 0) await Promise.allSettled([...running]);
   }
 
   /** A bulk change of what the view on the screen counts. Rejects with a `RequestError`, for the dialog. */
-  async addBulk(_place: Place, _action: BulkAction): Promise<void> {}
-
-  /** Rejects with a `RequestError`. A newer one makes this one end with `cancelled`. */
-  preview(_place: Place, _action: BulkAction): Promise<BulkPreviewAnswer> {
-    return Promise.reject(new Error('not yet') as RequestError);
+  async addBulk(place: Place, action: BulkAction): Promise<void> {
+    const file = this.#host.fileOf(place.file.info.id);
+    if (!file || this.#isReadOnly) return;
+    refuseWhileSaving(file);
+    await this.#send(file, { kind: 'bulk', view: viewOf(place), action });
   }
 
-  async undo(): Promise<void> {}
-  async redo(): Promise<void> {}
-  async discard(): Promise<void> {}
-  async revert(_seq: number): Promise<void> {}
+  /** Rejects with a `RequestError`. A newer one makes this one end with `cancelled`. */
+  async preview(place: Place, action: BulkAction): Promise<BulkPreviewAnswer> {
+    this.#preview?.abort();
+    const newest = new AbortController();
+    this.#preview = newest;
+    return this.#host.client.request('bulk.preview', { view: viewOf(place), action }, newest.signal);
+  }
+
+  undo(): Promise<void> {
+    return this.#step('change.undo');
+  }
+  redo(): Promise<void> {
+    return this.#step('change.redo');
+  }
+  discard(): Promise<void> {
+    return this.#step('change.discard');
+  }
+  revert(seq: number): Promise<void> {
+    return this.#step('change.revert', { seq });
+  }
+
+  async #step(op: Step, more: { seq?: number } = {}): Promise<void> {
+    const file = this.#host.active;
+    if (!file || !this.#mayChange(file)) return;
+    try {
+      const fields = { file: file.info.id, ...more } as { file: FileId; seq: number };
+      await this.#run(file, this.#host.client.request(op, fields));
+      this.#isBehind.add(file);
+    } catch (error) {
+      this.#tellError(error);
+    }
+  }
+
   /** Takes back what has deleted a record: its own change, or tells that it was a bulk one. */
-  async restore(_id: RecordId): Promise<void> {}
+  async restore(id: RecordId): Promise<void> {
+    const file = this.#host.active;
+    if (!file || !this.#mayChange(file)) return;
+    let isBulk = false;
+    try {
+      for (let before: number | undefined; ; ) {
+        const { changes, older = 0 } = await this.#page(file, before);
+        const own = changes.findLast((entry) => entry.kind === 'delete' && entry.id === id);
+        if (own) return await this.revert(own.seq);
+        isBulk ||= changes.some((entry) => entry.kind === 'bulk' && entry.action.op === 'delete');
+        before = changes[0]?.seq;
+        if (older === 0 || before === undefined) break;
+      }
+    } catch (error) {
+      this.#tellError(error);
+      return;
+    }
+    this.#host.tell(isBulk ? editing.deletedInBulk : editing.noSuchChange);
+  }
+
+  // ------------------------------------------------------------------- the list
 
   /** Fills `Pending.entries`, with `more` by the ones before those that are there. */
-  async list(_file: FileTab, _more = false): Promise<void> {}
+  list(file: FileTab, more = false): Promise<void> {
+    const tab = this.#host.fileOf(file.info.id);
+    if (!tab) return Promise.resolve();
+    const wanted = this.#listed.get(tab) ?? 1;
+    return this.#listOnce(
+      tab,
+      () => this.#list(tab, more ? wanted + 1 : wanted).catch((error) => this.#tellError(error)),
+      more,
+    );
+  }
+
+  /** The same question is asked once. One for `more` waits for that before it. */
+  #listOnce(file: TabFile, ask: () => Promise<void>, isAnother = false): Promise<void> {
+    const running = this.#lists.get(file);
+    if (running && !isAnother) return running;
+    const work = (running ? running.then(ask) : ask()).finally(() => {
+      if (this.#lists.get(file) === work) this.#lists.delete(file);
+    });
+    this.#lists.set(file, work);
+    return work;
+  }
+
+  #page(file: TabFile, before?: number): Promise<ChangeListAnswer> {
+    const fields = { file: file.info.id, ...(before !== undefined && { before }) };
+    return this.#host.client.request('change.list', fields);
+  }
+
+  /** At least so many entries, if there are so many. All are of one state. */
+  async #list(file: TabFile, wanted: number, isNeeded = () => true): Promise<void> {
+    const { pending } = file;
+    let entries = wanted > 1 ? [...(pending.entries ?? [])] : [];
+    let { older, rev } = pending;
+    do {
+      const { rev: asked } = file.pending;
+      const era = this.#eras.get(file);
+      const answer = await this.#page(file, entries[0]?.seq);
+      if (!this.#isOpen(file) || !isNeeded()) return;
+      // An answer that is older than its question would come again. It is taken as it is.
+      const isOld = answer.rev < file.pending.rev && answer.rev >= asked;
+      if (isOld || era !== this.#eras.get(file) || (entries.length > 0 && answer.rev !== rev)) {
+        entries = []; // the state has changed, so it begins again
+        older = 1;
+        continue;
+      }
+      entries = [...answer.changes, ...entries];
+      older = answer.older ?? 0;
+      rev = answer.rev;
+      const { undoable, redoable } = answer;
+      file.pending = {
+        ...{ ...file.pending, undoable, redoable, entries, older },
+        ...{ count: entries.length + older, rev: Math.max(rev, file.pending.rev) },
+      };
+      if (answer.changes.length === 0) break;
+    } while (older > 0 && entries.length < wanted);
+    file.isPendingKnown = true;
+    this.#listed.set(file, Math.max(1, entries.length));
+    this.#host.changed(file);
+  }
+
+  // -------------------------------------------------------------------- saving
 
   /** Rejects with a `RequestError`: the dialog that follows depends on its code. */
-  async save(_file: FileTab, _force = false): Promise<void> {}
+  async save(file: FileTab, force = false): Promise<void> {
+    const tab = await this.#readyToSave(file);
+    if (!tab || (tab.pending.count === 0 && !this.#isBehind.has(tab))) return;
+    await this.#save(tab, async (signal, own) => {
+      const fields = { file: tab.info.id, ...(force && { force }) };
+      const options = { waitsForEnd: true };
+      const { anchors } = await this.#host.client.request('save', fields, signal, options);
+      if (own.isMoved || !this.#isOpen(tab)) return;
+      if (tab.pending.count === 0) {
+        this.#setSaving(tab, null); // there was nothing to save any more
+      } else {
+        this.#moved.set(tab, viewsIn(anchors));
+        this.#saved(tab, anchors);
+      }
+    });
+  }
+
   /** Rejects as `save`. */
-  async saveAs(_file: FileTab, _path: string, _overwrite = false): Promise<void> {}
-  stopSaving(_file: FileTab): void {}
+  async saveAs(file: FileTab, path: string, overwrite = false): Promise<void> {
+    const tab = await this.#readyToSave(file);
+    if (!tab) return;
+    await this.#save(tab, async (signal, own) => {
+      const isMoved = new Promise<void>((resolve) => {
+        own.moved = resolve;
+      });
+      const fields = { file: tab.info.id, path, ...(overwrite && { overwrite }) };
+      await this.#host.client.request('save.as', fields, signal, { waitsForEnd: true });
+      // Where the records are, only the event tells.
+      let patience: ReturnType<typeof setTimeout> | undefined;
+      const isLate = new Promise<void>((resolve) => {
+        patience = setTimeout(resolve, EVENT_PATIENCE);
+      });
+      await Promise.race([isMoved, isLate]);
+      clearTimeout(patience);
+      // After a lost connection nobody waits for that event any more.
+      if (!own.isMoved && this.#isOpen(tab) && tab.pending.saving !== null) this.#saved(tab, []);
+    });
+  }
+
+  /** Waits for what this tab has changed. `null`: the file cannot be saved here. */
+  async #readyToSave(file: FileTab): Promise<TabFile | null> {
+    const tab = this.#host.fileOf(file.info.id);
+    if (!tab || this.#isReadOnly) return null;
+    refuseWhileSaving(tab);
+    await this.#settled(tab);
+    refuseWhileSaving(tab);
+    return this.#isOpen(tab) ? tab : null;
+  }
+
+  #isOpen(file: TabFile): boolean {
+    return this.#host.fileOf(file.info.id) === file;
+  }
+
+  async #save(file: TabFile, send: (signal: AbortSignal, own: Saving) => Promise<void>): Promise<void> {
+    const own: Saving = { stop: new AbortController(), isMoved: false, moved: () => {}, isTold: false };
+    this.#saves.set(file, own);
+    this.#host.hint(file);
+    this.#setSaving(file, 0);
+    try {
+      await send(own.stop.signal, own);
+    } catch (error) {
+      const refused = asError(error);
+      // Another tab was faster, and its save goes on.
+      const isOther = refused.code === 'saving' && own.isTold;
+      if (!isOther && file.pending.saving !== null) this.#setSaving(file, null);
+      throw refused;
+    } finally {
+      this.#saves.delete(file);
+    }
+  }
+
+  /** `cancel`. Only the save itself tells how it has ended. One of another tab goes on. */
+  stopSaving(file: FileTab): void {
+    const tab = this.#host.fileOf(file.info.id);
+    if (tab) this.#saves.get(tab)?.stop.abort();
+  }
+
   /** A download of the changes as JSON. */
-  async exportChanges(_file: FileTab): Promise<void> {}
+  async exportChanges(file: FileTab): Promise<void> {
+    const tab = this.#host.fileOf(file.info.id);
+    if (!tab) return;
+    await this.#settled(tab);
+    try {
+      const { download } = await this.#host.client.request('changes.export', { file: tab.info.id });
+      startDownload(download);
+    } catch (error) {
+      this.#tellError(error);
+    }
+  }
 
   // ------------------------------------------------------------- the editor
 
   /** Opens the editor of a record, or of a new one after it. The one before it is dropped. */
-  openEditor(_id: RecordId | null, _text: string, _isNew: boolean): void {}
-  closeEditor(): void {}
+  openEditor(id: RecordId | null, text: string, isNew: boolean): void {
+    const { place } = this.#host;
+    if (!place) return;
+    if (this.#edited) this.#edited.editor = null;
+    this.#edited = place;
+    place.editor = { id, isNew, text };
+    this.#host.changed(place.file);
+  }
+
+  closeEditor(): void {
+    const place = this.#edited;
+    this.#edited = null;
+    if (!place?.editor) return;
+    place.editor = null;
+    this.#host.changed(place.file);
+  }
+
+  /** The file was read again: nobody knows whether its ids lead to the same records. */
+  dropEditor(file: TabFile): void {
+    if (this.#edited?.file !== file || !this.#edited.editor) return;
+    this.closeEditor();
+    this.#host.tell(editing.draftLost);
+  }
 
   /**
    * The path in the file of a value that is shown in a record. `null`: it is not in the file
    * yet, which was told.
    */
-  async find(_id: RecordId, _path: ValuePath): Promise<ContainerPath | null> {
-    return null;
+  async find(id: RecordId, path: ValuePath): Promise<ContainerPath | null> {
+    const { place } = this.#host;
+    if (!place) return null;
+    const fields = { file: place.file.info.id, container: place.path, record: id, path };
+    try {
+      return (await this.#host.client.request('container.find', fields)).container;
+    } catch (error) {
+      if (asError(error).code === 'container_gone') this.#host.tell(editing.notInTheFile);
+      else this.#tellError(error);
+      return null;
+    }
   }
+
+  /** `bad_request` is a fault of the page: the client has logged it. */
+  #tellError(error: unknown): void {
+    const { code, message } = asError(error);
+    if (code !== 'bad_request') this.#host.tell(message);
+  }
+}
+
+/** A view has a number of its own: so nobody takes the event of one save for that of another. */
+const viewsIn = (anchors: readonly SavedAnchor[] = []): string => anchors.map(({ view }) => view).join(' ');
+
+function refuseWhileSaving({ pending }: FileTab): void {
+  if (pending.saving !== null) throw new RequestError('saving', editing.waitForSave);
+}
+
+function viewOf({ windows }: Place): number {
+  if (!windows) throw new RequestError('not_open', editing.recordsNotOpen);
+  return windows.view.id;
+}
+
+/** The browser saves it: the server says so with the file. */
+function startDownload(id: string): void {
+  const link = h('a', { href: `/download/${encodeURIComponent(id)}`, download: '', hidden: true });
+  document.body.append(link);
+  link.click();
+  link.remove();
 }

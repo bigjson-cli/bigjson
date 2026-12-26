@@ -149,11 +149,95 @@ export interface FileTab {
   readonly places: readonly Place[];
 }
 
+/** What was done by hand to the folds of one record. */
+interface ByHand {
+  isAll: boolean;
+  readonly nodes: Map<string, { path: ValuePath; isOpen: boolean }>;
+  readonly full: Map<string, ValuePath>;
+}
+
+/** Folds that can follow their records when a save gives them other ids. */
+class Folds extends FoldState {
+  /** The record that was touched last stands at the end. */
+  readonly #byHand = new Map<RecordId, ByHand>();
+
+  /** The newest first. */
+  get ids(): RecordId[] {
+    return [...this.#byHand.keys()].reverse();
+  }
+
+  #touch(id: RecordId): ByHand {
+    const own = this.#byHand.get(id) ?? { isAll: false, nodes: new Map(), full: new Map() };
+    this.#byHand.delete(id);
+    this.#byHand.set(id, own);
+    return own;
+  }
+
+  override setOpen(id: RecordId, path: ValuePath, isOpen: boolean): void {
+    super.setOpen(id, path, isOpen);
+    this.#touch(id).nodes.set(keyOf(path), { path, isOpen });
+  }
+
+  override openFully(id: RecordId): void {
+    super.openFully(id);
+    const own = this.#touch(id);
+    own.isAll = true;
+    own.nodes.clear();
+  }
+
+  override setAll(expanded: boolean, depth?: number): void {
+    super.setAll(expanded, depth);
+    for (const [id, own] of this.#byHand) {
+      own.isAll = false;
+      own.nodes.clear();
+      if (own.full.size === 0) this.#byHand.delete(id);
+    }
+  }
+
+  override showInFull(id: RecordId, path: ValuePath): void {
+    super.showInFull(id, path);
+    this.#touch(id).full.set(keyOf(path), path);
+  }
+
+  /** The same folds for the new ids. What has none is as if nobody had touched it. */
+  movedTo(ids: ReadonlyMap<RecordId, RecordId>): Folds {
+    const folds = new Folds();
+    folds.depth = this.depth;
+    folds.expanded = this.expanded;
+    for (const [before, { isAll, nodes, full }] of this.#byHand) {
+      const id = ids.get(before);
+      if (id === undefined) continue;
+      if (isAll) folds.openFully(id);
+      for (const { path, isOpen } of nodes.values()) folds.setOpen(id, path, isOpen);
+      for (const path of full.values()) folds.showInFull(id, path);
+    }
+    return folds;
+  }
+}
+
+/** What the server was told of a view: its number, and the record at the top. */
+interface Told {
+  readonly view: number;
+  readonly top: RecordId | null;
+}
+
+/**
+ * The way to a list after a save, by the new ids of the records of the file. `null`: nobody knows
+ * it. Behind the record it can have names, but no numbers: they may lead to another item now.
+ */
+function followed(path: ContainerPath, ids: ReadonlyMap<RecordId, RecordId>): ContainerPath | null {
+  if (path.length === 0) return path;
+  const [first, ...inside] = path;
+  const id = ids.get(String(first));
+  return id === undefined || inside.some((step) => typeof step === 'number') ? null : [id, ...inside];
+}
+
 /** `Place`, with what only the session needs. */
 export class TabPlace implements Place {
   readonly file: TabFile;
-  readonly path: ContainerPath;
-  readonly folds = new FoldState();
+  /** Only a save changes it. */
+  path: ContainerPath;
+  folds = new Folds();
   windows: Windows | null = null;
   failed: RequestError | null = null;
   anchor: Anchor | null = null;
@@ -201,6 +285,8 @@ export class TabPlace implements Place {
    * older request is dropped.
    */
   opening: { readonly text: string; readonly stage: Shown } | null = null;
+  /** The last view that was let go: the server can still speak of it after a save. */
+  #before: Told | null = null;
   /** The newest request for the profile. */
   profileRequest: symbol | null = null;
   /** The newest request for the indexes. */
@@ -260,18 +346,58 @@ export class TabPlace implements Place {
     Object.assign(this, { stage, anchor, fraction, editing: null, current: null, draft: '', refused: null });
   }
 
+  /** The records whose new ids are wanted after a save. The most important ones come first. */
+  kept(): RecordId[] {
+    const lists = this.path.length > 0 ? [] : this.file.places.map(({ path }) => path[0]);
+    const all = [this.editor?.id, ...lists, this.current?.id, ...this.folds.ids];
+    return [...new Set(all.flatMap((id) => (id ? [String(id)] : [])))];
+  }
+
+  get #told(): Told[] {
+    const { windows } = this;
+    return [
+      ...(windows ? [{ view: windows.view.id, top: windows.told }] : []),
+      ...(this.#before ? [this.#before] : []),
+    ];
+  }
+
+  /** What the server says of the view here, or of the one before it. */
+  anchorIn(anchors: readonly SavedAnchor[]): SavedAnchor | null {
+    const views = this.#told.map(({ view }) => view);
+    return anchors.find(({ view }) => views.includes(view)) ?? null;
+  }
+
   /**
    * The file was saved. `anchors` has an entry for each view that was open: the records have
    * other ids now. What nobody has translated keeps its share of the bytes.
    */
-  moveTo(_anchors: readonly SavedAnchor[]): void {
-    this.anchor = null;
-    this.current = null;
+  moveTo(anchors: readonly SavedAnchor[]): void {
+    const saved = this.anchorIn(anchors);
+    const ids = idsOf(saved);
+    const { anchor, current, editor } = this;
+    const at = anchor && ids.get(anchor.id);
+    if (anchor && at !== undefined && at !== null) {
+      this.anchor = { ...anchor, id: at };
+    } else if (saved?.anchor) {
+      // It is that of the record of which the server was told last, or of one beside it.
+      const top = this.#told.find(({ view }) => view === saved.view)?.top;
+      const isSame = anchor !== null && anchor.id === top;
+      this.anchor = { line: 0, px: 0, ...(isSame && anchor), id: saved.anchor };
+    } else {
+      this.anchor = null;
+    }
+    const line = current && ids.get(current.id);
+    this.current = current && line ? { ...current, id: line } : null;
+    this.folds = this.folds.movedTo(ids);
+    // Before the first record is there still.
+    const id = editor?.id ? ids.get(editor.id) : editor?.id;
+    this.editor = editor && id !== undefined ? { ...editor, id } : null;
     for (const [stage, { fraction }] of this.left) this.left.set(stage, { anchor: null, fraction });
   }
 
   /** Lets go of the view. The place itself stays, with its filter. */
   dropView(): void {
+    if (this.windows) this.#before = { view: this.windows.view.id, top: this.windows.told };
     this.windows?.close();
     this.windows = null;
     this.opening = null;
@@ -285,12 +411,17 @@ export class TabPlace implements Place {
   }
 }
 
+const idsOf = (saved: SavedAnchor | null): ReadonlyMap<RecordId, RecordId> =>
+  new Map(Object.entries(saved?.ids ?? {}) as [RecordId, RecordId][]);
+
 /** `FileTab`, with what only the session needs. */
 export class TabFile implements FileTab {
   info: OpenFile;
   indexed = 0;
   found = 0;
   pending: Pending = NOTHING_PENDING;
+  /** This tab has heard what is pending. Before that it knows only the number in `info`. */
+  isPendingKnown = false;
   isLate = false;
   disk: FileChanged | null = null;
   /** The user has moved what this file shows. */
@@ -308,6 +439,7 @@ export class TabFile implements FileTab {
     this.info = info;
     this.#place = this.placeAt([], depth);
     this.#takeRecords(info.records);
+    this.#takePending();
   }
 
   get place(): TabPlace {
@@ -344,6 +476,49 @@ export class TabFile implements FileTab {
     this.#places.delete(keyOf(place.path));
   }
 
+  /**
+   * The file was saved: every place goes on with the ids of now. A list that is gone, or of which
+   * nobody knows where it is, is no place any more; the file shows the next one around it then.
+   */
+  moveTo(anchors: readonly SavedAnchor[], depth: number): { gone: TabPlace[]; isDraftLost: boolean } {
+    const { places, place: shown } = this;
+    const { path } = shown;
+    const ids = idsOf(this.knownPlace([])?.anchorIn(anchors) ?? null);
+    const hadEditor = places.some(({ editor }) => editor);
+    const labels = new Map(this.#labels);
+    const gone: TabPlace[] = [];
+    this.#places.clear();
+    this.#labels.clear();
+    for (const place of places) {
+      const saved = place.anchorIn(anchors);
+      const to = saved ? saved.container : followed(place.path, ids);
+      place.moveTo(anchors);
+      if (!to) {
+        gone.push(place);
+        continue;
+      }
+      this.#moveLabels(labels, place.path, to);
+      place.path = to;
+      this.#places.set(keyOf(to), place);
+    }
+    if (gone.includes(shown)) {
+      let around: ContainerPath | null = null;
+      for (let length = path.length - 1; !around; length--) around = followed(path.slice(0, length), ids);
+      this.place = this.placeAt(around, depth);
+    }
+    return { gone, isDraftLost: hadEditor && !this.places.some(({ editor }) => editor) };
+  }
+
+  #moveLabels(labels: ReadonlyMap<string, string>, from: ContainerPath, to: ContainerPath): void {
+    if (from.length !== to.length) return;
+    for (let length = 1; length <= to.length; length++) {
+      const label = labels.get(keyOf(from.slice(0, length)));
+      // A line is named by its number. Behind other bytes than before it can have another one.
+      const isOther = length === 1 && this.info.kind === 'jsonl' && from[0] !== to[0];
+      if (label !== undefined && !isOther) this.#labels.set(keyOf(to.slice(0, length)), label);
+    }
+  }
+
   // ------------------------------------------------------------- breadcrumb
 
   setLabel(path: ContainerPath, label: string): void {
@@ -371,10 +546,15 @@ export class TabFile implements FileTab {
     const before = this.info;
     if (JSON.stringify(info) === JSON.stringify(before)) return false;
     this.info = info;
+    this.#takePending();
     // Reopened as the other kind: no container of before is there any more.
     if (info.kind !== before.kind) this.#startAgain(depth);
     if (info.records !== before.records || info.kind !== before.kind) this.#takeRecords(info.records);
     return true;
+  }
+
+  #takePending(): void {
+    if (!this.isPendingKnown) this.pending = { ...this.pending, count: this.info.pending };
   }
 
   /** How far the file itself is indexed. */

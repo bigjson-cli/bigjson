@@ -8,11 +8,20 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// notification: Pending changes are lost
+pub static CHANGES_LOST: Text = Text::fixed("Pending changes are lost");
+
+/// error: A bulk change deletes this record. Revert it in Changes.
+pub static DELETED_IN_BULK: Text = Text::fixed("A bulk change deletes this record. Revert it in Changes.");
+
 /// question: {file} and {others:number} other file have pending changes. Discard them and switch? | {file} and {others:number} other files have pending changes. Discard them and switch?
 pub fn discard_all_and_switch(file: impl Display, others: u64) -> Text { let is_one = others == 1; let others = format::number(others); if is_one { Text::made(format!("{file} and {others} other file have pending changes. Discard them and switch?")) } else { Text::made(format!("{file} and {others} other files have pending changes. Discard them and switch?")) } }
 
 /// question: {file} has pending changes. Discard them and switch?
 pub fn discard_and_switch(file: impl Display) -> Text { Text::made(format!("{file} has pending changes. Discard them and switch?")) }
+
+/// notification: The record that you were editing is gone. Your text for it is lost.
+pub static DRAFT_LOST: Text = Text::fixed("The record that you were editing is gone. Your text for it is lost.");
 
 /// error: This record is not valid JSON. Edit it as a whole.
 pub static IS_BROKEN: Text = Text::fixed("This record is not valid JSON. Edit it as a whole.");
@@ -35,8 +44,14 @@ pub static NO_ROOM: Text = Text::fixed("There is no room for more pending change
 /// error: This change is no longer pending
 pub static NO_SUCH_CHANGE: Text = Text::fixed("This change is no longer pending");
 
+/// error: This list is not in the file yet. Save to open it.
+pub static NOT_IN_THE_FILE: Text = Text::fixed("This list is not in the file yet. Save to open it.");
+
 /// error: Not valid JSON: {reason:text}
 pub fn not_json(reason: &Text) -> Text { Text::made(format!("Not valid JSON: {reason}")) }
+
+/// error: These records are not open
+pub static RECORDS_NOT_OPEN: Text = Text::fixed("These records are not open");
 
 /// error: There are too many bulk changes. Save, or discard some.
 pub static TOO_MANY_BULK: Text = Text::fixed("There are too many bulk changes. Save, or discard some.");

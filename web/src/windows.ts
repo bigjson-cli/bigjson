@@ -158,6 +158,14 @@ export class Windows {
   #cursor: RecordId | null = null;
   #fraction: number;
   #hinted: RecordId | null = null;
+  /** What was to be kept then, … */
+  #hintedKeep = '';
+  /** … and what the server knows. */
+  #toldKeep = '';
+  /** The record at the top that the server was told last. After a save it says where that is. */
+  told: RecordId | null = null;
+  /** Gives the records whose new ids are wanted after a save. */
+  keeping: () => readonly RecordId[] = () => [];
   #hintTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** The newest change state that is known here, from an event or from an answer. */
@@ -646,15 +654,40 @@ export class Windows {
   }
 
   #hint(top: RecordId): void {
-    if (top === this.#hinted || this.#isOver) return;
+    if (this.#isOver) return;
+    const keep = this.#keep().join(' ');
+    if (top === this.#hinted && keep === this.#hintedKeep) return;
     this.#hinted = top;
+    this.#hintedKeep = keep;
     clearTimeout(this.#hintTimer);
-    this.#hintTimer = setTimeout(() => {
-      this.#client.request('view.hint', { view: this.view.id, anchor: top }).catch((error: RequestError) => {
-        // The view is gone. No window may be asked for soon, so it is told here.
-        if (error.code === 'not_open') this.#report(error);
-      });
-    }, HINT_PAUSE);
+    this.#hintTimer = setTimeout(() => this.#sendHint(), HINT_PAUSE);
+  }
+
+  #keep(): readonly RecordId[] {
+    return this.keeping().slice(0, this.#limits.keepIds);
+  }
+
+  /** Tells the server at once what it does not know yet: a save has begun. */
+  hintNow(): void {
+    const top = this.#screen?.top ?? this.told;
+    if (this.#isOver || (top === this.told && this.#keep().join(' ') === this.#toldKeep)) return;
+    this.#hinted = top;
+    this.#sendHint();
+  }
+
+  #sendHint(): void {
+    clearTimeout(this.#hintTimer);
+    const anchor = this.#hinted;
+    const keep = [...this.#keep()];
+    const isNew = keep.join(' ') !== this.#toldKeep;
+    this.#hintedKeep = keep.join(' ');
+    this.#toldKeep = this.#hintedKeep;
+    this.told = anchor;
+    const fields = { view: this.view.id, anchor, ...(isNew && { keep }) };
+    this.#client.request('view.hint', fields).catch((error: RequestError) => {
+      // The view is gone. No window may be asked for soon, so it is told here.
+      if (error.code === 'not_open') this.#report(error);
+    });
   }
 
   // ------------------------------------------------------------ opened records

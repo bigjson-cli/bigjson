@@ -69,3 +69,30 @@ kind = "question"
 where = "the same, when more files have changes"
 one = "{file} and {others:number} other file have pending changes. Discard them and switch?"
 other = "{file} and {others:number} other files have pending changes. Discard them and switch?"
+
+[not_in_the_file]
+kind = "error"
+code = "container_gone"
+where = "a zoom into a value that is only in the pending changes"
+text = "This list is not in the file yet. Save to open it."
+
+[deleted_in_bulk]
+kind = "error"
+where = "`Restore` on a record that a bulk change has deleted"
+text = "A bulk change deletes this record. Revert it in Changes."
+
+[changes_lost]
+kind = "notification"
+where = "bigjson has stopped, or another one runs now"
+text = "Pending changes are lost"
+
+[draft_lost]
+kind = "notification"
+where = "after a save or a reload, when the record that was being edited is gone"
+text = "The record that you were editing is gone. Your text for it is lost."
+
+[records_not_open]
+kind = "error"
+code = "not_open"
+where = "a bulk change or its preview while the records are being opened again"
+text = "These records are not open"
