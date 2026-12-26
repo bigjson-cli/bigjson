@@ -16,6 +16,7 @@ Before each commit that touches Rust: `cargo fmt --all --check`, `cargo clippy -
 - **That written Rust compiles** is shown by `rustc`: the test puts `src/lib.rs`, `src/format.rs` and what the generator made of a small catalogue into the folder for tests under `target/`, compiles it and reads what it prints. No crate is needed for that.
 - **The reader of the sources is mended in three places.** A pattern behind `return` or `case` is no division (its backtick swallowed the rest of `banner.ts`); an escape such as `\u{fffd}` is its sign and no word; only comments of types that clap makes are help.
 - **`moved.mjs`** also looks at the old place of a file that moved, takes strings that came into another file off the list, reads past patterns, comments and characters, and says where a message without a pair is used.
+- **`as Text` is a way round only where the file imports the `Text` of the catalogue:** the query language of the demo has a class with this name.
 - **`START_COMMAND` in `banner.ts`** has the note `not a text`: it is a command. So `banner.ts` leaves the list.
 - **What this package finds in a file of another package** gets no `not a text`: the file is not ours. It is counted in `not-moved.txt`, and the report names what is no text.
 
@@ -68,6 +69,6 @@ Files: `crates/bigjson-text-tools/moved.mjs`, `crates/bigjson-text-tools/moved.t
 
 ## At the end
 
-- [ ] The rows of "What changes for s1 and s2" compile against this branch, tried in a scratch file
-- [ ] All checks, the contract tests and the end-to-end tests with Chromium
-- [ ] When `main` has moved: merge it, make `not-moved.txt` again, commit `chore: count the texts that have not moved`, all checks again
+- [x] The rows of "What changes for s1 and s2" compile against this branch, tried in a scratch file
+- [x] All checks, the contract tests and the end-to-end tests with Chromium
+- [x] When `main` has moved: merge it, make `not-moved.txt` again, commit `chore: count the texts that have not moved`, all checks again
