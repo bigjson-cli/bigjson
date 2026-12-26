@@ -655,8 +655,17 @@ describe('stages in a named session', () => {
       for (const name of small) await addTo(page, first.id(name), [], 'a == 1');
       const active = first.path('small4.json');
       const place = { file: active, container: [], fraction: 0.5 };
+      // Nobody can ask for a filter, so it is told, wherever the file stands.
+      const filtered = {
+        file: first.path('small0.json'),
+        container: LISTS[3] ?? [],
+        filter: 'a > 7',
+        fraction: 0,
+      };
       const save = () => page.ask('session.save', { view: { active, places: [place] } });
-      await save();
+      await page.ask('session.save', { view: { active, places: [place, filtered] } });
+      const { session: told } = await filesOf(page);
+      expect(told?.view.places.map(({ filter }) => filter)).toContain('a > 7');
       /** The page is told as much as there is room for, the file on the screen always. */
       const check = async (what: string) => {
         const { sent } = await filesOf(page);

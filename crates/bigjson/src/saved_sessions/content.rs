@@ -993,8 +993,12 @@ fn drop_names(state: &mut State, context: Context) {
         .retain(|named| used.contains(&(&named.file, &named.container)));
 }
 
-/// Drops places from a view until it takes at most so many bytes as JSON, in the order of a
-/// state that is too large. Gives the files and lists of those that went.
+/// Drops places from a view until it takes at most so many bytes as JSON. Gives the files and
+/// lists of those that went.
+///
+/// For a message, not for the state. So the order is another one: a page can ask for the
+/// stages of a list, and not for the filter and the place in it. Places with stages go first,
+/// but the list that a file shows after the other ones, and the file on the screen last.
 pub(crate) fn hold_view(view: &mut SessionView, most: usize) -> HashSet<(String, ContainerPath)> {
     let mut over = Over {
         bytes: length_of(view).saturating_sub(most),
@@ -1005,7 +1009,20 @@ pub(crate) fn hold_view(view: &mut SessionView, most: usize) -> HashSet<(String,
     }
     let list = |place: &SessionPlace| (place.file.clone(), place.container.clone());
     let mut gone: HashSet<_> = view.places.iter().map(list).collect();
-    drop_oldest_places(view, &mut over);
+    let mut files = HashSet::new();
+    let shown = view.places.iter().filter(|place| files.insert(&place.file));
+    let shown: HashSet<_> = shown.map(list).collect();
+    let is_active = |place: &SessionPlace| view.active.as_ref() == Some(&place.file);
+    let has_tree = |place: &SessionPlace| !place.stages.is_empty();
+    let is_shown = |place: &SessionPlace| shown.contains(&list(place));
+    let places = &mut view.places;
+    drop_oldest(places, &mut over, |it| {
+        has_tree(it) && !is_shown(it) && !is_active(it)
+    });
+    drop_oldest(places, &mut over, |it| has_tree(it) && !is_shown(it));
+    drop_oldest(places, &mut over, |it| has_tree(it) && !is_active(it));
+    drop_oldest(places, &mut over, |it| !is_active(it));
+    drop_oldest(places, &mut over, |_| true);
     for place in &view.places {
         gone.remove(&list(place));
     }

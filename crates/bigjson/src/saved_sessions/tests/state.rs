@@ -1760,58 +1760,97 @@ fn a_state_is_larger_than_a_message() {
     assert_eq!(locked.refused(), []);
 }
 
-/// The file on the screen goes last, wherever its places stand, and of it the list that it
-/// shows.
-#[test]
-fn the_file_on_the_screen_goes_last() {
-    let (active, other) = ("/data/a.json", "/data/b.json");
+/// Two files. In each, the list that it shows and one more have no stages; the second file is
+/// on the screen.
+fn two_files() -> SessionView {
     let tree = || vec![stage(1, &"x".repeat(1_000))];
-    let places = vec![
-        list_in(other, 0, Vec::new()),
-        list_in(other, 1, tree()),
-        list_in(other, 2, tree()),
-        list_in(active, 0, Vec::new()),
-        list_in(active, 1, Vec::new()),
-        list_in(active, 2, tree()),
-    ];
-    let view = SessionView {
-        active: Some(active.to_owned()),
-        places,
+    let of = |file: &str| {
+        [
+            list_in(file, 0, Vec::new()),
+            list_in(file, 1, Vec::new()),
+            list_in(file, 2, tree()),
+        ]
     };
-    let left = |most: usize| {
+    let active = "/data/b.json";
+    SessionView {
+        active: Some(active.to_owned()),
+        places: [of("/data/a.json"), of(active)].concat(),
+    }
+}
+
+/// `b2` is the list 2 of the file on the screen.
+fn names_of(places: &[SessionPlace]) -> String {
+    let names = places.iter().map(|place| {
+        let number = match place.container.0[..] {
+            [PathStep::Position(number)] => number,
+            ref other => panic!("another list: {other:?}"),
+        };
+        format!("{}{number}", &place.file[6..7])
+    });
+    names.collect::<Vec<_>>().join(" ")
+}
+
+/// What is left of something when it has less and less room.
+fn steps(from: usize, held: impl Fn(usize) -> Vec<SessionPlace>) -> Vec<String> {
+    let mut steps = Vec::new();
+    for most in (0..=from).rev().step_by(10) {
+        let names = names_of(&held(most));
+        if steps.last() != Some(&names) {
+            steps.push(names);
+        }
+    }
+    steps
+}
+
+/// Stages can be asked for, and a filter and a place cannot.
+#[test]
+fn a_message_leaves_out_stages_first() {
+    let view = two_files();
+    let held = |most: usize| {
         let mut held = view.clone();
         let gone = content::hold_view(&mut held, most);
-        assert!(content::length_of(&held) <= most, "{most}");
+        assert!(content::length_of(&held) <= most.max(60), "{most}");
+        let list = |place: &SessionPlace| (place.file.clone(), place.container.clone());
+        assert!(held.places.iter().all(|place| !gone.contains(&list(place))));
         assert_eq!(gone.len() + held.places.len(), view.places.len());
-        assert!(
-            held.places
-                .iter()
-                .all(|place| { !gone.contains(&(place.file.clone(), place.container.clone())) })
-        );
-        let list = |place: &SessionPlace| {
-            let number = lists_of(
-                &State {
-                    view: SessionView {
-                        active: None,
-                        places: vec![place.clone()],
-                    },
-                    ..State::default()
-                },
-                &place.file,
-            );
-            (place.file == active, number[0])
-        };
-        held.places.iter().map(list).collect::<Vec<_>>()
+        held.places
     };
-    let all = content::length_of(&view);
-    assert_eq!(left(all).len(), 6);
-    let expected = [(false, 0), (false, 1), (false, 2), (true, 0), (true, 2)];
-    assert_eq!(left(all - 1), expected);
-    assert_eq!(
-        left(all - 200),
-        [(false, 0), (false, 1), (true, 0), (true, 2)]
-    );
-    assert_eq!(left(1_240), [(true, 0), (true, 2)]);
-    assert_eq!(left(500), [(true, 0)]);
-    assert_eq!(left(60), []);
+    let expected = [
+        "a0 a1 a2 b0 b1 b2",
+        "a0 a1 b0 b1 b2",
+        "a0 a1 b0 b1",
+        "a0 b0 b1",
+        "b0 b1",
+        "b0",
+        "",
+    ];
+    assert_eq!(steps(content::length_of(&view), held), expected);
+}
+
+#[test]
+fn the_file_on_the_screen_leaves_a_state_last() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let copies = place.root.join("copies");
+    let context = sessions.context(&copies);
+    let state = State {
+        name: "a".to_owned(),
+        view: two_files(),
+        ..with_files([named(1, "/data/a.json"), named(2, "/data/b.json")])
+    };
+    let content = Content::new(state, 0);
+    let held = |most: usize| {
+        let fitted = content.fitted(context, most as u64);
+        fitted.map_or(Vec::new(), |fitted| fitted.content.state.view.places)
+    };
+    let expected = [
+        "a0 a1 a2 b0 b1 b2",
+        "a0 a1 a2 b0 b2",
+        "a0 a2 b0 b2",
+        "a0 b0 b2",
+        "b0 b2",
+        "b0",
+        "",
+    ];
+    assert_eq!(steps(4_000, held), expected);
 }
