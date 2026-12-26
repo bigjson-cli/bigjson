@@ -41,10 +41,11 @@ const COMPILED_MAX_BYTES: usize = 10 * 1024 * 1024;
 /// words fits. To read one takes little memory for each character, but not nothing.
 const PLAIN_PATTERN_MAX_BYTES: u64 = 256 * KIB;
 
-/// Whether an expression may be this long. What it takes to read one is not bound by
+/// Whether an expression, without its slashes and flags, is refused for its length. What it takes to read one is not bound by
 /// [`COMPILED_MAX_BYTES`]: classes that are repeated can need a gigabyte before they are
 /// refused.
-fn is_too_long(source: &str) -> bool {
+#[must_use]
+pub fn is_too_long(source: &str) -> bool {
     let length = source.len() as u64;
     length > PLAIN_PATTERN_MAX_BYTES || (length > CONDITION_PATTERN_MAX_BYTES && !is_plain(source))
 }

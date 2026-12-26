@@ -10,6 +10,7 @@
 //! It is meant to be right within a factor of two or so where the memory is large.
 //! `tests/memory.rs` compares it with what a process really takes.
 
+use bigjson_core::cond::is_too_long;
 use bigjson_core::limits::{KIB, MIB};
 
 /// What a condition was measured to take for each byte of its text, and for each
@@ -58,6 +59,8 @@ pub(crate) fn filter_bytes(text: &str, threads: usize) -> u64 {
     let own = text.len() as u64 * TEXT_BYTE_BYTES + own;
     let patterns = patterns
         .iter()
+        // The core refuses the others before it reads them.
+        .filter(|(pattern, _)| !is_too_long(pattern))
         .map(|(pattern, flags)| pattern_bytes(pattern, flags, threads));
     patterns.fold(own, u64::saturating_add)
 }
@@ -574,6 +577,8 @@ fn class(text: &str, flags: Flags) -> (usize, Part) {
     // What it names by itself: `a` and `b-d` as the first and the last one.
     let mut ranges: Vec<(char, char)> = Vec::new();
     let mut is_range = false;
+    // Whether nothing but `^` stands behind the first bracket.
+    let mut only_carets = true;
     while let Some(character) = text[length..].chars().next() {
         let step = if character == '\\' {
             let (step, part) = escaped(&text[length..]);
@@ -592,8 +597,9 @@ fn class(text: &str, flags: Flags) -> (usize, Part) {
             character.len_utf8()
         };
         // A `]` that comes first stands for itself.
-        let is_first = text[1..length.max(1)].chars().all(|other| other == '^');
         let one = text[length..length + step].chars().next_back();
+        let is_first = only_carets;
+        only_carets &= length == 0 || character == '^';
         length += step;
         match character {
             '[' => depth += 1,
@@ -1001,6 +1007,36 @@ mod tests {
         ignore_case: false,
         many_lines: false,
     };
+
+    /// It is refused for its length and never read, so it takes nothing.
+    #[test]
+    fn an_expression_that_is_too_long_is_not_guessed() {
+        let bytes = |pattern: &str| {
+            let text = format!("a matches /{pattern}/i");
+            filter_bytes(&text, 1) - (text.len() as u64 * TEXT_BYTE_BYTES + 2 * WORD_BYTES)
+        };
+        // The longest ones that are read, and one byte more.
+        let dots = ".".repeat(8_192);
+        assert!(bytes(&dots) > PATTERN_BYTES);
+        assert_eq!(bytes(&format!("{dots}.")), 0);
+        let plain = "a|".repeat(131_072);
+        assert!(bytes(&plain) > PATTERN_BYTES);
+        assert_eq!(bytes(&format!("{plain}a")), 0);
+    }
+
+    /// Each character is looked at a few times, not once for each one behind it. On the
+    /// machine of the test this takes a few milliseconds, and with the square of the length
+    /// it takes minutes.
+    #[test]
+    fn a_long_class_is_measured_quickly() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let text = format!("[{}a]b", "^".repeat(300_000));
+            sender.send(class(&text, NO_FLAGS).0)
+        });
+        let length = receiver.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(length, Ok(300_003));
+    }
 
     #[test]
     fn whatever_is_in_an_expression_it_ends() {
