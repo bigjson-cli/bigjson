@@ -4,10 +4,12 @@
 pub mod banners;
 pub mod common;
 pub mod dropping;
+pub mod editing;
 pub mod files;
 pub mod filter_bar;
 pub mod json;
 pub mod paths;
+pub mod saving;
 pub mod status_bar;
 pub mod storage;
 pub mod suggestions;

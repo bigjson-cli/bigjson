@@ -8,19 +8,6 @@ use serde_json::{Value, json};
 
 use crate::{answer, round_trip};
 
-pub const REQUESTS: &[&str] = &[
-    r#"{"id": 1, "op": "index.list", "file": 1, "container": []}"#,
-    r#"{"id": 2, "op": "index.create", "file": 1, "container": ["0", "orders"],
-        "fields": ["level", "items[].price"]}"#,
-    r#"{"id": 3, "op": "index.rebuild", "file": 1}"#,
-    r#"{"id": 4, "op": "index.stop", "file": 1, "container": []}"#,
-    r#"{"id": 5, "op": "index.delete", "file": 1, "container": [], "fields": ["level"]}"#,
-    r#"{"id": 6, "op": "storage.get"}"#,
-    r#"{"id": 7, "op": "storage.clear", "what": "cache"}"#,
-    r#"{"id": 8, "op": "storage.clear", "what": "copies"}"#,
-    r#"{"id": 9, "op": "storage.clear", "what": "unused"}"#,
-];
-
 #[test]
 fn indexes_are_answered() {
     let list = answer::<IndexList>(

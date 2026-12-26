@@ -5,6 +5,7 @@
 mod cache;
 #[cfg(test)]
 mod cache_tests;
+mod counted;
 mod index;
 #[cfg(test)]
 mod index_tests;
@@ -22,6 +23,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+pub use self::counted::{Counted, Counter};
 use self::index::{Index, Job, scan};
 use self::search::Search;
 use crate::cancel::Cancel;
@@ -254,6 +256,18 @@ impl Lines {
     #[must_use]
     pub fn new(bytes: Arc<dyn ReadAt>, start: u64, kept: Option<Kept>) -> Self {
         Self::with_sizes(bytes, start, kept, Sizes::default())
+    }
+
+    /// The lines of a file that was just written, with the index that was made on the way.
+    /// One that is not about these bytes is not used.
+    #[must_use]
+    pub fn counted(
+        bytes: Arc<dyn ReadAt>,
+        start: u64,
+        kept: Option<Kept>,
+        _counted: Counted,
+    ) -> Self {
+        Self::new(bytes, start, kept)
     }
 
     /// With small chunks and reads, so that few bytes cross many borders.

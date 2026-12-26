@@ -254,6 +254,7 @@ impl Taken {
                 };
                 let work = Ordered {
                     container: &container,
+                    laid: &bigjson_core::overlay::untouched(),
                     choice,
                     maker: &**maker,
                     frame,

@@ -6,7 +6,7 @@
 /// take nothing. So it never takes more than a bit for each record, besides the
 /// value itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Matches {
+pub(crate) enum Matches {
     None,
     /// All of so many records.
     All(u32),
@@ -57,7 +57,7 @@ impl Collector {
 
 impl Matches {
     /// The bytes that it takes besides itself.
-    pub(super) fn bytes(&self) -> u64 {
+    pub(crate) fn bytes(&self) -> u64 {
         let bytes = match self {
             Self::None | Self::All(_) => 0,
             Self::List(positions) => size_of_val(&**positions),

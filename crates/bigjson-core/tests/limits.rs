@@ -188,3 +188,18 @@ fn the_largest_record_can_be_read_through() {
 fn a_preview_fits_in_one_message() {
     const { assert!(PREVIEW_TEXT_MAX_BYTES < MESSAGE_MAX_BYTES / WORST_GROWTH) }
 }
+
+/// Spec section 20, and the plan of phase 3.
+#[test]
+fn the_limits_of_changes() {
+    assert_eq!(CHANGE_TEXT_MAX_BYTES, 1_048_576);
+    assert_eq!(CHANGE_TEXT_MAX_BYTES, RAW_EDIT_MAX_BYTES);
+    assert_eq!(PENDING_CHANGES_MAX, 100_000);
+    assert_eq!(BULK_CHANGES_MAX, 1_000);
+    assert_eq!(SEEN_MAX_BYTES, 4_096);
+    assert_eq!(PENDING_MAX_BYTES, 536_870_912);
+    assert_eq!(CHANGE_LIST_MAX, 1_000);
+    assert_eq!(TOUCHED_IDS_MAX, 1_000);
+    assert_eq!(CHANGED_PATHS_MAX, 1_000);
+    assert_eq!(CURRENT_SPLICES_MAX, 1_000_000);
+}

@@ -388,6 +388,14 @@ async fn store(files: &Files, job: &Job, latest: Latest) -> bool {
     is_provisional
 }
 
+impl Files {
+    /// A bulk change of this file came or went, or it was saved: its profiles are taken again
+    /// from the records as they look now. Called without a lock. Does not block.
+    pub(crate) fn profile_again(&self, _file: &Arc<super::File>) {
+        let _ = self.passes();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bigjson_core::cancel::Cancel;

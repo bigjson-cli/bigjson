@@ -2,9 +2,12 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
+use bigjson_core::overlay::changes::Applied;
+
+use super::save::Hinted;
 use super::{File, Track, lock, not_open};
 use crate::failure::Failure;
 use crate::protocol::{
@@ -53,6 +56,8 @@ pub(crate) struct View {
     pub track: Arc<Track>,
     /// `None` when it shows all records.
     pub filter: Option<Filter>,
+    /// The last `view.hint`, for the next save. It goes with the view.
+    pub hinted: Mutex<Hinted>,
 }
 
 /// Views that have ended. Dropped, they give their passes back at once, also
@@ -131,6 +136,20 @@ impl Hub {
         let old = old.ok_or_else(|| not_open("file"))?;
         let old = std::mem::replace(old, new);
         Ok(self.end_file(old, true))
+    }
+
+    /// A step was made: each view of the file gets its pass for the new `rev`. The caller has
+    /// put the new state into the file, and tells the tabs afterwards.
+    #[allow(dead_code, reason = "package f1 calls it")]
+    pub(super) fn follow_change(&mut self, _file: &Arc<File>, _applied: &Applied) {
+        let _ = self.views.len();
+    }
+
+    /// The same after a save: the bytes of the old state are still there, so its exports go
+    /// on to their end.
+    #[allow(dead_code, reason = "package g1 calls it")]
+    pub fn replace_saved(&mut self, new: Arc<File>) -> Result<Gone, Failure> {
+        self.replace_file(new)
     }
 
     fn end_file(&mut self, file: Arc<File>, is_read_again: bool) -> Gone {

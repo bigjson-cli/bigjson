@@ -9,13 +9,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
+use std::thread;
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::doc::{Containers, detect_kind};
 use bigjson_core::error::{Error, ErrorCode as CoreCode};
-use bigjson_core::jsonl::{CacheEntry, Kept, Lines};
+use bigjson_core::jsonl::{CacheEntry, Counted, Kept, Lines};
 use bigjson_core::kind;
 use bigjson_core::source::{
     DiskState, FirstBytes, ReadAt, SourceFile, compare, first_record_offset,
@@ -29,8 +30,11 @@ pub(crate) mod guess;
 mod hub;
 pub(crate) mod indexes;
 mod passes;
+pub(crate) mod pending;
 mod profiles;
 mod restore;
+pub(crate) mod save;
+pub(crate) mod save_as;
 mod switch;
 mod track;
 mod watch;
@@ -56,6 +60,7 @@ use crate::session::saved::{Current, name_beside};
 use conditions::Conditions;
 use indexes::{FieldFolders, FileIndexes};
 use passes::PassLinks;
+use pending::{NoStep, STEP_PAUSE};
 use restore::{InSession, Matched, Seat, Since, can_be_rebuilt, match_with_folder, not_cleared};
 use track::Pools;
 use watch::{Disk, Watcher};
@@ -187,6 +192,7 @@ pub struct File {
     /// See [`File::is_unkept`].
     is_unkept: AtomicBool,
     indexes: FileIndexes,
+    pending: pending::FilePending,
     /// Only in a test that counts them.
     _handle: Option<FileHandle>,
     files: Weak<Shared>,
@@ -212,6 +218,10 @@ struct Reading<'a> {
     session: Option<(Arc<Current>, Arc<Seat>)>,
     /// What is kept of it is of no use: it is read in another way now.
     is_anew: bool,
+    /// Its first change state.
+    rev: u64,
+    /// One of the handles that a test counts. [`Files::read`] takes it.
+    handle: Option<FileHandle>,
 }
 
 /// A file that was read again, and is not in the hub yet.
@@ -223,6 +233,16 @@ pub(crate) struct ReadAgain {
     pub session: Option<Arc<Current>>,
     /// It was lines and is a document now, or the other way round.
     pub is_other_kind: bool,
+}
+
+/// What has become of a try to do something while no step of a file is made. Without success
+/// it is given back.
+enum AtRest<T, F> {
+    Done(T),
+    /// A step is being made.
+    StepRuns(F),
+    /// The file was read again just now: another state of it is open.
+    OtherState(F),
 }
 
 /// A copy that was made for a file that is being opened. Deleted when it does not open.
@@ -458,6 +478,8 @@ impl Files {
             },
             session: current.cloned().zip(place.map(|place| place.seat)),
             is_anew: is_known && kind.is_some() && kind != known_kind,
+            rev: 0,
+            handle: None,
         };
         // Before it is open: when this is stopped, nothing has changed.
         let read = self.read(reading, cancel).and_then(|(file, since)| {
@@ -605,7 +627,8 @@ impl Files {
     ///
     /// `not_open`.
     pub fn close(&self, id: FileId) -> Result<(), Failure> {
-        let gone = self.take_out(id, || ())?;
+        let dropped = Some(self.get(id)?.rev());
+        let gone = self.take_out(id, dropped, || ())?;
         self.hub().tell_files();
         self.closed(gone);
         Ok(())
@@ -617,11 +640,108 @@ impl Files {
     ///
     /// # Errors
     ///
-    /// `not_open`.
-    pub(crate) fn take_out(&self, id: FileId, answer: impl FnOnce()) -> Result<hub::Gone, Failure> {
+    /// `not_open`, and those of [`File::may_be_dropped`]. Nothing has changed then.
+    pub(crate) fn take_out(
+        &self,
+        id: FileId,
+        dropped: Option<u64>,
+        answer: impl FnOnce(),
+    ) -> Result<hub::Gone, Failure> {
+        self.at_rest(id, dropped, |file, no_step| {
+            self.take_out_now(file, no_step, answer)
+        })
+    }
+
+    /// The same on a thread that must not wait. `None`: a step of the file is being made, and
+    /// nothing has changed.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`take_out`](Self::take_out).
+    pub(crate) fn try_to_take_out(
+        &self,
+        id: FileId,
+        dropped: Option<u64>,
+        answer: impl FnOnce(),
+    ) -> Result<Option<hub::Gone>, Failure> {
         let _step = self.in_one_step();
+        let mut act = |file: &File, no_step: &NoStep<'_>| self.take_out_now(file, no_step, answer);
+        loop {
+            match self.if_at_rest(&*self.get(id)?, dropped, act)? {
+                AtRest::Done(gone) => return Ok(Some(gone)),
+                AtRest::StepRuns(_) => return Ok(None),
+                AtRest::OtherState(again) => act = again,
+            }
+        }
+    }
+
+    /// Does something with an open file while no step of it is made, and stops the one that
+    /// is being made. `act` is called in one step with the session.
+    ///
+    /// Blocks, but holds nothing while it waits: whoever wants to change the session would
+    /// wait for the step, too, and everybody else for them.
+    fn at_rest<T>(
+        &self,
+        id: FileId,
+        dropped: Option<u64>,
+        mut act: impl FnOnce(&File, &NoStep<'_>) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        loop {
+            {
+                let _step = self.in_one_step();
+                let file = self.get(id)?;
+                match self.if_at_rest(&file, dropped, act)? {
+                    AtRest::Done(done) => return Ok(done),
+                    AtRest::OtherState(again) => {
+                        act = again;
+                        continue;
+                    }
+                    AtRest::StepRuns(again) => act = again,
+                }
+                file.stop_step();
+            }
+            thread::sleep(STEP_PAUSE);
+        }
+    }
+
+    /// One try of [`at_rest`](Self::at_rest) with the state that was open a moment ago. Never
+    /// waits for a step.
+    fn if_at_rest<T, F>(
+        &self,
+        file: &File,
+        dropped: Option<u64>,
+        act: F,
+    ) -> Result<AtRest<T, F>, Failure>
+    where
+        F: FnOnce(&File, &NoStep<'_>) -> Result<T, Failure>,
+    {
+        let Some(no_step) = file.last_step_now(dropped)? else {
+            return Ok(AtRest::StepRuns(act));
+        };
+        if !self.is_open_state(file) {
+            return Ok(AtRest::OtherState(act));
+        }
+        act(file, &no_step).map(AtRest::Done)
+    }
+
+    /// Whether this state of a file is the one that is open. Another tab can have had it read
+    /// again while somebody waited for its steps, and the new state has changes of its own.
+    /// As long as its steps are held, it stays the one.
+    fn is_open_state(&self, file: &File) -> bool {
+        let now = self.get(file.id());
+        now.is_ok_and(|now| std::ptr::eq(&*now, file))
+    }
+
+    /// Until the file is gone, no step comes between the question and its loss.
+    fn take_out_now(
+        &self,
+        file: &File,
+        _no_step: &NoStep<'_>,
+        answer: impl FnOnce(),
+    ) -> Result<hub::Gone, Failure> {
+        let id = file.id();
         // Before the answer: whoever hears it can rely on it.
-        self.forget(&*self.get(id)?);
+        self.forget(file);
         let mut hub = self.hub();
         let gone = hub.remove_file(id)?;
         self.forget_copies_of_others(&hub);
@@ -672,7 +792,8 @@ impl Files {
     pub fn reload(&self, id: FileId, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
         loop {
             let read = self.read_again(id, kind, &Cancel::new())?;
-            if self.put_back(&read, kind, |_| ())? {
+            let dropped = Some(self.get(id)?.rev());
+            if self.put_back(&read, kind, dropped, |_| ())? {
                 return Ok(read.file);
             }
         }
@@ -684,56 +805,21 @@ impl Files {
     ///
     /// # Errors
     ///
-    /// `not_open`.
+    /// `not_open`, and those of [`File::may_be_dropped`]. Nothing has changed then.
     pub(crate) fn put_back(
         &self,
         read: &ReadAgain,
         kind: Option<FileKind>,
+        dropped: Option<u64>,
         answer: impl FnOnce(&File),
     ) -> Result<bool, Failure> {
-        let file = &read.file;
-        let gone = {
-            let _step = self.in_one_step();
-            let session = read.session.as_ref();
-            // Until the state has the lists where they are now, too.
-            let _turn = session.map(|it| it.trees_turn());
-            // The state can be large: not under the hub. It has the path of the old state
-            // of the file.
-            let old = shown_path(&self.get(file.id)?.path);
-            let known = session.map(|it| it.trees_of(&old)).unwrap_or_default();
-            let mut hub = self.hub();
-            if !self.is_open_session(read.session.as_ref()) {
-                return Ok(false);
-            }
-            let gone = hub.replace_file(Arc::clone(file))?;
-            if read.is_other_kind {
-                hub.trees.clear(file.id);
-            } else {
-                for (list, tree) in known {
-                    // One that no page has asked for yet moves, too.
-                    hub.trees.begin(file.id, &list, tree);
-                }
-                hub.trees.follow(file.id, |path| read.moved.of(path));
-                hub.trees.is_all_known(file.id);
-            }
-            self.forget_copies_of_others(&hub);
-            answer(file);
-            hub.tell_files();
-            if gone.file.path != file.path {
-                // The copy of the session took the place of the one that was open.
-                self.shared.watcher.watch(&file.path);
-            }
-            drop(hub);
-            #[cfg(test)]
-            if let Some(current) = session {
-                current.has_moved_in_the_hub();
-            }
-            Self::remember_again(read, kind);
-            read.session
-                .iter()
-                .for_each(|it| Self::take_wanted(it, file));
-            gone
+        let gone = self.at_rest(read.file.id, dropped, |before, no_step| {
+            self.replace(read, kind, (before, no_step), answer)
+        })?;
+        let Some(gone) = gone else {
+            return Ok(false);
         };
+        let file = &read.file;
         if gone.file.path == file.path {
             self.let_go_for_good(gone);
         } else {
@@ -741,6 +827,58 @@ impl Files {
         }
         self.start_again(file);
         Ok(true)
+    }
+
+    /// The part of [`put_back`](Self::put_back) that nobody may come between. `None`: a
+    /// session was made meanwhile.
+    fn replace(
+        &self,
+        read: &ReadAgain,
+        kind: Option<FileKind>,
+        (before, _no_step): (&File, &NoStep<'_>),
+        answer: impl FnOnce(&File),
+    ) -> Result<Option<hub::Gone>, Failure> {
+        let file = &read.file;
+        let session = read.session.as_ref();
+        // Until the state has the lists where they are now, too.
+        let _turn = session.map(|it| it.trees_turn());
+        // The state can be large: not under the hub. It has the path of the old state
+        // of the file.
+        let old = shown_path(&before.path);
+        let known = session.map(|it| it.trees_of(&old)).unwrap_or_default();
+        let mut hub = self.hub();
+        if !self.is_open_session(read.session.as_ref()) {
+            return Ok(None);
+        }
+        file.goes_on_after(before);
+        let gone = hub.replace_file(Arc::clone(file))?;
+        if read.is_other_kind {
+            hub.trees.clear(file.id);
+        } else {
+            for (list, tree) in known {
+                // One that no page has asked for yet moves, too.
+                hub.trees.begin(file.id, &list, tree);
+            }
+            hub.trees.follow(file.id, |path| read.moved.of(path));
+            hub.trees.is_all_known(file.id);
+        }
+        self.forget_copies_of_others(&hub);
+        answer(file);
+        hub.tell_files();
+        if gone.file.path != file.path {
+            // The copy of the session took the place of the one that was open.
+            self.shared.watcher.watch(&file.path);
+        }
+        drop(hub);
+        #[cfg(test)]
+        if let Some(current) = session {
+            current.has_moved_in_the_hub();
+        }
+        Self::remember_again(read, kind);
+        read.session
+            .iter()
+            .for_each(|it| Self::take_wanted(it, file));
+        Ok(Some(gone))
     }
 
     /// The new state of an open file, which is not in the hub yet. Blocks. It ends
@@ -830,6 +968,9 @@ impl Files {
             given,
             session: session.cloned().zip(seat),
             is_anew: is_rebuild || kind != old.kind,
+            // Until it is put back, the old state can go on.
+            rev: old.rev() + 1,
+            handle: None,
         };
         let (file, since) = self.read(reading, cancel)?;
         let moved = match session {
@@ -1008,7 +1149,33 @@ impl Files {
 
     /// Reads what has to be known before a file can be shown. Also says what the
     /// session knew of it.
-    fn read(&self, reading: Reading<'_>, cancel: &Cancel) -> Result<(Arc<File>, Since), Failure> {
+    fn read(
+        &self,
+        mut reading: Reading<'_>,
+        cancel: &Cancel,
+    ) -> Result<(Arc<File>, Since), Failure> {
+        if let Some(handles) = &self.shared.hooks.handles {
+            reading.handle = Some(handles.take().ok_or_else(no_handles)?);
+        }
+        if let Some(gate) = &self.shared.hooks.open_gate {
+            gate.wait(cancel);
+        }
+        let source = {
+            let _still = self.shared.own_copy.hold(reading.path);
+            SourceFile::open(reading.real).map_err(failure_of_file)?
+        };
+        self.file_of(reading, source, None, cancel)
+    }
+
+    /// The second half of [`read`](Self::read), for a file that is open already. `counted` is
+    /// the index of its lines, when they were counted while they were written.
+    fn file_of(
+        &self,
+        reading: Reading<'_>,
+        source: SourceFile,
+        counted: Option<Counted>,
+        cancel: &Cancel,
+    ) -> Result<(Arc<File>, Since), Failure> {
         let Reading {
             id,
             path,
@@ -1017,19 +1184,10 @@ impl Files {
             given,
             session,
             is_anew,
+            rev,
+            handle,
         } = reading;
         let is_detected = kind.is_none();
-        let handle = match &self.shared.hooks.handles {
-            Some(handles) => Some(handles.take().ok_or_else(no_handles)?),
-            None => None,
-        };
-        if let Some(gate) = &self.shared.hooks.open_gate {
-            gate.wait(cancel);
-        }
-        let source = {
-            let _still = self.shared.own_copy.hold(path);
-            SourceFile::open(real).map_err(failure_of_file)?
-        };
         let start = first_record_offset(&source)?;
         let kind = detect_kind(&source, start, path, kind.map(to_core))?;
         if cancel.is_cancelled() {
@@ -1089,10 +1247,14 @@ impl Files {
                         })
                     })
                 };
-                let container = match before {
-                    None => Arc::new(self.timed(Lines::new(source.clone(), start, kept))),
+                let container = match (before, counted) {
+                    (None, None) => Arc::new(self.timed(Lines::new(source.clone(), start, kept))),
+                    (None, Some(counted)) => {
+                        let lines = Lines::counted(source.clone(), start, kept, counted);
+                        Arc::new(self.timed(lines))
+                    }
                     // It has grown since: the index goes on where it ended.
-                    Some(before) => {
+                    (Some(before), _) => {
                         let old: Arc<dyn ReadAt> =
                             Arc::new(FirstBytes::new(source.clone(), before.size));
                         let lines = self.timed(Lines::new(old, start, kept));
@@ -1107,6 +1269,7 @@ impl Files {
             kind::FileKind::Json => containers.document_until(source.clone(), start, cancel)?,
         };
         let progress = container.progress();
+        let root = Arc::clone(&container);
         let file = Arc::new_cyclic(|file| File {
             id,
             path: path.to_owned(),
@@ -1133,6 +1296,7 @@ impl Files {
             session: Mutex::new(session),
             is_unkept: AtomicBool::new(is_unkept),
             indexes: FileIndexes::default(),
+            pending: pending::FilePending::new(root, kind, rev),
             _handle: handle,
             files: Arc::downgrade(&self.shared),
         });
@@ -1248,10 +1412,10 @@ impl File {
         }
     }
 
-    /// The number of the latest change state. 0 in phase 1.
+    /// The number of the latest change state. It never goes down for one [`FileId`].
     #[must_use]
     pub fn rev(&self) -> u64 {
-        0
+        self.pending_now().rev
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -1283,7 +1447,7 @@ impl File {
             name: self.name.clone(),
             kind: self.kind,
             size,
-            pending: 0,
+            pending: self.pending_now().count,
             records,
             input: self
                 .files
@@ -1333,6 +1497,8 @@ pub(crate) fn not_open(what: &str) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    use bigjson_core::container::{self, Direction, Query};
+    use bigjson_core::jsonl::Counter;
     use bigjson_core::limits::MIB;
 
     use super::*;
@@ -1365,6 +1531,65 @@ mod tests {
                 "no list is told any more"
             );
             std::thread::sleep(Duration::from_millis(1));
+        }
+        files.stop();
+    }
+
+    /// A file that was just written is open already.
+    #[test]
+    fn an_open_file_is_made_of_a_source() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+        let lines = &b"\xef\xbb\xbf{\"a\":1}\n[2]\n\n3"[..];
+        for (name, text) in [("a.jsonl", lines), ("b.json", b" [1, 2, 3]")] {
+            let path = folder.path().join(name);
+            std::fs::write(&path, text).expect("it is written");
+            let opened = files.open(&path, None).expect("it opens");
+            let mut counter = Counter::new(3);
+            counter.add(&text[3..]);
+            for counted in [None, Some(counter.finish())] {
+                let reading = Reading {
+                    id: opened.id(),
+                    path: &opened.path,
+                    real: &opened.path,
+                    kind: None,
+                    given: opened.given.clone(),
+                    session: None,
+                    is_anew: false,
+                    rev: 5,
+                    handle: None,
+                };
+                let source = SourceFile::open(&opened.path).expect("it opens");
+                let made = files.file_of(reading, source, counted, &Cancel::new());
+                let (made, since) = made.expect("it is made");
+                assert!(matches!(since, Since::Same));
+                assert_eq!((made.rev(), made.pending_now().count), (5, 0));
+                assert_eq!(made.identity(), opened.identity());
+                let looks = [&opened, &made].map(|file| {
+                    let root = &file.root;
+                    root.index(&Cancel::new()).expect("it is indexed");
+                    let query = Query {
+                        from: container::Place::Offset(0),
+                        direction: Direction::Forward,
+                        count: 9,
+                        inclusive: true,
+                    };
+                    let found = root.records(&query, &Cancel::new()).expect("it reads");
+                    let OpenFile {
+                        path, name, kind, ..
+                    } = file.info();
+                    (path, name, kind, file.info().size, found, root.progress())
+                });
+                assert_eq!(looks[0], looks[1], "{name}");
+            }
         }
         files.stop();
     }

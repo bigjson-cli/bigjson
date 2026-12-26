@@ -1,0 +1,11 @@
+# Save and Save as, and why a file cannot be saved.
+
+[too_little_space]
+kind = "error"
+code = "no_space"
+text = "Saving needs about {needed:bytes}, and {free:bytes} are free"
+
+[locked]
+kind = "error"
+code = "locked"
+text = "Another program has this file open"

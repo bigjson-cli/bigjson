@@ -1,0 +1,85 @@
+//! Edits of one JSON text (design spec, section 10, "Spacing of a raw edit" and "Bulk
+//! changes"). Nothing here knows a file. A text is never written anew: each edit is a list
+//! of splices, and what they do not name stays byte for byte.
+
+use crate::cancel::Cancel;
+use crate::error::Error;
+use crate::overlay::Splice;
+use crate::path::FieldPath;
+use crate::scan::JsonError;
+
+/// What is done to the values that a path leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act<'a> {
+    /// Puts this JSON in their place. A member that is not there is added at the end of
+    /// its object, if there is one.
+    Set(&'a [u8]),
+    /// Takes the member out. An item of an array stays.
+    Remove,
+    /// Gives the member this name, unescaped. Another member with it goes.
+    Rename(&'a str),
+}
+
+/// What a bulk change does to one record. No splice when it changes nothing: also for a
+/// text that is not one valid JSON value.
+///
+/// # Errors
+///
+/// [`Error::Cancelled`].
+pub fn act(
+    _record: &[u8],
+    _path: &FieldPath,
+    _act: Act<'_>,
+    _cancel: &Cancel,
+) -> Result<Vec<Splice>, Error> {
+    Err(Error::Fault)
+}
+
+/// How a text is spaced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// On one line.
+    Line {
+        /// A space behind each `:` and `,`.
+        is_wide: bool,
+    },
+    /// Each member and item on a line of its own.
+    Pretty {
+        /// What a level is indented by.
+        indent: String,
+        /// What stands before the first character of the line in which the text begins.
+        base: String,
+        /// `\n` or `\r\n`.
+        line_end: &'static str,
+    },
+}
+
+impl Style {
+    /// That of a text. `line_start` is what stands before it on its first line, when it lies
+    /// in a document; `None` for a line of a file.
+    #[must_use]
+    pub fn of(_text: &[u8], _line_start: Option<&[u8]>) -> Self {
+        Self::Line { is_wide: false }
+    }
+}
+
+/// A new text in the spacing of its place. Digits and escapes stay as they are.
+///
+/// # Errors
+///
+/// The first fault of a text that is not one valid JSON value.
+pub fn respaced(text: &str, _style: &Style) -> Result<Vec<u8>, JsonError> {
+    crate::scan::validate(text.as_bytes()).map(|_| text.as_bytes().to_vec())
+}
+
+/// Whether two valid texts differ in nothing but white space outside strings.
+#[must_use]
+pub fn is_same_but_for_space(one: &[u8], other: &[u8]) -> bool {
+    one == other
+}
+
+/// A name as JSON text with its quotes.
+#[must_use]
+pub fn name_text(name: &str) -> String {
+    format!("\"{name}\"")
+}

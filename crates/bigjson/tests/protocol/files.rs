@@ -8,37 +8,6 @@ use serde_json::{Value, json};
 
 use crate::{answer, refusal, request};
 
-pub const REQUESTS: &[&str] = &[
-    r#"{"id": 1, "op": "hello"}"#,
-    r#"{"id": 2, "op": "prefs.get"}"#,
-    r#"{"id": 3, "op": "prefs.set", "key": "theme", "value": "dark"}"#,
-    r#"{"id": 4, "op": "prefs.set", "key": "wrap", "value": true}"#,
-    r#"{"id": 5, "op": "prefs.set", "key": "colours", "value": false}"#,
-    r#"{"id": 6, "op": "prefs.set", "key": "depth", "value": 2}"#,
-    r#"{"id": 7, "op": "prefs.set", "key": "depth", "value": null}"#,
-    r#"{"id": 8, "op": "prefs.set", "key": "stripFolded", "value": true}"#,
-    r#"{"id": 10, "op": "fs.list", "path": "/data", "all": false}"#,
-    r#"{"id": 11, "op": "fs.complete", "prefix": "/data/ex"}"#,
-    r#"{"id": 12, "op": "fs.recent"}"#,
-    r#"{"id": 13, "op": "fs.locate", "name": "a.jsonl", "size": 52, "mtime": 1766448000123}"#,
-    r#"{"id": 14, "op": "fs.locate", "name": "a.jsonl", "size": 52, "mtime": 1766448000123,
-        "head": "9f86d0", "tail": "60303a"}"#,
-    r#"{"id": 15, "op": "file.open", "path": "/data/a.jsonl"}"#,
-    r#"{"id": 16, "op": "file.open", "path": "/data/a.jsonl", "as": "json"}"#,
-    r#"{"id": 17, "op": "file.close", "file": 1}"#,
-    r#"{"id": 18, "op": "file.reload", "file": 1}"#,
-    r#"{"id": 19, "op": "file.reload", "file": 1, "as": "jsonl"}"#,
-    r#"{"id": 20, "op": "cancel", "target": 7}"#,
-    r#"{"id": 21, "op": "prefs.set", "key": "historyUse", "value": "level == \"error\""}"#,
-    r#"{"id": 22, "op": "prefs.set", "key": "historyStar",
-        "value": {"text": "level == \"error\"", "starred": true}}"#,
-    r#"{"id": 23, "op": "prefs.set", "key": "historyClear", "value": {}}"#,
-    r#"{"id": 24, "op": "prefs.set", "key": "queryUse", "value": "$.map(r => r.id)"}"#,
-    r#"{"id": 25, "op": "prefs.set", "key": "queryStar",
-        "value": {"text": "$.map(r => r.id)", "starred": false}}"#,
-    r#"{"id": 26, "op": "prefs.set", "key": "queryClear", "value": {}}"#,
-];
-
 #[test]
 fn hello() {
     answer::<Hello>(
