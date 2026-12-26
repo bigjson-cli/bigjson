@@ -99,8 +99,16 @@ The records of `benches/cond.rs`: criterion's own numbers differ by up to 20 in 
 
 ## Task 3: proof
 
-- [ ] the property tests of `scan` and `doc` with 1,000,000 cases
-- [ ] `cargo xtask fuzz --only scan` and `--only document`, 60 minutes each, on the last commit that touches code, nothing beside them
+- [x] the property tests of `scan` and `doc` with 1,000,000 cases each, on the `perf:` commit, in a release build: 17 tests, no failure. The five slow ones (`walks_equal_records`, `every_error_ends_after_the_records_before_it`, `a_document_equals_its_parsed_value`, `saved_equals_new`, `an_outline_joined_is_the_text`) ran as 20 parts of 50,000 cases, each part with a seed of its own
+- [x] `cargo xtask fuzz --only scan` and `--only document`, 60 minutes each, on `bded597a7565`, one after the other, nothing beside them:
+
+| Target | Minutes | Runs | Runs a second | Coverage at the start | Coverage at the end | Slowest input | Peak memory | Result |
+|---|---|---|---|---|---|---|---|---|
+| scan | 60.0 | 160057721 | 44448 | 1001 | 1616 | under 1 s | 33 MB | no find |
+| document | 60.0 | 49543289 | 13758 | 1269 | 1957 | under 1 s | 34 MB | no find |
+
+  What was merged from `main` after that commit changes nothing in `src/scan/`, `src/doc/` or `fuzz/`. An input of the fuzzer has at most 4,096 bytes and never reaches the border of a piece: the tests in `doc/stream.rs` and `doc/value.rs` do.
 - [x] each guard taken out once, 17 in all: a test fails for each
-- [ ] `git diff` shows no change in a case, a fixture or an expectation
-- [ ] all checks, merge of `origin/main`, checks again, push once, report
+- [x] `git diff` shows no change in a case, a fixture or an expectation: what the branch takes away is the stub of the bench and five lines of code and comments outside of the tests
+- [ ] all checks, merge of `origin/main`, checks again
+- [ ] push once, report
