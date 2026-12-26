@@ -2045,3 +2045,23 @@ it('the line about the filter of the bar is harmless, alone and cut', async () =
   const [line] = await open(`n != "${'9'.repeat(5_000)}"`);
   expect(line?.length).toBeLessThan(220);
 });
+
+it('a preview of a view that is gone says nothing', async () => {
+  const { backend, query, below, preview, fieldSays } = await exporting();
+  useClock();
+  await pass(1_000);
+  const [good, status] = [preview().textContent, below()];
+  let code: ErrorCode = 'cancelled';
+  backend.reply = ({ op }) => (op === 'export.preview' ? failure(code, 'The reason') : undefined);
+  for (const gone of ['cancelled', 'not_open'] as const) {
+    code = gone;
+    query(`$.map(r => r.${gone})`);
+    await pass(1_000);
+    expect([below(), preview().textContent, fieldSays()]).toEqual([status, good, null]);
+  }
+  // Any other refusal is told.
+  code = 'internal';
+  query(MAP);
+  await pass(1_000);
+  expect(below()).toBe('The reason');
+});
