@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{BuildHasher as _, DefaultHasher, Hash, Hasher, RandomState};
 
 use super::moment::moment;
 use super::number::Number;
@@ -413,6 +413,10 @@ struct Seen<'a> {
     /// one that was free.
     slots: Vec<[u64; 2]>,
     count: usize,
+    /// Says where a hash is looked for, in another way each time. The hash itself is known
+    /// to whoever writes the file: texts could be chosen that are all looked for at the same
+    /// places. Nothing that is counted depends on it.
+    keys: RandomState,
 }
 
 #[cfg(test)]
@@ -420,6 +424,9 @@ thread_local! {
     /// How many lists of items this thread has made, how many entries were put into them,
     /// and how many places the largest one had.
     static HELD: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+    /// How many places of its tables this thread has gone over in search of an item or of a
+    /// free place.
+    static PASSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The places of the first table, and how many items must be there before the length of an
@@ -427,33 +434,41 @@ thread_local! {
 const SLOTS_FIRST: usize = 16;
 const KNOWN_FROM: usize = 1_024;
 
+/// So many places of a table are moved to a larger one between two looks at the signal.
+const MOVED_AT_ONCE: usize = 4_096;
+
 impl<'a> Seen<'a> {
     fn new(array: &'a [u8]) -> Self {
         Self {
             array,
             slots: Vec::new(),
             count: 0,
+            keys: RandomState::new(),
         }
     }
 
-    /// Adds the item at a place, unless an equal one is there: then it says so.
+    /// Adds the item at a place, unless an equal one is there: then it says so. `None` when
+    /// the search shall stop: nothing is added then.
     fn has_equal<O: Outside>(
         &mut self,
         hash: u64,
         place: usize,
         json: &[u8],
         watch: &Watch<'_>,
-    ) -> bool {
+    ) -> Option<bool> {
         if self.count >= self.slots.len() / 4 * 3 {
-            self.grow(place);
+            self.grow(place, watch)?;
         }
         let mut at = self.home(hash);
         while self.slots[at][1] != 0 {
             let [other, begin] = self.slots[at];
-            if other == hash && watch.go_on(1) {
+            if other == hash {
+                if !watch.go_on(1) {
+                    return None;
+                }
                 let other = value_at(self.array, to_place(begin - 1));
                 if equal_json::<O>(json, other, watch) {
-                    return true;
+                    return Some(true);
                 }
             }
             at = self.after(at);
@@ -462,17 +477,19 @@ impl<'a> Seen<'a> {
         self.count += 1;
         #[cfg(test)]
         HELD.with(|held| held.set([held.get()[0], held.get()[1] + 1, held.get()[2]]));
-        false
+        Some(false)
     }
 
     /// Where an item with this hash is looked for first.
     fn home(&self, hash: u64) -> usize {
         // The upper half of the product, which is below the length.
-        let home = (u128::from(hash) * self.slots.len() as u128) >> 64;
+        let home = (u128::from(self.keys.hash_one(hash)) * self.slots.len() as u128) >> 64;
         usize::try_from(home).unwrap_or_default()
     }
 
     fn after(&self, at: usize) -> usize {
+        #[cfg(test)]
+        PASSED.set(PASSED.get() + 1);
         if at + 1 == self.slots.len() {
             0
         } else {
@@ -482,7 +499,8 @@ impl<'a> Seen<'a> {
 
     /// Makes a larger table. `place` is how far the array was read: a large table gets no
     /// more places than are needed when the items to come are as long as those before.
-    fn grow(&mut self, place: usize) {
+    /// `None` when the search shall stop: some items are missing then.
+    fn grow(&mut self, place: usize, watch: &Watch<'_>) -> Option<()> {
         let mut slots = (self.slots.len() * 2).max(SLOTS_FIRST);
         if self.count >= KNOWN_FROM {
             let all = self.count as u128 * self.array.len() as u128 / place.max(1) as u128;
@@ -495,16 +513,32 @@ impl<'a> Seen<'a> {
         #[cfg(test)]
         HELD.with(|held| held.set([held.get()[0] + 1, held.get()[1], held.get()[2].max(slots)]));
         let old = std::mem::replace(&mut self.slots, vec![[0; 2]; slots]);
-        for slot in old {
-            if slot[1] != 0 {
+        // From a free place on: so those with one hash keep their order, also where they
+        // go on at the first place, and are always compared in the order of the array.
+        let free = old.iter().position(|slot| slot[1] == 0).unwrap_or(0);
+        let (end, begin) = old.split_at(free);
+        for some in [begin, end]
+            .iter()
+            .flat_map(|part| part.chunks(MOVED_AT_ONCE))
+        {
+            if is_stopped(watch) {
+                return None;
+            }
+            for slot in some.iter().filter(|slot| slot[1] != 0) {
                 let mut at = self.home(slot[0]);
                 while self.slots[at][1] != 0 {
                     at = self.after(at);
                 }
-                self.slots[at] = slot;
+                self.slots[at] = *slot;
             }
         }
+        Some(())
     }
+}
+
+/// Whether a search shall end without an answer. It is no work, and counts none.
+fn is_stopped(watch: &Watch<'_>) -> bool {
+    watch.cancel().is_cancelled() || watch.is_spent()
 }
 
 /// It was the place in a text in memory.
@@ -543,7 +577,8 @@ fn value_at(text: &[u8], place: usize) -> &[u8] {
     text.get(..at).unwrap_or(text)
 }
 
-/// Whether no two items of an array are equal.
+/// Whether no two items of an array are equal. The answer is wrong when the signal is set
+/// or the units are used up meanwhile, and it comes at once then.
 pub(super) fn is_unique<O: Outside>(array: &Val<'_>, watch: &Watch<'_>) -> bool {
     let Val::Json(ValueKind::Array, array) = *array else {
         return false;
@@ -565,7 +600,8 @@ pub(super) fn is_unique<O: Outside>(array: &Val<'_>, watch: &Watch<'_>) -> bool 
                 number.rounded_key()
             })
         });
-        if seen.has_equal::<O>(hash, place, json, watch) {
+        // The hash of an item that was not read to its end is that of many others.
+        if is_stopped(watch) || seen.has_equal::<O>(hash, place, json, watch) != Some(false) {
             return false;
         }
         if !is_exact {
@@ -578,12 +614,20 @@ pub(super) fn is_unique<O: Outside>(array: &Val<'_>, watch: &Watch<'_>) -> bool 
         return true;
     }
     for (hash, place) in &mut doubles {
+        if is_stopped(watch) {
+            return false;
+        }
         *hash = rounded(value_at(array, *place));
     }
     doubles.sort_unstable();
     // To go through the array once more is no work of its own beside the hashes.
     let again = Watch::new(watch.cancel());
     O::children(array, &again).all(|item| {
+        if is_stopped(watch) {
+            return false;
+        }
+        #[cfg(test)]
+        PASSED.set(PASSED.get() + 1);
         let item = item.value.span.range();
         let json = &array[item.clone()];
         let hash = rounded(json);
@@ -830,8 +874,8 @@ mod tests {
             let mut seen = Seen::new(json.as_bytes());
             Core::children(json.as_bytes(), &watch).any(|item| {
                 let item = item.value.span.range();
-                // The last place of every table, so that it goes on at the first one.
-                seen.has_equal::<Core>(u64::MAX, item.start, &json.as_bytes()[item], &watch)
+                let equal = seen.has_equal::<Core>(5, item.start, &json.as_bytes()[item], &watch);
+                equal.expect("nobody stops it")
             })
         };
         assert!(!compared("[1,2,3,\"1\",[1],{\"a\":1}]"));
@@ -882,5 +926,136 @@ mod tests {
         assert!(unique(&many));
         let asked = super::super::watch::ASKED.get();
         assert!(asked >= 200_000 / super::super::watch::UNITS, "{asked}");
+    }
+
+    /// What the search for equal items has gone over: entries, and places of the tables.
+    fn work_of(search: impl FnOnce()) -> [usize; 2] {
+        HELD.set([0; 3]);
+        PASSED.set(0);
+        search();
+        [HELD.get()[1], PASSED.get()]
+    }
+
+    #[test]
+    fn unique_ends_with_the_signal() {
+        let units = super::super::watch::UNITS;
+        let exact = numbers(50_000);
+        let large: Vec<_> = (10..50_010)
+            .map(|at| format!("{at}00000000000000.5"))
+            .collect();
+        let large = format!("[{}]", large.join(","));
+        for json in [&exact, &large] {
+            // It is set in the middle of the array, at the third question.
+            let cancel = Cancel::new();
+            super::super::watch::SET_AFTER.set(Some(3));
+            let [entries, passed] = work_of(|| {
+                is_unique::<Core>(&array(json), &Watch::new(&cancel));
+            });
+            super::super::watch::SET_AFTER.set(None);
+            assert!(cancel.is_cancelled());
+            assert!((1..4 * units).contains(&entries), "{entries} entries");
+            assert!(passed < 20 * units, "{passed} places");
+
+            // The same when the units are used up.
+            let cancel = Cancel::new();
+            let watch = Watch::limited(&cancel, 10_000);
+            let [entries, passed] = work_of(|| {
+                is_unique::<Core>(&array(json), &watch);
+            });
+            assert!(watch.is_spent());
+            assert!((1..10_000).contains(&entries), "{entries} entries");
+            assert!(passed < 50_000, "{passed} places");
+        }
+    }
+
+    /// The second time through an array with large doubles ends with the units, too.
+    #[test]
+    fn a_second_look_ends_with_the_units() {
+        let items: Vec<_> = (10..3_010)
+            .map(|at| format!("{at}00000000000000.5"))
+            .collect();
+        let json = format!("[{}]", items.join(","));
+        let all = units_of(&json, is_unique::<Core>);
+        let passed = |units: u64| {
+            let cancel = Cancel::new();
+            work_of(|| {
+                is_unique::<Core>(&array(&json), &Watch::limited(&cancel, units));
+            })
+        };
+        let ([entries, whole], [_, part]) = (passed(all), passed(all - 4_000));
+        assert_eq!(entries, 3_000);
+        // Each of its items costs three units.
+        assert!(part + 700 < whole, "{part} of {whole}");
+        assert_eq!(passed(all / 3)[0], 3_000, "it had come so far");
+    }
+
+    #[test]
+    fn a_table_that_grows_can_be_stopped() {
+        let json = numbers(1_000);
+        let cancel = Cancel::new();
+        let watch = Watch::new(&cancel);
+        let mut seen = Seen::new(json.as_bytes());
+        for place in scan_places(&json) {
+            let item = value_at(json.as_bytes(), place);
+            let hash = hash::<Core>(item, &watch, &mut Number::rounded_key);
+            assert_eq!(
+                seen.has_equal::<Core>(hash, place, item, &watch),
+                Some(false)
+            );
+        }
+        assert!(seen.grow(json.len(), &watch).is_some());
+        assert_eq!(seen.slots.iter().filter(|slot| slot[1] != 0).count(), 1_000);
+        cancel.cancel();
+        assert!(seen.grow(json.len(), &watch).is_none());
+    }
+
+    /// Whoever writes a file knows how texts are hashed, and can choose them so that they
+    /// are looked for at the same places.
+    #[test]
+    fn chosen_items_are_found_as_fast_as_others() {
+        let cancel = Cancel::new();
+        let watch = Watch::new(&cancel);
+        let is_chosen = |text: &String| {
+            hash::<Core>(text.as_bytes(), &watch, &mut Number::rounded_key) >> 59 == 0
+        };
+        let texts = (0..).map(|at| format!("\"{at}\"")).filter(is_chosen);
+        let texts: Vec<_> = texts.take(4_000).collect();
+        let json = format!("[{}]", texts.join(","));
+        let [entries, passed] = work_of(|| assert!(unique(&json)));
+        assert_eq!(entries, 4_000);
+        // In five tables, one after the other.
+        assert!(passed < 20 * entries, "{passed} places");
+    }
+
+    /// Items with one hash are compared in the order of the array, whatever the table does,
+    /// so the steps are always the same ones.
+    #[test]
+    fn items_with_one_hash_keep_their_order() {
+        let json = numbers(400);
+        let places = scan_places(&json);
+        for _ in 0..20 {
+            let cancel = Cancel::new();
+            let watch = Watch::new(&cancel);
+            let mut seen = Seen::new(json.as_bytes());
+            for place in &places {
+                let item = value_at(json.as_bytes(), *place);
+                assert_eq!(seen.has_equal::<Core>(5, *place, item, &watch), Some(false));
+            }
+            let free = seen.slots.iter().position(|slot| slot[1] == 0);
+            let (end, begin) = seen.slots.split_at(free.expect("one is free"));
+            let order: Vec<_> = begin
+                .iter()
+                .chain(end)
+                .filter(|slot| slot[1] != 0)
+                .collect();
+            assert!(order.is_sorted_by_key(|slot| slot[1]));
+        }
+    }
+
+    fn scan_places(json: &str) -> Vec<usize> {
+        let cancel = Cancel::new();
+        let watch = Watch::new(&cancel);
+        let items = Core::children(json.as_bytes(), &watch);
+        items.map(|item| item.value.span.range().start).collect()
     }
 }
