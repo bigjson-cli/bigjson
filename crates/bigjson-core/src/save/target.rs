@@ -701,10 +701,11 @@ impl Own {
         }
     }
 
-    /// Whether the path leads to this file after it was given this name.
+    /// Whether the path leads to this file after it was given this name. Its size does not
+    /// matter: whoever opens the name now may write to it.
     #[cfg(unix)]
-    fn has_name(&self, path: &Path, size: u64) -> bool {
-        self.is_at(path, Some(size))
+    fn has_name(&self, path: &Path, _size: u64) -> bool {
+        self.is_at(path, None)
     }
 
     /// The same as far as Windows tells it, which is only the size. A file gets
@@ -1226,6 +1227,30 @@ mod tests {
         Target::look_at(&nothing, true)
             .map(drop)
             .expect("it can be replaced");
+    }
+
+    /// Whoever opens the file by its name after the rename has the new one, and may write to
+    /// it. That is no other file.
+    #[test]
+    fn a_line_that_comes_right_after_the_rename() {
+        for overwrite in [false, true] {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let path = folder.path().join("a.jsonl");
+            let target = Target::look_at(&path, overwrite).expect("nothing is there");
+            let (mut file, temporary) = target.begin().expect("a temporary file");
+            file.write_all(b"new\n").expect("it is written");
+            drop(file);
+            let give_name = |from: &Path, to: &Path| {
+                fs::rename(from, to)?;
+                let mut theirs = OpenOptions::new().append(true).open(to)?;
+                theirs.write_all(b"theirs\n")
+            };
+            target
+                .finish_by(temporary, 4, give_name, || ())
+                .expect("it has its name");
+            let content = fs::read_to_string(&path).expect("a file");
+            assert_eq!(content, "new\ntheirs\n");
+        }
     }
 
     /// Between the first look and the new name, somebody puts another file in

@@ -220,6 +220,9 @@ impl Steps<'_> {
 /// under the temporary name between the last look at it and the rename. Then the name leads
 /// to that file.
 ///
+/// Whoever opens the file by its name after the rename has the new one. A line that comes in
+/// this way is not late, and [`Written::source`] finds it as growth.
+///
 /// What another program writes to the old file between the last look and the rename, or
 /// later, is not in the new one. No call closes this gap. [`Written::is_late`] says it, as
 /// far as it can be seen when this returns. A change that keeps the size and all times is not
