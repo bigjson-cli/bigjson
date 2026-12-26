@@ -73,3 +73,13 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 - [x] Take each guard out once, see its test fail, put it back
 - [x] Try the demo server on the samples in Chromium: the page has no controls for editing yet
 - [x] Merge `origin/main`, all checks, one push, the report
+
+## After the review
+
+- [x] A view in a list that nobody has touched is followed through a save
+- [x] A save of nothing does not look at the disk
+- [x] Each question before a session is left is asked once; the export has its own sentence until package q writes the one for both
+- [x] A new item that stands alone in its list can be deleted
+- [x] A change of one record stays with its value, and a new member with its object; without it the change rests. The path is read again only in a bulk change
+- [x] Undo without a look at the other new records; `failed` in all tabs after a fault behind the last step; `bad_request` for a wrong form; `changed` with two members of one name; the guards that had no test
+- [x] The texts of package d for a file with several names and for its own path
