@@ -184,10 +184,10 @@ pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
 /// To compile them costs much more than all the rest, so each of them is left as
 /// one that is refused.
 pub(super) fn tokens_without_patterns(text: &str) -> Vec<Lexeme> {
-    read(text, |_, _| Err(String::new()))
+    read(text, |_, _| Err(Text::data("")))
 }
 
-fn read(text: &str, pattern: fn(&str, &str) -> Result<Pattern, String>) -> Vec<Lexeme> {
+fn read(text: &str, pattern: fn(&str, &str) -> Result<Pattern, Text>) -> Vec<Lexeme> {
     let mut lexer = Lexer {
         text,
         at: 0,
@@ -210,7 +210,7 @@ struct Lexer<'a> {
     at: usize,
     tokens: Vec<Lexeme>,
     /// Compiles the source and the flags of a regular expression.
-    pattern: fn(&str, &str) -> Result<Pattern, String>,
+    pattern: fn(&str, &str) -> Result<Pattern, Text>,
     /// How many regular expressions there were.
     patterns: usize,
 }
@@ -292,8 +292,7 @@ impl<'a> Lexer<'a> {
         }
         match (self.pattern)(&rest[1..body - 1], &rest[body..length]) {
             Ok(pattern) => self.push(length, Lexical::Regex(pattern)),
-            // `pattern.rs` gives its sentences as a `String` until l3c has moved them.
-            Err(message) => self.push_error(length, Reason::Pattern, Text::data(message)),
+            Err(message) => self.push_error(length, Reason::Pattern, message),
         }
     }
 

@@ -8,6 +8,9 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// error: Back-references such as \1 are not supported
+pub static BACK_REFERENCES: Text = Text::fixed("Back-references such as \\1 are not supported");
+
 /// error: This text has an escape that JSON does not allow
 pub static BAD_ESCAPE: Text = Text::fixed("This text has an escape that JSON does not allow");
 
@@ -41,6 +44,9 @@ pub fn expected_value_after(before: impl Display) -> Text { Text::made(format!("
 /// error: Expected a value in the list
 pub static EXPECTED_VALUE_IN_LIST: Text = Text::fixed("Expected a value in the list");
 
+/// error: The flag "{flag}" is not supported. Use i, m, s or x
+pub fn flag_not_supported(flag: impl Display) -> Text { Text::made(format!("The flag \"{flag}\" is not supported. Use i, m, s or x")) }
+
 /// error: "{name}" is written {signature}
 pub fn function_signature(name: impl Display, signature: impl Display) -> Text { Text::made(format!("\"{name}\" is written {signature}")) }
 
@@ -49,6 +55,9 @@ pub static HISTORY_FULL: Text = Text::fixed("The filter history is full. Remove 
 
 /// error: Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract
 pub fn hyphen_in_name(run: impl Display) -> Text { Text::made(format!("Write .\"{run}\" for a field with a hyphen in its name, or put spaces around \"-\" to subtract")) }
+
+/// error: Look-around such as (?=…) is not supported
+pub static LOOK_AROUND: Text = Text::fixed("Look-around such as (?=…) is not supported");
 
 /// error: "matches" needs a pattern such as /time ?out/i
 pub static MATCHES_NEEDS_PATTERN: Text = Text::fixed("\"matches\" needs a pattern such as /time ?out/i");
@@ -82,6 +91,12 @@ pub fn not_a_date_or_number(run: impl Display) -> Text { Text::made(format!("\"{
 
 /// error: "{source}" is not a real date
 pub fn not_a_real_date(source: impl Display) -> Text { Text::made(format!("\"{source}\" is not a real date")) }
+
+/// error: This regular expression is not valid
+pub static PATTERN_NOT_VALID: Text = Text::fixed("This regular expression is not valid");
+
+/// error: This regular expression is too large
+pub static PATTERN_TOO_LARGE: Text = Text::fixed("This regular expression is too large");
 
 /// error: This filter is too long
 pub static TOO_LONG: Text = Text::fixed("This filter is too long");

@@ -3,6 +3,9 @@
 
 import { made, type Text } from '../text.ts';
 
+/** error: Back-references such as \1 are not supported */
+export const backReferences: Text = /* @__PURE__ */ made(`Back-references such as \\1 are not supported`);
+
 /** error: This text has an escape that JSON does not allow */
 export const badEscape: Text = /* @__PURE__ */ made(`This text has an escape that JSON does not allow`);
 
@@ -36,6 +39,9 @@ export const expectedValueAfter = (before: string): Text => made(`Expected a val
 /** error: Expected a value in the list */
 export const expectedValueInList: Text = /* @__PURE__ */ made(`Expected a value in the list`);
 
+/** error: The flag "{flag}" is not supported. Use i, m, s or x */
+export const flagNotSupported = (flag: string): Text => made(`The flag "${flag}" is not supported. Use i, m, s or x`);
+
 /** error: "{name}" is written {signature} */
 export const functionSignature = (name: string, signature: string): Text => made(`"${name}" is written ${signature}`);
 
@@ -44,6 +50,9 @@ export const historyFull: Text = /* @__PURE__ */ made(`The filter history is ful
 
 /** error: Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract */
 export const hyphenInName = (run: string): Text => made(`Write ."${run}" for a field with a hyphen in its name, or put spaces around "-" to subtract`);
+
+/** error: Look-around such as (?=…) is not supported */
+export const lookAround: Text = /* @__PURE__ */ made(`Look-around such as (?=…) is not supported`);
 
 /** error: "matches" needs a pattern such as /time ?out/i */
 export const matchesNeedsPattern: Text = /* @__PURE__ */ made(`"matches" needs a pattern such as /time ?out/i`);
@@ -77,6 +86,12 @@ export const notADateOrNumber = (run: string): Text => made(`"${run}" is neither
 
 /** error: "{source}" is not a real date */
 export const notARealDate = (source: string): Text => made(`"${source}" is not a real date`);
+
+/** error: This regular expression is not valid */
+export const patternNotValid: Text = /* @__PURE__ */ made(`This regular expression is not valid`);
+
+/** error: This regular expression is too large */
+export const patternTooLarge: Text = /* @__PURE__ */ made(`This regular expression is too large`);
 
 /** error: This filter is too long */
 export const tooLong: Text = /* @__PURE__ */ made(`This filter is too long`);

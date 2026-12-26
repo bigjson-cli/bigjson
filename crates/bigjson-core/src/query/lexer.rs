@@ -408,8 +408,7 @@ impl<'a> Lexer<'a> {
             // To read such a one can take more than a gigabyte.
             Err(queries::PATTERN_TOO_LARGE.clone())
         } else {
-            // `pattern.rs` gives its sentences as a `String` until l3c has moved them.
-            Pattern::new(&rest[1..body - 1], &rest[body..length]).map_err(Text::data)
+            Pattern::new(&rest[1..body - 1], &rest[body..length])
         };
         match read {
             Ok(pattern) => self.push(length, Lexical::Pattern(pattern)),

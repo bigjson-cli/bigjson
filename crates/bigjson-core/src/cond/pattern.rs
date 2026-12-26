@@ -3,6 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use bigjson_text::{Text, filters};
 use regex::RegexBuilder;
 
 use super::search::Search;
@@ -69,23 +70,18 @@ fn is_plain(source: &str) -> bool {
     true
 }
 
-const TOO_LARGE: &str = "This regular expression is too large";
-const NOT_VALID: &str = "This regular expression is not valid";
-
 impl Pattern {
     /// Compiles a literal. The error is the message for the user.
-    pub(crate) fn new(source: &str, flags: &str) -> Result<Self, String> {
+    pub(crate) fn new(source: &str, flags: &str) -> Result<Self, Text> {
         if is_too_long(source) {
-            return Err(TOO_LARGE.to_owned());
+            return Err(filters::PATTERN_TOO_LARGE.clone());
         }
         if let Some(flag) = flags.chars().find(|flag| !"imsx".contains(*flag)) {
-            return Err(format!(
-                "The flag \"{flag}\" is not supported. Use i, m, s or x"
-            ));
+            return Err(filters::flag_not_supported(flag));
         }
         let has = |flag: char| flags.contains(flag);
         if "imsx".chars().any(|flag| flags.matches(flag).count() > 1) {
-            return Err(NOT_VALID.to_owned());
+            return Err(filters::PATTERN_NOT_VALID.clone());
         }
         #[cfg(test)]
         COMPILED.with(|compiled| compiled.set(compiled.get() + 1));
@@ -96,7 +92,7 @@ impl Pattern {
             .ignore_whitespace(has('x'))
             .size_limit(COMPILED_MAX_BYTES)
             .build()
-            .map_err(|error| message(&error).to_owned())?;
+            .map_err(|error| message(&error).clone())?;
         Ok(Self {
             source: source.to_owned(),
             flags: flags.to_owned(),
@@ -108,20 +104,21 @@ impl Pattern {
 /// The crate tells its reasons apart only in the text of the error, in the last
 /// line. The text before that line holds the pattern, so it must not be looked
 /// at.
-fn message(error: &regex::Error) -> &'static str {
+fn message(error: &regex::Error) -> &'static Text {
     match error {
-        regex::Error::CompiledTooBig(_) => TOO_LARGE,
+        regex::Error::CompiledTooBig(_) => &filters::PATTERN_TOO_LARGE,
         regex::Error::Syntax(text) => {
+            // not a text: what stands before the reason in the error of the regex crate
             let reason = text.rsplit("error: ").next().unwrap_or_default();
             if reason.starts_with("look-around") {
-                "Look-around such as (?=…) is not supported"
+                &filters::LOOK_AROUND
             } else if reason.starts_with("backreferences") {
-                "Back-references such as \\1 are not supported"
+                &filters::BACK_REFERENCES
             } else {
-                NOT_VALID
+                &filters::PATTERN_NOT_VALID
             }
         }
-        _ => NOT_VALID,
+        _ => &filters::PATTERN_NOT_VALID,
     }
 }
 
@@ -136,12 +133,12 @@ mod tests {
     /// The message, and whether the expression was read.
     fn read(source: &str, flags: &str) -> (Option<String>, bool) {
         let before = COMPILED.get();
-        let message = Pattern::new(source, flags).err();
+        let message = Pattern::new(source, flags).err().map(String::from);
         (message, COMPILED.get() > before)
     }
 
     fn refused_unread() -> (Option<String>, bool) {
-        (Some(TOO_LARGE.to_owned()), false)
+        (Some(filters::PATTERN_TOO_LARGE.to_string()), false)
     }
 
     /// Different words of 8 letters with a bar between them.
@@ -166,7 +163,7 @@ mod tests {
         let short = classes(LONGEST / 3);
         assert_eq!(short.len(), 8_190);
         // Read as before: the crate refuses it itself.
-        let refused_by_the_crate = (Some(TOO_LARGE.to_owned()), true);
+        let refused_by_the_crate = (Some(filters::PATTERN_TOO_LARGE.to_string()), true);
         assert_eq!(read(&short, ""), refused_by_the_crate);
         // The longest one, and one byte more.
         assert_eq!(read(&format!("{short}11"), ""), refused_by_the_crate);
@@ -261,7 +258,7 @@ mod tests {
         let refused = compile_chain(&links).err().expect("it is too long");
         assert_eq!(
             (refused.link, refused.error.to_string()),
-            (1, TOO_LARGE.to_owned())
+            (1, filters::PATTERN_TOO_LARGE.to_string())
         );
         assert_eq!(
             refused.error.span(),

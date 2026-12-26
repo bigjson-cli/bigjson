@@ -221,3 +221,33 @@ kind = "error"
 code = "filter"
 where = "when a filter is used"
 text = "The filter history is full. Remove a starred filter first."
+
+[pattern_too_large]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = "This regular expression is too large"
+
+[pattern_not_valid]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = "This regular expression is not valid"
+
+[flag_not_supported]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = 'The flag "{flag}" is not supported. Use i, m, s or x'
+
+[look_around]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = "Look-around such as (?=…) is not supported"
+
+[back_references]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = 'Back-references such as \1 are not supported'
