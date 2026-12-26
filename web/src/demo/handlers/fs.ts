@@ -51,7 +51,13 @@ const disks = new WeakMap<readonly SampleFile[], Disk>();
 const parentOf = (path: string): string => path.slice(0, path.lastIndexOf('/')) || '/';
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
-function diskOf(server: DemoServer): Disk {
+/** The disk of a server, with what was saved there. */
+export function diskOf(server: DemoServer): Disk {
+  const { files, folders } = sampleDisk(server);
+  return { folders, files: new Map([...files, ...server.saved]) };
+}
+
+function sampleDisk(server: DemoServer): Disk {
   let disk = disks.get(server.samples);
   if (disk) return disk;
   disk = { files: new Map(), folders: new Set(['/', START]) };

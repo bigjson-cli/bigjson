@@ -10,8 +10,9 @@ import type {
   TypeShare,
   ValueType,
 } from '../protocol/index.ts';
-import { type Container, type DemoRecord, wholeText } from './containers.ts';
+import { type DemoRecord, wholeText } from './containers.ts';
 import { FORMATS } from './evaluate.ts';
+import type { DemoRow, DemoRows } from './overlay.ts';
 
 /** A list with at most so many records is read whole. Otherwise so many places … */
 const PLACES = 20;
@@ -108,36 +109,45 @@ function treeOf(records: DemoRecord[]): Node {
   return root;
 }
 
+/** The records at some positions as they look now, with the new ones that follow them. */
+function rowsAt(rows: DemoRows, indexes: readonly number[]): DemoRow[] {
+  const newRows = (index: number) => rows.newsAfter(index).flatMap((id) => rows.newRow(id) ?? []);
+  const found = indexes.flatMap((index) => [rows.at(index), ...newRows(index)]);
+  return [...newRows(-1), ...found].filter(({ state }) => state !== 'deleted');
+}
+
 /** @param count  how many records of the container are known so far */
-export function profileList(container: Container, count: number): ProfileGetAnswer {
-  const sample = positions(count).map((position) => container.record(position));
+export function profileList(rows: DemoRows, count: number): ProfileGetAnswer {
+  const indexes = positions(count);
+  const sample = rowsAt(rows, indexes).map(({ record }) => record);
   const root = treeOf(sample);
   return {
     fields: fieldsOf(root, [], Math.max(1, root.seen)),
     suggestions: suggestionsOf(root, sample),
     sampled: sample.length,
-    whole: sample.length === container.count,
+    whole: indexes.length === rows.container.count,
   };
 }
 
 /** An object with few members: they are reported one by one. */
-export function profileObject(container: Container): ProfileGetAnswer {
-  const records = Array.from({ length: container.count }, (_, i) => container.record(i));
+export function profileObject(rows: DemoRows): ProfileGetAnswer {
+  const all = rowsAt(rows, positions(rows.container.count));
+  const records = all.map(({ record }) => record);
   return {
     fields: [],
-    members: records.map(memberOf),
+    members: all.map(memberOf),
     suggestions: suggestionsOf(treeOf(records), records),
-    sampled: container.count,
+    sampled: records.length,
     whole: true,
   };
 }
 
-function memberOf(record: DemoRecord): Member {
+function memberOf({ id, record }: DemoRow): Member {
   const inside = record.inside();
   const start = record.text.trimStart()[0];
   const type: ValueType =
     start === '{' ? 'object' : start === '[' ? 'array' : typeOf(JSON.parse(record.text) as unknown);
-  return { id: record.id, key: record.key ?? '', type, children: inside ? inside.count : null };
+  return { id, key: record.key ?? '', type, children: inside ? inside.count : null };
 }
 
 /** Depth first. `items[]` itself is left out when it only holds other fields. */

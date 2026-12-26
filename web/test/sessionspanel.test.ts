@@ -44,7 +44,12 @@ const overlay = () => document.querySelector('.opening-session:not([hidden])');
 const options = () => [...(dialog()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
 const rowText = (option: HTMLElement | undefined, part: string) =>
   option?.querySelector(`.${part}`)?.textContent ?? '';
-const shownOptions = () => options().filter((option) => !option.closest<HTMLElement>('.session-row')?.hidden);
+const shownOptions = () => options().filter(({ hidden }) => !hidden);
+/** The button `More` that stands at a session. */
+const moreAt = (option: HTMLElement | undefined) =>
+  [...(dialog()?.querySelectorAll<HTMLElement>('.session-list .more') ?? [])][
+    options().indexOf(option as HTMLElement)
+  ] as HTMLElement;
 const names = () => shownOptions().map((option) => rowText(option, 'name'));
 const chosen = () => names()[shownOptions().findIndex((o) => o.getAttribute('aria-selected') === 'true')];
 const openButton = () => button('Open', dialog()?.querySelector('footer') as HTMLElement);
@@ -89,10 +94,7 @@ describe.each([
 
   it('the button names the session', async () => {
     await open();
-    expect([shownName(), sessionButton().getAttribute('aria-label')]).toEqual([
-      'No session',
-      'Session: none',
-    ]);
+    expect([shownName(), sessionButton().getAttribute('aria-label')]).toEqual(['No session', 'No session']);
     closePages();
     await open(three());
     expect([shownName(), sessionButton().title, sessionButton().getAttribute('aria-label')]).toEqual([
@@ -626,6 +628,54 @@ describe.each([
     expect(dialog()?.querySelector('[role="listbox"]')).not.toBeNull();
   });
 
+  it('the list of sessions holds rows only', async () => {
+    await open({ sessions: many(3) });
+    await openList();
+    const box = dialog()?.querySelector('[role="listbox"]') as HTMLElement;
+    expect([...box.children]).toEqual(options());
+    expect(box.querySelector('button, [tabindex] [tabindex]')).toBeNull();
+    // `More` of a row is beside it.
+    const mores = [...(dialog()?.querySelectorAll<HTMLElement>('.session-list .more') ?? [])];
+    expect(mores).toHaveLength(3);
+    const describedBy = (more: HTMLElement | undefined) =>
+      document.getElementById(more?.getAttribute('aria-describedby') ?? '')?.textContent;
+    expect(mores.map(describedBy)).toEqual(names());
+    press('ArrowDown');
+    press('ArrowRight');
+    expect(document.activeElement).toBe(mores[1]);
+    expect(mores.map(({ tabIndex }) => tabIndex)).toEqual([-1, 0, -1]);
+    press('ArrowDown'); // a key of the rows, not of the button
+    expect(document.activeElement).toBe(mores[1]);
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(options()[1]);
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(options()[1]);
+    press('ArrowRight');
+    (document.activeElement as HTMLElement).click();
+    expect(labels()).toContain('Rename…');
+    expect(chosen()).toBe('work 1');
+  });
+
+  it('the button of a session goes with it', async () => {
+    const { backend } = await open({ sessions: many(8) });
+    await openList();
+    const shownButtons = () =>
+      [...(dialog()?.querySelectorAll<HTMLElement>('.session-list .more:not([hidden])') ?? [])].map(
+        (more) => document.getElementById(more.getAttribute('aria-describedby') ?? '')?.textContent,
+      );
+    expect(shownButtons()).toEqual(names());
+    type(input(), 'work 3');
+    expect(names()).toEqual(['work 3']);
+    expect(shownButtons()).toEqual(['work 3']);
+    type(input(), '');
+    const id = backend.server.sessions.list()[1]?.id ?? '';
+    backend.server.sessions.delete(id);
+    backend.push({ ev: 'session.updated', session: null });
+    await until(() => names().length === 7, 'the list');
+    expect(dialog()?.querySelectorAll('.session-list .more')).toHaveLength(7);
+    expect(shownButtons()).toEqual(names());
+  });
+
   it('the arrows move and enter opens', async () => {
     const { backend } = await open({ sessions: many(3) });
     await openList();
@@ -676,10 +726,7 @@ describe.each([
     expect(dialog()).not.toBeUndefined();
     // Its menu: a damaged one can only be deleted, and the open one only after leaving.
     const moreOf = (name: string) => {
-      const row = options()
-        .find((o) => rowText(o, 'name').startsWith(name))
-        ?.closest('.session-row') as HTMLElement;
-      button('More', row).click();
+      moreAt(options().find((o) => rowText(o, 'name').startsWith(name))).click();
     };
     moreOf('broken');
     expect(labels()).toEqual(['Delete…']);
@@ -732,10 +779,7 @@ describe.each([
     const text = () =>
       [...(dialog()?.querySelectorAll('.dialog-body p:not([hidden])') ?? [])].map((p) => p.textContent);
     const askAbout = (name: string) => {
-      const row = options()
-        .find((o) => rowText(o, 'name') === name)
-        ?.closest('.session-row') as HTMLElement;
-      button('More', row).click();
+      moreAt(options().find((o) => rowText(o, 'name') === name)).click();
       item('Delete…').click();
     };
     const what = (size: string) =>
@@ -766,9 +810,9 @@ describe.each([
   it('the menu of a row opens that session, also when another tab has deleted it', async () => {
     const { backend } = await open({ sessions: many(3) });
     await openList();
-    const row = options()[1]?.closest('.session-row') as HTMLElement;
+    const more = moreAt(options()[1]);
     const id = (await (async () => backend.server.sessions.list())())[1]?.id ?? '';
-    button('More', row).click();
+    more.click();
     backend.server.sessions.delete(id);
     // Another tab has done it, and the list is read again while the menu is open.
     backend.push({ ev: 'session.updated', session: null });
@@ -782,10 +826,7 @@ describe.each([
     await open({ sessions: many(4) });
     await openList();
     const more = (name: string, label: string) => {
-      const row = options()
-        .find((o) => rowText(o, 'name') === name)
-        ?.closest('.session-row') as HTMLElement;
-      button('More', row).click();
+      moreAt(options().find((o) => rowText(o, 'name') === name)).click();
       item(label).click();
     };
     const focused = () => rowText(document.activeElement as HTMLElement, 'name');

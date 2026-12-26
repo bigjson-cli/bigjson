@@ -59,6 +59,14 @@ it('the thumb shows the place in bytes', async () => {
   expect(shown.view.top?.fraction).toBeCloseTo(expected, 5);
 });
 
+it('the scrollbar is hidden from readers', async () => {
+  const track = document.createElement('div');
+  new Scrollbar(track, { seek() {}, page() {}, release() {}, tip: () => '' });
+  expect(track.getAttribute('aria-hidden')).toBe('true');
+  // Nothing in it takes the focus: what is hidden must not.
+  expect(track.querySelector('button, a, input, [tabindex]')).toBeNull();
+});
+
 it('the height of the thumb', async () => {
   const text = `"${'x'.repeat(97)}"`;
   const some = await show({ samples: [fileOf(Array(200).fill(text))] });

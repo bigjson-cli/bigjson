@@ -7,6 +7,13 @@ const decoder = new TextDecoder();
 /** Size of a text in UTF-8 bytes. */
 export const utf8Length = (text: string): number => encoder.encode(text).length;
 
+/** With `\ufffd` for each half of a surrogate pair, as the program reads a name. */
+export const wellFormed = (text: string): string => text.replace(/\p{Surrogate}/gu, '\ufffd');
+
+/** The name of a member, from its literal with quotes and escapes. */
+export const nameOf = (literal: string): string =>
+  literal.includes('\\') ? wellFormed(JSON.parse(literal) as string) : literal.slice(1, -1);
+
 /** `text.trim().is_empty()` in Rust. JavaScript's `trim` has other white space. */
 export const isBlank = (text: string): boolean => /^\p{White_Space}*$/u.test(text);
 
