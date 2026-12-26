@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
+use std::thread;
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
@@ -59,6 +60,7 @@ use crate::session::saved::{Current, name_beside};
 use conditions::Conditions;
 use indexes::{FieldFolders, FileIndexes};
 use passes::PassLinks;
+use pending::{NoStep, STEP_PAUSE};
 use restore::{InSession, Matched, Seat, Since, can_be_rebuilt, match_with_folder, not_cleared};
 use track::Pools;
 use watch::{Disk, Watcher};
@@ -231,6 +233,16 @@ pub(crate) struct ReadAgain {
     pub session: Option<Arc<Current>>,
     /// It was lines and is a document now, or the other way round.
     pub is_other_kind: bool,
+}
+
+/// What has become of a try to do something while no step of a file is made. Without success
+/// it is given back.
+enum AtRest<T, F> {
+    Done(T),
+    /// A step is being made.
+    StepRuns(F),
+    /// The file was read again just now: another state of it is open.
+    OtherState(F),
 }
 
 /// A copy that was made for a file that is being opened. Deleted when it does not open.
@@ -635,14 +647,9 @@ impl Files {
         dropped: Option<u64>,
         answer: impl FnOnce(),
     ) -> Result<hub::Gone, Failure> {
-        let _step = self.in_one_step();
-        loop {
-            let file = self.get(id)?;
-            let no_step = file.last_step(dropped)?;
-            if self.is_open_state(&file) {
-                return self.take_out_now(&file, &no_step, answer);
-            }
-        }
+        self.at_rest(id, dropped, |file, no_step| {
+            self.take_out_now(file, no_step, answer)
+        })
     }
 
     /// The same on a thread that must not wait. `None`: a step of the file is being made, and
@@ -658,15 +665,63 @@ impl Files {
         answer: impl FnOnce(),
     ) -> Result<Option<hub::Gone>, Failure> {
         let _step = self.in_one_step();
+        let mut act = |file: &File, no_step: &NoStep<'_>| self.take_out_now(file, no_step, answer);
         loop {
-            let file = self.get(id)?;
-            let Some(no_step) = file.last_step_now(dropped)? else {
-                return Ok(None);
-            };
-            if self.is_open_state(&file) {
-                return self.take_out_now(&file, &no_step, answer).map(Some);
+            match self.if_at_rest(&*self.get(id)?, dropped, act)? {
+                AtRest::Done(gone) => return Ok(Some(gone)),
+                AtRest::StepRuns(_) => return Ok(None),
+                AtRest::OtherState(again) => act = again,
             }
         }
+    }
+
+    /// Does something with an open file while no step of it is made, and stops the one that
+    /// is being made. `act` is called in one step with the session.
+    ///
+    /// Blocks, but holds nothing while it waits: whoever wants to change the session would
+    /// wait for the step, too, and everybody else for them.
+    fn at_rest<T>(
+        &self,
+        id: FileId,
+        dropped: Option<u64>,
+        mut act: impl FnOnce(&File, &NoStep<'_>) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        loop {
+            {
+                let _step = self.in_one_step();
+                let file = self.get(id)?;
+                match self.if_at_rest(&file, dropped, act)? {
+                    AtRest::Done(done) => return Ok(done),
+                    AtRest::OtherState(again) => {
+                        act = again;
+                        continue;
+                    }
+                    AtRest::StepRuns(again) => act = again,
+                }
+                file.stop_step();
+            }
+            thread::sleep(STEP_PAUSE);
+        }
+    }
+
+    /// One try of [`at_rest`](Self::at_rest) with the state that was open a moment ago. Never
+    /// waits for a step.
+    fn if_at_rest<T, F>(
+        &self,
+        file: &File,
+        dropped: Option<u64>,
+        act: F,
+    ) -> Result<AtRest<T, F>, Failure>
+    where
+        F: FnOnce(&File, &NoStep<'_>) -> Result<T, Failure>,
+    {
+        let Some(no_step) = file.last_step_now(dropped)? else {
+            return Ok(AtRest::StepRuns(act));
+        };
+        if !self.is_open_state(file) {
+            return Ok(AtRest::OtherState(act));
+        }
+        act(file, &no_step).map(AtRest::Done)
     }
 
     /// Whether this state of a file is the one that is open. Another tab can have had it read
@@ -681,7 +736,7 @@ impl Files {
     fn take_out_now(
         &self,
         file: &File,
-        _no_step: &pending::NoStep<'_>,
+        _no_step: &NoStep<'_>,
         answer: impl FnOnce(),
     ) -> Result<hub::Gone, Failure> {
         let id = file.id();
@@ -758,16 +813,9 @@ impl Files {
         dropped: Option<u64>,
         answer: impl FnOnce(&File),
     ) -> Result<bool, Failure> {
-        let gone = {
-            let _step = self.in_one_step();
-            loop {
-                let before = self.get(read.file.id)?;
-                let no_step = before.last_step(dropped)?;
-                if self.is_open_state(&before) {
-                    break self.replace(read, kind, (&before, &no_step), answer)?;
-                }
-            }
-        };
+        let gone = self.at_rest(read.file.id, dropped, |before, no_step| {
+            self.replace(read, kind, (before, no_step), answer)
+        })?;
         let Some(gone) = gone else {
             return Ok(false);
         };
@@ -787,7 +835,7 @@ impl Files {
         &self,
         read: &ReadAgain,
         kind: Option<FileKind>,
-        (before, _no_step): (&File, &pending::NoStep<'_>),
+        (before, _no_step): (&File, &NoStep<'_>),
         answer: impl FnOnce(&File),
     ) -> Result<Option<hub::Gone>, Failure> {
         let file = &read.file;

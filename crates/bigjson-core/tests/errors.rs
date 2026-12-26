@@ -85,11 +85,11 @@ fn every_error_has_its_code_and_its_sentence() {
         ),
         (
             Error::TooLittleSpace {
-                needed: 2_000,
-                free: 1_000,
+                needed: 10_737_418_240,
+                free: 1_500_000,
             },
             "no_space",
-            "Saving needs about 2000 bytes, and 1000 are free",
+            "Saving needs about 10.7 GB, and 1.5 MB are free",
         ),
         (
             Error::CannotReplace {

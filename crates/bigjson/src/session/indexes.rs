@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::requests::Context;
-use super::tab::{Holder, Kind};
+use super::tab::Kind;
 use crate::failure::Failure;
 use crate::files::{File, Files, Track};
 use crate::protocol::{
@@ -101,15 +101,13 @@ pub(super) async fn delete(context: &Context, request: IndexDelete) -> Result<()
 
 /// `index.rebuild`: deletes all indexes of the file and reads it again, as `file.reload`.
 pub(super) async fn rebuild(context: &Context, request: IndexRebuild) -> Result<(), Failure> {
+    context.begin_anew(request.file, request.drop)?;
     let _turn = context.tab.turn(Kind::Open).await;
-    let files = &context.app.files;
-    {
-        let hub = files.hub();
-        // Before the indexes are deleted: when this is refused, nothing has changed.
-        hub.file(request.file)?.may_be_dropped(request.drop)?;
-        // One that is closed need not be read again.
-        context.call.end_with(Holder::AnyStateOf(request.file));
-    }
+    // Once more, just before the indexes are deleted: when this is refused, nothing has
+    // changed.
+    let file = context.app.files.get(request.file)?;
+    file.may_be_dropped(request.drop)?;
+    drop(file);
     loop {
         let app = Arc::clone(&context.app);
         let cancel = context.call.cancel.clone();

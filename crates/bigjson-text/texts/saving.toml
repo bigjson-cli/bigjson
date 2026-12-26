@@ -3,7 +3,7 @@
 [too_little_space]
 kind = "error"
 code = "no_space"
-text = "Saving needs about {needed:plain} bytes, and {free:plain} are free"
+text = "Saving needs about {needed:bytes}, and {free:bytes} are free"
 
 [locked]
 kind = "error"

@@ -7,7 +7,6 @@
 #![allow(dead_code, reason = "packages f and g fill it in")]
 
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
-use std::thread;
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
@@ -23,7 +22,7 @@ use crate::failure::Failure;
 use crate::protocol::{ErrorCode, FileId};
 
 /// How long a close waits before it looks again whether the step has ended.
-const STEP_PAUSE: Duration = Duration::from_millis(2);
+pub(super) const STEP_PAUSE: Duration = Duration::from_millis(2);
 
 /// What a file has of it.
 pub(super) struct FilePending {
@@ -105,28 +104,18 @@ impl File {
         lock(&self.pending.now).clone()
     }
 
-    /// Before the file goes: stops the step that is being prepared, if the changes that are
-    /// there may be lost, and lets no other one in as long as the result is held. Taken before
-    /// the hub. Blocks, so never on a thread of the runtime.
-    ///
-    /// # Errors
-    ///
-    /// Those of [`may_be_dropped`](Self::may_be_dropped).
-    pub(crate) fn last_step(&self, dropped: Option<u64>) -> Result<NoStep<'_>, Failure> {
-        loop {
-            if let Some(steps) = self.last_step_now(dropped)? {
-                return Ok(steps);
-            }
-            // Asked again each time: a step takes the lock first and says afterwards how it is
-            // stopped.
-            if let Some(step) = &*lock(&self.pending.preparing) {
-                step.cancel();
-            }
-            thread::sleep(STEP_PAUSE);
+    /// Stops the step that is being prepared, before the file goes. A step takes the lock first
+    /// and says afterwards how it is stopped, so whoever waits for it calls this again and
+    /// again.
+    pub(super) fn stop_step(&self) {
+        if let Some(step) = &*lock(&self.pending.preparing) {
+            step.cancel();
         }
     }
 
-    /// The same without waiting. `None`: a step is being made.
+    /// Before the file goes, if the changes that are there may be lost: lets no step in as
+    /// long as the result is held. Taken before the hub. Never waits. `None`: a step is being
+    /// made.
     ///
     /// # Errors
     ///
@@ -194,7 +183,7 @@ impl File {
     }
 
     /// Whether the pending changes may be lost: there are none, or `rev` says that the user
-    /// was asked about just these. [`last_step`](Self::last_step) asks it.
+    /// was asked about just these. [`last_step_now`](Self::last_step_now) asks it.
     ///
     /// # Errors
     ///
@@ -307,9 +296,18 @@ pub(crate) fn hold_steps(file: &File) -> NoStep<'_> {
     file.steps_of_save()
 }
 
+/// Until it is stopped, as whoever waits for a step does.
+#[cfg(test)]
+pub(crate) fn note_step(file: &File) -> Cancel {
+    let cancel = Cancel::new();
+    *lock(&file.pending.preparing) = Some(cancel.clone());
+    cancel
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
+    use std::thread;
     use std::time::Instant;
 
     use bigjson_core::path::ContainerPath;
@@ -317,6 +315,7 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
+    use crate::files::AtRest;
     use crate::folders::Folders;
     use crate::server::testing::{Gate, Hooks, Prepare, runtime};
     use crate::server::work::Work;
@@ -564,6 +563,66 @@ mod tests {
         }
     }
 
+    /// The same in the short time between the look at the open state and the lock.
+    #[test]
+    fn a_state_that_is_gone_is_left_alone() {
+        let place = Place::new(Hooks::default());
+        let old = place.open("a.jsonl");
+        let read = place.files.read_again(old.id(), None, &Cancel::new());
+        let new = read.expect("it is read").file;
+        let gone = place.files.hub().replace_file(Arc::clone(&new));
+        drop(gone.expect("it is open"));
+        let tried = place.files.if_at_rest(&old, None, |_, _| Ok(()));
+        assert!(matches!(tried, Ok(AtRest::OtherState(_))));
+        let tried = place.files.if_at_rest(&new, None, |_, _| Ok(()));
+        assert!(matches!(tried, Ok(AtRest::Done(()))));
+        let _steps = lock(&new.pending.steps);
+        let tried = place.files.if_at_rest(&new, None, |_, _| Ok(()));
+        assert!(matches!(tried, Ok(AtRest::StepRuns(_))));
+    }
+
+    /// A step on bytes that are no longer there would change something else. When the file is
+    /// gone or another one has its name, the open handle still has the bytes.
+    #[test]
+    fn a_step_needs_the_bytes_that_were_opened() {
+        for (is_in_place, code) in [(true, ErrorCode::Changed), (false, ErrorCode::Internal)] {
+            let place = Place::new(Hooks::default());
+            let file = place.open("a.jsonl");
+            let path = file.path().to_owned();
+            if is_in_place {
+                std::fs::write(&path, "3\n").expect("it is written");
+            } else {
+                let other = path.with_extension("other");
+                std::fs::write(&other, "3\n").expect("it is written");
+                std::fs::rename(&other, &path).expect("it takes the name");
+            }
+            place.files.check(&file);
+            wait_until("the look at the disk", || file.disk_event().is_some());
+            assert_eq!(soon(&place.step(&file), "the step").code, code);
+        }
+    }
+
+    /// Or a close that comes later would stop a step that is over, and keep what it holds.
+    #[test]
+    fn a_step_that_is_over_is_not_stopped() {
+        let place = Place::new(Hooks::default());
+        let file = place.open("a.jsonl");
+        assert_eq!(
+            soon(&place.step(&file), "the step").code,
+            ErrorCode::Internal
+        );
+        assert!(lock(&file.pending.preparing).is_none());
+    }
+
+    #[test]
+    fn the_pages_are_told_how_many_changes_there_are() {
+        let place = Place::new(Hooks::default());
+        let file = place.open("a.jsonl");
+        assert_eq!(file.info().pending, 0);
+        pretend(&file, 2, 1);
+        assert_eq!(file.info().pending, 2);
+    }
+
     /// A step can end just between the question whether something would be lost and the lock.
     #[test]
     fn a_step_that_has_just_ended_counts() {
@@ -607,10 +666,9 @@ mod tests {
         let now = file.last_step_now(None).expect("nothing is lost");
         assert!(now.is_none(), "the step has the lock");
         let ended = place.end(&file, End::Close, None);
-        // It has begun: until it ends, nobody can change the session.
-        wait_until("the close", || {
-            place.files.shared.steps.try_write().is_err()
-        });
+        // Whoever waits for the step stops what is noted here: so the close has come.
+        let waits = note_step(&file);
+        wait_until("the close", || waits.is_cancelled());
         gate.open();
         assert_eq!(soon(&step, "the step").code, ErrorCode::Cancelled);
         assert_eq!(code(&soon(&ended, "the close")), None);

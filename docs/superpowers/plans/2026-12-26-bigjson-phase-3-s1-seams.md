@@ -12,10 +12,10 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 
 - **How `Files::read` is cut.** The first half takes the handle, waits at the gate of the tests and opens the file. The second, `Files::file_of(reading, source, lines, cancel)`, does all that follows for an open source: first record, kind, the folder of the session, the container, the `File`. So a saved file finds its place in the session in the same way as an opened one. `cancel` is one argument more than the plan names: a document can begin with gigabytes of white space.
 - **Counted lines** are used only for a file of lines whose session knows no earlier state of it that has grown: then the index of the session goes on where it ended.
-- **How a close waits for a step:** it looks again every 2 ms, as in the seams. A `Condvar` would need a second lock beside `steps`, and the wait is short and rare.
+- **How a close waits for a step:** it looks again every 2 ms, as in the seams, and holds nothing meanwhile. A `Condvar` would need a second lock beside `steps`, and the wait is short and rare.
 - **`file.reload` and `index.rebuild`** put the new state back on a thread that may wait. Both ask `may_be_dropped` once more **before** they read: a rebuild deletes the indexes first, and a refusal must leave everything as it was.
 - **The place of the texts:** l1 was merged just before the push, so all sentences of this package stand in the catalogue: `texts/editing.toml` and `texts/saving.toml`, and the unit `change` in `texts/units.toml`. `Refused` and `Error` give them with `text()`. No word was changed on the way.
-- **A close or a reload asks the state that is open.** Two tabs can have one file read again at the same time. The second one waits for the steps of a state that is gone by then, and the new state has changes of its own. So `take_out`, `try_to_take_out` and `put_back` look, once they have the steps, whether this state is still the open one, and begin again if not.
+- **A close or a reload asks the state that is open.** Two tabs can have one file read again at the same time. The second one waits for the steps of a state that is gone by then, and the new state has changes of its own. So `take_out`, `try_to_take_out` and `put_back` look, once they have the steps (`Files::if_at_rest`), whether this state is still the open one, and begin again if not.
 - **`LastLook` is exported** from `bigjson_core::save` with the others: g1 uses it, and the seam leaves it out.
 - **An `export` with a path** counts as a change in `read_only_refuses_every_change`: it writes a file, and `main` refuses it already.
 - **The examples of all requests** stand in `tests/support/examples.rs`. The files of `tests/protocol/` take their tables from there.
@@ -88,7 +88,7 @@ Files: `PROG/src/session/{requests,tab,indexes}.rs`, `PROG/src/files/pending.rs`
 - [x] added, `a_refused_reload_reads_nothing`: pending changes and a file that is gone; `busy`, and with the right `drop` `not_found`
 - [x] added, `how_a_request_is_stopped`, `a_tab_knows_what_it_was_asked`: the four kinds of `Stops`; the last question of a tab
 - [x] added, `a_refused_rebuild_leaves_the_indexes`: `index.rebuild` with pending changes and no `drop`; `busy`, and the indexes are there
-- [x] `the_reason_comes_before_the_stop`: work that answers as soon as it sees its `cancel`, 1,000 times
+- [x] `the_reason_comes_before_the_stop`: the message is in line; `cancel` is not set yet
 - [x] Commit `feat: work off the changes of a file in order`
 
 ## At the end
@@ -96,3 +96,13 @@ Files: `PROG/src/session/{requests,tab,indexes}.rs`, `PROG/src/files/pending.rs`
 - [x] Look at what a `Track` holds, for a `Place` that outlives its file, and say it in the report
 - [x] Take each guard out once, see its test fail, put it back
 - [x] All checks, one push, the report
+
+## After the review
+
+- [x] A close ends a reload and a rebuild of the same tab: both let the next request begin once they have asked, and before they wait for their turn. `a_close_ends_what_reads_the_file_again`, with ten files at once. A rebuild asks once more just before it deletes: `a_rebuild_asks_again_before_it_deletes`
+- [x] Nobody holds the session while it waits for a step (`Files::at_rest`): `a_close_that_waits_holds_up_nobody`
+- [x] `each_request_has_its_life`: a `match` without `_` says of every request whether it keeps the order and how it is stopped
+- [x] `a_state_that_is_gone_is_left_alone`, `a_step_needs_the_bytes_that_were_opened`, `a_step_that_is_over_is_not_stopped`, `the_pages_are_told_how_many_changes_there_are`, `a_switch_asks_about_pending_changes`
+- [x] `the_reason_comes_before_the_stop` looks at the `cancel` in the moment at which the message is in line
+- [x] `saving.too_little_space` writes sizes
+- [x] The plan of phase 3 shows the seams as they were built

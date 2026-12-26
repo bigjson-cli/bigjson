@@ -993,28 +993,37 @@ mod tests {
         );
     }
 
-    /// Work that sees its `cancel` answers, too, and would say only that it was cancelled.
+    /// Work that sees its `cancel` answers, too, and would say only that it was cancelled. So
+    /// the reason is in line before anybody can see the `cancel`.
     #[test]
     fn the_reason_comes_before_the_stop() {
-        let cancelled = Failure::new(ErrorCode::Cancelled, "This was cancelled");
-        for _ in 0..1_000 {
-            let tab = Tab::new(1);
-            let call = tab.begin(7, Stops::AtOnce).expect("there is room");
-            call.end_with(Holder::File(FileId(1)));
-            std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-                    while !call.cancel.is_cancelled() && std::time::Instant::now() < until {
-                        std::hint::spin_loop();
-                    }
-                    tab.fail(&call, &cancelled);
-                });
-                tab.end_file(FileId(1), false);
-            });
-            let lines = in_line(&tab);
-            assert_eq!(lines.len(), 1);
-            assert_eq!(lines[0]["code"], "not_open");
+        /// Woken by the message, on the thread that puts it in line.
+        struct Seen {
+            call: Arc<Call>,
+            was_cancelled: Mutex<Vec<bool>>,
         }
+        impl std::task::Wake for Seen {
+            fn wake(self: Arc<Self>) {
+                lock(&self.was_cancelled).push(self.call.cancel.is_cancelled());
+            }
+        }
+        let tab = Tab::new(1);
+        let call = tab.begin(7, Stops::AtOnce).expect("there is room");
+        call.end_with(Holder::File(FileId(1)));
+        let seen = Arc::new(Seen {
+            call: Arc::clone(&call),
+            was_cancelled: Mutex::default(),
+        });
+        let waker = Arc::clone(&seen).into();
+        let mut next = Box::pin(tab.next());
+        let polled = next
+            .as_mut()
+            .poll_unpin(&mut std::task::Context::from_waker(&waker));
+        assert!(polled.is_pending());
+        tab.end_file(FileId(1), false);
+        assert_eq!(*lock(&seen.was_cancelled), [false]);
+        assert!(call.cancel.is_cancelled());
+        assert_eq!(in_line(&tab)[0]["code"], "not_open");
     }
 
     #[test]

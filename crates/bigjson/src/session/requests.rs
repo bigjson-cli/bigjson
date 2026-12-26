@@ -231,7 +231,6 @@ fn in_order(request: &ClientRequest) -> Option<FileId> {
 
 impl Context {
     /// Lets the next request of this file begin. A save calls it once it is noted.
-    #[allow(dead_code, reason = "package g1 calls it")]
     pub fn next_may_begin(&self) {
         drop(lock(&self.turn).take());
     }
@@ -471,14 +470,8 @@ impl Context {
     }
 
     async fn reload(&self, request: FileReload) -> Result<(), Failure> {
+        self.begin_anew(request.file, request.drop)?;
         let _turn = self.tab.turn(Kind::Open).await;
-        {
-            let hub = self.app.files.hub();
-            // Before it is read: that can take long, and would be for nothing.
-            hub.file(request.file)?.may_be_dropped(request.drop)?;
-            // One that is closed need not be read again.
-            self.call.end_with(Holder::AnyStateOf(request.file));
-        }
         loop {
             let app = Arc::clone(&self.app);
             let cancel = self.call.cancel.clone();
@@ -493,6 +486,19 @@ impl Context {
                 return Ok(());
             }
         }
+    }
+
+    /// For what reads a file again. Asked before it is read: that can take long, and would be
+    /// for nothing. From then on a close of the file ends the request, also one of the same
+    /// tab, which therefore need not wait for it. [`put_back`](Self::put_back) asks again.
+    pub fn begin_anew(&self, file: FileId, dropped: Option<u64>) -> Result<(), Failure> {
+        {
+            let hub = self.app.files.hub();
+            hub.file(file)?.may_be_dropped(dropped)?;
+            self.call.end_with(Holder::AnyStateOf(file));
+        }
+        self.next_may_begin();
+        Ok(())
     }
 
     /// [`Files::put_back`] on a thread that may wait: a step of the file can be at work.
@@ -727,6 +733,10 @@ fn limits() -> Limits {
 }
 
 #[cfg(test)]
+#[path = "../../tests/support/examples.rs"]
+mod examples;
+
+#[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
     use std::path::PathBuf;
@@ -738,11 +748,11 @@ mod tests {
 
     use super::*;
     use crate::cli::Options;
-    use crate::files::pending::{hold_steps, pretend};
+    use crate::files::pending::{hold_steps, note_step, pretend};
     use crate::folders::Folders;
-    use crate::protocol::{RecordId, ViewId};
+    use crate::protocol::{RecordId, RequestMessage, ViewId};
     use crate::server::Running;
-    use crate::server::testing::{Hooks, app, start_with};
+    use crate::server::testing::{Gate, Hooks, app, start_with};
 
     /// After this time a test ends, whatever it waits for.
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -757,6 +767,10 @@ mod tests {
 
     impl Place {
         fn new(args: &[&str]) -> Self {
+            Self::with(args, Hooks::default())
+        }
+
+        fn with(args: &[&str], hooks: Hooks) -> Self {
             let folder = tempfile::tempdir().expect("a temporary folder");
             let mut runtime = Builder::new_multi_thread();
             // So few that they are all gone when requests wait on them.
@@ -767,7 +781,7 @@ mod tests {
             let options = Options::try_parse_from(args).expect("the options are right");
             let hooks = Hooks {
                 no_watcher: true,
-                ..Hooks::default()
+                ..hooks
             };
             let running = runtime.block_on(start_with(options, folders, hooks));
             Self {
@@ -970,6 +984,202 @@ mod tests {
                 assert_eq!(answer.get("code"), None, "{op}: {answer}");
             }
             assert!(files.iter().all(|file| file.is_closed()), "{op}");
+        }
+    }
+
+    /// The session waits for all who take a file out of it, and everybody waits for the
+    /// session. So nobody may wait for a step meanwhile.
+    #[test]
+    fn a_close_that_waits_holds_up_nobody() {
+        for op in ["file.close", "file.reload"] {
+            let place = Place::new(&[]);
+            let mut pages = [place.page(), place.page(), place.page()];
+            let [page, switching, other] = &mut pages;
+            let files = ["a", "b", "c"].map(|name| page.open(&place.write(name)));
+            let steps = hold_steps(&files[0]);
+            let waits = note_step(&files[0]);
+            let held = page.send(op, json!({ "file": files[0].id() }));
+            let until = Instant::now() + PATIENCE;
+            while !waits.is_cancelled() {
+                assert!(Instant::now() < until, "{op} does not wait for the step");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // It needs all others out of the way.
+            let name = json!({ "name": "s", "files": "current" });
+            switching.ask("session.create", name);
+            for file in &files[1..] {
+                other.ask("file.close", json!({ "file": file.id() }));
+            }
+            other.ask("fs.recent", json!({}));
+            drop(steps);
+            page.answer(held);
+        }
+    }
+
+    /// A drive can hang. Whoever closes the file need not wait for it, also in the tab that
+    /// has asked for the reading, and when more are read again than may work at once.
+    #[test]
+    fn a_close_ends_what_reads_the_file_again() {
+        for op in ["file.reload", "index.rebuild"] {
+            let gate = Gate::new();
+            gate.open();
+            let hooks = Hooks {
+                open_gate: Some(gate.clone()),
+                ..Hooks::default()
+            };
+            let place = Place::with(&["--session", "a"], hooks);
+            let mut page = place.page();
+            let files: Vec<_> = (0..10)
+                .map(|number| page.open(&place.write(&format!("{number}.jsonl"))))
+                .collect();
+            gate.close();
+            let read: Vec<_> = files
+                .iter()
+                .map(|file| page.send(op, json!({ "file": file.id() })))
+                .collect();
+            let until = Instant::now() + PATIENCE;
+            while gate.waiting() == 0 {
+                assert!(Instant::now() < until, "nothing is read");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // From the last one on: it still waits for its turn.
+            for (file, read) in files.iter().zip(&read).rev() {
+                page.ask("file.close", json!({ "file": file.id() }));
+                assert_eq!(page.answer(*read)["code"], "not_open", "{op}");
+            }
+            gate.open();
+        }
+    }
+
+    /// A rebuild can wait for its turn for long. A change that is made meanwhile keeps the
+    /// indexes.
+    #[test]
+    fn a_rebuild_asks_again_before_it_deletes() {
+        let gate = Gate::new();
+        gate.open();
+        let hooks = Hooks {
+            open_gate: Some(gate.clone()),
+            ..Hooks::default()
+        };
+        let place = Place::with(&["--session", "a"], hooks);
+        let mut page = place.page();
+        let files: Vec<_> = (0..9)
+            .map(|number| page.open(&place.write(&format!("{number}.jsonl"))))
+            .collect();
+        gate.close();
+        // As many as may work at once.
+        for file in &files[..8] {
+            page.send("file.reload", json!({ "file": file.id() }));
+        }
+        let until = Instant::now() + PATIENCE;
+        while page.reader.tab.load().working < 8 {
+            assert!(Instant::now() < until, "not all of them work");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let folder = files[8].index_folder().expect("a session has one");
+        let fields = json!({ "file": files[8].id() });
+        let rebuild = page.send("index.rebuild", fields.clone());
+        // It has asked, and lets the next one begin.
+        assert_eq!(page.refused("change.undo", fields), "internal");
+        pretend(&files[8], 1, 3);
+        gate.open();
+        assert_eq!(page.answer(rebuild)["code"], "busy");
+        let kept = folder.while_current(|| Ok(()));
+        assert!(kept.expect("nothing is written").is_some());
+    }
+
+    #[test]
+    fn a_switch_asks_about_pending_changes() {
+        let place = Place::new(&[]);
+        let mut page = place.page();
+        let file = page.open(&place.write("a.jsonl"));
+        pretend(&file, 1, 1);
+        let fields = json!({ "name": "s", "files": "none" });
+        let asked = page.send("session.create", fields);
+        let asked = page.answer(asked);
+        assert_eq!(
+            (&asked["code"], &asked["message"]),
+            (
+                &json!("busy"),
+                &json!("a.jsonl has pending changes. Discard them and switch?")
+            )
+        );
+        assert!(!file.is_closed());
+        page.ask(
+            "session.create",
+            json!({ "name": "s", "files": "none", "force": true }),
+        );
+        assert!(file.is_closed());
+    }
+
+    /// Whether a request waits for the one before it about its file, and how it ends before
+    /// its time. A new request does not compile until somebody has said it here.
+    fn life(request: &ClientRequest) -> (bool, Stops) {
+        match request {
+            ClientRequest::ChangeAdd(_)
+            | ClientRequest::ChangeUndo(_)
+            | ClientRequest::ChangeRedo(_)
+            | ClientRequest::ChangeRevert(_)
+            | ClientRequest::ChangeDiscard(_) => (true, Stops::WhenItCan),
+            ClientRequest::Save(_) | ClientRequest::SaveAs(_) => {
+                (true, Stops::WhenItCanAndOnlyIfTold)
+            }
+            ClientRequest::FileClose(_)
+            | ClientRequest::FileReload(_)
+            | ClientRequest::IndexRebuild(_) => (true, Stops::Never),
+            ClientRequest::ViewWindow(_)
+            | ClientRequest::ViewOpen(_)
+            | ClientRequest::RecordGet(_)
+            | ClientRequest::ProfileGet(_)
+            | ClientRequest::Export(_)
+            | ClientRequest::ExportPreview(_) => (false, Stops::AtOnce),
+            ClientRequest::Hello(_)
+            | ClientRequest::PrefsGet(_)
+            | ClientRequest::PrefsSet(_)
+            | ClientRequest::FsList(_)
+            | ClientRequest::FsComplete(_)
+            | ClientRequest::FsRecent(_)
+            | ClientRequest::FsLocate(_)
+            | ClientRequest::FileOpen(_)
+            | ClientRequest::ViewHint(_)
+            | ClientRequest::ViewClose(_)
+            | ClientRequest::Analyze(_)
+            | ClientRequest::QueryAnalyze(_)
+            | ClientRequest::Cancel(_)
+            | ClientRequest::SessionList(_)
+            | ClientRequest::SessionOpen(_)
+            | ClientRequest::SessionCreate(_)
+            | ClientRequest::SessionRename(_)
+            | ClientRequest::SessionDuplicate(_)
+            | ClientRequest::SessionDelete(_)
+            | ClientRequest::SessionSave(_)
+            | ClientRequest::SessionMend(_)
+            | ClientRequest::IndexList(_)
+            | ClientRequest::IndexCreate(_)
+            | ClientRequest::IndexStop(_)
+            | ClientRequest::IndexDelete(_)
+            | ClientRequest::StagesGet(_)
+            | ClientRequest::StagesChange(_)
+            | ClientRequest::StagesText(_)
+            | ClientRequest::StorageGet(_)
+            | ClientRequest::StorageClear(_)
+            | ClientRequest::ChangeList(_)
+            | ClientRequest::ChangesExport(_)
+            | ClientRequest::BulkPreview(_)
+            | ClientRequest::ContainerFind(_)
+            | ClientRequest::SchemaInfer(_) => (false, Stops::Never),
+        }
+    }
+
+    #[test]
+    fn each_request_has_its_life() {
+        for text in examples::all() {
+            let message: RequestMessage = serde_json::from_str(text).expect("it is right");
+            let fields: Value = serde_json::from_str(text).expect("JSON");
+            let (is_in_order, how) = life(&message.request);
+            let file = is_in_order.then(|| FileId(fields["file"].as_u64().expect("a file")));
+            assert_eq!(in_order(&message.request), file, "{text}");
+            assert_eq!(stops(&message.request), how, "{text}");
         }
     }
 
