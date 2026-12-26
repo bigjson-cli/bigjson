@@ -237,6 +237,7 @@ So phase 3 waits for `sa` and `a` alone at its start; then c of phase 3 for c1, 
 - **End-to-end tests need `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium`** in the cloud sessions, where Playwright's own browser is not installed.
 - **A session pushes once**, after the full local checks on Linux with Chromium. No package may count on a run on GitHub.
 - A package that finds a fault in a file that it does not own reports it, with a test that shows it when that is cheap. It does not mend it.
+- **Texts for the user** follow "The texts from now on" in the [plan of the language packages](2026-12-26-bigjson-language-packages.md#the-texts-from-now-on): the page "Before l1" until l1 is on `main`, the page "After l1" from then on.
 - Large files go below `target/` or into the scratch folder of the session, and are deleted at the end. 10 GB need 25 GB of free disk with everything that is made of them; look before you begin.
 
 Every package has the same first and last steps:
@@ -295,7 +296,7 @@ Every package has the same first and last steps:
     | A star that loses the focus | the focus stays on the same row of the history |
     | The current line is not told to a reader | 24 |
 
-24. **The current line is said, not marked as a selection.** A hidden element with `role="status"` gets one short sentence when a key has moved the line: `Record 41, level: "error"`, `Record 41, closed, 14 keys`. Held keys say only the last one. The row gets `aria-current`. The other way, a `tree` of rows that are drawn and taken away while one scrolls, promises a reader positions and sizes that are not known; nobody here can test it with one.
+24. **The current line is said, not marked as a selection.** A hidden element with `role="status"` gets one short sentence when a key has moved the line: `Record 41, level: "error"`, `Record 41, folded, 14 keys`. Held keys say only the last one. The row gets `aria-current`. The other way, a `tree` of rows that are drawn and taken away while one scrolls, promises a reader positions and sizes that are not known; nobody here can test it with one.
 25. **No screen reader runs in the sessions.** The tests show that the names, roles and sentences are there. Whether they are good to hear is a check of the owner: "Acceptance" has the steps.
 
 **Release and documents**
@@ -1017,7 +1018,7 @@ Take eight screenshots (records, a refused filter, the completion list, the Sess
 
 | Test | Input | Result |
 |---|---|---|
-| `the current line is said` (`scroller`) | `↓` onto a closed record, an open one, a member, a cut text, a broken record, a new number `≈` | `Record 41, closed, 14 keys` · `Record 41, open, 14 keys` · `level: "error"` · the first 100 characters · `Record 41, not valid JSON: …` · `About record 41` |
+| `the current line is said` (`scroller`) | `↓` onto a closed record, an open one, a member, a cut text, a broken record, a new number `≈` | `Record 41, folded, 14 keys` · `Record 41, unfolded, 14 keys` · `level: "error"` · the first 100 characters · `Record 41, not valid JSON: …` · `About record 41` |
 | `held keys say the last one` (`scroller`) | 30 lines within a moment, the clock turned | one sentence |
 | `the pointer says nothing` (`scroller`) | a click | no sentence |
 | `values are text` (`scroller`) | a value with HTML and one with control characters | text; no line break |

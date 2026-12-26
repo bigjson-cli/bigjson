@@ -311,10 +311,10 @@ After any change, the current line follows to the same line or its nearest ances
 | Search slow (150ms) | The old rows dim to 35% and ignore the pointer; line keys and row actions are off |
 | Filter text refused | Rows stay, dimmed to 60%, until you type again |
 | Schema text invalid | Rows dimmed to 60%; the last good schema stays in use |
-| Nothing matches | Full-view message with one button. Filter: `No record matches the filter`, button `Clear the filter`. Schema: `No record breaks the schema` or `No record fits the schema`, button `Back to the filter` |
+| Nothing matches | Full-view message with one button. Filter: `No record matches the filter`, button `Clear the filter`. Schema: `Every record fits the schema` or `No record fits the schema`, button `Back to the filter` |
 | Search limit | Note `no match in the next 2,000,000 records (preview limit)`. If nothing at all was found either way, the full-view message gains ` within 2,000,000 records of here (preview limit)` |
 | Counting finished with 0 matches | The message shows without searching, unless edited or deleted records may still be listed |
-| Object container | Members numbered 1, 2, 3. Filter bar disabled, placeholder `Zoom into a list to filter its records`. Strip offers zoom chips. Status `N members`. No count |
+| Object container | Members numbered 1, 2, 3. Filter bar disabled, placeholder `Zoom into a list to filter its records`. Strip offers zoom chips. Status `1 key` / `N keys`. No count |
 | Zoomed container | Breadcrumb `file › orders`; its own filter, folding and count; `Backspace` or the file crumb returns. Going back to a file later restores the zoomed container |
 
 A search tries the direction it was asked for, then the other way.
@@ -467,9 +467,9 @@ The first time, the schema is inferred from the field profile. Until the profile
 | Part | Behaviour |
 |---|---|
 | Name | `Inferred schema · N fields` or `Edited schema · N fields` |
-| `Violations` / `Matches` | Which records are listed; `Violations` at first. Neither is pressed while one kind is chosen. Pressing one clears the kind |
+| `Does not fit` / `Fits` | Which records are listed; `Does not fit` at first. Neither is pressed while one kind is chosen. Pressing one clears the kind |
 | Kind tag | The chosen kind with `×` (`Show every kind`) |
-| Summary | `N with violations · P%`, `N match · P%`, or `N so far`; empty when cancelled |
+| Summary | `1 record does not fit · P%` / `N records do not fit · P%`, `1 record fits · P%` / `N records fit · P%`, or `N so far`; empty when cancelled |
 | `Edit schema` | Opens or closes the drawer |
 
 ### Reasons beside records
@@ -501,10 +501,10 @@ From the profile: a type shared by 99% or more stands alone, otherwise all seen 
 
 ### Drawer
 
-Drawer label `Schema`. A switch in the header (`Schema` | `Violations`) replaces the title; the chosen tab is remembered. Opening puts the focus on the first button.
+Drawer label `Schema`. A switch in the header (`Schema` | `Does not fit`) replaces the title; the chosen tab is remembered. Opening puts the focus on the first button.
 
 - **Schema tab**: text area with the schema (no wrapping). A change applies 300ms after the last key. Status: `Valid schema`, or `Not valid JSON: MESSAGE` (first 80 characters; a non-object gives `A schema is a JSON object`). Invalid text keeps the last good schema. A valid edit marks the schema `Edited` and clears the chosen kind. Button `Reset to inferred`. Footnote `Preview supports: type, required, properties, items, enum, const, format, minimum, maximum, minLength, maxLength, pattern`.
-- **Violations tab**: one button per kind, `field · keyword` (or `not valid JSON`), with the number of records, most first; array positions are left out of `field`. A record counts once per kind. Click narrows the list to that kind (pressed); click again shows all. Empty: `Counting…` while running, else `Every record counted so far fits the schema.` The list updates as the count climbs and keeps the focused row.
+- **Does not fit tab**: one button per kind, `field · keyword` (or `not valid JSON`), with the number of records, most first; array positions are left out of `field`. A record counts once per kind. Click narrows the list to that kind (pressed); click again shows all. Empty: `Counting…` while running, else `Every record counted so far fits the schema`. The list updates as the count climbs and keeps the focused row.
 
 ---
 
@@ -564,7 +564,7 @@ In an object container the path starts with the member name.
 - **Insert record below**: opens an editor on a new row (`new`) holding `{`, an indented blank line, `}` (valid, so `Apply` is enabled). Nothing is pending until Apply.
 - **Duplicate record**: adds a copy below; toast `Duplicated below`.
 - **Delete record**: on a pending inserted record, the insert is taken back (with its later edits). Otherwise the record stays listed, struck through, and is no longer counted.
-- **Restore**: takes back the delete change (itself undoable). If a bulk change deleted it: toast `A bulk change deletes this record. Revert it in Review`.
+- **Restore**: takes back the delete change (itself undoable). If a bulk change deleted it: toast `A bulk change deletes this record. Revert it in Changes`.
 
 As built, a running save blocks inline edit, `Edit record as JSON`, undo, redo and the bar and drawer-footer buttons, but **not** insert, duplicate, delete, restore, bulk edit or the drawer's per-change revert.
 
@@ -577,17 +577,17 @@ There are no text badges for edited, inserted or deleted.
 | Edited | yellow bar on the record's first line and on each line at or under a changed path | a set or bulk set/remove/rename change applies | revert, undo, discard, save |
 | Inserted | green bar on all its lines; number `new` | insert or duplicate | revert, undo, discard (row goes); save (bar goes) |
 | Deleted | red bar on all lines; content struck through at 55% | delete or bulk delete | restore, revert, undo, discard; save removes the row |
-| `no longer matches` (tooltip `Stays listed until the filter is applied again`) | muted text on the first line | a filter or schema view is on, the record was changed (or changed back) since that view was last set, and it does not pass it. A new inserted record that does not pass gets it too | the filter is applied again (`Enter`, also unchanged), filter, mode, schema or Violations/Matches/kind changes, filter cleared, Save, Discard all, or the record passes again |
+| `no longer matches` (tooltip `Stays listed until the filter is applied again`) | muted text on the first line | a filter or schema view is on, the record was changed (or changed back) since that view was last set, and it does not pass it. A new inserted record that does not pass gets it too | the filter is applied again (`Enter`, also unchanged), filter, mode, schema or Does not fit/Fits/kind changes, filter cleared, Save, Discard all, or the record passes again |
 
 Such strays are not counted. They stay listed across file switches. After a change, counts and density adjust at once without a new pass; after a bulk change (or undoing or reverting one) the count runs again.
 
 ### Pending bar
 
-Text `N pending change(s)` (`1 pending change`). Buttons:
+Text `1 pending change` / `N pending changes`. Buttons:
 
 | Button | Does | Disabled |
 |---|---|---|
-| `Review` | Opens or closes the Changes drawer | while saving |
+| `Changes` | Opens or closes the Changes drawer | while saving |
 | `Undo` | Undoes the last step (add, revert or discard all) | nothing to undo, or saving |
 | `Redo` | Redoes it. A new change clears redo | nothing to redo, or saving |
 | `Discard all` | Asks first | while saving |
@@ -595,7 +595,7 @@ Text `N pending change(s)` (`1 pending change`). Buttons:
 
 The bar is hidden when nothing is pending, so after undoing the only change, redo is by keyboard.
 
-**Discard confirmation**: title `Discard all changes?`; text `This drops N pending change(s) to FILE. The file on disk stays as it is.`; buttons `Cancel`, `Discard all` (destructive). `Discard all` can be undone.
+**Discard confirmation**: title `Discard all changes?`; text `This discards 1 pending change to FILE. The file on disk stays as it is.` / `This discards N pending changes to FILE. The file on disk stays as it is.`; buttons `Cancel`, `Discard all` (destructive). `Discard all` can be undone.
 
 **Save**: progress text `Writing a new copy… N%` with a progress line; then toast `Saved (preview: nothing was written)`. Saved changes stop being pending, state bars go, deleted records leave the list, undo and redo are emptied. A save continues if you switch files.
 
@@ -657,7 +657,7 @@ All toast texts are in section 11. A toast raised while a dialog is open is plac
 - **The file's menu [product]**: opened by `More` in the file's row in the sidebar. For a JSONL file it has `Reopen as JSON`, for a document `Reopen as JSONL`. The entry reloads the file as the other kind (`file.reload` with `as`). The menu behaves like every other menu (section 3, "Popovers and menus"): `↑` `↓` move, `Esc` closes it and gives the focus back to the button. Below a divider, `Close the others` closes all other files. It is left out when there are none. Phase 2x adds `Indexes…` as its last entry, after a divider: it makes the file active and opens the panel of section 16 for the file itself.
 - **Many files [product]**: with more than 20 open files, a search input `Find a file` stands above the list (like `Find a field`). The list then shows the files whose name contains the text, without regard to case, or `No matching file`; the number in the head stays the total. While there is a text and something is found, the button `Close N files` below the list closes the files that are listed. With 20 files or fewer the input is gone and its text is dropped. The list takes at most 45% of the sidebar and scrolls; a file that becomes active is scrolled into view. When a row that has the focus is closed, the focus goes to the row of the active file; if the search hides that one, to the next listed row, or the last one, or else to the search input.
 - **Closing standard input [product]**: a file that was piped in (`stdin`) is closed only after a question, because it cannot be opened again: title `Close stdin?`, text `bigjson stops reading standard input.` (only while more can arrive) and `The copy of stdin is deleted. What was piped in cannot be opened again.`, buttons `Cancel`, `Close and delete`. When other files are to be closed with it: title `Close stdin and N other files?`, and the further line `The other files stay on the disk as they are.` (for one: `The other file stays on the disk as it is.`).
-- **Close**: with no pending changes, at once. Otherwise: title `Close FILE?`, text `Its N pending change(s) will be lost. The file on disk stays as it is.`, buttons `Cancel`, `Close without saving`. Closing the active file activates the file now at that position (or the last). Closing drops all state of the file.
+- **Close**: with no pending changes, at once. Otherwise: title `Close FILE?`, text `Its 1 pending change will be lost. The file on disk stays as it is.` / `Its N pending changes will be lost. The file on disk stays as it is.`, buttons `Cancel`, `Close without saving`. Closing the active file activates the file now at that position (or the last). Closing drops all state of the file.
 
 ### Open files dialog
 
@@ -692,19 +692,19 @@ Restores the file's container, scroll place, current line, folding, filter, mode
 | Segment (left to right) | Content |
 |---|---|
 | Format | `JSONL` / `JSON` |
-| Count | `N records` (grows while indexing) or `N members` |
+| Count | `N records` (grows while indexing) or `1 key` / `N keys` |
 | Size | for example `560 MB` |
 | Index | `indexing N%` or `indexed` |
 | Filter group | only when a count exists: see below, then `Cancel` while running |
 | (space) | |
-| Position | button `record N · P%` or `member N · P%` (the top record and the scrollbar position). Tooltip `Go to a record` |
+| Position | button `record N · P%` or `key N · P%` (the top record and the scrollbar position). Tooltip `Go to a record` |
 | Label | `Preview · sample data` |
 
 | Count state | Text |
 |---|---|
 | Running | `counting… N%` |
 | Cancelled | `counting stopped at N%` |
-| Done | `N match · P% · counted in S s` (`with violations` instead of `match` in schema mode showing violations) |
+| Done | `N match · P% · counted in S s` (`record does not fit` / `records do not fit` instead of `match` in schema mode showing violations; `1 record fits · P% · counted in S s` / `N records fit · P% · counted in S s` while `Fits` is chosen) |
 | Done at the limit | `N match · P% · counted first 1,000,000 (preview limit)` |
 
 **Go to**: opened by the position button or `G`. Popover `Go to`: input (placeholder `1204331, 60%, first or last`) and note `A record number up to N, a percentage, first or last`. `Enter` goes; bad input shows `Enter a number, a percentage, first or last` in red.
@@ -787,23 +787,23 @@ Shortcuts dialog (title `Keyboard shortcuts`, button `Close`, 2 columns):
 
 **View bar**: `Collapse all` · `Expand all` · `1` `2` `3` `All` · `Colours` · `Wrap`
 
-**Data view**: `searching…` · `searching… N records checked` · `no match in the next 2,000,000 records (preview limit)` · `No record matches the filter` · `No record breaks the schema` · `No record fits the schema` · ` within 2,000,000 records of here (preview limit)` · `Clear the filter` · `Back to the filter` · `not valid JSON` · `no longer matches` · `Stays listed until the filter is applied again` · `Show more` · `… +SIZE` · `N items` · `N keys` · `new`
+**Data view**: `searching…` · `searching… N records checked` · `no match in the next 2,000,000 records (preview limit)` · `No record matches the filter` · `Every record fits the schema` · `No record fits the schema` · ` within 2,000,000 records of here (preview limit)` · `Clear the filter` · `Back to the filter` · `not valid JSON` · `no longer matches` · `Stays listed until the filter is applied again` · `Show more` · `… +SIZE` · `N items` · `N keys` · `new`
 
 **Row actions**: `Filter by this` · `Copy value` · `Edit` · `Restore` · `More` · `Copy path` · `Copy record as JSON` · `Edit record as JSON` · `Insert record below` · `Duplicate record` · `Delete record` · `Restore record` · `Zoom in` · `Show in context` · `clears the filter`
 
 **Editors**: `New value as JSON` · `Not valid JSON. Text needs double quotes, as in "warn".` · `Record as JSON` · `Valid JSON` · `Not valid JSON: MESSAGE` · `Cancel` · `Apply`
 
-**Pending bar, confirmation, drawer**: `N pending change(s)` · `Review` · `Undo` · `Redo` · `Discard all` · `Save` · `Writing a new copy… N%` · `Discard all changes?` · `This drops N pending change(s) to FILE. The file on disk stays as it is.` · `Changes` · `No pending changes. Double-click a value to edit it.` · `Go to this record` · `Revert this change` · `Revert` · `whole record` · `deleted`
+**Pending bar, confirmation, drawer**: `1 pending change` · `N pending changes` · `Changes` · `Undo` · `Redo` · `Discard all` · `Save` · `Writing a new copy… N%` · `Discard all changes?` · `This discards 1 pending change to FILE. The file on disk stays as it is.` · `This discards N pending changes to FILE. The file on disk stays as it is.` · `Changes` · `No pending changes. Double-click a value to edit it.` · `Go to this record` · `Revert this change` · `Revert` · `whole record` · `deleted`
 
 **Bulk edit and export**: `Set a field…` · `Remove a field…` · `Rename a field…` · `Delete matching records…` · `Export matching records…` · `Delete matching records` · `Set a field` · `Remove a field` · `Rename a field` · `Export matching records` · `Where ` · `Field` · `Value as JSON` · `New name` · `N records affected` · `, still counting` · `N records to export` · `The record` · `First N records` · `Record N` · `(missing)` · `Add to pending changes` · `The new name is one word, without dots or brackets` · `The value must be JSON: text needs double quotes` · `Write to` · `Format` · `JSONL, one record per line` · `JSON array` · `Export`
 
-**Schema**: `Inferred schema · N fields` · `Edited schema · N fields` · `Reading a sample…` · `Violations` · `Matches` · `Show every kind` · `Edit schema` · `with violations` · `Schema` · `Valid schema` · `Not valid JSON: MESSAGE` · `A schema is a JSON object` · `Reset to inferred` · `Preview supports: …` · `Counting…` · `Every record counted so far fits the schema.`
+**Schema**: `Inferred schema · N fields` · `Edited schema · N fields` · `Reading a sample…` · `Does not fit` · `Fits` · `Show every kind` · `Edit schema` · `1 record does not fit` · `N records do not fit` · `1 record fits` · `N records fit` · `Schema` · `Valid schema` · `Not valid JSON: MESSAGE` · `A schema is a JSON object` · `Reset to inferred` · `Preview supports: …` · `Counting…` · `Every record counted so far fits the schema`
 
-**Files**: `Open files` · `Path` · `Recent` · `JSON files` · `All files` · `Which files` · `Folder` · `Open file` · `Open N files` · `Cancel` · `Close FILE?` · `Its N pending change(s) will be lost. The file on disk stays as it is.` · `Close without saving` · `Close stdin?`, `Close stdin and N other files?`, `bigjson stops reading standard input.`, `The copy of stdin is deleted. What was piped in cannot be opened again.`, `The other files stay on the disk as they are.`, `Close and delete` (all **[product]**) · `Drop to open` · `JSON, JSONL, NDJSON · any size` · `Opening the dropped file` · `Opening N dropped files` · `Locating NAME on disk…` · `Found: ` · `Could not find this file. Browsers do not reveal where a dropped file lives.` · `Paste its full path` · `Full path` · `Copy it in instead (needs SIZE free)` · `Preview only: nothing was opened.` · `Done` · `Drop JSON or JSONL files here` · `Open files…` · `or run: npx bigjson big.jsonl`
+**Files**: `Open files` · `Path` · `Recent` · `JSON files` · `All files` · `Which files` · `Folder` · `Open file` · `Open N files` · `Cancel` · `Close FILE?` · `Its 1 pending change will be lost. The file on disk stays as it is.` · `Its N pending changes will be lost. The file on disk stays as it is.` · `Close without saving` · `Close stdin?`, `Close stdin and N other files?`, `bigjson stops reading standard input.`, `The copy of stdin is deleted. What was piped in cannot be opened again.`, `The other files stay on the disk as they are.`, `Close and delete` (all **[product]**) · `Drop to open` · `JSON, JSONL, NDJSON · any size` · `Opening the dropped file` · `Opening N dropped files` · `Locating NAME on disk…` · `Found: ` · `Could not find this file. Browsers do not reveal where a dropped file lives.` · `Paste its full path` · `Full path` · `Copy it in instead (needs SIZE free)` · `Preview only: nothing was opened.` · `Done` · `Drop JSON or JSONL files here` · `Open files…` · `or run: npx bigjson big.jsonl`
 
-**Status bar and Go to**: `indexed` · `indexing N%` · `N records` · `N members` · `counting… N%` · `counting stopped at N%` · `counted in S s` · `counted first N (preview limit)` · `Cancel` · `Go to a record` · `record N · P` · `member N · P` · `Preview · sample data` · `Go to` · `Go to record` (input label) · `1204331, 60%, first or last` · `A record number up to N, a percentage, first or last` · `Enter a number, a percentage, first or last`
+**Status bar and Go to**: `indexed` · `indexing N%` · `N records` · `1 key` · `N keys` · `counting… N%` · `counting stopped at N%` · `counted in S s` · `counted first N (preview limit)` · `Cancel` · `Go to a record` · `record N · P` · `key N · P` · `Preview · sample data` · `Go to` · `Go to record` (input label) · `1204331, 60%, first or last` · `A record number up to N, a percentage, first or last` · `Enter a number, a percentage, first or last`
 
-**Toasts**: `Copied` · `The browser did not allow copying` · `Zoom in to copy from this list` · `Zoom in to edit this list` · `Zoom into a list to filter its records` · `Wait until the save is done` · `Restore the record before editing it` · `Duplicated below` · `A bulk change deletes this record. Revert it in Review` · `Added to pending changes` · `Saved (preview: nothing was written)` · `Preview only: no file was written` · `Preview only: just the sample files can be opened` · `Preview only: nothing was copied`
+**Toasts**: `Copied` · `The browser did not allow copying` · `Zoom in to copy from this list` · `Zoom in to edit this list` · `Zoom into a list to filter its records` · `Wait until the save is done` · `Restore the record before editing it` · `Duplicated below` · `A bulk change deletes this record. Revert it in Changes` · `Added to pending changes` · `Saved (preview: nothing was written)` · `Preview only: no file was written` · `Preview only: just the sample files can be opened` · `Preview only: nothing was copied`
 
 Sizes use decimal units `B KB MB GB TB` (1,000 steps); counts use `en-US` grouping.
 

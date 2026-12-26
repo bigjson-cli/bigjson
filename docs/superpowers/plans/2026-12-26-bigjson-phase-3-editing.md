@@ -235,6 +235,7 @@ The plan of phase 5, "Beside phases 3 and 4", has the same table with what the s
 - **The demo server says what the program says.** Package v builds its side; package j compares both. A package that finds a difference writes it down for j.
 - A test that ends a process or fills a disk works in a folder of its own and never on a file of the repository. Such tests must not count on refused rights: sessions run as root, and root may write a file of mode 0444. They look at the mode, or use a hook.
 - When a seam must change, stop and report it. A seam that is only wider than you need stays.
+- **Texts for the user** follow "The texts from now on" in the [plan of the language packages](2026-12-26-bigjson-language-packages.md#the-texts-from-now-on): the page "Before l1" until l1 is on `main`, the page "After l1" from then on.
 
 Every package has the same first and last steps:
 
@@ -263,7 +264,7 @@ The spec leaves these open, or says them in one line. Those marked **(Q n)** are
 9. **Zooming into a record with pending changes.** The page knows only the path as it looks now, so it asks `container.find` for the path in the file. A value that is only in memory gives `container_gone`; the page says "This list is not in the file yet. Save to open it."
 10. **A new record** is recognised by the `+` in its id. The open point of the spec is settled so: the entry in `change.list` needs no other mark. A number after the id counts per file and is never used again.
 11. **Insert and duplicate** are refused in an object, and in a document that is one single value: there is no place beside it.
-12. **Renaming a key to a name that exists** answers with the code `exists` and "There is a member with this name already". Every other reason why a change cannot be made has the new code `change_refused` and a sentence.
+12. **Renaming a key to a name that exists** answers with the code `exists` and "This object has this key already". Every other reason why a change cannot be made has the new code `change_refused` and a sentence.
 13. **An edit of a deleted record** is refused, also from a zoomed list inside it: "Restore the record before editing it".
 14. **A broken record** can only be replaced as a whole or deleted.
 
@@ -313,7 +314,7 @@ The spec leaves these open, or says them in one line. Those marked **(Q n)** are
 
 **Quitting**
 
-47. **The first Ctrl+C** with pending changes prints the names and asks: "a.jsonl has pending changes. Press Ctrl+C again to quit without saving them." During a save: "a.jsonl is being saved. Press Ctrl+C again to stop that and quit." The second one cancels the save, takes the temporary file away and quits. Without either, the first one quits, as now.
+47. **The first Ctrl+C** with pending changes prints the names and asks: "a.jsonl has pending changes. Press Ctrl+C again to end bigjson without saving them." During a save: "a.jsonl is being saved. Press Ctrl+C again to stop the save and end bigjson." The second one cancels the save, takes the temporary file away and quits. Without either, the first one quits, as now.
 48. **Two that are one.** Without a terminal the npm launcher passes on an interrupt that the program got already. So an interrupt within 500 ms after the question was printed counts as the same one. The clock comes from outside, so the test turns it.
 49. **SIGTERM, a closed terminal and Ctrl+Break** end bigjson at once: nobody is there to answer. A save that runs is stopped and its temporary file deleted. Ctrl+\ counts as Ctrl+C. **(Q 14)**
 
@@ -1125,8 +1126,8 @@ pub enum Refused {
     /// The new text is not JSON.
     #[error("Not valid JSON: {0}")]
     NotJson(JsonError),
-    /// The object has a member with this name.
-    #[error("There is a member with this name already")]
+    /// The object has this key.
+    #[error("This object has this key already")]
     NameTaken,
     /// The record is marked deleted.
     #[error("Restore the record before editing it")]
@@ -1135,7 +1136,7 @@ pub enum Refused {
     #[error("This record is not valid JSON. Edit it as a whole.")]
     IsBroken,
     /// Insert and duplicate in an object.
-    #[error("A new member needs a name. Edit the record around it.")]
+    #[error("A new value in an object needs a key. Edit the record around it.")]
     IsObject,
     /// Insert and duplicate in a document that is one single value.
     #[error("This file holds one single value, so there is no place for another one")]
@@ -2687,9 +2688,9 @@ pub(super) fn question_for(hub: &Hub) -> Option<String> {
     let names = unsaved_in(hub);
     let (first, others) = names.split_first()?;
     Some(match others.len() {
-        0 => format!("{first} has pending changes. Drop them and switch?"),
-        1 => format!("{first} and 1 other file have pending changes. Drop them and switch?"),
-        n => format!("{first} and {n} other files have pending changes. Drop them and switch?"),
+        0 => format!("{first} has pending changes. Discard them and switch?"),
+        1 => format!("{first} and 1 other file have pending changes. Discard them and switch?"),
+        n => format!("{first} and {n} other files have pending changes. Discard them and switch?"),
     })
 }
 
@@ -4233,7 +4234,7 @@ export function acted(record: string, _action: Exclude<BulkAction, { op: 'delete
 <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden>
   <i class="progress" id="pending-progress" hidden></i>
   <span id="pending-text" role="status"></span><span class="grow"></span>
-  <button class="btn" id="pending-review">Review</button>
+  <button class="btn" id="pending-review">Changes</button>
   <button class="btn" id="pending-undo">Undo</button>
   <button class="btn" id="pending-redo">Redo</button>
   <button class="btn" id="pending-discard">Discard all</button>
@@ -5219,7 +5220,7 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 | `a refusal is told and changes nothing` | each code | the sentence through `tell`; `null` |
 | `a change while saving is not sent` | `saving` is known | the sentence, no request |
 | `only spacing` | `seq: 0` | nothing is told, the list is not asked for |
-| `restore takes back its own delete` | a single delete; a bulk delete | `revert` of the newest delete of this record, found through `list`; "A bulk change deletes this record. Revert it in Review" |
+| `restore takes back its own delete` | a single delete; a bulk delete | `revert` of the newest delete of this record, found through `list`; "A bulk change deletes this record. Revert it in Changes" |
 | `an event for a file that is not on the screen` | | its numbers; no window |
 | `the first look at a file with changes` | another tab has made them | `load` once |
 | `an editor lives with its place` | open, scroll, another file, back; another editor; close the file | the draft; only the newest; gone |
@@ -5423,7 +5424,7 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 | Test | Input | Result |
 |---|---|---|
 | `closing asks` | one file; three of five; `stdin` with changes | "Close `<name>`?", "It has 3 pending changes. They will be lost."; one question for all with the names of the first three and "and N more"; one question, not two |
-| `reload, reopen and rebuild ask` | each | "Read `<name>` again?", the same text, "Drop changes and reload" |
+| `reload, reopen and rebuild ask` | each | "Read `<name>` again?", the same text, "Discard changes and reload" |
 | `a change of another tab in between` | the dialog is open, `rev` goes up, then "yes" | `busy`; the question again with the new number |
 | `switching asks once` | the server's sentence; a second `busy` after "yes"; the code `unsaved` | the dialog that exists; the question again with the new sentence; its own title. Until q is merged the server still sends `busy` with " cannot be saved: ", so the page knows **both** ways; j takes the old one out |
 | `leaving the page` | with and without changes | the browser is asked to ask, or not |
@@ -5625,7 +5626,7 @@ The coordinator settles them with a pull request on the spec. The exact words:
 4. **Section 12, Requests**, new row: "`container.find` | `file`, `container`, `record`, `path` | `container` | 3", with the detail: "gives the path in the file of an array or object that is shown in a record with pending changes; for a value that is not in the file `container_gone`." Example: `{"id": 7, "op": "container.find", "file": 1, "container": [], "record": "120", "path": ["items"]}` gives `{"container": ["120", "lines"]}` when `lines` was renamed to `items`.
 5. **Section 12**: `file.close`, `file.reload` and `index.rebuild` get `drop?`: "the `rev` of the pending changes that may be lost. Without it, or with an older one, the answer is `busy` while there are any." `save` gets `force?`: "save although the file has grown since it was opened; without it `busy`." `change.list` gets `before?`, and its answer `older?` and `rev`: "at most the newest 1,000 entries; `older` says how many were left out." `where` of a bulk entry gets `within?`, for a filter and for a schema check. The answer to `change.add` has `seq: 0` when only the spacing would have changed.
 6. **Section 12, Events**: `save.progress` gets `failed?`: "with `done`: the file was not saved". A new event `save.late` | `file` | "to all tabs, at most once for each save: another program has written to the old file after the save. Phase 3." `changes.updated`: "Events that a tab has not read yet are joined; `touched` is `null` above 1,000 ids." `profile.ready`: "… or because a bulk change was made or taken back, or the file was saved."
-7. **Section 17** gets the code `unsaved` in the row on the state of the open session, in place of `busy`; section 14a, "Switching", 2, too, with: "`force` says yes only to the question that this tab was asked. When something else would be lost by now, the answer is `busy` again." It gets the code `change_refused`: "A change that cannot be made | The reason, such as 'Restore the record before editing it' | Refuses; nothing has changed", and "A key gets a name that its object has (`exists`) | 'There is a member with this name already' | Refuses".
+7. **Section 17** gets the code `unsaved` in the row on the state of the open session, in place of `busy`; section 14a, "Switching", 2, too, with: "`force` says yes only to the question that this tab was asked. When something else would be lost by now, the answer is `busy` again." It gets the code `change_refused`: "A change that cannot be made | The reason, such as 'Restore the record before editing it' | Refuses; nothing has changed", and "A key gets a name that its object has (`exists`) | 'This object has this key already' | Refuses".
 8. **Section 10** gets, under "Bulk changes": "A view without a filter offers no bulk change." and "Records above 64 MiB stay as they are, except for delete." Under "The overlay": "Insert and duplicate are not offered in a document that is one single value."
 9. **Section 10, rule 1**, is silent on the numbers: "`total`, `checked` and `matched` count records as they are now: inserted ones in, deleted ones out."
 10. **Section 6** says that growth never hurts pending changes but for the last record. Add: "Save of a file that has grown asks first, because the program that writes to it goes on writing to the old file. What was appended until the last look is in the new file." And: "What the last look cannot find: a change that was made before the save began, somewhere else than at a pending change, and that keeps size, time, and the first and last 64 KiB; on Windows also another file of the same size and time. In the first case that change is still in the new file, because it is copied from the open one. And a change inside the file that comes together with growth in the last moment, between the comparison of what was copied and the rename."

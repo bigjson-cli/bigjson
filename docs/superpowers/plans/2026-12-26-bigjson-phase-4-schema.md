@@ -36,7 +36,7 @@ The seams were built in a scratch copy of `main`, which is thrown away. They com
 |---|---|
 | Size of the stripped program | 11.47 MB grows to 11.78 MB; packed 4.60 to 4.73 MB, **+3 %**, with inference and the server part |
 | Speed on the same file | 147 to 173 MB/s with an inferred schema, one thread |
-| The schema of 28 levels | the record is "too large to test" after 10 ms |
+| The schema of 28 levels | the record is "untested" after 10 ms |
 | A schema nested 5,000 deep; a record nested 200,000 deep, under a schema that goes into it; 4,000,001 values; `(a+)+$` on 30 MB of text | read in 4 ms; untested after 7 ms; untested after 72 ms; 92 ms |
 | 100 patterns of 167 bytes with large classes (16 KiB together) | 1.6 s and 429 MiB: this is why the patterns of a schema have a limit together |
 | **Random schemas over all keywords, against the crate `jsonschema`** | about 171,000 schemas, 1,026,726 checks, **no difference** in fits or breaks; the reviewer had none in 1,140,948 checks either, and there was none in 684,312 more after the last three changes of the table below. **`format` was never drawn, so the formats were not compared with the crate.** The first run of all found one fault of the trial, which was mended. Schemas that lead back to themselves are left out: we refuse them, the crate does not |
@@ -184,6 +184,7 @@ The packages 4a to 4d of the spec are: 4a = s1, a1, a2; 4b = b; 4c = s2, c1, c2;
 - **Names and texts are text.** A name in a schema or a record can hold markup, direction marks and control characters. It reaches the page as a text node inside `bdi`, and the terminal through `printable`. No schema and no record text goes into the log.
 - **The demo server says what the program says**, in the package named here. Where it cannot, the difference stands in the Schema reference, section "The demo server".
 - A package that finds that it must change a file of another package stops and reports it.
+- **Texts for the user** follow "The texts from now on" in the [plan of the language packages](2026-12-26-bigjson-language-packages.md#the-texts-from-now-on): the page "Before l1" until l1 is on `main`, the page "After l1" from then on.
 - You push **once**, after all checks have passed on your last commit.
 
 Every package has the same first and last steps:
@@ -211,7 +212,7 @@ Every package has the same first and last steps:
 10. **A kind is written** as the names on the way to the value, as the filter writes a path, without array positions, then ` · ` and the keyword: `user.email · format`, `tags · minItems`. For a missing member the name of the member is part of it: `user.id · required`. A name that the schema does not write, found by `patternProperties` or `additionalProperties`, is `*`: `labels.* · type`. Otherwise a map with a million keys would have a million kinds. The record itself is `.`: `. · type`. A schema `false` has the word `not allowed`. A broken record has only the kind `not valid JSON`.
 11. **1,000 kinds of a schema are counted apart**: the first that any thread finds. The others, and those whose name is above 256 bytes, are "other kinds" together. A record counts once for each kind and once for "other kinds". Which 1,000 are apart can differ from one run to the next when there are more; the sum of records cannot. "Other kinds" cannot be pressed.
 12. **`anyOf`, `oneOf` and `not` give one violation**, at the value: `fits none of the schemas in "anyOf"`. What each branch would have said is not told: it would be a list of things of which only one has to be mended. `allOf`, `$ref`, `if` and the dependent schemas hand on the violations that they find.
-13. **An untested record** is under neither Violations nor Matches, as the spec says for records above 64 MiB, and counts as "too large to test" in the status bar.
+13. **An untested record** is under neither `Does not fit` nor `Fits`, as the spec says for records above 64 MiB, and counts as "untested" in the status bar.
 
 **Views**
 
@@ -352,7 +353,7 @@ The order for one value. "Kind" is what stands behind the ` · `; it is the keyw
 | 9 | `minItems`, `maxItems`, `uniqueItems` | `fewer than N items`, `more than N items`, `two items are the same` | the list |
 | 10 | `prefixItems`, `items` | those of the items, in their order | the item |
 | 11 | `contains` (`minContains` when it is given), `maxContains` | `fewer than N items fit "contains"`, `more than N items fit "contains"` | the list |
-| 12 | `minProperties`, `maxProperties` | `fewer than N members`, `more than N members` | the object |
+| 12 | `minProperties`, `maxProperties` | `fewer than N keys`, `more than N keys` | the object |
 | 13 | `required`, in the order of the schema | `missing "name"` | the object |
 | 14 | `dependentRequired`, in the order of the schema | `missing "name", because there is "other"` | the object |
 | 15 | each member in the order of the record: `properties`, then `patternProperties` in the order of the schema, then `additionalProperties` when neither knew it | those of the member; for `additionalProperties: false`: `unexpected "name"` | the member |
@@ -1458,7 +1459,7 @@ export class SchemaChecks {
     nothing();
   }
 
-  /** `Violations`, `Matches` (both clear the kind), a kind, or every kind (`null`). */
+  /** `Does not fit`, `Fits` (both clear the kind), a kind, or every kind (`null`). */
   async showOnly(_what: { show: SchemaShow } | { kind: string | null }): Promise<void> {
     nothing();
   }
@@ -1935,7 +1936,7 @@ export function saidWith(path: ValuePath, message: string): string {
 +        <div class="schema-bar" id="schema-bar" hidden>
 +          <span class="name" id="schema-name"></span>
 +          <div class="seg" role="group" aria-label="Which records">
-+            <button id="show-violations" type="button" aria-pressed="true">Violations</button><button id="show-matches" type="button" aria-pressed="false">Matches</button>
++            <button id="show-violations" type="button" aria-pressed="true">Does not fit</button><button id="show-matches" type="button" aria-pressed="false">Fits</button>
 +          </div>
 +          <span class="kind-tag" id="schema-kind" hidden><span id="schema-kind-name"></span><button class="icon-btn" id="schema-kind-clear" type="button" aria-label="Show every kind" title="Show every kind"><svg class="i"><use href="#i-close"/></svg></button></span>
 +          <span class="grow"></span>
@@ -2769,8 +2770,8 @@ The rows of `views.test.ts` and `transport.test.ts` that say "phase 4 is refused
 | Part | Text |
 |---|---|
 | Name | `Reading a sample…`; `Inferred schema · N fields`, `Edited schema · N fields`, with `, partly` behind an inferred one that left fields out. N is the number of fields that the schema names |
-| Summary | `N with violations · P%`, `N match · P%`, `N so far`; `N with <kind> · P%` for a kind; empty when stopped |
-| Status bar | `N with violations · P% · counted in S s`, and as now `N too large to test` |
+| Summary | `1 record does not fit · P%` / `N records do not fit · P%`, `1 record fits · P%` / `N records fit · P%`, `N so far`; `N with <kind> · P%` for a kind; empty when stopped |
+| Status bar | `1 record does not fit · P% · counted in S s` / `N records do not fit · P% · counted in S s`, `1 record fits · P% · counted in S s` / `N records fit · P% · counted in S s`, and `N untested` in place of today's `N records too large to test` |
 | Drawer, footnote | `Draft 2020-12, with "format" checked. Other drafts are read as 2020-12. Unknown formats, idn-email and idn-hostname are not checked. References to other files or URLs are not followed.` For an inferred schema before it: `Made from a sample of N records.` |
 | Drawer, status | `Valid schema`, or the sentence of the refusal, whole, in the danger colour, `role="status"` |
 | Kinds, last row | `other kinds` with its count, no button, with the tooltip `Only the first 1,000 kinds are counted one by one` |
@@ -2786,7 +2787,7 @@ The rows of `views.test.ts` and `transport.test.ts` that say "phase 4 is refused
 | `the switch changes the bar` | the query box, the suggestion strip and the error line go, the schema bar comes; `aria-pressed`; the focus stays on the switch |
 | `the switch is off without a list` | no file, an unread file: disabled; an object container: enabled |
 | `the bar says what is checked` | the texts of the table, each |
-| `a kind is shown and cleared` | the tag, its `×` with the focus afterwards on `Violations`; neither of the two is pressed meanwhile |
+| `a kind is shown and cleared` | the tag, its `×` with the focus afterwards on `Does not fit`; neither of the two is pressed meanwhile |
 | `next stage waits` | off while a check is on; `N` and `Ctrl Enter` do nothing |
 | `a field does nothing during a check` | click and `Enter` on a field of the sidebar: no request, the draft of the filter as before |
 
@@ -2797,7 +2798,7 @@ The rows of `views.test.ts` and `transport.test.ts` that say "phase 4 is refused
 | `the text can be edited` | typing calls `edit`; `Tab` leaves the field; the text is not replaced while it has the focus and the user types |
 | `a refusal stands under the text` | each of the three sentences whole; gone when mended |
 | `reset puts the inferred text there` | the text, the name in the bar |
-| `the kinds are a list` | most first; the pressed one; press again shows all; `Counting…`; `Every record counted so far fits the schema.` |
+| `the kinds are a list` | most first; the pressed one; press again shows all; `Counting…`; `Every record counted so far fits the schema` |
 | `the list keeps its focus while it counts` | the order changes: the focus stays on the kind, not on the place |
 | `a thousand kinds are drawn` | 1,000 and the row for the others |
 | `the drawer is left` | switch off, another list without a check, another panel, `Esc`, a narrow window |
@@ -2851,12 +2852,12 @@ The rows of `views.test.ts` and `transport.test.ts` that say "phase 4 is refused
 
 | Test | Input | Result |
 |---|---|---|
-| `nothing breaks and nothing fits` | an empty check of each | `No record breaks the schema`, `No record fits the schema`, a kind: `No record is of this kind`; the button `Back to the filter` |
+| `nothing breaks and nothing fits` | an empty check of each | `Every record fits the schema`, `No record fits the schema`, a kind: `No record is of this kind`; the button `Back to the filter` |
 | `a refused schema dims the rows` | refused, mended | 60 %; not |
 | `no text is marked in a check` | a filter with a mark, then a check | no mark |
 | `show in context leaves the check` | from a violation | the filter, none applied, the record at its place and flashed; the hint `leaves the schema check` |
 | `filter by this leaves the check` | a value of a violation | that filter is applied, and the check is off |
-| `an export says what it has` | violations, matches, a kind, within a stage | the title `Export matching records`; `In <chain>`; `Records that break the schema`, `Records that fit the schema`, `Records of the kind <kind>`; below it `The records are written without the reasons.`; the name `<name>.filtered.jsonl` |
+| `an export says what it has` | violations, matches, a kind, within a stage | the title `Export matching records`; `In <chain>`; `Records that do not fit the schema`, `Records that fit the schema`, `Records of the kind <kind>`; below it `The records are written without the reasons.`; the name `<name>.filtered.jsonl` |
 | `the dialogs of a bulk change say it too` | the same four | the same lines, from the same function of `bulk.ts` |
 
 - [ ] Commits `feat: say beside a record what breaks the schema`, `feat: let exports and row actions know a schema check`
