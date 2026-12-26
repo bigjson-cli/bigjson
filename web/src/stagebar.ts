@@ -1,11 +1,14 @@
 // The chain above the filter bar, and the button that makes the filter a stage.
 import { cut } from './completion.ts';
-import { $, h } from './dom.ts';
+import { $ } from './dom.ts';
+import { h, openMenu, say, sayAs } from './doors.ts';
 import { formatCount } from './format.ts';
-import { openMenu, type Popover } from './layers.ts';
+import type { Popover } from './layers.ts';
 import type { Stage, StageId } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { labelOf, type Shown, wayTo } from './stages.ts';
+import { data, type Text } from './text.ts';
+import * as filterBar from './texts/filter_bar.ts';
 import { NARROW } from './topbar.ts';
 
 /** So much of a label and of a filter goes into an element: a filter can have 1 MiB. */
@@ -72,10 +75,10 @@ export function focusView(session: Session): void {
 /** A part of the chain. */
 interface Part {
   stage: Shown;
-  label: string;
+  label: Text;
   /** `''`: none. */
-  title: string;
-  count: string;
+  title: Text | '';
+  count: Text | '';
 }
 
 /** The parts that go into the menu when there is no room. */
@@ -83,19 +86,20 @@ const middleOf = (parts: readonly Part[]) => parts.slice(1, -2);
 /** What of parts stays the same while they are counted. */
 const namesOf = (parts: readonly Part[]) => JSON.stringify(parts.map(({ count: _, ...one }) => one));
 
-const textOf = (count: number | null) => (count === null ? '…' : formatCount(count));
+const textOf = (count: number | null): Text =>
+  count === null ? filterBar.countUnknown : data(formatCount(count));
 
 function partsOf(session: Session): Part[] {
   const { place } = session;
   if (!place || place.stages.length === 0) return [];
   const { stages } = place;
-  const top: Part = { stage: null, label: 'All records', title: '', count: '' };
+  const top: Part = { stage: null, label: filterBar.allRecords, title: '', count: '' };
   const way = wayTo(stages, place.stage).map((one): Part => {
-    const title = one.rest ? `The rest of ${one.text}` : one.text;
+    const title = one.rest ? filterBar.restOf(one.text) : one.text;
     return {
       stage: one.id,
-      label: shownLabel(stages, one, LABEL_SHOWN),
-      title: shownText(title, TITLE_SHOWN),
+      label: data(shownLabel(stages, one, LABEL_SHOWN)),
+      title: data(shownText(title, TITLE_SHOWN)),
       count: '',
     };
   });
@@ -113,7 +117,7 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
   const next = $('next-stage') as HTMLButtonElement;
   const input = $('query') as HTMLInputElement;
   nav.replaceChildren(list, note);
-  next.title = 'Make this filter a stage (N)';
+  sayAs(next, 'title', filterBar.makeStage);
 
   /** What is drawn, without the counts, which are written into it. */
   let drawn = '';
@@ -123,7 +127,7 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
   const more: HTMLButtonElement = h(
     'button.chain-part.chain-more',
     { type: 'button', 'data-stage': 'more', 'aria-haspopup': 'menu', onclick: () => openMiddle() },
-    '…',
+    filterBar.middleStages,
   );
   noRepeats(nav);
   noRepeats(next);
@@ -141,11 +145,12 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
         onclick: () => void session.stages.show(part.stage),
       },
       h('span.label', {}, part.label),
-      h('span.count', {}, part.count),
+      h('span.count', {}, data(part.count)),
     );
   }
 
-  const separator = () => h('span.chain-sep', { 'aria-hidden': 'true' }, '›');
+  // not a text: the sign between two stages
+  const separator = () => h('span.chain-sep', { 'aria-hidden': 'true' }, data('›'));
 
   function openMiddle(): void {
     const hidden = middleOf(partsOf(session));
@@ -153,11 +158,11 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
       more,
       hidden.map((part) => ({
         label: part.label,
-        hint: part.count,
+        ...(part.count !== '' && { hint: part.count }),
         run: () => void session.stages.show(part.stage),
       })),
       {
-        label: 'Stages between',
+        label: filterBar.stagesBetween,
         onClose: () => {
           menu = null;
         },
@@ -174,7 +179,7 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     let tail = rest;
     if (isShort) {
       tail = rest.slice(-2);
-      more.setAttribute('aria-label', `${formatCount(middleOf(parts).length)} more stages`);
+      sayAs(more, 'aria-label', filterBar.moreStages(middleOf(parts).length));
       items.push(separator(), more);
     }
     for (const part of tail) items.push(separator(), button(part));
@@ -186,12 +191,12 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     for (const element of list.querySelectorAll<HTMLElement>('button[data-stage]')) {
       const part = parts.find(({ stage }) => String(stage) === element.dataset.stage);
       const count = element.querySelector('.count');
-      if (part && count && count.textContent !== part.count) count.textContent = part.count;
+      if (part && count && count.textContent !== part.count) say(count, part.count);
     }
     const hints = menu?.popover.el.querySelectorAll('.hint') ?? [];
     for (const [index, hint] of [...hints].entries()) {
       const count = middleOf(parts)[index]?.count;
-      if (count !== undefined && hint.textContent !== count) hint.textContent = count;
+      if (count !== undefined && hint.textContent !== count) say(hint, count);
     }
   }
 
@@ -256,9 +261,9 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     const parts =
       place && stage
         ? [
-            'Editing ',
-            h('bdi', {}, shownLabel(place.stages, stage, LABEL_SHOWN)),
-            ' · Enter changes it, Esc leaves it',
+            filterBar.editing,
+            h('bdi', {}, data(shownLabel(place.stages, stage, LABEL_SHOWN))),
+            filterBar.editingKeys,
           ]
         : [];
     // Written only when it is another text: it would be read out again.
@@ -272,6 +277,7 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
   document.addEventListener(
     'keydown',
     (event) => {
+      // not a text: a selector of elements
       const isField = (event.target as Element).matches?.('input, textarea, select, [contenteditable]');
       if (event.repeat && event.key.toLowerCase() === 'n' && !isField) event.preventDefault();
     },
