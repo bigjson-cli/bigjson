@@ -1207,21 +1207,33 @@ mod tests {
         let details = |text: &str| -> Vec<String> {
             at_end(text).into_iter().map(|offer| offer.detail).collect()
         };
-        assert_eq!(details("lev"), ["str · 100%"]);
-        assert_eq!(details("lat"), ["mix · ≈>99.9%"]);
-        assert_eq!(details("cod"), ["int · ≈<0.1%"]);
+        assert_eq!(details("lev"), [format!("{} · 100%", filters::TYPE_STR)]);
+        assert_eq!(details("lat"), [format!("{} · ≈>99.9%", filters::TYPE_MIX)]);
+        assert_eq!(details("cod"), [format!("{} · ≈<0.1%", filters::TYPE_INT)]);
         assert_eq!(details("code == "), ["≈50%", "≈25%", "≈6.3%"]);
         assert_eq!(details("any(tags, . == "), ["≈150%"]);
         assert_eq!(
             details("latency > "),
-            ["minimum", "median", "p95", "maximum"]
+            [
+                &filters::MINIMUM,
+                &filters::MEDIAN,
+                &filters::P95,
+                &filters::MAXIMUM
+            ]
+            .map(|text| text.as_str())
         );
         assert_eq!(inserts("latency > "), ["-3", "40", "800", "9e3"]);
         assert!(details("latency > 4").is_empty());
-        assert_eq!(details("$valid == "), ["broken lines", "readable records"]);
+        assert_eq!(
+            details("$valid == "),
+            [
+                filters::BROKEN_LINES.as_str(),
+                filters::READABLE_RECORDS.as_str()
+            ]
+        );
         assert_eq!(labels("$valid == "), ["false", "true"]);
         assert_eq!(details("level is em"), ["", ""], "email and empty");
-        assert_eq!(details("len"), ["length of text, array, object"]);
+        assert_eq!(details("len"), [filters::LENGTH_OF.as_str()]);
     }
 
     #[test]
@@ -1231,10 +1243,10 @@ mod tests {
             ..profile()
         };
         for (text, detail) in [
-            ("lev", "str · 100%"),
-            ("cod", "int · <0.1%"),
-            ("level == ", "91.4%"),
-            ("ok and us", "obj · 50%"),
+            ("lev", format!("{} · 100%", filters::TYPE_STR)),
+            ("cod", format!("{} · <0.1%", filters::TYPE_INT)),
+            ("level == ", "91.4%".to_owned()),
+            ("ok and us", format!("{} · 50%", filters::TYPE_OBJ)),
         ] {
             let offers = complete(text, ContainerKind::List, Some(&profile));
             assert_eq!(offers[0].detail, detail, "{text}");
@@ -1251,7 +1263,7 @@ mod tests {
         assert_eq!(object[..4], list);
         assert_eq!(
             (object[4].label.as_str(), object[4].detail.as_str()),
-            ("$key", "name of the member")
+            ("$key", filters::MEMBER_NAME.as_str())
         );
     }
 
