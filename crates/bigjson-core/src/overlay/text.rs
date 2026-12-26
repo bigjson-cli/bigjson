@@ -36,6 +36,12 @@ pub enum Act<'a> {
 /// text that is not one valid JSON value. The splices come in the order of the text and do
 /// not overlap.
 ///
+/// Of members with the same name the last one counts, as in a filter. In an object above
+/// [`NESTED_INDEX_ABOVE_BYTES`](crate::limits::NESTED_INDEX_ABOVE_BYTES) a
+/// [`PathStep::Key`](crate::path::PathStep::Key) leads to the first one, so this function
+/// would change another member than the one that is shown. The caller must not give it a
+/// record above that size.
+///
 /// # Errors
 ///
 /// [`Error::Cancelled`]. [`Error::TooLarge`] when it takes more than
