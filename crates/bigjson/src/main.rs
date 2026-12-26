@@ -13,7 +13,16 @@ use bigjson::server;
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Freed memory goes back to the system at once. Otherwise it stays for seconds, and for
+/// longer when nothing runs: 200 open files then hold three times as much.
+#[cfg(target_env = "musl")]
+fn keep_no_freed_memory() {
+    mimalloc::option_set(mimalloc::sys::mi_option_purge_delay, 0);
+}
+
 fn main() -> ExitCode {
+    #[cfg(target_env = "musl")]
+    keep_no_freed_memory();
     let words: Vec<OsString> = env::args_os().collect();
     match Command::try_from_words(words.clone()) {
         Ok(Command::Serve(options)) => server::run(options),
