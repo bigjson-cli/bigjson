@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Walk};
+use bigjson_core::container::{Container, LongRecords, Walk};
 use bigjson_core::doc::Containers;
 use bigjson_core::limits::MIB;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
@@ -120,9 +120,11 @@ fn indexed(bytes: &Arc<Vec<u8>>) -> Arc<dyn Container> {
 
 fn walk(list: &dyn Container) -> u64 {
     let (cancel, alone) = (Cancel::new(), Mutex::new(()));
+    let long = LongRecords::default();
     let how = Walk {
         cancel: &cancel,
         alone: &alone,
+        long: &long,
     };
     let mut records = 0;
     for index in 0..list.chunks().known {
