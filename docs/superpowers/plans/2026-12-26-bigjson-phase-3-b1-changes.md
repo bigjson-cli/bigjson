@@ -18,7 +18,7 @@
 - **What a change swallows.** A new value takes away the splices, deleted marks and new records inside the old one. The step keeps them, so undo brings them back.
 - **An edit of a new record from the record around it** changes the text of the new record.
 - **A new record that is deleted** is gone from the list of new ones; `deleted()` counts records of the file. Undo or revert brings it back to its place.
-- **A record that was inserted after a new one stays** when that one is reverted: it is no edit of it. A duplicate keeps the text that it had when it was made.
+- **A record that was inserted after a new one stays** when that one is reverted: it is no edit of it. A duplicate keeps the text that it had when it was made. A broken record is not duplicated (decision 14; UI reference, the menu of a record).
 - **Doubled names.** A rename of a member on the screen renames all members with its name, as a rename through a path does (spec 10). Set, replace and delete of a record on the screen change that record.
 - **A container whose record or value is gone** says that all of its records are deleted. An edit in it is refused: `IsDeleted` under a record marked deleted, `ContainerGone` under a replaced value.
 - **A value above 64 MiB** can be replaced. A record above it is looked at up to the end of the value only, so a fault behind it does not refuse the change.
@@ -36,7 +36,7 @@
 - [ ] `a_duplicate_is_a_copy_of_now`: of an edited record; of a new one; 16 MiB, one byte more
 - [ ] `objects_take_no_new_record`: `IsObject`; `IsOneValue`
 - [ ] `a_member_can_be_renamed_and_deleted`: rename, a name that is there, delete, set
-- [ ] `a_broken_record_is_replaced_or_deleted`: `IsBroken` twice; done; done
+- [ ] `a_broken_record_is_replaced_or_deleted`: `IsBroken` for set, rename and duplicate; done; done
 - [ ] `the_first_mebibyte`: 1 MiB, one byte more; for a text and a name
 - [ ] added, `doubled_names_follow_the_rule`: set, rename, from both sides
 - [ ] added, `a_new_text_is_spaced_like_its_place`: lines, a pretty document, a number in a list, the start, an empty list
