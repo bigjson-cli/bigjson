@@ -227,7 +227,8 @@ class Moved {
     const above = list === null ? [] : [this.#root.record(list).id];
     if (index === null || !inner) return above;
     const layer = list === null ? this.#root : (this.#root.record(list).inside() as Layered);
-    const position = layer.positionOf(index);
+    // A list that nobody has touched is the same one: its map, if it has one, is of an older save.
+    const position = layer === unit.container ? index : layer.positionOf(index);
     if (position === null) return null;
     const now = unit.now(index);
     let steps: ContainerPath | null = inner.steps;
@@ -254,6 +255,7 @@ class Moved {
 
   /** The new id of a record of a container. `null`: it was deleted. */
   #idsIn(rows: DemoRows, now: Container): (key: Key) => RecordId | null {
+    if (now === rows.container) return (key) => (typeof key === 'number' ? now.record(key).id : null);
     if ('positionOf' in now) {
       const layer = now as Layered;
       return (key) => {

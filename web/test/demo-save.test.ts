@@ -230,6 +230,49 @@ describe('a save moves the ids', () => {
     expect((await save(tab)).anchors).toMatchObject([{ container: [moved], anchor: after[1] }]);
   });
 
+  it('of a view in a list that nobody has touched', async () => {
+    const { tab, other } = start({}, [DOCUMENT]);
+    const [, rows = '', meta = ''] = await idsOf(tab);
+    const sub = await openView(other, [rows, 0, 'items']);
+    const change = async (text: string) => {
+      const last = (await idsOf(tab)).at(-1) ?? meta;
+      await add(tab, { kind: 'set', container: [], id: last, path: ['tags'], text });
+    };
+    await change('1');
+    await save(tab);
+    expect(eventsOf(other, 'save.progress').at(-1)?.anchors).toMatchObject([
+      { view: sub.id, container: [rows, 0, 'items'] },
+    ]);
+    // The map of an earlier save says nothing about this one.
+    await remove(tab, (await idsOf(tab, [rows]))[0], [rows]);
+    await save(tab);
+    const ids = await idsOf(tab, [rows]);
+    const list = await openView(other, [rows]);
+    await other.ask('view.hint', { view: list.id, anchor: ids[1] as string, keep: ids });
+    await tab.ask('stages.change', {
+      file: 1,
+      container: [rows, 1],
+      change: { kind: 'add', text: '$line > 0' },
+    });
+    await change('2');
+    forget(other);
+    await save(tab);
+    expect(eventsOf(other, 'save.progress')[0]?.anchors).toEqual([
+      {
+        view: list.id,
+        container: [rows],
+        anchor: ids[1],
+        ids: Object.fromEntries(ids.map((id) => [id, id])),
+      },
+    ]);
+    const stages = async (at: number) =>
+      (await tab.ask('stages.get', { file: 1, container: [rows, at] })).stages;
+    expect([(await stages(0)).length, (await stages(1)).length]).toEqual([0, 1]);
+    // Also when nothing is pending.
+    await tab.ask('save.as', { file: 1, path: '/new.json' });
+    expect((await stages(1)).length).toBe(1);
+  });
+
   it('and other views of the file go on after it', async () => {
     const none = { count: 0, recordBytes: 1, make: () => ({ text: '1', valid: true as const }) };
     const { tab } = start({}, [{ ...lines(), content: none }]);
