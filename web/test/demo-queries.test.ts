@@ -165,7 +165,7 @@ describe('reading', () => {
 
   it('a pattern has at most 8 KiB', () => {
     const query = (body: string, flags = '') => `$.map(r => /${body}/${flags}.test(r))`;
-    const message = 'This regular expression is too large';
+    const message = queries.patternTooLarge;
     expect(errorOf(query('a'.repeat(8 * 1024)))).toBeNull();
     expect(errorOf(query('a'.repeat(8 * 1024 + 1)))).toEqual({ message, start: 11, end: 8 * 1024 + 14 });
     expect(errorOf(query('é'.repeat(4 * 1024)))).toBeNull();
@@ -318,7 +318,7 @@ describe('patterns', () => {
     for (const one of ['(a)\\1', '\\0', '[\\8]', '\\1(?=a)']) {
       expect(readPattern(one, '')).toBe('Back-references such as \\1 are not supported');
     }
-    expect(readPattern('(?:a{1000}){1000}', '')).toBe('This regular expression is too large');
+    expect(readPattern('(?:a{1000}){1000}', '')).toBe(queries.patternTooLarge);
     expect(readPattern('('.repeat(300) + ')'.repeat(300), '')).toBe('This regular expression is not valid');
   });
 
@@ -377,7 +377,7 @@ describe('patterns', () => {
   });
 
   it('a pattern that the browser cannot hold is refused when it is read', () => {
-    const large = 'This regular expression is too large';
+    const large = queries.patternTooLarge;
     const nested = (levels: number) => `${'[a~~'.repeat(levels)}b${']'.repeat(levels)}`;
     for (const one of ['a'.repeat(120_000), nested(17), `[${'[a]'.repeat(2_000)}]`, nested(7).repeat(500)]) {
       expect(readPattern(one, '')).toBe(large);
