@@ -393,6 +393,11 @@ export class Session {
           // a list in it that the server does not find is not gone.
           this.#reloaded(file, info.kind === 'json' ? { ...info, records: null } : info);
         }),
+      restart: (file) =>
+        this.#act(() => {
+          this.#follow(file, []);
+          this.#reloaded(file, file.info);
+        }),
       hint: (file) => {
         for (const { windows } of file.places) windows?.hintNow();
       },
@@ -1203,6 +1208,8 @@ export class Session {
     if (!place.outline) void this.stages.load(place);
     if (place.windows) {
       this.#tellGone();
+      // Another tab can have read the file again while it was hidden, and nothing tells that.
+      this.#hint();
       // It goes on when the user comes back, unless a newer filter is on its way.
       if (place.count?.cancelled && !place.opening) void this.#open(place);
     } else if (!place.opening) {
@@ -1948,17 +1955,20 @@ export class Session {
       }
       if (!this.#hasLostViews || !this.#isReady) return;
       this.#hasLostViews = false;
+      const before = this.#files.map((file) => {
+        const { info, pending, places } = file;
+        // After a save no event tells the new state, but the windows do.
+        const rev = Math.max(pending.rev, ...places.map(({ windows }) => windows?.rev ?? 0));
+        return { file, info, count: pending.count, rev };
+      });
       for (const file of this.#files) for (const place of file.places) this.#drop(place);
-      const before = this.#files.map((file) => ({ file, info: file.info, count: file.pending.count }));
-      for (const file of this.#files) file.isPendingKnown = false;
       const active = this.#active;
       this.#settle();
       this.#held += 1; // another session may be open by now: its places come first
       this.#takeFiles(client.hello?.files ?? []);
       this.#held -= 1;
-      for (const { file, info, count } of before) {
-        // It was saved, maybe, and nobody has told where its records are now.
-        if (this.#files.includes(file) && this.changes.isOther(file, info, count)) this.#follow(file, []);
+      for (const { file, ...known } of before) {
+        if (this.#files.includes(file)) this.changes.isBack(file, known);
       }
       this.#takeSession(client.hello?.session ?? null, { isBack: true });
       this.#asked = null; // whatever became of it, this is the session now
@@ -1993,9 +2003,15 @@ export class Session {
     const anchor = place.anchor?.id ?? null;
     const fields = { view: windows.view.id, anchor, ...(focus && { focus }) };
     windows.told = anchor;
-    this.client.request('view.hint', fields).catch((error: RequestError) => {
-      if (error.code === 'not_open') this.#windowFailed(place, windows, error);
-    });
+    const isThere = this.client.request('view.hint', fields).then(
+      () => true,
+      (error: RequestError) => {
+        if (error.code !== 'not_open') return true;
+        this.#windowFailed(place, windows, error);
+        return false;
+      },
+    );
+    this.changes.trust(place.file, isThere);
     return true;
   }
 

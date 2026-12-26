@@ -17,6 +17,7 @@ import type {
 } from '../src/protocol/index.ts';
 import * as editing from '../src/texts/editing.ts';
 import type { Op } from '../src/transport.ts';
+import type { Windows } from '../src/windows.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, type Shown, showView } from './view.ts';
@@ -1342,55 +1343,154 @@ describe('saved while an editor is open', () => {
   });
 });
 
+describe('a file that another tab has read again', () => {
+  it('while it was hidden', async () => {
+    const page = await show();
+    const { changes, session, one, two, backend, notices } = page;
+    changes.openEditor('0', 'typed', false);
+    const { windows } = one.place;
+    session.activate(two);
+    await until(() => Boolean(two.place.windows), 'the other view');
+    await settle();
+    backend.server.readAgain(backend.server.file(one.info.id));
+    // Nothing has told this tab of it. The rows are those of before, until the server is asked.
+    session.activate(one);
+    expect(one.place.windows).toBe(windows);
+    const added = changes.add(set('0'));
+    const saved = changes.save(one);
+    await until(() => one.place.windows !== windows && one.place.windows !== null, 'a new view');
+    expect(await added).toBeNull();
+    await saved;
+    expect(page.sent()).toEqual([]);
+    expect(notices).toEqual([editing.draftLost, editing.recordsNotOpen]);
+  });
+  it('and one that nobody has touched', async () => {
+    const page = await show();
+    const { changes, session, one, two, backend, sent, answer } = page;
+    session.activate(two);
+    await until(() => Boolean(two.place.windows), 'the other view');
+    session.activate(one);
+    const added = changes.add(set('0'));
+    const saved = changes.save(one);
+    saved.catch(() => {});
+    await until(() => sent().length > 0, 'the change');
+    expect(sent()).toEqual(['change.add']); // the save waits for it
+    await answer('change.add', { seq: 1 });
+    expect(await added).toBe('');
+    expect(backend.count('save')).toBe(1);
+    void saved;
+  });
+  it('restore does not take an entry of the new file', async () => {
+    const page = await show();
+    const { changes, session, one, two, backend, sent, notices } = page;
+    session.activate(two);
+    await until(() => Boolean(two.place.windows), 'the other view');
+    backend.server.readAgain(backend.server.file(one.info.id));
+    session.activate(one);
+    await changes.restore('0');
+    expect(sent()).toEqual([]);
+    expect(notices).toEqual([editing.recordsNotOpen]);
+  });
+});
+
 describe('a lost connection', () => {
+  /** The connection is lost and comes back. What the server says of the files then. */
+  const comeBack = async (page: Pick<Page, 'backend' | 'client' | 'one'>, info: object) => {
+    const { backend, client, one } = page;
+    const file = backend.server.file(one.info.id);
+    file.info = { ...file.info, ...info };
+    backend.lose();
+    await until(() => client.state === 'reconnecting', 'the loss');
+    await until(() => client.state === 'open', 'the connection');
+  };
   it('during a save, and the same run comes back', async () => {
     const page = await showAt200();
-    const { changes, one, two, backend, place, answer, client, updated } = page;
+    const { changes, one, two, backend, place, answer, updated } = page;
     updated(8, 1, [], two);
     const saved = changes.save(one);
     saved.catch(() => {});
     await until(() => backend.count('save') > 0);
     place.anchor = { id: idAt(page, 200), line: 0, px: 0 };
-    const [first, second] = [backend.server.file(one.info.id), backend.server.file(two.info.id)];
-    first.info = { ...first.info, pending: 2 };
+    changes.openEditor(idAt(page, 201), 'typed', false);
+    const second = backend.server.file(two.info.id);
     second.info = { ...second.info, pending: 3 };
-    backend.lose();
+    // It has grown, too: that moves no record.
+    await comeBack(page, { pending: 2, size: one.info.size + 100 });
     await expect(saved).rejects.toMatchObject({ code: 'disconnected' });
     expect(one.pending.saving).toBeNull();
-    await until(() => client.state === 'open' && backend.count('change.list') > 0, 'the question');
-    expect(backend.requests('change.list')).toMatchObject([{ file: one.info.id }]);
-    // It is still as it was, so the place is, too.
-    expect(place.anchor).toMatchObject({ id: idAt(page, 200) });
     await answer('change.list', listed(3, [deleted(1, '0'), deleted(2, '10')]));
+    expect(backend.requests('change.list')).toMatchObject([{ file: one.info.id }]);
+    // It is still in the state that this tab knows, so all is as it was.
     expect(one.pending).toMatchObject({ count: 2, rev: 3 });
     expect(two.pending).toMatchObject({ count: 3 });
-    // The next one was saved while nobody was there to hear of it: its ids lead elsewhere now.
-    changes.openEditor('0', 'typed', false);
-    first.info = { ...first.info, pending: 0 };
-    const { fraction } = place;
-    backend.lose();
-    let anchor: unknown = 'none yet';
-    const stop = client.onState((state) => {
-      if (state === 'open') anchor = place.anchor;
-    });
-    await until(() => client.state === 'open', 'the connection');
-    stop();
-    expect([anchor, place.fraction]).toEqual([null, fraction]);
-    expect(page.notices).toEqual([editing.draftLost]);
-    expect(one.pending.count).toBe(0);
+    expect(place.anchor).toMatchObject({ id: idAt(page, 200) });
+    expect(place.editor).toMatchObject({ id: idAt(page, 201), text: 'typed' });
+    expect(page.notices).toEqual([]);
   }, 20_000);
-  it('what tells that the file was saved meanwhile', async () => {
-    const { changes, one } = await show();
-    const { info } = one;
-    const isOther = (pending: number, size: number, count: number) => {
-      one.info = { ...info, pending, size };
-      return changes.isOther(one, info, count);
-    };
-    expect(isOther(2, info.size, 2)).toBe(false);
-    expect(isOther(2, info.size + 1, 2)).toBe(true); // saved, and changed again
-    expect(isOther(0, info.size, 2)).toBe(true);
-    expect(isOther(0, info.size + 1, 0)).toBe(false); // it has grown
-  });
+  it('a save that nobody told of', async () => {
+    // Nothing was pending, and the file is as large as before: only its state tells.
+    const page = await show();
+    const { changes, session, one, backend, answer, notices, numbers } = page;
+    session.goTo({ number: 200 });
+    await until(() => numbers()[0] === '200', 'the record');
+    await settle();
+    changes.openEditor(idAt(page, 201), 'typed', false);
+    const { place } = one;
+    await comeBack(page, {});
+    // Enter comes before it is known where the record is.
+    const added = changes.add(set(idAt(page, 201)));
+    await settle();
+    expect(backend.count('change.add')).toBe(0);
+    const before = place.windows;
+    await answer('change.list', { changes: [], rev: 2, undoable: false, redoable: false });
+    expect(await added).toBeNull();
+    expect(backend.count('change.add')).toBe(0);
+    expect(place.editor).toBeNull();
+    expect(notices).toEqual([editing.draftLost, editing.recordsNotOpen]);
+    expect(place.windows).not.toBe(before);
+    // From now on the ids are those of the new file.
+    void changes.add(set('0'));
+    expect(backend.count('change.add')).toBe(1);
+  }, 20_000);
+  it('another tab has only changed something', async () => {
+    const page = await showAt200();
+    const { changes, one, answer, notices } = page;
+    const list = changes.list(one);
+    await answer('change.list', listed(3, [inserted(1), inserted(2)]));
+    await list;
+    changes.openEditor(idAt(page, 201), 'typed', false);
+    await comeBack(page, { pending: 3 });
+    // A number that was pending before the loss is pending still, so nothing was saved.
+    await answer('change.list', listed(4, [inserted(1), inserted(2), inserted(3)]));
+    expect(one.place.editor).toMatchObject({ text: 'typed' });
+    expect(notices).toEqual([]);
+  }, 20_000);
+  it('it is lost once more before the answer', async () => {
+    const page = await showAt200();
+    const { changes, one, answer, backend } = page;
+    changes.openEditor(idAt(page, 201), 'typed', false);
+    await comeBack(page, { pending: 0 });
+    await until(() => backend.count('change.list') === 1);
+    // The new view knows the new state. The draft is of the old one.
+    await until(() => Boolean(one.place.windows), 'the new view');
+    vi.spyOn(one.place.windows as Windows, 'rev', 'get').mockReturnValue(9);
+    await comeBack(page, {});
+    await until(() => backend.count('change.list') === 2);
+    await answer('change.list', listed(9, []));
+    expect(one.place.editor).toBeNull();
+  }, 20_000);
+  it('the server does not say what is pending', async () => {
+    const page = await show();
+    const { changes, one, refuse, notices } = page;
+    changes.openEditor('0', 'typed', false);
+    await comeBack(page, {});
+    await refuse('change.list', 'internal');
+    expect(one.place.editor).toMatchObject({ text: 'typed' });
+    await comeBack(page, { size: one.info.size + 1 });
+    await refuse('change.list', 'internal');
+    expect(one.place.editor).toBeNull();
+    expect(notices).toEqual([editing.draftLost]);
+  }, 20_000);
   it('and another run', async () => {
     const page = await showAt200();
     const { backend, client, notices } = page;

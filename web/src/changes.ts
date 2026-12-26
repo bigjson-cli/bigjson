@@ -7,6 +7,7 @@ import type {
   BulkAction,
   BulkPreviewAnswer,
   Change,
+  ChangeAddAnswer,
   ChangeEntry,
   ChangeListAnswer,
   ChangesUpdated,
@@ -63,6 +64,8 @@ export interface ChangeHost {
   refresh(file: TabFile, rev: number, touched: readonly RecordId[] | null, pin?: LineRef): void;
   /** The file was saved: its places have new ids. The views are gone. */
   moveTo(file: TabFile, anchors: readonly SavedAnchor[]): void;
+  /** Nobody knows where the records of the file are now: its places keep their share of the bytes. */
+  restart(file: TabFile): void;
   /** Tells the server now what each view of the file shows, and which records are to be kept. */
   hint(file: TabFile): void;
   /** Topic `changes`: the pending changes, the editor, a save. */
@@ -86,6 +89,14 @@ interface Saving {
 /** `save.progress` follows the answer at once. If none has come for so many milliseconds, none will. */
 const EVENT_PATIENCE = 5_000;
 
+/** What was known of a file when the connection was lost. */
+interface Known {
+  readonly rev: number;
+  readonly info: OpenFile;
+  readonly count: number;
+  readonly entries: readonly ChangeEntry[] | null;
+}
+
 /** The requests that take back, or bring back, what was changed. */
 type Step = Extract<Op, 'change.undo' | 'change.redo' | 'change.discard' | 'change.revert'>;
 
@@ -105,7 +116,11 @@ export class Changes {
   /** The line that keeps its place when the event of the newest change of this tab comes. */
   readonly #pins = new WeakMap<TabFile, { line: LineRef; isAnswered: boolean }>();
   /** Files whose changes were asked for without a user who wants to see them. */
-  readonly #asked = new WeakSet<TabFile>();
+  readonly #asked = new WeakMap<TabFile, Promise<void>>();
+  /** What was known of a file when the connection was lost, until it is known whether that holds. */
+  readonly #unproven = new WeakMap<TabFile, Known>();
+  /** Whether the ids of a file are those of the server. Only while that is being asked. */
+  readonly #trusts = new WeakMap<TabFile, Promise<boolean>>();
   readonly #lists = new WeakMap<TabFile, Promise<void>>();
   /** Another one after each save and reload: an answer to a question from before says nothing now. */
   readonly #eras = new WeakMap<TabFile, symbol>();
@@ -195,13 +210,59 @@ export class Changes {
   }
 
   /**
-   * After a lost connection: what is pending has to be asked for again. Whether the file may have
-   * been saved meanwhile. `before` and `count`: what was known of it.
+   * The connection is back. Another tab can have saved the file meanwhile, and then the ids of this
+   * one lead to other records. The state of the file tells: it is another one after each change and
+   * each save. `before`: what was known of the file.
    */
-  isOther(file: TabFile, before: OpenFile, count: number): boolean {
-    const { pending, info } = file;
-    file.pending = { ...pending, count: info.pending, entries: null, older: 0 };
-    return count > 0 && (info.pending === 0 || info.size !== before.size);
+  isBack(file: TabFile, before: { rev: number; info: OpenFile; count: number }): void {
+    const { entries } = file.pending;
+    file.isPendingKnown = false;
+    file.pending = { ...file.pending, count: file.info.pending, entries: null, older: 0 };
+    const hasIds = file.places.some(({ anchor, editor }) => anchor !== null || editor !== null);
+    if (this.#isReadOnly || !hasIds) return;
+    // The connection can be lost again before that is known.
+    const known = this.#unproven.get(file) ?? { ...before, entries };
+    this.#unproven.set(file, known);
+    this.trust(file, this.#isSame(file, known));
+  }
+
+  async #isSame(file: TabFile, { rev, info, count, entries }: Known): Promise<boolean> {
+    const { client } = this.#host;
+    const { hello } = client;
+    await this.#ask(file);
+    if (!this.#isOpen(file)) return false;
+    if (client.state !== 'open' || client.hello !== hello) return true; // it is asked once more
+    this.#unproven.delete(file);
+    const { pending } = file;
+    let isSame: boolean;
+    if (file.isPendingKnown) {
+      // No two changes of a file ever have one number, and a save leaves none.
+      const seqs = new Set(entries?.map(({ seq }) => seq));
+      isSame = pending.rev === rev || Boolean(pending.entries?.some(({ seq }) => seqs.has(seq)));
+    } else {
+      // It does not say. A draft on the wrong record is worse than one that is lost.
+      isSame = file.info.size === info.size && (count === 0 || file.info.pending > 0);
+    }
+    if (!isSame) this.#host.restart(file);
+    return isSame;
+  }
+
+  /**
+   * As long as this is not known, no change is sent: a view of this file can be gone, because
+   * another tab has read it again or saved it, and then its ids lead to other records.
+   */
+  trust(file: TabFile, isSure: Promise<boolean>): void {
+    const before = this.#trusts.get(file) ?? Promise.resolve(true);
+    const all = Promise.all([before, isSure]).then((both) => both.every(Boolean));
+    this.#trusts.set(file, all);
+    void all.then(() => {
+      if (this.#trusts.get(file) === all) this.#trusts.delete(file);
+    });
+  }
+
+  async #untilSure(file: TabFile): Promise<void> {
+    const trust = this.#trusts.get(file);
+    if (trust && !(await trust)) throw new RequestError('not_open', editing.recordsNotOpen);
   }
 
   #setSaving(file: TabFile, saving: number | null): void {
@@ -243,11 +304,14 @@ export class Changes {
   }
 
   /** Until an event tells it. What fails here is asked for again when somebody looks the next time. */
-  async #ask(file: TabFile): Promise<void> {
-    if (this.#asked.has(file)) return; // what it is told belongs to the newest era
-    this.#asked.add(file);
-    await this.#list(file, 1, () => !file.isPendingKnown).catch(() => {});
-    this.#asked.delete(file);
+  #ask(file: TabFile): Promise<void> {
+    const running = this.#asked.get(file);
+    if (running) return running; // what it is told belongs to the newest era
+    const work = this.#list(file, 1, () => !file.isPendingKnown)
+      .catch(() => {})
+      .finally(() => this.#asked.delete(file));
+    this.#asked.set(file, work);
+    return work;
   }
 
   // ----------------------------------------------------------------- the actions
@@ -298,10 +362,14 @@ export class Changes {
 
   /** `isMade`: not when the text differed in its spacing only. Then no event comes. */
   async #send(file: TabFile, change: Change): Promise<{ id: RecordId; isMade: boolean }> {
-    const fields = { file: file.info.id, change };
-    const { seq, id = '' } = await this.#run(file, this.#host.client.request('change.add', fields));
+    const { seq, id = '' } = await this.#run(file, this.#sent(file, change));
     if (seq > 0) this.#isBehind.add(file);
     return { id, isMade: seq > 0 };
+  }
+
+  async #sent(file: TabFile, change: Change): Promise<ChangeAddAnswer> {
+    if (this.#trusts.has(file)) await this.#untilSure(file);
+    return this.#host.client.request('change.add', { file: file.info.id, change });
   }
 
   /** Notes a request that changes a file, until it is answered. */
@@ -372,6 +440,7 @@ export class Changes {
     if (!file || !this.#mayChange(file)) return;
     let isBulk = false;
     try {
+      await this.#untilSure(file);
       for (let before: number | undefined; ; ) {
         const { changes, older = 0 } = await this.#page(file, before);
         const own = changes.findLast((entry) => entry.kind === 'delete' && entry.id === id);
