@@ -1037,6 +1037,115 @@ fn a_file_that_was_rewritten_has_no_preview() {
     }
 }
 
+/// A page of records is 1,024 of them, and those of a filter that are too large to be tested
+/// are looked for page by page, in one chunk after the other.
+#[test]
+fn a_large_view_is_counted_to_its_end() {
+    let long = "x".repeat(65 << 20);
+    // The large one is the last that begins in its chunk, on the third page.
+    let part = format!("{}{{\"s\":\"{long}\"}}\n", "{\"n\":0}\n".repeat(2_500));
+    let matches = "{\"n\":1}\n".repeat(30);
+    let lines = format!("{part}{part}{matches}{{\"s\":\"{long}\"}}\n");
+    // Of the two large members the second one is behind the last match that is shown, in the
+    // same chunk.
+    let members: String = (0..30).map(|n| format!("\"m{n}\":1,")).collect();
+    let object = format!("{{\"a\":\"{long}\",{members}\"z\":\"{long}\"}}");
+    for (name, content, filter, before, all) in [
+        ("a.jsonl", lines, "n > 0", 2, 3),
+        ("a.json", object, ". > 0", 1, 2),
+    ] {
+        let (_server, mut tab, file) = opened(name, content, hooks());
+        let view = tab.filter(&file, filter);
+        let answer = preview(&mut tab, on(&view, "jsonl", "$"));
+        assert_eq!(facts(&answer), (20, 20, 0, before, "limit"), "{name}");
+        let answer = preview(&mut tab, on(&view, "jsonl", "$.filter(r => false)"));
+        assert_eq!(facts(&answer), (0, 30, 0, all, "all"), "{name}");
+    }
+}
+
+/// Held before the output, and before the record, with which a preview reaches its limit.
+/// The time ends it when it is up before that, and the limit when it comes first.
+#[test]
+fn a_preview_says_what_ended_it() {
+    let reads = PassGate::new();
+    let with = Hooks {
+        preview_gate: Some(reads.clone()),
+        ..hooks()
+    };
+    let mut held = held("a.jsonl", numbered_lines(1_001), with);
+    let _opened = OpenPassesAtEnd(reads.clone());
+    held.index.open();
+    held.gate.open();
+    let view = held.tab.view(&held.file);
+    for (query, most, outputs) in [
+        ("$.map(r => r.n)", 20, 20),
+        ("$.filter(r => false)", 1_000, 0),
+    ] {
+        for is_in_time in [false, true] {
+            let before = reads.read();
+            reads.let_through(most - 1);
+            let id = held.tab.send("export.preview", on(&view, "jsonl", query));
+            wait_until("the last record", || {
+                reads.read() == before + most - 1 && reads.waiting() == 1
+            });
+            let answer = if is_in_time {
+                // The last moment of its time, and the last record.
+                held.clock.advance(TIME - Duration::from_nanos(1));
+                reads.let_through(1);
+                let answer = held.tab.answer(id);
+                held.clock.advance(Duration::from_nanos(1));
+                answer
+            } else {
+                held.clock.advance(TIME);
+                let answer = held.tab.answer(id);
+                reads.let_through(1);
+                answer
+            };
+            let (looked, end) = if is_in_time {
+                (most, "limit")
+            } else {
+                (most - 1, "time")
+            };
+            let outputs = if outputs == 0 { 0 } else { looked as u64 };
+            assert_eq!(
+                facts(&answer),
+                (outputs, looked as u64, 0, 0, end),
+                "{query}"
+            );
+            let server = held.server.running();
+            wait_until("the end of the thread", || running_previews(server) == 0);
+        }
+    }
+}
+
+/// Bytes behind the end change nothing for lines. A document that grew is another one.
+#[test]
+fn a_document_that_grew_has_no_preview() {
+    for (name, content, more, expected) in [
+        ("a.jsonl", "1\n2\n", "3\n", json!("1\n2\n")),
+        ("a.json", "[1,2]", " ", json!(null)),
+    ] {
+        let with = Hooks {
+            no_watcher: true,
+            ..hooks()
+        };
+        let (server, mut tab, file) = opened(name, content, with);
+        let view = tab.view(&file);
+        tab.indexed(&file);
+        fs::write(
+            server.path(&format!("in/{name}")),
+            format!("{content}{more}"),
+        )
+        .expect("a file");
+        let id = tab.send("export.preview", on(&view, "jsonl", "$"));
+        let answer = tab.answer(id);
+        assert_eq!(answer["text"], expected, "{answer}");
+        if expected.is_null() {
+            assert_eq!(answer["code"], "changed");
+        }
+    }
+}
+
 /// Its text is ready, and only the number of what could not be tested is missing. No large
 /// record is read for that: the pass gate counts the chunks that are.
 #[test]
