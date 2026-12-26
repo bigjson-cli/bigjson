@@ -27,6 +27,7 @@ use super::connection::Closer;
 use crate::failure::Failure;
 use crate::folders::{create_private_folder, is_real_folder, random_name};
 use crate::protocol::ErrorCode;
+use bigjson_text::exporting;
 
 /// A file that is older at the start was left by a run that was cut off. A
 /// younger one can belong to another bigjson that runs now.
@@ -141,15 +142,17 @@ impl Downloads {
             return Err(too_many());
         }
         let failure = |error: io::Error| {
-            Failure::new(
+            Failure::said(
                 ErrorCode::WriteFailed,
-                format!("The download cannot be written: {error}"),
+                exporting::download_not_written(error),
             )
         };
         create_private_folder(&self.folder).map_err(failure)?;
         // Behind a link lies a folder of somebody else.
         if !is_real_folder(&self.folder) {
-            return Err(failure(io::Error::other("its folder is a link")));
+            return Err(failure(io::Error::other(
+                exporting::FOLDER_IS_LINK.as_str(),
+            )));
         }
         // Also when the folder was made with other bits before.
         #[cfg(unix)]
@@ -182,7 +185,7 @@ impl Downloads {
     ) -> Result<String, Failure> {
         // A file that is offered is deleted, so it must be one of these.
         if file.parent() != Some(&self.folder) {
-            return Err(not_offered("the file is not in its folder"));
+            return Err(not_offered(exporting::NOT_IN_FOLDER.as_str()));
         }
         let file = OwnFile(file);
         let id = random_name().map_err(|error| not_offered(&error.to_string()))?;
@@ -195,7 +198,7 @@ impl Downloads {
         {
             let mut offers = lock(&self.offers);
             if offers.is_stopped {
-                return Err(not_offered("bigjson has stopped"));
+                return Err(not_offered(exporting::STOPPED.as_str()));
             }
             over = offers.take_over();
             if offers.by_id.len() >= OFFERS_MAX {
@@ -267,17 +270,14 @@ fn lock(offers: &Mutex<Offers>) -> MutexGuard<'_, Offers> {
 }
 
 fn too_many() -> Failure {
-    Failure::new(
+    Failure::said(
         ErrorCode::WriteFailed,
-        format!("{OFFERS_MAX} downloads are waiting already. Try again in a minute."),
+        exporting::too_many_downloads(OFFERS_MAX as u64),
     )
 }
 
 fn not_offered(reason: &str) -> Failure {
-    Failure::new(
-        ErrorCode::Internal,
-        format!("The download cannot be offered: {reason}"),
-    )
+    Failure::said(ErrorCode::Internal, exporting::download_not_offered(reason))
 }
 
 /// A file on its way to the browser.
@@ -376,6 +376,7 @@ fn disposition(name: &str) -> String {
         })
         .collect();
     let encoded = utf8_percent_encode(&name, ENCODED);
+    // not a text: a header of HTTP
     format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{encoded}")
 }
 
@@ -387,7 +388,7 @@ fn only_a_name(name: &str) -> String {
         .filter(|letter| !letter.is_control())
         .collect();
     if Path::new(&name).file_name().is_none() {
-        return "download".to_owned();
+        return exporting::FILE_NAME.to_string();
     }
     name
 }
@@ -476,10 +477,7 @@ mod tests {
             .map(|_| offer(DOWNLOAD_LIFETIME).expect("a file").1)
             .map(|offered| offered.expect("there is room"))
             .collect();
-        let refusal = Failure::new(
-            ErrorCode::WriteFailed,
-            "8 downloads are waiting already. Try again in a minute.",
-        );
+        let refusal = Failure::said(ErrorCode::WriteFailed, exporting::too_many_downloads(8));
         // Told before anything is written, and again at the end.
         assert_eq!(downloads.place(), Err(refusal.clone()));
         let (file, refused) = offer(DOWNLOAD_LIFETIME).expect("a file");

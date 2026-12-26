@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use bigjson_core::error::Error;
+use bigjson_text::paths;
 
 use crate::failure::Failure;
 use crate::protocol::ErrorCode;
@@ -54,10 +55,7 @@ pub(crate) fn path_failure(path: &Path, error: io::Error) -> Failure {
 }
 
 pub(super) fn not_a_folder(path: &Path) -> Failure {
-    Failure::new(
-        ErrorCode::NotFound,
-        format!("{} is not a folder", shown_path(path)),
-    )
+    Failure::said(ErrorCode::NotFound, paths::not_a_folder(shown_path(path)))
 }
 
 /// The time of the last change in whole milliseconds since 1970, cut and not
