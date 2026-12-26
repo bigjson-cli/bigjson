@@ -111,7 +111,7 @@ describe('the editor', () => {
     expect(answer).toMatchObject({ error: null, columns: ['id', 'b'], whole: false, completions: [] });
     expect((await analyze('$.map(r => ({...r}))')).whole).toBe(true);
     expect(await analyze('$.map(r => x)')).toMatchObject({
-      error: { start: 11, end: 12, message: 'Unknown name "x".' },
+      error: { start: 11, end: 12, message: queries.unknownName('x') },
     });
 
     // The examples of the reference, 15.2, on the records of the sample.
@@ -494,7 +494,7 @@ describe('the editor', () => {
     const text = start + part.repeat(Math.floor((MOST - start.length - end.length) / part.length)) + end;
     const { error, whole, tokens } = analyzeQuery(text, text.length, 'list', false, PROFILE);
     // Only the names that hold nowhere are wrong.
-    expect(error?.message ?? '').toBe(start.includes('({a:1') ? 'Unknown name "a".' : '');
+    expect(error?.message ?? '').toBe(start.includes('({a:1') ? queries.unknownName('a') : '');
     expect(whole).toBe(false);
     expect(tokens.length).toBeGreaterThan(100_000);
   });
@@ -1179,9 +1179,14 @@ describe('exports and previews', () => {
     const tab = open(serverOf(numbered(3)));
     const view = await viewOf(tab);
     const refusals = [
-      [{ format: 'jsonl', query: '$.map(r =>\n x)' }, 'query', 'Unknown name "x".', { start: 12, end: 13 }],
+      [
+        { format: 'jsonl', query: '$.map(r =>\n x)' },
+        'query',
+        queries.unknownName('x'),
+        { start: 12, end: 13 },
+      ],
       [{ format: 'tsv', query: '$.map(r => r)' }, 'query', NO_COLUMNS, { start: 2, end: 5 }],
-      [{ format: 'json', query: ' '.repeat(MOST + 1) }, 'query', 'This query is too long', undefined],
+      [{ format: 'json', query: ' '.repeat(MOST + 1) }, 'query', queries.tooLong, undefined],
       [
         { format: 'json', query: '$.map(r => r)', missing: { value: 'nul' } },
         ...(['bad_request', 'The value must be JSON: text needs double quotes', undefined] as const),
@@ -1275,7 +1280,7 @@ it('queries have a history', async () => {
   // A text that asks for all records is no query, and no mistake.
   for (const text of ['a', 'b', ' ', '', '$', ' $ ', '// all', '/* x */ $']) await use(text);
   await expect(use(' '.repeat(MOST + 1))).rejects.toMatchObject({
-    ...{ code: 'query', message: 'This query is too long' },
+    ...{ code: 'query', message: queries.tooLong },
   });
   await star('a', true);
   await star('x', true);
@@ -1295,7 +1300,7 @@ it('queries have a history', async () => {
   // 2 MiB together, 256 KiB each.
   const text = (letter: string) => letter.repeat(MOST);
   await expect(use(`${text('é').slice(0, MOST / 2)}x`)).rejects.toMatchObject({
-    ...{ code: 'query', message: 'This query is too long' },
+    ...{ code: 'query', message: queries.tooLong },
   });
   expect(await shown()).toEqual(['a']);
   const letters = async () => (await shown()).map((one) => one[0] + (one.endsWith('*') ? '*' : ''));
