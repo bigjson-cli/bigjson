@@ -65,8 +65,14 @@ pub fn needs_field_name(name: impl Display) -> Text { Text::made(format!("\"{nam
 /// error: "{name}" needs text, use "matches" for a pattern
 pub fn needs_text_not_pattern(name: impl Display) -> Text { Text::made(format!("\"{name}\" needs text, use \"matches\" for a pattern")) }
 
+/// error: This filter needs too much memory. Use fewer or simpler regular expressions.
+pub static NEEDS_TOO_MUCH_MEMORY: Text = Text::fixed("This filter needs too much memory. Use fewer or simpler regular expressions.");
+
 /// error: This condition is nested too deeply
 pub static NESTED_TOO_DEEPLY: Text = Text::fixed("This condition is nested too deeply");
+
+/// error: The open filters need too much memory. Clear one of them first.
+pub static NO_ROOM: Text = Text::fixed("The open filters need too much memory. Clear one of them first.");
 
 /// error: "{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract
 pub fn not_a_date_or_number(run: impl Display) -> Text { Text::made(format!("\"{run}\" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around \"-\" to subtract")) }

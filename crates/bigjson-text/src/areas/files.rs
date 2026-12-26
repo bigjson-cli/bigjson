@@ -29,11 +29,17 @@ pub fn exists(path: impl Display) -> Text { Text::made(format!("{path} exists"))
 /// error: Something went wrong while filtering
 pub static FAULT: Text = Text::fixed("Something went wrong while filtering");
 
+/// error: This file is not open
+pub static FILE_NOT_OPEN: Text = Text::fixed("This file is not open");
+
 /// error: {path} is a folder
 pub fn is_folder(path: impl Display) -> Text { Text::made(format!("{path} is a folder")) }
 
 /// error: This list is no longer there
 pub static LIST_GONE: Text = Text::fixed("This list is no longer there");
+
+/// error: This list is not open
+pub static LIST_NOT_OPEN: Text = Text::fixed("This list is not open");
 
 /// error: You may not read {path}
 pub fn no_permission(path: impl Display) -> Text { Text::made(format!("You may not read {path}")) }
@@ -44,8 +50,14 @@ pub fn no_space(path: impl Display) -> Text { Text::made(format!("There is not e
 /// error: No file at {path}
 pub fn not_found(path: impl Display) -> Text { Text::made(format!("No file at {path}")) }
 
+/// error: This {what} is not open
+pub fn not_open(what: impl Display) -> Text { Text::made(format!("This {what} is not open")) }
+
 /// error: This was cancelled
 pub static STOPPED: Text = Text::fixed("This was cancelled");
+
+/// error: This tab is not open
+pub static TAB_NOT_OPEN: Text = Text::fixed("This tab is not open");
 
 /// error: This has {bytes:plain} bytes. The limit is {limit:plain} bytes.
 pub fn too_large(bytes: u64, limit: u64) -> Text { Text::made(format!("This has {bytes} bytes. The limit is {limit} bytes.")) }

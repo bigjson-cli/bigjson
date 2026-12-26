@@ -60,8 +60,14 @@ export const needsFieldName = (name: string): Text => made(`"${name}" needs a fi
 /** error: "{name}" needs text, use "matches" for a pattern */
 export const needsTextNotPattern = (name: string): Text => made(`"${name}" needs text, use "matches" for a pattern`);
 
+/** error: This filter needs too much memory. Use fewer or simpler regular expressions. */
+export const needsTooMuchMemory: Text = /* @__PURE__ */ made(`This filter needs too much memory. Use fewer or simpler regular expressions.`);
+
 /** error: This condition is nested too deeply */
 export const nestedTooDeeply: Text = /* @__PURE__ */ made(`This condition is nested too deeply`);
+
+/** error: The open filters need too much memory. Clear one of them first. */
+export const noRoom: Text = /* @__PURE__ */ made(`The open filters need too much memory. Clear one of them first.`);
 
 /** error: "{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract */
 export const notADateOrNumber = (run: string): Text => made(`"${run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract`);

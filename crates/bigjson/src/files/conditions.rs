@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex, Weak};
 
 use bigjson_core::cond::Condition;
 use bigjson_core::limits::{GIB, MIB};
+use bigjson_text::Text;
+use bigjson_text::filters::{NEEDS_TOO_MUCH_MEMORY, NO_ROOM};
 
 use super::guess::filter_bytes;
 use super::lock;
@@ -34,13 +36,9 @@ const ALL_SMALL_MAX_BYTES: u64 = GIB;
 /// So many small ones are allowed in each tab, whatever the others take.
 const SMALL_ALWAYS: usize = 2;
 
-const TOO_LARGE: &str =
-    "This filter needs too much memory. Use fewer or simpler regular expressions.";
-const NO_ROOM: &str = "The open filters need too much memory. Clear one of them first.";
-
 /// A filter for which there is no room. The page says it at the filter.
-fn refused(message: &'static str) -> Failure {
-    Failure::new(ErrorCode::Filter, message)
+fn refused(message: &Text) -> Failure {
+    Failure::said(ErrorCode::Filter, message.clone())
 }
 
 /// The conditions that are in use, by the names of their filters. Clones share
@@ -240,9 +238,9 @@ impl Limits {
         name: &str,
         bytes: u64,
         list: &List,
-    ) -> Result<Option<Passed>, &'static str> {
+    ) -> Result<Option<Passed>, &'static Text> {
         if bytes > self.all {
-            return Err(TOO_LARGE);
+            return Err(&NEEDS_TOO_MUCH_MEMORY);
         }
         let replaced = [true, false].map(|is_open| uses.replaced(list, is_open));
         let others = uses.by_name.iter().filter(|(other, one)| {
@@ -261,7 +259,7 @@ impl Limits {
             return Ok(None);
         }
         if others + bytes > most {
-            return Err(NO_ROOM);
+            return Err(&NO_ROOM);
         }
         let [Some(open), Some(typed)] = replaced else {
             return Ok(None);
@@ -348,7 +346,7 @@ impl Room {
     pub fn place(&self, condition: Condition) -> Result<Placed, Failure> {
         let mut uses = lock(&self.conditions.uses);
         if uses.is_passed_by(&self.name) {
-            return Err(refused(NO_ROOM));
+            return Err(refused(&NO_ROOM));
         }
         let one = uses.by_name.get_mut(&self.name);
         let known = one.as_ref().and_then(|one| one.slot.upgrade());
@@ -496,7 +494,9 @@ mod tests {
     }
 
     fn is_full<T>(opened: Result<T, String>) -> bool {
-        opened.err().is_some_and(|message| message == NO_ROOM)
+        opened
+            .err()
+            .is_some_and(|message| message == NO_ROOM.as_str())
     }
 
     #[test]
@@ -564,7 +564,7 @@ mod tests {
         let _open = open(&all, "1", 60, list(1)).expect("the first");
         for tab in [1, 2] {
             let refused = open(&all, "2", 101, list(tab)).err();
-            assert_eq!(refused.expect("no room"), TOO_LARGE);
+            assert_eq!(refused.expect("no room"), NEEDS_TOO_MUCH_MEMORY.as_str());
         }
     }
 

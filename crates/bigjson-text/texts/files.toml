@@ -69,3 +69,23 @@ text = "{path} cannot be written: {reason:system}"
 kind = "error"
 code = "internal"
 text = "Something went wrong while filtering"
+
+[file_not_open]
+kind = "error"
+code = "not_open"
+text = "This file is not open"
+
+[list_not_open]
+kind = "error"
+code = "not_open"
+text = "This list is not open"
+
+[tab_not_open]
+kind = "error"
+code = "not_open"
+text = "This tab is not open"
+
+[not_open]
+kind = "error"
+code = "not_open"
+text = "This {what} is not open"

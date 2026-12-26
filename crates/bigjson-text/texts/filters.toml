@@ -197,3 +197,15 @@ kind = "error"
 code = "filter"
 where = "under the filter field"
 text = "Expected a position such as [0], or [*]"
+
+[needs_too_much_memory]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "This filter needs too much memory. Use fewer or simpler regular expressions."
+
+[no_room]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "The open filters need too much memory. Clear one of them first."
