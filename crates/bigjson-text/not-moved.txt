@@ -10,8 +10,6 @@
 5 crates/bigjson-core/src/query/analysis/complete.rs
 3 crates/bigjson-core/src/query/analysis/first.rs
 4 crates/bigjson-core/src/query/columns.rs
-1 crates/bigjson-core/src/query/hint.rs
-39 crates/bigjson-core/src/query/parser.rs
 2 crates/bigjson-core/src/record.rs
 1 crates/bigjson-core/src/save/sink.rs
 4 crates/bigjson-core/src/save/target.rs

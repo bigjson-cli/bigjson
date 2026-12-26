@@ -65,3 +65,243 @@ kind = "error"
 code = "query"
 where = "under the query field"
 text = 'Unexpected "{sign}"'
+
+[missing]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Missing "{sign}"'
+
+[use_is_not_typeof]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Use is(x, "string") in place of typeof'
+
+[expected_value_after]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Expected a value after "{before}"'
+
+[statement]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = '"{word}" is not part of this language: a query has no statements'
+
+[nested_too_deeply]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "This query is nested too deeply"
+
+[nothing_is_set]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "Nothing can be set in a query. Use == to compare"
+
+[is_needs_type]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = '"is" needs a type in quotes, such as "string"'
+
+[plain_names]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "A function takes plain names, such as r => r.id"
+
+[expected_step]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "Expected .filter(…), .map(…) or .flatMap(…)"
+
+[expected_query]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "Expected a query such as $.map(r => r.id)"
+
+[after_the_end]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unexpected "{source}" after the end of the query'
+
+[no_step]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = '"{name}" is no step. The steps are filter, map and flatMap, and each works on one record by itself'
+
+[function_signature]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = '"{name}" is written {signature}'
+
+[object_needs_parentheses]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "Put ( ) around the object: r => ({{ … }})"
+
+[takes_one_name]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "This function takes one name"
+
+[takes_item_names]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "This function takes one or two names: the item and its position"
+
+[takes_result_names]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "This function takes two or three names: the result so far, the item and its position"
+
+[kept_name]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = '"{word}" cannot be a name'
+
+[name_twice]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'This function has the name "{word}" twice'
+
+[write_a_function]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "Write a function here, such as x => Number(x)"
+
+[expected_function]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "Expected a function such as r => r.id"
+
+[else_needs_parentheses]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Put ( ) around "??" or around "{other}"'
+
+[comparisons_need_parentheses]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "Put ( ) around one of the comparisons"
+
+[expected_name]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Expected a name after "."'
+
+[unknown_method]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unknown method "{name}".'
+
+[unknown_method_meant]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unknown method "{name}". Did you mean "{meant}"?'
+
+[function_only_in_methods]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "A function can stand only in map, filter, flatMap, some, every, find and reduce"
+
+[fixed_names]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "The names in an object are fixed. Use Object.fromEntries for others"
+
+[short_member_needs_name]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = '"{word}" needs a name here, such as {{{short}: {word}}}'
+
+[test_is_written]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = '"test" is written /…/.test(s)'
+
+[pattern_only_in_test]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "A regular expression can stand only in /…/.test(text)"
+
+[dollar_only_at_start]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = '"$" stands only at the start. Inside a function use its name, such as r'
+
+[unknown_field]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unknown field "{word}". Use {known}'
+
+[unknown_name]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unknown name "{word}".'
+
+[unknown_name_meant]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unknown name "{word}". Did you mean "{meant}"?'
+
+[unknown_name_hyphen]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unknown name "{word}". Write {value}["{name}"] for a name with a hyphen'
+
+[unknown_function]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unknown function "{name}".'
+
+[unknown_function_meant]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unknown function "{name}". Did you mean "{meant}"?'
+
+[unknown_type]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unknown type "{name}".'
+
+[unknown_type_meant]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Unknown type "{name}". Did you mean "{meant}"?'
