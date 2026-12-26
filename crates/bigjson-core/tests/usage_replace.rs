@@ -1191,6 +1191,32 @@ fn a_line_and_later_a_quiet_change() {
     }
 }
 
+/// The line excuses the time, and there is no time to read all again before the rename. So
+/// it is done after it, and told.
+#[test]
+fn a_change_and_a_line_at_the_last_moment() {
+    let file = some_file();
+    for changes in [false, true] {
+        let place = Saved::new(&file);
+        let written = asked! {
+            edits: some_change(),
+            may_grow: true,
+            last_moment: &mut || {
+                if changes {
+                    overwrite(&place.path, 500_000, true);
+                }
+                append(&place.path, "{}\n");
+                Ok(())
+            },
+        }
+        .save(&place.path, &place.open())
+        .expect("it has grown");
+        assert_eq!(written.is_late, changes);
+        let whole = [&file[..], b"{}\n"].concat();
+        assert!(place.read() == model(&whole, &some_change()));
+    }
+}
+
 /// The rounds are over, and the file has grown once more. What comes then without a line
 /// is still found.
 #[test]

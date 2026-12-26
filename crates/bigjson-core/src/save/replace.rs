@@ -161,7 +161,8 @@ pub struct Written {
     pub lines: Option<Counted>,
     /// How the old file was at the last look before the rename.
     pub last_look: LastLook,
-    /// Somebody has written to the old file since then. Those bytes are not in the new one.
+    /// Somebody has written to the old file since then, or has changed something in it just
+    /// before while it grew. Those bytes are not in the new one.
     pub is_late: bool,
 }
 
@@ -233,6 +234,11 @@ impl Steps<'_> {
 /// What another program writes to the old file between the last look and the rename, or
 /// later, is not in the new one. No call closes this gap. [`Written::is_late`] says it, as
 /// far as it can be seen when this returns.
+///
+/// A line that comes in `last_moment` is saved, too. It moves the times, so they no longer
+/// say whether something in the middle was changed with it. To read everything again before
+/// the rename would take time in which more comes, so that is done after the rename:
+/// [`Written::is_late`] then says that such a change is not in the new file.
 ///
 /// Changes are found by the times of the file, and a system gives all changes within one
 /// tick of its clock the same time: some milliseconds, or a whole second or two. So a save
@@ -469,7 +475,7 @@ impl Work<'_> {
         steps.begin(SaveStep::LastLook)?;
         let look = looks.look(Some(&state))?;
         // A time that has moved before the size can be that of another change than the
-        // growth. Growth alone is not read again: that would take time in which more comes.
+        // growth. Growth alone is read again after the rename.
         if look.what == What::Renamed || (look.what == What::Grown && look.is_further) {
             copy.read_again(&mut new)?;
         }
@@ -500,8 +506,11 @@ impl Work<'_> {
                     target.not_finished(error)
                 }
             })?;
+        // What came with the last growth is looked for only now: before the rename it would
+        // have taken time in which more comes.
         let is_late = watch.before(SaveStep::LookBack).is_ok()
-            && LastLook::at(source).is_ok_and(|now| now != last_look);
+            && (LastLook::at(source).is_ok_and(|now| now != last_look)
+                || (follows && look.what == What::Grown && copy.has_changed()));
         Ok(Written {
             source: ready,
             places,

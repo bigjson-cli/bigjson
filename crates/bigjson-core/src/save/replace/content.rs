@@ -119,25 +119,40 @@ impl<'a> Copying<'a> {
     /// Reads all that was copied once more. Other bytes than the first time are
     /// [`Error::Changed`], and [`Error::Fault`] when nobody has said that this will come.
     pub fn read_again(&mut self, new: &mut NewFile<'_>) -> Result<(), Error> {
+        self.compare_all(|| {
+            // The same number again: this takes time, and somebody waits.
+            new.tell_progress();
+            new.steps.go_on()
+        })
+    }
+
+    /// The same when the new file has its name. `false`: they are the same, or it cannot be
+    /// told.
+    pub fn has_changed(&mut self) -> bool {
+        matches!(self.compare_all(|| Ok(())), Err(Error::Changed))
+    }
+
+    /// `each` comes after each part.
+    fn compare_all(&mut self, mut each: impl FnMut() -> Result<(), Error>) -> Result<(), Error> {
         for part in self.parts.as_ref().ok_or(Error::Fault)? {
-            new.steps.go_on()?;
             self.buffer.resize(part.span.range().len(), 0);
             self.source.read_now(part.span.start, &mut self.buffer)?;
             if hash_of(&self.hash, &self.buffer) != part.hash {
                 return Err(Error::Changed);
             }
-            // The same number again: this takes time, and somebody waits.
-            new.tell_progress();
+            each()?;
         }
         Ok(())
     }
 
     /// The places of the wanted bytes and of the new records.
-    pub fn finish(mut self) -> (Vec<Option<u64>>, Vec<(RecordId, u64)>) {
+    pub fn finish(&mut self) -> (Vec<Option<u64>>, Vec<(RecordId, u64)>) {
         // There is no byte at the others.
         self.places
             .resize(self.places.len() + self.wanted.len(), None);
-        (self.places, self.records)
+        self.wanted = &[];
+        let records = std::mem::take(&mut self.records);
+        (std::mem::take(&mut self.places), records)
     }
 
     /// The next change, which must stand behind the one before it.
