@@ -1,6 +1,7 @@
 //! What a profile holds while it has a long record in memory: a place in the room that the
 //! filters use, and nothing when it looks for the next one.
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -397,16 +398,59 @@ fn a_place_is_given_back_before_the_next_record() {
 #[test]
 fn the_memory_of_a_profile_is_that_of_the_room() {
     let long = Arc::new(LongRecords::default());
-    let file = || lines(line(5 * MIB).repeat(2));
+    let made = || long.made.load(Ordering::SeqCst);
     let bytes = usize::try_from(5 * MIB).expect("small") - 1;
+    let file = || lines(line(5 * MIB).repeat(3));
     // A filter is at work, and will need it again.
-    let awake = long.stay_awake();
+    let filter = long.stay_awake();
     watched(file(), &long, u64::MAX).0.expect("it reads");
-    assert_eq!(long.kept(), [vec![], vec![bytes], vec![]]);
-    // Nobody is, so it goes. The profile itself keeps nothing for later.
-    drop(awake);
+    assert_eq!((long.kept(), made()), ([vec![], vec![bytes], vec![]], 1));
+    // Nobody is. The profile uses it again for itself, and then it goes.
+    drop(filter);
     watched(file(), &long, u64::MAX).0.expect("it reads");
-    assert_eq!((long.kept(), long.awake()), ([vec![], vec![], vec![]], 0));
+    assert_eq!((long.kept(), made()), ([vec![], vec![], vec![]], 2));
+    assert_eq!((long.awake(), long.taken()), (0, 0));
+}
+
+/// Only while it reads long records.
+#[test]
+fn a_profile_does_not_keep_the_memory_of_others() {
+    let long = Arc::new(LongRecords::default());
+    let room = Arc::clone(&long);
+    let seen: Arc<Mutex<Vec<(u64, usize)>>> = Arc::default();
+    let log = Arc::clone(&seen);
+    let numbers = "1,".repeat(usize::try_from(3 * MIB).expect("small"));
+    let text = format!("{{\"a\":[{numbers}1],\"b\":[2],\"c\":[{numbers}1]}}");
+    let root = Containers::new().document(Arc::new(text.into_bytes()), 0);
+    let file = Watched::new(root.expect("it opens"), move |at, bytes| {
+        // The brackets of the lists are looked at first, for the members.
+        lock(&log).push((at, room.awake()));
+        bytes
+    });
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &Mutex::new(()),
+        long: &long,
+    };
+    let profile = profile_within(&file, how).expect("it reads");
+    assert_eq!(profile.members.expect("an object").len(), 3);
+    let seen = lock(&seen);
+    // `[1,1,…,1]`, and then `,"b":`.
+    let short = 5 + (6 * MIB + 3) + 5;
+    let of_the_sample: Vec<_> = seen.iter().take(5).copied().collect();
+    let expected = [
+        (5, 1),
+        (5 + 4 * MIB, 1),
+        (short, 0),
+        (short + 8, 1),
+        (short + 8 + 4 * MIB, 1),
+    ];
+    assert_eq!(of_the_sample, expected);
+    // The items are counted after that.
+    assert!(
+        seen.len() > 10 && seen[5..].iter().all(|read| read.1 == 0),
+        "{seen:?}"
+    );
 }
 
 /// The memory still holds the record before.

@@ -58,6 +58,14 @@ const TRIED: [Format; 5] = [
     Format::Int,
 ];
 
+/// So much of a long text is decoded first. When a blank is in it, the text has none of the
+/// formats, and it is too long to be a value: then the rest is not decoded. With escapes in
+/// it that would take as much memory again as the record has.
+const FIRST_TEXT_BYTES: usize = 64 << 10;
+
+/// One byte of text takes at most six in a literal.
+const _: () = assert!(FIRST_TEXT_BYTES as u64 > 6 * (ONE_LINE_MAX_BYTES + 1) + 2);
+
 /// The node of the record itself.
 const RECORD: usize = 0;
 
@@ -189,9 +197,22 @@ struct Open {
     node: usize,
     kind: ValueKind,
     start: u64,
-    /// In an object, where the last member of each field starts so far.
-    members: HashMap<usize, u64>,
+    /// In an object: where the next name is looked for first, among the children of
+    /// `node`. Most objects of one kind have their members in one order.
+    next_child: usize,
 }
+
+/// Where a field was last seen as a member of an object.
+#[derive(Clone, Copy, Default)]
+struct LastMember {
+    /// The object, by its start and one more, counted through all records: 0 for none.
+    object: u64,
+    at: u64,
+}
+
+/// How many children are looked at before a name is looked up. More than one, because a
+/// member can be missing.
+const NEXT_CHILDREN: usize = 4;
 
 /// The two walks over a record that is known to be valid. The first one finds the
 /// members that do not count because their name comes again, the second one counts.
@@ -217,6 +238,10 @@ pub(super) struct Tree {
     numbers_limit: u64,
     /// [`NUMBERS_MAX_BYTES`], or less in a test.
     numbers_max: u64,
+    /// For each node, as far as one has been a member.
+    last_members: Vec<LastMember>,
+    /// The bytes of the records that were counted before.
+    read: u64,
     /// Records that are not valid JSON.
     pub(super) broken: u64,
     /// A limit has left a field out.
@@ -238,6 +263,8 @@ impl Tree {
             numbers_bytes: 0,
             numbers_limit: NUMBERS_MAX_BYTES,
             numbers_max: NUMBERS_MAX_BYTES,
+            last_members: Vec::new(),
+            read: 0,
             broken: 0,
             partly: false,
             cut: false,
@@ -263,7 +290,9 @@ impl Tree {
         let mut repeated = Vec::new();
         self.walk(text, cancel, Walk::FindRepeated(&mut repeated))?;
         repeated.sort_unstable();
-        self.walk(text, cancel, Walk::Count(&repeated))
+        self.walk(text, cancel, Walk::Count(&repeated))?;
+        self.read += text.len() as u64;
+        Ok(())
     }
 
     /// Reads a valid record once, from its start as far as its values count, and
@@ -299,9 +328,10 @@ impl Tree {
             }
             match step {
                 Step::Key { span, .. } if skipping.is_none() => {
+                    let is_plain = machine.name_is_plain();
                     named = open
-                        .last()
-                        .and_then(|object| self.named(object.node, &text[span.range()]));
+                        .last_mut()
+                        .and_then(|object| self.named(object, &text[span.range()], is_plain));
                 }
                 Step::Start { at, kind, depth } if skipping.is_none() => {
                     let node = match open.last() {
@@ -316,9 +346,9 @@ impl Tree {
                         continue;
                     };
                     if let Walk::FindRepeated(repeated) = &mut walk
-                        && let Some(parent) = open.last_mut()
+                        && let Some(parent) = open.last()
                         && parent.kind == ValueKind::Object
-                        && let Some(earlier) = parent.members.insert(node, at)
+                        && let Some(earlier) = self.earlier_member(parent.start, node, at)
                     {
                         repeated.push(earlier);
                     }
@@ -326,7 +356,7 @@ impl Tree {
                         node,
                         kind,
                         start: at,
-                        members: HashMap::new(),
+                        next_child: 0,
                     });
                 }
                 Step::End { at, depth } => {
@@ -355,14 +385,39 @@ impl Tree {
         }
     }
 
-    /// The field of a member with the name `literal`, quotes included.
-    fn named(&mut self, parent: usize, literal: &[u8]) -> Option<usize> {
+    /// Notes that the object that starts at `object` has the field `node` at `at`, and
+    /// gives where it had it before.
+    fn earlier_member(&mut self, object: u64, node: usize, at: u64) -> Option<u64> {
+        if self.last_members.len() <= node {
+            let nodes = self.nodes.len();
+            self.last_members.resize(nodes, LastMember::default());
+        }
+        let object = self.read + object + 1;
+        let last = std::mem::replace(&mut self.last_members[node], LastMember { object, at });
+        (last.object == object).then_some(last.at)
+    }
+
+    /// The field of a member of `object` with the name `literal`, quotes included.
+    /// `is_plain`: it has no escape.
+    fn named(&mut self, object: &mut Open, literal: &[u8], is_plain: bool) -> Option<usize> {
+        if is_plain && let Some(name) = literal.get(1..literal.len() - 1) {
+            let children = &self.nodes[object.node].children;
+            let next = children.iter().enumerate().skip(object.next_child);
+            for (place, &child) in next.take(NEXT_CHILDREN) {
+                if let Some(FieldStep::Key(other)) = &self.nodes[child].step
+                    && other.as_bytes() == name
+                {
+                    object.next_child = place + 1;
+                    return Some(child);
+                }
+            }
+        }
         // An escape takes at most six bytes for one.
         if literal.len() as u64 > 6 * PATH_MAX_BYTES + 2 {
             self.partly = true;
             return None;
         }
-        self.member(parent, &decode_string(literal))
+        self.member(object.node, &decode_string(literal))
     }
 
     fn member(&mut self, parent: usize, name: &str) -> Option<usize> {
@@ -507,6 +562,8 @@ impl Tree {
     /// Counts one value of a field.
     fn count(&mut self, node: usize, kind: ValueKind, literal: &[u8]) {
         let short = literal.len() as u64 <= ONE_LINE_MAX_BYTES;
+        // The record itself is not listed, so its values are not kept.
+        let is_listed = node != RECORD && self.nodes[node].values.is_some();
         let is_empty = || {
             let inside = literal.get(1..literal.len().saturating_sub(1));
             inside.is_some_and(|inside| inside.iter().all(|&byte| is_space(byte)))
@@ -541,24 +598,35 @@ impl Tree {
                 self.tell_apart(node, number.equal);
                 if short {
                     self.keep_number(node, number, text);
-                    let scalar = Scalar::Number(text.to_owned());
-                    (seen, Some((ValueKey::Number(number.equal), scalar)))
+                    let scalar = is_listed.then(|| {
+                        let scalar = Scalar::Number(text.to_owned());
+                        (ValueKey::Number(number.equal), scalar)
+                    });
+                    (seen, scalar)
                 } else {
                     self.drop_values(node);
                     self.nodes[node].long_numbers.push(number.equal);
                     (seen, None)
                 }
             }
+            ValueKind::String if is_long_with_blanks(literal) => {
+                self.drop_values(node);
+                (SeenType::String, None)
+            }
             ValueKind::String => {
                 self.nodes[node].empty_strings += u64::from(literal == b"\"\"");
                 let text = decode_string(literal);
+                #[cfg(test)]
+                DECODED_BYTES.with(|decoded| decoded.set(decoded.get().max(text.len())));
                 for (matches, format) in self.nodes[node].formats.iter_mut().zip(TRIED) {
                     *matches += u64::from(format.matches(&text));
                 }
                 if text.len() as u64 <= ONE_LINE_MAX_BYTES {
-                    let text = text.into_owned();
-                    let scalar = Scalar::String(text.clone());
-                    (SeenType::String, Some((ValueKey::String(text), scalar)))
+                    let scalar = is_listed.then(|| {
+                        let text = text.into_owned();
+                        (ValueKey::String(text.clone()), Scalar::String(text))
+                    });
+                    (SeenType::String, scalar)
                 } else {
                     self.drop_values(node);
                     (SeenType::String, None)
@@ -570,8 +638,7 @@ impl Tree {
             Some((_, count)) => *count += 1,
             None => types.push((seen, 1)),
         }
-        // The record itself is not listed, so its values are not kept.
-        if let Some((key, scalar)) = scalar.filter(|_| node != RECORD) {
+        if let Some((key, scalar)) = scalar.filter(|_| is_listed) {
             self.keep_value(node, key, scalar);
         }
     }
@@ -839,6 +906,20 @@ impl Tree {
             format: format.map(|(format, matches)| (format, share(matches, texts))),
         }
     }
+}
+
+/// Whether a text is so long that it is no value, and shows at its start that it has none of
+/// the formats in [`TRIED`]: they allow no blank. `false` says nothing.
+fn is_long_with_blanks(literal: &[u8]) -> bool {
+    // An escape that is cut in two is left out.
+    let first = literal.get(..FIRST_TEXT_BYTES);
+    first.is_some_and(|first| decode_string(first).contains([' ', '\n', '\t']))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The longest text that was decoded whole on this thread.
+    static DECODED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether a number with this hash is kept at this level.
@@ -1110,6 +1191,50 @@ mod tests {
     }
 
     #[test]
+    fn a_long_text_with_blanks_is_not_decoded() {
+        // What is behind the first piece is looked at only when there was no blank in it.
+        let first = FIRST_TEXT_BYTES;
+        let decoded = |blank_at: usize, blank: &str| {
+            let mut tree = Tree::new();
+            add(&mut tree, r#"{"f":1}"#);
+            let (before, behind) = ("a".repeat(blank_at), "b".repeat(2 * first));
+            DECODED_BYTES.with(|decoded| decoded.set(0));
+            add(
+                &mut tree,
+                &format!("{{\"f\":\"{before}{blank}{behind}\\n\"}}"),
+            );
+            let node = &tree.nodes[1];
+            assert_eq!(node.count(SeenType::String), 1);
+            assert_eq!((node.formats, node.values.is_none()), ([0; 5], true));
+            DECODED_BYTES.with(|decoded| decoded.get() > 0)
+        };
+        for blank in [" ", "\\n", "\\t", "\\u0020"] {
+            assert!(!decoded(10, blank), "{blank}");
+            // The quote is in the piece too. The last escape is cut.
+            assert!(!decoded(first - 1 - blank.len(), blank), "{blank}");
+            assert!(decoded(first - blank.len(), blank), "{blank}");
+        }
+        // As long as the piece, and one byte shorter.
+        assert!(is_long_with_blanks(
+            format!("\" {}\"", "a".repeat(first - 3)).as_bytes()
+        ));
+        assert!(!is_long_with_blanks(
+            format!("\" {}\"", "a".repeat(first - 4)).as_bytes()
+        ));
+    }
+
+    #[test]
+    fn a_long_text_can_have_a_format() {
+        let mut tree = Tree::new();
+        let long = "a".repeat(3 * FIRST_TEXT_BYTES);
+        add(
+            &mut tree,
+            &format!("{{\"f\":\"https:\\/\\/example.com\\/{long}\"}}"),
+        );
+        assert_eq!(tree.nodes[1].formats, [0, 0, 0, 1, 0]);
+    }
+
+    #[test]
     fn the_conditions_can_be_cancelled() {
         let mut tree = Tree::new();
         add(&mut tree, r#"{"a":1}"#);
@@ -1128,6 +1253,25 @@ mod tests {
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(60))]
+
+        /// [`is_long_with_blanks`] counts on it.
+        #[test]
+        fn no_format_allows_a_blank(
+            text in prop::sample::select(&[
+                "ada@example.com",
+                "123e4567-e89b-12d3-a456-426614174000",
+                "2026-12-15T08:30:00.123Z",
+                "https://example.com/a?b#c",
+                "-123",
+            ][..]),
+            place in any::<prop::sample::Index>(),
+            blank in prop::sample::select(&[' ', '\n', '\t'][..]),
+        ) {
+            prop_assert!(TRIED.iter().any(|format| format.matches(text)));
+            let mut text = text.to_owned();
+            text.insert(place.index(text.len() + 1), blank);
+            prop_assert!(!TRIED.iter().any(|format| format.matches(&text)), "{text:?}");
+        }
 
         /// The error that the doc comment of `Suggestion::share` states.
         #[test]

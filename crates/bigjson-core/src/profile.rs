@@ -22,7 +22,7 @@ use crate::container::{Container, LongRecords, Walk};
 use crate::error::Error;
 use crate::formats::Format;
 use crate::kind::ContainerKind;
-use crate::limits::{CHUNK_BYTES, TESTED_RECORD_MAX_BYTES};
+use crate::limits::{CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
 use crate::path::FieldPath;
 use crate::source::ReadAt;
 use crate::span::Span;
@@ -343,6 +343,7 @@ fn taken(
     let mut sizes = Vec::new();
     // For the records that are not long.
     let mut own = Vec::new();
+    let mut awake = None;
     let taken = sample::sample(container, cancel, &mut |record| {
         sizes.extend(record.text().map(|text| text.len()));
         let Some(text) = record
@@ -351,12 +352,20 @@ fn taken(
         else {
             return Ok(());
         };
+        // Among long records the memory is used again: new memory for each took a tenth of
+        // the time. It is let go as soon as there is none.
+        if text.len() > LONG_RECORD_ABOVE_BYTES {
+            awake.get_or_insert_with(|| how.long.stay_awake());
+        } else {
+            awake = None;
+        }
         let mut held = how.hold_for(text.len())?;
         let memory = held.memory(&mut own, text.range().len());
         read_text(&*container.bytes(), text, memory, cancel)?;
         tree.add(memory, cancel)
     })?;
-    drop(own);
+    // What follows takes time and reads no records.
+    drop((own, awake));
     let members = match container.kind() {
         ContainerKind::Object => members::members(container, how)?,
         ContainerKind::List => None,
