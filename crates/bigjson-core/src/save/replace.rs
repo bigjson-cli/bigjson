@@ -762,8 +762,8 @@ mod tests {
         assert_eq!(CALLS.get(), 1);
     }
 
-    /// A clock that goes on every tenth of a second, as if the file system kept no more.
-    const COARSE: Duration = Duration::from_millis(100);
+    /// A clock that goes on every half second, as if the file system kept no more.
+    const COARSE: Duration = Duration::from_millis(500);
 
     fn coarse() -> System {
         fn round(time: Duration) -> Duration {
