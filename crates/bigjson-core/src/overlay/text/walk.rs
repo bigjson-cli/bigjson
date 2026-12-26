@@ -763,4 +763,16 @@ mod tests {
                 .all(|two| (two[1] - two[0]) * 10 < record.len())
         );
     }
+
+    /// A record can have millions of empty arrays, and none of them has a last item.
+    #[test]
+    fn empty_arrays_are_not_kept() {
+        let path = [FieldStep::Each, FieldStep::Position(-1)];
+        let lengths = |record: &str| {
+            let found = lengths(record.as_bytes(), &path, &mut |_| false);
+            found.unwrap_or_else(|_| panic!("{record} is valid"))
+        };
+        assert_eq!(lengths(&format!("[{}[]]", "[],".repeat(1_000))), []);
+        assert_eq!(lengths("[[],[1,[]],[ ],[[]],[]]"), [(4, 2), (16, 1)]);
+    }
 }
