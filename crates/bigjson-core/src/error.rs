@@ -43,6 +43,10 @@ pub enum ErrorCode {
     NoSpace,
     /// `write_failed`: the system reports another error while writing.
     WriteFailed,
+    /// `cannot_replace`: the file cannot be saved in its place.
+    CannotReplace,
+    /// `locked`: another program holds the file.
+    Locked,
     /// `index_refused`: an index cannot be made or kept.
     IndexRefused,
     /// `internal`: a fault in the program. It stays the last code: the test of
@@ -52,7 +56,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// All codes, in the order of the enum.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::NotFound,
         Self::NoPermission,
         Self::IsFolder,
@@ -69,6 +73,8 @@ impl ErrorCode {
         Self::Exists,
         Self::NoSpace,
         Self::WriteFailed,
+        Self::CannotReplace,
+        Self::Locked,
         Self::IndexRefused,
         Self::Internal,
     ];
@@ -93,6 +99,8 @@ impl ErrorCode {
             Self::Exists => "exists",
             Self::NoSpace => "no_space",
             Self::WriteFailed => "write_failed",
+            Self::CannotReplace => "cannot_replace",
+            Self::Locked => "locked",
             Self::IndexRefused => "index_refused",
             Self::Internal => "internal",
         }
@@ -168,6 +176,23 @@ pub enum Error {
         /// The path of the file that was to be written.
         path: PathBuf,
     },
+    /// The new file would not fit on the disk. Nothing was written.
+    #[error("Saving needs about {needed} bytes, and {free} are free")]
+    TooLittleSpace {
+        /// What the new file takes, about.
+        needed: u64,
+        /// What the disk has.
+        free: u64,
+    },
+    /// The file cannot be saved in its place. Nothing was written.
+    #[error("{reason}")]
+    CannotReplace {
+        /// A whole sentence.
+        reason: String,
+    },
+    /// The system does not let the new file take the name of the old one.
+    #[error("Another program has this file open")]
+    Locked,
     /// The system reports another error while writing.
     #[error("{path} cannot be written: {reason}")]
     Write {
@@ -206,6 +231,9 @@ impl Error {
             Self::Exists { .. } => ErrorCode::Exists,
             Self::NoSpace { .. } => ErrorCode::NoSpace,
             Self::Write { .. } => ErrorCode::WriteFailed,
+            Self::TooLittleSpace { .. } => ErrorCode::NoSpace,
+            Self::CannotReplace { .. } => ErrorCode::CannotReplace,
+            Self::Locked => ErrorCode::Locked,
             Self::IndexRefused { .. } => ErrorCode::IndexRefused,
             Self::Fault => ErrorCode::Internal,
         }

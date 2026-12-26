@@ -131,6 +131,8 @@ fn from_core(code: ErrorCode) -> protocol::ErrorCode {
         ErrorCode::Exists => protocol::ErrorCode::Exists,
         ErrorCode::NoSpace => protocol::ErrorCode::NoSpace,
         ErrorCode::WriteFailed => protocol::ErrorCode::WriteFailed,
+        ErrorCode::CannotReplace => protocol::ErrorCode::CannotReplace,
+        ErrorCode::Locked => protocol::ErrorCode::Locked,
         ErrorCode::IndexRefused => protocol::ErrorCode::IndexRefused,
         ErrorCode::Internal => protocol::ErrorCode::Internal,
     }
