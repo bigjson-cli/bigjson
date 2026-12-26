@@ -6,6 +6,7 @@ import { h } from '../src/dom.ts';
 import { openDialog, resetLayers } from '../src/layers.ts';
 import type { ExportFormat, QueryAnalyzeAnswer, Token, TokenKind } from '../src/protocol/index.ts';
 import { lineAndColumn, type QueryField, queryField } from '../src/queryfield.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
 
@@ -118,8 +119,8 @@ it('the text is coloured by the answer', async () => {
   // What it is for whoever does not see it.
   expect([area.getAttribute('role'), area.getAttribute('aria-multiline')]).toEqual(['combobox', 'true']);
   const label = field.el.querySelector('label') as HTMLLabelElement;
-  expect([label.textContent, label.htmlFor]).toEqual(['Query', area.id]);
-  expect(area.placeholder).toBe('Optional: what to make of each record, such as $.map(r => ({id: r.id}))');
+  expect([label.textContent, label.htmlFor]).toEqual([filterBar.queryLabel, area.id]);
+  expect(area.placeholder).toBe(filterBar.queryPlaceholder);
 });
 
 it('an empty field asks only when it is told to', async () => {
@@ -189,7 +190,7 @@ it('an error has its line and column', async () => {
   const start = area.value.indexOf('x');
   (await request(1)).answer({ error: { start, end: start + 1, message: 'Unknown name "x".' } });
   await until(() => message() !== '', 'the message');
-  expect(message()).toBe('Unknown name "x". (line 2, column 9)');
+  expect(message()).toBe(filterBar.atLineColumn(9, 2, 'Unknown name "x".'));
   expect(wrong()).toBe('x');
   expect(field.el.querySelector('.invalid')).not.toBeNull();
 
@@ -205,23 +206,23 @@ it('an error has its line and column', async () => {
   await answered(2, { start: 14, end: 14, message: 'Missing ")"' });
   expect(wrong()).toBe('r.a');
   await vi.advanceTimersByTimeAsync(799);
-  expect(message()).toBe('Unknown name "x". (line 2, column 9)'); // the earlier one stays
+  expect(message()).toBe(filterBar.atLineColumn(9, 2, 'Unknown name "x".')); // the earlier one stays
   await vi.advanceTimersByTimeAsync(1);
-  expect(message()).toBe('Missing ")" (line 1, column 15)');
+  expect(message()).toBe(filterBar.atLineColumn(15, 1, 'Missing ")"'));
 
   // The comment behind it does not make it an error in the middle.
   type('$.map(r => r.bc // to do');
   await answered(3, { start: 15, end: 15, message: 'Missing ")"' });
   expect(wrong()).toBe('r.bc');
   await vi.advanceTimersByTimeAsync(400);
-  expect(message()).toBe('Missing ")" (line 1, column 15)');
+  expect(message()).toBe(filterBar.atLineColumn(15, 1, 'Missing ")"'));
   type('$.map(r =>');
   await answered(4, { start: 10, end: 10, message: 'Expected a value after "=>"' });
   await vi.advanceTimersByTimeAsync(0);
   expect(wrong()).toBe('=>');
-  expect(message()).toBe('Missing ")" (line 1, column 15)');
+  expect(message()).toBe(filterBar.atLineColumn(15, 1, 'Missing ")"'));
   area.blur();
-  expect(message()).toBe('Expected a value after "=>" (line 1, column 11)');
+  expect(message()).toBe(filterBar.atLineColumn(11, 1, 'Expected a value after "=>"'));
 
   // The protocol gives 0 to 0 to an error that is about no place.
   type('$.map(r => r.c)');
@@ -238,12 +239,12 @@ it('a refusal of the server stays until the text changes', async () => {
   const { field, type, request, message, wrong, changed } = open(text, 'csv');
   field.focus();
   field.refuse('Two columns have the name "a"', { start: 2, end: 5 });
-  expect(message()).toBe('Two columns have the name "a" (line 1, column 3)');
+  expect(message()).toBe(filterBar.atLineColumn(3, 1, 'Two columns have the name "a"'));
   expect(wrong()).toBe('map');
   expect(changed).not.toHaveBeenCalled();
   (await request(1)).answer({});
   await until(() => field.answer !== null, 'the answer');
-  expect(message()).toBe('Two columns have the name "a" (line 1, column 3)');
+  expect(message()).toBe(filterBar.atLineColumn(3, 1, 'Two columns have the name "a"'));
   type(`${text} `);
   expect(message()).toBe('');
   expect(wrong()).toBe('');
@@ -258,7 +259,7 @@ it('a refusal of the server stays until the text changes', async () => {
   expect(message()).toBe('These records have too many fields for this.');
   type('$.map(');
   field.refuse('Missing ")"', { start: 6, end: 6 });
-  expect(message()).toBe('Missing ")" (line 1, column 7)');
+  expect(message()).toBe(filterBar.atLineColumn(7, 1, 'Missing ")"'));
   // It was about the format of then.
   field.setFormat('json');
   expect(message()).toBe('');
