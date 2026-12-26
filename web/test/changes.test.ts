@@ -819,6 +819,38 @@ it('a reload that would lose changes', async () => {
   expect(one.pending.count).toBe(0);
 });
 
+describe('a change while this tab reads the file again', () => {
+  it.each(['file.reload', 'index.rebuild'] as const)('%s', async (op) => {
+    const { session, changes, one, backend, sent, answer, refuse, notices } = await show();
+    const reply = backend.reply;
+    backend.reply = (message) => (message.op === op ? 'hold' : reply?.(message));
+    const again = () => (op === 'file.reload' ? session.reload(one) : session.rebuildIndexes());
+    const first = again();
+    // On the server the ids of the rows on the screen may lead to other records by now.
+    const added = changes.add(set('0'));
+    const undone = changes.undo();
+    await settle();
+    expect(sent()).toEqual([]);
+    await answer(op, { file: one.info });
+    await first;
+    expect(await added).toBeNull();
+    await undone;
+    expect(sent()).toEqual([]);
+    expect(notices).toEqual([editing.recordsNotOpen, editing.recordsNotOpen]);
+
+    await until(() => Boolean(one.place.windows), 'the new view');
+    await settle();
+    const second = again();
+    second.catch(() => {});
+    void changes.add(set('0'));
+    await settle();
+    expect(sent()).toEqual([]);
+    // Nothing was read again, so the records are those of before.
+    await refuse(op, 'internal');
+    expect(sent()).toEqual(['change.add']);
+  });
+});
+
 it('a change that comes with the answer to a reload', async () => {
   const { session, one, updated, answers } = await show();
   updated(3, 1);

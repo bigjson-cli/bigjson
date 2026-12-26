@@ -678,11 +678,13 @@ export class Session {
   async reload(file: FileTab, as?: FileKind, asked: Asked = {}): Promise<void> {
     const { rev } = file.pending;
     try {
-      const { file: info } = await this.client.request('file.reload', {
+      const answer = this.client.request('file.reload', {
         file: file.info.id,
         ...(as && { as }),
         ...dropOf(asked, file.info.id),
       });
+      this.#holdBack(file.info.id, answer);
+      const { file: info } = await answer;
       const tab = this.#fileOf(info.id);
       if (tab) this.#act(() => this.#readAgain(tab, info, rev));
     } catch (error) {
@@ -690,6 +692,16 @@ export class Session {
       if (refused.code === 'busy' && asked.busy) asked.busy([file]);
       else this.#tellError(refused);
     }
+  }
+
+  /** The ids of the rows can lead to other records as soon as the server reads the file again. */
+  #holdBack(id: FileId, readAgain: Promise<unknown>): void {
+    const file = this.#fileOf(id);
+    const isAsBefore = readAgain.then(
+      () => false,
+      () => true,
+    );
+    if (file) this.changes.trust(file, isAsBefore);
   }
 
   /** `rev`: the change state that was known when it was asked for. The changes are gone. */
@@ -1876,7 +1888,9 @@ export class Session {
   async rebuildIndexes(drop?: number): Promise<void> {
     const { file: id } = this.#container();
     const rev = this.#fileOf(id)?.pending.rev ?? 0;
-    await this.client.request('index.rebuild', { file: id, ...(drop !== undefined && { drop }) });
+    const answer = this.client.request('index.rebuild', { file: id, ...(drop !== undefined && { drop }) });
+    this.#holdBack(id, answer);
+    await answer;
     const file = this.#fileOf(id);
     if (file) this.#act(() => this.#readAgain(file, file.info, rev));
   }
