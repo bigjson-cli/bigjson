@@ -15,7 +15,7 @@ use bigjson_core::query::{
     Analysis, Completion, CompletionKind, QueryError, TextSpan, TokenKind, analyze, compile,
     from_fields, is_all,
 };
-use bigjson_text::{Text, queries};
+use bigjson_text::{Text, filters, queries};
 use proptest::prelude::*;
 use serde_json::{Map, Value};
 
@@ -343,7 +343,11 @@ fn every_place_has_its_offers() {
     with_a_stack(|| {
         let kinds = KINDS.map(|kind| format!("\"{kind}\""));
         let kinds: Vec<_> = kinds.iter().map(String::as_str).collect();
-        let starts = ["Start from the fields", "$.map(r => ", "$.filter(r => "];
+        let starts = [
+            queries::START_FROM_FIELDS.as_str(),
+            "$.map(r => ",
+            "$.filter(r => ",
+        ];
         let steps = ["map(", "filter(", "flatMap("];
         let levels = ["\"info\"", "\"error\"", r#""a\"'\\\n""#];
         let nothing: Vec<&str> = Vec::new();
@@ -662,15 +666,26 @@ fn an_offer_says_what_it_is() {
             (label.to_owned(), kind, detail.to_owned())
         };
         use CompletionKind::{Field, Function, Method, Query, Record, Type, Value};
-        assert_eq!(described("")[0], one("Start from the fields", Query, ""));
+        assert_eq!(
+            described("")[0],
+            one(queries::START_FROM_FIELDS.as_str(), Query, "")
+        );
         assert_eq!(described("$.fi"), [one("filter(", Method, "")]);
         assert_eq!(
             described("$.map(r => r.lev"),
-            [one("level", Field, "str · 100%")]
+            [one(
+                "level",
+                Field,
+                &format!("{} · 100%", filters::TYPE_STR)
+            )]
         );
         assert_eq!(
             described("$.map(r => r.lat"),
-            [one("latency_ms", Field, "mix · ≈>99.9%")]
+            [one(
+                "latency_ms",
+                Field,
+                &format!("{} · ≈>99.9%", filters::TYPE_MIX)
+            )]
         );
         assert_eq!(
             described("$.map(r => r.ts.tri"),
@@ -685,27 +700,27 @@ fn an_offer_says_what_it_is() {
                 "$.map(r => ({a: r.level, b: {}, c: [1].filter(x => x), d: 1, e: r.none, ...r.user})).map(x => x."
             ),
             [
-                one("a", Field, "str · 100%"),
-                one("b", Field, "obj"),
+                one("a", Field, &format!("{} · 100%", filters::TYPE_STR)),
+                one("b", Field, filters::TYPE_OBJ.as_str()),
                 one("c", Field, ""),
                 one("d", Field, ""),
                 one("e", Field, ""),
-                one("id", Field, "str · ≈50%"),
-                one("name", Field, "str · ≈40%"),
+                one("id", Field, &format!("{} · ≈50%", filters::TYPE_STR)),
+                one("name", Field, &format!("{} · ≈40%", filters::TYPE_STR)),
             ]
         );
         assert_eq!(
             described("$.map(rr => rr.items.reduce((ra, rb, rc) => r")[..4],
             [
-                one("ra", Field, "result so far"),
-                one("rb", Field, "item"),
-                one("rc", Field, "position"),
-                one("rr", Field, "record"),
+                one("ra", Field, queries::NAME_RESULT.as_str()),
+                one("rb", Field, queries::NAME_ITEM.as_str()),
+                one("rc", Field, queries::NAME_POSITION.as_str()),
+                one("rr", Field, queries::NAME_RECORD.as_str()),
             ]
         );
         assert_eq!(
             described("$.map(r => $l"),
-            [one("$line", Record, "record number")]
+            [one("$line", Record, filters::RECORD_NUMBER.as_str())]
         );
         assert_eq!(
             described("$.filter(r => r.level == inf"),
@@ -723,7 +738,10 @@ fn an_offer_says_what_it_is() {
         };
         let text = "$.map(r => r.ok";
         let exact = analyze(&text[..14], 14, ContainerKind::List, false, Some(&whole));
-        assert_eq!(exact.completions[0].detail, "bool · 50%");
+        assert_eq!(
+            exact.completions[0].detail,
+            format!("{} · 50%", filters::TYPE_BOOL)
+        );
 
         // The name of the member, and an analysis without a profile.
         let bare = |text: &str, container| -> Vec<_> {

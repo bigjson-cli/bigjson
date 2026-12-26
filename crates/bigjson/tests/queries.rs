@@ -804,7 +804,7 @@ fn a_query_is_analysed() {
     assert_eq!(labels(&answer)[..2], ["level", "user"]);
     let answer = analyzed(&mut tab, &file, all.clone(), "", "jsonl");
     assert_eq!(answer["error"], json!(null));
-    assert_eq!(labels(&answer)[0], "Start from the fields");
+    assert_eq!(labels(&answer)[0], queries::START_FROM_FIELDS.as_str());
     assert!(
         !labels(&analyzed(
             &mut tab,
