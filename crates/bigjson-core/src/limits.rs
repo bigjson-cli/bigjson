@@ -113,6 +113,15 @@ pub const TESTED_RECORD_MAX_BYTES: u64 = 64 * MIB;
 /// one record").
 pub const TESTED_ALONE_ABOVE_BYTES: u64 = 16 * MIB;
 
+/// A record above this size is long: the filters hold only [`LONG_RECORDS_AT_ONCE`] of them
+/// at one time, and so does an export, whatever the number of threads (spec section 8,
+/// "Testing one record").
+pub const LONG_RECORD_ABOVE_BYTES: u64 = CHUNK_BYTES;
+
+/// See [`LONG_RECORD_ABOVE_BYTES`]. All large ones ([`TESTED_ALONE_ABOVE_BYTES`]) are
+/// long too, so there is one of those and up to three others.
+pub const LONG_RECORDS_AT_ONCE: usize = 4;
+
 /// Processor cores that a pass leaves free. It uses at least one (spec
 /// section 4).
 pub const PASS_SPARE_CORES: usize = 1;
@@ -132,6 +141,11 @@ pub const KEPT_RESULTS_MAX_BYTES: u64 = 256_000_000;
 /// Deepest nesting of parentheses, calls, `not` and unary minus in a condition
 /// (Conditions reference, section 14.6).
 pub const CONDITION_MAX_DEPTH: usize = 200;
+
+/// Longest regular expression in a condition, between its slashes, unless it is made of
+/// plain characters and `|` alone. As in a query. The limit for the compiled one does not
+/// bound what is built before it (Conditions reference, section 14.6).
+pub const CONDITION_PATTERN_MAX_BYTES: u64 = QUERY_PATTERN_MAX_BYTES;
 
 /// Largest edit distance at which an error message still suggests a known word
 /// (Conditions reference, section 12.3).
@@ -159,6 +173,10 @@ pub const SAMPLE_AFTER_INDEX_UNDER_BYTES: u64 = 64 * MIB;
 /// is read whole; the first sample of a large document has this many (spec
 /// section 8, "Field profile and suggestions").
 pub const SAMPLE_MAX_RECORDS: u64 = 20_000;
+
+/// Values of one record that a profile looks at (spec section 8, "Field profile and
+/// suggestions").
+pub const SAMPLE_RECORD_MAX_VALUES: u64 = 100_000;
 
 /// The high percentile of the numbers of a field (spec section 8, "Field
 /// profile and suggestions").
@@ -218,11 +236,12 @@ pub const BULK_PREVIEW_RECORDS: usize = 3;
 
 // ---------------------------------------------- server and protocol, section 12
 
-/// First port that is tried without `--port` (spec section 12, "Start").
-pub const FIRST_PORT: u16 = 4190;
+/// First port that is tried without `--port` (spec section 12, "Start"). Not 4190: Firefox
+/// and Safari refuse it.
+pub const FIRST_PORT: u16 = 4191;
 
 /// Last port that is tried without `--port` (spec section 12, "Start").
-pub const LAST_PORT: u16 = 4289;
+pub const LAST_PORT: u16 = 4290;
 
 /// Length of the random access token: 128 bits (spec section 12, "Access").
 pub const TOKEN_BYTES: usize = 16;
