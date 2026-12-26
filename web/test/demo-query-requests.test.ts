@@ -384,17 +384,12 @@ describe('the editor', () => {
         return error.message;
       }
     };
-    const unknown =
-      'The fields of these records are not known. Write a query that ends in {…} with fixed names.';
+    const unknown = queries.fieldsUnknown;
     expect(refusal([])).toBe(unknown);
     expect(refusal([field('[].id', ['string'])])).toBe(unknown);
-    expect(refusal(texts(1_001))).toBe(
-      'These records have more than 1,000 fields. Write a query with those that you want.',
-    );
+    expect(refusal(texts(1_001))).toBe(queries.tooManyFields);
     const long = Array.from({ length: 1_000 }, (_, at) => field(`${'n'.repeat(200)}${at}`, ['string']));
-    expect(refusal(long)).toBe(
-      'The names of these fields are too long for one query. Write a query with those that you want.',
-    );
+    expect(refusal(long)).toBe(queries.fieldNamesTooLong);
   });
 
   it('whole records', () => {
@@ -463,7 +458,7 @@ describe('the editor', () => {
     }
     expect(analyzeQuery(' '.repeat(MOST + 1), 0, 'list', false, PROFILE)).toEqual({
       ...{ tokens: [], completions: [], whole: false },
-      error: { start: 0, end: 0, message: 'This query is too long' },
+      error: { start: 0, end: 0, message: queries.tooLong },
     });
   });
 
@@ -895,8 +890,7 @@ async function viewOf(tab: TestTab, text?: string, container: ContainerPath = []
 }
 
 const NO_COLUMNS = queries.tableNeedsObject;
-const NO_FIELDS =
-  'The fields of these records are not known. Write a query that ends in {…} with fixed names.';
+const NO_FIELDS = queries.fieldsUnknown;
 
 describe('exports and previews', () => {
   it('a preview can be stopped', async () => {
