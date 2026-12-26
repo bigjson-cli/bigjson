@@ -34,16 +34,16 @@ const SHORT_LINE_MAX_BYTES: u64 = LONG_RECORD_ABOVE_BYTES + 1;
 /// the chunk by then: nobody waits for this walk while it waits.
 const _: () = assert!(CHUNK_BYTES < SHORT_LINE_MAX_BYTES);
 
-/// How large the buffer of a walk gets that has `filled` bytes of a line and is about to have
-/// `end`. It doubles, but never beyond what a line may have that is read at all. Without a
-/// place among the long ones, `is_long`, it never gets larger than a chunk.
-pub(super) fn buffer_size(filled: usize, end: usize, is_long: bool, read_bytes: u64) -> usize {
-    let most = if is_long {
-        LINE_MAX_BYTES + read_bytes
+/// How long the buffer of a walk gets that has `filled` bytes of a line and is about to have
+/// `end`. It doubles, but as long as the walk has no place among the long lines it never gets
+/// longer than what it may read of one. With a place there is room for the whole line, and
+/// it only gets as long as it must: memory counts when it is written to.
+pub(super) fn buffer_size(filled: usize, end: usize, is_long: bool) -> usize {
+    if is_long {
+        end
     } else {
-        SHORT_LINE_MAX_BYTES
-    };
-    (2 * filled).min(in_memory(most)).max(end)
+        (2 * filled).min(in_memory(SHORT_LINE_MAX_BYTES)).max(end)
+    }
 }
 
 /// The numbers of the lines of a chunk.
@@ -312,6 +312,11 @@ impl Reading<'_, '_> {
                 let left = SHORT_LINE_MAX_BYTES - filled as u64;
                 if left == 0 {
                     long = Some(self.how.hold_long()?);
+                    // Room for all that is read of this line, once: a buffer that grows is
+                    // copied, and there twice for a while. The system gives memory only for
+                    // what is written, and takes so large a piece back at once.
+                    let most = (LINE_MAX_BYTES + read_bytes).min(size - (at - filled as u64));
+                    buffer.reserve_exact(in_memory(most) - buffer.len());
                 } else {
                     count = count.min(left);
                 }
@@ -321,7 +326,7 @@ impl Reading<'_, '_> {
                 alone = Some(self.how.hold_alone()?);
             }
             if buffer.len() < end {
-                let size = buffer_size(filled, end, long.is_some(), read_bytes);
+                let size = buffer_size(filled, end, long.is_some());
                 buffer.reserve_exact(size - buffer.len());
                 buffer.resize(size, 0);
             }

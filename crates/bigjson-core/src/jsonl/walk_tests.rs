@@ -505,15 +505,12 @@ fn a_walk_without_a_place_holds_no_more_than_a_chunk() {
     let border = size(LONG_RECORD_ABOVE_BYTES);
     for filled in [border / 2 - 1, border / 2 + 1, border - 1] {
         let end = (filled + size(READ_BYTES)).min(border + 1);
-        let bytes = buffer_size(filled, end, false, READ_BYTES);
+        let bytes = buffer_size(filled, end, false);
         assert!(bytes >= end && bytes <= border + 1, "{filled}: {bytes}");
         assert!(bytes >= border.min(2 * filled), "{filled}: {bytes}");
     }
-    let long = buffer_size(border + 1, border + 2, true, READ_BYTES);
-    assert_eq!(long, 2 * (border + 1));
-    let last = size(TESTED_RECORD_MAX_BYTES);
-    let largest = buffer_size(last, last + 2, true, READ_BYTES);
-    assert_eq!(largest, last + 1 + size(READ_BYTES));
+    // With one it has the room, and takes what it needs.
+    assert_eq!(buffer_size(border + 1, border + 2, true), border + 2);
 }
 
 fn is_held(alone: &Mutex<()>) -> bool {
