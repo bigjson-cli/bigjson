@@ -99,5 +99,5 @@ Files: `CORE/tests/replace_kill.rs`, `CORE/src/save/target.rs`.
 - [x] Must 4: a mix of two states in Save as, in `save_as_of_a_lost_file`
 - [x] Should 1: a change that came with a line at the last moment is looked for after the rename: `a_change_and_a_line_at_the_last_moment`
 - [x] Should 3: `a_leftover_that_can_only_be_read_goes`
-- [x] Should 5: the group stays, or the group gets nothing: `the_group_stays_or_loses_its_rights`, `the_bits_without_the_group`. The same for a new file of Save as
+- [x] Should 5: the group stays, or it and all others get only what both had: `the_group_stays_or_loses_its_rights`, `the_bits_without_the_group`. The same for a new file of Save as
 - [x] Should 7: a byte-order mark in `a_last_record_that_goes_on`
