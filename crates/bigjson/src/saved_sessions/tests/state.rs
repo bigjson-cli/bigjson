@@ -1806,10 +1806,11 @@ fn steps(from: usize, held: impl Fn(usize) -> Vec<SessionPlace>) -> Vec<String> 
 #[test]
 fn a_message_leaves_out_the_texts_of_stages_first() {
     let mut view = two_files();
-    // A second tree in the file on the screen, which shows the one of its first list.
-    view.places[3].stages = vec![stage(7, &"y".repeat(1_000))];
     for place in &mut view.places {
+        place.stages = vec![stage(7, &"y".repeat(1_000))];
         for stage in &mut place.stages {
+            stage.parent = Some(StageId(3));
+            stage.rest = true;
             stage.name = Some("name".to_owned());
             stage.anchor = Some(SessionAnchor {
                 id: RecordId("8".to_owned()),
@@ -1830,14 +1831,15 @@ fn a_message_leaves_out_the_texts_of_stages_first() {
             let whole = view.places.iter().find(|it| list(it) == list(place));
             let mut whole = whole.expect("it was there").clone();
             if place.stages.iter().any(|stage| stage.text.is_empty()) {
-                whole.stages[0].text = String::new();
-                whole.stages[0].name = None;
+                let only = &mut whole.stages[0];
+                (only.parent, only.name, only.rest) = (None, None, false);
+                only.text = String::new();
             }
             assert_eq!(*place, whole);
         }
         held.places
     };
-    // A star behind a list whose stages have their texts.
+    // After the line stand the lists whose stages have their texts.
     let names = |most: usize| {
         let places = held(most);
         let has_text = |place: &&SessionPlace| place.stages.iter().any(|it| !it.text.is_empty());
@@ -1852,8 +1854,11 @@ fn a_message_leaves_out_the_texts_of_stages_first() {
         }
     }
     let expected = [
-        "a0 a1 a2 b0 b1 b2 | a2 b0 b2",
-        "a0 a1 a2 b0 b1 b2 | b0 b2",
+        "a0 a1 a2 b0 b1 b2 | a0 a1 a2 b0 b1 b2",
+        "a0 a1 a2 b0 b1 b2 | a0 a1 b0 b1 b2",
+        "a0 a1 a2 b0 b1 b2 | a0 b0 b1 b2",
+        "a0 a1 a2 b0 b1 b2 | b0 b1 b2",
+        "a0 a1 a2 b0 b1 b2 | b0 b1",
         "a0 a1 a2 b0 b1 b2 | b0",
         "a0 a1 a2 b0 b1 b2 | ",
         "a0 a1 b0 b1 b2 | ",
