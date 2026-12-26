@@ -1162,3 +1162,109 @@ fn trees_of_a_state_stay_until_the_index_has_ended() {
     assert_eq!(texts(&get(&mut tab, file, &orders)), ["a == 1"]);
     assert_eq!(kept(&mut tab, &path), [(orders, true), (top(), false)]);
 }
+
+/// A list is as little there for its stages as it is for a view, and no page shows stages
+/// without a view of their list.
+#[test]
+fn a_list_that_the_index_has_not_reached() {
+    let place = Place::new();
+    let path = place.write("p/x.json", TWO_LISTS);
+    let sessions = place.path("p/sessions");
+    let folder = sessions.to_str().expect("a path").to_owned();
+    let orders = member(TWO_LISTS, "orders");
+    let mut state = state_of("one", &["./x.json"]);
+    let stages = json!([{ "id": 1, "text": "a == 1" }]);
+    let places = [with_tree("./x.json", &orders, &stages, 1)];
+    state["view"] = json!({ "active": "./x.json", "places": places });
+    forge(&sessions, "one-12345678", &state);
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let args = ["--session-dir", &*folder, "--session", "one"];
+    let server = place.start_with(&args, hooks);
+    let _open = OpenAtEnd(gate.clone());
+    let (mut tab, hello) = server.greeted_tab();
+    let file = &hello["files"][0];
+    let open = json!({ "file": file["id"], "container": orders, "spec": null });
+    let steps = [
+        json!({ "kind": "add", "text": "b == 1", "parent": 1 }),
+        json!({ "kind": "edit", "stage": 1, "text": "a == 2" }),
+        json!({ "kind": "rename", "stage": 1, "name": "errors" }),
+    ];
+    let as_a_view = refused(&mut tab, "view.open", open.clone());
+    assert_eq!(as_a_view["code"], "container_gone");
+    for step_of in &steps {
+        let error = refused(
+            &mut tab,
+            "stages.change",
+            step(file, &orders, step_of.clone()),
+        );
+        assert_eq!(error["code"], as_a_view["code"], "{step_of}");
+        assert_eq!(error["message"], as_a_view["message"], "{step_of}");
+    }
+    // What the state has stays, and is told.
+    assert_eq!(texts(&get(&mut tab, file, &orders)), ["a == 1"]);
+    save(&mut tab, &path, &[place_in(&path, &top(), 0.0)]);
+    assert_eq!(
+        kept(&mut tab, &path),
+        [(top(), false), (orders.clone(), true)]
+    );
+
+    gate.open();
+    tab.indexed(file);
+    tab.ask("view.open", open);
+    for step_of in steps {
+        change(&mut tab, file, &orders, step_of);
+    }
+    let tree = json!([
+        { "id": 1, "name": "errors", "text": "a == 2" },
+        { "id": 2, "parent": 1, "text": "b == 1" },
+    ]);
+    assert_eq!(get(&mut tab, file, &orders), tree);
+}
+
+/// More trees than a message takes. The page gets those for which there is room, the list on
+/// the screen among them; the session and the server have all.
+#[test]
+fn a_page_gets_a_session_full_of_trees() {
+    let lists: Vec<_> = (0..8).map(|number| format!("\"l{number}\":[1]")).collect();
+    let text = format!("{{{}}}", lists.join(","));
+    let (server, mut tab, files) = with_session(&[("a.json", &text)]);
+    let (file, path) = (&files[0], path_of(&files[0]));
+    let list = |number: usize| member(&text, &format!("l{number}"));
+    // Each of these blanks takes six bytes in JSON.
+    let filter = format!("a =={}1", "\u{b}".repeat((1 << 20) - 100));
+    for number in 0..8 {
+        add(&mut tab, file, &list(number), None, &filter);
+    }
+    save(&mut tab, path, &[place_in(path, &list(7), 0.5)]);
+
+    let trees = |hello: &Value| {
+        let places = hello["session"]["view"]["places"].as_array();
+        let places = places.expect("a list").iter();
+        let trees = places.filter(|place| place.get("stages").is_some());
+        trees
+            .map(|place| place["container"].clone())
+            .collect::<Vec<_>>()
+    };
+    let told = trees(&tab.ask("hello", json!({})));
+    assert_eq!((told.len(), &told[0]), (6, &list(7)));
+    for number in 0..8 {
+        let tree = get(&mut tab, file, &list(number));
+        assert_eq!(tree.as_array().map(Vec::len), Some(1), "{number}");
+    }
+    // A page that knows six of them and saves only one. Nobody hears of a limit.
+    save(&mut tab, path, &[place_in(path, &list(7), 0.25)]);
+    tab.settle();
+    assert!(tab.waiting.iter().all(|message| message["ev"] != "error"));
+    drop(tab);
+    let place = server.stop();
+    let state = state(&place);
+    let places = state["view"]["places"].as_array().expect("a list").iter();
+    assert_eq!(
+        places.filter(|place| place.get("stages").is_some()).count(),
+        8
+    );
+}

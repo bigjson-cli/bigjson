@@ -126,6 +126,7 @@ const FOCUS_PAUSE = 1_000;
 
 const COPY_REFUSED = 'The browser did not allow copying';
 const PART_GONE = 'This part of the file is gone.';
+const NOT_READ_YET = 'This part is shown as soon as the file has been read so far.';
 /** Why a filter was not applied, or not removed. */
 const filterLost = (isConnected: boolean, isRemoval: boolean): string => {
   const what = `The filter was not ${isRemoval ? 'removed' : 'applied'}`;
@@ -198,6 +199,8 @@ export class Session {
   #viewsOpening = 0;
   /** The newest filter that the user asked for in each place, also when there is no answer yet. */
   readonly #wishes = new WeakMap<TabPlace, symbol>();
+  /** The places in lists that the index has not reached, with what is to be shown there. */
+  readonly #unreached = new Map<TabPlace, { text: string; stage: Shown }>();
   /** What was told about views whose `view.open` is not answered yet, as far as is known here. */
   readonly #early = new Map<ViewId, { count?: ViewCount; isBroken?: boolean }>();
 
@@ -898,11 +901,28 @@ export class Session {
     } else {
       file.progress(bytes, records, done);
       this.emit('index');
+      this.#openReached(file, bytes);
     }
     // `index.updated` is about fields. That the index of the records is saved, the list tells.
     const place = this.#place;
     const isShown = place !== null && place === file.knownPlace(container);
     if (done && isShown && place.indexes?.records.state === 'building') void this.#loadIndexes(place);
+  }
+
+  /** The index of a file has come further: maybe to a list for which a place waits. */
+  #openReached(file: TabFile, bytes: number): void {
+    for (const [place, { text, stage }] of this.#unreached) {
+      // The first step of a path is where the record starts that holds the list.
+      const isReached = file.indexed === 1 || Number(place.path[0]) < bytes;
+      if (place.file !== file || !isReached) continue;
+      this.#unreached.delete(place);
+      // Any other one is opened when somebody looks at it.
+      if (place !== this.#place || place.windows || place.opening) continue;
+      void this.stages.load(place);
+      void this.#open(place, text, { stage });
+      void this.#loadProfile(place);
+      void this.#loadIndexes(place);
+    }
   }
 
   // ------------------------------------------------------------------- places
@@ -982,6 +1002,7 @@ export class Session {
 
   #drop(place: TabPlace): void {
     place.dropView();
+    this.#unreached.delete(place);
     // Without a view, nothing more is told about them.
     place.indexes = null;
     place.indexesRequest = null;
@@ -1011,8 +1032,14 @@ export class Session {
     const within = chainOf(place.stages, stage);
     const isFiltered = text !== '' || within.length > 0;
     const spec = isFiltered ? { mode: 'filter' as const, text, ...(within.length > 0 && { within }) } : null;
+    this.#unreached.delete(place);
+    const wasIndexed = place.file.indexed === 1;
     const opened = await this.#openView({ file: info.id, container: place.path, spec }).catch((error) => {
-      if (isWanted()) this.#openFailed(place, text, asError(error));
+      if (!isWanted()) return null;
+      const failure = asError(error);
+      const isEarly = failure.code === 'container_gone' && place.path.length > 0 && !wasIndexed;
+      if (isEarly && !place.windows) this.#waitForIndex(place, text, stage);
+      else this.#openFailed(place, text, failure);
       return null;
     });
     if (!opened) return false;
@@ -1098,6 +1125,21 @@ export class Session {
       if (this.#going && !windows.seeking) this.#setGoing(null);
     });
     return windows;
+  }
+
+  /**
+   * The index had not come to this list when it was asked for, so nobody knows whether it is
+   * gone. The place stays as it is, with its stage and its filter, until that is known.
+   */
+  #waitForIndex(place: TabPlace, text: string, stage: Shown): void {
+    place.opening = null;
+    this.#unreached.set(place, { text, stage });
+    if (place === this.#place) {
+      this.emit('filter');
+      if (place.file.indexed < 1) this.tell(NOT_READ_YET);
+    }
+    // It can have come there meanwhile, and says nothing more then.
+    if (place.file.indexed === 1) this.#openReached(place.file, 0);
   }
 
   #openFailed(place: TabPlace, text: string, error: RequestError): void {

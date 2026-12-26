@@ -1413,6 +1413,35 @@ fn a_view_is_written_every_five_seconds() {
     assert!(!clock.is_awaited());
 }
 
+/// They are work of the user, as a filter in the history is.
+#[test]
+fn stages_are_written_within_a_second() {
+    let place = Place::new();
+    let path = place.write("a.json", "[1]");
+    let (server, clock) = with_clock(place, &["a.json"], Hooks::default());
+    let (mut tab, hello) = server.greeted_tab();
+    let folder = only(&server.place);
+    let count = || {
+        let stages = &state_in(&folder)["view"]["places"][0]["stages"];
+        stages.as_array().map_or(0, Vec::len)
+    };
+    let steps = [
+        json!({ "kind": "add", "text": "a == 1" }),
+        json!({ "kind": "add", "text": "b == 1", "parent": 1 }),
+        json!({ "kind": "delete", "stage": 1 }),
+    ];
+    for (step, expected) in steps.into_iter().zip([1, 2, 0]) {
+        let file = &hello["files"][0]["id"];
+        tab.ask(
+            "stages.change",
+            json!({ "file": file, "container": [], "change": step }),
+        );
+        save(&mut tab, &path, &[place_in(&path, &json!([]), 0.5)]);
+        turn(&clock, SESSION_WRITE_DELAY);
+        wait_until("the stages", || count() == expected);
+    }
+}
+
 /// The tasks of two requests can end in another order than they were begun in.
 #[test]
 fn the_newest_view_counts() {

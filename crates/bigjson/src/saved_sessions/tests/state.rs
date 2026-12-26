@@ -1740,3 +1740,117 @@ fn an_older_bigjson_keeps_the_tree() {
                 "fraction": 0.25, "stages2": stages}])
     );
 }
+
+/// What a page is sent has less room than the state: nothing goes from here for that.
+#[test]
+fn a_state_is_larger_than_a_message() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let file = "/data/a.json";
+    let made = make(&sessions, "a", with_files([named(1, file)]));
+    let locked = open(&sessions, &made);
+    let long = "\u{b}".repeat((1 << 20) - 8);
+    let trees = (0..8).map(|number| list_in(file, number, vec![stage(1, &format!("a ={long}1"))]));
+    let trees: Vec<_> = trees.collect();
+    locked.change(|state| state.view.places = trees.clone());
+    assert_eq!(locked.write(), Ok(()));
+    let state = locked.state();
+    assert!(content::length_of(&state.view) as u64 > bigjson_core::limits::MESSAGE_MAX_BYTES);
+    assert!(state.view.places == trees, "a tree has gone");
+    assert_eq!(locked.refused(), []);
+}
+
+/// Two files. In each, the list that it shows and one more have no stages; the second file is
+/// on the screen.
+fn two_files() -> SessionView {
+    let tree = || vec![stage(1, &"x".repeat(1_000))];
+    let of = |file: &str| {
+        [
+            list_in(file, 0, Vec::new()),
+            list_in(file, 1, Vec::new()),
+            list_in(file, 2, tree()),
+        ]
+    };
+    let active = "/data/b.json";
+    SessionView {
+        active: Some(active.to_owned()),
+        places: [of("/data/a.json"), of(active)].concat(),
+    }
+}
+
+/// `b2` is the list 2 of the file on the screen.
+fn names_of(places: &[SessionPlace]) -> String {
+    let names = places.iter().map(|place| {
+        let number = match place.container.0[..] {
+            [PathStep::Position(number)] => number,
+            ref other => panic!("another list: {other:?}"),
+        };
+        format!("{}{number}", &place.file[6..7])
+    });
+    names.collect::<Vec<_>>().join(" ")
+}
+
+/// What is left of something when it has less and less room.
+fn steps(from: usize, held: impl Fn(usize) -> Vec<SessionPlace>) -> Vec<String> {
+    let mut steps = Vec::new();
+    for most in (0..=from).rev().step_by(10) {
+        let names = names_of(&held(most));
+        if steps.last() != Some(&names) {
+            steps.push(names);
+        }
+    }
+    steps
+}
+
+/// Stages can be asked for, and a filter and a place cannot.
+#[test]
+fn a_message_leaves_out_stages_first() {
+    let view = two_files();
+    let held = |most: usize| {
+        let mut held = view.clone();
+        let gone = content::hold_view(&mut held, most);
+        assert!(content::length_of(&held) <= most.max(60), "{most}");
+        let list = |place: &SessionPlace| (place.file.clone(), place.container.clone());
+        assert!(held.places.iter().all(|place| !gone.contains(&list(place))));
+        assert_eq!(gone.len() + held.places.len(), view.places.len());
+        held.places
+    };
+    let expected = [
+        "a0 a1 a2 b0 b1 b2",
+        "a0 a1 b0 b1 b2",
+        "a0 a1 b0 b1",
+        "a0 b0 b1",
+        "b0 b1",
+        "b0",
+        "",
+    ];
+    assert_eq!(steps(content::length_of(&view), held), expected);
+}
+
+#[test]
+fn the_file_on_the_screen_leaves_a_state_last() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let copies = place.root.join("copies");
+    let context = sessions.context(&copies);
+    let state = State {
+        name: "a".to_owned(),
+        view: two_files(),
+        ..with_files([named(1, "/data/a.json"), named(2, "/data/b.json")])
+    };
+    let content = Content::new(state, 0);
+    let held = |most: usize| {
+        let fitted = content.fitted(context, most as u64);
+        fitted.map_or(Vec::new(), |fitted| fitted.content.state.view.places)
+    };
+    let expected = [
+        "a0 a1 a2 b0 b1 b2",
+        "a0 a1 a2 b0 b2",
+        "a0 a2 b0 b2",
+        "a0 b0 b2",
+        "b0 b2",
+        "b0",
+        "",
+    ];
+    assert_eq!(steps(4_000, held), expected);
+}

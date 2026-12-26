@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -14,7 +15,7 @@ use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
-use bigjson_core::limits::{SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
+use bigjson_core::limits::{MESSAGE_MAX_BYTES, MIB, SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
 use bigjson_core::saved::IndexFolder;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -31,14 +32,21 @@ use crate::folders::{is_real_folder, name_file};
 use crate::pipe::Notices;
 use crate::prefs;
 use crate::protocol::{
-    ContainerPath, Empty, ErrorCode, FileId, Held, MendHow, MissingFile, MissingWhy, OpenSession,
-    PrefsSet, SessionMend, SessionPlace, SessionSave, SessionView, Stage,
+    ContainerPath, Empty, ErrorCode, FileId, Held, MendHow, MissingFile, MissingWhy, OpenFile,
+    OpenSession, PrefsSet, SessionMend, SessionPlace, SessionSave, SessionStage, SessionView,
+    Stage, StageId,
 };
-use crate::saved_sessions::{FileKey, FilePlace, Locked, NamedContainer, SavedFile, State};
+use crate::saved_sessions::{
+    FileKey, FilePlace, Locked, NamedContainer, SavedFile, State, hold_view, length_of,
+};
 use crate::server::in_short;
 use crate::server::testing::{Clock, Gate, Hooks};
 use crate::server::work::Work;
 use crate::stages::KnownTrees;
+
+/// Room in a message for what stands beside the files and the session: the limits, the
+/// folders of `--root`, and the message itself.
+const REST_MAX_BYTES: u64 = MIB;
 
 /// The session that is open.
 pub(crate) struct Current {
@@ -66,6 +74,9 @@ pub(crate) struct Current {
     /// read again in between. Taken after `Files::in_one_step` and before the hub, never
     /// the other way round.
     trees_turn: Mutex<()>,
+    /// Places for which a message to the pages had no room, by the paths that the pages know,
+    /// until one names them. A page that does not name these says nothing about them.
+    untold: Mutex<HashSet<(String, ContainerPath)>>,
     /// The number of the newest view.
     newest_view: Mutex<u64>,
     /// Set when the session is let go.
@@ -166,6 +177,7 @@ impl Current {
             folders: Mutex::default(),
             fields: OnceLock::new(),
             trees_turn: Mutex::default(),
+            untold: Mutex::default(),
             newest_view: Mutex::new(0),
             stopping: Cancel::new(),
             due: watch::Sender::new(None),
@@ -487,7 +499,23 @@ impl Current {
 
     // ------------------------------------------------------------ for the pages
 
-    /// The newest state, also when it is not written yet.
+    /// The session for the pages: with these files it has room in one message. The state can
+    /// have more. What is left out here stays there and in the hub, and the page asks for the
+    /// stages of a list when the user goes there.
+    pub fn session_to_send(&self, files: &[OpenFile]) -> OpenSession {
+        let mut session = self.open_session();
+        let mut view = std::mem::take(&mut session.view);
+        let beside = length_of(&files) + length_of(&session);
+        let room = usize::try_from(MESSAGE_MAX_BYTES - REST_MAX_BYTES).unwrap_or(usize::MAX);
+        let gone = hold_view(&mut view, room.saturating_sub(beside));
+        if !gone.is_empty() {
+            lock(&self.untold).extend(gone);
+        }
+        session.view = view;
+        session
+    }
+
+    /// The newest state, also when it is not written yet. It can be larger than a message.
     pub fn open_session(&self) -> OpenSession {
         let state = self.locked.state();
         let order: HashMap<&FileKey, usize> = state
@@ -574,21 +602,24 @@ impl Current {
         names: Vec<NamedContainer>,
     ) {
         let open_at = lock(&self.open_at).clone();
+        let mut elsewhere = HashMap::new();
         if !open_at.is_empty() {
             let files = self.locked.state().files;
-            let elsewhere = files
+            let paths = files
                 .iter()
                 .filter_map(|file| Some((open_at.get(&file.key)?.clone(), self.shown(file))));
-            let elsewhere: HashMap<String, String> = elsewhere.collect();
+            elsewhere = paths.collect();
             rename(&mut view, &elsewhere);
             known.rename(&elsewhere);
-            open.extend(elsewhere.into_values());
+            open.extend(elsewhere.values().cloned());
         }
         let mut newest = lock(&self.newest_view);
         if number <= *newest {
             return;
         }
         *newest = number;
+        let mut untold = lock(&self.untold);
+        let mut has_other_trees = false;
         self.locked.change(|state| {
             let files: HashMap<String, FileKey> = state
                 .files
@@ -603,20 +634,30 @@ impl Current {
             let named = places.iter();
             let named = named.map(|it| (it.file.clone(), it.container.clone()));
             let named: HashSet<_> = named.collect();
+            // By the paths of the state.
+            let list_of = |(file, list): &(String, ContainerPath)| {
+                (elsewhere.get(file).unwrap_or(file).clone(), list.clone())
+            };
+            untold.retain(|list| !named.contains(&list_of(list)));
+            let untold: HashSet<_> = untold.iter().map(list_of).collect();
             // A tab does not name a list that only another tab has shown, and a tree is
             // work of the user. Whether there still is one, the hub knows best.
             let old = std::mem::take(&mut state.view.places);
+            let trees = trees_in(&old);
+            keep_anchors(&mut places, &old);
             let old = old.into_iter().map(|mut place| {
                 known.put_into(&mut place);
                 place
             });
             places.extend(old.filter(|place| {
-                let is_named = || named.contains(&(place.file.clone(), place.container.clone()));
-                !shown.contains(&place.file) || (!place.stages.is_empty() && !is_named())
+                let list = || (place.file.clone(), place.container.clone());
+                let stays = || !place.stages.is_empty() || untold.contains(&list());
+                !shown.contains(&place.file) || (stays() && !named.contains(&list()))
             }));
             // One that the session does not have, or that is closed by now, gets none.
             known.add_missing(&mut places);
             places.retain(|place| files.contains_key(&place.file));
+            has_other_trees = trees_in(&places) != trees;
             state.view.places = places;
             let is_missing = |path: &str| files.contains_key(path) && !open.contains(path);
             let old = state.view.active.take();
@@ -632,8 +673,14 @@ impl Current {
             }
             drop_unused_names(state, &files);
         });
+        drop(untold);
         drop(newest);
-        self.is_due_in(SESSION_VIEW_INTERVAL);
+        // A stage is work of the user, and comes back from nowhere else.
+        self.is_due_in(if has_other_trees {
+            SESSION_WRITE_DELAY
+        } else {
+            SESSION_VIEW_INTERVAL
+        });
     }
 
     // ------------------------------------------------------------- the writing
@@ -885,6 +932,52 @@ impl Current {
             };
             // A panic is told by the thread itself.
             let _ = work.run(&work.prefs, write).await;
+        }
+    }
+}
+
+/// The trees of stages in these places, without where each stage was left, as hashes: a tree
+/// can have 1 MiB.
+fn trees_in(places: &[SessionPlace]) -> HashMap<(String, ContainerPath), u64> {
+    let places = places.iter().filter(|place| !place.stages.is_empty());
+    let trees = places.map(|place| {
+        let mut hasher = DefaultHasher::new();
+        for stage in &place.stages {
+            let SessionStage {
+                id,
+                parent,
+                name,
+                text,
+                rest,
+                ..
+            } = stage;
+            (id, parent, name, text, rest).hash(&mut hasher);
+        }
+        let list = (place.file.clone(), place.container.clone());
+        (list, hasher.finish())
+    });
+    trees.collect()
+}
+
+/// A page says of a stage that it has never shown that it is at the start. It may not have
+/// been told where the stage was left: then that stays.
+fn keep_anchors(places: &mut [SessionPlace], before: &[SessionPlace]) {
+    let mut known: HashMap<(&str, &ContainerPath), &[SessionStage]> = HashMap::new();
+    for place in before {
+        known.insert((&place.file, &place.container), &place.stages);
+    }
+    for place in places {
+        let Some(before) = known.get(&(&*place.file, &place.container)) else {
+            continue;
+        };
+        let left: HashMap<StageId, &SessionStage> =
+            before.iter().map(|stage| (stage.id, stage)).collect();
+        let stages = place.stages.iter_mut();
+        for stage in stages.filter(|stage| stage.anchor.is_none() && stage.fraction <= 0.0) {
+            if let Some(left) = left.get(&stage.id) {
+                stage.anchor.clone_from(&left.anchor);
+                stage.fraction = left.fraction;
+            }
         }
     }
 }
