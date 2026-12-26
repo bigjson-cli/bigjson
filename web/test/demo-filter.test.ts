@@ -271,6 +271,20 @@ it('a filter works on the members of an object', async () => {
   expect(records.map(({ key }) => key)).toEqual(['generated_at', 'meta']);
   // The long list is above 64 MiB.
   expect(await lastCount(tab)).toMatchObject({ matched: 2, skipped: 1, total: 3 });
+  // Its name is known all the same.
+  const other = connect(new DemoServer());
+  const { view: named } = await other.ask('view.open', {
+    ...{ file: 2, container: [] },
+    spec: { mode: 'filter', text: '$key != "meta" and $key matches /^(g|o)/' },
+  });
+  expect((await windowOf(other, named)).records.map(({ key }) => key)).toEqual(['generated_at', 'orders']);
+  expect(await lastCount(other)).toMatchObject({ matched: 2, skipped: 0 });
+});
+
+it('the name of a member is missing in a list', async () => {
+  const tab = connect(new DemoServer({ samples: [numbered(20)] }));
+  await openView(tab, '$key == "a" or $key is string');
+  expect((await lastCount(tab)).matched).toBe(0);
 });
 
 it('a filter in a document waits for its index', async () => {
@@ -329,6 +343,11 @@ it('the editor is answered', async () => {
     ...{ start: 8, end: 8 },
     message: 'Expected a value after "=="',
   });
+  // Only a member has a name.
+  expect((await analyze('$k')).completions).toEqual([]);
+  const top = connect(new DemoServer());
+  const { completions } = await top.ask('analyze', { file: 2, container: [], text: '$k', cursor: 2 });
+  expect(completions).toMatchObject([{ label: '$key', insert: '$key ', detail: 'name of the member' }]);
   expect(await analyze('  ')).toMatchObject({ tokens: [], error: null });
 
   const labels = async (text: string) => (await analyze(text)).completions.map(({ label }) => label);

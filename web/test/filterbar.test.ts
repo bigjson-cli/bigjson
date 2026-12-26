@@ -495,11 +495,10 @@ it('every example is a condition', async () => {
     'Record info',
     'Calculate and names',
   ]);
-  // The demo knows no arithmetic and no `$key` (plan, "The demo server in phase 2"): these two
-  // cannot be asked there. The language of the product has both.
+  // The demo knows no arithmetic: that cannot be asked there.
   const product = groups.pop()?.examples;
   expect(product).toEqual(['end_ms - start_ms > 1000', '$key startswith "user_"']);
-  const examples = groups.flatMap((group) => group.examples);
+  const examples = [...groups.flatMap((group) => group.examples), '$key startswith "user_"'];
   expect(examples.length).toBeGreaterThan(25);
   for (const example of examples) {
     const answer = await session.analyze(example, example.length);

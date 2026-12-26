@@ -244,15 +244,21 @@ function samples(): SampleFile[] {
   return ['events', 'users', 'orders'].map((name) => shortened(sample(name)));
 }
 
-export function demo(options: Omit<DemoOptions, 'samples'> = {}): Server {
-  const files = samples();
+/** `more`: files besides the three, which are open from the start. */
+export function demo(options: Omit<DemoOptions, 'samples'> = {}, more: SampleFile[] = []): Server {
+  const files = [...samples(), ...more];
   const pathOf = (name: Name) => {
     const file = files.find((file) => file.name.startsWith(name));
     return `${file?.dir}${file?.name}`;
   };
   const transport = createDemoTransport(new DemoServer({ sessions: [], ...options, samples: files }));
   const paths = { events: pathOf('events'), users: pathOf('users'), orders: pathOf('orders') };
-  return { tab: tabOf(transport, paths), stop: async () => transport.close() };
+  const tab = tabOf(transport, paths);
+  return {
+    tab,
+    openPath: async (path) => (await tab.ask('file.open', { path })).file.id,
+    stop: async () => transport.close(),
+  };
 }
 
 /** The page is answered with the cookie that every other request needs. */
