@@ -535,21 +535,34 @@ test('finds the stages for which a message had no room', async ({ page, run }, t
     }
     socket.close();
   }, lists);
-  // Something that the page saves.
+  // At a stage of the last list, with a filter in the bar; then somewhere else.
+  await zoomInto(page, 'l8');
+  await stages(page).last().click();
+  await expect(rows(page)).toHaveCount(1);
+  await filterBy(page, '$line > 0');
+  await expect(page.locator('#st-count')).toContainText('1 match');
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('Backspace');
   await zoomInto(page, 'l0');
-  await expect.poll(() => treesOnDisk(first)).toBe(9);
+  const last = () => {
+    const places = savedSessions(first).get('work')?.view.places as { filter?: string; stage?: number }[];
+    return places?.filter(({ filter, stage }) => filter === '$line > 0' && stage === 1).length;
+  };
+  await expect.poll(last).toBe(1);
+  expect(treesOnDisk(first)).toBe(9);
   await first.stop();
 
   const second = await run({ args: IN_SESSION });
   await page.goto(second.url);
   await expect(page.locator('#crumbs button')).toHaveCount(2);
   await expect(stages(page)).toHaveCount(2);
-  // The last ones were left out of `hello`.
+  // The oldest ones came without their filters.
   await page.locator('#viewport').focus();
   await page.keyboard.press('Backspace');
   await zoomInto(page, 'l8');
   await expect(stages(page)).toHaveCount(2);
-  await stages(page).last().click();
+  await expect(stages(page).last()).toHaveAttribute('aria-current', 'true');
+  await expect(query(page)).toHaveValue('$line > 0');
   await expect(rows(page)).toHaveCount(1);
   await expect
     .poll(() => {
