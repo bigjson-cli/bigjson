@@ -17,17 +17,23 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{Chunk, Container, Direction, End, Place, Record, Walk};
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::jsonl::Lines;
+use bigjson_core::kind::FileKind;
 use bigjson_core::limits::{LONG_RECORD_ABOVE_BYTES, LONG_RECORDS_AT_ONCE, MIB};
+use bigjson_core::overlay::changes::{self, Changes, NewChange, Step};
 use bigjson_core::overlay::{Inserted, Laid, Look, Marks, Now};
 use bigjson_core::pass::{
     Answered, Candidate, Count, Filtered, Passes, Question, RecordTest, Verdict,
 };
+use bigjson_core::path::{ContainerPath, PathStep};
+use bigjson_core::record::RecordId;
 use bigjson_core::rows::{RowOf, RowPlace, RowSearch};
 use bigjson_core::save::Matching;
 use bigjson_core::source::{Identity, ReadAt};
 use bigjson_core::truth::Truth;
 use ordered_support::{Cut, document, lines, lock};
-use pass_support::changes::{Act, Change, Once, World, assert_counts, follow, follow_with};
+use pass_support::changes::{
+    Act, Change, Once, World, all_records, assert_counts, follow, follow_with,
+};
 use pass_support::{ByCondition, PATIENCE, wait_until_done, workers};
 
 const IN_A_CHUNK: usize = 8;
@@ -40,6 +46,8 @@ struct Notes {
     texts: Mutex<Vec<String>>,
     /// Shut: who comes with a text waits.
     is_shut: Mutex<bool>,
+    /// So many go through all the same.
+    let_through: AtomicUsize,
     opened: Condvar,
     waiting: AtomicUsize,
     /// What `cannot_match` says.
@@ -62,6 +70,12 @@ impl Notes {
         self.opened.notify_all();
     }
 
+    fn let_through(&self, count: usize) {
+        let _is_shut = lock(&self.is_shut);
+        self.let_through.store(count, Ordering::SeqCst);
+        self.opened.notify_all();
+    }
+
     fn wait_for_one(&self) {
         wait_until("one before the gate", || {
             self.waiting.load(Ordering::SeqCst) > 0
@@ -74,7 +88,15 @@ impl RecordTest for Notes {
         let text = record.text.expect("it is small");
         let is_shut = lock(&self.is_shut);
         self.waiting.fetch_add(1, Ordering::SeqCst);
-        let waited = (self.opened).wait_timeout_while(is_shut, PATIENCE, |is_shut| *is_shut);
+        let waited = (self.opened).wait_timeout_while(is_shut, PATIENCE, |is_shut| {
+            let one_less = |left: usize| left.checked_sub(1);
+            let order = Ordering::SeqCst;
+            *is_shut
+                && self
+                    .let_through
+                    .fetch_update(order, order, one_less)
+                    .is_err()
+        });
         let (is_shut, waited) = waited.unwrap_or_else(PoisonError::into_inner);
         drop(is_shut);
         self.waiting.fetch_sub(1, Ordering::SeqCst);
@@ -792,8 +814,8 @@ fn one_edit_reads_one_record() {
     }
 }
 
-/// Until a thread has looked at a change, the numbers are those of before it. They still fit
-/// each other.
+/// Until a thread has looked at a change, the numbers are those of before it. A share of more
+/// than all would make no sense.
 #[test]
 fn no_more_is_checked_than_there_is() {
     let (cut, _) = file(16, |_| true);
@@ -889,6 +911,29 @@ fn a_bulk_change_reads_its_set() {
         .collect();
     assert!(looked.into_iter().eq(chunks.map(|chunk| chunk as u64)));
     assert_eq!(test.take().len(), 800);
+}
+
+/// One thread catches up with a small change. With a large one all of them have work.
+#[test]
+fn a_bulk_change_is_work_for_all_threads() {
+    let (cut, _) = file(800, |_| false);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 3);
+    let test = Arc::new(Notes::default());
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    test.shut();
+    // Fewer in each chunk than are read one by one.
+    let second = follow(&first, &world.act((0..800).map(|number| set(number, true))));
+    test.wait_for_one();
+    // The first one has a few of them to do before it leaves the rest to the others.
+    test.let_through(100);
+    wait_until("all threads at the gate", || {
+        test.waiting.load(Ordering::SeqCst) == 3
+    });
+    test.open();
+    assert_eq!(wait_until_done(&second).matched, 800);
 }
 
 #[test]
@@ -1110,6 +1155,34 @@ fn growth_and_an_edit() {
     }
 }
 
+/// The file grows while a thread looks at an edit in its last chunk. That one is tested as a
+/// whole then, and what is kept is known from before.
+#[test]
+fn growth_while_an_edit_is_looked_at() {
+    let lines = Arc::new(Lines::new(Arc::new(b"\"x0\"\n\"a1\"\n".to_vec()), 0, None));
+    let container = Arc::clone(&lines) as Arc<dyn Container>;
+    container.index(&Cancel::new()).expect("it reads");
+    let mut world = World::new(&container);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = Arc::new(Notes::default());
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    test.take();
+    test.shut();
+    let second = follow(&first, &world.act([Act::Set(0, b"\"a\"".to_vec())]));
+    drop(first);
+    test.wait_for_one();
+    grow(&lines, b"\"x0\"\n\"a1\"\n\"x2\"\n".to_vec());
+    passes.grown(&container);
+    test.open();
+    container.index(&Cancel::new()).expect("it reads");
+    world.look_again();
+    assert_model(&second, &world, &Notes::default());
+    assert_eq!(listed(&second, &world), [(0, true), (2, false)]);
+    assert_eq!(test.take(), ["\"a\"", "\"a\"", "\"a1\"", "\"x2\""]);
+}
+
 #[test]
 fn two_views_share_a_pass() {
     let (cut, _) = file(80, |number| number.is_multiple_of(4));
@@ -1207,6 +1280,96 @@ fn new_records_are_not_tested_twice() {
     assert_eq!(numbers(&count), (98, 107, Some(107)));
     assert_eq!(count.density.iter().sum::<u64>(), 98);
     assert_eq!(test.take(), ["\"other\""]);
+}
+
+/// The same with the list of changes in the place of the map: single changes, undo, redo and
+/// a discard, over lines of which one is longer than a chunk.
+#[test]
+fn the_list_of_changes_leads_a_view() {
+    let line = |number: usize| {
+        let filler = if number == 900 { 5 << 20 } else { 2_000 };
+        let letter = if number.is_multiple_of(3) { "x" } else { "a" };
+        let filler = "-".repeat(filler);
+        format!("{{\"k\":\"{letter}\",\"n\":{number},\"long\":\"{filler}\"}}\n")
+    };
+    let bytes = (0..2_500).map(line).collect::<String>().into_bytes();
+    let file: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(bytes), 0, None));
+    file.index(&Cancel::new()).expect("it reads");
+    assert!(file.chunks().known > 2);
+    let place = changes::Place {
+        path: ContainerPath::File,
+        container: Arc::clone(&file),
+    };
+    let starts: Vec<u64> = all_records(&*file).iter().map(|one| one.start).collect();
+    let mut list = Changes::new(Arc::clone(&file), FileKind::Jsonl);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 3);
+    let test = ByCondition::of("k == \"x\"");
+    let question = |rev, laid| Question {
+        name: "the test",
+        test: Arc::clone(&test),
+        laid,
+        rev,
+        focus: 0,
+    };
+    let news = || Arc::new(|| ()) as Arc<dyn Fn() + Send + Sync>;
+    let laid = list.overlay().over(&place);
+    let mut view = passes.open_over(&file, question(0, laid), news());
+    wait_until_done(&view);
+    let set = |text: &str| NewChange::Set {
+        path: vec![PathStep::Key("k".to_owned())],
+        text: format!("\"{text}\""),
+    };
+    let mut steps = Vec::new();
+    // The records around the long one, and the ones at the ends.
+    for (at, number) in [899, 900, 901, 0, 2_499, 1_700, 902]
+        .into_iter()
+        .enumerate()
+    {
+        let new = [set("x"), set("a"), NewChange::Delete, NewChange::Duplicate];
+        let insert = NewChange::Insert {
+            text: "{\"k\":\"x\"}".to_owned(),
+        };
+        steps.extend([(number, new[at % 4].clone()), (number + 3, insert)]);
+        steps.push((number + 1, new[(at + 1) % 4].clone()));
+    }
+    let mut steps: Vec<Step> = steps
+        .into_iter()
+        .map(|(number, change)| Step::Add {
+            at: place.clone(),
+            record: Some(RecordId::File(starts[number % starts.len()])),
+            change,
+        })
+        .collect();
+    steps.extend([Step::Undo, Step::Undo, Step::Redo, Step::Revert(3)]);
+    steps.extend([Step::Discard, Step::Undo, Step::Redo]);
+    let mut refused = 0;
+    for (step, rev) in steps.into_iter().zip(1..) {
+        let before = list.overlay();
+        let is_settled = matches!(step, Step::Discard);
+        match list.prepare(step, &Cancel::new()) {
+            Ok(prepared) => drop(list.apply(prepared)),
+            // A record that was deleted is not edited.
+            Err(_) => refused += 1,
+        }
+        let now = list.overlay();
+        let differs = now.differs_from(&before, &place);
+        let laid = now.over(&place);
+        view = view.after_change(Arc::clone(&laid), differs, rev, is_settled, news());
+        let found = wait_until_done(&view);
+        let fresh = Passes::new();
+        let _workers = workers(&fresh, 3);
+        let scratch = fresh.open_over(&file, question(rev, laid), news());
+        let expected = wait_until_done(&scratch);
+        let expected = Count {
+            elapsed: found.elapsed,
+            ..expected
+        };
+        assert_eq!(found, expected, "after step {rev}");
+        let set = view.freeze().expect("the count is done");
+        assert_eq!(Some(set), scratch.freeze());
+    }
+    assert!(refused < 4, "{refused} steps were refused");
 }
 
 // ------------------------------------------------------------ 3. frozen sets

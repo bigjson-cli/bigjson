@@ -258,6 +258,75 @@ fn what_was_stopped_goes_on_later() {
     assert_eq!(listed, shown.listed);
 }
 
+/// The filter is applied again, and the next change comes before anybody has looked: what is
+/// kept begins with the moment at which it was applied, for new records too.
+#[test]
+fn new_records_are_kept_from_when_the_filter_was_applied() {
+    let (_, mut world) = hundred_chunks();
+    let passes = Passes::new();
+    let test = starts_with_x();
+    let insert = |text: &[u8]| Act::Insert(None, text.to_vec());
+    world.act([insert(b"x"), insert(b"x"), insert(b"a")]);
+    let first = open_over(&passes, &world, &test);
+    let ids: Vec<RecordId> = world.state.new.iter().map(|new| new.id).collect();
+    let second = {
+        // Nobody works for the passes yet, so this thread tests them.
+        let second = follow(&first, &world.act([Act::SetNew(0, b"a".to_vec())]));
+        assert_eq!(new_rows(&second), [(ids[0], true), (ids[1], false)]);
+        let _workers = workers(&passes, 1);
+        wait_until_done(&second);
+        second
+    };
+    // The threads are gone.
+    passes.state().is_stopped = false;
+    let again = open_over(&passes, &world, &test);
+    assert_eq!(new_rows(&again), [(ids[1], false)]);
+    let change = world.act([Act::SetNew(1, b"a".to_vec()), Act::SetNew(2, b"x".to_vec())]);
+    let views = [second, again].map(|view| follow(&view, &change));
+    let kept = |view| {
+        let rows = new_rows(view);
+        rows.iter().map(|one| one.0).collect::<Vec<_>>()
+    };
+    assert_eq!(kept(&views[0]), ids);
+    assert_eq!(kept(&views[1]), ids[1..]);
+    let _workers = workers(&passes, 1);
+    for (view, expected) in views.iter().zip([&ids[..], &ids[1..]]) {
+        wait_until_done(view);
+        assert_eq!(kept(view), expected);
+    }
+}
+
+/// Two passes have the same chunks, and the cells of the marks grow in one of them.
+#[test]
+fn marks_get_coarser_in_one_pass_alone() {
+    let all = 8 * 2_100;
+    let file = lines(numbered(2_100, |number| number < 16_000));
+    file.index(&Cancel::new()).expect("it reads");
+    let mut world = World::new(&dynamic(&file));
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = starts_with_x();
+    let first = open_over(&passes, &world, &test);
+    let before = wait_until_done(&first);
+    let second = follow(
+        &first,
+        &world.act((16_000..all).map(|number| set(number, true))),
+    );
+    let count = wait_until_done(&second);
+    assert_eq!((before.matched, count.matched), (16_000, all as u64));
+    assert_eq!(count.density.iter().sum::<u64>(), all as u64);
+    assert_eq!(first.count().density, before.density);
+    assert_sound(&passes);
+    let state = passes.state();
+    let spots = state.passes.values().map(|pass| {
+        let spots = pass.densities().map(|density| density.spots().len());
+        spots.sum::<usize>()
+    });
+    let spots: Vec<usize> = spots.collect();
+    assert_eq!(spots[0], 16_000);
+    assert!(spots[1] <= super::density::SPOTS_MAX, "{spots:?}");
+}
+
 /// The container panics while the passes look at what a thread has found out about a
 /// change. That pass has failed, and no other one.
 #[test]

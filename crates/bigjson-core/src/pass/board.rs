@@ -300,7 +300,6 @@ impl Board {
             _ => Broken::Few(broken.finish(records).from(0).collect()),
         };
         once.leave_out(&matches);
-        once.leave_out(&struck);
         let changed = (deleted.count() > 0 || once.count() > 0).then(|| {
             let has_kept = once.count() > 0;
             let mut hidden = once.clone();

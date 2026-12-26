@@ -573,7 +573,10 @@ impl Filtered {
             Count {
                 matched: tally.matched + of_new(|new| new.matched),
                 // Until a change is looked at, these are the records from before it.
-                checked: checked.min(total.unwrap_or(checked)),
+                checked: match total {
+                    Some(total) if !done => checked.min(total),
+                    _ => checked,
+                },
                 total,
                 share,
                 done,
