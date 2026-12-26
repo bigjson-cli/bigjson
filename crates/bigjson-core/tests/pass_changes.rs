@@ -913,6 +913,30 @@ fn a_bulk_change_reads_its_set() {
     assert_eq!(test.take().len(), 800);
 }
 
+/// An export wants every chunk, and what searches want goes before a count. An edit does not
+/// wait for its end.
+#[test]
+fn an_edit_does_not_wait_for_an_export() {
+    let (cut, _) = file(800, |number| number == 0);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let view = open_over(&passes, &world, &Arc::new(Notes::default()));
+    wait_until_done(&view);
+    let slow = Arc::new(Notes::default());
+    slow.shut();
+    let (container, news) = (&world.container, Arc::new(|| ()));
+    let other = passes.open(container, "slow", slow.clone(), 0, 0, news);
+    let _export = other.in_order();
+    slow.wait_for_one();
+    let view = follow(&view, &world.act([set(1, true)]));
+    // The end of the chunk that the only thread has in work, and no more.
+    slow.let_through(IN_A_CHUNK);
+    assert_eq!(wait_until_done(&view).matched, 2);
+    assert_eq!(other.count().checked, 8);
+    slow.open();
+}
+
 /// One thread catches up with a small change. With a large one all of them have work.
 #[test]
 fn a_bulk_change_is_work_for_all_threads() {
