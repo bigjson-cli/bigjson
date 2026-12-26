@@ -1,7 +1,9 @@
 // The bar above the records: the breadcrumb, how deep records open, colours and
 // wrap.
-import { $, h } from './dom.ts';
+import { $ } from './dom.ts';
+import { h } from './doors.ts';
 import type { Session } from './session.ts';
+import { data } from './text.ts';
 
 export function mountViewbar(session: Session): void {
   const crumbs = $('crumbs');
@@ -19,9 +21,14 @@ export function mountViewbar(session: Session): void {
     crumbs.replaceChildren(
       ...steps.flatMap(({ label, path }, index) => {
         const isHere = index === steps.length - 1;
-        const button = h('button', { type: 'button', onclick: () => isHere || session.zoomTo(path) }, label);
+        const button = h(
+          'button',
+          { type: 'button', onclick: () => isHere || session.zoomTo(path) },
+          data(label),
+        );
         if (isHere) button.setAttribute('aria-current', 'true');
-        return index === 0 ? [button] : [h('span', {}, '›'), button];
+        // not a text: the sign between two steps of a path
+        return index === 0 ? [button] : [h('span', {}, data('›')), button];
       }),
     );
     if (hadFocus) crumbs.querySelector<HTMLElement>('[aria-current]')?.focus();
