@@ -64,3 +64,12 @@ With a script and a server in the test:
 - [x] Break each guard once and see a test fail
 - [x] All checks of "Global Constraints", contract and end-to-end tests in Chromium
 - [x] Push once, report
+
+## After the review of pull request 131
+
+- [x] The time of a message is noted by a thread that does nothing but read; another one parses. `a_message_is_not_late_behind_another`, `the_clock_begins_before_the_program`
+- [x] `start` refuses an empty `data` (`a_folder_without_a_name_is_no_start`) and, on Linux, a wrapper (`a_wrapper_is_no_start`, `the_program_itself_is_started`). The tests with a script use `start_script`, which is there in tests only
+- [x] The seam changes: `forget_peak` returns `bool` (`a_peak_that_is_not_forgotten_is_told`)
+- [x] `drop_from_memory` answers whether the file really comes from the disk, by what the system counts for the thread: `fincore` is not on every machine. `a_file_that_stays_in_memory_is_told`
+- [x] `a_connection_may_be_silent_for_any_time`: no time limit is left on the connection
+- [x] `docs/measurements/README.md`: what is not built yet, a folder of its own and the right process for 100 GB, runs that are not answered from memory

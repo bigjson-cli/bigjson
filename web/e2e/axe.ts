@@ -23,7 +23,7 @@ const source = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe
  * best practices. It is put in with `page.evaluate`, which the security policy of the
  * page does not see, so the policy stays on.
  *
- * With a modal dialog open, axe cannot tell the colours behind it: contrast is then the
+ * With a modal dialog open, axe cannot tell the colors behind it: contrast is then the
  * business of `test/contrast.test.ts`. In general it tells only what it is sure of.
  */
 export async function findings(page: Page): Promise<Finding[]> {
