@@ -33,7 +33,6 @@ pub(super) struct System {
     /// Opens a file as if to append to it.
     pub open_to_append: fn(&Path) -> io::Result<File>,
     /// Gives a file this owner, if one is named, and this group.
-    #[cfg_attr(not(unix), expect(dead_code))]
     pub give_owner: fn(&File, Option<u32>, u32) -> io::Result<()>,
     /// Takes the lock of a file, without waiting for it.
     #[cfg_attr(not(unix), expect(dead_code))]
@@ -327,6 +326,32 @@ impl<'a> Target<'a> {
         old.map_or(Ok(()), |old| {
             temporary.0.own.take_bits_of(old, self.system.give_owner)
         })
+    }
+
+    /// Takes from a new file, which replaces none, what `old` gives its own group only. The
+    /// rest was taken when it was [made](Self::closed_like).
+    #[cfg(unix)]
+    pub fn close_to_the_group(&self, temporary: &Temporary, old: &Metadata) -> io::Result<()> {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        if self.old.is_some() {
+            return Ok(());
+        }
+        temporary.0.own.with(|file| {
+            let own = file.metadata()?;
+            if own.gid() == old.gid() {
+                return Ok(());
+            }
+            let bits = without_the_group(old.permissions().mode() & 0o777) | CLOSED;
+            let bits = own.permissions().mode() & bits;
+            file.set_permissions(fs::Permissions::from_mode(bits))
+        })
+    }
+
+    /// Windows has no such bits.
+    #[cfg(not(unix))]
+    pub fn close_to_the_group(&self, _temporary: &Temporary, _old: &Metadata) -> io::Result<()> {
+        Ok(())
     }
 
     /// Gives the new file the permission bits of `old`. When root replaces the file of

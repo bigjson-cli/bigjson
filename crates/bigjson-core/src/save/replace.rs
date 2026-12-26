@@ -438,7 +438,8 @@ impl Work<'_> {
             if follows {
                 target.take_rights(temporary, &source.metadata()?)
             } else {
-                target.take_bits(temporary)
+                target.take_bits(temporary)?;
+                target.close_to_the_group(temporary, &source.metadata()?)
             }
         };
         let mut ready = new.bring_to_disk(rights, system.sync)?;

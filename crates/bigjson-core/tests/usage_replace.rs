@@ -2189,4 +2189,16 @@ fn a_new_file_is_no_more_open_than_the_old_one() {
         assert_eq!(mode(&target), 0o660);
         fs::remove_file(&target).expect("it is there");
     }
+    // The new file has the group of whoever saves. What the old one gives another group is
+    // not for this one.
+    fs::set_permissions(&place.path, fs::Permissions::from_mode(0o640)).expect("a mode");
+    if std::os::unix::fs::chown(&place.path, None, Some(2000)).is_err() {
+        eprintln!("left out: only root gives a file to any group");
+        return;
+    }
+    let target = place.at("b.jsonl");
+    asked! {}
+        .save_as(&target, false, &place.open())
+        .expect("it is saved");
+    assert_eq!(mode(&target), 0o600);
 }
