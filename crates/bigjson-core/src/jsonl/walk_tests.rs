@@ -12,9 +12,11 @@ use super::property_tests::{files, split};
 use super::test_sources::Watched;
 use super::{Lines, READ_BYTES, Sizes};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Record, Walk};
+use crate::container::{Chunk, Container, LongRecords, MOVED_BYTES, Record, Use, Walk};
 use crate::error::{Error, ErrorCode};
-use crate::limits::{MIB, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
+use crate::limits::{
+    KIB, LONG_RECORD_ABOVE_BYTES, MIB, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES,
+};
 use crate::record::RecordNumber;
 use crate::source::{Identity, ReadAt};
 
@@ -52,6 +54,7 @@ fn walk_with(lines: &Lines, chunk: &Chunk, cancel: &Cancel) -> Result<Vec<Seen>,
     let how = Walk {
         cancel,
         alone: &alone,
+        long: &LongRecords::default(),
     };
     let mut seen = Vec::new();
     let count = lines.walk(chunk, how, &mut |walked| {
@@ -363,9 +366,11 @@ fn a_very_large_line_is_not_read() {
     let how = Walk {
         cancel: &Cancel::new(),
         alone: &alone,
+        long: &LongRecords::default(),
     };
     let count = lines.walk(&chunk, how, &mut |walked| {
-        // What was read of it is gone again, so another thread may go on.
+        // What was read of it is gone again, so other threads may go on.
+        assert_eq!(how.long.taken(), 0);
         assert!(!is_held(&alone));
         assert_eq!(walked.text.is_none(), walked.position == 1);
         Ok(())
@@ -389,6 +394,39 @@ fn a_very_large_line_is_not_read() {
 }
 
 #[test]
+fn a_long_line_is_not_moved() {
+    let long = size(5 * MIB);
+    let mut bytes = vec![b'x'; long];
+    bytes.extend(b"\n2\n3\n");
+    let rest = "2\n3\n".len();
+    let lines = with_sizes(Arc::new(bytes), 0, 8 * MIB, 64 * KIB);
+    let chunk = lines.chunk(0).expect("it is known");
+    let alone = Mutex::new(());
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &alone,
+        long: &LongRecords::default(),
+    };
+    // How many bytes were moved until each line was handed out.
+    let mut moved = Vec::new();
+    MOVED_BYTES.set(0);
+    let count = lines.walk(&chunk, how, &mut |_| {
+        moved.push(MOVED_BYTES.get());
+        Ok(())
+    });
+    assert_eq!(count.expect("it reads"), 3);
+    assert_eq!(moved[0], 0, "the long line was moved while it was read");
+    assert!(moved[2] <= rest, "{moved:?}");
+
+    // What is moved is counted: a line that is cut by the end of a piece is.
+    let lines = with_sizes(Arc::new(b"123\n5678\n".to_vec()), 0, 64, 6);
+    MOVED_BYTES.set(0);
+    let seen = walk(&lines, 0);
+    assert_eq!(seen[1].text.as_deref(), Some(&b"5678"[..]));
+    assert_eq!(MOVED_BYTES.get(), 2);
+}
+
+#[test]
 fn the_limits_count_the_text_alone() {
     let limit = size(TESTED_RECORD_MAX_BYTES);
     for (text, ends, is_read) in [
@@ -406,6 +444,7 @@ fn the_limits_count_the_text_alone() {
         let how = Walk {
             cancel: &Cancel::new(),
             alone: &alone,
+            long: &LongRecords::default(),
         };
         let count = lines.walk(&chunk, how, &mut |walked| {
             assert_eq!(walked.record.text_end, Some(text as u64));
@@ -414,6 +453,108 @@ fn the_limits_count_the_text_alone() {
         });
         assert_eq!(count.expect("it reads"), 1);
         assert!(alone.try_lock().is_ok());
+    }
+}
+
+#[test]
+fn a_place_is_taken_for_the_last_line_alone() {
+    let border = size(LONG_RECORD_ABOVE_BYTES);
+    for (text, ends, places) in [
+        // The chunk goes on behind the first two.
+        (border - 10, &b"\n"[..], 0),
+        (border - 10, b"\r\n", 0),
+        (border, b"\n", 0),
+        (border, b"", 0),
+        // As long as the last byte can be one of the line.
+        (border, b"\r\n", 1),
+        (border + 1, b"\n", 1),
+        // Read to its end before anybody has to know.
+        (border + 1, b"", 0),
+        (border + 2, b"", 1),
+        (size(5 * MIB), b"\n", 1),
+    ] {
+        let mut bytes = vec![b'x'; text];
+        bytes.extend(ends);
+        bytes.extend(b"2\n3\n");
+        if ends.is_empty() {
+            bytes.truncate(text);
+        }
+        let lines = Lines::new(Arc::new(bytes), 0, None);
+        let chunk = lines.chunk(0).expect("it is known");
+        let how = Walk {
+            cancel: &Cancel::new(),
+            alone: &Mutex::new(()),
+            long: &LongRecords::default(),
+        };
+        let mut taken = Vec::new();
+        let count = lines.walk(&chunk, how, &mut |_| {
+            taken.push(how.long.taken());
+            Ok(())
+        });
+        assert_eq!(count.expect("it reads") as usize, taken.len());
+        assert_eq!(taken[0], places, "{text} {ends:?}");
+        // Whoever has a place never goes on with other lines.
+        assert_eq!(taken.len(), if text < border { 3 } else { 1 });
+        assert_eq!(how.long.taken(), 0);
+    }
+}
+
+/// The memory of a line is bounded: 4 MiB of one that is not known to be long, and then that
+/// of a place, which gets it back before others can have the place or the lock.
+#[test]
+fn each_line_has_its_memory() {
+    let part = size(LONG_RECORD_ABOVE_BYTES) + 1;
+    let (two, five, large) = (size(2 * MIB), size(5 * MIB), size(17 * MIB));
+    let before_alone = size(TESTED_ALONE_ABOVE_BYTES);
+    for (text, expected) in [
+        (size(MIB) / 2, vec![]),
+        (two, vec![(Use::Part, two + 2)]),
+        (five, vec![(Use::Part, part), (Use::Long, five + 2)]),
+        (
+            large,
+            vec![
+                (Use::Part, part),
+                (Use::Long, before_alone),
+                (Use::Large, large + 2),
+            ],
+        ),
+    ] {
+        let mut bytes = vec![b'x'; text];
+        bytes.extend(b"\r\n");
+        let lines = Lines::new(Arc::new(bytes), 0, None);
+        let chunk = lines.chunk(0).expect("it is known");
+        let (alone, long) = (Arc::new(Mutex::new(())), LongRecords::default());
+        let given: Arc<Mutex<Vec<(Use, usize)>>> = Arc::default();
+        let (lock, log) = (Arc::clone(&alone), Arc::clone(&given));
+        let before = move |usage: Use, bytes, room: &LongRecords| {
+            assert_eq!(room.taken(), usize::from(bytes >= part), "{usage:?}");
+            assert_eq!(
+                is_held(&lock),
+                bytes > before_alone - size(READ_BYTES),
+                "{usage:?}"
+            );
+            log.lock().expect("no panic").push((usage, bytes));
+        };
+        assert!(long.before_giving.0.set(Box::new(before)).is_ok());
+        let how = Walk {
+            cancel: &Cancel::new(),
+            alone: &alone,
+            long: &long,
+        };
+        let count = lines.walk(&chunk, how, &mut |walked| {
+            assert_eq!(walked.text.map(<[u8]>::len), Some(text));
+            Ok(())
+        });
+        assert_eq!(count.expect("it reads"), 1);
+        let given = given.lock().expect("no panic").clone();
+        let is_near = |((usage, bytes), (wanted, most)): (&(Use, usize), &(Use, usize))| {
+            usage == wanted && *bytes <= *most && *bytes + size(READ_BYTES) >= *most
+        };
+        assert_eq!(given.len(), expected.len(), "{text}: {given:?}");
+        assert!(
+            given.iter().zip(&expected).all(is_near),
+            "{text}: {given:?}"
+        );
     }
 }
 
@@ -439,6 +580,7 @@ fn large_lines_are_held_one_at_a_time() {
                 let how = Walk {
                     cancel: &Cancel::new(),
                     alone,
+                    long: &LongRecords::default(),
                 };
                 start.wait();
                 lines
@@ -494,6 +636,7 @@ fn a_walk_can_be_stopped() {
             let how = Walk {
                 cancel: &cancel,
                 alone: &alone,
+                long: &LongRecords::default(),
             };
             ended.send(lines.walk(&chunk, how, &mut |_| Ok(())))
         }
@@ -578,6 +721,7 @@ fn an_error_gives_the_chunk_back() {
     let how = Walk {
         cancel: &Cancel::new(),
         alone: &alone,
+        long: &LongRecords::default(),
     };
     let mut count = 0;
     let result = lines.walk(&chunk, how, &mut |_| {

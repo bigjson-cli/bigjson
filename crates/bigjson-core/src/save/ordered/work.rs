@@ -5,24 +5,25 @@ use std::sync::Mutex;
 
 use super::desk::{Desk, Done, PIECE_BYTES, Piece};
 use super::{Choice, Made, Maker};
-use crate::container::{Chunk, Container, Record, Walk, Walked};
+use crate::container::{Chunk, Container, LongRecords, Record, Walk, Walked};
 use crate::error::Error;
 use crate::kind::ContainerKind;
-use crate::limits::{CHUNK_BYTES, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
+use crate::limits::{CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
 use crate::pass::{
     Answered, Candidate, Filtered, PICKED_MAX, RecordTest, TestedChunk, guarded, has_bit, ones,
-    read_record,
+    read_into,
 };
 use crate::span::Span;
 use crate::truth::Truth;
 
-/// A walk can hold [`Walk::alone`] while a record of more than this is in memory. It takes
-/// the lock for a record above twice of it, and for one that may become as large.
-const MAY_BE_ALONE_ABOVE_BYTES: u64 = TESTED_ALONE_ABOVE_BYTES / 2;
+/// A walk can have a place among the long records ([`Walk::long`]), and with it
+/// [`Walk::alone`], while a record of this size is in memory. It takes the place for a
+/// longer one, and for one that may be longer until its line end was read.
+const MAY_BE_LONG_BYTES: u64 = LONG_RECORD_ABOVE_BYTES;
 
-/// A walk over lines keeps the lock until it ends. So the line that it took it for must be
-/// the last one of its chunk, or this thread would wait with the lock after it.
-const _: () = assert!(CHUNK_BYTES < MAY_BE_ALONE_ABOVE_BYTES);
+/// A walk over lines keeps its place until it ends. So the line that it took it for must be
+/// the last one of its chunk, or this thread would wait with the place after it.
+const _: () = assert!(CHUNK_BYTES <= MAY_BE_LONG_BYTES);
 
 /// What an allocation may have beyond the outputs in it when they are handed over: only
 /// their length is counted.
@@ -41,6 +42,10 @@ pub(super) struct Work<'a> {
     pub(super) desk: &'a Desk<'a>,
     /// Held while a large record is in memory.
     pub(super) alone: &'a Mutex<()>,
+    /// The room for long records.
+    pub(super) long: &'a LongRecords,
+    /// Whether there is only one thread.
+    pub(super) is_one_thread: bool,
 }
 
 /// The records of a chunk that are wanted.
@@ -83,6 +88,7 @@ struct Hand {
 impl Work<'_> {
     /// Makes the outputs of chunks until none is left, or until the export ends.
     pub(super) fn run(&self) {
+        let _awake = self.long.stay_awake();
         loop {
             match guarded(|| self.next_chunk()) {
                 Some(Ok(true)) => {}
@@ -104,7 +110,7 @@ impl Work<'_> {
 
     /// `false`: there was none left.
     fn next_chunk(&self) -> Result<bool, Error> {
-        let Some(index) = self.desk.take()? else {
+        let Some(index) = self.wait(|| self.desk.take())? else {
             return Ok(false);
         };
         let Some(chunk) = self.wait_for(index)? else {
@@ -164,10 +170,22 @@ impl Work<'_> {
         }
     }
 
+    /// Waits for the writer. The reader of an export can stop for hours, so when all threads
+    /// wait, the memory of the long records goes. A thread without others waits after each
+    /// chunk, mostly for a moment, and keeps its own: a piece of each kind at most.
+    fn wait<T>(&self, wait: impl FnOnce() -> T) -> T {
+        if self.is_one_thread {
+            wait()
+        } else {
+            self.long.rest(wait)
+        }
+    }
+
     fn how(&self) -> Walk<'_> {
         Walk {
             cancel: self.desk.stop(),
             alone: self.alone,
+            long: self.long,
         }
     }
 
@@ -289,15 +307,10 @@ impl Work<'_> {
                 self.make(record, position, None, None, asked, hand)?;
                 continue;
             }
-            let is_large = span.len() > TESTED_ALONE_ABOVE_BYTES;
-            let alone = is_large.then(|| self.how().hold_alone()).transpose()?;
-            read_record(&*bytes, span, &mut buffer, self.desk.stop())?;
-            self.make(record, position, None, Some(&buffer), asked, hand)?;
-            if is_large {
-                // The memory goes before others may take as much.
-                buffer = Vec::new();
-            }
-            drop(alone);
+            let mut held = self.how().hold_for(span.len())?;
+            let text = held.memory(&mut buffer, span.range().len());
+            read_into(&*bytes, span.start, text, self.desk.stop())?;
+            self.make(record, position, None, Some(text), asked, hand)?;
         }
         Ok(true)
     }
@@ -329,13 +342,14 @@ impl Work<'_> {
                 if asked == Asked::Skip {
                     return Ok(());
                 }
-                // With a large record in memory this thread can hold the lock that the
+                // With a long record in memory this thread can have the place that the
                 // first chunk waits for. So it must not wait for the first chunk now.
-                // Also when it has no text: a line slightly above the limit was read.
-                let is_large = record
-                    .text()
-                    .is_none_or(|text| text.len() > MAY_BE_ALONE_ABOVE_BYTES);
-                if hand.is_full && is_large && !self.desk.is_first(hand.chunk) {
+                // Also when it has no text: a line slightly above the limit was read, and so
+                // was the name of a member.
+                let may_be_long = record
+                    .bytes()
+                    .is_none_or(|bytes| bytes >= MAY_BE_LONG_BYTES);
+                if hand.is_full && may_be_long && !self.desk.is_first(hand.chunk) {
                     goes_on_at = Some(position);
                     return Err(Error::Cancelled);
                 }
@@ -346,14 +360,14 @@ impl Work<'_> {
                 return walked;
             };
             // Once for a chunk at most: the first one does not come here.
-            self.desk.wait_until_first(hand.chunk)?;
+            self.wait(|| self.desk.wait_until_first(hand.chunk))?;
             from = position;
         }
     }
 
     fn wait_if_full(&self, hand: &mut Hand) -> Result<(), Error> {
         if hand.is_full {
-            self.desk.wait_for_room(hand.chunk)?;
+            self.wait(|| self.desk.wait_for_room(hand.chunk))?;
             hand.is_full = false;
         }
         Ok(())

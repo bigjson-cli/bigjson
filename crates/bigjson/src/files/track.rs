@@ -926,6 +926,7 @@ mod tests {
         let how = Walk {
             cancel: &cancel,
             alone: &alone,
+            long: &bigjson_core::container::LongRecords::default(),
         };
         let mut walked = Vec::new();
         let count = track.walk(&chunk, how, &mut |found| {
