@@ -45,8 +45,7 @@ named, as the program does after pull request 119.
 `is used by keyboard alone`, `fits a narrow window`; `web/e2e/safety.spec.ts`: `names in a preview are text`;
 `web/e2e/keys.spec.ts`: `Ctrl Enter`. Inputs and results are those of the plan.
 
-Small faults of the page, test first, each its own commit: the preview shows no mark for "For Excel";
-`forgetRefusal` and `showControls()` in `web/src/bulk.ts` have parts without a test; the scroller test that runs near
+Small faults of the page, test first, each its own commit: `forgetRefusal` and `showControls()` in `web/src/bulk.ts` have parts without a test; the scroller test that runs near
 its limit; "Start from the fields" is found by its label; the comments on `failed` in
 `crates/bigjson/src/protocol/changes.rs`, with `cargo protocol-types`, after `main` was merged.
 
@@ -69,3 +68,11 @@ without a query, and what the command does today in the cases that wait for the 
   library knows, the reader is written in the test.
 - The steps of the demo are checked against the table of the core, which holds each of them to its exact number: who
   changes a charge there sees at once that the demo has to follow.
+- The preview still shows nothing for "For Excel": the mark cannot be seen, and a sentence about it would be a new one
+  that the UI reference does not have.
+- `every operation costs what it costs in the program` leaves out patterns altogether: the engine of the browser can take
+  for ever for one that the program does at once.
+- `a record breaks the limit of work in both at once` puts an operation that takes few steps beside one that takes many:
+  so there are some 1,000 rounds, and one KiB that is not counted still shows.
+- The demo knows `$key` in filters, too, and the fields of a document with an object at its top for the filter bar: the
+  program does both, and a view of such a document cannot be compared without them.
