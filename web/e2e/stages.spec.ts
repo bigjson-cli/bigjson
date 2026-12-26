@@ -29,7 +29,7 @@ import {
   test,
   zoomIntoOrders,
 } from './page.ts';
-import { generate, large, type Program } from './program.ts';
+import { generate, large, type Program, type StartOptions } from './program.ts';
 
 /** With all levels, five services, and two broken lines. */
 const events = () => generate('events.jsonl', { records: 2_000 });
@@ -506,49 +506,68 @@ const treesOnDisk = (program: Program): number => {
   return places.filter(({ stages }) => stages).length;
 };
 
-test('finds the stages for which a message had no room', async ({ page, run }, testInfo) => {
-  const path = testInfo.outputPath('lists.json');
+/**
+ * Another connection, which only asks: one request after the other. Gives the lists of which
+ * the server told it no filter of a stage.
+ */
+const askBeside = (page: Page, requests: object[]): Promise<string[]> =>
+  page.evaluate(async (requests) => {
+    const socket = new WebSocket(`ws://${location.host}/ws`);
+    await new Promise((resolve) => socket.addEventListener('open', resolve, { once: true }));
+    const ask = (id: number, request: object) =>
+      new Promise<unknown>((resolve, reject) => {
+        const listen = ({ data }: MessageEvent) => {
+          const answer = JSON.parse(String(data));
+          if (answer.re !== id) return;
+          socket.removeEventListener('message', listen);
+          if (answer.ev) reject(new Error(answer.message));
+          else resolve(answer);
+        };
+        socket.addEventListener('message', listen);
+        socket.send(JSON.stringify({ id, ...request }));
+      });
+    type Place = { container: unknown[]; stages?: { text: string }[] };
+    const hello = (await ask(0, { op: 'hello' })) as { session: { view: { places: Place[] } } };
+    for (const [at, request] of requests.entries()) await ask(at + 1, request);
+    socket.close();
+    const untold = hello.session.view.places.filter(({ stages }) => stages?.every(({ text }) => text === ''));
+    return untold.map(({ container }) => String(container[0]));
+  }, requests);
+
+/**
+ * A new start with nine lists whose trees are together too large for a message. The page shows
+ * `l0`. The lists `l6`, `l7` and `l8` were left at their first stage, with a filter in the bar.
+ */
+async function withoutTexts(
+  page: Page,
+  run: (options: Partial<StartOptions>) => Promise<Program>,
+  path: string,
+) {
   const names = Array.from({ length: 9 }, (_, at) => `l${at}`);
   const text = JSON.stringify(Object.fromEntries(names.map((name) => [name, [1, 2]])));
   writeFileSync(path, text);
   const first = await run({ args: IN_SESSION, files: [path] });
   await openPage(page, first);
   const lists = names.map((name) => String(text.indexOf(`"${name}"`)));
-  // 1 MiB each, of blanks that take six bytes in a message: nobody types that.
-  await page.evaluate(async (lists) => {
-    const socket = new WebSocket(`ws://${location.host}/ws`);
-    await new Promise((resolve) => socket.addEventListener('open', resolve, { once: true }));
-    for (const [id, list] of lists.entries()) {
-      const answered = new Promise<void>((resolve, reject) => {
-        const listen = ({ data }: MessageEvent) => {
-          const { re, ev, message } = JSON.parse(String(data));
-          if (re !== id) return;
-          socket.removeEventListener('message', listen);
-          if (ev) reject(new Error(message));
-          else resolve();
-        };
-        socket.addEventListener('message', listen);
-      });
-      const change = { kind: 'add', text: `. >${'\v'.repeat(1024 * 1024 - 100)}1` };
-      socket.send(JSON.stringify({ id, op: 'stages.change', file: 1, container: [list], change }));
-      await answered;
-    }
-    socket.close();
-  }, lists);
-  // At a stage of the last list, with a filter in the bar; then somewhere else.
-  await zoomInto(page, 'l8');
-  await stages(page).last().click();
-  await expect(rows(page)).toHaveCount(1);
-  await filterBy(page, '$line > 0');
-  await expect(page.locator('#st-count')).toContainText('1 match');
-  await page.locator('#viewport').focus();
-  await page.keyboard.press('Backspace');
-  await zoomInto(page, 'l0');
-  const last = () => {
-    const places = savedSessions(first).get('work')?.view.places as { filter?: string; stage?: number }[];
-    return places?.filter(({ filter, stage }) => filter === '$line > 0' && stage === 1).length;
+  const change = (name: string, change: object) => {
+    const container = [lists[names.indexOf(name)]];
+    return { op: 'stages.change', file: 1, container, change };
   };
-  await expect.poll(last).toBe(1);
+  // 1 MiB each, of blanks that take six bytes in a message: nobody types that.
+  const large = `. >${'\v'.repeat(1024 * 1024 - 100)}1`;
+  // As a page saves it whose tree has no room either.
+  const stage = { id: 1, text: '', fraction: 0.5 };
+  const places = names.map((_, at) => ({
+    ...{ file: path, container: [lists[at]], fraction: 0, stages: [stage] },
+    ...(at >= 6 && { filter: '$line > 0', stage: 1 }),
+  }));
+  await askBeside(page, [
+    ...names.map((name) => change(name, { kind: 'add', text: large })),
+    { op: 'session.save', view: { active: path, places } },
+  ]);
+  const placesOf = (program: Program) =>
+    savedSessions(program).get('work')?.view.places as { container: unknown[]; stage?: number }[];
+  await expect.poll(() => placesOf(first)?.map(({ stage }) => stage)).toEqual([...Array(6), 1, 1, 1]);
   expect(treesOnDisk(first)).toBe(9);
   await first.stop();
 
@@ -556,22 +575,78 @@ test('finds the stages for which a message had no room', async ({ page, run }, t
   await page.goto(second.url);
   await expect(page.locator('#crumbs button')).toHaveCount(2);
   await expect(stages(page)).toHaveCount(2);
-  // The oldest ones came without their filters.
-  await page.locator('#viewport').focus();
-  await page.keyboard.press('Backspace');
+  // The oldest ones come without their filters.
+  expect((await askBeside(page, [])).toSorted()).toEqual(lists.slice(6).toSorted());
+  const leave = async () => {
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('Backspace');
+    await expect(page.locator('#crumbs button')).toHaveCount(1);
+  };
+  return {
+    second,
+    change,
+    leave,
+    onScreen: () => placesOf(second)?.[0]?.container,
+    pathOf: (name: string) => [lists[names.indexOf(name)]],
+  };
+}
+
+test('finds the stages for which a message had no room', async ({ page, run }, testInfo) => {
+  const { second, leave, onScreen, pathOf } = await withoutTexts(
+    page,
+    run,
+    testInfo.outputPath('lists.json'),
+  );
+  await leave();
   await zoomInto(page, 'l8');
   await expect(stages(page)).toHaveCount(2);
   await expect(stages(page).last()).toHaveAttribute('aria-current', 'true');
   await expect(query(page)).toHaveValue('$line > 0');
   await expect(rows(page)).toHaveCount(1);
-  await expect
-    .poll(() => {
-      const places = savedSessions(second).get('work')?.view.places as { container: unknown[] }[];
-      return places[0]?.container;
-    })
-    .toEqual([lists[8]]);
+  await expect.poll(onScreen).toEqual(pathOf('l8'));
   expect(treesOnDisk(second)).toBe(9);
   await expect(page.locator('.toast')).toHaveCount(0);
+});
+
+test('follows what another tab does with stages for which a message had no room', async ({
+  page,
+  run,
+}, testInfo) => {
+  const { change, leave } = await withoutTexts(page, run, testInfo.outputPath('lists.json'));
+  await askBeside(page, [
+    change('l8', { kind: 'delete', stage: 1 }),
+    change('l7', { kind: 'edit', stage: 1, text: '. == 2' }),
+    change('l7', { kind: 'add', text: '. == 1' }),
+    change('l7', { kind: 'delete', stage: 2 }),
+    change('l6', { kind: 'rename', stage: 1, name: 'all of them' }),
+  ]);
+  await expect(page.locator('.toast')).toHaveCount(0);
+  // The stage that was edited, and the one that was renamed, are shown as they were left.
+  for (const [name, label] of [
+    ['l7', '. == 2'],
+    ['l6', 'all of them'],
+  ] as const) {
+    await leave();
+    await zoomInto(page, name);
+    await expect(shown(page)).toHaveText(label);
+    await expect(stages(page)).toHaveCount(2);
+    await expect(query(page)).toHaveValue('$line > 0');
+    await expect(rows(page)).toHaveCount(1);
+  }
+  await expect(page.locator('.toast')).toHaveCount(0);
+
+  // The one that is gone: all records, and the filter is not applied.
+  await leave();
+  await zoomInto(page, 'l8');
+  await expect(toast(page, 'The stage that was shown here was deleted in another tab')).toBeVisible();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(query(page)).toHaveValue('$line > 0');
+  await expect(tree(page)).toHaveCount(0);
+  await query(page).fill('. > 1');
+  await nextStage(page).click();
+  await expect(shown(page)).toHaveText('. > 1');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(query(page)).toHaveValue('');
 });
 
 test('comes back to a list that the index has not reached', async ({ page, run }, testInfo) => {

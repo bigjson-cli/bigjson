@@ -162,6 +162,8 @@ export class TabPlace implements Place {
    * each was left. The tree is asked for before the first view is opened. `null`: it is `stages`.
    */
   outline: readonly SessionStage[] | null = null;
+  /** That its stage is gone, until somebody looks at the place. */
+  untold: string | null = null;
   /** The view that is wanted, when the index of the file had not come to this list. */
   waiting: { readonly text: string; readonly stage: Shown } | null = null;
   /** It was asked for again when the index had come to it. Only the end can bring news then. */

@@ -1363,7 +1363,7 @@ The tree is the same in all tabs, and each has its own stage on the screen. A st
 
 ### Words that are not above
 
-`Stages` · `N more stages` (label of the `…` in the chain) · `The tree of stages` · `Make the filter a stage` · `Apply and make it a stage` (shortcuts dialog) · `Rename the stage` · `Name` · `Without a name it is shown by its filter` · `Cancel` · `Rename` · `Delete LABEL?` · `The stage below it is deleted too. The file stays as it is.` · `The N stages below it are deleted too. The file stays as it is.` · `Delete`. As toasts: `The stage LABEL was deleted in another tab` · `The filter of this stage was changed in another tab` · `The stages of this list are gone: the file has changed.` · `This stage is no longer there` · `The session has no room for the stages of N lists in FILE. They are gone when you close the file, leave the session or end bigjson.`
+`Stages` · `N more stages` (label of the `…` in the chain) · `The tree of stages` · `Make the filter a stage` · `Apply and make it a stage` (shortcuts dialog) · `Rename the stage` · `Name` · `Without a name it is shown by its filter` · `Cancel` · `Rename` · `Delete LABEL?` · `The stage below it is deleted too. The file stays as it is.` · `The N stages below it are deleted too. The file stays as it is.` · `Delete`. As toasts: `The stage LABEL was deleted in another tab` · `The stage that was shown here was deleted in another tab` (when the page was not told its label) · `The filter of this stage was changed in another tab` · `The stages of this list are gone: the file has changed.` · `This stage is no longer there` · `The session has no room for the stages of N lists in FILE. They are gone when you close the file, leave the session or end bigjson.`
 
 ### Roles
 

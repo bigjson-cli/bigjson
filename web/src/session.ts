@@ -33,7 +33,6 @@ import type {
   SessionId,
   SessionListAnswer,
   SessionOpenAnswer,
-  Stage,
   StorageGetAnswer,
   StorageKind,
   Theme,
@@ -273,7 +272,7 @@ export class Session {
     client.on('session.updated', ({ session }) => this.#takeSession(session));
     client.on('stages.updated', ({ file, container, stages }) => {
       const place = this.#fileOf(file)?.knownPlace(container);
-      if (place?.outline) this.#takeStages(place, stages);
+      if (place?.outline) this.stages.takeFirst(place, stages, 'event');
       else if (place) this.stages.take(place, stages);
     });
     client.on('index.progress', (event) => this.#indexed(event));
@@ -1003,7 +1002,7 @@ export class Session {
     // With an outline, the tree comes before the view.
     if (!place.outline) void this.stages.load(place);
     if (place.windows) {
-      this.#tellPartGone();
+      this.#tellGone();
       // It goes on when the user comes back, unless a newer filter is on its way.
       if (place.count?.cancelled && !place.opening) void this.#open(place);
     } else if (!place.opening) {
@@ -1051,15 +1050,18 @@ export class Session {
     }, SLOW_OPENING);
     if (place.outline) {
       const isThere = await this.#fetchStages(place, isWanted);
-      const isGone = stage !== null && !place.stages.some(({ id }) => id === stage);
-      if (!isThere || isGone) clearTimeout(slow);
-      if (!isThere) return false;
-      if (isGone) {
-        // Another tab has deleted it since the page was told of it.
-        const typed = place.draft === text ? '' : place.draft;
-        Object.assign(place, { stage: null, filter: null, draft: typed, anchor: null, fraction: 0 });
-        return this.#open(place, '');
+      if (!isThere) {
+        clearTimeout(slow);
+        return false;
       }
+    }
+    if (stage !== null && !place.stages.some(({ id }) => id === stage)) {
+      // It was deleted while the tree, or the index, was on its way. The place has left it, and
+      // the text was a filter in it: it stays in the bar, and the user is told of the stage.
+      clearTimeout(slow);
+      this.#wishes.delete(place);
+      await this.#open(place, '', { stage: place.stage });
+      return false;
     }
     const within = chainOf(place.stages, stage);
     const isFiltered = text !== '' || within.length > 0;
@@ -1125,7 +1127,7 @@ export class Session {
       this.emit('filter');
       this.emit('count');
       this.emit('stages');
-      this.#tellPartGone();
+      this.#tellGone();
     });
     return true;
   }
@@ -1139,20 +1141,12 @@ export class Session {
     try {
       const { stages } = await this.client.request('stages.get', fields);
       // An event was faster, and has the newer tree.
-      if (place.outline) this.#takeStages(place, stages);
+      if (place.outline) this.stages.takeFirst(place, stages, 'question');
       return isWanted();
     } catch (error) {
       if (isWanted()) this.#openFailed(place, place.filter?.text ?? '', asError(error));
       return false;
     }
-  }
-
-  /** In the place of an outline. */
-  #takeStages(place: TabPlace, stages: readonly Stage[]): void {
-    place.outline = null;
-    place.areStagesKnown = true;
-    place.stages = stages;
-    if (place === this.#place) this.emit('stages');
   }
 
   /** The first count, or a fault, can come before the answer was read. */
@@ -1237,7 +1231,7 @@ export class Session {
         if (isOnScreen) {
           this.#view.show(place);
           this.emit('place');
-          this.#tellPartGone();
+          this.#tellGone();
         }
       } else if (isOnScreen) {
         this.#tellError(error);
@@ -1610,7 +1604,11 @@ export class Session {
     });
   }
 
-  #tellPartGone(): void {
+  /** What the user has to know of the place on the screen, when there is something to see. */
+  #tellGone(): void {
+    const place = this.#place;
+    if (place?.untold) this.tell(place.untold);
+    if (place) place.untold = null;
     if (!this.#isPartGone) return;
     this.#isPartGone = false;
     this.tell(PART_GONE);

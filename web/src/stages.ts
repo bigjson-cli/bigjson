@@ -128,6 +128,8 @@ export function labelOf(stages: readonly Stage[], stage: Stage, isInTree = false
 }
 
 const STAGE_GONE = 'This stage is no longer there';
+/** Nobody knows its label: the message had no room for it. */
+const SHOWN_GONE = 'The stage that was shown here was deleted in another tab';
 const EDITED_ELSEWHERE = 'The filter of this stage was changed in another tab';
 const FILE_CHANGED = 'The stages of this list are gone: the file has changed.';
 /** While a filter of the user is on its way, it is looked for its end so many milliseconds apart. */
@@ -218,6 +220,22 @@ export class Stages {
   /** Takes a tree of the server. The stage on the screen follows when it has changed. */
   take(place: TabPlace, stages: readonly Stage[]): void {
     void this.#take(place, stages, 'event');
+  }
+
+  /**
+   * Takes the tree of a place of which the session told only the outline. The view is opened after
+   * that, so there are no records yet. Which stage stood above one that is gone, nobody knows.
+   */
+  takeFirst(place: TabPlace, stages: readonly Stage[], from: Origin): void {
+    place.outline = null;
+    place.areStagesKnown = true;
+    place.stages = stages;
+    for (const id of place.left.keys()) if (!isIn(stages, id)) place.left.delete(id);
+    if (!isIn(stages, place.stage)) {
+      this.#leaveGone(place, null, place.draft);
+      place.untold = from === 'question' && stages.length === 0 ? FILE_CHANGED : SHOWN_GONE;
+    }
+    this.#host.changed(place);
   }
 
   /**
