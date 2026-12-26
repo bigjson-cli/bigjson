@@ -3,14 +3,19 @@
 // one another, except for what is passed here.
 import { mountBanners } from './banner.ts';
 import { mountExport } from './bulk.ts';
+import { mountBulkEdit } from './bulkedit.ts';
 import { makeDrawers } from './drawers.ts';
 import { mountDrop } from './drop.ts';
+import { mountEditing } from './editing.ts';
 import { mountFilterBar, showNotices } from './filterbar.ts';
 import { mountHelp } from './help.ts';
 import { mountIndexes } from './indexpanel.ts';
 import { resetLayers, toast } from './layers.ts';
 import { mountOpenFiles } from './openfiles.ts';
+import { mountPending } from './pending.ts';
+import { mountRecordEditor } from './recordeditor.ts';
 import { mountRowActions } from './rowactions.ts';
+import { mountSaveAs } from './saveas.ts';
 import type { Session } from './session.ts';
 import { mountSessions } from './sessionspanel.ts';
 import { mountSidebar } from './sidebar.ts';
@@ -42,19 +47,32 @@ export function mountPanels(session: Session): void {
   mountFilterBar(session, signal);
   mountStageBar(session, signal);
   mountSuggestBar(session);
-  mountExport(session);
+  const exports = mountExport(session);
+  mountBulkEdit(session, () => exports.open());
+  const drawers = makeDrawers();
+  const saveAs = mountSaveAs(session);
+  const openSaveAs = (reason?: string) => saveAs.open(undefined, reason);
+  const editor = mountRecordEditor(session);
+  const editing = mountEditing(session, editor);
+  session.attachEditors({ editing, editor });
+  const pending = mountPending(session, {
+    saveAs: openSaveAs,
+    drawers,
+    commit: () => editing.commit(),
+  });
   mountSidebar(session, { openIndexes });
   const { focus: focusStages } = mountStagesPanel(session);
   const { goTo } = mountStatusBar(session, { openIndexes, addIndexes });
   const { open: openFiles } = mountOpenFiles(session);
   mountDrop(session, signal);
-  mountBanners(session);
+  mountBanners(session, openSaveAs);
   mountRowActions(session);
   const storage = mountStorage(session);
   const openStorage = () => storage.open();
   const sessions = mountSessions(session, { openStorage }, signal);
-  const drawers = makeDrawers();
   const indexes = mountIndexes(session, { openStorage, saveAs: () => sessions.saveAs(), drawers });
   const nextStage = () => void session.stages.next();
-  mountHelp(session, { openFiles, goTo, openSessions, openIndexes, nextStage, focusStages }, signal);
+  const save = () => pending.save();
+  const others = { openSessions, openIndexes, nextStage, focusStages, save, editing };
+  mountHelp(session, { openFiles, goTo, ...others }, signal);
 }

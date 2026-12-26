@@ -14,7 +14,7 @@ export const START_COMMAND = 'npx bigjson'; // not a text: a command, the same i
 /** A file that goes on growing is told once in so many milliseconds. */
 const GROWTH_PAUSE = 10_000;
 
-export function mountBanners(session: Session): void {
+export function mountBanners(session: Session, _saveAs: (reason?: string) => void): void {
   mountDiskBanner(session);
   mountSinceBanner(session);
   mountHeldBanner(session);

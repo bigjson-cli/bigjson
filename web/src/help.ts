@@ -1,10 +1,16 @@
 // The keyboard shortcuts: the global ones are handled here, all are listed here.
 // The keys of the records are handled by the data view.
 import { $, h, isMac, keyLabel } from './dom.ts';
+import type { Editing } from './editing.ts';
 import { openDialog } from './layers.ts';
 import type { Session } from './session.ts';
+import { data } from './text.ts';
+import * as helpDialog from './texts/help_dialog.ts';
+import * as pending from './texts/pending.ts';
 
-const shortcuts = (): [string, [string, string][]][] => [
+type Group = [string, [string, string][]];
+
+const shortcuts = (isReadOnly: boolean): Group[] => [
   [
     'Filter',
     [
@@ -38,6 +44,7 @@ const shortcuts = (): [string, [string, string][]][] => [
       [isMac ? '⌥ click' : 'Alt click', 'Unfold a record fully'],
     ],
   ],
+  ...(isReadOnly ? [] : [editing()]),
   [
     'General',
     [
@@ -54,14 +61,27 @@ const shortcuts = (): [string, [string, string][]][] => [
   ],
 ];
 
-function openHelp(): void {
+/** With `--read-only` there is none of them. */
+const editing = (): Group => [
+  helpDialog.edit,
+  [
+    [data('Enter'), helpDialog.editCurrent], // not a text: the name of a key
+    [helpDialog.doubleClick, helpDialog.editValue],
+    [keyLabel('Z'), pending.undo],
+    [keyLabel('Z', true), pending.redo],
+    [keyLabel('Y'), pending.redo],
+    [keyLabel('S'), pending.save],
+  ],
+];
+
+function openHelp(isReadOnly: boolean): void {
   openDialog({
     title: 'Keyboard shortcuts',
     cls: 'wide',
     body: h(
       'div.shortcuts',
       {},
-      ...shortcuts().map(([title, keys]) =>
+      ...shortcuts(isReadOnly).map(([title, keys]) =>
         h(
           'section',
           {},
@@ -82,12 +102,19 @@ export interface Actions {
   goTo(): void;
 }
 
-/** What `help.ts` gets besides `openFiles` and `goTo`, for the keys `Shift S`, `I`, `N` and `T`. */
+/**
+ * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `Shift S`, `I`, `N`, `T` and
+ * `⌘S`. Undo and redo are asked of the session.
+ */
 export interface HelpActions {
   openSessions(): void;
   openIndexes(): void;
   nextStage(): void;
   focusStages(): void;
+  /** `⌘S` / `Ctrl S`, also while typing and without a file. Never with `--read-only`. */
+  save(): void;
+  /** `Enter` on the current line stays with the data view, which finds it in the session. */
+  editing: Editing;
 }
 
 function focusFilter(): void {
@@ -97,15 +124,28 @@ function focusFilter(): void {
 }
 
 export function mountHelp(session: Session, actions: Actions & HelpActions, signal: AbortSignal): void {
-  $('show-help').onclick = openHelp;
+  const showHelp = () => openHelp(session.readOnly);
+  $('show-help').onclick = showHelp;
+
+  /** The same for a key with `⌘` or `Ctrl`. */
+  function commandOf(event: KeyboardEvent): (() => void) | null {
+    if (event.altKey) return null;
+    const { shiftKey } = event;
+    const key = event.key.toLowerCase();
+    if (key === 'o') return actions.openFiles;
+    // Otherwise the browser saves the page, also when nothing can be saved here.
+    if (key === 's' && !shiftKey) return session.readOnly ? () => {} : actions.save;
+    // An input has an undo of its own.
+    if (isTyping(event.target) || session.readOnly || !session.active) return null;
+    if (key === 'z') return () => void (shiftKey ? session.changes.redo() : session.changes.undo());
+    return key === 'y' && !shiftKey ? () => void session.changes.redo() : null;
+  }
 
   /** What a key does; `null` when it is left to the browser. */
   function actionOf(event: KeyboardEvent): (() => void) | null {
-    if (event.metaKey || event.ctrlKey) {
-      return !event.altKey && event.key.toLowerCase() === 'o' ? actions.openFiles : null;
-    }
+    if (event.metaKey || event.ctrlKey) return commandOf(event);
     if (event.altKey || isTyping(event.target)) return null;
-    if (event.key === '?') return openHelp;
+    if (event.key === '?') return showHelp;
     // With Caps Lock, `Shift S` gives a small letter.
     if (event.key.toLowerCase() === 's' && event.shiftKey) return actions.openSessions;
     if (event.key === 'i' || event.key === 'I') return session.active ? actions.openIndexes : null;

@@ -4,12 +4,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import previewPage from '../../design/mockup/index.html?raw';
 import demoPage from '../demo.html?raw';
 import page from '../index.html?raw';
+import { mountBanners } from '../src/banner.ts';
 import { boot } from '../src/boot.ts';
+import { mountExport } from '../src/bulk.ts';
+import { mountBulkEdit } from '../src/bulkedit.ts';
 import { h } from '../src/dom.ts';
+import { type Editing, mountEditing } from '../src/editing.ts';
 import { mountHelp } from '../src/help.ts';
 import { mountIndexes } from '../src/indexpanel.ts';
 import { buildLayout, text as inMarkup } from '../src/layout.ts';
 import { mountPanels } from '../src/panels.ts';
+import { mountPending } from '../src/pending.ts';
+import { mountRecordEditor } from '../src/recordeditor.ts';
+import { mountSaveAs } from '../src/saveas.ts';
 import type { Session } from '../src/session.ts';
 import { mountSessions } from '../src/sessionspanel.ts';
 import { mountSidebar } from '../src/sidebar.ts';
@@ -25,14 +32,19 @@ import { mountTopbar } from '../src/topbar.ts';
 // Stand-ins for all that `panels.ts` mounts.
 vi.mock('../src/banner.ts', () => ({ mountBanners: vi.fn() }));
 vi.mock('../src/bulk.ts', () => ({ mountExport: vi.fn() }));
+vi.mock('../src/bulkedit.ts', () => ({ mountBulkEdit: vi.fn() }));
 vi.mock('../src/drawers.ts', () => ({ makeDrawers: vi.fn(() => 'the drawers') }));
 vi.mock('../src/drop.ts', () => ({ mountDrop: vi.fn() }));
+vi.mock('../src/editing.ts', () => ({ mountEditing: vi.fn() }));
 vi.mock('../src/filterbar.ts', () => ({ mountFilterBar: vi.fn(), showNotices: vi.fn() }));
 vi.mock('../src/help.ts', () => ({ mountHelp: vi.fn() }));
 vi.mock('../src/indexpanel.ts', () => ({ mountIndexes: vi.fn() }));
 vi.mock('../src/layers.ts', () => ({ resetLayers: vi.fn(), toast: vi.fn() }));
 vi.mock('../src/openfiles.ts', () => ({ mountOpenFiles: vi.fn(() => ({ open: vi.fn() })) }));
+vi.mock('../src/pending.ts', () => ({ mountPending: vi.fn() }));
+vi.mock('../src/recordeditor.ts', () => ({ mountRecordEditor: vi.fn(() => 'the editor') }));
 vi.mock('../src/rowactions.ts', () => ({ mountRowActions: vi.fn() }));
+vi.mock('../src/saveas.ts', () => ({ mountSaveAs: vi.fn() }));
 vi.mock('../src/sessionspanel.ts', () => ({ mountSessions: vi.fn() }));
 vi.mock('../src/sidebar.ts', () => ({ mountSidebar: vi.fn() }));
 vi.mock('../src/stagebar.ts', () => ({ mountStageBar: vi.fn() }));
@@ -249,12 +261,21 @@ it('`h` sets properties, attributes and texts, and makes no HTML out of a text',
 it('every way leads to its place', () => {
   const open = {
     ...{ sessions: vi.fn(), indexes: vi.fn(), storage: vi.fn(), saveAs: vi.fn(), add: vi.fn() },
-    ...{ next: vi.fn(), tree: vi.fn() },
+    ...{
+      next: vi.fn(),
+      tree: vi.fn(),
+      save: vi.fn(),
+      commit: vi.fn(),
+      saveFileAs: vi.fn(),
+      exports: vi.fn(),
+    },
   };
-  const session = { stages: { next: open.next } } as unknown as Session;
+  const attachEditors = vi.fn();
+  const session = { stages: { next: open.next }, attachEditors } as unknown as Session;
   const mounts = {
     ...{ mountTopbar, mountSidebar, mountStatusBar, mountStorage, mountSessions, mountIndexes },
-    ...{ mountStageBar, mountStagesPanel },
+    ...{ mountStageBar, mountStagesPanel, mountExport, mountBulkEdit, mountSaveAs, mountPending },
+    ...{ mountRecordEditor, mountEditing, mountBanners },
   };
   const early: string[] = [];
   vi.mocked(mountStorage).mockImplementation(() => {
@@ -270,6 +291,11 @@ it('every way leads to its place', () => {
     return { open: open.indexes, add: open.add };
   });
   vi.mocked(mountStagesPanel).mockImplementation(() => ({ focus: open.tree }));
+  vi.mocked(mountExport).mockImplementation(() => ({ open: open.exports }));
+  vi.mocked(mountSaveAs).mockImplementation(() => ({ open: open.saveFileAs }));
+  vi.mocked(mountPending).mockImplementation(() => ({ save: open.save }));
+  const editing = { commit: open.commit } as unknown as Editing;
+  vi.mocked(mountEditing).mockImplementation(() => editing);
   // The top bar is still the first one, before what it opens is there.
   vi.mocked(mountTopbar).mockImplementation(() => {
     expect(early).toEqual([]);
@@ -296,4 +322,19 @@ it('every way leads to its place', () => {
   expect(leads(mountHelp, 'openIndexes')).toEqual([['indexes']]);
   expect(leads(mountHelp, 'nextStage')).toEqual([['next']]);
   expect(leads(mountHelp, 'focusStages')).toEqual([['tree']]);
+  expect(leads(mountHelp, 'save')).toEqual([['save']]);
+  expect(leads(mountPending, 'commit')).toEqual([['commit']]);
+  expect(leads(mountPending, 'saveAs', 'why')).toEqual([['saveFileAs', undefined, 'why']]);
+
+  // The editors know each other, and the session knows both.
+  const editor = 'the editor';
+  expect(mountEditing).toHaveBeenCalledWith(session, editor);
+  expect(attachEditors).toHaveBeenCalledExactlyOnceWith({ editing, editor });
+  expect(vi.mocked(mountHelp).mock.calls[0]?.[1].editing).toBe(editing);
+  expect(vi.mocked(mountPending).mock.calls[0]?.[1].drawers).toBe('the drawers');
+  for (const one of Object.values(open)) one.mockClear();
+  vi.mocked(mountBulkEdit).mock.calls[0]?.[1]();
+  expect(open.exports).toHaveBeenCalledExactlyOnceWith();
+  vi.mocked(mountBanners).mock.calls[0]?.[1]('why');
+  expect(open.saveFileAs).toHaveBeenCalledExactlyOnceWith(undefined, 'why');
 });

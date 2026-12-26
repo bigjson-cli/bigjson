@@ -1,0 +1,19 @@
+# The dialog with the keyboard shortcuts.
+
+[edit]
+kind = "title"
+where = "the group with the keys of editing"
+text = "Edit"
+
+[edit_current]
+kind = "help"
+text = "Edit the current value"
+
+[edit_value]
+kind = "help"
+text = "Edit a value"
+
+[double_click]
+kind = "label"
+where = "in the place of a key"
+text = "Double-click"

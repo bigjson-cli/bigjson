@@ -18,7 +18,10 @@ import {
 } from './page.ts';
 import { generate } from './program.ts';
 
-/** The keys that the dialog lists. A new one needs a step below; those of stages have theirs in `stages.spec.ts`. */
+/**
+ * The keys that the dialog lists. A new one needs a step below; those of stages have theirs in
+ * `stages.spec.ts`, and those of the group `Edit` get theirs when phase 3 is joined.
+ */
 const LISTED = [
   '/',
   'Enter',
@@ -38,6 +41,12 @@ const LISTED = [
   'T',
   '→ ←',
   /click$/,
+  'Enter',
+  'Double-click',
+  /^(?:Ctrl |⌘)Z$/,
+  /Z$/,
+  /Y$/,
+  /S$/,
   /O$/,
   /Enter$/,
   'Shift S',
