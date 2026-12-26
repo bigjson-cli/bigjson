@@ -1,6 +1,6 @@
 // Save and Save as in the demo server: nothing is written, but everything is where a save of
 // the program would leave it.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { Change, ContainerPath, RecordId, ServerEvent, ViewRecord } from '../src/protocol/index.ts';
@@ -418,6 +418,20 @@ describe('a save fails where the test wants', () => {
     await save(tab);
     expect(textsOf(await read(tab))).toEqual(['{"n":8}', ...LINES.slice(2)]);
   });
+});
+
+it('a fault after the last step ends the save in all tabs', async () => {
+  const { server, tab, other } = start();
+  await insert(tab, null, '1');
+  vi.spyOn(server, 'takeSaved').mockImplementationOnce(() => {
+    throw new Error('a fault');
+  });
+  await expect(save(tab)).rejects.toEqual(refusal('internal'));
+  await settle();
+  for (const one of [tab, other]) {
+    expect(eventsOf(one, 'save.progress')).toMatchObject([{ file: 1, done: true, failed: true }]);
+  }
+  await save(tab);
 });
 
 describe('a save takes its time', () => {

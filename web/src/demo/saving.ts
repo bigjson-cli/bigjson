@@ -120,6 +120,11 @@ export async function saveFile(
     server.sendToAll({
       ...{ ev: 'save.progress', file: file.info.id, written: Math.floor(total * share), total, done: false },
     });
+  const tellFailed = () => {
+    const facts = { file: file.info.id, written: 0, total, done: true, failed: true };
+    // After the answer to the tab that asked.
+    setTimeout(() => server.isOpen(file) && server.sendToAll({ ev: 'save.progress', ...facts }));
+  };
   let root: Layered;
   try {
     for (const step of BEFORE_WRITING) reach(step);
@@ -134,25 +139,23 @@ export async function saveFile(
     look(server, file, force, target);
   } catch (error) {
     file.saving = null;
-    const failed = {
-      ev: 'save.progress',
-      file: file.info.id,
-      written: 0,
-      total,
-      done: true,
-      failed: true,
-    } as const;
-    // After the answer to the tab that asked.
-    setTimeout(() => server.isOpen(file) && server.sendToAll(failed));
+    tellFailed();
     throw error;
   } finally {
     signal.removeEventListener('abort', onAbort);
   }
 
   // From here on nothing waits, so nobody sees a half of it.
-  const moved = new Moved(overlay, root);
-  const anchors = anchorsIn(server, file, (view) => moved.anchorOf(view));
-  server.takeSaved(file, root, target?.path ?? null, (path) => moved.pathOf(path));
+  let anchors: ReturnType<typeof anchorsIn>;
+  try {
+    const moved = new Moved(overlay, root);
+    anchors = anchorsIn(server, file, (view) => moved.anchorOf(view));
+    server.takeSaved(file, root, target?.path ?? null, (path) => moved.pathOf(path));
+  } catch (error) {
+    // Only a fault of the demo comes here. No page may wait for ever.
+    tellFailed();
+    throw error;
+  }
   const tellAll = () => {
     tellDone(server, file, anchors);
     server.tellFiles();
