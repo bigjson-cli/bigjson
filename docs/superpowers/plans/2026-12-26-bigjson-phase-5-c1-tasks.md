@@ -17,8 +17,8 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 
 - **A walk over lines takes its place exactly when it goes on behind 4 MiB of a line.** Its reads and its buffer end at 4 MiB until it has one. So a thread without a place never holds more, and the line that a place is taken for is always the last one of its chunk: no thread has a place while it goes on with short lines. An export depends on that (next point).
 - **A thread of an export does not wait for its turn with a place in its hands.** It gives the walk up and begins it anew when its chunk is the first, as it does today above 8 MiB for `alone`. That border goes down to 4 MiB. Otherwise four chunks could hold all places and wait for the first chunk, which needs one.
-- **With its place a walk gets room for the whole line at once**, up to the most that is read of a line. The phase plan names steps of 16 MiB as the way out when the goal of 250 MB is missed. It was missed in the normal build (280 to 378 MB): the C library keeps buffers of up to 32 MiB when they are freed. One piece of up to 64 MiB counts only where it is written to, is never copied, and goes back at once.
-- **One helper takes both places in the fixed order** (`Walk::hold_for`), for the three callers that know the size of a record before they read it. They keep the text of a long record in a buffer of its own that goes before the places, also when an error or a panic ends the work.
+- **The room has the memory of long records and uses it again** (after the review: new memory for each line made lines of 4 to 8 MiB up to a quarter slower than before). There are at most four pieces for records up to 16 MiB, one for a large one, and one of 4 MiB for each thread that reads a part of a line. All of them go when no thread has anything to do, and in an export when all threads wait. Each has 64 MiB of address space, of which only what is written counts: the C library of Linux does not give smaller ones back. A walk has a buffer of its own up to 1 MiB, so usual lines need none of this.
+- **One helper takes both places in the fixed order** (`Walk::hold_for`), for the three callers that know the size of a record before they read it. The text of a long record is read into the memory of its place, which goes back before the place and the lock do, also when an error or a panic ends the work.
 - **Point 6:** every question that the passes ask a container behind their lock goes through one guard. When it panics, that pass fails with `internal`, and nothing of its state is lost. This holds on the threads of the pass and on that of a caller (`open`, `grown`, `count`, a search).
 - **No new text for a user.**
 
@@ -65,20 +65,32 @@ Shipped program against normal build, old against new, in turns, three runs each
 - [x] `benches/pass.rs`: nothing slower by more than 3 in 100
 - [x] An export of long records, because its walks can begin anew from 4 MiB on now
 
+## After the review of pull request 155
+
+- [x] M1: `memory_is_used_again`, `memory_goes_when_nobody_is_at_work`, `memory_is_bounded_by_the_places`, `the_memory_of_long_lines_is_used_again`, `threads_that_wait_keep_no_memory`
+- [x] M2: `a_place_is_not_held_while_waiting_for_a_turn` with four files: long lines, picked ones, lines of exactly 4 MiB, long names
+- [x] M3: `memory_goes_before_the_place_and_the_lock`, `each_line_has_its_memory`, `a_picked_record_has_the_memory_of_its_place`, `large_open_records_are_tested`
+- [x] M4: `a_place_is_given_back` asks on another thread; it also holds that a place that is given back wakes who waits
+- [x] The tests of a panic wait until the threads have really gone to sleep (`settle`); `a_panic_in_a_container_is_a_new_answer`
+
 ## Measured
 
-Linux, 4 virtual cores of an Intel Xeon at 2.8 GHz, 15 GiB, files in memory, three runs or more, old and new in turns. "Old" is `0e6a447`. `a`: 64 lines of 15.5 MiB. `b`: 30 lines of 15 to 60 MiB.
+Linux, 4 virtual cores of an Intel Xeon at 2.8 GHz, 15 GiB, files of about 1 GB in memory, builds in turns. "Before" is `0e6a447`. `a`: 64 lines of 15.5 MiB. `b`: 30 lines of 15 to 60 MiB. Filter `level == "error"`.
 
-| What | Old | New |
-|---|---|---|
-| Shipped, `level == "error"` with the profile beside it, `a` | 5.1 to 7.0 s, 124 to 125 MB | 0.57 to 0.65 s, 85 to 90 MB |
-| The same, `b` | 35.6 to 37.1 s, 199 to 212 MB | 1.13 to 1.22 s, 174 to 176 MB |
-| Normal build, `a` | 0.51 to 0.59 s, 143 to 144 MB | 0.36 to 0.40 s, 123 to 124 MB |
-| Normal build, `b` | 1.06 to 1.24 s, 238 to 241 MB | 0.84 to 0.92 s, 185 to 186 MB |
-| Core alone, 15 threads, normal build, `a` and `b` | 431 to 445, 468 to 481 MB | 121, 157 to 167 MB |
-| Core alone, 15 threads, static, `a` and `b` | 304 to 308, 351 MB | 115 to 117, 161 to 163 MB |
+The core alone, 3 threads, the middle of 20 filters (10 in a row, twice; static: 10):
 
-**A goal that is missed:** the shipped program is 20 to 30 in 100 slower than the normal build on `b`, and not at most 15. The rest is the price of `no_thp`: 342,000 page faults against 75,000. With huge pages allowed from outside (`MIMALLOC_ALLOW_THP=1`) the same program takes 0.74 to 0.83 s, less than the normal build.
+| Lines | Before, normal | After, normal | After, static |
+|---|---|---|---|
+| 4.2 MiB | 244 ms | 223 | 259 |
+| 5 MiB | 220 | 210 | 252 |
+| 7 MiB | 204 | 201 | 230 |
+| 9 MiB | 314 | 194 | 224 |
+| `a` | 322 | 190 | 214 |
+| `b` | 862 | 664 | 676 |
+
+15 threads, 25 filters in a row, peak after the first and after the last: normal `a` 145 and 158 MB (before 423 and 589), `b` 204 and 223 (467 and 623); static `a` 119 and 137, `b` 181 and 194. Between two filters 24 to 25 MB stay in the normal build and 3 in the static one.
+
+The whole program: a filter on `b` takes 0.55 to 0.61 s in the shipped build and 0.53 to 0.66 in the normal one, with 209 to 218 MB at most. The shipped build before: 35.6 to 37.1 s.
 
 ## End
 

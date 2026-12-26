@@ -14,7 +14,7 @@ use super::{Answered, Count, Filtered, Passes, RecordTest, Verdict};
 use crate::cancel::Cancel;
 use crate::container::{
     Chunk, Chunks, Container, Direction, End, Extent, Found, LongRecords, Progress, Query, Record,
-    SyntaxError, Walk, Walked,
+    SyntaxError, Use, Walk, Walked,
 };
 use crate::doc::Containers;
 use crate::doc::value::Sizes;
@@ -1267,7 +1267,7 @@ fn a_panic_in_a_container_is_told_to_all_who_hold_the_pass() {
         file.left.store(usize::MAX, Ordering::SeqCst);
         let mut search = filtered.search(0, Direction::Forward, true);
         search.next(1, &Cancel::new()).expect("it reads");
-        settle(&passes, 2);
+        settle(passes, 2);
         file.left.store(0, Ordering::SeqCst);
         let error = search.next(1, &Cancel::new()).expect_err("it fails");
         assert_eq!(error.code(), ErrorCode::Internal);
@@ -1323,6 +1323,28 @@ fn a_panic_in_a_container_is_a_new_answer() {
     let (_, news) = passes.state().next();
     assert!(news.is_empty());
     assert_eq!(passes.state().version, before + 1);
+}
+
+/// A pass uses the memory of its long lines again, from chunk to chunk, and has none left
+/// when it has nothing to do.
+#[test]
+fn the_memory_of_long_lines_is_used_again() {
+    let mut line = vec![b'x'; usize::try_from(5 * MIB).expect("it is in memory")];
+    line.push(b'\n');
+    let file: Arc<dyn Container> =
+        Arc::new(crate::jsonl::Lines::new(Arc::new(line.repeat(6)), 0, None));
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    for filter in 1..=2 {
+        let test = starts_with_x();
+        let filtered = passes.open(&file, &filter.to_string(), test, 0, 0, no_news());
+        assert_eq!(wait_until_done(&filtered).matched, 6);
+        // One for the part of a line, and one for the long line.
+        assert_eq!(passes.long.made.load(Ordering::SeqCst), 2 * filter);
+        settle(&passes, 1);
+        assert_eq!(passes.long.awake(), 0);
+        assert_eq!(passes.long.kept().concat(), [0; 0]);
+    }
 }
 
 /// The chunk that a thread was about to take is gone, so it looks for another one at once.
@@ -2663,6 +2685,13 @@ fn large_open_records_are_tested() {
     ));
     let passes = Passes::new();
     let _workers = workers(&passes, 1);
+    // How often a record was read into the memory for large ones.
+    let read = Arc::new(AtomicUsize::new(0));
+    let seen_read = Arc::clone(&read);
+    let before = move |usage: Use, _, _: &LongRecords| {
+        seen_read.fetch_add(usize::from(usage == Use::Large), Ordering::SeqCst);
+    };
+    assert!(passes.long.before_giving.0.set(Box::new(before)).is_ok());
     for (condition, matched, too_large) in [("a == 1", 101, 1), ("$bytes > 100", 2, 0)] {
         let held = Arc::new(Mutex::new(Vec::new()));
         let test = ByCondition::of(condition);
@@ -2696,6 +2725,8 @@ fn large_open_records_are_tested() {
                 "{condition}, {name}"
             );
             assert_eq!(*lock(&held), [(17, true, true), (65, false, false)]);
+            // The walks of the answer read both, and then the one that can be read is picked.
+            assert_eq!(read.swap(0, Ordering::SeqCst), 2 + 1, "{name}");
             assert!((count.from_index - 1.0).abs() < 1e-9);
         }
         passes.forget(&file);

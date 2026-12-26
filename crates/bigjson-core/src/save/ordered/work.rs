@@ -11,7 +11,7 @@ use crate::kind::ContainerKind;
 use crate::limits::{CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
 use crate::pass::{
     Answered, Candidate, Filtered, PICKED_MAX, RecordTest, TestedChunk, guarded, has_bit, ones,
-    read_record,
+    read_into,
 };
 use crate::span::Span;
 use crate::truth::Truth;
@@ -86,6 +86,7 @@ struct Hand {
 impl Work<'_> {
     /// Makes the outputs of chunks until none is left, or until the export ends.
     pub(super) fn run(&self) {
+        let _awake = self.long.stay_awake();
         loop {
             match guarded(|| self.next_chunk()) {
                 Some(Ok(true)) => {}
@@ -107,7 +108,7 @@ impl Work<'_> {
 
     /// `false`: there was none left.
     fn next_chunk(&self) -> Result<bool, Error> {
-        let Some(index) = self.desk.take()? else {
+        let Some(index) = self.long.rest(|| self.desk.take())? else {
             return Ok(false);
         };
         let Some(chunk) = self.wait_for(index)? else {
@@ -293,17 +294,10 @@ impl Work<'_> {
                 self.make(record, position, None, None, asked, hand)?;
                 continue;
             }
-            let held = self.how().hold_for(span.len())?;
-            // The memory of a long record goes before others may take as much, whatever
-            // happens here: this is dropped before `held`.
-            let mut own = Vec::new();
-            let buffer = if held.is_long() {
-                &mut own
-            } else {
-                &mut buffer
-            };
-            read_record(&*bytes, span, buffer, self.desk.stop())?;
-            self.make(record, position, None, Some(buffer), asked, hand)?;
+            let mut held = self.how().hold_for(span.len())?;
+            let text = held.memory(&mut buffer, span.range().len());
+            read_into(&*bytes, span.start, text, self.desk.stop())?;
+            self.make(record, position, None, Some(text), asked, hand)?;
         }
         Ok(true)
     }
@@ -353,14 +347,15 @@ impl Work<'_> {
                 return walked;
             };
             // Once for a chunk at most: the first one does not come here.
-            self.desk.wait_until_first(hand.chunk)?;
+            self.long.rest(|| self.desk.wait_until_first(hand.chunk))?;
             from = position;
         }
     }
 
     fn wait_if_full(&self, hand: &mut Hand) -> Result<(), Error> {
         if hand.is_full {
-            self.desk.wait_for_room(hand.chunk)?;
+            // The reader of an export can stop for hours.
+            self.long.rest(|| self.desk.wait_for_room(hand.chunk))?;
             hand.is_full = false;
         }
         Ok(())

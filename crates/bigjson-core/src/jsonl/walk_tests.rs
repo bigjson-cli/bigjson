@@ -10,10 +10,9 @@ use proptest::prelude::*;
 
 use super::property_tests::{files, split};
 use super::test_sources::Watched;
-use super::walk::buffer_size;
 use super::{Lines, READ_BYTES, Sizes};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, LongRecords, MOVED_BYTES, Record, Walk};
+use crate::container::{Chunk, Container, LongRecords, MOVED_BYTES, Record, Use, Walk};
 use crate::error::{Error, ErrorCode};
 use crate::limits::{
     KIB, LONG_RECORD_ABOVE_BYTES, MIB, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES,
@@ -500,17 +499,63 @@ fn a_place_is_taken_for_the_last_line_alone() {
     }
 }
 
+/// The memory of a line is bounded: 4 MiB of one that is not known to be long, and then that
+/// of a place, which gets it back before others can have the place or the lock.
 #[test]
-fn a_walk_without_a_place_holds_no_more_than_a_chunk() {
-    let border = size(LONG_RECORD_ABOVE_BYTES);
-    for filled in [border / 2 - 1, border / 2 + 1, border - 1] {
-        let end = (filled + size(READ_BYTES)).min(border + 1);
-        let bytes = buffer_size(filled, end, false);
-        assert!(bytes >= end && bytes <= border + 1, "{filled}: {bytes}");
-        assert!(bytes >= border.min(2 * filled), "{filled}: {bytes}");
+fn each_line_has_its_memory() {
+    let part = size(LONG_RECORD_ABOVE_BYTES) + 1;
+    let (two, five, large) = (size(2 * MIB), size(5 * MIB), size(17 * MIB));
+    let before_alone = size(TESTED_ALONE_ABOVE_BYTES);
+    for (text, expected) in [
+        (size(MIB) / 2, vec![]),
+        (two, vec![(Use::Part, two + 2)]),
+        (five, vec![(Use::Part, part), (Use::Long, five + 2)]),
+        (
+            large,
+            vec![
+                (Use::Part, part),
+                (Use::Long, before_alone),
+                (Use::Large, large + 2),
+            ],
+        ),
+    ] {
+        let mut bytes = vec![b'x'; text];
+        bytes.extend(b"\r\n");
+        let lines = Lines::new(Arc::new(bytes), 0, None);
+        let chunk = lines.chunk(0).expect("it is known");
+        let (alone, long) = (Arc::new(Mutex::new(())), LongRecords::default());
+        let given: Arc<Mutex<Vec<(Use, usize)>>> = Arc::default();
+        let (lock, log) = (Arc::clone(&alone), Arc::clone(&given));
+        let before = move |usage: Use, bytes, room: &LongRecords| {
+            assert_eq!(room.taken(), usize::from(bytes >= part), "{usage:?}");
+            assert_eq!(
+                is_held(&lock),
+                bytes > before_alone - size(READ_BYTES),
+                "{usage:?}"
+            );
+            log.lock().expect("no panic").push((usage, bytes));
+        };
+        assert!(long.before_giving.0.set(Box::new(before)).is_ok());
+        let how = Walk {
+            cancel: &Cancel::new(),
+            alone: &alone,
+            long: &long,
+        };
+        let count = lines.walk(&chunk, how, &mut |walked| {
+            assert_eq!(walked.text.map(<[u8]>::len), Some(text));
+            Ok(())
+        });
+        assert_eq!(count.expect("it reads"), 1);
+        let given = given.lock().expect("no panic").clone();
+        let is_near = |((usage, bytes), (wanted, most)): (&(Use, usize), &(Use, usize))| {
+            usage == wanted && *bytes <= *most && *bytes + size(READ_BYTES) >= *most
+        };
+        assert_eq!(given.len(), expected.len(), "{text}: {given:?}");
+        assert!(
+            given.iter().zip(&expected).all(is_near),
+            "{text}: {given:?}"
+        );
     }
-    // With one it has the room, and takes what it needs.
-    assert_eq!(buffer_size(border + 1, border + 2, true), border + 2);
 }
 
 fn is_held(alone: &Mutex<()>) -> bool {

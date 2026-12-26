@@ -316,16 +316,13 @@ impl Job {
             }
             return self.ask(record, None, None);
         }
-        let held = how.hold_for(span.len())?;
-        // The memory of a long record goes before others may take as much, whatever happens
-        // here: this is dropped before `held`.
-        let mut own = Vec::new();
-        let buffer = if held.is_long() { &mut own } else { buffer };
-        read_record(bytes, span, buffer, &self.cancel)?;
-        if self.is_passed_over(Some(buffer))? {
+        let mut held = how.hold_for(span.len())?;
+        let text = held.memory(buffer, span.range().len());
+        read_into(bytes, span.start, text, &self.cancel)?;
+        if self.is_passed_over(Some(text))? {
             Ok(Said::No)
         } else {
-            self.ask(record, None, Some(buffer))
+            self.ask(record, None, Some(text))
         }
     }
 }
@@ -338,7 +335,16 @@ pub(crate) fn read_record(
     cancel: &Cancel,
 ) -> Result<(), Error> {
     buffer.resize(span.range().len(), 0);
-    let mut at = span.start;
+    read_into(bytes, span.start, buffer, cancel)
+}
+
+/// Fills `buffer` with the bytes from `at` on.
+pub(crate) fn read_into(
+    bytes: &dyn ReadAt,
+    mut at: u64,
+    buffer: &mut [u8],
+    cancel: &Cancel,
+) -> Result<(), Error> {
     for piece in buffer.chunks_mut(PIECE_BYTES) {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);

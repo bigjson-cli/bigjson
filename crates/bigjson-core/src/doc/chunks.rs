@@ -221,7 +221,7 @@ impl Course {
             let key = record.key.filter(|_| has_short_name);
             // Dropped after the name.
             let _held = how.hold_for(key.map_or(0, Span::len))?;
-            let key = key.map(|key| self.read(key, how.cancel)).transpose()?;
+            let key = key.map(|key| self.read_name(key, how.cancel)).transpose()?;
             return each(Walked {
                 record,
                 position,
@@ -229,22 +229,28 @@ impl Course {
                 text: None,
             });
         }
-        // Dropped after the text.
-        let _held = how.hold_for(record.bytes().ok_or(Error::Changed)?)?;
-        let key = record.key.map(|key| self.read(key, how.cancel));
+        // Dropped after the name and the text.
+        let mut held = how.hold_for(record.bytes().ok_or(Error::Changed)?)?;
+        let key = record.key.map(|key| self.read_name(key, how.cancel));
         let key = key.transpose()?;
-        let text = self.read(text, how.cancel)?;
+        let mut own = Vec::new();
+        let memory = held.memory(&mut own, text.range().len());
+        self.read(text.start, memory, how.cancel)?;
         each(Walked {
             record,
             position,
             key: key.as_deref().map(decode_string),
-            text: Some(&text),
+            text: Some(memory),
         })
     }
 
-    fn read(&self, span: Span, cancel: &Cancel) -> Result<Vec<u8>, Error> {
-        let mut text = vec![0; span.range().len()];
-        let mut at = span.start;
+    fn read_name(&self, span: Span, cancel: &Cancel) -> Result<Vec<u8>, Error> {
+        let mut name = vec![0; span.range().len()];
+        self.read(span.start, &mut name, cancel)?;
+        Ok(name)
+    }
+
+    fn read(&self, mut at: u64, text: &mut [u8], cancel: &Cancel) -> Result<(), Error> {
         let piece = usize::try_from(LARGE_PIECE_BYTES).expect("a piece is small");
         for piece in text.chunks_mut(piece) {
             if cancel.is_cancelled() {
@@ -255,7 +261,7 @@ impl Course {
             }
             at += piece.len() as u64;
         }
-        Ok(text)
+        Ok(())
     }
 }
 

@@ -31,7 +31,7 @@ use self::chunk::Job;
 use self::density::{Density, draw};
 use self::state::{Asked, Next, Pass, State, again};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Direction, LongRecords, Progress, Walk};
+use crate::container::{Awake, Chunk, Container, Direction, LongRecords, Progress, Walk};
 use crate::error::Error;
 use crate::limits::KEPT_RESULTS_MAX_BYTES;
 use crate::overlay::{Differs, Frozen, Laid, Untouched};
@@ -39,7 +39,7 @@ use crate::record::RecordId;
 use crate::span::Span;
 use crate::truth::Truth;
 
-pub(crate) use self::chunk::{PICKED_MAX, has_bit, ones, read_record};
+pub(crate) use self::chunk::{PICKED_MAX, has_bit, ones, read_into, read_record};
 pub(crate) use self::matches::Matches;
 pub use self::search::{InOrder, Search};
 
@@ -236,7 +236,9 @@ impl Passes {
     /// A panic in a test, in an answer of a container, or while the file is read, ends the
     /// pass that it belongs to with [`Error::Fault`], and nothing else.
     pub fn work(&self) {
-        while let Some((job, news)) = self.next_job() {
+        // Only a thread with nothing to do lets it go.
+        let mut awake = Some(self.long.stay_awake());
+        while let Some((job, news)) = self.next_job(&mut awake) {
             if !news.is_empty() {
                 // An export waits for the end of an index too. It would look by
                 // itself, but later.
@@ -244,6 +246,7 @@ impl Passes {
                 tell(news);
             }
             if let Some(job) = job {
+                awake.get_or_insert_with(|| self.long.stay_awake());
                 self.run(job);
             }
         }
@@ -253,8 +256,9 @@ impl Passes {
     /// passes were stopped.
     ///
     /// The lock is free when the caller gets the news, and so when they are
-    /// dropped: this can be the last one to hold them.
-    fn next_job(&self) -> Option<(Option<Box<Job>>, Vec<News>)> {
+    /// dropped: this can be the last one to hold them. And so when `awake` goes, before the
+    /// thread waits: the last one gives back the memory of the long records.
+    fn next_job(&self, awake: &mut Option<Awake<'_>>) -> Option<(Option<Box<Job>>, Vec<News>)> {
         let mut state = self.state();
         loop {
             if state.is_stopped {
@@ -264,6 +268,12 @@ impl Passes {
             match next {
                 Next::Test(job) => return Some((Some(job), news)),
                 Next::Nothing { .. } if !news.is_empty() => return Some((None, news)),
+                Next::Nothing { .. } if awake.is_some() => {
+                    drop(state);
+                    *awake = None;
+                    // There can be something by now.
+                    state = self.state();
+                }
                 Next::Nothing { asks_again: true } => {
                     let waited = self.work.wait_timeout(state, CONTAINER_CHECK_INTERVAL);
                     state = waited.unwrap_or_else(PoisonError::into_inner).0;

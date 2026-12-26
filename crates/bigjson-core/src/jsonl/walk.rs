@@ -8,7 +8,7 @@ use super::reader::{in_memory, read_whole};
 use super::search::Search;
 use super::{Claim, Lines};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Record, Walk, Walked, move_to_front};
+use crate::container::{Chunk, LongHeld, LongRecords, Piece, Record, Walk, Walked, move_to_front};
 use crate::error::Error;
 use crate::limits::{
     CHUNK_BYTES, INDEX_STEP, KIB, LONG_RECORD_ABOVE_BYTES, TESTED_ALONE_ABOVE_BYTES,
@@ -34,15 +34,54 @@ const SHORT_LINE_MAX_BYTES: u64 = LONG_RECORD_ABOVE_BYTES + 1;
 /// the chunk by then: nobody waits for this walk while it waits.
 const _: () = assert!(CHUNK_BYTES < SHORT_LINE_MAX_BYTES);
 
-/// How long the buffer of a walk gets that has `filled` bytes of a line and is about to have
-/// `end`. It doubles, but as long as the walk has no place among the long lines it never gets
-/// longer than what it may read of one. With a place there is room for the whole line, and
-/// it only gets as long as it must: memory counts when it is written to.
-pub(super) fn buffer_size(filled: usize, end: usize, is_long: bool) -> usize {
-    if is_long {
-        end
-    } else {
-        (2 * filled).min(in_memory(SHORT_LINE_MAX_BYTES)).max(end)
+/// The longest buffer that a walk has of its own.
+const OWN_MAX_BYTES: usize = 1 << 20;
+
+/// The memory of a walk: first a buffer of its own, which is all that usual lines need, then
+/// a piece that is used again, then that of a place among the long records.
+struct Buffer<'a> {
+    room: &'a LongRecords,
+    own: Vec<u8>,
+    part: Option<Piece<'a>>,
+    long: Option<LongHeld<'a>>,
+}
+
+impl<'a> Buffer<'a> {
+    fn new(room: &'a LongRecords) -> Self {
+        Self {
+            room,
+            own: Vec::new(),
+            part: None,
+            long: None,
+        }
+    }
+
+    /// The first `bytes`, of which `filled` have been read before.
+    fn first(&mut self, filled: usize, bytes: usize) -> &mut [u8] {
+        if self.long.is_none() && self.part.is_none() && bytes > self.own.len() {
+            if bytes <= OWN_MAX_BYTES {
+                self.own.resize((2 * filled).clamp(bytes, OWN_MAX_BYTES), 0);
+            } else {
+                let mut part = self.room.part_of_a_line();
+                part.first(filled).copy_from_slice(&self.own[..filled]);
+                self.own = Vec::new();
+                self.part = Some(part);
+            }
+        }
+        match (&mut self.long, &mut self.part) {
+            (Some(long), _) => long.memory(bytes),
+            (None, Some(part)) => part.first(bytes),
+            (None, None) => &mut self.own[..bytes],
+        }
+    }
+
+    /// Goes on in the memory of a place. That of a part of a line is free for others then.
+    fn take_place(&mut self, mut long: LongHeld<'a>, filled: usize) {
+        long.memory(filled)
+            .copy_from_slice(self.first(filled, filled));
+        self.own = Vec::new();
+        self.part = None;
+        self.long = Some(long);
     }
 }
 
@@ -271,11 +310,10 @@ impl Reading<'_, '_> {
         if is_first {
             self.marking.line_at(span.start);
         }
-        // Dropped after the text that they are held for, and the lock first.
-        let mut long = None;
+        // The place goes before the lock: see `LongHeld::become_large`.
         let mut alone = None;
         // Starts with the bytes from `line` up to `at`, `filled` of them.
-        let mut buffer: Vec<u8> = Vec::new();
+        let mut buffer = Buffer::new(self.how.long);
         let mut filled = 0;
         loop {
             let is_behind = at + 1 >= span.end;
@@ -292,7 +330,7 @@ impl Reading<'_, '_> {
                 && at == limit
             {
                 // The file ends without a line end.
-                self.give(start, &buffer[..filled])?;
+                self.give(start, buffer.first(filled, filled))?;
                 return Ok(self.count);
             }
             if let Some(start) = line
@@ -300,7 +338,6 @@ impl Reading<'_, '_> {
             {
                 drop(buffer);
                 drop(alone);
-                drop(long);
                 return self.pass_over(start, at);
             }
             let mut count = read_bytes.min(limit - at);
@@ -308,15 +345,10 @@ impl Reading<'_, '_> {
                 count = count.min(rest);
                 rest = (2 * rest).min(read_bytes);
             }
-            if long.is_none() {
+            if buffer.long.is_none() {
                 let left = SHORT_LINE_MAX_BYTES - filled as u64;
                 if left == 0 {
-                    long = Some(self.how.hold_long()?);
-                    // Room for all that is read of this line, once: a buffer that grows is
-                    // copied, and there twice for a while. The system gives memory only for
-                    // what is written, and takes so large a piece back at once.
-                    let most = (LINE_MAX_BYTES + read_bytes).min(size - (at - filled as u64));
-                    buffer.reserve_exact(in_memory(most) - buffer.len());
+                    buffer.take_place(self.how.hold_long()?, filled);
                 } else {
                     count = count.min(left);
                 }
@@ -324,22 +356,21 @@ impl Reading<'_, '_> {
             let end = filled + in_memory(count);
             if end as u64 > TESTED_ALONE_ABOVE_BYTES && alone.is_none() {
                 alone = Some(self.how.hold_alone()?);
+                if let Some(long) = &mut buffer.long {
+                    long.become_large(filled);
+                }
             }
-            if buffer.len() < end {
-                let size = buffer_size(filled, end, long.is_some());
-                buffer.reserve_exact(size - buffer.len());
-                buffer.resize(size, 0);
-            }
-            read_whole(self.bytes, at, &mut buffer[filled..end], self.how.cancel)?;
+            let read = buffer.first(filled, end);
+            read_whole(self.bytes, at, &mut read[filled..end], self.how.cancel)?;
 
             // The offset of the first byte in the buffer, and where in the
             // buffer the current line starts.
             let base = at - filled as u64;
             let mut from = 0;
-            for newline in memchr::memchr_iter(b'\n', &buffer[filled..end]) {
+            for newline in memchr::memchr_iter(b'\n', &read[filled..end]) {
                 let newline = filled + newline;
                 if let Some(start) = line {
-                    let text = &buffer[from..newline];
+                    let text = &read[from..newline];
                     self.give(start, text.strip_suffix(b"\r").unwrap_or(text))?;
                 }
                 let next = base + newline as u64 + 1;
@@ -355,7 +386,7 @@ impl Reading<'_, '_> {
             if line.is_none() {
                 from = end;
             }
-            move_to_front(&mut buffer, from, end);
+            move_to_front(read, from, end);
             filled = end - from;
         }
     }
